@@ -337,13 +337,31 @@ enum ResolvePieceInLanguage {
 
     /// The cast sheet's Confirm for this piece's run: name the cast, then run
     /// the piece the sheet was asked over. Returns the notice.
+    ///
+    /// **The settled posture is asked again here** (#155 L2): the sheet's own
+    /// ask was made before it opened, and a permit can turn between that and
+    /// Confirm. The run is refused as the start door refuses it.
     @MainActor
     static func confirmCast(_ answer: EditionCastAnswer, prompt: EditionCastPrompt,
-                            store: ProjectStore, verbs: PieceInLanguageHeadVerbs) async -> String? {
+                            store: ProjectStore, documentStore: DocumentStore,
+                            verbs: PieceInLanguageHeadVerbs) async -> String? {
         guard case .nameForRun(let language, let docId) = prompt.ask else { return nil }
         let named = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
         guard named.translatorNamed else { return named.failure }
-        return verbs.runNamed(language, docId) ?? named.failure
+        var busy: String?
+        let refusal = await TranslationRunStart.startTranslating(
+            [docId], in: documentStore, structure: store.manifest.structure
+        ) { _ in busy = verbs.runNamed(language, docId) }
+        return busy ?? refusal ?? named.failure
+    }
+
+    /// **Does a result belong on the head now showing?** A press captures its
+    /// piece and language; what comes back after an await lands only where
+    /// they still match (#155 L2). The head is also mounted `.id` on both, so
+    /// a switch makes a fresh head; this is the second guard.
+    static func landsOn(pressed: (docId: String, language: String),
+                        showing: (docId: String, language: String)) -> Bool {
+        pressed.docId == showing.docId && pressed.language == showing.language
     }
 
     // MARK: The empty list
@@ -596,6 +614,8 @@ struct PieceInLanguageHeadView: View {
     /// nil: the default for the count (`leftOversStartShown`).
     @State private var showsLeftOvers: Bool?
     @State private var clearing = false
+    /// The piece and language this head shows now, for `landsOn`.
+    @State private var showing: (docId: String, language: String)?
     @State private var confirmingClear: [ResolvePieceInLanguage.LeftOver]?
 
     /// What Run costs on THIS piece in this language; nil for any other.
@@ -610,12 +630,14 @@ struct PieceInLanguageHeadView: View {
                                                docId: docId, language: language)
     }
 
-    private struct PreflightKey: Equatable {
+    struct PreflightKey: Equatable {
         let docId: String
         let language: String
         let manifest: Date
         let idle: Bool
         let heard: Int
+        /// Opening the piece in place recomputes the cost (#155 L3).
+        let isOpen: Bool
     }
 
     private struct DeriveKey: Equatable {
@@ -786,7 +808,7 @@ struct PieceInLanguageHeadView: View {
         .task(id: PreflightKey(docId: docId, language: language, manifest: store.manifest.modified,
                                idle: TranslationPreflight.refillsBudgets(
                                    pipeline: roster?.pipeline.status ?? .idle),
-                               heard: translationHeard)) {
+                               heard: translationHeard, isOpen: isOpen)) {
             guard isOpen, TranslationPreflight.refillsBudgets(pipeline: roster?.pipeline.status ?? .idle)
             else { return }
             let asked = (docId, language)
@@ -796,7 +818,9 @@ struct PieceInLanguageHeadView: View {
                 cost = ResolvePieceInLanguage.Cost(docId: asked.0, language: asked.1, answer: answer)
             }
         }
+        .onAppear { showing = (docId, language) }
         .onChange(of: docId) { _, _ in
+            showing = (docId, language)
             notice = nil
             showsOutOfDate = false
             showsLeftOvers = nil
@@ -821,7 +845,8 @@ struct PieceInLanguageHeadView: View {
                                  castPrompt = nil
                                  Task {
                                      notice = await ResolvePieceInLanguage.confirmCast(
-                                         answer, prompt: prompt, store: store, verbs: verbs)
+                                         answer, prompt: prompt, store: store,
+                                         documentStore: documentStore, verbs: verbs)
                                  }
                              },
                              onCancel: {
@@ -997,6 +1022,11 @@ struct PieceInLanguageHeadView: View {
         }
     }
 
+    private func landsHere(_ pressed: (docId: String, language: String)) -> Bool {
+        guard let showing else { return true }
+        return ResolvePieceInLanguage.landsOn(pressed: pressed, showing: showing)
+    }
+
     private func runThisPiece() {
         notice = nil
         let session = TranslationRunSession.read(
@@ -1004,9 +1034,11 @@ struct PieceInLanguageHeadView: View {
             isRunning: roster?.translator.isRunning ?? false,
             pipeline: roster?.pipeline.status ?? .idle)
         let verbs = verbs
+        let pressed = (docId: docId, language: language)
         Task {
             let outcome = await ResolvePieceInLanguage.run(language: language, docId: docId,
                                                            session: session, verbs: verbs)
+            guard landsHere(pressed) else { return }
             if let prompt = outcome.castPrompt { castPrompt = prompt }
             notice = outcome.notice
         }
@@ -1082,17 +1114,20 @@ struct PieceInLanguageHeadView: View {
     /// files, and a shown one that changed refuses the whole Clear.
     private func clear(_ shown: [ResolvePieceInLanguage.LeftOver]) {
         clearing = true
+        let pressed = (docId: docId, language: language)
         Task { @MainActor in
             let now = await ResolvePieceInLanguage.readTranslation(
                 docId: docId, language: language, store: store, documentStore: documentStore)
+            defer { clearing = false }
+            guard landsHere(pressed) else { return }
             switch ResolvePieceInLanguage.clearDecision(shown: shown, now: now.leftOvers) {
             case .clear(let ids):
-                notice = await ResolvePieceInLanguage.clearAndAnnounce(ids, docId: docId, language: language,
-                                                                       projectURL: store.url)
+                let line = await ResolvePieceInLanguage.clearAndAnnounce(
+                    ids, docId: pressed.docId, language: pressed.language, projectURL: store.url)
+                if landsHere(pressed) { notice = line }
             case .refuse(let sentence):
                 notice = now.unreadable.map(ResolvePieceInLanguage.unreadableLine) ?? sentence
             }
-            clearing = false
         }
     }
 }

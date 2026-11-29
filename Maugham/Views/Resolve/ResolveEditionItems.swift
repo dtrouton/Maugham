@@ -1078,12 +1078,14 @@ struct EditionHeadView: View {
     @State private var preflight: TranslationPreflight.Budgets.Answer?
     @State private var direction = ""
 
-    private struct PreflightKey: Equatable {
+    struct PreflightKey: Equatable {
         let language: String
         let isSource: Bool
         let docIds: [String]
         let manifest: Date
         let idle: Bool
+        /// Opening the edition's head in place recomputes the cost (#155 L3).
+        let isOpen: Bool
     }
 
     private var verbs: EditionHeadVerbs {
@@ -1138,7 +1140,8 @@ struct EditionHeadView: View {
         .task(id: PreflightKey(language: language, isSource: isSource, docIds: editionRead.runBook,
                                manifest: store.manifest.modified,
                                idle: TranslationPreflight.refillsBudgets(
-                                   pipeline: roster?.pipeline.status ?? .idle))) {
+                                   pipeline: roster?.pipeline.status ?? .idle),
+                               isOpen: headOpen.wrappedValue)) {
             guard !isSource, editionRead.language != nil,
                   TranslationPreflight.refillsBudgets(pipeline: roster?.pipeline.status ?? .idle)
             else { return }

@@ -525,6 +525,44 @@ final class ResolvePieceInLanguageTests: XCTestCase {
         XCTAssertEqual(started.map { "\($0.0)/\($0.1)" }, ["sr/doc-a"])
     }
 
+    // MARK: - The head keeps its results on its own piece (#155 L2, L3)
+
+    func test_aResultLandsOnlyWhereItsPressWasMade() {
+        XCTAssertTrue(ResolvePieceInLanguage.landsOn(pressed: ("doc-a", "sr"), showing: ("doc-a", "sr")))
+        XCTAssertFalse(ResolvePieceInLanguage.landsOn(pressed: ("doc-a", "sr"), showing: ("doc-b", "sr")),
+                       "piece A's result never lands on piece B's head")
+        XCTAssertFalse(ResolvePieceInLanguage.landsOn(pressed: ("doc-a", "sr"), showing: ("doc-a", "es")),
+                       "nor on the same piece read in another language")
+    }
+
+    func test_openingThePieceInPlaceChangesThePreflightKey() {
+        let when = Date(timeIntervalSince1970: 1)
+        func key(_ open: Bool) -> PieceInLanguageHeadView.PreflightKey {
+            .init(docId: "doc-a", language: "sr", manifest: when, idle: true, heard: 0, isOpen: open)
+        }
+        XCTAssertNotEqual(key(false), key(true), "a flip of isOpen re-runs the preflight task")
+        XCTAssertEqual(key(true), key(true), "control: the same key is the same key")
+        let edition = { (open: Bool) in
+            EditionHeadView.PreflightKey(language: "sr", isSource: false, docIds: ["a"],
+                                         manifest: when, idle: true, isOpen: open)
+        }
+        XCTAssertNotEqual(edition(false), edition(true))
+    }
+
+    func test_theHeadIsMountedPerPieceAndLanguage() throws {
+        let head = SourceScan.codeLines(of: try SourceTree.read("Maugham/Views/Resolve/ResolveHead.swift"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+        let mount = try XCTUnwrap(head.range(of: "PieceInLanguageHeadView("))
+        let after = String(head[mount.upperBound...])
+        let end = try XCTUnwrap(after.range(of: "case .nothing"))
+        XCTAssertTrue(after[..<end.lowerBound].contains(
+            ".id(ResolveHead.pieceHeadIdentity(docId: docId, language: language))"))
+        XCTAssertNotEqual(ResolveHead.pieceHeadIdentity(docId: "a", language: "sr"),
+                          ResolveHead.pieceHeadIdentity(docId: "a", language: "es"))
+        XCTAssertNotEqual(ResolveHead.pieceHeadIdentity(docId: "a", language: "sr"),
+                          ResolveHead.pieceHeadIdentity(docId: "b", language: "sr"))
+    }
+
     // MARK: - Whose run it is (fix round 1, I2 + M10)
 
     private func running(_ docId: String, _ language: String = "es",
@@ -841,7 +879,7 @@ final class ResolvePieceInLanguageTests: XCTestCase {
             "if let elsewhere = elsewhereLine {",
             "pipeline: ResolvePieceInLanguage.pipelineStatus(pipeline, relation: relation),",
             "}, relation: relation)",
-            "notice = await ResolvePieceInLanguage.clearAndAnnounce(ids, docId: docId, language: language,",
+            "let line = await ResolvePieceInLanguage.clearAndAnnounce(",
             "Button(ResolveEditionItems.openTheReportTitle) { onShowRound(stopped) }",
             "Button(ResolveEditionItems.openTheReportTitle) { onShowRound(round) }",
             "TranslationReveal.post(ResolvePieceInLanguage.reveal(",
