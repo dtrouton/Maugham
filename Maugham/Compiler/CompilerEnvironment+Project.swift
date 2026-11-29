@@ -279,7 +279,8 @@ extension CompilerOrchestrator.Environment {
                 // **⌘R requires an open document**, so this resolves in every
                 // real run; a document that is not open has nothing to read
                 // and briefs nothing rather than reopening it behind the
-                // writer (`mintAnnotations`' rule, one direction earlier).
+                // writer. (The landing is the one reader of a closed piece,
+                // and only for a run already in flight: `landOnClosedPiece`.)
                 guard let document = documentStore?.document(forDocId: docId) else {
                     return []
                 }
@@ -306,161 +307,56 @@ extension CompilerOrchestrator.Environment {
                     from: document.annotations(filter: AnnotationFilter(statuses: nil)))
             },
             mintAnnotations: { [weak documentStore] notes, context in
-                // **⌘R requires an open document** (`runRequested`'s
-                // `reading(docId) != nil` guard), so this resolves in every
-                // real run. A document closed between the send and the answer
-                // mints nothing rather than reopening it behind the writer:
-                // the words are still on disk, and the next run over the same
-                // prose raises the same findings.
+                // **The open piece.** ⌘R requires one (`runRequested`'s
+                // `reading(docId) != nil` guard), and `finish` comes here only
+                // while it is still open; a piece closed between the send and
+                // the answer lands through `landOnClosedPiece` below instead.
                 guard let document = documentStore?.document(forDocId: context.docId) else {
-                    compilerLog.error(
-                        "the compiler's notes had nowhere to land: doc \(context.docId, privacy: .public) is no longer open")
                     return .nothing
                 }
-                // **The dedupe backstop, and it is THE guard on the fresh-eyes
-                // path.** A warm round is briefed on what the last one raised
-                // and can be asked to leave it alone; ⌘⇧R is briefed on
-                // nothing by design, so it re-raises everything it still finds
-                // true — and without this, every cold reread would mint the
-                // writer a second copy of every question they have not yet
-                // answered.
-                //
-                // Only OPEN notes block. A resolved one is a finding the
-                // writer dealt with, and prose that still reads the same way
-                // afterwards is news again rather than an echo.
-                //
-                // **A map from fingerprint to the LANES holding it rather than
-                // a bare set of fingerprints** (#42 F-H). The dedupe's answer
-                // is the same either way — a finding already open is refused
-                // whichever pass raised it, because one finding is one note and
-                // the lane it was raised in does not make it two. What the
-                // lanes buy is being able to SAY so: a match in this round's
-                // own lane is the since-line's *persisting* case and needs
-                // nothing from here, while a match in another pass's lane falls
-                // outside all three of that line's lane-local counts and used
-                // to leave the round reporting three zeroes. Recorded here
-                // because this is the one place the comparison is already made;
-                // a second scan could disagree with the mint about what it
-                // refused.
-                //
-                // **A SET of lanes, because one fingerprint can be held by two
-                // OPEN notes at once** (review fix, #42). Only open notes
-                // block, so: Structural mints a note, the writer rejects it,
-                // a Line round re-raises the finding and — nothing being open
-                // — mints a second note under the same fingerprint, and the
-                // writer then clicks Reopen on the first. `reopenAnnotation`
-                // has no fingerprint-collision guard and should not grow one:
-                // reopening is the writer taking a note back, not a claim about
-                // any other note. A single-valued map would keep whichever of
-                // the two it walked last, and a later Structural round reading
-                // "line" back would report its own lane's persisting note as
-                // "was already open in another lane" — counted twice, once on each
-                // side of the line.
-                //
-                // **Own-lane presence wins**: a finding is cross-lane only when
-                // NO note holding it is in this round's lane. The writer can
-                // see the one in the lane they are working, and the line
-                // already counts it.
-                //
-                // `Set<String?>` rather than `Set<String>`: a passless note's
-                // lane is `nil` and the passless lane is a lane, so absence
-                // must stay distinguishable from "held, by a passless note" —
-                // which `lanes.contains(context.passId)` gets right for a
-                // passless run without a special case.
-                //
-                // **And the ids of the notes holding each one** (#53), so the
-                // run can record WHICH notes it matched elsewhere and the
-                // since-line can ask the queue, live, whether they are still
-                // open and in which pass.
-                var taken: [String: Set<String?>] = [:]
-                var holders: [String: [String]] = [:]
-                for annotation in document.annotations(
-                    filter: AnnotationFilter(statuses: [.open])
-                ) where annotation.isCompilerAuthored {
-                    guard let fingerprint = annotation.compilerFingerprint else { continue }
-                    taken[fingerprint, default: []].insert(annotation.reviewPassId)
-                    holders[fingerprint, default: []].append(annotation.id)
+                return await Self.mintCompilerNotes(notes, context, into: document)
+            },
+            landOnClosedPiece: { [weak store, weak documentStore] docId, work in
+                // **The piece closed mid-run** (#155 E1, D1). Its notes land
+                // the way an MCP note reaches a piece that isn't open —
+                // `withAnnotationDocument`, the one open-else-transient door,
+                // through `DocumentStore.loadManuscript` (tripwire 59) as the
+                // assistant. Never registered, never shown; closed (and
+                // awaited) after the mint, so the run is over only when its
+                // notes are durable. The anchors parse against the piece's
+                // CURRENT op-log state, as an open piece's do at ingest.
+                guard let store, let documentStore else { return false }
+                // Posture first, through its one door (tripwire 51): what the
+                // assistant may leave on this piece.
+                guard await documentStore.settledPosture(forDocId: docId, as: .assistant)
+                    .allows(.annotate)
+                else {
+                    compilerLog.error(
+                        "the compiler's notes were refused by posture on closed doc \(docId, privacy: .public)")
+                    return false
                 }
-                var minted = 0
-                // By fingerprint, not by occurrence and not by matched note: a
-                // model that raises one finding twice in a turn is raising one
-                // finding (already the rule the mint applies one branch down),
-                // and a finding two open notes happen to share is still ONE
-                // finding the writer is holding elsewhere — the count is of
-                // findings, which is what the sentence it feeds says.
-                var elsewhere = Set<String>()
-                for note in notes {
-                    if let fingerprint = note.fingerprint, let lanes = taken[fingerprint] {
-                        if !lanes.contains(context.passId) { elsewhere.insert(fingerprint) }
-                        continue
+                do {
+                    try await withAnnotationDocument(
+                        store: store, projectURL: projectURL, documentId: docId,
+                        awaitingClose: true
+                    ) { document in
+                        await work(CompilerOrchestrator.Landing(
+                            paragraphText: { document.paragraph(id: $0) },
+                            mint: { notes, context in
+                                await Self.mintCompilerNotes(notes, context, into: document)
+                            }))
                     }
-                    do {
-                        _ = try await document.addAnnotation(
-                            kind: note.kind,
-                            paragraphId: note.paragraphId,
-                            body: note.body,
-                            // **The exact label is the row's byline**
-                            // (`AnnotationAuthorPresentation.label`), which
-                            // is the feature: a Copyedit round's notes gather
-                            // under "Gould" and the writer can read one
-                            // editor at a time. `.claude` keeps `isClaude`
-                            // true, so every existing Claude affordance still
-                            // applies to them.
-                            author: AnnotationAuthor(
-                                sourceKind: .claude, displayName: context.editorName),
-                            reviewPassId: context.passId,
-                            compilerRunId: context.runId,
-                            compilerRound: context.round,
-                            // Absent rather than `false` on a warm round, on
-                            // `CompilerRun.freshEyes`'s own rule: every reader
-                            // asks `== true`, so an ordinary run's op stays
-                            // byte-for-byte what it was.
-                            compilerFreshEyes: context.freshEyes ? true : nil,
-                            compilerFingerprint: note.fingerprint,
-                            // The habit the question came out of, when it came
-                            // out of one — nil for every other finding, and for
-                            // every letter question raised out of nothing in
-                            // the ledger.
-                            compilerLessonHeading: note.lessonHeading,
-                            // One round is ONE event to every surface counting
-                            // this project's notes, and each of them walks the
-                            // whole project to answer it. Paid back once below.
-                            announcing: false)
-                        minted += 1
-                        // A model that raises the same finding twice in one
-                        // turn mints it once. The ingest dedupes refs, not
-                        // findings, and the writer would have no way to tell
-                        // the copies apart.
-                        if let fingerprint = note.fingerprint {
-                            // Inserted rather than replacing, and stamped with
-                            // THIS round's lane, because that is what the note
-                            // it just wrote carries: a second copy in the same
-                            // turn is the same-lane case, not a cross-lane one
-                            // — and a fingerprint already held elsewhere keeps
-                            // that lane too, since both notes are now open.
-                            taken[fingerprint, default: []].insert(context.passId)
-                        }
-                    } catch {
-                        // **The mint never fails the run.** The commonest
-                        // cause is the writer deleting the paragraph between
-                        // the parse and this append, which
-                        // `addAnnotation` refuses outright — one note lost, the
-                        // rest written, and a check that still says it
-                        // finished.
-                        compilerLog.error(
-                            "a compiler note could not be minted on doc \(context.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                    }
+                    return true
+                } catch {
+                    // Trashed, moved away, being promoted, or waiting for its
+                    // history: nowhere to land, so the run is not filed (D2).
+                    compilerLog.error(
+                        "the compiler's notes had nowhere to land: doc \(docId, privacy: .public) could not be loaded: \(error.localizedDescription, privacy: .public)")
+                    return false
                 }
-                // Owed exactly once, and only if something really landed —
-                // `sweepOrphanedAnnotations`' rule, for its reason.
-                if minted > 0 { document.announceAnnotationsChanged() }
-                // Every holder of a finding counted elsewhere is in another
-                // lane by construction (own-lane presence kept it out of
-                // `elsewhere`). Sorted so the record is stable run to run.
-                return CompilerOrchestrator.MintOutcome(
-                    minted: minted, openInOtherLanes: elsewhere.count,
-                    openInOtherLanesNoteIds: elsewhere.sorted()
-                        .flatMap { holders[$0] ?? [] })
+            },
+            pieceTitle: { [weak store] docId in
+                store.flatMap { TreeWalk.find(id: docId, in: $0.manifest.structure)?.title }
             },
             recordFacts: { [weak bible] candidates in
                 // `record` dedupes on `(subject, fact)` itself, so a second run
@@ -754,4 +650,161 @@ extension CompilerOrchestrator.Environment {
     // The session's bridge config — the binary and the directory — lives on
     // `ClaudeCLISession` itself now that the translator spawns sessions too
     // (`ClaudeCLISession.bridgeBinary` / `.sessionConfigDirectory`).
+}
+
+extension CompilerOrchestrator.Environment {
+
+    /// **The compiler's mint, whatever the doc source** (#155 E1): the open
+    /// piece's live `Document` (`mintAnnotations`) or the closed piece loaded
+    /// for the landing (`landOnClosedPiece`). One body, so the dedupe backstop
+    /// runs on both exactly alike.
+    @MainActor
+    static func mintCompilerNotes(
+        _ notes: [CompilerNote], _ context: CompilerMintContext, into document: Document
+    ) async -> CompilerOrchestrator.MintOutcome {
+        // **The dedupe backstop, and it is THE guard on the fresh-eyes
+        // path.** A warm round is briefed on what the last one raised
+        // and can be asked to leave it alone; ⌘⇧R is briefed on
+        // nothing by design, so it re-raises everything it still finds
+        // true — and without this, every cold reread would mint the
+        // writer a second copy of every question they have not yet
+        // answered.
+        //
+        // Only OPEN notes block. A resolved one is a finding the
+        // writer dealt with, and prose that still reads the same way
+        // afterwards is news again rather than an echo.
+        //
+        // **A map from fingerprint to the LANES holding it rather than
+        // a bare set of fingerprints** (#42 F-H). The dedupe's answer
+        // is the same either way — a finding already open is refused
+        // whichever pass raised it, because one finding is one note and
+        // the lane it was raised in does not make it two. What the
+        // lanes buy is being able to SAY so: a match in this round's
+        // own lane is the since-line's *persisting* case and needs
+        // nothing from here, while a match in another pass's lane falls
+        // outside all three of that line's lane-local counts and used
+        // to leave the round reporting three zeroes. Recorded here
+        // because this is the one place the comparison is already made;
+        // a second scan could disagree with the mint about what it
+        // refused.
+        //
+        // **A SET of lanes, because one fingerprint can be held by two
+        // OPEN notes at once** (review fix, #42). Only open notes
+        // block, so: Structural mints a note, the writer rejects it,
+        // a Line round re-raises the finding and — nothing being open
+        // — mints a second note under the same fingerprint, and the
+        // writer then clicks Reopen on the first. `reopenAnnotation`
+        // has no fingerprint-collision guard and should not grow one:
+        // reopening is the writer taking a note back, not a claim about
+        // any other note. A single-valued map would keep whichever of
+        // the two it walked last, and a later Structural round reading
+        // "line" back would report its own lane's persisting note as
+        // "was already open in another lane" — counted twice, once on each
+        // side of the line.
+        //
+        // **Own-lane presence wins**: a finding is cross-lane only when
+        // NO note holding it is in this round's lane. The writer can
+        // see the one in the lane they are working, and the line
+        // already counts it.
+        //
+        // `Set<String?>` rather than `Set<String>`: a passless note's
+        // lane is `nil` and the passless lane is a lane, so absence
+        // must stay distinguishable from "held, by a passless note" —
+        // which `lanes.contains(context.passId)` gets right for a
+        // passless run without a special case.
+        //
+        // **And the ids of the notes holding each one** (#53), so the
+        // run can record WHICH notes it matched elsewhere and the
+        // since-line can ask the queue, live, whether they are still
+        // open and in which pass.
+        var taken: [String: Set<String?>] = [:]
+        var holders: [String: [String]] = [:]
+        for annotation in document.annotations(
+            filter: AnnotationFilter(statuses: [.open])
+        ) where annotation.isCompilerAuthored {
+            guard let fingerprint = annotation.compilerFingerprint else { continue }
+            taken[fingerprint, default: []].insert(annotation.reviewPassId)
+            holders[fingerprint, default: []].append(annotation.id)
+        }
+        var minted = 0
+        // By fingerprint, not by occurrence and not by matched note: a
+        // model that raises one finding twice in a turn is raising one
+        // finding (already the rule the mint applies one branch down),
+        // and a finding two open notes happen to share is still ONE
+        // finding the writer is holding elsewhere — the count is of
+        // findings, which is what the sentence it feeds says.
+        var elsewhere = Set<String>()
+        for note in notes {
+            if let fingerprint = note.fingerprint, let lanes = taken[fingerprint] {
+                if !lanes.contains(context.passId) { elsewhere.insert(fingerprint) }
+                continue
+            }
+            do {
+                _ = try await document.addAnnotation(
+                    kind: note.kind,
+                    paragraphId: note.paragraphId,
+                    body: note.body,
+                    // **The exact label is the row's byline**
+                    // (`AnnotationAuthorPresentation.label`), which
+                    // is the feature: a Copyedit round's notes gather
+                    // under "Gould" and the writer can read one
+                    // editor at a time. `.claude` keeps `isClaude`
+                    // true, so every existing Claude affordance still
+                    // applies to them.
+                    author: AnnotationAuthor(
+                        sourceKind: .claude, displayName: context.editorName),
+                    reviewPassId: context.passId,
+                    compilerRunId: context.runId,
+                    compilerRound: context.round,
+                    // Absent rather than `false` on a warm round, on
+                    // `CompilerRun.freshEyes`'s own rule: every reader
+                    // asks `== true`, so an ordinary run's op stays
+                    // byte-for-byte what it was.
+                    compilerFreshEyes: context.freshEyes ? true : nil,
+                    compilerFingerprint: note.fingerprint,
+                    // The habit the question came out of, when it came
+                    // out of one — nil for every other finding, and for
+                    // every letter question raised out of nothing in
+                    // the ledger.
+                    compilerLessonHeading: note.lessonHeading,
+                    // One round is ONE event to every surface counting
+                    // this project's notes, and each of them walks the
+                    // whole project to answer it. Paid back once below.
+                    announcing: false)
+                minted += 1
+                // A model that raises the same finding twice in one
+                // turn mints it once. The ingest dedupes refs, not
+                // findings, and the writer would have no way to tell
+                // the copies apart.
+                if let fingerprint = note.fingerprint {
+                    // Inserted rather than replacing, and stamped with
+                    // THIS round's lane, because that is what the note
+                    // it just wrote carries: a second copy in the same
+                    // turn is the same-lane case, not a cross-lane one
+                    // — and a fingerprint already held elsewhere keeps
+                    // that lane too, since both notes are now open.
+                    taken[fingerprint, default: []].insert(context.passId)
+                }
+            } catch {
+                // **The mint never fails the run.** The commonest
+                // cause is the writer deleting the paragraph between
+                // the parse and this append, which
+                // `addAnnotation` refuses outright — one note lost, the
+                // rest written, and a check that still says it
+                // finished.
+                compilerLog.error(
+                    "a compiler note could not be minted on doc \(context.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        // Owed exactly once, and only if something really landed —
+        // `sweepOrphanedAnnotations`' rule, for its reason.
+        if minted > 0 { document.announceAnnotationsChanged() }
+        // Every holder of a finding counted elsewhere is in another
+        // lane by construction (own-lane presence kept it out of
+        // `elsewhere`). Sorted so the record is stable run to run.
+        return CompilerOrchestrator.MintOutcome(
+            minted: minted, openInOtherLanes: elsewhere.count,
+            openInOtherLanesNoteIds: elsewhere.sorted()
+                .flatMap { holders[$0] ?? [] })
+    }
 }

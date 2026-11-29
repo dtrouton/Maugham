@@ -419,6 +419,10 @@ enum RoundNarrative {
             return "\(session.owner) ended before it could answer: \(detail)."
         case .unusableOutput:
             return "Claude's answer couldn't be read as \(session.product)."
+        case .pieceClosed(let title):
+            // D2's sentence, verbatim. Only the compiler mints it.
+            return "\u{201C}\(title)\u{201D} closed before the check came back, "
+                + "and its notes couldn't be added. Run it again from the piece."
         }
     }
 

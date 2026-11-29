@@ -1,0 +1,333 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// **A check or round whose piece closes mid-run** (#155 E1, L1; decisions D1
+/// and D2).
+///
+/// ADR 0035 encourages clicking around the tree, and a tree click closes the
+/// open piece. The run was never told: `finish` parsed against a document that
+/// was gone, dropped every anchored finding, minted nothing, and still filed
+/// the near-empty report and moved the marker. These tests drive the
+/// PRODUCTION environment over a project on disk — only the subprocess and its
+/// config file are substituted — and close the piece the way `EditorHost`
+/// does (`close()`, then `unregister(path:)`) between the send and the answer.
+@MainActor
+final class CompilerClosedPieceTests: XCTestCase {
+
+    private var temporaries: [URL] = []
+
+    override func tearDown() async throws {
+        for url in temporaries { try? FileManager.default.removeItem(at: url) }
+        temporaries = []
+    }
+
+    // MARK: - Fixtures
+
+    /// Records what it was sent and holds every turn open until `release`.
+    @MainActor
+    private final class HeldRunner: CompilerRunner {
+        private(set) var sends: [String] = []
+        var isRunning = false
+        var sessionEpoch = 1
+        var lastTurnTiming: RunTiming?
+        var onSend: (() -> Void)?
+        private var held: CheckedContinuation<CompilerRunEvent, Never>?
+
+        func send(message: String, systemPreamble: String?) async -> CompilerRunEvent {
+            sends.append(message)
+            isRunning = true
+            onSend?()
+            return await withCheckedContinuation { held = $0 }
+        }
+
+        func release(_ event: CompilerRunEvent) {
+            isRunning = false
+            let continuation = held
+            held = nil
+            continuation?.resume(returning: event)
+        }
+
+        func cancelCurrentRun() {
+            release(.failed(.sessionDied(detail: CompilerRunFailure.Detail.cancelled)))
+        }
+        func shutdown() {
+            release(.failed(.sessionDied(detail: CompilerRunFailure.Detail.sessionShutDown)))
+        }
+        func setPartialHandler(_ handler: (@MainActor (String) -> Void)?) {}
+        func setProgressHandler(_ handler: (@MainActor (RunProgress) -> Void)?) {}
+    }
+
+    private struct Harness {
+        let orchestrator: CompilerOrchestrator
+        let diagnostics: DiagnosticsStore
+        let document: Document
+        let store: ProjectStore
+        let documentStore: DocumentStore
+        let root: URL
+        let docPath: String
+    }
+
+    private static let docId = "ch-1"
+    private static let lane = CompilerOrchestrator.ActivePass(
+        id: "pass-line", name: "Line", editorName: "Gould", brief: nil)
+
+    private func makeHarness(
+        runner: HeldRunner,
+        mayRunRound: (@MainActor (String) async -> Bool?)? = nil
+    ) async throws -> Harness {
+        let root = TestTemp.root.appendingPathComponent("CompilerClosedPiece-\(UUID())")
+        temporaries.append(root)
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("manuscript"),
+                               withIntermediateDirectories: true)
+        let docPath = "manuscript/ch1.md"
+        try "The fog came.\n\nIt stayed for three days.\n".write(
+            to: root.appendingPathComponent(docPath), atomically: true, encoding: .utf8)
+        let chapter = StructureItem(id: Self.docId, title: "Chapter 1", type: .document,
+                                    path: docPath)
+        let manifest = ProjectManifest(
+            type: .novel, title: "T", author: "A", created: Date(), modified: Date(),
+            structure: [chapter], research: [])
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(manifest).write(to: root.appendingPathComponent("project.maugham.json"))
+
+        let store = try await ProjectStore.load(from: root)
+        let documentStore = try await DocumentStore.open(url: root)
+        store.documentStore = documentStore
+        let document = try await Document.load(
+            url: root.appendingPathComponent(docPath),
+            device: "test-mac", session: "s", presenter: nil)
+        documentStore.register(document: document, for: docPath)
+
+        let device = DeviceSlug.make(from: "test-mac")
+        let diagnostics = DiagnosticsStore(projectRoot: root, device: device)
+        let configURL = root.appendingPathComponent("compiler-mcp.json")
+        var environment = CompilerOrchestrator.Environment.production(
+            store: store, documentStore: documentStore, projectURL: root,
+            declaredWorld: DeclaredWorldStore(projectRoot: root, device: device),
+            bible: BibleStore(projectRoot: root, device: device),
+            preferences: UserPreferences(
+                defaults: UserDefaults(suiteName: "CompilerClosedPiece-\(UUID())")!),
+            onRunAcknowledged: { _ in })
+        environment.writeMCPConfig = {
+            try Data("{}".utf8).write(to: configURL, options: .atomic)
+            return configURL
+        }
+        environment.makeRunner = { _, _ in runner }
+        // A round's lane, without a review board: the lane is not the subject.
+        environment.roundEditor = { _ in Self.lane }
+        if let mayRunRound { environment.mayRunRound = mayRunRound }
+        let orchestrator = CompilerOrchestrator()
+        orchestrator.configure(environment: environment, diagnostics: diagnostics)
+        return Harness(orchestrator: orchestrator, diagnostics: diagnostics,
+                       document: document, store: store, documentStore: documentStore,
+                       root: root, docPath: docPath)
+    }
+
+    /// Two continuity questions, one on each paragraph.
+    private func twoQuestions(_ first: String, _ second: String) -> String {
+        """
+        {"section":"conformance","checks":[]}
+        {"section":"continuity","questions":[{"cites":"the fog","refs":["\(first)"],"question":"Whose fog is it?"},{"cites":"three days","refs":["\(second)"],"question":"Why three?"}]}
+        {"section":"reader","reports":[]}
+        {"section":"facts","candidates":[]}
+        """
+    }
+
+    private func oneQuestion(_ paragraphId: String) -> String {
+        """
+        {"section":"conformance","checks":[]}
+        {"section":"continuity","questions":[{"cites":"the fog","refs":["\(paragraphId)"],"question":"Whose fog is it?"}]}
+        {"section":"reader","reports":[]}
+        {"section":"facts","candidates":[]}
+        """
+    }
+
+    private func awaitSends(_ count: Int, on runner: HeldRunner) async {
+        let reached = expectation(description: "\(count) send(s) reached the runner")
+        if runner.sends.count >= count {
+            reached.fulfill()
+        } else {
+            runner.onSend = { if runner.sends.count >= count { reached.fulfill() } }
+        }
+        await fulfillment(of: [reached], timeout: 5)
+        runner.onSend = nil
+    }
+
+    /// The run has ended — `finish` loads and closes files, so real time passes.
+    private func awaitRunEnded(_ orchestrator: CompilerOrchestrator) async throws {
+        for _ in 0..<500 where orchestrator.isRunning {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(orchestrator.isRunning, "precondition: the run ended")
+    }
+
+    /// The writer clicks another piece: `EditorHost`'s teardown, in its order.
+    private func closeThePiece(_ fx: Harness) async {
+        await fx.document.close()
+        fx.documentStore.unregister(path: fx.docPath)
+    }
+
+    /// The piece as it stands on disk, read the way the next open reads it.
+    private func compilerNotesOnDisk(_ fx: Harness) async throws -> [Annotation] {
+        let reread = try await Document.load(
+            url: fx.root.appendingPathComponent(fx.docPath),
+            device: "test-mac", session: "reread", presenter: nil)
+        defer { Task { await reread.close() } }
+        return reread.annotations(filter: AnnotationFilter(statuses: [.open]))
+            .filter(\.isCompilerAuthored)
+    }
+
+    private func isPieceClosed(_ state: CompilerOrchestrator.RunState,
+                               kind: RunKind) -> Bool {
+        guard case .failed(let docId, let k, .pieceClosed(let title), _) = state else {
+            return false
+        }
+        return docId == Self.docId && k == kind && title == "Chapter 1"
+    }
+
+    // MARK: - 1. The notes land on the piece
+
+    func test_aCheckWhosePieceClosedMidRunLandsItsNotesOnThePiece() async throws {
+        let runner = HeldRunner()
+        let fx = try await makeHarness(runner: runner)
+        let ids = fx.document.sequence
+        XCTAssertEqual(ids.count, 2, "precondition: two paragraphs")
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(1, on: runner)
+        await closeThePiece(fx)
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        let notes = try await compilerNotesOnDisk(fx)
+        XCTAssertEqual(Set(notes.map(\.paragraphId)), Set(ids),
+                       "both questions land on the piece the run read, though it "
+                       + "closed before the answer came back; got \(notes.count)")
+        XCTAssertEqual(fx.diagnostics.lastCheck(docId: Self.docId)?.mintedNotes, 2,
+                       "and the report is filed with them")
+        XCTAssertEqual(fx.orchestrator.runState, .idle)
+        XCTAssertNil(fx.documentStore.document(forDocId: Self.docId),
+                     "the landing does not reopen the piece behind the writer")
+    }
+
+    // MARK: - 2. A run that cannot land is not filed
+
+    func test_aCheckWhosePieceWasTrashedMidRunIsNotFiled() async throws {
+        let runner = HeldRunner()
+        let fx = try await makeHarness(runner: runner)
+        let ids = fx.document.sequence
+
+        // A first check over the piece, filed: the standing report and marker.
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(1, on: runner)
+        runner.release(.resultText(oneQuestion(ids[0])))
+        try await awaitRunEnded(fx.orchestrator)
+        let standing = try XCTUnwrap(fx.diagnostics.lastCheck(docId: Self.docId))
+        let marker = try XCTUnwrap(fx.diagnostics.lastOpId(docId: Self.docId))
+
+        // New prose, a second check, and the piece trashed before the answer.
+        fx.document.setFullText("The fog came.\n\nIt stayed for three days.\n\nThen it left.")
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(2, on: runner)
+        try await fx.store.deleteStructureItem(id: Self.docId)
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertTrue(isPieceClosed(fx.orchestrator.runState, kind: .check),
+                      "the writer is told the notes couldn't be added; got "
+                      + "\(fx.orchestrator.runState)")
+        XCTAssertEqual(fx.diagnostics.lastCheck(docId: Self.docId)?.id, standing.id,
+                       "the standing report is not overwritten by a run that landed nothing")
+        XCTAssertEqual(fx.diagnostics.lastOpId(docId: Self.docId), marker,
+                       "and the marker does not move past prose whose notes were lost")
+    }
+
+    func test_aRoundWhosePieceWasTrashedMidRunSpendsNoRoundNumber() async throws {
+        let runner = HeldRunner()
+        let fx = try await makeHarness(runner: runner)
+        let ids = fx.document.sequence
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .round)
+        await awaitSends(1, on: runner)
+        runner.release(.resultText(oneQuestion(ids[0])))
+        try await awaitRunEnded(fx.orchestrator)
+        XCTAssertEqual(fx.diagnostics.latestRound(forPass: Self.lane.id, docId: Self.docId), 1,
+                       "precondition: round 1 is filed")
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .round)
+        await awaitSends(2, on: runner)
+        try await fx.store.deleteStructureItem(id: Self.docId)
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertTrue(isPieceClosed(fx.orchestrator.runState, kind: .round),
+                      "got \(fx.orchestrator.runState)")
+        XCTAssertEqual(fx.diagnostics.latestRound(forPass: Self.lane.id, docId: Self.docId), 1,
+                       "a round that was not filed spends no number: the next one is round 2 again")
+    }
+
+    /// D2's sentence, verbatim, through the one failure switch.
+    func test_thePieceClosedSentenceNamesThePiece() {
+        XCTAssertEqual(
+            RoundNarrative.failureCopy(.pieceClosed(title: "Chapter 1")),
+            "\u{201C}Chapter 1\u{201D} closed before the check came back, and its "
+                + "notes couldn't be added. Run it again from the piece.")
+    }
+
+    // MARK: - 3. L1: closed during the posture wait
+
+    func test_aRoundWhosePieceClosesDuringThePostureWaitSaysSo() async throws {
+        let runner = HeldRunner()
+        var answer: CheckedContinuation<Bool?, Never>?
+        let asked = expectation(description: "the posture was asked")
+        let fx = try await makeHarness(runner: runner, mayRunRound: { _ in
+            await withCheckedContinuation { continuation in
+                answer = continuation
+                asked.fulfill()
+            }
+        })
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .round)
+        await fulfillment(of: [asked], timeout: 5)
+        await closeThePiece(fx)
+        answer?.resume(returning: true)
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertTrue(runner.sends.isEmpty, "nothing was sent for a piece that is gone")
+        XCTAssertTrue(isPieceClosed(fx.orchestrator.runState, kind: .round),
+                      "a press the flash acknowledged is not dropped silently; got "
+                      + "\(fx.orchestrator.runState)")
+    }
+
+    // MARK: - 4. The dedupe backstop runs on the landing path
+
+    func test_theLandingPathDoesNotMintAFindingAlreadyOpenOnThePiece() async throws {
+        let runner = HeldRunner()
+        let fx = try await makeHarness(runner: runner)
+        let ids = fx.document.sequence
+
+        // An open piece's round raises the finding once.
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .round)
+        await awaitSends(1, on: runner)
+        runner.release(.resultText(oneQuestion(ids[0])))
+        try await awaitRunEnded(fx.orchestrator)
+        XCTAssertEqual(fx.document.annotations(filter: AnnotationFilter(statuses: [.open]))
+            .filter(\.isCompilerAuthored).count, 1, "precondition: one open note")
+
+        // A second round raises it again, and the piece closes before it lands.
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .round)
+        await awaitSends(2, on: runner)
+        await closeThePiece(fx)
+        runner.release(.resultText(oneQuestion(ids[0])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertEqual(fx.orchestrator.runState, .idle)
+        let notes = try await compilerNotesOnDisk(fx)
+        XCTAssertEqual(notes.count, 1,
+                       "a finding already open on the piece is not minted a second "
+                       + "time because the piece was closed when it came back")
+    }
+}

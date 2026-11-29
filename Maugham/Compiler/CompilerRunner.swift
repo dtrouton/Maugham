@@ -30,6 +30,12 @@ public enum CompilerRunFailure: Equatable, Sendable {
     case sessionDied(detail: String)
     /// A `result` event arrived carrying no usable text.
     case unusableOutput
+    /// **The run's piece closed and its notes had nowhere to land** (#155 E1,
+    /// D2): trashed or moved away mid-run, or refused by posture when the
+    /// answer came back — or gone before the run could start (L1). Nothing is
+    /// filed: the standing report, the check marker and the round number stay
+    /// as they were. `title` is the piece's, captured at the keystroke.
+    case pieceClosed(title: String)
 }
 
 extension CompilerRunFailure {

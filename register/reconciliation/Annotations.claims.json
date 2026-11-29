@@ -1495,5 +1495,22 @@
    "property_test": null
   },
   "fix_history": "Hardening 2026-11-17 (Task 6, #148 D1): a refused body save left the empty note it had just created in Research, and a retried inbox promotion made a second one; the note is now taken back before the error is thrown. The coordinator's call, not Denver's. Fix round 1 the same day (task review): bytes landing between the emptiness check and the trash were permanently deleted with the entry; the trashed file is now sized again and such an entry stays in the Trash. A cleanup failing after the trash said the note was left in Research; it now says it was moved to the Trash. The chapter link goes after the trash, and an unreadable size is not called outside bytes. Final-review fix wave the same day: a take-back during a piece move trashed the row only and orphaned the empty file that travelled with its folder; a note in flight is now left in Research. The take-back's sentences dropped the refusal's contradictory “, so it is as it was”."
+ },
+ {
+  "claim_id": "M5-AN-093",
+  "scope": "CompilerOrchestrator.finish / Environment.landOnClosedPiece — a check or round whose piece closed mid-run",
+  "kind": "POSTCONDITION",
+  "statement": "A compiler check or round whose piece is closed between the send and the answer (a tree click closes it) still lands its notes on that piece: the answer is parsed against, and minted into, the piece's current op-log state through the closed-piece door MCP's annotation tools use (`withAnnotationDocument`, which loads through `DocumentStore.loadManuscript` as the assistant), after asking the settled posture whether the assistant may annotate. The piece is not registered open and not shown, and the transient document is closed, awaited, before the run ends. The mint is the open piece's (`mintCompilerNotes`), so its dedupe backstop refuses a finding already open on the piece exactly as it does for an open one. When the piece cannot be loaded (trashed, moved away, refused by posture or the permit) the run is not filed: the standing report, the check marker and the round number stay as they were, and the run state is `.failed(.pieceClosed(title:))`, whose sentence is “<title>” closed before the check came back, and its notes couldn't be added. Run it again from the piece. A piece that closes before the run starts (during the burst flush or a round's posture wait) fails the same way instead of being dropped silently. These are the coordinator's calls on Denver's behalf (hardening 2026-11-29, D1 and D2), to confirm at smoke.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/CompilerClosedPieceTests.swift: test_aCheckWhosePieceClosedMidRunLandsItsNotesOnThePiece, test_aCheckWhosePieceWasTrashedMidRunIsNotFiled, test_aRoundWhosePieceWasTrashedMidRunSpendsNoRoundNumber, test_aRoundWhosePieceClosesDuringThePostureWaitSaysSo, test_theLandingPathDoesNotMintAFindingAlreadyOpenOnThePiece, test_thePieceClosedSentenceNamesThePiece"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — the coordinator's call on Denver's behalf, hardening 2026-11-29 (D1, D2), not Denver's",
+  "reachability": "LIVE — ⌘R / ⌃⌘R, then a tree click, the head's \"Open the piece…\" line, or a Book-list row click before the answer",
+  "evidence": {
+   "property_test": null
+  },
+  "fix_history": "Hardening 2026-11-29 (#155 E1, L1): a run whose piece closed mid-run parsed against a document that was gone, dropped every anchored finding, minted nothing, and still filed the near-empty report and advanced the marker (a round spent its number on a 0-note record); a press whose piece closed during the burst flush or posture wait was dropped silently after the flash."
  }
 ]
