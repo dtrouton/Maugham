@@ -569,30 +569,44 @@ extension Document {
         // op after the pending file's basis that already carries EXACTLY the
         // pending text for its paragraph.
         //
-        // **By text, not by paragraph alone** (#152 I1). A file can be stale
-        // and still the newer copy: an autosave during a burst's append stamps
-        // the pre-burst basis over text typed after the burst's snapshot, and
-        // a crash inside that append leaves exactly that file beside the op.
-        // Skipping by paragraph id threw those words away; nothing else holds
-        // them. Text equality is the one case where skipping provably loses
-        // nothing. When the texts differ the log cannot say which is newer, so
-        // the pending text is recovered: if it is the older one (a max-burst
-        // fired inside the 750 ms debounce, then the crash), the fold restores
-        // a slightly earlier text as the newest op, and the burst's text stays
-        // in the history the writer can restore (RULING-24: every change to
-        // the work is retained).
+        // **By text, then by time** (#152 I1, and its ruling). A file can be
+        // stale and still the newer copy: an autosave during a burst's append
+        // stamps the pre-burst basis over text typed after the burst's
+        // snapshot, and a crash inside that append leaves exactly that file
+        // beside the op. So, for a paragraph this device wrote after the basis:
+        //   - the same text as one of those ops → skip (a duplicate);
+        //   - a different text → recover only if the file was WRITTEN at or
+        //     after the newest such op was MINTED (I1's shape: the file holds
+        //     what was typed after the burst's snapshot); otherwise skip (Q6's
+        //     shape: the file predates the burst, whose text is newer).
+        // The comparison is this device's own clock against itself — the
+        // file's `writtenAt` and the ULID time of ops this device minted —
+        // never another device's. A tie recovers: within one millisecond the
+        // order is unknown, and the pending text may be held nowhere else
+        // while the op's stays in the history. A legacy file (no `writtenAt`)
+        // keeps the text rule alone: a different text is recovered.
         var skippedForNewerOwnOp = false
         var recoveredChanges = pending.snapshot()
         if basisStale, let pendingBasis {
             var newerOwnText: [String: Set<String>] = [:]
+            var newestOwnMint: [String: UInt64] = [:]
             // opId is a ULID, compared lexically: the ordering the basis is minted with.
             for op in ops where op.opId > pendingBasis && op.device == emissionDevice {
+                let minted = ULID.timestampMillis(of: op.opId) ?? 0
                 for change in op.changes {
                     newerOwnText[change.paragraphId, default: []].insert(change.next)
+                    newestOwnMint[change.paragraphId] = max(
+                        newestOwnMint[change.paragraphId] ?? 0, minted)
                 }
             }
-            let kept = recoveredChanges.filter {
-                !(newerOwnText[$0.paragraphId]?.contains($0.next) ?? false)
+            let writtenAt = pending.writtenAtMillis
+            let kept = recoveredChanges.filter { change in
+                guard let texts = newerOwnText[change.paragraphId] else { return true }
+                if texts.contains(change.next) { return false }
+                guard let writtenAt, let minted = newestOwnMint[change.paragraphId] else {
+                    return true
+                }
+                return writtenAt >= minted
             }
             skippedForNewerOwnOp = kept.count != recoveredChanges.count
             recoveredChanges = kept

@@ -22,7 +22,8 @@ import MaughamCore
 /// are abandoned by design — the buffer is ephemeral crash-recovery state (real
 /// edits already hit the op log at each burst boundary), so no migration.
 ///
-/// The on-disk payload is a single JSON object `{ basis?, changes, sequence }`
+/// The on-disk payload is a single JSON object `{ basis?, changes, sequence, writtenAt? }`
+/// (`writtenAt`, this device's wall-clock ms at the write, #152 I1 ruling)
 /// (ADR 0019; `basis` added Issue 2b, 2026-07-01): the durable paragraph order
 /// travels WITH the un-bursted changes, so a hard-crash mid-reorder recovers from
 /// the op-log domain alone — the `.md` is no longer needed to reconstruct
@@ -112,9 +113,21 @@ public final class PendingBuffer {
         let sequence: [String]
         let changes: [Op.ParagraphChange]
         let basis: String?
+        /// When this file was written, in this device's wall-clock unix
+        /// milliseconds (#152 I1 ruling). Every write stamps it; a file from
+        /// before the field decodes it as nil.
+        let writtenAt: UInt64?
     }
 
-    public func flushToDisk() async throws {
+    /// When the file this instance last read was written (`DiskState
+    /// .writtenAt`), nil for a legacy file or before any read. The load's
+    /// stale-basis fold compares it with the ULID time of this device's own
+    /// later ops to tell which copy of a paragraph is newer.
+    public private(set) var writtenAtMillis: UInt64?
+
+    /// `writtenAt` is the stamp the file records; tests pass an earlier one to
+    /// build a file that predates an op.
+    public func flushToDisk(writtenAt: Date = Date()) async throws {
         let url = try file()
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -122,7 +135,8 @@ public final class PendingBuffer {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let state = DiskState(
-            sequence: seq, changes: snapshot(), basis: basisOpId)
+            sequence: seq, changes: snapshot(), basis: basisOpId,
+            writtenAt: UInt64(max(0, (writtenAt.timeIntervalSince1970 * 1000).rounded(.down))))
         let bytes = try enc.encode(state)
         try bytes.write(to: url, options: .atomic)
         lastKnownBytes = bytes
@@ -191,6 +205,7 @@ public final class PendingBuffer {
         }
         seq = state.sequence
         basisOpId = state.basis
+        writtenAtMillis = state.writtenAt
         for change in state.changes { buffer[change.paragraphId] = change }
         return .loaded
     }
