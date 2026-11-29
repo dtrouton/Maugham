@@ -342,12 +342,10 @@ struct ResolvePane: View {
     /// keyed on; nil at every source scope. A piece's has no problems and no
     /// imprint: those are the book's.
     private var editionKey: ResolveEditionKey? {
-        guard let language = scope.translationLanguage else { return nil }
+        guard scope.translationLanguage != nil else { return nil }
         let isEdition = scope.editionLanguage != nil
         return ResolveEditionKey(
             scope: scope,
-            roundsModified: ResolveEditionKey.modified(
-                TranslationRoundStore.fileURL(language: language, in: store.url)),
             heard: editionHeard,
             problems: isEdition
                 ? publishCentre.map { ResolveEditionItems.stoppingProblems($0.compileRunner.state) } ?? []
@@ -605,6 +603,12 @@ struct ResolvePane: View {
             editionReadScope = key.scope
             held = ResolveEditionItems.replacing(held, with: editionItems)
             regroup(scope: scope)
+        }
+        // A permit arriving, a promotion or a demotion changes what a row
+        // offers with no change to the list: the verbs follow the posture
+        // epoch, not only a regroup (#155 L4).
+        .onChange(of: documentStore.postureEpoch) { _, _ in
+            rebuildEditionVerbs()
         }
         .onProjectEvent(.maughamDesignProposalsChanged, url: store.url, window: window) { _ in
             editionHeard &+= 1

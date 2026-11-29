@@ -497,19 +497,15 @@ enum ResolveEditionItems {
 }
 
 /// **What an edition's list is re-read on** (`ResolvePane`'s edition task):
-/// the edition, its pieces, the ledger's date, the proposals heard, the
+/// the edition, its pieces, the events heard (a round's record written,
+/// proposals changed), the
 /// compile's problems and the verbs that changed a record.
 struct ResolveEditionKey: Equatable {
     let scope: ResolveScope
-    let roundsModified: Date?
     let heard: Int
     let problems: [TectonicLogParser.Diagnostic]
     /// The imprint the window stands on — what Run Whole Book runs.
     var imprint: String? = nil
-
-    static func modified(_ url: URL) -> Date? {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-    }
 }
 
 // MARK: - What the rows act through
