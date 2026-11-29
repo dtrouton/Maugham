@@ -79,11 +79,20 @@ enum ResolveNavigation {
         return docIds.contains(docId)
     }
 
+    /// The annotation event's payload: the note, its paragraph, and its
+    /// piece (`doc_id`) — an editor that is not showing that piece ignores it,
+    /// and the window holds the span for the one that loads it.
+    static func annotationPayload(for note: ProjectAnnotation) -> [String: Any] {
+        var info: [String: Any] = ["annotation_id": note.annotation.id,
+                                   ManuscriptNavigation.docIdKey: note.docId]
+        if let pid = note.annotation.paragraphId { info[paragraphIdKey] = pid }
+        return info
+    }
+
     private static func post(_ item: ResolveItem, payload: [String: Any]?) {
         if case .note(let note) = item, !DocumentClass.isFigureDocId(note.docId) {
-            var info: [String: Any] = ["annotation_id": note.annotation.id]
-            if let pid = note.annotation.paragraphId { info[paragraphIdKey] = pid }
-            MaughamEvent.post(.maughamNavigateToAnnotation, to: .keyWindow, payload: info)
+            MaughamEvent.post(.maughamNavigateToAnnotation, to: .keyWindow,
+                              payload: annotationPayload(for: note))
         }
         guard let payload else { return }
         MaughamEvent.post(.maughamNavigateToParagraph, to: .keyWindow, payload: payload)

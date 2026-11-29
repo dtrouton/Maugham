@@ -15,28 +15,33 @@ extension EditorCoordinator {
     /// resolved set — e.g. review is off) falls back to scrolling to the
     /// paragraph (the legacy behaviour). Selecting a range in review mode is
     /// fine: the read-only membrane blocks EDITS, not selection.
+    @discardableResult
     func navigateToAnnotation(
         id: String, fallbackParagraphId: String?, in textView: NSTextView
-    ) {
+    ) -> NSRange? {
         forceFoldFigureGrid(.navigation)   // the jump wins over an expanded grid
         let length = (textView.string as NSString).length
-        if let mark = resolvedReviewMarks.first(where: { $0.id == id }),
-           let range = mark.absoluteRange,
+        // The resolved marks exist only once review has been entered; a piece
+        // that has just loaded asks the provider directly.
+        let span = resolvedReviewMarks.first(where: { $0.id == id })?.absoluteRange
+            ?? reviewAnnotationsProvider?().first(where: { $0.id == id }).flatMap(absoluteSpan(of:))
+        if let range = span,
            range.location >= 0, range.location + range.length <= length {
             textView.setSelectedRange(range)
             textView.scrollRangeToVisible(range)
             textView.window?.makeFirstResponder(textView)
-            return
+            return range
         }
         // Fallback: paragraph start (length-0 cursor), mirroring the legacy
         // `.maughamNavigateToParagraph` handler.
         guard let pid = fallbackParagraphId,
               let range = paragraphRangeNow(pid),
               range.location >= 0, range.location + range.length <= length
-        else { return }
+        else { return nil }
         textView.setSelectedRange(NSRange(location: range.location, length: 0))
         textView.scrollRangeToVisible(range)
         textView.window?.makeFirstResponder(textView)
+        return range
     }
 
     /// **A project-find match selected** (`.maughamFindMatchSelected`, after
@@ -130,6 +135,8 @@ extension EditorCoordinator {
         switch place.target {
         case .paragraph(let id, let offset):
             landed = landOnParagraph(id, offset: offset, in: textView)
+        case .annotation(let id, let paragraphId):
+            landed = navigateToAnnotation(id: id, fallbackParagraphId: paragraphId, in: textView)
         case .line(let location):
             // A source location: past the end only of the source, which a
             // translated surface cannot say (`navigateToLine` maps and clamps).

@@ -62,7 +62,7 @@ final class PendingPlaceTests: XCTestCase {
     /// The editor loading `docId` — a fresh `EditorSurface`, as `EditorHost`'s
     /// `.id(path)` makes one per document — over the window's `control`.
     private func load(_ docId: String?, control: EditorControl,
-                      secondEditor: Bool = false) throws -> Mounted {
+                      secondEditor: Bool = false, annotations: [Annotation] = []) throws -> Mounted {
         let box = Box(Self.text)
         let binding = Binding(get: { box.text }, set: { box.text = $0 })
         var configuration = EditorSurfaceConfiguration(
@@ -74,6 +74,11 @@ final class PendingPlaceTests: XCTestCase {
         configuration.paragraphProviders.documentId = docId
         configuration.paragraphProviders.paragraphRangeProvider = { ranges[$0] }
         configuration.isSecondEditorInItsWindow = secondEditor
+        configuration.reviewProviders.reviewAnnotationsProvider = { annotations }
+        configuration.reviewProviders.reviewParagraphRangeProvider = { ranges[$0] }
+        configuration.reviewProviders.reviewParagraphTextProvider = { id in
+            Self.ids.firstIndex(of: id).map { Self.text.components(separatedBy: "\n\n")[$0] }
+        }
         let window = TestWindow.mount(EditorSurface(text: binding, configuration: configuration),
                                       size: CGSize(width: 700, height: 500),
                                       as: KeyTestWindow.self)
@@ -245,6 +250,83 @@ final class PendingPlaceTests: XCTestCase {
         XCTAssertNil(control.mountedDocumentId)
         let manuscript = try load(Self.pieceB, control: control)
         XCTAssertEqual(manuscript.caret, Self.target.location)
+    }
+
+    // MARK: - A note's span (L6, #155)
+
+    /// "paragraph" in the target paragraph: graphemes 7..<16.
+    private static let note = Annotation(
+        id: "n1", kind: .comment, paragraphId: "c3d4", body: "b", suggestedText: nil, priorText: nil,
+        createdAt: Date(timeIntervalSince1970: 1_700_000_000), createdBySession: nil, status: .open,
+        userResponse: nil, resolvedAt: nil, isStale: false, resolvedSpanRange: 7..<16)
+    private static var span: NSRange { NSRange(location: target.location + 7, length: 9) }
+
+    /// The row's two posts, as `ResolveNavigation` makes them, through the
+    /// window's receivers: the annotation's, then the paragraph's.
+    @discardableResult
+    private func clickTheNote(on docId: String, current: WindowSubject, control: EditorControl) -> WindowSubject {
+        let row = ProjectAnnotation(docId: docId, annotation: Self.note)
+        ManuscriptNavigation.holdingTheAnnotation(
+            payload: ResolveNavigation.annotationPayload(for: row), structure: Self.structure, control: control)
+        return request(Self.paragraph("c3d4", in: docId), current: current, control: control)
+    }
+
+    /// 1. The annotation event names its piece.
+    func test_theAnnotationEventCarriesItsPiecesDocId() {
+        let row = ProjectAnnotation(docId: Self.pieceB, annotation: Self.note)
+        let payload = ResolveNavigation.annotationPayload(for: row)
+        XCTAssertEqual(payload[ManuscriptNavigation.docIdKey] as? String, Self.pieceB)
+        XCTAssertEqual(payload["annotation_id"] as? String, "n1")
+        XCTAssertEqual(payload["paragraph_id"] as? String, "c3d4")
+    }
+
+    /// 2. An editor showing another piece does nothing with the event.
+    func test_anAnnotationEventForAnotherPieceMovesNothing() throws {
+        let m = try load(Self.pieceA, control: EditorControl(), annotations: [Self.note])
+        m.window.makeFirstResponder(m.textView)
+        let before = m.textView.selectedRange()
+        let row = ProjectAnnotation(docId: Self.pieceB, annotation: Self.note)
+        MaughamEvent.post(.maughamNavigateToAnnotation, to: .keyWindow,
+                          payload: ResolveNavigation.annotationPayload(for: row))
+        XCTAssertEqual(m.textView.selectedRange(), before, "B's note is not A's to select")
+
+        let mine = ProjectAnnotation(docId: Self.pieceA, annotation: Self.note)
+        MaughamEvent.post(.maughamNavigateToAnnotation, to: .keyWindow,
+                          payload: ResolveNavigation.annotationPayload(for: mine))
+        XCTAssertEqual(m.textView.selectedRange(), Self.span, "control: its own note's span is selected")
+    }
+
+    /// 3. A note on a piece that is not open: held through the paragraph
+    /// event that follows, selected when the piece loads, taken once.
+    func test_aNoteOnAnUnopenedPieceSelectsItsSpanAfterTheLoad() throws {
+        let control = EditorControl()
+        let next = clickTheNote(on: Self.pieceB, current: Self.overTheCanvas, control: control)
+        XCTAssertEqual(next.open, .item(Self.pieceB), "premise: the piece opens")
+        XCTAssertEqual(control.pendingPlace,
+                       .init(docId: Self.pieceB, target: .annotation(id: "n1", paragraphId: "c3d4")),
+                       "the paragraph event leaves the finer place alone")
+
+        let m = try load(Self.pieceB, control: control, annotations: [Self.note])
+        XCTAssertEqual(m.textView.selectedRange(), Self.span, "the span, not the paragraph's start")
+        XCTAssertNil(control.pendingPlace, "taken once")
+    }
+
+    /// The span does not resolve (a stale note): the paragraph's start.
+    func test_aNoteWhoseSpanIsGoneLandsOnItsParagraph() throws {
+        let control = EditorControl()
+        clickTheNote(on: Self.pieceB, current: Self.overTheCanvas, control: control)
+        let m = try load(Self.pieceB, control: control, annotations: [])
+        XCTAssertEqual(m.textView.selectedRange(), NSRange(location: Self.target.location, length: 0))
+    }
+
+    /// The editor already has the piece: nothing is held.
+    func test_aNoteOnTheOpenPieceHoldsNothing() throws {
+        let control = EditorControl()
+        _ = try load(Self.pieceB, control: control, annotations: [Self.note])
+        clickTheNote(on: Self.pieceB,
+                     current: WindowSubject(open: .item(Self.pieceB), faces: .item(Self.pieceB)),
+                     control: control)
+        XCTAssertNil(control.pendingPlace)
     }
 
     // MARK: - Fix round 1

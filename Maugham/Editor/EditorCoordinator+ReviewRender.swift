@@ -65,23 +65,12 @@ extension EditorCoordinator {
                 ? ann.author!.displayName
                 : (ann.author?.sourceKind == .claude ? "Claude" : "Reviewer")
 
-            var absolute: NSRange?
             var railAnchor = 0
-
-            if let pid = ann.paragraphId,
-               let paraRange = reviewParagraphRangeProvider?(pid) {
+            if let pid = ann.paragraphId, let paraRange = reviewParagraphRangeProvider?(pid) {
                 railAnchor = paraRange.location
-                if let grapheme = ann.resolvedSpanRange,
-                   let paraText = reviewParagraphTextProvider?(pid),
-                   let utf16 = ReviewSpanCapture.graphemeRangeToUTF16(grapheme, in: paraText),
-                   utf16.length > 0 {
-                    let abs = NSRange(
-                        location: paraRange.location + utf16.location,
-                        length: utf16.length)
-                    absolute = abs
-                    railAnchor = abs.location
-                }
             }
+            let absolute = absoluteSpan(of: ann)
+            if let absolute { railAnchor = absolute.location }
 
             marks.append(ResolvedReviewMark(
                 id: ann.id,
@@ -102,6 +91,18 @@ extension EditorCoordinator {
            !marks.contains(where: { $0.id == selected }) {
             clearReviewCardSelection()
         }
+    }
+
+    /// An annotation's span in the display string, nil for a paragraph-level
+    /// or stale one. Pure: reads the providers, writes nothing.
+    func absoluteSpan(of ann: Annotation) -> NSRange? {
+        guard let pid = ann.paragraphId,
+              let paraRange = reviewParagraphRangeProvider?(pid),
+              let grapheme = ann.resolvedSpanRange,
+              let paraText = reviewParagraphTextProvider?(pid),
+              let utf16 = ReviewSpanCapture.graphemeRangeToUTF16(grapheme, in: paraText),
+              utf16.length > 0 else { return nil }
+        return NSRange(location: paraRange.location + utf16.location, length: utf16.length)
     }
 
     /// Install the overlays if missing and reconcile their visibility with the
