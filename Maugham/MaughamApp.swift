@@ -49,6 +49,9 @@ struct MaughamApp: App {
         // ⌘Q waits for every open project's stores to close, bounded
         // (`QuitCoordinator`, asked by the delegate before `willTerminate`).
         MaughamAppDelegate.quit = QuitCoordinator(closers: { sessions.quitClosers() })
+        // Once the quit has begun, no new project lease and no MCP tool call
+        // (#152 Q7); the router is wired in `registerTools`.
+        sessions.isQuitting = { MaughamAppDelegate.quit?.hasBegun ?? false }
 
         // On app termination, tell every window (the services' quit arms,
         // the MCP server's stop). The stores were closed before this, by the
@@ -325,6 +328,8 @@ struct MaughamApp: App {
         // Dev-only privileged test tools for Claude Code (absent from stable).
         TestMCPToolCatalog.register(router: router, registry: registry)
         #endif
+
+        router.isQuitting = { MaughamAppDelegate.quit?.hasBegun ?? false }
 
         // MCP protocol layer — Claude Desktop and other MCP clients require these.
         router.register(method: MCPInitializeHandler.method) { params in

@@ -86,6 +86,16 @@ final class ProjectSessionRegistry {
     /// test that does not care.
     @ObservationIgnored private let mcp: ProjectRegistry?
 
+    /// Whether the app is quitting (`QuitCoordinator.hasBegun`); while it is,
+    /// `acquire` refuses (#152 Q7). Set by the app after it builds the
+    /// coordinator; the quit's own work never goes through `acquire`.
+    @ObservationIgnored var isQuitting: @MainActor () -> Bool = { false }
+
+    /// Why an `acquire` was refused.
+    enum AcquireError: Error, Equatable {
+        case quitting
+    }
+
     init(mcp: ProjectRegistry? = nil) {
         self.mcp = mcp
     }
@@ -117,6 +127,8 @@ final class ProjectSessionRegistry {
     ) async throws -> Lease {
         let key = Self.key(for: url)
         while true {
+            // Checked each turn: a quit may begin while a close is waited out.
+            if isQuitting() { throw AcquireError.quitting }
             if let close = closing[key] {
                 await close.value
                 // Cleared here as well as by the release that started it:

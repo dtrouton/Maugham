@@ -13,6 +13,12 @@ public final class MCPRouter {
 
     private var handlers: [String: Handler] = [:]
 
+    /// Whether the app is quitting (`QuitCoordinator.hasBegun`); while it is,
+    /// `tools/call` answers every call with `quittingMessage` (#152 Q7).
+    public var isQuitting: @MainActor () -> Bool = { false }
+
+    public static let quittingMessage = "Maugham is quitting; try again after it relaunches."
+
     public init() {}
 
     public func register(method: String, handler: @escaping Handler) {

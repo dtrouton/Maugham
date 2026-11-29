@@ -27,6 +27,11 @@ public enum MCPToolsCallHandler {
             // Protocol-level: malformed tools/call envelope. Stays as JSON-RPC.
             throw MCPError.invalidArgument("name and arguments required")
         }
+        // A quit has begun: the stores are closing, so no tool may open one.
+        if router.isQuitting() {
+            return try errorEnvelope(.init(
+                error: "maugham_quitting", message: MCPRouter.quittingMessage))
+        }
         // Re-encode arguments as Data for the underlying handler.
         let argsData: Data?
         if let args = params.arguments {
