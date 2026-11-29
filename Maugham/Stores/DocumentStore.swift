@@ -830,6 +830,17 @@ public final class DocumentStore {
         return store
     }
 
+    /// **App quit's first phase for this project** (#152 Q5): every open
+    /// Document's burst and pending mirror reach disk, and nothing seals.
+    /// `ProjectSession.flushForQuit` runs it for every open project before
+    /// any `close(forQuit:)`; the close's own first pass then finds nothing
+    /// left, or catches a Document opened in between.
+    public func flushForQuit() async {
+        for doc in Array(openDocuments.values) {
+            await doc.flushForQuit()
+        }
+    }
+
     /// `forQuit` is ⌘Q's close (`ProjectSession.closeForQuit`): every
     /// Document closes without segment rotation (D3, #152 Q4; see
     /// `Document.close(rotatingSegments:)`). Any other close rotates.

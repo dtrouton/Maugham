@@ -1933,11 +1933,18 @@ public final class Document {
     public func flushForQuit() async {
         guard !isClosed, closeWaiters == nil, !isReadOnlyRecovery else { return }
         if let running = quitFlush { await running.value; return }
-        let flush = Task { @MainActor in _ = await self.flushBeforeSeal() }
+        let flush = Task { @MainActor in
+            await self.quitFlushWillRunForTesting?()
+            _ = await self.flushBeforeSeal()
+        }
         quitFlush = flush
         await flush.value
         quitFlush = nil
     }
+
+    /// Test seam: awaited at the start of a quit flush, so a test can make
+    /// one book's flush slow and watch another's seal. Nil in production.
+    @ObservationIgnored internal var quitFlushWillRunForTesting: (@MainActor () async -> Void)?
 
     /// Non-nil while `flushForQuit` runs; a close awaits it before its own.
     @ObservationIgnored private var quitFlush: Task<Void, Never>?

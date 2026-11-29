@@ -215,13 +215,31 @@ final class ProjectSessionRegistry {
         if closing[key] == close { closing[key] = nil }
     }
 
-    /// **App quit's closers** (`QuitCoordinator`): one per open project —
-    /// its stores' close (`ProjectSession.closeForQuit`) — and one per close
-    /// already in flight (a window shut just before ⌘Q), which is waited
-    /// for, never started again. Empty with no project open.
+    /// **App quit's closers** (`QuitCoordinator`): one for every open
+    /// project together, and one per close already in flight (a window shut
+    /// just before ⌘Q), which is waited for, never started again. Empty with
+    /// no project open.
+    ///
+    /// **Two phases across projects** (#152 Q5): every open project's
+    /// `flushForQuit` (figure windows, then every Document's burst and
+    /// pending mirror) finishes before any project's `closeForQuit` begins,
+    /// so no Document in any book seals while another book's last typing is
+    /// only in memory. Projects run side by side within each phase, and
+    /// `QuitCoordinator`'s bound covers both. A close already in flight is
+    /// not a quit close and seals on its own schedule.
     func quitClosers() -> [QuitCoordinator.Closer] {
-        entries.values.map { entry in { await entry.session.closeForQuit() } }
-            + closing.values.map { close in { await close.value } }
+        let sessions = entries.values.map(\.session)
+        let open: [QuitCoordinator.Closer] = sessions.isEmpty ? [] : [{
+            let flushes = sessions.map { session in
+                Task { @MainActor in await session.flushForQuit() }
+            }
+            for flush in flushes { await flush.value }
+            let closes = sessions.map { session in
+                Task { @MainActor in await session.closeForQuit() }
+            }
+            for close in closes { await close.value }
+        }]
+        return open + closing.values.map { close in { await close.value } }
     }
 
     /// App quit: ends every warm `claude` session of every open project —

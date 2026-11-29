@@ -22,9 +22,9 @@ final class QuitCloseTests: XCTestCase {
 
     private func loadRegistered(
         _ name: String, in store: DocumentStore,
-        device: String = "t"
+        device: String = "t", project: URL? = nil
     ) async throws -> Document {
-        let url = projectURL.appendingPathComponent(name)
+        let url = (project ?? projectURL).appendingPathComponent(name)
         try "First paragraph.\n\nSecond paragraph."
             .write(to: url, atomically: true, encoding: .utf8)
         let doc = try await Document.load(
@@ -36,10 +36,11 @@ final class QuitCloseTests: XCTestCase {
 
     /// Whether `text` is on disk for `docId`: in its op log or its pending
     /// mirror, the two places a load folds words back from.
-    private func isOnDisk(_ text: String, docId: String) -> Bool {
+    private func isOnDisk(_ text: String, docId: String, project: URL? = nil) -> Bool {
+        let root = project ?? projectURL!
         let needle = Data(text.utf8)
-        var files = OpLogStore.opLogFileURLs(forDocId: docId, in: projectURL)
-        let pendingDir = projectURL.appendingPathComponent(".maugham/pending")
+        var files = OpLogStore.opLogFileURLs(forDocId: docId, in: root)
+        let pendingDir = root.appendingPathComponent(".maugham/pending")
         let pendings = (try? FileManager.default.contentsOfDirectory(
             at: pendingDir, includingPropertiesForKeys: nil)) ?? []
         files += pendings.filter { $0.lastPathComponent.hasPrefix(docId) }
@@ -76,6 +77,62 @@ final class QuitCloseTests: XCTestCase {
         let seen = try XCTUnwrap(atFirstSeal, "a close reached its seal")
         XCTAssertEqual(seen, typed.mapValues { _ in true },
             "every open Document's typing is on disk before the first seal")
+    }
+
+    /// The same rule across BOOKS, through ⌘Q's real path (`quitClosers()` →
+    /// `QuitCoordinator`). Book two's flush is made slow; book one's seal
+    /// must still wait for it. Closed project by project, book one sealed
+    /// while book two's typing was only in memory.
+    func test_quit_everyBooksTypingIsOnDiskBeforeAnyBookSeals() async throws {
+        let second = try await ProjectFactory.createShortStoryProject(
+            named: "Quit-two", in: TestTemp.root)
+        defer { try? FileManager.default.removeItem(at: second) }
+        let registry = ProjectSessionRegistry()
+        let one = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let two = try await registry.acquire(second, as: .reader) {
+            try await ProjectSession.open(url: second)
+        }
+        let a = try await loadRegistered("a.md", in: one.session.documentStore)
+        let b = try await loadRegistered(
+            "b.md", in: two.session.documentStore, project: second)
+        let typed: [(Document, URL, String)] = [
+            (a, projectURL, "Typed into book one before quit."),
+            (b, second, "Typed into book two before quit.")]
+        for (doc, _, text) in typed { doc.setParagraph(id: doc.sequence[0], text: text) }
+
+        var slowed = false
+        b.quitFlushWillRunForTesting = {
+            guard !slowed else { return }
+            slowed = true
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        var atFirstSeal: [String: Bool]?
+        for (doc, _, _) in typed {
+            doc.closeSealWillRunForTesting = { [unowned self] in
+                guard atFirstSeal == nil else { return }
+                var seen: [String: Bool] = [:]
+                for (d, root, text) in typed {
+                    seen[d.docId] = self.isOnDisk(text, docId: d.docId, project: root)
+                }
+                atFirstSeal = seen
+            }
+        }
+
+        let quit = QuitCoordinator(
+            closers: { registry.quitClosers() },
+            wait: { _ in try? await Task.sleep(for: .seconds(60)) })
+        let replied = expectation(description: "the quit replied")
+        XCTAssertEqual(quit.quitRequested { replied.fulfill() }, .later)
+        await fulfillment(of: [replied], timeout: 30)
+
+        let seen = try XCTUnwrap(atFirstSeal, "a close reached its seal")
+        XCTAssertEqual(seen, [a.docId: true, b.docId: true],
+            "every book's typing is on disk before any book seals")
+        XCTAssertTrue(a.isClosed && b.isClosed, "both books closed at the quit")
+        await registry.release(one)
+        await registry.release(two)
     }
 
     /// A tail over the threshold, ready to rotate at close.

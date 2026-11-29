@@ -13,9 +13,10 @@ private let quitLog = Logger(
 /// work; it cannot pre-empt synchronous work on the main thread, which runs
 /// to its end before the bound's reply can be made. What is left of that at
 /// quit is each Document's chain seal (a coordinated write per tail with
-/// unsealed lines), done after every open Document's words are already on disk
-/// (`DocumentStore.close`'s two passes); segment rotation, the unbounded
-/// one, is skipped at quit and left to the next open's sweep (D3, #152).
+/// unsealed lines), done after every open Document's words in every open
+/// project are already on disk (`ProjectSessionRegistry.quitClosers()`'s
+/// two phases); segment rotation, the unbounded one, is skipped at quit and
+/// left to the next open's sweep (D3, #152).
 ///
 /// - **One round.** A second quit request while one is pending starts no
 ///   second round and is answered `.later`: the first round's reply lets the
