@@ -92,8 +92,9 @@ final class ProjectSessionRegistry {
     @ObservationIgnored var isQuitting: @MainActor () -> Bool = { false }
 
     /// Why an `acquire` was refused.
-    enum AcquireError: Error, Equatable {
+    enum AcquireError: LocalizedError, Equatable {
         case quitting
+        var errorDescription: String? { "Maugham is quitting." }
     }
 
     init(mcp: ProjectRegistry? = nil) {

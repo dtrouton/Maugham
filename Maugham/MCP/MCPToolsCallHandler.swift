@@ -29,8 +29,7 @@ public enum MCPToolsCallHandler {
         }
         // A quit has begun: the stores are closing, so no tool may open one.
         if router.isQuitting() {
-            return try errorEnvelope(.init(
-                error: "maugham_quitting", message: MCPRouter.quittingMessage))
+            return try errorEnvelope(MCPRouter.quittingPayload)
         }
         // Re-encode arguments as Data for the underlying handler.
         let argsData: Data?

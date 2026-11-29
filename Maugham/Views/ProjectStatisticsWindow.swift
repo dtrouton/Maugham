@@ -99,6 +99,8 @@ struct ProjectStatisticsWindow: View {
             }) else { return }
             self.sessionLog = await source.loadSessionLog() ?? .empty
             rederivePractice(store: s)
+        } catch ProjectSessionRegistry.AcquireError.quitting {
+            return   // ⌘Q has begun: the window is closing, so say nothing
         } catch {
             self.loadError = error.localizedDescription
         }

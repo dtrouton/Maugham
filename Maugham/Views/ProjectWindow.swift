@@ -3378,6 +3378,9 @@ struct ProjectWindow: View {
         } catch ProjectStoreError.manifestSchemaTooNew {
             loadError = "This project was created by a newer version of "
                 + "Maugham. Update Maugham to open it."
+        } catch ProjectSessionRegistry.AcquireError.quitting {
+            // ⌘Q has begun: this window is closing, so there is nothing to show.
+            return
         } catch {
             loadError = error.localizedDescription
         }
