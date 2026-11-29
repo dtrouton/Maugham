@@ -1731,6 +1731,10 @@ public final class Document {
                     ? Op.Provenance(synthesisSource: .anchorSplice)
                     : nil)
             try await opStore.append(op)
+            if let landed = burstAppendDidLandForTesting {
+                burstAppendDidLandForTesting = nil
+                try await landed()
+            }
             appendToMirror(op)
             // Spent, whichever way it was answered: the buffer this recording
             // described has just gone out.
@@ -1780,8 +1784,26 @@ public final class Document {
             // autosave that change scheduled rewrites the file from them.
             let settled = pending.forgetEmitted(
                 changes, orderingSettled: orderingSettled)
-            if settled && mayWriteThePendingFile {
+            let mayWriteFile = mayWriteThePendingFile
+            if mayWriteFile && settled {
                 try await pending.removeFileIfUnchanged()
+            } else if mayWriteFile {
+                // **And a file left behind is re-stamped now** (#152 I1). An
+                // autosave that ran during the append stamped the PRE-burst
+                // basis (the mirror learns of this op only above), so the file
+                // it wrote claims to predate a burst its newer text actually
+                // follows. A crash before the next autosave would then load it
+                // as stale: the paragraphs this burst touched are skipped and
+                // a new one recovers with no sequence. Re-persisting the
+                // forgotten-down buffer with the current order and basis makes
+                // the file say what it is.
+                pending.setSequence(self.sequence, basis: currentFoldBasis)
+                do {
+                    try await pending.flushToDisk()
+                } catch {
+                    documentLog.error(
+                        "pending mirror re-stamp after a burst failed for doc \(self.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
             }
             // Inline tasks are derived from paragraph text — any pending
             // typing change may have added/removed/toggled a `- [ ]` line, and
@@ -1908,6 +1930,12 @@ public final class Document {
     /// Test seam: awaited after close's seals and before its final drain, so
     /// a test can land a late autosave there. Nil in production.
     @ObservationIgnored internal var closeWillFinishForTesting: (@MainActor () async -> Void)?
+
+    /// Test seam: awaited in `flushBurstNow` after its op is on disk and before
+    /// the mirror learns of it, so a test can run an autosave (or a crash's
+    /// reload) in the window where `currentFoldBasis` is still the pre-burst op
+    /// (#152 I1). Nil in production.
+    @ObservationIgnored internal var burstAppendDidLandForTesting: (@MainActor () async throws -> Void)?
 
     /// Test seam: awaited just before close's chain seal, so a test can hold
     /// one Document at its seal and look at the others (#152 Q5). Nil in

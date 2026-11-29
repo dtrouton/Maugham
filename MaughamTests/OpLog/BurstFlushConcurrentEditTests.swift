@@ -147,4 +147,58 @@ final class BurstFlushConcurrentEditTests: XCTestCase {
         XCTAssertEqual(after, before, "a settled buffer must not be emitted again")
         await doc.close()
     }
+
+    // MARK: - #152 I1 (T1 × T3): an autosave inside the append, then a crash
+
+    /// An autosave during the append stamps the PRE-burst basis and writes P's
+    /// newer text and the new paragraph N. The flush leaves that file (the
+    /// buffer is unsettled), so it must leave it with a CURRENT basis: a crash
+    /// before the next autosave reloads from it, and a stale basis had the
+    /// load skip P (this device's burst touched it) and recover N with no
+    /// sequence, an orphan.
+    func test_anAutosaveInsideTheAppendThenACrashKeepsTheTypingAndTheReturn() async throws {
+        let (_, url) = try makeTestProject(
+            prefix: "BFC", initialMd: "Alpha.\n\nBravo.")
+        let doc = try await Document.load(
+            url: url, device: "m", session: "s1", presenter: nil)
+        doc.setFullText("Alpha one.\n\nBravo.")
+        doc.burstAppendDidLandForTesting = {
+            doc.setFullText("Alpha one two.\n\nBravo.\n\nCharlie.")
+            try await doc.performAutosave()
+        }
+        try await doc.flushBurstNow()
+
+        // The crash: no close, no further autosave; the next launch loads.
+        let reloaded = try await Document.load(
+            url: url, device: "m", session: "s2", presenter: nil)
+        XCTAssertEqual(reloaded.displayText, "Alpha one two.\n\nBravo.\n\nCharlie.",
+            "the words and the Return made during the append survive a crash after it")
+        await reloaded.close()
+        await doc.close()
+    }
+
+    /// The same autosave, and the crash comes INSIDE the append: the burst is
+    /// on disk, the file still has the pre-burst basis, and it holds newer
+    /// text for a paragraph the burst touched. The load must recover that text
+    /// rather than skip it as superseded: the op's text is older.
+    func test_aCrashInsideTheAppendRecoversTextNewerThanTheBurst() async throws {
+        let (_, url) = try makeTestProject(
+            prefix: "BFC", initialMd: "Alpha.\n\nBravo.")
+        let doc = try await Document.load(
+            url: url, device: "m", session: "s1", presenter: nil)
+        doc.setFullText("Alpha one.\n\nBravo.")
+        var reloadedText: String?
+        doc.burstAppendDidLandForTesting = {
+            doc.setFullText("Alpha one two.\n\nBravo.")
+            try await doc.performAutosave()
+            let reloaded = try await Document.load(
+                url: url, device: "m", session: "s2", presenter: nil)
+            reloadedText = reloaded.displayText
+            await reloaded.close()
+        }
+        try await doc.flushBurstNow()
+        XCTAssertEqual(reloadedText, "Alpha one two.\n\nBravo.",
+            "text typed during the append is newer than the burst and must be recovered")
+        await doc.close()
+    }
 }

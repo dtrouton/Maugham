@@ -564,18 +564,36 @@ extension Document {
 
         // #152 Q6: a stale pending file can still hold a change this device
         // has since emitted (a burst appended, the crash before the file was
-        // cleared or rewritten). Folding it would re-assert the older text over
-        // the newer op, so a recovered change is skipped when THIS device wrote
-        // an op for its paragraph after the pending file's basis.
+        // cleared or rewritten). Folding it would only re-assert that text as
+        // a new op, so a recovered change is skipped when THIS device wrote an
+        // op after the pending file's basis that already carries EXACTLY the
+        // pending text for its paragraph.
+        //
+        // **By text, not by paragraph alone** (#152 I1). A file can be stale
+        // and still the newer copy: an autosave during a burst's append stamps
+        // the pre-burst basis over text typed after the burst's snapshot, and
+        // a crash inside that append leaves exactly that file beside the op.
+        // Skipping by paragraph id threw those words away; nothing else holds
+        // them. Text equality is the one case where skipping provably loses
+        // nothing. When the texts differ the log cannot say which is newer, so
+        // the pending text is recovered: if it is the older one (a max-burst
+        // fired inside the 750 ms debounce, then the crash), the fold restores
+        // a slightly earlier text as the newest op, and the burst's text stays
+        // in the history the writer can restore (RULING-24: every change to
+        // the work is retained).
         var skippedForNewerOwnOp = false
         var recoveredChanges = pending.snapshot()
         if basisStale, let pendingBasis {
-            var newerOwn = Set<String>()
+            var newerOwnText: [String: Set<String>] = [:]
             // opId is a ULID, compared lexically: the ordering the basis is minted with.
             for op in ops where op.opId > pendingBasis && op.device == emissionDevice {
-                for change in op.changes { newerOwn.insert(change.paragraphId) }
+                for change in op.changes {
+                    newerOwnText[change.paragraphId, default: []].insert(change.next)
+                }
             }
-            let kept = recoveredChanges.filter { !newerOwn.contains($0.paragraphId) }
+            let kept = recoveredChanges.filter {
+                !(newerOwnText[$0.paragraphId]?.contains($0.next) ?? false)
+            }
             skippedForNewerOwnOp = kept.count != recoveredChanges.count
             recoveredChanges = kept
         }

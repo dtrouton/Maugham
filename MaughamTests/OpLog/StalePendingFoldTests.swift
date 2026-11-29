@@ -3,8 +3,9 @@ import XCTest
 @testable import Maugham
 
 /// #152 Q6: a pending file whose basis predates this device's own later op
-/// must not re-assert its older text over that op. This is the crash window
-/// between a burst's append and the pending file's rewrite or removal.
+/// must not fold again a text that op already carries. This is the crash
+/// window between a burst's append and the pending file's rewrite or removal.
+/// The skip is by text (#152 I1): a differing text may be the newer one.
 @MainActor
 final class StalePendingFoldTests: XCTestCase {
 
@@ -13,7 +14,7 @@ final class StalePendingFoldTests: XCTestCase {
             .filter { $0.provenance?.synthesisSource == .pendingRecovery }
     }
 
-    func test_aStalePendingChangeNeverOverwritesThisDevicesNewerOp() async throws {
+    func test_aStalePendingChangeThisDevicesNewerOpAlreadyCarriesIsNotFoldedAgain() async throws {
         let (project, url) = try makeTestProject(
             prefix: "SPF", initialMd: "Alpha.\n\nBravo.")
         let docId: String
@@ -35,16 +36,19 @@ final class StalePendingFoldTests: XCTestCase {
             try await doc.flushBurstNow()
             await doc.close()
         }
-        // The crash window: a pending file from before that burst.
+        // The crash window: the pending file the autosave wrote before that
+        // burst, holding the text the burst then emitted, with the basis from
+        // before it. (A file whose text DIFFERS from the op is not proof of
+        // staleness, and is recovered: #152 I1,
+        // `BurstFlushConcurrentEditTests.test_aCrashInsideTheAppendRecoversTextNewerThanTheBurst`.)
         let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
-        pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha old.")
+        pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha new.")
         pb.setSequence(ids, basis: basis)
         try await pb.flushToDisk()
 
         let reopened = try await Document.load(
             url: url, device: "m", session: "s3", presenter: nil)
-        XCTAssertEqual(reopened.paragraph(id: ids[0]), "Alpha new.",
-            "a stale pending change must not overwrite this device's newer op")
+        XCTAssertEqual(reopened.paragraph(id: ids[0]), "Alpha new.")
         let rec = try await recoveries(project, docId)
         XCTAssertTrue(rec.flatMap(\.changes).filter { $0.paragraphId == ids[0] }.isEmpty,
             "no recovery op may be appended for the superseded paragraph")
