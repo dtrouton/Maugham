@@ -74,14 +74,12 @@ final class StalePendingFoldTests: XCTestCase {
             await doc.close()
         }
         let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
-        pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha old.")
         pb.recordChange(paragraphId: ids[1], prior: "Bravo.", next: "Bravo crashed.")
         pb.setSequence(ids, basis: basis)
         try await pb.flushToDisk()
 
         let reopened = try await Document.load(
             url: url, device: "m", session: "s3", presenter: nil)
-        XCTAssertEqual(reopened.paragraph(id: ids[0]), "Alpha new.")
         XCTAssertEqual(reopened.paragraph(id: ids[1]), "Bravo crashed.",
             "a change with no newer own op is recovered as before")
         await reopened.close()

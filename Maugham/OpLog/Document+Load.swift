@@ -571,6 +571,7 @@ extension Document {
         var recoveredChanges = pending.snapshot()
         if basisStale, let pendingBasis {
             var newerOwn = Set<String>()
+            // opId is a ULID, compared lexically: the ordering the basis is minted with.
             for op in ops where op.opId > pendingBasis && op.device == emissionDevice {
                 for change in op.changes { newerOwn.insert(change.paragraphId) }
             }
