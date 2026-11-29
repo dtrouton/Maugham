@@ -438,7 +438,10 @@ final class ResearchNoteDoor {
     /// does, and moves no reload signal. The card editor debounces its own
     /// draft, so this arrives as a flush: when the version cannot be kept it
     /// is saved anyway and said (the draft is the only other copy).
-    func saveTyped(_ itemId: String, text: String, owner: ProjectStore? = nil,
+    /// `expecting`: as `save`'s (the card editor's rename reads the card,
+    /// then writes it back typed).
+    func saveTyped(_ itemId: String, text: String, expecting: ResearchNoteExpectation? = nil,
+                   owner: ProjectStore? = nil,
                    in store: DocumentStore) async -> ResearchNoteSave {
         if let entry = pending.removeValue(forKey: itemId) {
             entry.timer?.cancel()
@@ -446,7 +449,7 @@ final class ResearchNoteDoor {
                               source: .editorFlush, owner: owner, in: store)
         }
         return await enqueue(itemId, text: text, by: .writer, restoring: nil,
-                             source: .editorFlush, owner: owner, in: store).asSave
+                             source: .editorFlush, expecting: expecting, owner: owner, in: store).asSave
     }
 
     /// **Anyone else's write** of `itemId`. The editor's pending edit of the
@@ -1096,10 +1099,13 @@ extension DocumentStore {
     /// **A palette card editor's own save of the card's text** — the writer's
     /// typing (`ResearchNoteDoor.saveTyped`): one version per editing run,
     /// no reload of the editor that wrote it.
+    /// `expecting`: as `saveResearchNote`'s.
     @discardableResult
     func saveTypedResearchText(itemId: String, text: String,
+                               expecting: ResearchNoteExpectation? = nil,
                                from projectStore: ProjectStore? = nil) async -> ResearchNoteSave {
-        await researchNoteDoor.saveTyped(itemId, text: text, owner: projectStore, in: self)
+        await researchNoteDoor.saveTyped(itemId, text: text, expecting: expecting,
+                                         owner: projectStore, in: self)
     }
 
     /// **Moves each time the door writes note `itemId` for anyone but the

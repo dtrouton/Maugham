@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 @testable import Maugham
 @testable import MaughamCore
 
@@ -1032,6 +1033,171 @@ final class ResearchNoteWritersTests: XCTestCase {
         await started.value
 
         XCTAssertEqual(try text(of: item, projectStore), "![](./c_assets/1.png) ![](./d_assets/2.png)")
+    }
+
+    // MARK: - Every read-modify-write passes the door what it read (#154 R5)
+
+    /// Lands each of `outside`, in turn, on `item`'s file as the door is about
+    /// to read it: after the caller's own read, before anything is written.
+    private func landOutside(_ outside: [String], on item: ResearchItem,
+                             _ store: DocumentStore, _ projectStore: ProjectStore) {
+        var left = outside
+        store.researchNoteDoor.willReadForTesting = { [weak projectStore] itemId in
+            guard itemId == item.id, !left.isEmpty, let projectStore else { return }
+            let text = left.removeFirst()
+            guard let path = projectStore.findResearchItem(id: item.id, in: projectStore.manifest.research)?.path
+            else { return }
+            try? Data(text.utf8).write(to: self.file(path))
+        }
+    }
+
+    /// Every text the door wrote for `item`, in order.
+    private func countWrites(of item: ResearchItem, _ store: DocumentStore) -> () -> [String] {
+        var writes: [String] = []
+        store.researchNoteDoor.wroteForTesting = { id, text in if id == item.id { writes.append(text) } }
+        return { writes }
+    }
+
+    func test_aRenameSweepOverAChangeLandingAfterItsReadRenamesTheChange() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("See [[Alpha]].", in: projectStore)
+        landOutside(["See [[Alpha]]. From outside."], on: item, store, projectStore)
+
+        await projectStore.propagateWikiLinkRename(excludeId: "doc-a", oldTitle: "Alpha", newTitle: "Omega")
+
+        XCTAssertEqual(try text(of: item, projectStore), "See [[Omega]]. From outside.",
+                       "the sweep re-read the change and renamed it; it was not versioned away")
+    }
+
+    func test_aRenameSweepWhoseNoteChangesTwiceSkipsIt_andTheChangeStands() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("See [[Alpha]].", in: projectStore)
+        let other = try await note("Also [[Alpha]].", titled: "Other", in: projectStore)
+        landOutside(["See [[Alpha]]. Once.", "See [[Alpha]]. Twice."], on: item, store, projectStore)
+
+        await projectStore.propagateWikiLinkRename(excludeId: "doc-a", oldTitle: "Alpha", newTitle: "Omega")
+
+        XCTAssertEqual(try text(of: item, projectStore), "See [[Alpha]]. Twice.", "skipped, the change untouched")
+        XCTAssertEqual(try text(of: other, projectStore), "Also [[Omega]].", "the sweep goes on")
+    }
+
+    func test_aRenameSweepWithNoChangeWritesOnce() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("See [[Alpha]].", in: projectStore)
+        let writes = countWrites(of: item, store)
+
+        await projectStore.propagateWikiLinkRename(excludeId: "doc-a", oldTitle: "Alpha", newTitle: "Omega")
+
+        XCTAssertEqual(writes(), ["See [[Omega]]."])
+    }
+
+    func test_anAssetRefRewriteOverAChangeLandingAfterItsReadRewritesTheChange() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("![](./harbor_assets/img.png)", titled: "Harbor", in: projectStore)
+        landOutside(["![](./harbor_assets/img.png) From outside."], on: item, store, projectStore)
+
+        let left = await projectStore.rewriteMovedNoteAssetRefs(itemId: item.id, oldStem: "harbor", newStem: "quay")
+
+        XCTAssertNil(left)
+        XCTAssertEqual(try text(of: item, projectStore), "![](./quay_assets/img.png) From outside.")
+    }
+
+    func test_anAssetRefRewriteWhoseNoteChangesTwiceIsLeftAndNamed_andTheChangeStands() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("![](./harbor_assets/img.png)", titled: "Harbor", in: projectStore)
+        landOutside(["![](./harbor_assets/img.png) Once.", "![](./harbor_assets/img.png) Twice."],
+                    on: item, store, projectStore)
+
+        let left = await projectStore.rewriteMovedNoteAssetRefs(itemId: item.id, oldStem: "harbor", newStem: "quay")
+
+        XCTAssertEqual(left, "Harbor", "named in assetRefsLeftIn")
+        XCTAssertEqual(try text(of: item, projectStore), "![](./harbor_assets/img.png) Twice.")
+    }
+
+    func test_anAssetRefRewriteWithNoChangeWritesOnce() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("![](./harbor_assets/img.png)", titled: "Harbor", in: projectStore)
+        let writes = countWrites(of: item, store)
+
+        let left = await projectStore.rewriteMovedNoteAssetRefs(itemId: item.id, oldStem: "harbor", newStem: "quay")
+
+        XCTAssertNil(left)
+        XCTAssertEqual(writes(), ["![](./quay_assets/img.png)"])
+    }
+
+    /// A card's file as `PaletteCardRenderer` writes it, with `body`.
+    private func cardText(_ card: ResearchItem, title: String, body: String,
+                          swatches: [String] = []) throws -> String {
+        PaletteCardRenderer.render(
+            PaletteCard(researchItemId: card.id, title: title, kind: .other, swatches: swatches,
+                        notes: [], imagePaths: [], body: body),
+            cardDirectory: ((try XCTUnwrap(card.path)) as NSString).deletingLastPathComponent)
+    }
+
+    private func pngFile() throws -> URL {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let url = projectURL.appendingPathComponent("drop.png")
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        return url
+    }
+
+    func test_thePaletteFunnelOverAChangeLandingAfterItsReadKeepsTheChange() async throws {
+        let (store, projectStore) = try await openBook()
+        let card = try await projectStore.addPaletteCard(title: "Fog", kind: .other)
+        try Data(try cardText(card, title: "Fog", body: "Mine.").utf8).write(to: file(try XCTUnwrap(card.path)))
+        landOutside([try cardText(card, title: "Fog", body: "From outside.", swatches: ["#112233"])],
+                    on: card, store, projectStore)
+
+        let written = try await projectStore.addImage(toPaletteCard: card.id, fileURL: try pngFile())
+
+        let onDisk = try XCTUnwrap(projectStore.loadPaletteCards().first { $0.researchItemId == card.id })
+        XCTAssertEqual(onDisk.body, "From outside.", "re-derived from the change, not versioned away")
+        XCTAssertEqual(onDisk.swatches, ["#112233"])
+        XCTAssertEqual(onDisk.imagePaths.count, 1, "and the picture is added to it")
+        XCTAssertEqual(written, onDisk, "the card returned is the card written")
+    }
+
+    func test_thePaletteFunnelWhoseCardChangesTwiceThrows_andTheChangeStands() async throws {
+        let (store, projectStore) = try await openBook()
+        let card = try await projectStore.addPaletteCard(title: "Fog", kind: .other)
+        let twice = try cardText(card, title: "Fog", body: "Twice.")
+        landOutside([try cardText(card, title: "Fog", body: "Once."), twice], on: card, store, projectStore)
+
+        do {
+            _ = try await projectStore.addImage(toPaletteCard: card.id, fileURL: try pngFile())
+            XCTFail("a card that changed twice must not be written")
+        } catch ProjectStoreError.researchTextNotSaved(let title) {
+            XCTAssertEqual(title, "Fog")
+        }
+        XCTAssertEqual(try text(of: card, projectStore), twice)
+    }
+
+    func test_aPaletteRenameOverAChangeLandingAfterItsReadKeepsTheChange() async throws {
+        let (store, projectStore) = try await openBook()
+        let card = try await projectStore.addPaletteCard(title: "Fog", kind: .other)
+        try Data(try cardText(card, title: "Fog", body: "Mine.").utf8).write(to: file(try XCTUnwrap(card.path)))
+        landOutside([try cardText(card, title: "Fog", body: "From outside.")], on: card, store, projectStore)
+
+        try await projectStore.renamePaletteCard(card.id, to: "Mist")
+
+        let onDisk = try XCTUnwrap(projectStore.loadPaletteCards().first { $0.researchItemId == card.id })
+        XCTAssertEqual(onDisk.title, "Mist")
+        XCTAssertEqual(onDisk.body, "From outside.", "re-derived from the change, not versioned away")
+    }
+
+    func test_thePaletteFunnelWithNoChangeWritesOnce() async throws {
+        let (store, projectStore) = try await openBook()
+        let card = try await projectStore.addPaletteCard(title: "Fog", kind: .other)
+        try Data(try cardText(card, title: "Fog", body: "Mine.").utf8).write(to: file(try XCTUnwrap(card.path)))
+        let writes = countWrites(of: card, store)
+
+        let written = try await projectStore.addImage(toPaletteCard: card.id, fileURL: try pngFile())
+
+        XCTAssertEqual(writes().count, 1)
+        XCTAssertEqual(written.body, "Mine.")
+        XCTAssertEqual(written.imagePaths.count, 1)
     }
 
     // MARK: - No writer's fallback writes outside a research root (whole-branch C2)

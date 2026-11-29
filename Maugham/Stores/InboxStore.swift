@@ -1022,8 +1022,7 @@ final class InboxStore {
         // Read and written back whole: an edit pending or in flight in the
         // door for this card (the card editor's) lands first, so it is read.
         await projectStore.documentStore?.settleResearchNoteEdits(itemId: cardId)
-        guard let card = projectStore.loadPaletteCards()
-            .first(where: { $0.researchItemId == cardId }) else {
+        guard case let (card, read)? = projectStore.readPaletteCard(cardId) else {
             throw ProjectStoreError.structureMissing
         }
         // Idempotency guard against a double-promote retry (S8): if the most-
@@ -1033,13 +1032,18 @@ final class InboxStore {
         // letting the caller retry only the status flip. Dedup is scoped to the
         // immediately-preceding note (the retry signature), so a legitimately-
         // repeated note typed later still appends.
-        if card.notes.last == note { return card }
-        let updated = PaletteCard(
-            researchItemId: card.researchItemId, title: card.title, kind: card.kind,
-            swatches: card.swatches, notes: card.notes + [note],
-            imagePaths: card.imagePaths, body: card.body)
-        try await projectStore.updatePaletteCard(updated, by: writer)
-        return updated
+        func appended(_ card: PaletteCard) -> PaletteCard? {
+            if card.notes.last == note { return nil }
+            return PaletteCard(
+                researchItemId: card.researchItemId, title: card.title, kind: card.kind,
+                swatches: card.swatches, notes: card.notes + [note],
+                imagePaths: card.imagePaths, body: card.body)
+        }
+        guard let updated = appended(card) else { return card }
+        // Only over the bytes read: a card changed since is read again and
+        // the note appended to it (#154 R5).
+        return try await projectStore.updatePaletteCard(
+            updated, by: writer, reading: PaletteCardReading(read: read, remake: appended))
     }
 
     /// Collapse a capture's multi-line text into a single sensory-note line:

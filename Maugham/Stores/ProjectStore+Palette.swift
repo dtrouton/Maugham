@@ -89,17 +89,29 @@ extension ProjectStore {
 
     /// Read + parse every card. Unreadable files are skipped, not fatal.
     public func loadPaletteCards() -> [PaletteCard] {
-        paletteCardItems().compactMap { item in
-            guard let rel = item.path,
-                  let cardURL = try? resolvedProjectPath(rel),
-                  let md = try? String(
-                      contentsOf: cardURL,
-                      encoding: .utf8) // adr-0018-ok: palette card read, not manuscript
-            else { return nil }
-            return PaletteCardParser.parse(
-                markdown: md, itemId: item.id, fallbackTitle: item.title,
-                cardDirectory: (rel as NSString).deletingLastPathComponent)
-        }
+        paletteCardItems().compactMap { parsedPaletteCard($0)?.card }
+    }
+
+    /// **Card `cardId` as its file holds it now, and what was read**: the
+    /// expectation a read-modify-write passes the note door (#154 R5). Nil
+    /// for an id that is not a palette card, or a file that will not read.
+    func readPaletteCard(_ cardId: String) -> (card: PaletteCard, read: ResearchNoteExpectation)? {
+        guard let item = paletteCardItems().first(where: { $0.id == cardId }),
+              let parsed = parsedPaletteCard(item) else { return nil }
+        return (parsed.card, .of(parsed.bytes))
+    }
+
+    /// One card's file, read and parsed: the one read `loadPaletteCards` and
+    /// `readPaletteCard` share.
+    private func parsedPaletteCard(_ item: ResearchItem) -> (card: PaletteCard, bytes: Data)? {
+        guard let rel = item.path,
+              let cardURL = try? resolvedProjectPath(rel),
+              let bytes = try? Data(contentsOf: cardURL), // adr-0018-ok: palette card read, not manuscript
+              let md = String(data: bytes, encoding: .utf8)
+        else { return nil }
+        return (PaletteCardParser.parse(
+            markdown: md, itemId: item.id, fallbackTitle: item.title,
+            cardDirectory: (rel as NSString).deletingLastPathComponent), bytes)
     }
 
     /// Persist a palette card model back to its canonical `.md` file (the model
@@ -121,8 +133,16 @@ extension ProjectStore {
     /// `through`: the one `DocumentStore` this write must go through (a
     /// canvas Rewrite holds it from its check): the write never takes the
     /// raw no-store fallback, so what it replaces is always kept first.
-    public func updatePaletteCard(_ card: PaletteCard, by writer: ResearchWriter = .writer,
-                                  typed: Bool = false, through door: DocumentStore? = nil) async throws {
+    ///
+    /// `reading`: what a read-modify-write caller read (`readPaletteCard`)
+    /// and how to make its card again (#154 R5). The door writes only over
+    /// those bytes; a card changed since is settled, read and remade once,
+    /// and a second change throws `researchTextNotSaved`. Returns the card
+    /// written (the card as it is, when a remake found nothing to change).
+    @discardableResult
+    func updatePaletteCard(_ card: PaletteCard, by writer: ResearchWriter = .writer,
+                                  typed: Bool = false, through door: DocumentStore? = nil,
+                                  reading: PaletteCardReading? = nil) async throws -> PaletteCard {
         beginStructuralVerb(); defer { endStructuralVerb() }
         guard let oldItem = findResearchItem(id: card.researchItemId, in: manifest.research),
               let oldPath = oldItem.path else {
@@ -155,13 +175,12 @@ extension ProjectStore {
             }
         }
 
-        let cardDirectory = (writePath as NSString).deletingLastPathComponent
-        let rendered = PaletteCardRenderer.render(remapped, cardDirectory: cardDirectory)
-        try await paletteCoordinatedWrite(rendered, to: writePath, itemId: card.researchItemId,
-                                          by: writer, typed: typed, through: door)
+        let written = try await writePaletteCard(remapped, to: writePath, by: writer, typed: typed,
+                                                 through: door, reading: reading)
 
         manifest.modified = Date()   // drives `.task(id:)` reloads
         try await saveManifest()
+        return written
     }
 
     /// **The card editor's rename** (`PaletteCardEditor`): the typed mover
@@ -181,22 +200,23 @@ extension ProjectStore {
         try await updateResearchItem(id: cardId, title: title)
         await documentStore?.settleResearchNoteEdits(itemId: cardId)
         guard let renamed = findResearchItem(id: cardId, in: manifest.research), let path = renamed.path,
-              let card = loadPaletteCards().first(where: { $0.researchItemId == cardId }) else {
+              case let (card, read)? = readPaletteCard(cardId) else {
             throw ProjectStoreError.structureMissing
         }
         // An edit the editor queued during the rename was rendered from the
         // old folder and may have landed after the mover rewrote the refs
         // (the settle above saved it): the image paths follow the move.
         let oldSlug = Self.paletteSlug(ofPath: oldPath), newSlug = Self.paletteSlug(ofPath: path)
-        let images = oldSlug == newSlug ? card.imagePaths : card.imagePaths.map {
-            $0.replacingOccurrences(of: "\(oldSlug)_assets/", with: "\(newSlug)_assets/")
+        let titled = { (card: PaletteCard) -> PaletteCard in
+            let images = oldSlug == newSlug ? card.imagePaths : card.imagePaths.map {
+                $0.replacingOccurrences(of: "\(oldSlug)_assets/", with: "\(newSlug)_assets/")
+            }
+            return PaletteCard(researchItemId: cardId, title: renamed.title, kind: card.kind,
+                               swatches: card.swatches, notes: card.notes, imagePaths: images,
+                               body: card.body)
         }
-        let titled = PaletteCard(researchItemId: cardId, title: renamed.title, kind: card.kind,
-                                 swatches: card.swatches, notes: card.notes, imagePaths: images,
-                                 body: card.body)
-        try await paletteCoordinatedWrite(
-            PaletteCardRenderer.render(titled, cardDirectory: (path as NSString).deletingLastPathComponent),
-            to: path, itemId: cardId, by: .writer, typed: true)
+        try await writePaletteCard(titled(card), to: path, by: .writer, typed: true,
+                                   reading: PaletteCardReading(read: read, remake: { titled($0) }))
         manifest.modified = Date()
         try await saveManifest()
     }
@@ -210,10 +230,10 @@ extension ProjectStore {
         // The card is read and written back whole: any edit pending or in
         // flight in the door lands first, so it is in what is read.
         await documentStore?.settleResearchNoteEdits(itemId: cardId)
-        let (item, card) = try paletteCard(for: cardId)
+        let (item, card, read) = try paletteCard(for: cardId)
         let ref = try ImagePasteHandler.saveAndReference(
             image: image, forNoteAt: item.path!, in: url)
-        return try await appendImage(fromRef: ref, to: card, cardDirectory: item.path!,
+        return try await appendImage(fromRef: ref, to: card, read: read, cardDirectory: item.path!,
                                      by: writer, typed: typed)
     }
 
@@ -224,14 +244,48 @@ extension ProjectStore {
     public func addImage(toPaletteCard cardId: String, fileURL: URL,
                          by writer: ResearchWriter = .writer, typed: Bool = false) async throws -> PaletteCard {
         await documentStore?.settleResearchNoteEdits(itemId: cardId)
-        let (item, card) = try paletteCard(for: cardId)
+        let (item, card, read) = try paletteCard(for: cardId)
         let ref = try ImagePasteHandler.saveAndReferenceFile(
             from: fileURL, forNoteAt: item.path!, in: url)
-        return try await appendImage(fromRef: ref, to: card, cardDirectory: item.path!,
+        return try await appendImage(fromRef: ref, to: card, read: read, cardDirectory: item.path!,
                                      by: writer, typed: typed)
     }
 
     // MARK: - Helpers
+
+    /// **Write `card`, rendered, to `path` — only over what `reading` read,
+    /// when it is given** (#154 R5): a card changed between that read and
+    /// the door's is settled, read again and remade once (`remake` nil:
+    /// nothing left to change, the card as it is is returned); a second
+    /// change throws `researchTextNotSaved`. Returns the card written.
+    @discardableResult
+    private func writePaletteCard(_ card: PaletteCard, to path: String, by writer: ResearchWriter,
+                                  typed: Bool, through door: DocumentStore? = nil,
+                                  reading: PaletteCardReading?) async throws -> PaletteCard {
+        let cardDirectory = (path as NSString).deletingLastPathComponent
+        var card = card, read = reading?.read
+        for attempt in 1...2 {
+            switch try await paletteCoordinatedWrite(
+                PaletteCardRenderer.render(card, cardDirectory: cardDirectory), to: path,
+                itemId: card.researchItemId, by: writer, typed: typed, through: door, expecting: read) {
+            case .written:
+                return card
+            case .changedSinceRead:
+                let title = findResearchItem(id: card.researchItemId, in: manifest.research)?.title ?? card.title
+                guard attempt == 1, let reading else { throw ProjectStoreError.researchTextNotSaved(title: title) }
+                await (door ?? documentStore)?.settleResearchNoteEdits(itemId: card.researchItemId)
+                guard case let (now, nowRead)? = readPaletteCard(card.researchItemId) else {
+                    throw ProjectStoreError.researchTextNotSaved(title: title)
+                }
+                guard let remade = reading.remake(now) else { return now }
+                (card, read) = (remade, nowRead)
+            }
+        }
+        throw ProjectStoreError.researchTextNotSaved(title: card.title)   // not reached: the loop returns or throws
+    }
+
+    /// What one funnel write did.
+    private enum PaletteWrite { case written, changedSinceRead }
 
     /// **Write card `itemId`'s text through the note door** (Denver,
     /// 2026-11-11: cards keep versions as notes do): what it replaces is kept
@@ -239,25 +293,34 @@ extension ProjectStore {
     /// (`DocumentStore.performFileSave`) keeps the write off iCloud's toes
     /// (tripwire 17 / A1-High). `typed` is the card editor's own save
     /// (`saveTypedResearchText`); anything else is `by` its writer. The door
-    /// writing nothing throws `researchTextNotSaved` (it has said why). Falls
-    /// back to a direct write, keeping nothing, only when this store was never
-    /// given a `documentStore` (unit-test contexts with no store wiring;
+    /// writing nothing throws `researchTextNotSaved` (it has said why);
+    /// `expecting` (what the caller read) answers `.changedSinceRead` when
+    /// the card holds anything else, writing nothing. Falls back to a direct
+    /// write, keeping nothing, only when this store was never given a
+    /// `documentStore` (unit-test contexts with no store wiring;
     /// `rawNoteWriteWithNoDoor`) — mirrors `saveManifest`'s
     /// documentStore-present/absent split. This is the ONE allowed write
     /// spelling in this file; `TripwireGrepTests.test_noRawWriteInPaletteStore`
     /// enforces it.
+    @discardableResult
     private func paletteCoordinatedWrite(_ text: String, to path: String, itemId: String,
                                          by writer: ResearchWriter, typed: Bool,
-                                         through door: DocumentStore? = nil) async throws {
+                                         through door: DocumentStore? = nil,
+                                         expecting: ResearchNoteExpectation? = nil) async throws -> PaletteWrite {
         let title = findResearchItem(id: itemId, in: manifest.research)?.title
             ?? (path as NSString).lastPathComponent
         try refuseUnlessInsideResearch(path, title: title)
         if let documentStore = door ?? self.documentStore {
             let saved = typed
-                ? await documentStore.saveTypedResearchText(itemId: itemId, text: text, from: self)
-                : await documentStore.saveResearchNote(itemId: itemId, text: text, by: writer, from: self)
-            guard case .saved = saved else { throw ProjectStoreError.researchTextNotSaved(title: title) }
-            return
+                ? await documentStore.saveTypedResearchText(itemId: itemId, text: text,
+                                                            expecting: expecting, from: self)
+                : await documentStore.saveResearchNote(itemId: itemId, text: text, by: writer,
+                                                       expecting: expecting, from: self)
+            switch saved {
+            case .saved: return .written
+            case .changedSinceTheCallerRead: return .changedSinceRead
+            case .notSaved, .notSavedSilently: throw ProjectStoreError.researchTextNotSaved(title: title)
+            }
         }
         // A store that had a DocumentStore and lost it (teardown) refuses
         // rather than write raw (#141 N6).
@@ -266,18 +329,20 @@ extension ProjectStore {
         }
         try text.write(  // palette-coordinated-write: fallback direct write for unit-test contexts (never given a documentStore); raw-research-text: no-door fallback
             to: try resolvedProjectPathToChange(path), atomically: true, encoding: .utf8)
+        return .written
     }
 
-    /// Locate a palette card item and its parsed model, or throw
-    /// `structureMissing`; `outsideResearch` for a card whose path is outside
-    /// every research root (nothing is copied beside it).
-    private func paletteCard(for cardId: String) throws -> (ResearchItem, PaletteCard) {
+    /// Locate a palette card item, its parsed model and what was read
+    /// (`readPaletteCard`), or throw `structureMissing`; `outsideResearch`
+    /// for a card whose path is outside every research root (nothing is
+    /// copied beside it).
+    private func paletteCard(for cardId: String) throws -> (ResearchItem, PaletteCard, ResearchNoteExpectation) {
         guard let item = findResearchItem(id: cardId, in: manifest.research), let path = item.path,
-              let card = loadPaletteCards().first(where: { $0.researchItemId == cardId }) else {
+              case let (card, read)? = readPaletteCard(cardId) else {
             throw ProjectStoreError.structureMissing
         }
         try refuseUnlessInsideResearch(path, title: item.title)
-        return (item, card)
+        return (item, card, read)
     }
 
     /// **A palette card's file is written only inside a research root** —
@@ -297,18 +362,21 @@ extension ProjectStore {
 
     /// Resolve an `ImagePasteHandler` `![](./<assets>/<file>)` ref to a
     /// project-relative path, append it to `card`, and persist via `updatePaletteCard`.
+    /// `read`: what `card` was parsed from; a card changed since is read
+    /// again and the picture appended to it (#154 R5).
     private func appendImage(
-        fromRef ref: String, to card: PaletteCard, cardDirectory notePath: String,
-        by writer: ResearchWriter, typed: Bool
+        fromRef ref: String, to card: PaletteCard, read: ResearchNoteExpectation,
+        cardDirectory notePath: String, by writer: ResearchWriter, typed: Bool
     ) async throws -> PaletteCard {
         let dir = (notePath as NSString).deletingLastPathComponent
         let projectRelative = Self.resolveImageRef(ref, relativeTo: dir)
-        let updated = PaletteCard(
-            researchItemId: card.researchItemId, title: card.title, kind: card.kind,
-            swatches: card.swatches, notes: card.notes,
-            imagePaths: card.imagePaths + [projectRelative], body: card.body)
-        try await updatePaletteCard(updated, by: writer, typed: typed)
-        return updated
+        let appended = { (card: PaletteCard) -> PaletteCard in
+            PaletteCard(researchItemId: card.researchItemId, title: card.title, kind: card.kind,
+                        swatches: card.swatches, notes: card.notes,
+                        imagePaths: card.imagePaths + [projectRelative], body: card.body)
+        }
+        return try await updatePaletteCard(appended(card), by: writer, typed: typed,
+                                           reading: PaletteCardReading(read: read, remake: { appended($0) }))
     }
 
     /// Extract the inner path from `![](...)` and resolve its leading `./`
@@ -404,4 +472,14 @@ extension ProjectStore {
         mutateResearchItem(id: itemId) { $0.role = role }
         try await saveManifest()
     }
+}
+
+/// **What a read-modify-write of a palette card read** (#154 R5): the
+/// expectation of the bytes its card was parsed from (`readPaletteCard`),
+/// and how to make its card again from the card as it is now — nil when
+/// there is nothing left to change. `ProjectStore.updatePaletteCard`'s
+/// `reading`.
+struct PaletteCardReading {
+    let read: ResearchNoteExpectation
+    let remake: @MainActor (PaletteCard) -> PaletteCard?
 }

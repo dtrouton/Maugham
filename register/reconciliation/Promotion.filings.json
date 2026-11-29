@@ -729,11 +729,16 @@
   "violation_or_enhancement": "neither"
  },
  {
+  "claim_id": "M6-PR-079",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "What a link-append does when its destination moved or changed after it was read is not a product decision any ruling states. RULING-7 ('unreadable is never presented as empty') is not stretched to a file that is absent rather than unreadable, and RULING-24 held before the fix too (the replaced body was kept as a version). The refusal keeps the writer's words where they are; the coordinator's call, hardening 2026-11-29 (#154 R5 and its comment), not Denver's."
+ },
+ {
   "_summary": {
    "reached": 52,
    "complies": 52,
    "violates": 0,
-   "no_ruling": 26,
+   "no_ruling": 27,
    "specificity_sub_over_reached_pct": 81,
    "distinct_defects": 5,
    "pinned_against": "HEAD 5aa873af, branch claude/spec-phase-3",
@@ -748,8 +753,8 @@
     "confound": "RULING-22 was authored partly FROM this module's survey — its settles_IN_SCOPE list names 'promotion duplicate' (PROMO-D3). 17 of my 48 reached filings cite it, so the current-set number is confounded upward and the 2026-08-02 number is the clean one.",
     "verdict": "The sampling correction HOLDS in direction on the module chosen to falsify it (75 -> 84 against the ruling set that produced the 75). Its MAGNITUDE collapses: +9 points here against +47 for rewind and +79 for trash, which is what the sampling account predicts — a survey that already scored high has little residue-vs-measure gap left to recover. The new rulings move it the OTHER way for the first time (84 -> 81), because R24 is a ROOT and absorbs six cases RULING-4 would have caught as a sub."
    },
-   "total": 78,
-   "coverage": "67%",
+   "total": 79,
+   "coverage": "66%",
    "by_ruling": {
     "RULING-1": [
      "M6-PR-035"

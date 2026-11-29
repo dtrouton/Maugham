@@ -799,49 +799,43 @@ extension ProjectStore {
                     "Wiki-rename: \(path, privacy: .public) is not inside a research root, skipped")
                 continue
             }
-            // An edit typed during this loop's earlier awaits is saved before
-            // the read below, which reaches the door with no await between.
-            await documentStore?.settleResearchNoteEdits(itemId: item.id)
             let noteURL: URL
             do { noteURL = try resolvedProjectPathToChange(path) } catch {
                 projectStoreLog.error(
                     "Wiki-rename: research note \(path, privacy: .public) refused: \(error.localizedDescription, privacy: .public)")
                 continue
             }
-            // Absent and unreadable are not the same answer, and a bare `try?`
-            // cannot tell them apart (`PromotionPerformer.readBody` makes the
-            // same distinction, and for the same reason). No file is a note
-            // with no body — nothing to rewrite, nothing to say. A file that
-            // exists and will not read is manifest/disk drift or an iCloud
-            // materialise we lost a race with, and the writer's link is left on
-            // the old title: skipped like any other per-item failure here, and
-            // logged like one rather than swallowed.
-            guard FileManager.default.fileExists(atPath: noteURL.path) else { continue }
-            let body: String
-            do {
-                body = try String(contentsOf: noteURL, encoding: .utf8)  // adr-0018-ok: a research note is not manuscript — no op log, no second representation to drift from
-            } catch {
-                projectStoreLog.error(
-                    "Wiki-rename: research note \(path, privacy: .public) unreadable, skipped: \(error.localizedDescription, privacy: .public)")
-                continue
-            }
-            guard let rewritten = WikiLinkRewriter.rewriteAll(
-                body: body, pairs: pairs) else { continue }
-            // A note or a palette card goes through the note door: what it
-            // held is kept as a version, and an editor open on it reloads
-            // rather than typing over the rewrite. Not saved is this loop's
-            // per-item failure — logged (the door says why), and the sweep
-            // goes on.
-            if let ds = documentStore {
-                switch await ds.saveResearchNote(itemId: item.id, text: rewritten, from: self) {
+            // Read-modify-write, compare-and-swap (#154 R5): the door writes
+            // only over the bytes read here, and a note changed between this
+            // read and the door's is read and renamed again, once; a second
+            // change is this loop's per-item failure, logged and skipped.
+            var rewrite: (text: String, read: ResearchNoteExpectation)?
+            for attempt in 1...2 {
+                // An edit typed during this loop's earlier awaits is saved
+                // before the read, which reaches the door with no await between.
+                await documentStore?.settleResearchNoteEdits(itemId: item.id)
+                rewrite = Self.wikiRenameRead(noteURL, path: path, pairs: pairs)
+                guard let found = rewrite, let ds = documentStore else { break }
+                // A note or a palette card goes through the note door: what
+                // it held is kept as a version, and an editor open on it
+                // reloads rather than typing over the rewrite. Not saved is
+                // this loop's per-item failure — logged (the door says why,
+                // or names nothing to say), and the sweep goes on.
+                switch await ds.saveResearchNote(itemId: item.id, text: found.text,
+                                                 expecting: found.read, from: self) {
+                case .saved:
+                    break
                 case .notSaved, .notSavedSilently:
                     projectStoreLog.error(
                         "Wiki-rename: research note \(path, privacy: .public) not saved, skipped")
-                case .saved, .changedSinceTheCallerRead:
-                    break
+                case .changedSinceTheCallerRead:
+                    if attempt == 1 { continue }
+                    projectStoreLog.error(
+                        "Wiki-rename: research note \(path, privacy: .public) changed twice while it was being renamed, skipped")
                 }
-                continue
+                break
             }
+            guard let rewritten = rewrite?.text, documentStore == nil else { continue }
             // No DocumentStore. Never given one (a load-only context such as
             // a unit test): no presenter to coordinate with, no debounced save
             // to race and no door; the raw write keeps nothing. Mirrors
@@ -862,6 +856,31 @@ extension ProjectStore {
         }
         return RenameOutcome(linksLeftIn: linksLeftIn,
                              linksLeftWhilePromoting: linksLeftWhilePromoting)
+    }
+
+    /// **What the rename sweep reads of one note**: its text with `pairs`
+    /// renamed, and the expectation of the bytes it was made from (the
+    /// door's compare-and-swap, #154 R5); nil when there is nothing to write.
+    /// Absent and unreadable are not the same answer, and a bare `try?`
+    /// cannot tell them apart. No file is a note with no body: nothing to
+    /// rewrite, nothing to say (the link-append makes the opposite choice,
+    /// `PromotionPerformer.readBody`: a destination with no file is refused,
+    /// because appending to nothing would write the link alone). A file that
+    /// exists and will not read is manifest/disk drift or an iCloud
+    /// materialise we lost a race with: the writer's link is left on the old
+    /// title, skipped like any other per-item failure here, and logged.
+    private static func wikiRenameRead(_ noteURL: URL, path: String,
+                                       pairs: [(old: String, new: String)])
+        -> (text: String, read: ResearchNoteExpectation)? {
+        guard FileManager.default.fileExists(atPath: noteURL.path) else { return nil }
+        guard let data = try? Data(contentsOf: noteURL),  // adr-0018-ok: a research note is not manuscript — no op log, no second representation to drift from
+              let body = String(data: data, encoding: .utf8) else {
+            projectStoreLog.error(
+                "Wiki-rename: research note \(path, privacy: .public) unreadable, skipped")
+            return nil
+        }
+        guard let rewritten = WikiLinkRewriter.rewriteAll(body: body, pairs: pairs) else { return nil }
+        return (rewritten, .of(data))
     }
 
     /// Whether a statement's file holds any bytes at all — a `stat`, never a

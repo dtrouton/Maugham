@@ -111,8 +111,9 @@ public enum ProjectStoreError: Error, Equatable {
     case outsideResearch(title: String)
     /// The note door wrote nothing for this Research text (a palette card's
     /// save whose earlier version could not be kept, a file that would not
-    /// read, a failed write). The door has already said why in a notice;
-    /// the text on disk is as it was.
+    /// read, a failed write: the door has already said why in a notice; or a
+    /// card that changed again after it was read twice, #154 R5, which the
+    /// door does not say). The text on disk is as it was.
     case researchTextNotSaved(title: String)
     /// The project carries a profile a newer Maugham wrote (`ProjectProfile
     /// .unknown`, kept verbatim). Refused rather than overwritten: this build

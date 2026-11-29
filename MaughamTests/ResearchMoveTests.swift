@@ -760,7 +760,7 @@ final class ResearchMoveTests: XCTestCase {
         struct Boom: Error {}
         let leftStale = await ProjectStore.rewriteAssetRefsBestEffort(
             oldStem: "old", newStem: "new", noteURL: noteURL,
-            write: { _, _ in throw Boom() })
+            write: { _, _, _ in throw Boom() })
         XCTAssertTrue(leftStale, "the failure is returned, so the verb can say it (#148 D2)")
         // No throw reached here; file keeps old refs (stale ref, intact move).
         XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8),
@@ -775,7 +775,7 @@ final class ResearchMoveTests: XCTestCase {
         var written: String?
         let leftStale = await ProjectStore.rewriteAssetRefsBestEffort(
             oldStem: "old", newStem: "new", noteURL: noteURL,
-            write: { text, _ in written = text })
+            write: { text, _, _ in written = text; return .written })
         XCTAssertFalse(leftStale)
         XCTAssertEqual(written, "![i](./new_assets/i.png)")
     }
