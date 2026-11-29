@@ -239,6 +239,15 @@ extension ProjectStore {
         // it is made, so a folder running through a link out of the project
         // is refused before anything moves, and a folder that cannot be made
         // stops the move here (#156 N10, tripwire 58).
+        // A file changed INSIDE the folder is what the move makes, so the
+        // folder is asked as a parent too (the placeholder leaf, as the root
+        // check above): a group whose folder is itself a link out of the
+        // project is refused here, before its listing is read.
+        do {
+            _ = try resolvedProjectPathToChange(dest.folder + "/item")
+        } catch ProjectStoreError.unsafeProjectPath(_, let reason) {
+            throw ProjectStoreError.unsafeProjectPath(relativePath: dest.folder, reason: reason)
+        }
         let destURL = try resolvedProjectPathToChange(dest.folder, isDirectory: true)
         try FileManager.default.createDirectory(
             at: destURL, withIntermediateDirectories: true)

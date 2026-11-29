@@ -238,12 +238,13 @@ final class TrashArmingAndRestoreTests: XCTestCase {
             try await store.restoreLastDeletion()
             XCTFail("expected the second restore to fail")
         } catch let error as ProjectStoreError {
-            guard case .restoredInPart(let restored, let failed, let underlying) = error else {
+            guard case .restoredInPart(let restored, let failed, let underlying, let cameBack, _) = error else {
                 return XCTFail("wrong case: \(error)")
             }
             XCTAssertEqual(restored, ["Note One"])
             XCTAssertEqual(failed, "Note Two")
             XCTAssertFalse(underlying.isEmpty)
+            XCTAssertFalse(cameBack, "the locked file stayed in the Trash")
             let message = try XCTUnwrap(error.errorDescription)
             XCTAssertTrue(message.hasPrefix("Restored “Note One”, then “Note Two” could not be restored: "), message)
             XCTAssertTrue(message.hasSuffix(". ⌘⌥Z tries the rest again."), message)
@@ -278,7 +279,132 @@ final class TrashArmingAndRestoreTests: XCTestCase {
         XCTAssertEqual(store.lastDeletion, armed)
     }
 
+    /// The second entry's file comes back but its save fails: it is no
+    /// longer in the Trash, so ⌘⌥Z holds only the third, the pane is
+    /// refreshed, and the sentence says the second came back unsaved.
+    func test_aRestoreWhoseSecondSaveFails_saysItCameBackUnsaved_andCmdOptZHoldsOnlyWhatIsStillInTheTrash() async throws {
+        let (url, store, ds) = try await novel()
+        let made = try await notes(["Note One", "Note Two", "Note Three"], store)
+        try await store.deleteResearchItems(ids: made.map(\.id))
+        let three = try XCTUnwrap(store.trashEntries.first { $0.displayTitle == "Note Three" })
+        let original = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)
+        permissionsToRestore.append((url.path, original))
+        // The first restore's save lands; the second's fails.
+        ds.writeManifestWillWrite = { [weak ds] in
+            ds?.writeManifestWillWrite = { [weak ds] in
+                ds?.writeManifestWillWrite = nil
+                try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: url.path)
+            }
+        }
+
+        do {
+            try await store.restoreLastDeletion()
+            XCTFail("expected the second save to fail")
+        } catch let error as ProjectStoreError {
+            guard case .restoredInPart(let restored, let failed, _, let cameBack, let restArmed) = error else {
+                return XCTFail("wrong case: \(error)")
+            }
+            XCTAssertEqual(restored, ["Note One"])
+            XCTAssertEqual(failed, "Note Two")
+            XCTAssertTrue(cameBack)
+            XCTAssertTrue(restArmed)
+            let message = try XCTUnwrap(error.errorDescription)
+            XCTAssertTrue(message.hasPrefix("Restored “Note One”, then “Note Two” came back but was not saved: "), message)
+            XCTAssertTrue(message.hasSuffix(". ⌘⌥Z tries the rest again."), message)
+        }
+        letTheProjectBeWritten()
+        XCTAssertEqual(store.lastDeletion?.trashIds, [three.id], "⌘⌥Z holds exactly what is still in the Trash")
+        XCTAssertEqual(store.trashEntries.map(\.id), [three.id], "the pane is refreshed")
+
+        try await store.restoreLastDeletion()
+        for note in made { XCTAssertEqual(copies(of: note.id, in: store), 1, note.title) }
+        XCTAssertNil(store.lastDeletion)
+    }
+
+    /// The FIRST entry's file comes back but its save fails: ⌘⌥Z must not be
+    /// left naming it (it is no longer in the Trash, so the next ⌘⌥Z would
+    /// refuse the whole gesture); it holds the rest, and says so.
+    func test_aRestoreWhoseFirstSaveFails_leavesCmdOptZWithTheRest() async throws {
+        let (url, store, ds) = try await novel()
+        let made = try await notes(["Note One", "Note Two", "Note Three"], store)
+        try await store.deleteResearchItems(ids: made.map(\.id))
+        let two = try XCTUnwrap(store.trashEntries.first { $0.displayTitle == "Note Two" })
+        let three = try XCTUnwrap(store.trashEntries.first { $0.displayTitle == "Note Three" })
+        try failTheNextManifestSave(url, ds)
+
+        do {
+            try await store.restoreLastDeletion()
+            XCTFail("expected the first save to fail")
+        } catch let error as ProjectStoreError {
+            guard case .restoredInPart(let restored, let failed, _, let cameBack, _) = error else {
+                return XCTFail("wrong case: \(error)")
+            }
+            XCTAssertEqual(restored, [])
+            XCTAssertEqual(failed, "Note One")
+            XCTAssertTrue(cameBack)
+            let message = try XCTUnwrap(error.errorDescription)
+            XCTAssertTrue(message.hasPrefix("“Note One” came back but was not saved: "), message)
+            XCTAssertTrue(message.hasSuffix(". ⌘⌥Z tries the rest again."), message)
+        }
+        letTheProjectBeWritten()
+        XCTAssertEqual(store.lastDeletion?.trashIds, [two.id, three.id])
+
+        try await store.restoreLastDeletion()
+        for note in made { XCTAssertEqual(copies(of: note.id, in: store), 1, note.title) }
+        XCTAssertNil(store.lastDeletion)
+    }
+
+    /// The last entry comes back unsaved: nothing is left for ⌘⌥Z, and the
+    /// sentence offers none.
+    func test_aRestoreWhoseLastSaveFails_offersNoCmdOptZ() async throws {
+        let (url, store, ds) = try await novel()
+        let made = try await notes(["Note One"], store)
+        try await store.deleteResearchItems(ids: made.map(\.id))
+        try failTheNextManifestSave(url, ds)
+
+        do {
+            try await store.restoreLastDeletion()
+            XCTFail("expected the save to fail")
+        } catch let error as ProjectStoreError {
+            let message = try XCTUnwrap(error.errorDescription)
+            XCTAssertTrue(message.hasPrefix("“Note One” came back but was not saved: "), message)
+            XCTAssertFalse(message.contains("⌘⌥Z"), message)
+        }
+        letTheProjectBeWritten()
+        XCTAssertNil(store.lastDeletion)
+    }
+
     // MARK: - N10: the destination folder is resolved before it is made
+
+    /// A synced group whose folder IS the link out of the project.
+    func test_aMoveIntoAGroupWhoseFolderIsALinkOutOfTheProject_isRefused_andMovesNothingOutside() async throws {
+        let (url, store, _) = try await novel()
+        let outside = parent.appendingPathComponent("outside-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("Theirs.\n".utf8).write(to: outside.appendingPathComponent("maps.md"))
+        try FileManager.default.createSymbolicLink(
+            at: url.appendingPathComponent("research/away"), withDestinationURL: outside)
+        let group = ResearchItem(id: "res-awaygrp2", title: "Away", type: .group,
+                                 kind: nil, path: "research/away", children: [])
+        store.manifest.research.append(group)
+        let note = try await notes(["Maps"], store)[0]
+
+        do {
+            _ = try await store.moveResearchItems(ids: [note.id], to: .group(group.id))
+            XCTFail("expected the destination to be refused")
+        } catch ProjectStoreError.unsafeProjectPath(let path, _) {
+            XCTAssertEqual(path, "research/away", "the folder is refused before its listing is read, not a step")
+        } catch {
+            XCTFail("refused as \(error), not as a path that leaves the project")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), ["maps.md"],
+                       "nothing is moved outside the project")
+        XCTAssertEqual(try String(contentsOf: outside.appendingPathComponent("maps.md"), encoding: .utf8), "Theirs.\n")
+        XCTAssertEqual(store.findResearchItem(id: note.id, in: store.manifest.research)?.path, note.path)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: url.appendingPathComponent(try XCTUnwrap(note.path)).path), "the note did not move")
+    }
 
     func test_aMoveIntoAGroupWhoseFolderRunsThroughALinkOutOfTheProject_isRefused_andMakesNothingOutside() async throws {
         let (url, store, _) = try await novel()
