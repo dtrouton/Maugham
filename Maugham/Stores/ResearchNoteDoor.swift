@@ -92,9 +92,25 @@ enum ResearchNoteSave: Equatable {
     /// Nothing was written (and, where the writer can act on it, said).
     case notSaved
     /// Nothing was written or kept, and nothing said: the file no longer
-    /// holds the bytes the caller made its text from (`expectingBytesHash`,
+    /// holds the bytes the caller made its text from (`ResearchNoteExpectation`,
     /// #147 R2). The caller answers for it (Replace: `staleSearchMatch`).
     case changedSinceTheCallerRead
+}
+
+/// **What a caller found in a note's file when it made its text** — the
+/// door's compare-and-swap (#147 R2, #154 R4): the door writes only over
+/// what the caller read, and answers `.changedSinceTheCallerRead` otherwise.
+/// A read-modify-write caller passes `.of(bytesItRead)`.
+enum ResearchNoteExpectation: Equatable, Sendable {
+    /// The file held bytes with this `ContentHash.of` when the caller read it.
+    case bytesHashing(String)
+    /// The caller found no file (a note it has just created).
+    case noFile
+
+    /// The expectation for `bytes` read from the file (nil: no file was there).
+    static func of(_ bytes: Data?) -> ResearchNoteExpectation {
+        bytes.map { .bytesHashing(ContentHash.of($0)) } ?? .noFile
+    }
 }
 
 /// **The note door's memory** (note versions plan 2): the table door
@@ -433,12 +449,12 @@ final class ResearchNoteDoor {
     /// funnel, a rename sweep, Replace, a promotion): the item is looked up
     /// in it, so a store whose `DocumentStore` was wired one way only (a
     /// load-only test context) still finds what it is writing.
-    /// `expectingBytesHash`: `ContentHash.of` the bytes the caller made
-    /// `text` from (Replace, #147 R2); when the door's read finds other bytes
-    /// it writes nothing and answers `.changedSinceTheCallerRead`. Nil — no
-    /// expectation, as before.
+    /// `expecting`: what the caller read when it made `text`
+    /// (`ResearchNoteExpectation`, #147 R2, #154 R4); when the door finds
+    /// anything else it writes nothing and answers
+    /// `.changedSinceTheCallerRead`. Nil — no expectation, as before.
     func save(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
-              mustLand: Bool, expectingBytesHash: String? = nil, owner: ProjectStore? = nil,
+              mustLand: Bool, expecting: ResearchNoteExpectation? = nil, owner: ProjectStore? = nil,
               in store: DocumentStore) async -> ResearchNoteSave {
         if let entry = pending.removeValue(forKey: itemId) {
             entry.timer?.cancel()
@@ -446,13 +462,13 @@ final class ResearchNoteDoor {
                               source: .editorFlush, owner: owner, in: store)
         }
         return await enqueue(itemId, text: text, by: writer, restoring: restoring,
-                             source: .direct(mustLand: mustLand), expectingBytesHash: expectingBytesHash,
+                             source: .direct(mustLand: mustLand), expecting: expecting,
                              owner: owner, in: store).asSave
     }
 
     /// One save, queued behind any save of the same note already in flight.
     private func enqueue(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
-                         source: SaveSource, expectingBytesHash: String? = nil, owner: ProjectStore? = nil,
+                         source: SaveSource, expecting: ResearchNoteExpectation? = nil, owner: ProjectStore? = nil,
                          in store: DocumentStore) async -> Outcome {
         enqueuedForTesting?(itemId)
         let before = inFlight[itemId]?.task
@@ -466,7 +482,7 @@ final class ResearchNoteDoor {
             _ = await before?.value
             guard let self, let store else { return .notSaved }
             return await self.write(itemId, text: text, by: writer, restoring: restoring,
-                                    source: source, expectingBytesHash: expectingBytesHash,
+                                    source: source, expecting: expecting,
                                     owner: owner, in: store)
         }
         inFlight[itemId] = (token, task)
@@ -523,19 +539,22 @@ final class ResearchNoteDoor {
     /// `ResearchItemsMoving.byThisTask`) are written as before. A file
     /// missing with no verb moving it is written afresh, as before.
     ///
-    /// **A caller's expectation is compare-and-swap** (#147 R2): with
-    /// `expectingBytesHash`, a read (the first, or the retry's) that finds
-    /// other bytes — or no file — writes nothing, keeps nothing and says
-    /// nothing (`.changedSinceTheCallerRead`): the caller's text was made
-    /// from bytes that are no longer there.
+    /// **A caller's expectation is compare-and-swap, tested first** (#147
+    /// R2, #154 R4): with `expecting`, a lookup that finds the note gone, or
+    /// a read (the first, or the retry's) that finds other bytes, no file
+    /// where bytes were read, or a file where none was (`.noFile`), writes
+    /// nothing, keeps nothing and says nothing (`.changedSinceTheCallerRead`)
+    /// — before the move arm, so a note a verb is moving is the caller's one
+    /// refusal, never a notice too.
     private func write(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
-                       source: SaveSource, expectingBytesHash: String? = nil,
+                       source: SaveSource, expecting: ResearchNoteExpectation? = nil,
                        owner: ProjectStore?, in store: DocumentStore,
                        secondRead: Bool = false) async -> Outcome {
         let projectURL = store.projectURL
         let item: ResearchItem, path: String
         switch noteLookup(itemId, owner: owner, in: store) {
         case .note(let found, let foundPath): (item, path) = (found, foundPath)
+        case .gone where expecting != nil: return .changedSinceTheCallerRead
         case let missed: return unreachable(itemId, missed, text: text, source: source, in: store)
         }
         guard let fileURL = resolved(path, in: store) else {
@@ -544,22 +563,21 @@ final class ResearchNoteDoor {
 
         await willReadForTesting?(itemId)
         let prior: PriorBytes = await Task.detached { PriorBytes.read(fileURL) }.value
+        // The caller's expectation first (#154 R4): a note moved, gone or
+        // changed since the caller read it is the caller's one refusal, never
+        // a move notice on top of it.
+        if let expecting, !prior.meets(expecting) { return .changedSinceTheCallerRead }
         if case .missing = prior,
            (owner ?? store.projectStore)?.researchItemIsInFlightElsewhere(itemId) == true {
             // Silent: the span's end sets the timer again, and it lands then.
             if source == .editorTimer { return .stoppedTextStaysPending }
             return unreachable(itemId, .beingMoved(item, fileURL), text: text, source: source, in: store)
         }
-        if let expectingBytesHash {
-            guard case .bytes(let data) = prior, ContentHash.of(data) == expectingBytesHash else {
-                return .changedSinceTheCallerRead
-            }
-        }
         let onDisk: Data?
-        let expecting: FileExpectation
+        let found: FileExpectation
         switch prior {
-        case .missing: (onDisk, expecting) = (nil, .absent)
-        case .bytes(let data): (onDisk, expecting) = (data, .bytesHashing(ContentHash.of(data)))
+        case .missing: (onDisk, found) = (nil, .absent)
+        case .bytes(let data): (onDisk, found) = (data, .bytesHashing(ContentHash.of(data)))
         case .unreadable:
             // A file that is there but will not read cannot be kept: nothing
             // is written over it (RULING-7), whatever the source.
@@ -634,17 +652,18 @@ final class ResearchNoteDoor {
         let pathNow: String
         switch noteLookup(itemId, owner: owner, in: store) {
         case .note(_, let foundPath): pathNow = foundPath
+        case .gone where expecting != nil: return .changedSinceTheCallerRead
         case let missed: return unreachable(itemId, missed, text: text, source: source, in: store)
         }
         do {
-            try await store.performFileSave(path: pathNow, text: text, expecting: expecting)
+            try await store.performFileSave(path: pathNow, text: text, expecting: found)
         } catch FileSaveError.changedSinceRead where !secondRead {
             // Written outside after the read above: nothing was written over
             // it. The door runs again from its read, so those bytes are kept
             // as a version before the note is saved.
             researchNoteLog.error("\(pathNow, privacy: .public) changed after it was read; reading it again")
             return await write(itemId, text: text, by: writer, restoring: restoring, source: source,
-                               expectingBytesHash: expectingBytesHash, owner: owner, in: store, secondRead: true)
+                               expecting: expecting, owner: owner, in: store, secondRead: true)
         } catch ProjectStoreError.unsafeProjectPath(let refused, let reason) {
             store.logRefusedSave(path: refused, reason: reason)
             return unreachable(itemId, .refusedPath(item, pathNow), text: text, source: source, in: store)
@@ -980,6 +999,17 @@ private enum PriorBytes: Sendable {
     /// Something at the path that will not read: never saved over.
     case unreadable
 
+    /// Whether this is what a caller expecting `expectation` read: the
+    /// same bytes, or (`.noFile`) still no file. A file that will not read
+    /// meets neither.
+    func meets(_ expectation: ResearchNoteExpectation) -> Bool {
+        switch (self, expectation) {
+        case (.bytes(let data), .bytesHashing(let hash)): return ContentHash.of(data) == hash
+        case (.missing, .noFile): return true
+        default: return false
+        }
+    }
+
     static func read(_ url: URL) -> PriorBytes {
         guard (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else { return .missing }
         guard let data = try? Data(contentsOf: url) else { return .unreadable } // adr-0018-ok: a Research note's bytes, kept before a save; not manuscript
@@ -1039,17 +1069,18 @@ extension DocumentStore {
     /// `mustLand`: saved even when that version cannot be kept, with a
     /// notice saying so (a write whose reason has already happened, as a
     /// moved note's asset refs).
-    /// `expectingBytesHash`: `ContentHash.of` the bytes the caller made
-    /// `text` from; the door writes nothing over other bytes and answers
-    /// `.changedSinceTheCallerRead` (compare-and-swap, Replace, #147 R2).
+    /// `expecting`: what the caller read when it made `text`
+    /// (`ResearchNoteExpectation.of(bytes)`); the door writes nothing over
+    /// anything else and answers `.changedSinceTheCallerRead`
+    /// (compare-and-swap, #147 R2, #154 R4).
     /// `from`: the project store asking, when one is (`ResearchNoteDoor.save`'s `owner`).
     @discardableResult
     func saveResearchNote(itemId: String, text: String, by writer: ResearchWriter = .writer,
                           restoring: String? = nil, mustLand: Bool = false,
-                          expectingBytesHash: String? = nil,
+                          expecting: ResearchNoteExpectation? = nil,
                           from projectStore: ProjectStore? = nil) async -> ResearchNoteSave {
         await researchNoteDoor.save(itemId, text: text, by: writer, restoring: restoring,
-                                    mustLand: mustLand, expectingBytesHash: expectingBytesHash,
+                                    mustLand: mustLand, expecting: expecting,
                                     owner: projectStore, in: self)
     }
 

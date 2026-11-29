@@ -612,7 +612,7 @@ final class ResearchNoteDoorTests: XCTestCase {
         let item = try await note("From outside.", in: projectStore)
 
         let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
-                                                 expectingBytesHash: ContentHash.of(Data("Before.".utf8)))
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
 
         XCTAssertEqual(saved, .changedSinceTheCallerRead)
         XCTAssertEqual(try text(of: item, projectStore), "From outside.")
@@ -627,7 +627,7 @@ final class ResearchNoteDoorTests: XCTestCase {
         let item = try await note("Before.", in: projectStore)
 
         let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
-                                                 expectingBytesHash: ContentHash.of(Data("Before.".utf8)))
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
 
         XCTAssertEqual(saved, .saved(keptAVersion: true))
         XCTAssertEqual(try text(of: item, projectStore), "Replaced.")
@@ -646,13 +646,66 @@ final class ResearchNoteDoorTests: XCTestCase {
         landOutside(["From outside."], at: file(try XCTUnwrap(item.path)))
 
         let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
-                                                 expectingBytesHash: ContentHash.of(Data("Before.".utf8)))
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
 
         XCTAssertEqual(saved, .changedSinceTheCallerRead)
         XCTAssertEqual(try text(of: item, projectStore), "From outside.")
         XCTAssertEqual(try versions(of: item).map(versionText), ["Before."],
                        "the first pass's version of the bytes read remains; the outside bytes were not kept")
         XCTAssertEqual(heard.notices, [])
+    }
+
+    /// A caller that found no file (a note it has just made) expects none:
+    /// a file that has appeared since is never written over — nothing
+    /// written, kept or said.
+    func test_aSaveExpectingNoFileWhereOneHasAppearedWritesNothing() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Appeared.", in: projectStore)
+
+        let saved = await store.saveResearchNote(itemId: item.id, text: "Mine.", expecting: .noFile)
+
+        XCTAssertEqual(saved, .changedSinceTheCallerRead)
+        XCTAssertEqual(try text(of: item, projectStore), "Appeared.")
+        XCTAssertTrue(versions(of: item).isEmpty, "nothing was kept")
+        XCTAssertEqual(heard.notices, [])
+        XCTAssertEqual(store.researchNoteReloadCount(itemId: item.id), 0)
+    }
+
+    /// A caller whose note has left Research since it read it is turned
+    /// away as changed, the caller's one refusal: the door says nothing of
+    /// its own (#154 R4).
+    func test_aSaveWithAnExpectationWhoseNoteIsGoneAnswersChangedAndSaysNothing() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        projectStore.removeResearchItem(id: item.id)
+
+        let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
+
+        XCTAssertEqual(saved, .changedSinceTheCallerRead)
+        XCTAssertEqual(heard.notices, [])
+    }
+
+    /// Expecting no file, and finding none, the save is made.
+    func test_aSaveExpectingNoFileWhereThereIsNoneIsMade() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("Gone.", in: projectStore)
+        try FileManager.default.removeItem(at: file(try XCTUnwrap(item.path)))
+
+        let saved = await store.saveResearchNote(itemId: item.id, text: "Mine.", expecting: .noFile)
+
+        XCTAssertEqual(saved, .saved(keptAVersion: false))
+        XCTAssertEqual(try text(of: item, projectStore), "Mine.")
+    }
+
+    /// The expectation is built from the bytes the caller read — or from
+    /// none, when it read no file.
+    func test_anExpectationIsTheHashOfTheBytesRead_orNoFile() {
+        XCTAssertEqual(ResearchNoteExpectation.of(Data("Read.".utf8)),
+                       .bytesHashing(ContentHash.of(Data("Read.".utf8))))
+        XCTAssertEqual(ResearchNoteExpectation.of(nil), .noFile)
     }
 
     // MARK: - The prior file
