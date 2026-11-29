@@ -195,8 +195,7 @@ final class ResolveNavigationTests: XCTestCase {
                      "a figure's note goes to its figure, not to a paragraph")
     }
 
-    /// The posts go through the typed wrapper, a note's annotation event
-    /// first — the receivers are unchanged.
+    /// The posts go through the typed wrapper, the paragraph event, then a note's annotation event — the receivers are unchanged.
     func test_goPostsThroughMaughamEventOnly() throws {
         let code = try SourceTree.read("Maugham/Views/Resolve/ResolveNavigation.swift")
             .components(separatedBy: "\n")
@@ -205,8 +204,8 @@ final class ResolveNavigationTests: XCTestCase {
         XCTAssertFalse(code.contains("NotificationCenter"), "tripwire 21: MaughamEvent only")
         let annotation = try XCTUnwrap(code.range(of: "MaughamEvent.post(.maughamNavigateToAnnotation"))
         let paragraph = try XCTUnwrap(code.range(of: "MaughamEvent.post(.maughamNavigateToParagraph"))
-        XCTAssertLessThan(annotation.lowerBound, paragraph.lowerBound,
-                          "a note's annotation event is posted before the paragraph's")
+        XCTAssertLessThan(paragraph.lowerBound, annotation.lowerBound,
+                          "a note's annotation event is posted after the paragraph's: the span is the last selection")
     }
 
     /// One spelling of the payload (fix round 1, M4): the head's "Open the

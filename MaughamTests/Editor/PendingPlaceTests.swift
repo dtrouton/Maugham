@@ -262,13 +262,14 @@ final class PendingPlaceTests: XCTestCase {
     private static var span: NSRange { NSRange(location: target.location + 7, length: 9) }
 
     /// The row's two posts, as `ResolveNavigation` makes them, through the
-    /// window's receivers: the annotation's, then the paragraph's.
+    /// window's receivers: the paragraph's, then the annotation's.
     @discardableResult
     private func clickTheNote(on docId: String, current: WindowSubject, control: EditorControl) -> WindowSubject {
         let row = ProjectAnnotation(docId: docId, annotation: Self.note)
+        let next = request(Self.paragraph("c3d4", in: docId), current: current, control: control)
         ManuscriptNavigation.holdingTheAnnotation(
             payload: ResolveNavigation.annotationPayload(for: row), structure: Self.structure, control: control)
-        return request(Self.paragraph("c3d4", in: docId), current: current, control: control)
+        return next
     }
 
     /// 1. The annotation event names its piece.
@@ -330,6 +331,23 @@ final class PendingPlaceTests: XCTestCase {
             payload: ResolveNavigation.annotationPayload(for: ProjectAnnotation(docId: Self.pieceB, annotation: whole)),
             structure: Self.structure, control: control)
         XCTAssertNil(control.pendingPlace)
+    }
+
+    /// **The span is the final selection on an open piece** (fix round 2): a
+    /// row's click posts through `ResolveNavigation.go`, and the paragraph
+    /// event's caret must not land after the span's selection.
+    func test_aRowClickOnTheOpenPieceEndsOnTheSpan() throws {
+        for reviewOn in [false, true] {
+            let control = EditorControl()
+            let m = try load(Self.pieceB, control: control, annotations: [Self.note])
+            m.window.makeFirstResponder(m.textView)
+            if reviewOn { m.coordinator.setReviewAnnotations([Self.note]) }
+            XCTAssertEqual(!m.coordinator.resolvedReviewMarks.isEmpty, reviewOn, "premise")
+            ResolveNavigation.go(.note(ProjectAnnotation(docId: Self.pieceB, annotation: Self.note)),
+                                 firstParagraph: "a1b2")
+            XCTAssertEqual(m.textView.selectedRange(), Self.span, "review \(reviewOn): the span, not the paragraph start")
+            unload(m)
+        }
     }
 
     /// The editor already has the piece: nothing is held.

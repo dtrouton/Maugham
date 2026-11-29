@@ -9,7 +9,8 @@ import MaughamCore
 /// paragraph whatever the centre was (the canvas, the Book, another piece).
 /// That is how a row on a piece that is not open becomes a row that acts
 /// (`ResolveVerbGate`). A note also posts `.maughamNavigateToAnnotation`
-/// first, as the queue always has, so the editor can select the note's span.
+/// AFTER it, so the span is the last selection made: the paragraph event's
+/// caret would otherwise overwrite it.
 /// The receivers are unchanged; the editor receives a position, never a
 /// payload of its own (ADR 0027 §1).
 enum ResolveNavigation {
@@ -47,7 +48,7 @@ enum ResolveNavigation {
     static let insideTheFacesKey = "resolve_inside_the_faces"
 
     /// Go there. Posts through `MaughamEvent` only (tripwire 21), to the key
-    /// window: a note's annotation event first, then the paragraph event.
+    /// window: the paragraph event, then a note's annotation event.
     static func go(_ item: ResolveItem, firstParagraph: String?) {
         post(item, payload: payload(for: item, firstParagraph: firstParagraph).map { $0 as [String: Any] })
     }
@@ -90,12 +91,13 @@ enum ResolveNavigation {
     }
 
     private static func post(_ item: ResolveItem, payload: [String: Any]?) {
+        if let payload {
+            MaughamEvent.post(.maughamNavigateToParagraph, to: .keyWindow, payload: payload)
+        }
         if case .note(let note) = item, !DocumentClass.isFigureDocId(note.docId) {
             MaughamEvent.post(.maughamNavigateToAnnotation, to: .keyWindow,
                               payload: annotationPayload(for: note))
         }
-        guard let payload else { return }
-        MaughamEvent.post(.maughamNavigateToParagraph, to: .keyWindow, payload: payload)
     }
 
     /// The finding chip's twin of `goInsideTheFaces`.

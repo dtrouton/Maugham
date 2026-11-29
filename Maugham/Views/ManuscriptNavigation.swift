@@ -109,23 +109,10 @@ enum ManuscriptNavigation {
         let next = destination(toDocument: docId, payload: payload, current: current, structure: structure)
         if holdsThePlace(docId: docId, structure: structure,
                          mounted: control.mountedDocumentId),
-           let place = place(docId: docId, payload: payload),
-           !isTheParagraphOfAHeldAnnotation(place, in: control) {
+           let place = place(docId: docId, payload: payload) {
             control.pendingPlace = place
         }
         return next
-    }
-
-    /// **A note's own paragraph event does not replace the note's held span.**
-    /// To resolve posts the annotation event, then the paragraph event for the
-    /// same row; the paragraph event opens the piece, and the span the first
-    /// one held is the finer place on that paragraph.
-    private static func isTheParagraphOfAHeldAnnotation(_ place: EditorControl.PendingPlace,
-                                                        in control: EditorControl) -> Bool {
-        guard case .annotation(_, let held)? = control.pendingPlace?.target,
-              control.pendingPlace?.docId == place.docId,
-              case .paragraph(let id, _) = place.target else { return false }
-        return held == id
     }
 
     /// **A note's span, held for a piece the editor does not have yet** (the
@@ -134,7 +121,7 @@ enum ManuscriptNavigation {
     /// piece, or with no document named, nothing is held — the editor's own
     /// receiver selects the span at once. A piece-level note (no paragraph)
     /// has no span to select and holds nothing. Opening the piece is the paragraph
-    /// event's job.
+    /// event's job; it comes first, and this replaces the paragraph it held.
     @MainActor
     static func holdingTheAnnotation(payload: [AnyHashable: Any]?, structure: [StructureItem],
                                      control: EditorControl) {
