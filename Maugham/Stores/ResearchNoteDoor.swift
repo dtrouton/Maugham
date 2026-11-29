@@ -544,8 +544,8 @@ final class ResearchNoteDoor {
 
         await willReadForTesting?(itemId)
         let prior: PriorBytes = await Task.detached { PriorBytes.read(fileURL) }.value
-        if case .missing = prior, !ResearchItemsMoving.byThisTask.contains(itemId),
-           (owner ?? store.projectStore)?.researchItemsInFlight.contains(itemId) == true {
+        if case .missing = prior,
+           (owner ?? store.projectStore)?.researchItemIsInFlightElsewhere(itemId) == true {
             // Silent: the span's end sets the timer again, and it lands then.
             if source == .editorTimer { return .stoppedTextStaysPending }
             return unreachable(itemId, .beingMoved(item, fileURL), text: text, source: source, in: store)

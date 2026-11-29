@@ -515,10 +515,10 @@
   "claim_id": "M3-TR-033",
   "scope": "ProjectStore.deleteStructureItem",
   "kind": "POSTCONDITION",
-  "statement": "a successful structure delete refreshes trashEntries from disk and sets lastDeletedTrashId to the new entry, arming ⌘⌥Z",
+  "statement": "a successful structure delete refreshes trashEntries from disk and arms ⌘⌥Z with the new entry; it is armed BEFORE the manifest save (#154 R1), so a save that fails still leaves ⌘⌥Z holding the entry, and the save's error is manifestUnwritable carrying the save's reason then “<title>” is in the Trash; ⌘⌥Z puts it back. Arming before the save and that sentence are the coordinator's call, hardening 2026-11-29, not Denver's",
   "source": {
    "type": "CHARACTERIZATION",
-   "ref": "TrashCharacterization.test_deleteStructureItem_refreshesTheEntriesAndArmsTheUndoToken"
+   "ref": "TrashCharacterization.test_deleteStructureItem_refreshesTheEntriesAndArmsTheUndoToken; MaughamTests/Stores/TrashArmingAndRestoreTests.swift: test_aManuscriptDeleteWhoseSaveFails_stillPutsItBackWithCmdOptZ_andSaysSo"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL",
@@ -563,10 +563,10 @@
   "claim_id": "M3-TR-036",
   "scope": "ProjectStore.deleteResearchItems",
   "kind": "POSTCONDITION",
-  "statement": "the armed deletion record is the GESTURE (TrashDeletion: ids + label), so a delete that produces no trash entry can no longer leave the token pointing at an earlier unrelated deletion — ⌘⌥Z restores the whole gesture or refuses with its reason. A delete gesture that changed anything always replaces the armed undo, also when it stops partway (RULING-63, M3-TR-069): ⌘⌥Z is armed with exactly the entries that landed, or cleared when none did, as a clean delete that makes no entry clears it; it never points at an earlier gesture. A first-item failure changes nothing and leaves the earlier undo armed. Arming or clearing on the partial path is the coordinator's call, hardening 2026-11-16, not Denver's",
+  "statement": "the armed deletion record is the GESTURE (TrashDeletion: ids + label), so a delete that produces no trash entry can no longer leave the token pointing at an earlier unrelated deletion — ⌘⌥Z restores the whole gesture or refuses with its reason. A delete gesture that changed anything always replaces the armed undo, also when it stops partway (RULING-63, M3-TR-069): ⌘⌥Z is armed with exactly the entries that landed, or cleared when none did, as a clean delete that makes no entry clears it; it never points at an earlier gesture. A first-item failure changes nothing and leaves the earlier undo armed. Arming or clearing on the partial path is the coordinator's call, hardening 2026-11-16, not Denver's. A clean gesture is armed BEFORE its manifest save (#154 R1), as the partial path is: a save that fails throws manifestUnwritable carrying the save's reason then “<title>” is in the Trash; ⌘⌥Z puts it back. (one entry) or <N> items are in the Trash; ⌘⌥Z puts them back. (several), and ⌘⌥Z returns them; a gesture that made no entry clears ⌘⌥Z and throws the save's own error. That order and sentence are the coordinator's call, hardening 2026-11-29, not Denver's",
   "source": {
    "type": "CHARACTERIZATION",
-   "ref": "TrashCharacterization.test_deleteResearchItems_batch_armsTheUndoTokenWithTheWholeGesture; MaughamTests/Stores/ResearchMoverOutsideResearchTests.swift: test_aPartwayFailureWithNoEntryClearsTheEarlierUndo_asACleanDeleteDoes, test_aBatchDeleteWhoseFirstItemFailsChangesNothing_andThrowsItsOwnError"
+   "ref": "TrashCharacterization.test_deleteResearchItems_batch_armsTheUndoTokenWithTheWholeGesture; MaughamTests/Stores/ResearchMoverOutsideResearchTests.swift: test_aPartwayFailureWithNoEntryClearsTheEarlierUndo_asACleanDeleteDoes, test_aBatchDeleteWhoseFirstItemFailsChangesNothing_andThrowsItsOwnError, MaughamTests/Stores/TrashArmingAndRestoreTests.swift: test_aResearchDeleteWhoseSaveFails_stillPutsBothBackWithCmdOptZ_andSaysSo"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL — ruled (RULING-40); fixed 2026-08-09",
@@ -579,10 +579,10 @@
   "claim_id": "M3-TR-037",
   "scope": "ProjectStore.deleteResearchItems",
   "kind": "POSTCONDITION",
-  "statement": "one delete gesture is one restore: a batch delete arms the whole gesture, 'Restore Last Deletion' returns all of it or refuses naming why, and never returns part while reporting nothing about the rest; and before any entry moves it reads every entry of the gesture through its restore route and refuses the whole gesture if one is refused or carries an id the tree, or an earlier entry of the same gesture, already holds (M3-TR-070)",
+  "statement": "one delete gesture is one restore: a batch delete arms the whole gesture, 'Restore Last Deletion' returns all of it or refuses naming why, and never returns part while reporting nothing about the rest; and before any entry moves it reads every entry of the gesture through its restore route and refuses the whole gesture if one is refused or carries an id the tree, or an earlier entry of the same gesture, already holds (M3-TR-070); a restore whose move or save fails partway, after an earlier entry came back, stops there (#154 R6): ⌘⌥Z is left armed with exactly the gesture's entries still in the Trash, and it throws ProjectStoreError.restoredInPart(restored:failed:underlying:) — “Restored “A”, “B”, then “C” could not be restored: <reason>. ⌘⌥Z tries the rest again.” (the reason's trailing full stop dropped) — so a second ⌘⌥Z tries the rest; a failure on the FIRST entry throws that entry's own error with ⌘⌥Z as it was. Stopping partway with the rest armed is the coordinator's call (plan decision D5, hardening 2026-11-29), not Denver's",
   "source": {
    "type": "CHARACTERIZATION",
-   "ref": "TrashCharacterization.test_restoreLastDeletion_refusesAndSaysWhy_whenPartOfTheGestureIsGone; MaughamTests/Stores/ResearchMoverOutsideResearchTests.swift: test_anUndoWhoseSecondEntryClashesRestoresNothing_andWorksOnceTheClashIsGone, test_anUndoWhoseEntriesCarryTheSameRowTwiceRestoresNothing"
+   "ref": "TrashCharacterization.test_restoreLastDeletion_refusesAndSaysWhy_whenPartOfTheGestureIsGone; MaughamTests/Stores/ResearchMoverOutsideResearchTests.swift: test_anUndoWhoseSecondEntryClashesRestoresNothing_andWorksOnceTheClashIsGone, test_anUndoWhoseEntriesCarryTheSameRowTwiceRestoresNothing, MaughamTests/Stores/TrashArmingAndRestoreTests.swift: test_aRestoreThatFailsOnTheSecondEntry_saysWhatItDid_andCmdOptZTriesTheRest, test_aRestoreThatFailsOnTheFirstEntry_throwsItsOwnError_andLeavesCmdOptZAsItWas"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL — ruled (RULING-40); fixed 2026-08-09",
@@ -1131,6 +1131,22 @@
   "warrant": "HIGH",
   "intent": "INTENTIONAL — the coordinator's call, hardening 2026-11-17 (Task 10), not Denver's",
   "reachability": "LIVE — a group dragged into a piece's Research section (moveResearchItems .piece), then a note or group added inside it; then the piece is reordered or renamed in the Pieces pane",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M3-TR-072",
+  "scope": "ProjectStore.trashResearchItemCore — an item another verb is moving",
+  "kind": "PRECONDITION",
+  "statement": "A Research delete (and the take-back of an unsaved new note) refuses an item that another verb's in-flight span holds — the item or any descendant is in researchItemsInFlight and not in ResearchItemsMoving.byThisTask, asked through the one helper ProjectStore.researchItemIsInFlightElsewhere, which the note door's beingMoved test also asks — before anything is trashed, with fileSystemError “Couldn’t delete “<title>”: it was being moved just then. Try again in a moment.” The move then completes: the item is in the tree once and the Trash holds no entry for it. A verb's own trash inside its span, and a delete with no move under way, still trash. In a batch the refusal reaches the per-item catch, so a later item's refusal is named by deletedInPart (M3-TR-069). Before this (#154 R3) the delete took the row only (its file was mid-move) and the move then left a file with no row. The refusal and its sentence are the coordinator's call, hardening 2026-11-29, not Denver's",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/Stores/TrashArmingAndRestoreTests.swift: test_deletingANoteAMoveHolds_isRefused_andTheNoteEndsUpOnceAndNotInTheTrash, test_aTrashInsideTheVerbsOwnSpan_stillTrashes, test_aDeleteWithNoMoveUnderWay_trashes"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — the coordinator's call, hardening 2026-11-29, not Denver's",
+  "reachability": "LIVE — the writer deletes a Research note while a move or rename of it (or of its group, or its piece) is under way, e.g. an MCP move_research_item racing a binder Delete",
   "evidence": {
    "property_test": null
   }

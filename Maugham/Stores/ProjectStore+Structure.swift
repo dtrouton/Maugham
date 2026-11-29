@@ -1311,10 +1311,10 @@ extension ProjectStore {
 
         removeFromStructure(id: id)
         manifest.modified = Date()
-        try await saveManifest()
-
-        trashEntries = (try? await trashStore.list()) ?? trashEntries
+        // Armed before the save (#154 R1): a save that fails still leaves ⌘⌥Z.
         armDeletion(trashIds: [entry.id], label: item.title)
+        try await saveManifestAfterDeleting(trashed: [item.title])
+        trashEntries = (try? await trashStore.list()) ?? trashEntries
     }
 
     /// Wrap NSWorkspace.recycle's callback API in async/await.

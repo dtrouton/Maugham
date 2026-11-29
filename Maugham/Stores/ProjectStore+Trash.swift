@@ -108,8 +108,26 @@ extension ProjectStore {
         }
 
         var report = TrashRestoreReport()
+        var restored: [String] = []
         for trashId in deletion.trashIds {
-            report.absorb(try await restoreTrashEntry(id: trashId))
+            do {
+                report.absorb(try await restoreTrashEntry(id: trashId))
+                restored.append(pending.first { $0.id == trashId }?.displayTitle ?? "")
+            } catch {
+                // Nothing came back: the entry's own error, ⌘⌥Z as it was.
+                guard !restored.isEmpty else { throw error }
+                // Something did (#154 R6, D5): ⌘⌥Z is left with exactly the
+                // entries of this gesture still in the Trash, so a second
+                // ⌘⌥Z tries the rest, and the error says what came back.
+                let still = Set(((try? await trashStore.entriesIncludingInternal()) ?? []).map(\.id))
+                let rest = deletion.trashIds.filter { still.contains($0) }
+                armDeletion(trashIds: rest, label: Self.deletionLabel(
+                    rest.map { id in pending.first { $0.id == id }?.displayTitle ?? "" }))
+                throw ProjectStoreError.restoredInPart(
+                    restored: restored,
+                    failed: pending.first { $0.id == trashId }?.displayTitle ?? "",
+                    underlying: error.localizedDescription)
+            }
         }
         lastDeletion = nil
         return report

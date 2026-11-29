@@ -235,8 +235,12 @@ extension ProjectStore {
         var steps: [RenamePlan.Step] = []
         var pendings: [Pending] = []
         var claimed = Set<String>()  // leaf names claimed by this batch
-        let destURL = url.appendingPathComponent(dest.folder, isDirectory: true)
-        try? FileManager.default.createDirectory(
+        // The destination folder is synced (a group's path): resolved before
+        // it is made, so a folder running through a link out of the project
+        // is refused before anything moves, and a folder that cannot be made
+        // stops the move here (#156 N10, tripwire 58).
+        let destURL = try resolvedProjectPathToChange(dest.folder, isDirectory: true)
+        try FileManager.default.createDirectory(
             at: destURL, withIntermediateDirectories: true)
         let existingNames = (try? FileManager.default
             .contentsOfDirectory(atPath: destURL.path)) ?? []
@@ -402,13 +406,8 @@ extension ProjectStore {
             try await saveManifest()
         } catch {
             guard let refs = outcome.assetRefsAfterAFailedSave else { throw error }
-            let saveFailure: String
-            if case .manifestUnwritable(let detail)? = error as? ProjectStoreError {
-                saveFailure = detail
-            } else {
-                saveFailure = error.localizedDescription
-            }
-            throw ProjectStoreError.manifestUnwritable(Self.saveFailure(saveFailure, thenSaying: refs))
+            throw ProjectStoreError.manifestUnwritable(
+                Self.saveFailure(Self.saveFailureDetail(error), thenSaying: refs))
         }
         return outcome
     }

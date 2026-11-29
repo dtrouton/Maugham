@@ -127,6 +127,11 @@ public enum ProjectStoreError: Error, Equatable {
     /// was when that is empty). Never thrown when both are empty: a gesture
     /// whose first item fails changed nothing, and rethrows that item's error.
     case deletedInPart(trashed: [String], removed: [String], failed: String, underlying: String)
+    /// #154 R6: a ⌘⌥Z restore that stopped partway. `restored` came back
+    /// before `failed` could not (`underlying` is that failure's own words);
+    /// ⌘⌥Z is left armed with the entries still in the Trash (D5). Never
+    /// thrown when the first entry fails: that rethrows the entry's own error.
+    case restoredInPart(restored: [String], failed: String, underlying: String)
     /// A single Replace whose match is no longer what the text holds: its id
     /// is not in the current results (a Replace since has refreshed them),
     /// or its occurrence is gone from the text just read. Refused before
@@ -217,6 +222,11 @@ extension ProjectStoreError: LocalizedError {
                 : " ⌘⌥Z puts " + (trashed.count == 1 ? "it" : "the \(trashed.count)") + " back."
             return done.joined(separator: " and ")
                 + ", then “\(failed)” could not be deleted: \(reason)." + undo
+        case .restoredInPart(let restored, let failed, let underlying):
+            let titles = restored.map { "“\($0)”" }.joined(separator: ", ")
+            // The underlying sentence's own full stop would double this one's.
+            let reason = underlying.hasSuffix(".") ? String(underlying.dropLast()) : underlying
+            return "Restored \(titles), then “\(failed)” could not be restored: \(reason). ⌘⌥Z tries the rest again."
         }
     }
 }

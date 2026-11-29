@@ -683,6 +683,17 @@ extension ProjectStore {
     /// The Research items a verb is moving now (`withResearchItemsInFlight`).
     var researchItemsInFlight: Set<String> { Set(researchItemsInFlightCounts.keys) }
 
+    /// **Is another verb moving the Research item `id` just now?** True when
+    /// a span holds it (`researchItemsInFlight`) and this task is not the one
+    /// moving it (`ResearchItemsMoving.byThisTask`): its file is mid-move, so
+    /// a trash, a take-back or a note save from outside the verb would find
+    /// it gone (#154 R3). A verb's own flush or trash inside its span is
+    /// never refused. The one answer: the trash, the note door and the
+    /// take-back ask it, never the two sets.
+    func researchItemIsInFlightElsewhere(_ id: String) -> Bool {
+        researchItemsInFlight.contains(id) && !ResearchItemsMoving.byThisTask.contains(id)
+    }
+
     /// **`body` moves the files of the Research items `ids` (each one's
     /// descendants too)** — a move, a rename, a trash. Each verb wraps ONLY
     /// the span from just before it calls the typed mover until the
@@ -726,6 +737,15 @@ extension ProjectStore {
         let index = currentResearchIndex(of: id, parentId: parentId)
 
         try refuseTrashing(item)
+        // An item another verb is moving is mid-move: its file is not where
+        // the row says, so a trash would take the row only and the move would
+        // then put back a row with no entry, or a file with no row (#154 R3).
+        // Refused before anything changes; a verb's own trash is not.
+        let held = [id] + TreeWalk.collect(in: item.children ?? [], where: { _ in true }).map(\.id)
+        if held.contains(where: researchItemIsInFlightElsewhere) {
+            throw ProjectStoreError.fileSystemError(
+                "Couldn’t delete “\(item.title)”: it was being moved just then. Try again in a moment.")
+        }
         // From just before the trash until the row is gone, a note save by
         // anyone but this verb that finds the file missing (moved to the trash, or
         // already gone outside: the row-only arm) is turned away rather than
@@ -828,9 +848,11 @@ extension ProjectStore {
             }
         }
         manifest.modified = Date()
-        try await saveManifest()
-        trashEntries = (try? await trashStore.list()) ?? trashEntries
+        // Armed before the save (#154 R1), as `settleDeletedInPart` is: a save
+        // that fails still leaves the route back to what reached the Trash.
         armDeletion(trashIds: entries.map(\.id), label: Self.deletionLabel(titles))
+        try await saveManifestAfterDeleting(trashed: trashed)
+        trashEntries = (try? await trashStore.list()) ?? trashEntries
     }
 
     /// **A note this call has just created, whose body the door refused,
@@ -860,7 +882,7 @@ extension ProjectStore {
         func said(_ tail: String) -> Error {
             ProjectStoreError.fileSystemError(Self.saying(refusal, tail + "."))
         }
-        guard !researchItemsInFlight.contains(created.id) else {
+        guard !researchItemIsInFlightElsewhere(created.id) else {
             return said("; the note “\(title)” was left in Research")
         }
         do {
@@ -956,7 +978,7 @@ extension ProjectStore {
     }
 
     /// ⌘⌥Z's name for a gesture over `titles`: the one title, or "N items".
-    private static func deletionLabel(_ titles: [String]) -> String {
+    static func deletionLabel(_ titles: [String]) -> String {
         titles.count == 1 ? (titles.first ?? "") : "\(titles.count) items"
     }
 
@@ -981,14 +1003,32 @@ extension ProjectStore {
         do { try await saveManifest() } catch { saveError = error }
         trashEntries = (try? await trashStore.list()) ?? trashEntries
         guard let saveError else { return partial }
-        let saveFailure: String
-        if case .manifestUnwritable(let detail)? = saveError as? ProjectStoreError {
-            saveFailure = detail
-        } else {
-            saveFailure = saveError.localizedDescription
-        }
         return ProjectStoreError.manifestUnwritable(
-            Self.saveFailure(saveFailure, thenSaying: partial.errorDescription ?? ""))
+            Self.saveFailure(Self.saveFailureDetail(saveError), thenSaying: partial.errorDescription ?? ""))
+    }
+
+    /// A failed save's own words: `manifestUnwritable`'s detail, or the error's.
+    static func saveFailureDetail(_ error: Error) -> String {
+        if case .manifestUnwritable(let detail)? = error as? ProjectStoreError { return detail }
+        return error.localizedDescription
+    }
+
+    /// **The save that ends a delete gesture, ⌘⌥Z already armed** (#154 R1).
+    /// A save that fails throws `manifestUnwritable` saying what is in the
+    /// Trash and that ⌘⌥Z puts it back (`trashed` are the titles with an
+    /// entry); with nothing trashed, the save's own error.
+    func saveManifestAfterDeleting(trashed: [String]) async throws {
+        do {
+            try await saveManifest()
+        } catch {
+            trashEntries = (try? await trashStore.list()) ?? trashEntries
+            guard let first = trashed.first else { throw error }
+            let tail = trashed.count == 1
+                ? "“\(first)” is in the Trash; ⌘⌥Z puts it back."
+                : "\(trashed.count) items are in the Trash; ⌘⌥Z puts them back."
+            throw ProjectStoreError.manifestUnwritable(
+                Self.saveFailure(Self.saveFailureDetail(error), thenSaying: tail))
+        }
     }
 
     /// **A save failure's detail, then the next sentence**, joined by one
