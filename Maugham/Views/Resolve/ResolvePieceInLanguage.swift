@@ -337,13 +337,22 @@ enum ResolvePieceInLanguage {
 
     /// The cast sheet's Confirm for this piece's run: name the cast, then run
     /// the piece the sheet was asked over. Returns the notice.
+    ///
+    /// **The settled posture is asked again here** (#155 L2): the sheet's own
+    /// ask was made before it opened, and a permit can turn between that and
+    /// Confirm. The run is refused as the start door refuses it.
     @MainActor
     static func confirmCast(_ answer: EditionCastAnswer, prompt: EditionCastPrompt,
-                            store: ProjectStore, verbs: PieceInLanguageHeadVerbs) async -> String? {
+                            store: ProjectStore, documentStore: DocumentStore,
+                            verbs: PieceInLanguageHeadVerbs) async -> String? {
         guard case .nameForRun(let language, let docId) = prompt.ask else { return nil }
         let named = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
         guard named.translatorNamed else { return named.failure }
-        return verbs.runNamed(language, docId) ?? named.failure
+        var busy: String?
+        let refusal = await TranslationRunStart.startTranslating(
+            [docId], in: documentStore, structure: store.manifest.structure
+        ) { _ in busy = verbs.runNamed(language, docId) }
+        return busy ?? refusal ?? named.failure
     }
 
     // MARK: The empty list
@@ -610,12 +619,14 @@ struct PieceInLanguageHeadView: View {
                                                docId: docId, language: language)
     }
 
-    private struct PreflightKey: Equatable {
+    struct PreflightKey: Equatable {
         let docId: String
         let language: String
         let manifest: Date
         let idle: Bool
         let heard: Int
+        /// Opening the piece in place recomputes the cost (#155 L3).
+        let isOpen: Bool
     }
 
     private struct DeriveKey: Equatable {
@@ -786,7 +797,7 @@ struct PieceInLanguageHeadView: View {
         .task(id: PreflightKey(docId: docId, language: language, manifest: store.manifest.modified,
                                idle: TranslationPreflight.refillsBudgets(
                                    pipeline: roster?.pipeline.status ?? .idle),
-                               heard: translationHeard)) {
+                               heard: translationHeard, isOpen: isOpen)) {
             guard isOpen, TranslationPreflight.refillsBudgets(pipeline: roster?.pipeline.status ?? .idle)
             else { return }
             let asked = (docId, language)
@@ -795,12 +806,6 @@ struct PieceInLanguageHeadView: View {
             if !Task.isCancelled {
                 cost = ResolvePieceInLanguage.Cost(docId: asked.0, language: asked.1, answer: answer)
             }
-        }
-        .onChange(of: docId) { _, _ in
-            notice = nil
-            showsOutOfDate = false
-            showsLeftOvers = nil
-            confirmingClear = nil
         }
         .confirmationDialog(
             ResolvePieceInLanguage.clearConfirmTitle(count: confirmingClear?.count ?? 0),
@@ -821,7 +826,8 @@ struct PieceInLanguageHeadView: View {
                                  castPrompt = nil
                                  Task {
                                      notice = await ResolvePieceInLanguage.confirmCast(
-                                         answer, prompt: prompt, store: store, verbs: verbs)
+                                         answer, prompt: prompt, store: store,
+                                         documentStore: documentStore, verbs: verbs)
                                  }
                              },
                              onCancel: {
@@ -1085,6 +1091,7 @@ struct PieceInLanguageHeadView: View {
         Task { @MainActor in
             let now = await ResolvePieceInLanguage.readTranslation(
                 docId: docId, language: language, store: store, documentStore: documentStore)
+            defer { clearing = false }
             switch ResolvePieceInLanguage.clearDecision(shown: shown, now: now.leftOvers) {
             case .clear(let ids):
                 notice = await ResolvePieceInLanguage.clearAndAnnounce(ids, docId: docId, language: language,
@@ -1092,7 +1099,6 @@ struct PieceInLanguageHeadView: View {
             case .refuse(let sentence):
                 notice = now.unreadable.map(ResolvePieceInLanguage.unreadableLine) ?? sentence
             }
-            clearing = false
         }
     }
 }

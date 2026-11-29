@@ -309,16 +309,29 @@ public final class UpdateChecker: ObservableObject {
     /// Apply a verified staged update: set state, then run the injected installer
     /// side-effect (set in Task 8). `relaunch` defaults true (explicit install).
     public func installNow(bundleURL: URL, version: String, relaunch: Bool = true) async {
+        let hadPendingQuitInstall = pendingQuitInstall != nil
         pendingQuitInstall = nil
+        // The payload the sheet showed, kept so a launcher that fails (the
+        // Finder fallback, U6) can put the state back exactly as it was.
+        var releaseNotes = ""
+        if case .readyToInstall(_, _, let notes) = state { releaseNotes = notes }
         state = .installing(version: version)
-        await UpdateChecker.performInstall?(bundleURL, version, relaunch)
+        let launched = await UpdateChecker.performInstall?(bundleURL, version, relaunch) ?? true
+        if !launched, case .installing(let v) = state, v == version {
+            state = .readyToInstall(bundleURL: bundleURL, version: version, releaseNotes: releaseNotes)
+            if hadPendingQuitInstall, bundleURL.pathExtension == "app" {
+                pendingQuitInstall = (bundleURL, version)
+            }
+        }
     }
 
     /// Injected real installer side-effect (set in Task 8). Nil in tests.
     /// Set once at app startup (MaughamApp's Window .task runs once per window
     /// appearance). Production-only; unit tests reset it to nil in setUp/tearDown.
     /// Arguments: the staged bundle, its version, and whether to relaunch.
-    @MainActor public static var performInstall: ((URL, String, Bool) async -> Void)?
+    /// Returns whether the swap helper launched; false means the Finder
+    /// fallback ran and `installNow` returns to `.readyToInstall`.
+    @MainActor public static var performInstall: ((URL, String, Bool) async -> Bool)?
 
     private var backgroundTask: Task<Void, Never>?
     private var observerTokens: [(center: NotificationCenter, token: NSObjectProtocol)] = []

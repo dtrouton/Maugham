@@ -210,6 +210,9 @@ final class EditorControl {
         enum Target: Equatable {
             case paragraph(id: String, offset: Int?)
             case line(location: Int)
+            /// A note's span: selected when the piece loads, the paragraph's
+            /// start when the span does not resolve (`navigateToAnnotation`).
+            case annotation(id: String, paragraphId: String?)
         }
         let docId: String
         let target: Target

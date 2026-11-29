@@ -16,7 +16,7 @@ Every file in `Maugham/Compiler/` appears once.
 
 ### The compiler's run
 - `CompilerOrchestrator.swift` — **the run**: delta → prompt → session → parse → mint → store. `runRequested`, `beginRun`, `finish`, `record(...)`, `resolveWorld`, `shutdown()`/`detach()`/`retireSession()`. Closure-`Environment`, no store named (tripwires 2, 3, 6).
-- `CompilerEnvironment+Project.swift` — the production wiring: one window's stores as the orchestrator's closures, every capture weak. Holds the mint loop (`mintAnnotations`) and `pinnedListing`.
+- `CompilerEnvironment+Project.swift` — the production wiring: one window's stores as the orchestrator's closures, every capture weak. Holds the mint loop (`mintCompilerNotes`) and `pinnedListing`.
 - `RunKind.swift` — `.check`/`.round`, and `RunCommand`: the File menu's four run commands, each naming its kind (tripwire 34).
 - `DeltaBuilder.swift` — what changed since the check's marker, in `sequence` order; a round is built `since: nil`.
 - `CompilerPrompt.swift` — the message: `checkMessage`/`roundMessage` over `runMessageV2`, `briefingHashInput`, the frame sections, `sectionSchema(judgesIntentDrift:)`, the preamble.
@@ -135,7 +135,7 @@ Every file in `Maugham/Compiler/` appears once.
 - **`beginRun` calls `commitPendingAsk(docId:kind:)` with its own kind, then reads `ask(docId:kind:)`**, so an unsubmitted worry reaches the run it was typed for and never the other loop's. `beginRun` is the one line every trigger passes.
 - **Round number and pass are minted in `beginRun`'s synchronous prefix**, before the send: from the first preview byte the standing content is this run's own half-report.
 - **Whatever a run stamps (round, pass, `scenePosition`, `asked`, `stage`) is derived at the keystroke, rides `StreamingRun` and is stamped in the one `record(...)` spelling**, so a preview and its answer cannot disagree.
-- **`finish` mints before it records** (`record`'s `mintedNotes:`) and awaits `mintAnnotations` before checking `runGeneration == generation`. A Cancel inside that await leaves annotations with a `compilerRunId` the sidecar never records; the mint is not transactional, so any future join of the two must expect misses.
+- **`finish` mints before it records** (`record`'s `mintedNotes:`), then checks `runGeneration == generation`: a Cancel inside the mint leaves notes the sidecar never records, so joins must expect misses. A piece closed mid-run lands through `landOnClosedPiece` (MCP's door); one that cannot load files nothing (`.pieceClosed`).
 - **`finish`'s failure and unusable-output arms ignore a retired run generation**, so a dying session cannot end a newer run. A Cancel does not bump the session generation.
 - **The orchestrator names no store; it takes closures, and every hand-off is a value**, so a run drives end to end with no project on disk. Never reach for `ProjectStore` inside `CompilerOrchestrator.swift`; the wiring is a peer file.
 

@@ -50,6 +50,16 @@ struct ResolveHeadOffers: Equatable {
 /// below hands each decision its values.
 enum ResolveHead {
 
+    /// The identity of a piece-in-language head: its piece and its language.
+    struct PieceHeadIdentity: Hashable {
+        let docId: String
+        let language: String
+    }
+
+    static func pieceHeadIdentity(docId: String, language: String) -> PieceHeadIdentity {
+        PieceHeadIdentity(docId: docId, language: language)
+    }
+
     /// The head for `scope`. A one-script screenplay's Book is a `.piece`
     /// scope, so it gets the piece's head.
     static func shape(_ scope: ResolveScope) -> ResolveHeadShape {
@@ -467,6 +477,9 @@ struct ResolveHeadView: View {
                 isOpening: openDocId == docId && documentStore.document(forDocId: docId) == nil,
                 hasItemsToAnswer: ResolveHead.hasItemsToAnswer(snapshot.items, docId: docId),
                 translateAsk: translateAsk, headOpen: headOpen, openDocId: openDocId)
+            // A fresh head per piece and language, so a Task that finishes
+            // after a switch writes into a view that is gone (#155 L2).
+            .id(ResolveHead.pieceHeadIdentity(docId: docId, language: language))
         case .nothing:
             EmptyView()
         }

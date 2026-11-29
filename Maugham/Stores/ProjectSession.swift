@@ -315,16 +315,27 @@ final class ProjectSession {
     /// How long a close waits for the figure windows' last writes.
     static let figureWindowsSettleLimit: Duration = .seconds(5)
 
-    /// **The stores' end at app quit** (`QuitCoordinator`, final review G1):
-    /// the figure windows' last writes, then the `DocumentStore`'s close —
-    /// every pending save, a Research table's and a note's included. As
-    /// `close()`, but the roster is left to `ProjectSessionRegistry
+    /// **App quit's first phase** (#152 Q5): the figure windows' last writes,
+    /// then every open Document's burst and pending mirror
+    /// (`DocumentStore.flushForQuit`), with nothing sealed.
+    /// `ProjectSessionRegistry.quitClosers()` runs this for EVERY open
+    /// project before any project's `closeForQuit`, so one book's seal never
+    /// holds another book's last typing in memory.
+    func flushForQuit() async {
+        figureWindows.closeAll()
+        await settleFigureWindows(within: Self.figureWindowsSettleLimit)
+        await documentStore.flushForQuit()
+    }
+
+    /// **The stores' end at app quit, second phase** (`QuitCoordinator`,
+    /// final review G1): the `DocumentStore`'s close — every pending save, a
+    /// Research table's and a note's included — after `flushForQuit` has run
+    /// for every open project. As `close()`, but no segment rotates (D3,
+    /// #152), and the roster is left to `ProjectSessionRegistry
     /// .shutdownAll()` in `willTerminate`, which ends its sessions rather
     /// than detaching them.
     func closeForQuit() async {
-        figureWindows.closeAll()
-        await settleFigureWindows(within: Self.figureWindowsSettleLimit)
-        await documentStore.close()
+        await documentStore.close(forQuit: true)
     }
 
     /// The figure windows' last writes, awaited within `limit`; logged when

@@ -11,8 +11,9 @@ private let roundLog = Logger(
 /// number. Derived — losing it costs a report and restarts numbering, never
 /// words. Not per-device (tripwire 17 is about concurrent APPENDS to one file;
 /// this is a whole-file rewrite by the one pipeline the gate allows), and
-/// `.maugham/translations/` already classifies as `unknownSidecar` in
-/// `MaughamSidecarPath`, so no presenter route changes.
+/// `.maugham/translations/rounds/` classifies as
+/// `MaughamSidecarPath.translationRounds`, which the presenter routes to a
+/// refresh of the edition rows.
 struct TranslationRoundStore {
 
     static let ringSize = 10

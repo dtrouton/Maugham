@@ -26,6 +26,25 @@ final class ReadingTranslationWriteRouteTests: XCTestCase {
     ]
     private let sourceRanges = ["a": NSRange(location: 0, length: 10), "b": NSRange(location: 12, length: 10)]
 
+    /// **A note's jump over a translation** (#155 L6 fix): the provider's span
+    /// is a SOURCE position, so over the translated buffer the jump lands on
+    /// the paragraph's own range, never on the source span's coordinates.
+    func test_aNoteJumpOverATranslationLandsOnItsParagraphNotTheSourceSpan() {
+        let harness = reading()
+        let note = Annotation(
+            id: "n1", kind: .comment, paragraphId: "b", body: "b", suggestedText: nil, priorText: nil,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000), createdBySession: nil, status: .open,
+            userResponse: nil, resolvedAt: nil, isStale: false, resolvedSpanRange: 0..<6)
+        let ranges = sourceRanges
+        harness.coordinator.reviewAnnotationsProvider = { [note] }
+        harness.coordinator.reviewParagraphRangeProvider = { ranges[$0] }
+        harness.coordinator.reviewParagraphTextProvider = { $0 == "b" ? "Source two" : nil }
+        harness.coordinator.navigateToAnnotation(id: "n1", fallbackParagraphId: "b", in: harness.textView)
+        let start = (translated as NSString).range(of: "Prevod dva").location
+        XCTAssertEqual(harness.textView.selectedRange(), NSRange(location: start, length: 0),
+                       "the translation's paragraph start, not source coordinates 12..<18")
+    }
+
     /// A harness whose buffer holds the translated surface, with the control's
     /// model and the source's paragraph providers wired as EditorHost wires them.
     private func reading(_ harness: EditorIntegrationHarness? = nil) -> EditorIntegrationHarness {

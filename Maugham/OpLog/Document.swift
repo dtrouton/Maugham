@@ -686,6 +686,21 @@ public final class Document {
     /// successful sequence-bearing append. Per-instance, never persisted.
     internal var _orderingChangedSinceLoad: Bool = false
 
+    /// Bumped by every ordering change, with the two flags above
+    /// (`markOrderingChanged`). `flushBurstNow` reads it before its append's
+    /// suspension and resets the flags afterwards only if it has not moved: a
+    /// Return or a delete made while the burst was being written is not in the
+    /// `sequence` that burst carried (H1, #152). Per-instance, never persisted.
+    private var _orderingGeneration: Int = 0
+
+    /// The one way an ordering change is recorded: both flags and the
+    /// generation, together.
+    private func markOrderingChanged() {
+        _orderingDirty = true
+        _orderingChangedSinceLoad = true
+        _orderingGeneration &+= 1
+    }
+
     /// Consecutive bursts emitted without an explicit `sequence` (rule 2 counter).
     internal var _burstsSinceKeyframe: Int = 0
 
@@ -1390,8 +1405,7 @@ public final class Document {
         }
         let sequenceChanged = (newSequence != sequence)
         if sequenceChanged {
-            _orderingDirty = true
-            _orderingChangedSinceLoad = true
+            markOrderingChanged()
         }
         // Detect paragraph DELETIONS — any id in the prior sequence that's
         // missing from the next sequence. Flag a sweep so the next burst
@@ -1539,8 +1553,7 @@ public final class Document {
         } else {
             sequence.append(newId)
         }
-        _orderingDirty = true
-        _orderingChangedSinceLoad = true
+        markOrderingChanged()
         pending.recordChange(paragraphId: newId, prior: nil, next: text)
         burstScheduler.recordActivity()
         autosaveScheduler.schedule(())
@@ -1558,8 +1571,7 @@ public final class Document {
         let priorText = paragraphs[id]
         paragraphs.removeValue(forKey: id)
         sequence.removeAll { $0 == id }
-        _orderingDirty = true
-        _orderingChangedSinceLoad = true
+        markOrderingChanged()
         if let reason = SweepReason.userTyped(removed: [id]) {
             flagSweep(reason)
         }
@@ -1579,8 +1591,7 @@ public final class Document {
         if rejectMutationIfNotWritable("reorder") { return }
         if rejectTextWriteIfNotPermitted("reorder") { return }
         self.sequence = sequence
-        _orderingDirty = true
-        _orderingChangedSinceLoad = true
+        markOrderingChanged()
         // No paragraph-change ops for pure reorder; the next typing_burst
         // emission will carry the new sequence as its `sequence` field.
         burstScheduler.recordActivity()
@@ -1682,6 +1693,13 @@ public final class Document {
             // for it — the sequence IS its payload.
             let emitSequence = _orderingDirty
                 || _burstsSinceKeyframe >= Self.sequenceKeyframeInterval
+            // What this burst emits, fixed before the append's suspension
+            // (H1, #152): `changes` above, and the ordering generation its
+            // `sequence` reflects. The main actor is free during the append,
+            // so the writer can type, press Return or delete a paragraph
+            // before it returns; those are not in this op, and the clear below
+            // is relative to this snapshot so they stay for the next burst.
+            let orderingGenerationEmitted = _orderingGeneration
             // P3a Task 8: a burst is manuscript text, and manuscript text is
             // the AUTHOR's whatever actor opened this document. The redirect is
             // a no-op for the writer's own editor (loaded `.author`) and for
@@ -1713,21 +1731,32 @@ public final class Document {
                     ? Op.Provenance(synthesisSource: .anchorSplice)
                     : nil)
             try await opStore.append(op)
+            if let landed = burstAppendDidLandForTesting {
+                burstAppendDidLandForTesting = nil
+                try await landed()
+            }
             appendToMirror(op)
             // Spent, whichever way it was answered: the buffer this recording
             // described has just gone out.
             _pendingIsTheAnchorSpliceAlone = nil
             // Clear the ordering signal ONLY after the append succeeded — a
             // throw above leaves `_orderingDirty` set so the close()-path
-            // durable re-flush still carries it (spec §4.2 / T7).
+            // durable re-flush still carries it (spec §4.2 / T7) — and ONLY
+            // if no ordering change happened during the append: a paragraph
+            // split or deleted meanwhile is not in the `sequence` just
+            // written, and clearing the flags would leave it out of every
+            // later one until the next ordering change (H1).
+            let orderingSettled = _orderingGeneration == orderingGenerationEmitted
             if emitSequence {
-                _orderingDirty = false
-                _orderingChangedSinceLoad = false
+                if orderingSettled {
+                    _orderingDirty = false
+                    _orderingChangedSinceLoad = false
+                }
                 _burstsSinceKeyframe = 0
             } else {
                 _burstsSinceKeyframe += 1
             }
-            // `clear()` is a no-op on the buffer for the ordering-only arm
+            // The clear is a no-op on the buffer for the ordering-only arm
             // (already empty) but also resets the durable `seq` + removes the
             // on-disk pending file, so the freshly-emitted order isn't left
             // behind as a phantom `{sequence, changes: []}` recovery candidate.
@@ -1741,16 +1770,40 @@ public final class Document {
             // declined to read. Deleting them here would undo the load's
             // promise one keystroke later, and the load has already told the
             // writer they are safe. So the buffer is forgotten and the file is
-            // left: `clearInMemoryOnly` is the same reset minus the unlink.
+            // left: the same `forgetEmitted`, minus the unlink.
             //
             // Compare-and-clear (#146): `close()` reaches this after the
             // append's suspension, and a same-path Document reopened meanwhile
             // may have written its own file there. A live Document's file is
             // its own last write, so the compare removes it as before.
-            if mayWriteThePendingFile {
-                try await pending.clearIfUnchanged()
-            } else {
-                pending.clearInMemoryOnly()
+            //
+            // Relative to the snapshot (H1): the buffer forgets an entry only
+            // while it still equals what this op carried, and the file is
+            // removed only when nothing is left to recover from it — an entry
+            // or an ordering change made during the append keeps both, and the
+            // autosave that change scheduled rewrites the file from them.
+            let settled = pending.forgetEmitted(
+                changes, orderingSettled: orderingSettled)
+            let mayWriteFile = mayWriteThePendingFile
+            if mayWriteFile && settled {
+                try await pending.removeFileIfUnchanged()
+            } else if mayWriteFile {
+                // **And a file left behind is re-stamped now** (#152 I1). An
+                // autosave that ran during the append stamped the PRE-burst
+                // basis (the mirror learns of this op only above), so the file
+                // it wrote claims to predate a burst its newer text actually
+                // follows. A crash before the next autosave would then load it
+                // as stale: the paragraphs this burst touched are skipped and
+                // a new one recovers with no sequence. Re-persisting the
+                // forgotten-down buffer with the current order and basis makes
+                // the file say what it is.
+                pending.setSequence(self.sequence, basis: currentFoldBasis)
+                do {
+                    try await pending.flushToDisk()
+                } catch {
+                    documentLog.error(
+                        "pending mirror re-stamp after a burst failed for doc \(self.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
             }
             // Inline tasks are derived from paragraph text — any pending
             // typing change may have added/removed/toggled a `- [ ]` line, and
@@ -1835,14 +1888,22 @@ public final class Document {
     /// running before they next suspend, and a close deferred behind whatever
     /// the main actor had queued broke a statement pane's scope change
     /// (`StatementEditorMountTests.test_changingScopeFlushesTheOutgoingStatement`).
-    public func close() async {
+    ///
+    /// **`rotatingSegments: false` is the quit close** (D3, #152 Q4): it seals
+    /// the chain but does not rotate the tail into a segment. Rotation is an
+    /// unbounded synchronous file coordination that `QuitCoordinator`'s bound
+    /// cannot pre-empt, and the project-open sweep rotates every oversized
+    /// tail anyway, so skipping it at quit loses nothing. Every other close —
+    /// a piece switch, a project close — rotates as before. A caller that
+    /// joins a close already running gets that close, flag and all.
+    public func close(rotatingSegments: Bool = true) async {
         guard !isClosed else { return }
         if closeWaiters != nil {
             await withCheckedContinuation { closeWaiters?.append($0) }
             return
         }
         closeWaiters = []
-        await performClose()
+        await performClose(rotatingSegments: rotatingSegments)
         let waiting = closeWaiters ?? []
         closeWaiters = nil
         for waiter in waiting { waiter.resume() }
@@ -1870,23 +1931,60 @@ public final class Document {
     /// a test can land a late autosave there. Nil in production.
     @ObservationIgnored internal var closeWillFinishForTesting: (@MainActor () async -> Void)?
 
-    private func performClose() async {
-        closeBodyRuns += 1
-        await closeBodyWillRun?()
-        // Idempotent: a closed doc is already husked and its disk truth written,
-        // so a second close (DocumentStore drain + EditorHost belt, or
-        // appWillTerminate racing onDisappear) returns immediately rather than
-        // re-running the flush machinery over husked state.
-        guard !isClosed else { return }
-        // A read-only recovery doc closes by husking alone: it has nothing to
-        // flush (mutations refused), must not seal (maintenance writes), and
-        // must not clear the pending file (it belongs to the REAL open that
-        // follows recovery). It also has no autosave scheduler to flush.
-        if isReadOnlyRecovery {
-            isClosed = true
-            huskInMemoryState()
-            return
+    /// Test seam: awaited in `flushBurstNow` after its op is on disk and before
+    /// the mirror learns of it, so a test can run an autosave (or a crash's
+    /// reload) in the window where `currentFoldBasis` is still the pre-burst op
+    /// (#152 I1). Nil in production.
+    @ObservationIgnored internal var burstAppendDidLandForTesting: (@MainActor () async throws -> Void)?
+
+    /// Test seam: awaited just before close's chain seal, so a test can hold
+    /// one Document at its seal and look at the others (#152 Q5). Nil in
+    /// production.
+    @ObservationIgnored internal var closeSealWillRunForTesting: (@MainActor () async -> Void)?
+
+    /// How many times a close asked for segment rotation. Test-observable:
+    /// the quit close asks none (D3).
+    @ObservationIgnored internal private(set) var segmentRotationsForTesting = 0
+
+    /// **⌘Q's first pass** (#152 Q5): this Document's last words reach disk,
+    /// the burst into the op log (or, on a failed append, the pending
+    /// mirror), and its trailing autosave runs, with no seal.
+    /// `DocumentStore.close()` runs this over every open Document before any
+    /// of them seals, so a seal held on one piece's coordination never keeps
+    /// another's typing in memory only. It is the close's own flush
+    /// (`flushBeforeSeal`); the close that follows finds nothing left and
+    /// seals. A no-op on a closed, closing or read-only recovery Document: a
+    /// close already running is doing this itself.
+    ///
+    /// A close that arrives while this runs waits for it first, so two
+    /// flushes never emit the same burst twice.
+    public func flushForQuit() async {
+        guard !isClosed, closeWaiters == nil, !isReadOnlyRecovery else { return }
+        if let running = quitFlush { await running.value; return }
+        let flush = Task { @MainActor in
+            await self.quitFlushWillRunForTesting?()
+            _ = await self.flushBeforeSeal()
         }
+        quitFlush = flush
+        await flush.value
+        quitFlush = nil
+    }
+
+    /// Test seam: awaited at the start of a quit flush, so a test can make
+    /// one book's flush slow and watch another's seal. Nil in production.
+    @ObservationIgnored internal var quitFlushWillRunForTesting: (@MainActor () async -> Void)?
+
+    /// Non-nil while `flushForQuit` runs; a close awaits it before its own.
+    @ObservationIgnored private var quitFlush: Task<Void, Never>?
+
+    /// Everything a close must have on disk before it seals, in order: the
+    /// in-flight undo hop, the detached task-op appends, the burst (once more
+    /// if its own append left changes unsettled, H1), and the trailing
+    /// autosave with every run already queued. Answers whether the burst
+    /// flush succeeded; on a failure the pending buffer has been re-persisted
+    /// where this Document may write it. The ONE pre-seal flush:
+    /// `flushForQuit` and `performClose` both call it.
+    private func flushBeforeSeal() async -> Bool {
         // Let any in-flight ⌘Z undo/redo hop finish on the LIVE (non-husked) doc
         // before husking (whole-branch review, 2026-07-11). An op-log undo runs
         // its mutation in `_lastUndoWorkTask`'s async hop (OpUndoRegistrar); a
@@ -1933,6 +2031,14 @@ public final class Document {
         var burstFlushSucceeded = true
         do {
             try await flushBurstNow()
+            // A keystroke, Return or delete made during that burst's own append
+            // is still pending (H1, #152): the close is the last burst there is,
+            // so it carries those too. One more is enough to settle what the
+            // writer could do in one suspension; anything later stays pending
+            // and keeps the file below.
+            if !pending.isEmpty() || _orderingChangedSinceLoad {
+                try await flushBurstNow()
+            }
         } catch {
             burstFlushSucceeded = false
             // Carry the live paragraph order onto the re-persisted pending buffer
@@ -1964,6 +2070,28 @@ public final class Document {
         // run off the main actor, and none may be in flight when this husks.
         await autosaveScheduler.flush()
         await drainAutosaveRuns()
+        return burstFlushSucceeded
+    }
+
+    private func performClose(rotatingSegments: Bool) async {
+        closeBodyRuns += 1
+        await closeBodyWillRun?()
+        // Idempotent: a closed doc is already husked and its disk truth written,
+        // so a second close (DocumentStore drain + EditorHost belt, or
+        // appWillTerminate racing onDisappear) returns immediately rather than
+        // re-running the flush machinery over husked state.
+        guard !isClosed else { return }
+        // A read-only recovery doc closes by husking alone: it has nothing to
+        // flush (mutations refused), must not seal (maintenance writes), and
+        // must not clear the pending file (it belongs to the REAL open that
+        // follows recovery). It also has no autosave scheduler to flush.
+        if isReadOnlyRecovery {
+            isClosed = true
+            huskInMemoryState()
+            return
+        }
+        await quitFlush?.value
+        let burstFlushSucceeded = await flushBeforeSeal()
 
         // Seal-on-close, chain half FIRST (signed op log P1): sign this
         // device's own live tail before the rotation below may turn it into an
@@ -1973,6 +2101,7 @@ public final class Document {
         // load-bearing for ops that arrive OUTSIDE the burst path — an
         // annotation, a task op, a checkpoint breadcrumb — since a burst seals
         // itself. Best-effort for the rotation's own reason.
+        await closeSealWillRunForTesting?()
         do {
             _ = try await opStore.sealChain(docId: docId)
         } catch {
@@ -1998,7 +2127,9 @@ public final class Document {
         // (`sealTailIfNeeded`'s sidecar rule), so nothing signs for anybody
         // else. AFTER `sealChain` above, for its reason: a segment must end on
         // a seal line.
-        if let mine = opStore.identities.identity(forDeviceId: device) {
+        // Not at quit (D3): see `close(rotatingSegments:)`.
+        if rotatingSegments, let mine = opStore.identities.identity(forDeviceId: device) {
+            segmentRotationsForTesting += 1
             do {
                 _ = try await opStore.sealTailIfNeeded(
                     docId: docId,
@@ -2050,7 +2181,10 @@ public final class Document {
         // from here on `performAutosave` and `runAutosave` stop at `isClosed`.
         // Compare-and-clear (#146): a same-path Document reopened while this
         // close was in flight may have written its own file; it stays.
-        if burstFlushSucceeded && mayWriteThePendingFile {
+        // And only when the buffer is settled (H1): a change no burst carried
+        // is in that file and nowhere else, for the next load to fold.
+        if burstFlushSucceeded && mayWriteThePendingFile
+            && pending.isEmpty() && !_orderingChangedSinceLoad {
             try? await pending.clearIfUnchanged()
         }
         huskInMemoryState()

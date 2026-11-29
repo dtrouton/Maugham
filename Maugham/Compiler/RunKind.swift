@@ -27,7 +27,8 @@ import Foundation
 /// case (two loops P1 Task 5) and has to walk them: a hand-written list of the
 /// two would be the one enumeration a third case could not make the compiler
 /// complain about.
-enum RunKind: String, Codable, Equatable, Sendable, CaseIterable {
+// Public because `CompilerRunFailure.pieceClosed` (public) carries it.
+public enum RunKind: String, Codable, Equatable, Sendable, CaseIterable {
     /// Check Writing (⌘R): the delta since the marker, read by the reader,
     /// filed in no lane.
     case check

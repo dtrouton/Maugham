@@ -10,7 +10,7 @@ struct MaughamApp: App {
     @State private var userPreferences = UserPreferences()
     @State private var backupCoordinator = BackupCoordinator()
     @State private var recents = RecentsStore()
-    @State private var mcpRouter = MCPRouter()
+    @State private var mcpRouter: MCPRouter
     @State private var mcpRegistry: ProjectRegistry
     /// One `ProjectSession` per open project, borrowed by every window on it
     /// (foundations plan 3, Task 3). It announces a project to MCP while a
@@ -30,6 +30,8 @@ struct MaughamApp: App {
         let mcp = ProjectRegistry()
         _mcpRegistry = State(initialValue: mcp)
         let sessions = ProjectSessionRegistry(mcp: mcp)
+        let router = MCPRouter()
+        _mcpRouter = State(initialValue: router)
         _projectSessions = State(initialValue: sessions)
 
         // Fail-fast guardrail: if the compile flag and bundle id drift apart
@@ -49,6 +51,7 @@ struct MaughamApp: App {
         // ⌘Q waits for every open project's stores to close, bounded
         // (`QuitCoordinator`, asked by the delegate before `willTerminate`).
         MaughamAppDelegate.quit = QuitCoordinator(closers: { sessions.quitClosers() })
+        QuitRefusal.install(sessions: sessions, router: router)
 
         // On app termination, tell every window (the services' quit arms,
         // the MCP server's stop). The stores were closed before this, by the
@@ -134,8 +137,10 @@ struct MaughamApp: App {
                                stagedBundle: bundleURL, version: version,
                                updatesDirectory: UpdateChecker.updatesDirectory, relaunch: relaunch) {
                             MaughamAppDelegate.requestQuit()  // never terminate from this task; the quit coordinator closes the stores, the helper waits for exit, then swaps
+                            return true
                         } else {
                             NSWorkspace.shared.activateFileViewerSelecting([bundleURL])
+                            return false  // the checker returns to .readyToInstall (U6)
                         }
                     } }
                     // The last install's helper may have left a line saying it

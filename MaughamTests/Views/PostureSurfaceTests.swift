@@ -2069,6 +2069,55 @@ final class PostureSurfaceTests: XCTestCase {
         XCTAssertNil(promoted.notice)
     }
 
+    /// **A cast sheet's Confirm asks the settled posture again** (#155 L2):
+    /// a permit that turned refusing between the sheet's ask and Confirm
+    /// starts no run, and the refusal is the start door's.
+    func test_aCastSheetsConfirmAsksPostureAgain() async throws {
+        let h = try await makeStatementHarness()
+        var ran: [String] = []
+        var verbs = PieceInLanguageHeadVerbs()
+        verbs.runNamed = { _, docId in ran.append(docId); return nil }
+        let prompt = EditionCastPrompt(ask: .nameForRun(language: "xx", docId: "doc-b"))
+        let answer = EditionCastAnswer(language: nil, name: "Ana", reader: nil, collator: nil)
+
+        try await become(.author(.pieces(["doc-a"])), h)
+        let refused = await ResolvePieceInLanguage.confirmCast(
+            answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
+        XCTAssertEqual(ran, [], "a refusing posture starts no run")
+        XCTAssertEqual(refused, TranslationRunStart.notTranslatable(titles: ["B"]))
+
+        try await become(.bookAuthor, h)
+        let allowed = await ResolvePieceInLanguage.confirmCast(
+            answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
+        XCTAssertEqual(ran, ["doc-b"], "control: a permitting posture runs the piece")
+        XCTAssertNil(allowed)
+        await h.documentStore.close()
+    }
+
+    /// The whole-book Confirm asks the settled posture again too: refused
+    /// pieces are named and left out, and a queue with none left runs nothing.
+    func test_aBookCastSheetsConfirmAsksPostureAgain() async throws {
+        let h = try await makeStatementHarness()
+        var ran: [[String]] = []
+        var verbs = EditionHeadVerbs()
+        verbs.runBookNamed = { _, ids in ran.append(ids); return nil }
+        let prompt = EditionCastPrompt(ask: .nameForBookRun(language: "xx", documentIds: ["doc-b"]))
+        let answer = EditionCastAnswer(language: nil, name: "Ana", reader: nil, collator: nil)
+
+        try await become(.author(.pieces(["doc-a"])), h)
+        let refused = await EditionHeadView.confirmCast(
+            answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
+        XCTAssertEqual(ran, [], "a refusing posture starts no run")
+        XCTAssertEqual(refused, TranslationRunStart.notTranslatable(titles: ["B"]))
+
+        try await become(.bookAuthor, h)
+        let allowed = await EditionHeadView.confirmCast(
+            answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
+        XCTAssertEqual(ran, [["doc-b"]], "control: a permitting posture runs the queue")
+        XCTAssertNil(allowed)
+        await h.documentStore.close()
+    }
+
     /// **The File menu's piece items follow `.startAPiece`** (ruling X):
     /// disabled where the focused window says no, and a post that arrives
     /// anyway is refused at the receiver, in words.

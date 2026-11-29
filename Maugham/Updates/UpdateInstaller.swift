@@ -132,6 +132,9 @@ public enum UpdateInstaller {
         /// install on that volume takes the Finder fallback
         /// (`NoSwapVolumeMemory`).
         case swapUnsupported = "swap-unsupported"
+        /// A process is running the installed bundle's executable (the writer
+        /// relaunched Maugham during the quit). Nothing was copied or swapped.
+        case busy
     }
 
     /// Steps an OLDER installed build's helper may have written, which this
@@ -249,6 +252,31 @@ public enum UpdateInstaller {
             #"if mkdir "$LOCK" 2>/dev/null; then trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT; elif [ -d "$LOCK" ]; then exit 0; fi"#,
             "# Wait for the running Maugham to fully exit.",
             #"while kill -0 "$PID" 2>/dev/null; do sleep 0.2; done"#,
+            // The writer may have relaunched Maugham while the quit was still
+            // closing books; the old pid is gone but the installed bundle is
+            // running again. Never swap a bundle out from under a live app.
+            // Only the app's OWN executable counts: maugham-mcp sits in the
+            // same MacOS folder and Claude Desktop keeps it running across the
+            // quit. The pattern is anchored (^, then a space or the end), so a
+            // second copy of the path elsewhere never matches, and its
+            // metacharacters are escaped. The helper's own argv is
+            // /bin/bash <script> ..., so it cannot match itself.
+            "# Never swap the bundle out from under a process running it.",
+            #"EXE="$("\#(tools.plistBuddy)" -c 'Print :CFBundleExecutable' "$INSTALLED/Contents/Info.plist" 2>/dev/null)" || EXE="""#,
+            #"if [ -z "$EXE" ]; then EXE="${INSTALLED##*/}"; EXE="${EXE%.app}"; fi"#,
+            // pgrep: 0 running, 1 none, anything else an error. An error (or
+            // an escape that failed) FAILS OPEN into the swap, unrecorded: a
+            // broken probe must not stop every update for good, and the swap
+            // itself is atomic.
+            "BUSY_RC=1",
+            #"if BUSY_PATTERN="$(printf '%s' "$INSTALLED/Contents/MacOS/$EXE" | /usr/bin/sed 's/[][\\.*^$()+?{|]/\\&/g')"; then"#,
+            #"  BUSY_RC=0; /usr/bin/pgrep -f -- "^$BUSY_PATTERN( |\$)" >/dev/null 2>&1 || BUSY_RC=$?"#,
+            "fi",
+            #"if [ "$BUSY_RC" -eq 0 ]; then"#,
+            #"  record "failed $VERSION \#(HelperFailureStep.busy.rawValue)" || true"#,
+            "  reopen",
+            "  exit 1",
+            "fi",
             "# Copy the new bundle to a same-volume sibling (.inflight).",
             #"if ! { rm -rf "$INFLIGHT" && "\#(tools.ditto)" "$STAGED" "$INFLIGHT"; }; then"#,
             #"  rm -rf "$INFLIGHT" || true"#,

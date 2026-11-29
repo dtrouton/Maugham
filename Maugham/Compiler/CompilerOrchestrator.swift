@@ -178,6 +178,41 @@ final class CompilerOrchestrator {
         static let nothing = MintOutcome(minted: 0, openInOtherLanes: 0)
     }
 
+    /// **Where a finished run's answer is read and its notes land** (#155
+    /// E1): the paragraph text its anchors are resolved against and the mint
+    /// that writes them. One shape for both doc sources — the open piece
+    /// (`liveParagraphText` + `mintAnnotations`) and a closed one
+    /// (`landOnClosedPiece`) — so `finish` has one ingest, not two.
+    struct Landing {
+        let paragraphText: @MainActor (String) -> String?
+        let mint: @MainActor ([CompilerNote], CompilerMintContext) async -> MintOutcome
+
+        init(paragraphText: @escaping @MainActor (String) -> String?,
+             mint: @escaping @MainActor ([CompilerNote], CompilerMintContext) async -> MintOutcome) {
+            self.paragraphText = paragraphText
+            self.mint = mint
+        }
+    }
+
+    /// What `landOnClosedPiece` did.
+    enum LandingResult: Equatable, Sendable {
+        /// `work` ran against the piece.
+        case landed
+        /// The piece could not be loaded: not filed, and the writer is told (D2).
+        case couldNotLand
+        /// Retired or quitting mid-landing: not filed, and nothing said.
+        case abandoned
+    }
+
+    /// What one landing made of the answer.
+    private enum Ingested {
+        case unusable
+        case landed(DiagnosticIngest.SectionedOutcome, MintOutcome)
+    }
+
+    /// Written where a run's piece title is missing — a double with no tree.
+    nonisolated static let untitledPiece = "Untitled"
+
     // History: docs/history/compiler.md#orchestrator-environment
     /// Everything the orchestrator needs from its window: closures, not
     /// stores, so a test runs with no project on disk and `detach()` drops the
@@ -247,6 +282,23 @@ final class CompilerOrchestrator {
         /// run** (no `throws`; spec §3.2).
         var mintAnnotations: @MainActor ([CompilerNote], CompilerMintContext) async -> MintOutcome
             = { _, _ in .nothing }
+        /// **A run whose piece closed mid-run lands through here** (#155 E1,
+        /// D1): when `reading` answers nil at `finish`, the answer is parsed
+        /// against, and minted into, the piece's current op-log state through
+        /// the door an MCP note uses for a piece that isn't open — never shown,
+        /// never registered, closed after `work`. `false` means it could not
+        /// be loaded (trashed, moved away, refused by posture) and the run is
+        /// not filed (D2). Defaulted to that answer: a double with no landing
+        /// has none. **`stillCurrent` is re-asked after every suspension**
+        /// before anything is loaded or minted (the posture wait, the load):
+        /// `.abandoned` when the run was retired or a quit began meanwhile, so
+        /// nothing lands in a document Q5's quit sweep never sees.
+        var landOnClosedPiece: @MainActor (
+            String, _ stillCurrent: @escaping @MainActor () -> Bool, @MainActor (Landing) async -> Void
+        ) async -> LandingResult = { _, _, _ in .couldNotLand }
+        /// The piece's title for the writer-facing sentence, read at the
+        /// keystroke while the piece is still in the tree.
+        var pieceTitle: @MainActor (String) -> String? = { _ in nil }
         /// Facts on their way into the bible: silently, never as a note.
         var recordFacts: @MainActor ([BibleFact]) -> Void
         /// What is pinned beside this document (`PinnedReferences`, §7.2), as
@@ -393,6 +445,9 @@ final class CompilerOrchestrator {
         }
         // No document under the subject: nothing to act on or acknowledge.
         guard environment.reading(docId) != nil else { return }
+        // The piece's name, while it is still in the tree: what a run that
+        // loses its piece (L1, E1) says to the writer.
+        let title = environment.pieceTitle(docId) ?? Self.untitledPiece
 
         // **A round needs an editor; no substitute.** Above the flash, so the
         // refusal is the ONLY thing the press does; below `isRunning`, so a
@@ -422,19 +477,20 @@ final class CompilerOrchestrator {
                     return
                 }
                 self.acknowledgeAndPrepare(
-                    docId: docId, kind: kind, freshEyes: freshEyes,
+                    docId: docId, kind: kind, freshEyes: freshEyes, title: title,
                     environment: environment)
             }
             return
         }
         acknowledgeAndPrepare(docId: docId, kind: kind, freshEyes: freshEyes,
-                              environment: environment)
+                              title: title, environment: environment)
     }
 
     // History: docs/history/compiler.md#orchestrator-acknowledgeandprepare
     /// The press, past every refusal: the flash, then the burst, then the run.
     private func acknowledgeAndPrepare(
-        docId: String, kind: RunKind, freshEyes: Bool, environment: Environment
+        docId: String, kind: RunKind, freshEyes: Bool, title: String,
+        environment: Environment
     ) {
         // Synchronous, ahead of the hop: ⌘S's muscle-memory acknowledgment, not
         // progress. Below the refusals, so a refused fresh-eyes press never
@@ -451,13 +507,19 @@ final class CompilerOrchestrator {
             await environment.prepareForRun(docId)
             guard let self, self.runGeneration == generation else { return }
             self.isPreparingRun = false
-            // Re-asked after the hop: the window, Claude, or the selection may
-            // have gone.
+            // Re-asked after the hop: the window or Claude may have gone.
             guard let environment = self.environment,
-                  let diagnostics = self.diagnostics,
-                  let reading = environment.reading(docId) else { return }
+                  let diagnostics = self.diagnostics else { return }
+            // **The piece closed in the hop** (#155 L1): the flash already said
+            // "Checking…", so the press is answered rather than dropped.
+            guard let reading = environment.reading(docId) else {
+                self.runState = .failed(
+                    docId: docId, kind: kind, failure: .pieceClosed(title: title, kind: kind),
+                    at: Date())
+                return
+            }
             self.beginRun(docId: docId, reading: reading, generation: generation,
-                          kind: kind, freshEyes: freshEyes,
+                          kind: kind, freshEyes: freshEyes, title: title,
                           environment: environment, diagnostics: diagnostics)
         }
     }
@@ -470,7 +532,7 @@ final class CompilerOrchestrator {
     /// the writer may change passes, readers, notes or ask mid-run.
     private func beginRun(
         docId: String, reading: DocumentReading, generation: Int, kind: RunKind,
-        freshEyes: Bool,
+        freshEyes: Bool, title: String,
         environment: Environment, diagnostics: DiagnosticsStore
     ) {
         // The round's editor, re-read after the hop (a stage can be cleared or
@@ -681,7 +743,7 @@ final class CompilerOrchestrator {
                               passId: passId, round: round,
                               scenePosition: scenePosition, stage: stage,
                               dosage: dosage, ask: ask,
-                              freshEyes: freshEyes, kind: kind,
+                              freshEyes: freshEyes, kind: kind, title: title,
                               briefingHash: briefingHash, model: model,
                               generation: generation)
         }
@@ -925,8 +987,8 @@ final class CompilerOrchestrator {
         editorName: String, readerName: String?,
         passId: String?, round: Int?,
         scenePosition: ScenePosition, stage: DraftStage?, dosage: LetterDosage,
-        ask: String?, freshEyes: Bool, kind: RunKind, briefingHash: String?,
-        model: String, generation: Int
+        ask: String?, freshEyes: Bool, kind: RunKind, title: String,
+        briefingHash: String?, model: String, generation: Int
     ) async {
         switch event {
         case .started:
@@ -950,42 +1012,74 @@ final class CompilerOrchestrator {
         case .resultText(let text):
             // **The whole turn REPLACES the stream**, never folds into it, so a
             // restated section shows once and an unterminated last one counts.
-            guard let outcome = DiagnosticIngest.parseAll(
-                resultText: text, runId: runId, docId: docId,
-                liveParagraphText: { [weak self] paragraphId in
-                    self?.environment?.liveParagraphText(docId, paragraphId)
-                },
-                // **Where the short letter is made short** (constraint 24),
-                // above the mint, so a dropped question never becomes a `.query`.
-                dosage: dosage)
-            else {
-                guard runGeneration == generation else { return }
-                discardStreamPreview()
-                runState = .failed(docId: docId, kind: kind, failure: .unusableOutput, at: Date())
-                endLiveRun()
-                return
-            }
-
+            //
             // **The split**: a strain stays in the report beside its clause;
             // continuity questions and reader reports outlive the check and
             // go to the annotation layer. One finding, one home. **Mint BEFORE
             // the record**, which carries the count, or the pane could say
             // "Nothing to flag" over three queued notes.
-            let notes = outcome.mintable
-            var mint = MintOutcome.nothing
-            if !notes.isEmpty, let environment {
-                mint = await environment.mintAnnotations(
-                    notes,
-                    CompilerMintContext(
-                        docId: docId, runId: runId, passId: passId, round: round,
-                        freshEyes: freshEyes,
-                        // The keystroke's signer; "Claude" comes from
-                        // `AuthorReader.nobody.editorName`, keeping
-                        // `passlessEditorName`'s one production use.
-                        editorName: editorName))
+            let context = CompilerMintContext(
+                docId: docId, runId: runId, passId: passId, round: round,
+                freshEyes: freshEyes,
+                // The keystroke's signer; "Claude" comes from
+                // `AuthorReader.nobody.editorName`, keeping
+                // `passlessEditorName`'s one production use.
+                editorName: editorName)
+            let ingested: Ingested?
+            if let environment, environment.reading(docId) == nil {
+                // **The piece closed mid-run** (#155 E1, D1): the notes still
+                // land on the piece the run read, through the closed-piece
+                // door. A retired run's answer loads nothing.
+                guard runGeneration == generation else { return }
+                var landed = Ingested.unusable
+                let result = await environment.landOnClosedPiece(
+                    docId, { [weak self] in self?.runGeneration == generation }
+                ) { landing in
+                    landed = await Self.ingest(
+                        text, runId: runId, docId: docId, dosage: dosage,
+                        context: context, on: landing)
+                }
+                switch result {
+                case .landed: ingested = landed
+                case .couldNotLand: ingested = nil
+                case .abandoned:
+                    // Not filed and not reported: the run was retired, or the
+                    // app is quitting. The live run still ends.
+                    guard runGeneration == generation else { return }
+                    discardStreamPreview()
+                    runState = .idle
+                    endLiveRun()
+                    return
+                }
+            } else {
+                ingested = await Self.ingest(
+                    text, runId: runId, docId: docId, dosage: dosage, context: context,
+                    on: Landing(
+                        paragraphText: { [weak self] paragraphId in
+                            self?.environment?.liveParagraphText(docId, paragraphId)
+                        },
+                        mint: { [weak self] notes, context in
+                            await self?.environment?.mintAnnotations(notes, context)
+                                ?? .nothing
+                        }))
             }
             // Generation re-check: see `finish`'s doc.
             guard runGeneration == generation else { return }
+            // **Nowhere to land: not filed** (D2). The standing report, the
+            // check marker and the round number stay as they were.
+            guard let ingested else {
+                discardStreamPreview()
+                runState = .failed(
+                    docId: docId, kind: kind, failure: .pieceClosed(title: title, kind: kind), at: Date())
+                endLiveRun()
+                return
+            }
+            guard case .landed(let outcome, let mint) = ingested else {
+                discardStreamPreview()
+                runState = .failed(docId: docId, kind: kind, failure: .unusableOutput, at: Date())
+                endLiveRun()
+                return
+            }
 
             let run = Self.record(
                 id: runId, model: model, lastOpId: lastOpId,
@@ -1013,6 +1107,24 @@ final class CompilerOrchestrator {
             runState = .idle
             endLiveRun()
         }
+    }
+
+    /// **One ingest for both landings**: parse the turn against the landing's
+    /// paragraphs (`DiagnosticIngest.parseAll`, where the short letter is made
+    /// short — constraint 24 — above the mint, so a dropped question never
+    /// becomes a `.query`), then mint what outlives the check into it.
+    private static func ingest(
+        _ text: String, runId: String, docId: String, dosage: LetterDosage,
+        context: CompilerMintContext, on landing: Landing
+    ) async -> Ingested {
+        guard let outcome = DiagnosticIngest.parseAll(
+            resultText: text, runId: runId, docId: docId,
+            liveParagraphText: { landing.paragraphText($0) },
+            dosage: dosage)
+        else { return .unusable }
+        let notes = outcome.mintable
+        let mint = notes.isEmpty ? MintOutcome.nothing : await landing.mint(notes, context)
+        return .landed(outcome, mint)
     }
 
     // MARK: - The session

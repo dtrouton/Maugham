@@ -968,6 +968,10 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
             guard let self,
                   let annId = note.userInfo?["annotation_id"] as? String,
                   let textView = self.textView else { return }
+            // A note on another piece is that piece's: the window holds its
+            // span for the editor that loads it (`EditorControl.pendingPlace`).
+            if let named = note.userInfo?[ManuscriptNavigation.docIdKey] as? String,
+               let mine = self.documentId, named != mine { return }
             let pid = note.userInfo?["paragraph_id"] as? String
             self.navigateToAnnotation(id: annId, fallbackParagraphId: pid, in: textView)
         }

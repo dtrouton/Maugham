@@ -94,20 +94,22 @@ The app cannot replace its own running bundle, so a detached helper does it.
    - the codesign requirement check, `spctl -a -t exec` and the version read back, all on `.inflight`; on failure it removes `.inflight`, records `refused <v>`, and exits before the swap;
    - the swap tool, then removes `.inflight` (the old bundle); exit 3 removes `.inflight` and records `failed <v> swap-unsupported`; any other failure records `failed <v> swap` and keeps `.inflight`;
    - `reopen`: with `$RELAUNCH` `1`, `open "$INSTALLED"`, now the new app.
+- **No swap under a live app**: the helper `pgrep -f`s the anchored `^$INSTALLED/Contents/MacOS/<CFBundleExecutable>( |$)` (never the folder: `maugham-mcp` lives there) before the copy; a hit records `failed <version> busy`; a pgrep error fails open.
+- **`performInstall` returns whether the helper launched**; false (Finder fallback) puts the state back to `.readyToInstall`.
 - **Under Xcode/lldb the swap does not apply**: the debugger kills the process group, helper included.
 
 ### The install status and the next launch
-- **`Updates/install-status` holds ONE line, overwritten** (written to `install-status.tmp`, then `mv`): `refused <version>` or `failed <version> <step>`, the step one of `UpdateInstaller.HelperFailureStep` (`ditto`, `swap`, `swap-unsupported`). Success writes nothing. A step an older installed build's helper wrote and this build no longer names (`legacyFailureSteps`) still parses, as a plain failure.
+- **`Updates/install-status` holds ONE line, overwritten** (written to `install-status.tmp`, then `mv`): `refused <version>` or `failed <version> <step>`, the step one of `UpdateInstaller.HelperFailureStep` (`ditto`, `swap`, `swap-unsupported`, `busy`). Success writes nothing. A step an older installed build's helper wrote and this build no longer names (`legacyFailureSteps`) still parses, as a plain failure.
 - **The next launch reports it before the poll starts**: the Welcome scene's `.task` calls `UpdateChecker.reportInstallStatus(in:)` (stable variant only, never in a test host).
 - **`InstallStatus.consume` removes the file unconditionally**, a line that does not parse included: a later successful install writes nothing, and an old line would otherwise outlive it.
 - **`InstallStatus.parse` accepts exactly the two forms**, an `X.Y.Z` version and a `HelperFailureStep` raw value (or a `legacyFailureSteps` one), and nothing else.
-- **The parsed notice is held as `UpdateChecker.installNotice`, apart from `state`**, so no check result replaces it: the sentence must actually be seen (`test_theNoticeSurvivesEveryLaterCheckResult`). Dismiss (`dismissInstallNotice`) clears it. It is not persisted; one launch is enough.
-- **`UpdateBannerView` draws the notice ahead of any "ready" row**, and the sheet draws it above whatever the check shows.
-- **`refused` says** *"The update to Maugham <v> didn't pass its safety check and wasn't installed. Maugham will download it again."* (`test_theRefusedSentenceIsDenversRulingVerbatim`), **and deletes that version's `Maugham-<v>.zip` and `staged-<v>` through `discardRefusedArchive`**, or the sentence would be false.
+- **The parsed notice is held as `UpdateChecker.installNotice`, apart from `state`**, so no check result replaces it: the sentence must actually be seen (`test_theNoticeSurvivesEveryLaterCheckResult`). Dismiss (`dismissInstallNotice`) clears it.
+- **The banner and the sheet draw the notice above everything else.**
+- **`refused` says** *"The update to Maugham <v> didn't pass its safety check and wasn't installed. Maugham will download it again."* (`test_theRefusedSentenceIsDenversRulingVerbatim`), **and deletes that version's `Maugham-<v>.zip` and `staged-<v>` through `discardRefusedArchive`**.
 - **`failed` says** *"The update to Maugham <v> couldn't be installed. Maugham will try again."* **and KEEPS the staged files**: every step names this Mac at that moment, not the bytes, so the next check re-stages without a download. `swap-unsupported` says instead that Maugham will show the update in Finder, which is true: the volume is remembered.
-- **A line naming a version not newer than the running app is stale** (that update arrived) and says nothing.
-- **The banner mounts in project windows only**, and the Welcome window has no update surface, so a writer who never opens a project sees the notice only in Check for Updates…. Stated limit.
-- **A version refused twice is not re-staged by the background poll.** `reportInstallStatus` increments `InstallRefusalMemory` (key `maugham.updateInstallRefusals`: a version and a count, in `refusalDefaults`) on every `refused` line. At `backgroundLimit` (2) the poll stays idle for that version: no download, stage or banner (each retry is a full re-download refused again).
+- **A line naming a version not newer than the running app is stale** and says nothing.
+- **The banner mounts in project windows only**; a writer who never opens a project sees the notice only in Check for Updates….
+- **A version refused twice is not re-staged by the background poll.** `reportInstallStatus` increments `InstallRefusalMemory` (key `maugham.updateInstallRefusals`: a version and a count, in `refusalDefaults`) on every `refused` line. At `backgroundLimit` (2) the poll stays idle for that version: no download, stage or banner .
 - **A manual Check for Updates still downloads and stages a twice-refused version.** The memory is forgotten when a check is offered any other version, or when the running app has reached it. A `failed` line is not counted.
 - **From the second refusal on, the notice says so**: *"The update to Maugham <v> didn't pass its safety check again and wasn't installed. Choose Check for Updates… to try once more."* (`UpdateChecker.installNoticeWaitsForManualCheck` → `InstallStatus.sentence(waitsForManualCheck:)`).
 
@@ -118,7 +120,7 @@ The app cannot replace its own running bundle, so a detached helper does it.
 
 ### The unwritable-`/Applications` fallback
 - **Worst case is the status quo, never worse.** Before offering "Restart & Update", `installMode(installedBundlePath:…)` checks `FileManager.default.isWritableFile(atPath:)` on the installed bundle AND on its folder (the helper creates `.inflight` there), that the running app's swap tool is an executable regular file, and that the folder's volume can swap. If any is not so it returns `.finderFallback`, and the caller reveals the download in Finder. Every input is an injectable predicate.
-- **A quit-time helper that cannot launch defers its reveal to next launch** (`PendingUpdateReveal.markPending`, consumed once): the app is already tearing down, unlike `installNow`'s live fallback in `MaughamApp.swift`'s `performInstall`.
+- **A quit-time helper that cannot launch defers its reveal to next launch** (`PendingUpdateReveal.markPending`, consumed once); `installNow`'s fallback reveals live.
 
 ### The macOS floor
 - **The build floors `LSMinimumSystemVersion` at `MACOSX_DEPLOYMENT_TARGET` and does not cap it** (measured, table in `docs/history/updates.md`), and the minimum-macOS marker is read off the built plist: a stale-LOW declaration cannot publish a lie, a stale-HIGH one would withhold updates. So every macOS floor in `project.yml` is the same number (`TripwireGrepTests.test_everyMacOSFloorInProjectYmlIsTheSameNumber`, control `test_theMacOSFloorCensusFiresOnAPlantedOffender`).

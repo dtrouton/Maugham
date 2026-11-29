@@ -43,11 +43,23 @@ func withAnnotationDocument<T>(
 /// second copy of "loaded → live instance, otherwise load and close" is a
 /// second answer to which `Document` an annotation read is about, and the two
 /// answers can differ by a whole typing burst.
+///
+/// `awaitingClose` is the compiler's landing (#155 E1): a run is not over
+/// until its notes are durable and the transient document is closed, so it
+/// waits for the close an MCP handler fires and forgets.
+///
+/// `rotatingSegmentsOnClose` is asked when the transient document closes: a
+/// quit underway closes it the way the quit closes every document, with no
+/// rotation (D3, #152 Q4).
 @MainActor
 func withAnnotationDocument<T>(
     store: ProjectStore,
     projectURL: URL,
     documentId: String,
+    awaitingClose: Bool = false,
+    rotatingSegmentsOnClose: @escaping @MainActor () -> Bool = {
+        !(MaughamAppDelegate.quit?.hasBegun ?? false)
+    },
     body: (Document) async throws -> T
 ) async throws -> T {
     // Case 1: doc is loaded in the editor — use the live instance.
@@ -76,12 +88,16 @@ func withAnnotationDocument<T>(
         presenter: nil,
         through: store.documentStore)
     let result = try await body(doc)
+    if awaitingClose {
+        await doc.close(rotatingSegments: rotatingSegmentsOnClose())
+        return result
+    }
     // close() flushes the pending typing-burst + autosave (both no-ops here
     // since this Document never received user edits). Fire-and-forget after
     // `body` returns so the MCP handler doesn't block on scheduler teardown.
     // Annotation ops have already been persisted via opStore.append inside
     // `body`, so the caller observes a fully durable state on return.
-    Task { await doc.close() }
+    Task { await doc.close(rotatingSegments: rotatingSegmentsOnClose()) }
     return result
 }
 

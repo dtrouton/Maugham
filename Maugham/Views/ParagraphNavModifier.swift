@@ -53,8 +53,12 @@ struct ParagraphNavModifier: ViewModifier {
             // ruling, shell plan 3 Task 5 fix 2) — even one with no paragraph,
             // which posts no paragraph navigation for `go` to close it from:
             // the editor's own receiver selects the annotation under it.
-            .onKeyWindowCommand(.maughamNavigateToAnnotation, window: window) { _ in
+            .onKeyWindowCommand(.maughamNavigateToAnnotation, window: window) { note in
                 if centreItem != nil { centreItem = nil }
+                // A note on a piece the editor does not have: hold its span
+                // for the load (`EditorControl.pendingPlace`).
+                ManuscriptNavigation.holdingTheAnnotation(payload: note.userInfo, structure: structure(),
+                                                          control: editorControl)
             }
             // `.maughamShowHelp` is `.allWindows` scoped, so every live-or-zombie
             // window receives it; `openWindow(id:)` for a singleton Window is

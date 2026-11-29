@@ -497,19 +497,15 @@ enum ResolveEditionItems {
 }
 
 /// **What an edition's list is re-read on** (`ResolvePane`'s edition task):
-/// the edition, its pieces, the ledger's date, the proposals heard, the
+/// the edition, its pieces, the events heard (a round's record written,
+/// proposals changed), the
 /// compile's problems and the verbs that changed a record.
 struct ResolveEditionKey: Equatable {
     let scope: ResolveScope
-    let roundsModified: Date?
     let heard: Int
     let problems: [TectonicLogParser.Diagnostic]
     /// The imprint the window stands on — what Run Whole Book runs.
     var imprint: String? = nil
-
-    static func modified(_ url: URL) -> Date? {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-    }
 }
 
 // MARK: - What the rows act through
@@ -1078,12 +1074,14 @@ struct EditionHeadView: View {
     @State private var preflight: TranslationPreflight.Budgets.Answer?
     @State private var direction = ""
 
-    private struct PreflightKey: Equatable {
+    struct PreflightKey: Equatable {
         let language: String
         let isSource: Bool
         let docIds: [String]
         let manifest: Date
         let idle: Bool
+        /// Opening the edition's head in place recomputes the cost (#155 L3).
+        let isOpen: Bool
     }
 
     private var verbs: EditionHeadVerbs {
@@ -1138,7 +1136,8 @@ struct EditionHeadView: View {
         .task(id: PreflightKey(language: language, isSource: isSource, docIds: editionRead.runBook,
                                manifest: store.manifest.modified,
                                idle: TranslationPreflight.refillsBudgets(
-                                   pipeline: roster?.pipeline.status ?? .idle))) {
+                                   pipeline: roster?.pipeline.status ?? .idle),
+                               isOpen: headOpen.wrappedValue)) {
             guard !isSource, editionRead.language != nil,
                   TranslationPreflight.refillsBudgets(pipeline: roster?.pipeline.status ?? .idle)
             else { return }
@@ -1152,7 +1151,7 @@ struct EditionHeadView: View {
                                 onConfirm: { answer in
                                     castPrompt = nil
                                     Task { notice = await Self.confirmCast(answer, prompt: prompt, store: store,
-                                                                           verbs: verbs) }
+                                                                           documentStore: documentStore, verbs: verbs) }
                                 },
                                 onCancel: {
                                     castPrompt = nil
@@ -1383,12 +1382,21 @@ struct EditionHeadView: View {
 
     /// The cast sheet's Confirm for a book run: name the cast, then run the
     /// queue it was asked over. Returns the notice.
+    /// **The settled posture is asked again here** (#155 L2), as the start
+    /// door asks it: pieces this Mac's translator may no longer write are
+    /// named and left out, and a queue with none left starts nothing.
+    @MainActor
     static func confirmCast(_ answer: EditionCastAnswer, prompt: EditionCastPrompt,
-                            store: ProjectStore, verbs: EditionHeadVerbs) async -> String? {
+                            store: ProjectStore, documentStore: DocumentStore,
+                            verbs: EditionHeadVerbs) async -> String? {
         guard case .nameForBookRun(let language, let documentIds) = prompt.ask else { return nil }
         let named = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
         guard named.translatorNamed else { return named.failure }
-        return verbs.runBookNamed(language, documentIds) ?? named.failure
+        var busy: String?
+        let refusal = await TranslationRunStart.startTranslating(
+            documentIds, in: documentStore, structure: store.manifest.structure
+        ) { allowed in busy = verbs.runBookNamed(language, allowed) }
+        return busy ?? refusal ?? named.failure
     }
 
     // MARK: The Source edition

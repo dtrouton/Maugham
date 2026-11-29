@@ -82,9 +82,10 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(script.components(separatedBy: "open\" ").count, 2, "exactly one open, in reopen")
         XCTAssertTrue(script.hasSuffix("\nreopen\n"), "success ends by reopening")
         // Every failure after the guard reopens before it exits: the copy,
-        // the refusal, the volume that cannot swap, any other swap failure.
+        // the refusal, the volume that cannot swap, any other swap failure,
+        // and a live process running the installed bundle (busy).
         let exits = script.components(separatedBy: "\n  exit 1\n").dropLast()
-        XCTAssertEqual(exits.count, 4)
+        XCTAssertEqual(exits.count, 5)
         for block in exits { XCTAssertTrue(block.hasSuffix("\n  reopen"), String(block.suffix(80))) }
     }
 
@@ -125,6 +126,24 @@ final class UpdateInstallerTests: XCTestCase {
         let refusalBlock = String(script[refused...]).components(separatedBy: "\nfi\n")[0]
         XCTAssertTrue(refusalBlock.hasSuffix("exit 1"), refusalBlock)
         XCTAssertTrue(script[spctl..<refused].contains("rm -rf \"$INFLIGHT\""))
+    }
+
+    /// U5 (#152): the busy check runs after the quit-wait and before anything
+    /// is copied or swapped, and records its own step.
+    func test_helperScript_checksForARunningInstalledExecutableBeforeTheCopyAndTheSwap() {
+        let script = UpdateInstaller.helperScript()
+        func at(_ needle: String) -> String.Index {
+            guard let r = script.range(of: needle) else {
+                XCTFail("expected \(needle) in script"); return script.endIndex
+            }
+            return r.lowerBound
+        }
+        let wait = at("while kill -0"), busyCheck = at("/usr/bin/pgrep -f"),
+            busyRecord = at("record \"failed $VERSION busy\""),
+            copy = at("\"/usr/bin/ditto\" \"$STAGED\""), swap = at("\"$SWAP_TOOL\" \"$INFLIGHT\"")
+        XCTAssertTrue(wait < busyCheck && busyCheck < busyRecord && busyRecord < copy && copy < swap)
+        XCTAssertTrue(script.contains("$INSTALLED/Contents/MacOS/"))
+        XCTAssertEqual(UpdateInstaller.HelperFailureStep.busy.rawValue, "busy")
     }
 
     /// The tool paths are the only interpolated values; they must be inert.

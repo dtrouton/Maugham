@@ -562,8 +562,62 @@ extension Document {
         let basisStale = pendingBasis != nil && pendingBasis != newestFoldedOpId
         let basisCurrent = pendingBasis != nil && pendingBasis == newestFoldedOpId
 
-        if !pending.isEmpty() {
-            // Non-empty changes: ALWAYS recover the text. Attach the pending
+        // #152 Q6: a stale pending file can still hold a change this device
+        // has since emitted (a burst appended, the crash before the file was
+        // cleared or rewritten). Folding it would only re-assert that text as
+        // a new op, so a recovered change is skipped when THIS device wrote an
+        // op after the pending file's basis that already carries EXACTLY the
+        // pending text for its paragraph.
+        //
+        // **By text, then by time** (#152 I1, and its ruling). A file can be
+        // stale and still the newer copy: an autosave during a burst's append
+        // stamps the pre-burst basis over text typed after the burst's
+        // snapshot, and a crash inside that append leaves exactly that file
+        // beside the op. So, for a paragraph this device wrote after the basis:
+        //   - the same text as one of those ops → skip (a duplicate);
+        //   - a different text → recover only if the file was WRITTEN at or
+        //     after the newest such op was MINTED (I1's shape: the file holds
+        //     what was typed after the burst's snapshot); otherwise skip (Q6's
+        //     shape: the file predates the burst, whose text is newer).
+        // The comparison is this device's own clock against itself — the
+        // file's `writtenAt` and the ULID time of ops this device minted —
+        // never another device's. A tie recovers: within one millisecond the
+        // order is unknown, and the pending text may be held nowhere else
+        // while the op's stays in the history. A legacy file (no `writtenAt`)
+        // keeps the text rule alone: a different text is recovered.
+        var skippedForNewerOwnOp = false
+        var recoveredChanges = pending.snapshot()
+        if basisStale, let pendingBasis {
+            var newerOwnText: [String: Set<String>] = [:]
+            var newestOwnMint: [String: UInt64] = [:]
+            // opId is a ULID, compared lexically: the ordering the basis is minted with.
+            for op in ops where op.opId > pendingBasis && op.device == emissionDevice {
+                let minted = ULID.timestampMillis(of: op.opId) ?? 0
+                for change in op.changes {
+                    newerOwnText[change.paragraphId, default: []].insert(change.next)
+                    newestOwnMint[change.paragraphId] = max(
+                        newestOwnMint[change.paragraphId] ?? 0, minted)
+                }
+            }
+            let writtenAt = pending.writtenAtMillis
+            let kept = recoveredChanges.filter { change in
+                guard let texts = newerOwnText[change.paragraphId] else { return true }
+                if texts.contains(change.next) { return false }
+                guard let writtenAt, let minted = newestOwnMint[change.paragraphId] else {
+                    return true
+                }
+                return writtenAt >= minted
+            }
+            skippedForNewerOwnOp = kept.count != recoveredChanges.count
+            recoveredChanges = kept
+        }
+
+        if skippedForNewerOwnOp && recoveredChanges.isEmpty {
+            // Every pending change was already superseded by this device's own
+            // later op: nothing to recover, and the stale order is not asserted.
+            try await pending.clear()
+        } else if !pending.isEmpty() {
+            // Non-empty changes: recover the text (less any superseded above). Attach the pending
             // sequence unless the basis is stale — a stale basis recovers text
             // with `sequence: nil` so the deriver carries the last explicit
             // sequence forward instead of reasserting a superseded order.
@@ -577,7 +631,7 @@ extension Document {
             let recovered = Op(
                 opId: ULID.generate(), docId: docId, at: Date(),
                 device: emissionDevice, session: session, kind: .typingBurst,
-                changes: pending.snapshot(),
+                changes: recoveredChanges,
                 sequence: recoveredSequence.isEmpty ? nil : recoveredSequence,
                 provenance: Op.Provenance(synthesisSource: .pendingRecovery))
             opsBeforeFold = ops

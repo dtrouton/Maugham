@@ -170,6 +170,38 @@ final class ProjectSessionRegistryTests: XCTestCase {
         XCTAssertEqual(registry.openCount, 0)
     }
 
+    /// **A quit in progress refuses new leases** (#152 Q7): both a fresh open
+    /// and a borrow of an open session; before the quit, both work.
+    func test_aQuitInProgressRefusesNewLeases() async throws {
+        let url = try await makeProject()
+        let registry = ProjectSessionRegistry()
+        var quitting = false
+        registry.isQuitting = { quitting }
+        let opens = Opens()
+
+        let held = try await registry.acquire(url, as: .reader, open: opener(url, counting: opens))
+        XCTAssertEqual(registry.openCount, 1, "before the quit a lease is granted")
+
+        quitting = true
+        do {
+            _ = try await registry.acquire(url, as: .reader, open: opener(url, counting: opens))
+            XCTFail("a borrow after the quit began must be refused")
+        } catch ProjectSessionRegistry.AcquireError.quitting {
+        }
+        let other = try await makeProject()
+        do {
+            _ = try await registry.acquire(other, as: .reader, open: opener(other, counting: opens))
+            XCTFail("a fresh open after the quit began must be refused")
+        } catch ProjectSessionRegistry.AcquireError.quitting {
+        }
+        XCTAssertEqual(opens.count, 1, "a refused acquire opens nothing")
+        XCTAssertEqual(registry.openCount, 1)
+
+        // The quit's own work on the existing session still runs.
+        await registry.quitClosers().first?()
+        await registry.release(held)
+    }
+
     /// The key is the folder, not the URL's spelling: a trailing slash and a
     /// `..` detour name the same project.
     func test_spellingsOfOneFolderAreOneProject() async throws {

@@ -1046,13 +1046,12 @@ struct EditorHost: View {
                     doc.displayRange(forParagraphId: pid)
                 },
                 marginParagraphRangesProvider: { doc.displayRanges() },
-                // Pull-on-entry: the coordinator invokes this ONLY when
-                // entering review (membrane toggle OR fresh launch), so it
-                // derives the current open annotations on demand without the
-                // lagged `reviewAnnotations` push. NOT gated on isReviewMode —
-                // gating would defeat the purpose (the first toggle's entry
-                // happens while isReviewMode is still flipping). It's never
-                // called during authoring, so no per-keystroke derivation.
+                // Pull-on-demand: the coordinator invokes this when entering
+                // review (membrane toggle OR fresh launch) and when a note's
+                // jump needs its span before review has resolved any marks
+                // (`navigateToAnnotation`) — never per keystroke. NOT gated
+                // on isReviewMode: the first toggle's entry happens while
+                // isReviewMode is still flipping.
                 reviewAnnotationsProvider: { Self.reviewRenderSet(doc) },
                 // Local reviewer name — gates Edit/Delete on margin cards.
                 reviewLocalAuthorName: { userPreferences.collaboratorDisplayName }),

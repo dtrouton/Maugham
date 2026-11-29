@@ -22,7 +22,8 @@ import MaughamCore
 /// are abandoned by design — the buffer is ephemeral crash-recovery state (real
 /// edits already hit the op log at each burst boundary), so no migration.
 ///
-/// The on-disk payload is a single JSON object `{ basis?, changes, sequence }`
+/// The on-disk payload is a single JSON object `{ basis?, changes, sequence, writtenAt? }`
+/// (`writtenAt`, this device's wall-clock ms at the write, #152 I1 ruling)
 /// (ADR 0019; `basis` added Issue 2b, 2026-07-01): the durable paragraph order
 /// travels WITH the un-bursted changes, so a hard-crash mid-reorder recovers from
 /// the op-log domain alone — the `.md` is no longer needed to reconstruct
@@ -112,9 +113,41 @@ public final class PendingBuffer {
         let sequence: [String]
         let changes: [Op.ParagraphChange]
         let basis: String?
+        /// When this file was written, in this device's wall-clock unix
+        /// milliseconds (#152 I1 ruling). Every write stamps it; a file from
+        /// before the field decodes it as nil.
+        let writtenAt: UInt64?
     }
 
-    public func flushToDisk() async throws {
+    /// When the file this instance last read was written (`DiskState
+    /// .writtenAt`), nil for a legacy file or before any read. The load's
+    /// stale-basis fold compares it with the ULID time of this device's own
+    /// later ops to tell which copy of a paragraph is newer.
+    public private(set) var writtenAtMillis: UInt64?
+
+    /// The wall clock the stamp reads. A seam so a test can step it back.
+    internal var wallClockForTesting: () -> Date = { Date() }
+
+    private static func millis(_ date: Date) -> UInt64 {
+        UInt64(max(0, (date.timeIntervalSince1970 * 1000).rounded(.down)))
+    }
+
+    /// **Monotonic with the op ids** (#152 I1, re-review): `max(wall clock,
+    /// ULID.lastIssuedMillis)`. `ULID.generate()` keeps its highest
+    /// millisecond when the clock steps back, so a plain `Date()` stamp on a
+    /// file written AFTER an op was minted could read as before it, and the
+    /// load would skip the words that file alone holds. With the max, any
+    /// write after a mint in this process reads at or after that mint; a file
+    /// that truly predates the op can at worst tie, and a tie recovers (the
+    /// op's newer text stays in the history).
+    private func writtenAtNowMillis() -> UInt64 {
+        max(Self.millis(wallClockForTesting()), ULID.lastIssuedMillis)
+    }
+
+    /// `writtenAt` is the stamp the file records. Nil — every production
+    /// write — is `writtenAtNowMillis()`; tests pass an earlier date to build
+    /// a file that predates an op.
+    public func flushToDisk(writtenAt: Date? = nil) async throws {
         let url = try file()
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -122,7 +155,8 @@ public final class PendingBuffer {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let state = DiskState(
-            sequence: seq, changes: snapshot(), basis: basisOpId)
+            sequence: seq, changes: snapshot(), basis: basisOpId,
+            writtenAt: writtenAt.map(Self.millis) ?? writtenAtNowMillis())
         let bytes = try enc.encode(state)
         try bytes.write(to: url, options: .atomic)
         lastKnownBytes = bytes
@@ -191,6 +225,7 @@ public final class PendingBuffer {
         }
         seq = state.sequence
         basisOpId = state.basis
+        writtenAtMillis = state.writtenAt
         for change in state.changes { buffer[change.paragraphId] = change }
         return .loaded
     }
@@ -211,6 +246,49 @@ public final class PendingBuffer {
     /// never touched the file) only memory is cleared.
     public func clearIfUnchanged() async throws {
         clearInMemoryOnly()
+        try await removeFileIfUnchanged()
+    }
+
+    /// **Forget what a burst emitted, and nothing else** (H1, #152).
+    ///
+    /// A burst snapshots this buffer, then suspends on its op-log append; the
+    /// writer's keystrokes, Returns and deletes land here meanwhile. So an entry
+    /// is removed only while it still equals the change the burst carried. One
+    /// that moved on keeps its newer `next`, and its `prior` becomes the text the
+    /// burst just made real, so the next burst describes the step it takes.
+    /// The order and basis are reset only when nothing is left and the caller
+    /// says no ordering change happened after its snapshot (`orderingSettled`);
+    /// otherwise they are the recovery order for what remains.
+    ///
+    /// Answers whether the buffer is now settled — the one case in which the
+    /// pending file has nothing left to recover and may be removed.
+    @discardableResult
+    public func forgetEmitted(
+        _ emitted: [Op.ParagraphChange], orderingSettled: Bool
+    ) -> Bool {
+        for change in emitted {
+            guard let current = buffer[change.paragraphId] else { continue }
+            if current == change {
+                buffer.removeValue(forKey: change.paragraphId)
+            } else {
+                buffer[change.paragraphId] = .init(
+                    paragraphId: change.paragraphId,
+                    prior: change.next, next: current.next)
+            }
+        }
+        let settled = buffer.isEmpty && orderingSettled
+        if settled {
+            seq = []
+            basisOpId = nil
+        }
+        return settled
+    }
+
+    /// The file half of `clearIfUnchanged`: removes the pending file only while
+    /// it still holds the bytes this instance last wrote or read (#146), and
+    /// leaves memory alone. The burst calls it only when `forgetEmitted` says
+    /// the buffer is settled.
+    public func removeFileIfUnchanged() async throws {
         let expected = lastKnownBytes
         lastKnownBytes = nil
         let url = try file()

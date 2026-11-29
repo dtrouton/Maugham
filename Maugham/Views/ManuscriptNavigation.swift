@@ -115,6 +115,25 @@ enum ManuscriptNavigation {
         return next
     }
 
+    /// **A note's span, held for a piece the editor does not have yet** (the
+    /// annotation event's window receiver, `ParagraphNavModifier`). The
+    /// event names its document (`doc_id`); with the editor already on that
+    /// piece, or with no document named, nothing is held — the editor's own
+    /// receiver selects the span at once. A piece-level note (no paragraph)
+    /// has no span to select and holds nothing. Opening the piece is the paragraph
+    /// event's job; it comes first, and this replaces the paragraph it held.
+    @MainActor
+    static func holdingTheAnnotation(payload: [AnyHashable: Any]?, structure: [StructureItem],
+                                     control: EditorControl) {
+        guard let docId = payload?[docIdKey] as? String,
+              let annotationId = payload?["annotation_id"] as? String,
+              let paragraphId = payload?["paragraph_id"] as? String,
+              holdsThePlace(docId: docId, structure: structure, mounted: control.mountedDocumentId)
+        else { return }
+        control.pendingPlace = .init(docId: docId, target: .annotation(
+            id: annotationId, paragraphId: paragraphId))
+    }
+
     /// **Whether the window holds a place for the editor to land on once its
     /// document has loaded**: when it names a document piece the window's
     /// manuscript editor does not have. When the editor has it, its own

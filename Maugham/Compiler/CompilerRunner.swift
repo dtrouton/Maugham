@@ -30,6 +30,24 @@ public enum CompilerRunFailure: Equatable, Sendable {
     case sessionDied(detail: String)
     /// A `result` event arrived carrying no usable text.
     case unusableOutput
+    /// **The run's piece closed and its notes had nowhere to land** (#155 E1,
+    /// D2): trashed or moved away mid-run, or refused by posture when the
+    /// answer came back — or gone before the run could start (L1). Nothing is
+    /// filed: the standing report, the check marker and the round number stay
+    /// as they were. `title` is the piece's, captured at the keystroke; `kind`
+    /// is the run's, so the sentence says "check" or "round".
+    ///
+    /// **Shown whatever piece the writer is on** (fix round 1): it exists only
+    /// once the writer has left the piece, so a surface matching it by docId
+    /// would never show it (`CheckNarrativeCopy.headerState`,
+    /// `ReviewRoundCockpit.phase`).
+    case pieceClosed(title: String, kind: RunKind)
+
+    /// The `.pieceClosed` case, asked without binding it.
+    var isPieceClosed: Bool {
+        if case .pieceClosed = self { return true }
+        return false
+    }
 }
 
 extension CompilerRunFailure {

@@ -100,6 +100,34 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertEqual(checker.state, .installing(version: "0.3.0"))
     }
 
+    /// U6 (#152): the Finder fallback reveals the bundle, and the checker goes
+    /// back to `.readyToInstall` with the payload it had. No "Installing…" left
+    /// behind, and background checks (`.readyToInstall` is not a busy state
+    /// for the menu once restored) resume.
+    func test_aLauncherThatFails_leavesTheStateReadyToInstall_withTheSamePayload() async {
+        let bundle = URL(fileURLWithPath: "/tmp/Maugham.app")
+        let checker = makeChecker(
+            currentVersion: "0.1.0",
+            fetch: { self.release(version: "0.2.0", body: "the notes") },
+            stageAndVerify: { _, _ in bundle })
+        await checker.performCheck(trigger: .manual)
+        guard case .readyToInstall(_, _, let notes) = checker.state else {
+            return XCTFail("expected readyToInstall, got \(checker.state)")
+        }
+        UpdateChecker.performInstall = { _, _, _ in false }
+        await checker.installNow(bundleURL: bundle, version: "0.2.0")
+        XCTAssertEqual(checker.state, .readyToInstall(bundleURL: bundle, version: "0.2.0", releaseNotes: notes))
+        XCTAssertEqual(checker.pendingQuitInstall?.version, "0.2.0", "the quit-time install is offered again")
+    }
+
+    func test_aLauncherThatSucceeds_staysInstalling() async {
+        let bundle = URL(fileURLWithPath: "/tmp/Maugham.app")
+        let checker = makeChecker(fetch: { self.release(version: "0.1.0") })
+        UpdateChecker.performInstall = { _, _, _ in true }
+        await checker.installNow(bundleURL: bundle, version: "0.2.0")
+        XCTAssertEqual(checker.state, .installing(version: "0.2.0"))
+    }
+
     func test_pendingQuitInstall_setAfterAppStaged() async {
         let checker = makeChecker(
             currentVersion: "0.1.0",
