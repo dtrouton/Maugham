@@ -562,8 +562,29 @@ extension Document {
         let basisStale = pendingBasis != nil && pendingBasis != newestFoldedOpId
         let basisCurrent = pendingBasis != nil && pendingBasis == newestFoldedOpId
 
-        if !pending.isEmpty() {
-            // Non-empty changes: ALWAYS recover the text. Attach the pending
+        // #152 Q6: a stale pending file can still hold a change this device
+        // has since emitted (a burst appended, the crash before the file was
+        // cleared or rewritten). Folding it would re-assert the older text over
+        // the newer op, so a recovered change is skipped when THIS device wrote
+        // an op for its paragraph after the pending file's basis.
+        var skippedForNewerOwnOp = false
+        var recoveredChanges = pending.snapshot()
+        if basisStale, let pendingBasis {
+            var newerOwn = Set<String>()
+            for op in ops where op.opId > pendingBasis && op.device == emissionDevice {
+                for change in op.changes { newerOwn.insert(change.paragraphId) }
+            }
+            let kept = recoveredChanges.filter { !newerOwn.contains($0.paragraphId) }
+            skippedForNewerOwnOp = kept.count != recoveredChanges.count
+            recoveredChanges = kept
+        }
+
+        if skippedForNewerOwnOp && recoveredChanges.isEmpty {
+            // Every pending change was already superseded by this device's own
+            // later op: nothing to recover, and the stale order is not asserted.
+            try await pending.clear()
+        } else if !pending.isEmpty() {
+            // Non-empty changes: recover the text (less any superseded above). Attach the pending
             // sequence unless the basis is stale — a stale basis recovers text
             // with `sequence: nil` so the deriver carries the last explicit
             // sequence forward instead of reasserting a superseded order.
@@ -577,7 +598,7 @@ extension Document {
             let recovered = Op(
                 opId: ULID.generate(), docId: docId, at: Date(),
                 device: emissionDevice, session: session, kind: .typingBurst,
-                changes: pending.snapshot(),
+                changes: recoveredChanges,
                 sequence: recoveredSequence.isEmpty ? nil : recoveredSequence,
                 provenance: Op.Provenance(synthesisSource: .pendingRecovery))
             opsBeforeFold = ops

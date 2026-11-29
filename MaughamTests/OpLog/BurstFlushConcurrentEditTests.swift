@@ -136,6 +136,10 @@ final class BurstFlushConcurrentEditTests: XCTestCase {
         XCTAssertFalse(doc._orderingDirty)
         XCTAssertFalse(doc._orderingChangedSinceLoad)
         XCTAssertTrue(doc.pending.sequence.isEmpty)
+        let pendingDir = project.appendingPathComponent(".maugham/pending")
+        let leftover = (try? FileManager.default.contentsOfDirectory(atPath: pendingDir.path)) ?? []
+        XCTAssertTrue(leftover.filter { $0.hasPrefix(doc.docId) }.isEmpty,
+            "a settled flush removes the pending file")
 
         let before = try await OpLogStore(projectURL: project).load(docId: doc.docId).count
         try await doc.flushBurstNow()
