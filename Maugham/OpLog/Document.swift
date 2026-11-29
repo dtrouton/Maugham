@@ -1866,14 +1866,22 @@ public final class Document {
     /// running before they next suspend, and a close deferred behind whatever
     /// the main actor had queued broke a statement pane's scope change
     /// (`StatementEditorMountTests.test_changingScopeFlushesTheOutgoingStatement`).
-    public func close() async {
+    ///
+    /// **`rotatingSegments: false` is the quit close** (D3, #152 Q4): it seals
+    /// the chain but does not rotate the tail into a segment. Rotation is an
+    /// unbounded synchronous file coordination that `QuitCoordinator`'s bound
+    /// cannot pre-empt, and the project-open sweep rotates every oversized
+    /// tail anyway, so skipping it at quit loses nothing. Every other close —
+    /// a piece switch, a project close — rotates as before. A caller that
+    /// joins a close already running gets that close, flag and all.
+    public func close(rotatingSegments: Bool = true) async {
         guard !isClosed else { return }
         if closeWaiters != nil {
             await withCheckedContinuation { closeWaiters?.append($0) }
             return
         }
         closeWaiters = []
-        await performClose()
+        await performClose(rotatingSegments: rotatingSegments)
         let waiting = closeWaiters ?? []
         closeWaiters = nil
         for waiter in waiting { waiter.resume() }
@@ -1901,23 +1909,47 @@ public final class Document {
     /// a test can land a late autosave there. Nil in production.
     @ObservationIgnored internal var closeWillFinishForTesting: (@MainActor () async -> Void)?
 
-    private func performClose() async {
-        closeBodyRuns += 1
-        await closeBodyWillRun?()
-        // Idempotent: a closed doc is already husked and its disk truth written,
-        // so a second close (DocumentStore drain + EditorHost belt, or
-        // appWillTerminate racing onDisappear) returns immediately rather than
-        // re-running the flush machinery over husked state.
-        guard !isClosed else { return }
-        // A read-only recovery doc closes by husking alone: it has nothing to
-        // flush (mutations refused), must not seal (maintenance writes), and
-        // must not clear the pending file (it belongs to the REAL open that
-        // follows recovery). It also has no autosave scheduler to flush.
-        if isReadOnlyRecovery {
-            isClosed = true
-            huskInMemoryState()
-            return
-        }
+    /// Test seam: awaited just before close's chain seal, so a test can hold
+    /// one Document at its seal and look at the others (#152 Q5). Nil in
+    /// production.
+    @ObservationIgnored internal var closeSealWillRunForTesting: (@MainActor () async -> Void)?
+
+    /// How many times a close asked for segment rotation. Test-observable:
+    /// the quit close asks none (D3).
+    @ObservationIgnored internal private(set) var segmentRotationsForTesting = 0
+
+    /// **⌘Q's first pass** (#152 Q5): this Document's last words reach disk,
+    /// the burst into the op log (or, on a failed append, the pending
+    /// mirror), and its trailing autosave runs, with no seal.
+    /// `DocumentStore.close()` runs this over every open Document before any
+    /// of them seals, so a seal held on one piece's coordination never keeps
+    /// another's typing in memory only. It is the close's own flush
+    /// (`flushBeforeSeal`); the close that follows finds nothing left and
+    /// seals. A no-op on a closed, closing or read-only recovery Document: a
+    /// close already running is doing this itself.
+    ///
+    /// A close that arrives while this runs waits for it first, so two
+    /// flushes never emit the same burst twice.
+    public func flushForQuit() async {
+        guard !isClosed, closeWaiters == nil, !isReadOnlyRecovery else { return }
+        if let running = quitFlush { await running.value; return }
+        let flush = Task { @MainActor in _ = await self.flushBeforeSeal() }
+        quitFlush = flush
+        await flush.value
+        quitFlush = nil
+    }
+
+    /// Non-nil while `flushForQuit` runs; a close awaits it before its own.
+    @ObservationIgnored private var quitFlush: Task<Void, Never>?
+
+    /// Everything a close must have on disk before it seals, in order: the
+    /// in-flight undo hop, the detached task-op appends, the burst (once more
+    /// if its own append left changes unsettled, H1), and the trailing
+    /// autosave with every run already queued. Answers whether the burst
+    /// flush succeeded; on a failure the pending buffer has been re-persisted
+    /// where this Document may write it. The ONE pre-seal flush:
+    /// `flushForQuit` and `performClose` both call it.
+    private func flushBeforeSeal() async -> Bool {
         // Let any in-flight ⌘Z undo/redo hop finish on the LIVE (non-husked) doc
         // before husking (whole-branch review, 2026-07-11). An op-log undo runs
         // its mutation in `_lastUndoWorkTask`'s async hop (OpUndoRegistrar); a
@@ -2003,6 +2035,28 @@ public final class Document {
         // run off the main actor, and none may be in flight when this husks.
         await autosaveScheduler.flush()
         await drainAutosaveRuns()
+        return burstFlushSucceeded
+    }
+
+    private func performClose(rotatingSegments: Bool) async {
+        closeBodyRuns += 1
+        await closeBodyWillRun?()
+        // Idempotent: a closed doc is already husked and its disk truth written,
+        // so a second close (DocumentStore drain + EditorHost belt, or
+        // appWillTerminate racing onDisappear) returns immediately rather than
+        // re-running the flush machinery over husked state.
+        guard !isClosed else { return }
+        // A read-only recovery doc closes by husking alone: it has nothing to
+        // flush (mutations refused), must not seal (maintenance writes), and
+        // must not clear the pending file (it belongs to the REAL open that
+        // follows recovery). It also has no autosave scheduler to flush.
+        if isReadOnlyRecovery {
+            isClosed = true
+            huskInMemoryState()
+            return
+        }
+        await quitFlush?.value
+        let burstFlushSucceeded = await flushBeforeSeal()
 
         // Seal-on-close, chain half FIRST (signed op log P1): sign this
         // device's own live tail before the rotation below may turn it into an
@@ -2012,6 +2066,7 @@ public final class Document {
         // load-bearing for ops that arrive OUTSIDE the burst path — an
         // annotation, a task op, a checkpoint breadcrumb — since a burst seals
         // itself. Best-effort for the rotation's own reason.
+        await closeSealWillRunForTesting?()
         do {
             _ = try await opStore.sealChain(docId: docId)
         } catch {
@@ -2037,7 +2092,9 @@ public final class Document {
         // (`sealTailIfNeeded`'s sidecar rule), so nothing signs for anybody
         // else. AFTER `sealChain` above, for its reason: a segment must end on
         // a seal line.
-        if let mine = opStore.identities.identity(forDeviceId: device) {
+        // Not at quit (D3): see `close(rotatingSegments:)`.
+        if rotatingSegments, let mine = opStore.identities.identity(forDeviceId: device) {
+            segmentRotationsForTesting += 1
             do {
                 _ = try await opStore.sealTailIfNeeded(
                     docId: docId,

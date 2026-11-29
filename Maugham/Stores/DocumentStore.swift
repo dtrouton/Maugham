@@ -830,7 +830,10 @@ public final class DocumentStore {
         return store
     }
 
-    public func close() async {
+    /// `forQuit` is ⌘Q's close (`ProjectSession.closeForQuit`): every
+    /// Document closes without segment rotation (D3, #152 Q4; see
+    /// `Document.close(rotatingSegments:)`). Any other close rotates.
+    public func close(forQuit: Bool = false) async {
         // A pending burst is counted, and the trailing edge disarmed, before
         // anything reads the total for the last time.
         settleWordCount()
@@ -855,10 +858,19 @@ public final class DocumentStore {
         // so its final burst/autosave still flush through the installed
         // presenter, THEN remove the presenter. Snapshot first so the terminal
         // close can't observe a mutating map.
+        //
+        // **Two passes** (#152 Q5): every open Document's burst and pending
+        // mirror reach disk first, and only then does any of them seal. One
+        // pass closed them one by one, so the second piece's last typing sat
+        // in memory for as long as the first piece's seal held its file
+        // coordination, and a quit cut short there lost it.
         let openDocs = Array(openDocuments.values)
         openDocuments.removeAll()
         for doc in openDocs {
-            await doc.close()
+            await doc.flushForQuit()
+        }
+        for doc in openDocs {
+            await doc.close(rotatingSegments: !forQuit)
         }
         // And the figures, the same way and for the same reason (report plan
         // 6a Task 7): each is sealed by its close while the presenter is still

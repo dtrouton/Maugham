@@ -9,7 +9,13 @@ private let quitLog = Logger(
 /// this: with no project open the quit goes ahead at once; otherwise it is
 /// deferred (`.terminateLater`), every open project's close runs, and the
 /// reply is made when the last has finished — or at `bound`, whichever is
-/// first, so a quit never hangs.
+/// first. The bound limits how long the quit waits on the closers' async
+/// work; it cannot pre-empt synchronous work on the main thread, which runs
+/// to its end before the bound's reply can be made. What is left of that at
+/// quit is each Document's chain seal (a coordinated write per tail with
+/// unsealed lines), done after every open Document's words are already on disk
+/// (`DocumentStore.close`'s two passes); segment rotation, the unbounded
+/// one, is skipped at quit and left to the next open's sweep (D3, #152).
 ///
 /// - **One round.** A second quit request while one is pending starts no
 ///   second round and is answered `.later`: the first round's reply lets the
