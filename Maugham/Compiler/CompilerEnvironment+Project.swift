@@ -350,7 +350,10 @@ extension CompilerOrchestrator.Environment {
                 do {
                     let landed = try await withAnnotationDocument(
                         store: store, projectURL: projectURL, documentId: docId,
-                        awaitingClose: true
+                        awaitingClose: true,
+                        // Asked at the close: a quit underway rotates nothing
+                        // (D3), whichever suspension it began in.
+                        rotatingSegmentsOnClose: { !isQuitting() }
                     ) { document -> Bool in
                         // After the load: a quit that began during it mints
                         // nothing (the door still closes the document).
@@ -358,7 +361,8 @@ extension CompilerOrchestrator.Environment {
                         await work(CompilerOrchestrator.Landing(
                             paragraphText: { document.paragraph(id: $0) },
                             mint: { notes, context in
-                                await Self.mintCompilerNotes(notes, context, into: document)
+                                await Self.mintCompilerNotes(
+                                    notes, context, into: document, stillCurrent: current)
                             }))
                         return true
                     }
@@ -675,8 +679,13 @@ extension CompilerOrchestrator.Environment {
     /// for the landing (`landOnClosedPiece`). One body, so the dedupe backstop
     /// runs on both exactly alike.
     @MainActor
+    ///
+    /// `stillCurrent` is asked before each note (#152/#155 whole-branch M1): a
+    /// mint suspends per note, so a quit can begin between two of them, and a
+    /// quit mints nothing further. The open piece passes the default.
     static func mintCompilerNotes(
-        _ notes: [CompilerNote], _ context: CompilerMintContext, into document: Document
+        _ notes: [CompilerNote], _ context: CompilerMintContext, into document: Document,
+        stillCurrent: @MainActor () -> Bool = { true }
     ) async -> CompilerOrchestrator.MintOutcome {
         // **The dedupe backstop, and it is THE guard on the fresh-eyes
         // path.** A warm round is briefed on what the last one raised
@@ -751,6 +760,7 @@ extension CompilerOrchestrator.Environment {
         // findings, which is what the sentence it feeds says.
         var elsewhere = Set<String>()
         for note in notes {
+            guard stillCurrent() else { break }
             if let fingerprint = note.fingerprint, let lanes = taken[fingerprint] {
                 if !lanes.contains(context.passId) { elsewhere.insert(fingerprint) }
                 continue

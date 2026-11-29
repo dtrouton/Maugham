@@ -18,6 +18,7 @@ final class CompilerClosedPieceTests: XCTestCase {
     private var temporaries: [URL] = []
 
     override func tearDown() async throws {
+        Document.segmentSealThresholdForTesting = nil
         for url in temporaries { try? FileManager.default.removeItem(at: url) }
         temporaries = []
     }
@@ -372,6 +373,82 @@ final class CompilerClosedPieceTests: XCTestCase {
         let notes = try await compilerNotesOnDisk(fx)
         XCTAssertTrue(notes.isEmpty, "a quit begun during the load mints nothing; got \(notes.count)")
         XCTAssertNil(fx.documentStore.document(forDocId: Self.docId))
+    }
+
+    /// **The post-posture guard, pinned directly** (whole-branch M1): a quit
+    /// that has begun by the time the posture answers is asked about ONCE,
+    /// there, and nothing after it runs — no load, so no post-load ask and no
+    /// close to ask about rotation.
+    func test_aQuitBegunByThePostureAnswerIsAskedOnceAndLoadsNothing() async throws {
+        let runner = HeldRunner()
+        let asks = Box(0)
+        let fx = try await makeHarness(runner: runner, isQuitting: {
+            asks.value += 1
+            return true
+        })
+        let ids = fx.document.sequence
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(1, on: runner)
+        await closeThePiece(fx)
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertEqual(asks.value, 1,
+                       "the post-posture guard answers it; nothing past it asks again")
+        let notes = try await compilerNotesOnDisk(fx)
+        XCTAssertTrue(notes.isEmpty, "nothing is minted; got \(notes.count)")
+    }
+
+    private func segmentCount(_ fx: Harness) -> Int {
+        OpLogStore.opLogFileURLs(forDocId: Self.docId, in: fx.root)
+            .filter { $0.pathExtension == "mzseg" }.count
+    }
+
+    /// **A quit that begins between two notes mints no more, and the landing's
+    /// document closes the way the quit closes every document** (M1): no
+    /// rotation (D3). Asks: 1 after the posture, 2 after the load, 3 before
+    /// the first note, 4 before the second — the quit has begun by then.
+    func test_aQuitBegunMidMintMintsNoMoreAndTheCloseRotatesNothing() async throws {
+        let runner = HeldRunner()
+        let asks = Box(0)
+        let fx = try await makeHarness(runner: runner, isQuitting: {
+            asks.value += 1
+            return asks.value > 3
+        })
+        let ids = fx.document.sequence
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(1, on: runner)
+        await closeThePiece(fx)
+        Document.segmentSealThresholdForTesting = 1
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertEqual(segmentCount(fx), 0, "a quit underway rotates nothing (D3)")
+        Document.segmentSealThresholdForTesting = nil
+        let notes = try await compilerNotesOnDisk(fx)
+        XCTAssertEqual(notes.count, 1, "the note after the quit began is not minted")
+    }
+
+    /// Control: the same landing with no quit mints both and rotates, so the
+    /// count above is a real observation.
+    func test_aLandingWithNoQuitMintsEveryNoteAndRotatesAsAnyCloseDoes() async throws {
+        let runner = HeldRunner()
+        let fx = try await makeHarness(runner: runner)
+        let ids = fx.document.sequence
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(1, on: runner)
+        await closeThePiece(fx)
+        Document.segmentSealThresholdForTesting = 1
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertGreaterThan(segmentCount(fx), 0, "a landing's close rotates outside a quit")
+        Document.segmentSealThresholdForTesting = nil
+        let notes = try await compilerNotesOnDisk(fx)
+        XCTAssertEqual(notes.count, 2)
     }
 
     // MARK: - 3. L1: closed during the posture wait
