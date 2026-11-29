@@ -125,9 +125,29 @@ public final class PendingBuffer {
     /// later ops to tell which copy of a paragraph is newer.
     public private(set) var writtenAtMillis: UInt64?
 
-    /// `writtenAt` is the stamp the file records; tests pass an earlier one to
-    /// build a file that predates an op.
-    public func flushToDisk(writtenAt: Date = Date()) async throws {
+    /// The wall clock the stamp reads. A seam so a test can step it back.
+    internal var wallClockForTesting: () -> Date = { Date() }
+
+    private static func millis(_ date: Date) -> UInt64 {
+        UInt64(max(0, (date.timeIntervalSince1970 * 1000).rounded(.down)))
+    }
+
+    /// **Monotonic with the op ids** (#152 I1, re-review): `max(wall clock,
+    /// ULID.lastIssuedMillis)`. `ULID.generate()` keeps its highest
+    /// millisecond when the clock steps back, so a plain `Date()` stamp on a
+    /// file written AFTER an op was minted could read as before it, and the
+    /// load would skip the words that file alone holds. With the max, any
+    /// write after a mint in this process reads at or after that mint; a file
+    /// that truly predates the op can at worst tie, and a tie recovers (the
+    /// op's newer text stays in the history).
+    private func writtenAtNowMillis() -> UInt64 {
+        max(Self.millis(wallClockForTesting()), ULID.lastIssuedMillis)
+    }
+
+    /// `writtenAt` is the stamp the file records. Nil — every production
+    /// write — is `writtenAtNowMillis()`; tests pass an earlier date to build
+    /// a file that predates an op.
+    public func flushToDisk(writtenAt: Date? = nil) async throws {
         let url = try file()
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -136,7 +156,7 @@ public final class PendingBuffer {
         enc.outputFormatting = [.sortedKeys]
         let state = DiskState(
             sequence: seq, changes: snapshot(), basis: basisOpId,
-            writtenAt: UInt64(max(0, (writtenAt.timeIntervalSince1970 * 1000).rounded(.down))))
+            writtenAt: writtenAt.map(Self.millis) ?? writtenAtNowMillis())
         let bytes = try enc.encode(state)
         try bytes.write(to: url, options: .atomic)
         lastKnownBytes = bytes

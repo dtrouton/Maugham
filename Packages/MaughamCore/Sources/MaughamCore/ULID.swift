@@ -111,6 +111,17 @@ public enum ULID {
             + encodeBytes(randomBytes, length: 16)
     }
 
+    /// **The millisecond `generate()` last issued** (0 before the first).
+    /// `generate()` never goes behind it within the process, even when the
+    /// wall clock steps back, so a stamp that must read as "after every id
+    /// this process has minted" takes `max(now, lastIssuedMillis)` — the
+    /// pending file's `writtenAt` (#152 I1). Reading it issues no id.
+    public static var lastIssuedMillis: UInt64 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return lastMillis
+    }
+
     public static func timestampMillis(of ulid: String) -> UInt64? {
         guard ulid.count == 26 else { return nil }
         let prefix = String(ulid.prefix(10))

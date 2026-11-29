@@ -201,4 +201,31 @@ final class BurstFlushConcurrentEditTests: XCTestCase {
             "text typed during the append is newer than the burst and must be recovered")
         await doc.close()
     }
+
+    /// **A clock stepped back after the burst's mint** (#152 I1 re-review).
+    /// `ULID.generate()` keeps its higher millisecond, so the op's time is
+    /// ahead of the wall clock; the autosave inside the append must still
+    /// stamp the file at or after that op, or the crash's reload reads the
+    /// file as older and skips the words only it holds.
+    func test_aClockSteppedBackBeforeTheAutosaveStillRecoversTheTyping() async throws {
+        let (_, url) = try makeTestProject(
+            prefix: "BFC", initialMd: "Alpha.\n\nBravo.")
+        let doc = try await Document.load(
+            url: url, device: "m", session: "s1", presenter: nil)
+        doc.setFullText("Alpha one.\n\nBravo.")
+        var reloadedText: String?
+        doc.burstAppendDidLandForTesting = {
+            doc.pending.wallClockForTesting = { Date().addingTimeInterval(-60) }
+            doc.setFullText("Alpha one two.\n\nBravo.")
+            try await doc.performAutosave()
+            let reloaded = try await Document.load(
+                url: url, device: "m", session: "s2", presenter: nil)
+            reloadedText = reloaded.displayText
+            await reloaded.close()
+        }
+        try await doc.flushBurstNow()
+        XCTAssertEqual(reloadedText, "Alpha one two.\n\nBravo.",
+            "a file written after the op reads as after it whatever the wall clock says")
+        await doc.close()
+    }
 }
