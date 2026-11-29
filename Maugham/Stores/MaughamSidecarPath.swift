@@ -132,6 +132,13 @@ internal enum MaughamSidecarPath: Equatable {
     /// `ResearchNoteRecord.folder` and never spelled here.
     case researchNote(relativePath: String)
 
+    /// A language's round ledger (`TranslationRoundStore`,
+    /// `.maugham/translations/rounds/<lang>.json`). Routing intent: another
+    /// Mac's or the phone's write, or a restore, arrived — tell To resolve's
+    /// edition rows (`maughamTranslationRoundChanged`), which no longer stat
+    /// the file. The folder is asked of `TranslationRoundStore.directoryURL`.
+    case translationRounds(relativePath: String)
+
     /// A path under `.maugham/` that doesn't match any known subdir.
     /// Routing intent: ignore.
     case unknownSidecar(relativePath: String)
@@ -172,6 +179,11 @@ internal enum MaughamSidecarPath: Equatable {
         let letGoFolder = LetGoRecord.directory(in: projectURL).standardizedFileURL.path
         if changed.hasPrefix(letGoFolder + "/") {
             return .letGo(relativePath: relativePath)
+        }
+
+        let roundsFolder = TranslationRoundStore.directoryURL(in: projectURL).standardizedFileURL.path
+        if changed.hasPrefix(roundsFolder + "/") {
+            return .translationRounds(relativePath: relativePath)
         }
 
         let exportsFolder = SentCopyStore.directory(in: projectURL).standardizedFileURL.path

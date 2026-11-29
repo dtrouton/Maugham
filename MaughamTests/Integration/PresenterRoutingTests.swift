@@ -317,6 +317,29 @@ final class PresenterRoutingTests: XCTestCase {
     /// Pure-function classifier test: every canonical `.maugham/` subdir
     /// parses to its own case. Adding a new owner becomes adding a case
     /// here AND in `MaughamSidecarPath` together.
+    /// A round ledger arriving from outside (sync, restore) posts the one
+    /// round-changed event for its project, so To resolve's edition rows
+    /// re-read; an unrelated sidecar posts nothing (#155 L5 fix round).
+    func test_aRoundLedgerChangedFromOutsidePostsRoundChanged() async throws {
+        let fx = try await makeProject()
+        var heard = 0
+        let token = NotificationCenter.default.addObserver(  // adr-0021-ok: a test observing the post, not a production receiver
+            forName: .maughamTranslationRoundChanged, object: nil, queue: nil) { note in
+            if note.userInfo?[MaughamEvent.scopeIdKey] as? String == ProjectIdentifier.id(for: fx.projectURL) {
+                heard += 1
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        fx.documentStore.presenterDidChangeSubitem(
+            at: TranslationRoundStore.fileURL(language: "es", in: fx.projectURL))
+        XCTAssertEqual(heard, 1, "a round ledger changed on disk posts `maughamTranslationRoundChanged`")
+
+        fx.documentStore.presenterDidChangeSubitem(
+            at: fx.projectURL.appendingPathComponent(".maugham/ui-state.json"))
+        XCTAssertEqual(heard, 1, "an unrelated sidecar does not")
+    }
+
     func test_sidecarPathParser_roundTripsAllCanonicalSubdirs() {
         let project = URL(fileURLWithPath: "/tmp/foo-project")
 
@@ -347,6 +370,8 @@ final class PresenterRoutingTests: XCTestCase {
             .trash(relativePath: ".maugham/trash/abc.json"))
         XCTAssertEqual(cls(".maugham/exports/book/20261021-120000-maca-1a2b3c4d/sent.json"),
             .exports(relativePath: ".maugham/exports/book/20261021-120000-maca-1a2b3c4d/sent.json"))
+        XCTAssertEqual(cls(".maugham/translations/rounds/es.json"),
+            .translationRounds(relativePath: ".maugham/translations/rounds/es.json"))
         XCTAssertEqual(cls(".maugham/research-notes/res-1a2b3c4d.json"),
             .researchNote(relativePath: ".maugham/research-notes/res-1a2b3c4d.json"))
 

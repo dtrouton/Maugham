@@ -44,8 +44,15 @@ final class ResolveEditionFollowsPostureTests: XCTestCase {
                                              base: SourceTree.repoRoot)
         let type = try SourceTree.declaration(named: "struct ResolveEditionKey:", under: "Maugham",
                                               base: SourceTree.repoRoot)
-        XCTAssertEqual(Self.fileSystemReads(in: key), [], "`editionKey` reads the file system in body (#155 L5)")
-        XCTAssertEqual(Self.fileSystemReads(in: type), [], "`ResolveEditionKey` reads the file system (#155 L5)")
+        let shown = try SourceTree.declaration(named: "static func shown(faces:", under: "Maugham",
+                                               base: SourceTree.repoRoot)
+        let stopping = try SourceTree.declaration(named: "static func stoppingProblems(", under: "Maugham",
+                                                  base: SourceTree.repoRoot)
+        for (name, code) in [("editionKey", key), ("ResolveEditionKey", type),
+                             ("ResolveScope.shown", shown), ("stoppingProblems", stopping)] {
+            XCTAssertEqual(Self.fileSystemReads(in: code), [],
+                           "`\(name)` reads the file system in body (#155 L5)")
+        }
     }
 
     /// The control: the scan sees every spelling, and ignores a comment.

@@ -2710,6 +2710,12 @@ extension DocumentStore: ProjectFolderPresenterDelegate {
             // let-go is written only by a permanent deletion.
             letGoRefreshScheduler.schedule(0)
 
+        case .translationRounds:
+            // A round ledger changed on disk — a sync arrival or a restore
+            // (our own verbs' writes echo here too, harmlessly): the edition
+            // rows re-read on the event they already hear (#155 L5).
+            MaughamEvent.postTranslationRoundChanged(projectURL: projectURL)
+
         case .otherProjectFile(let relativePath):
             // Manuscripts live alongside research notes and binder content
             // outside `.maugham/`. The registry's path-keyed lookup is the
