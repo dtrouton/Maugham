@@ -481,6 +481,36 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
 
     /// A swap tool that fails moved nothing: `failed <v> swap`, the installed
     /// app untouched and reopened, and `.inflight` — the verified new app — kept.
+    /// U5 (#152): a writer who relaunched Maugham during the quit has a live
+    /// process running the installed bundle's executable. The helper must not
+    /// swap that bundle out from under it: it records `busy` and leaves it be.
+    func test_aProcessRunningTheInstalledExecutable_isNotSwappedAway_andRecordsBusy() throws {
+        let f = try makeFixture(codesignExit: 0, spctlExit: 0)
+        let exe = f.installed.appendingPathComponent("Contents/MacOS/Maugham")
+        try write("#!/bin/bash\nsleep 60\n", to: exe, executable: true)
+        let running = Process()
+        running.executableURL = exe
+        running.standardOutput = FileHandle.nullDevice
+        running.standardError = FileHandle.nullDevice
+        try running.run()
+        defer { kill(running.processIdentifier, SIGKILL) }
+        XCTAssertTrue(waitUntilListed(exe.path), "the stand-in app never showed in the process table")
+        XCTAssertEqual(try runHelper(f, relaunch: false), 1)
+        XCTAssertEqual(marker(f.installed), "old", "the running app's bundle is untouched")
+        XCTAssertFalse(exists(f.inflight), "nothing was even copied")
+        XCTAssertEqual(try String(contentsOf: f.status, encoding: .utf8), "failed \(version) busy\n")
+    }
+
+    /// The control: the same fixture with nothing running swaps as usual.
+    func test_theSameInstalledBundle_withNothingRunningItsExecutable_stillSwaps() throws {
+        let f = try makeFixture(codesignExit: 0, spctlExit: 0)
+        try write("#!/bin/bash\nexit 0\n",
+                  to: f.installed.appendingPathComponent("Contents/MacOS/Maugham"), executable: true)
+        XCTAssertEqual(try runHelper(f), 0)
+        XCTAssertEqual(marker(f.installed), "new")
+        XCTAssertFalse(exists(f.status))
+    }
+
     func test_aSwapToolThatFails_recordsFailedSwap_andKeepsInflight() throws {
         var f = try makeFixture(codesignExit: 0, spctlExit: 0)
         let failing = f.root.appendingPathComponent("tools/failing-swap")

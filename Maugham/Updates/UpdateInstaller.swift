@@ -132,6 +132,9 @@ public enum UpdateInstaller {
         /// install on that volume takes the Finder fallback
         /// (`NoSwapVolumeMemory`).
         case swapUnsupported = "swap-unsupported"
+        /// A process is running the installed bundle's executable (the writer
+        /// relaunched Maugham during the quit). Nothing was copied or swapped.
+        case busy
     }
 
     /// Steps an OLDER installed build's helper may have written, which this
@@ -249,6 +252,19 @@ public enum UpdateInstaller {
             #"if mkdir "$LOCK" 2>/dev/null; then trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT; elif [ -d "$LOCK" ]; then exit 0; fi"#,
             "# Wait for the running Maugham to fully exit.",
             #"while kill -0 "$PID" 2>/dev/null; do sleep 0.2; done"#,
+            // The writer may have relaunched Maugham while the quit was still
+            // closing books; the old pid is gone but the installed bundle is
+            // running again. Never swap a bundle out from under a live app.
+            // The helper's own argv holds "$INSTALLED" but never the
+            // executable directory, so it cannot match itself. Regex
+            // metacharacters in the path are escaped.
+            "# Never swap the bundle out from under a process running it.",
+            #"BUSY_PATTERN="$(printf '%s' "$INSTALLED/Contents/MacOS/" | /usr/bin/sed 's/[][\\.*^$()+?{|]/\\&/g')""#,
+            #"if /usr/bin/pgrep -f -- "$BUSY_PATTERN" >/dev/null 2>&1; then"#,
+            #"  record "failed $VERSION \#(HelperFailureStep.busy.rawValue)" || true"#,
+            "  reopen",
+            "  exit 1",
+            "fi",
             "# Copy the new bundle to a same-volume sibling (.inflight).",
             #"if ! { rm -rf "$INFLIGHT" && "\#(tools.ditto)" "$STAGED" "$INFLIGHT"; }; then"#,
             #"  rm -rf "$INFLIGHT" || true"#,

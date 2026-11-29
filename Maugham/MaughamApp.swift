@@ -137,8 +137,10 @@ struct MaughamApp: App {
                                stagedBundle: bundleURL, version: version,
                                updatesDirectory: UpdateChecker.updatesDirectory, relaunch: relaunch) {
                             MaughamAppDelegate.requestQuit()  // never terminate from this task; the quit coordinator closes the stores, the helper waits for exit, then swaps
+                            return true
                         } else {
                             NSWorkspace.shared.activateFileViewerSelecting([bundleURL])
+                            return false  // the checker returns to .readyToInstall (U6)
                         }
                     } }
                     // The last install's helper may have left a line saying it
