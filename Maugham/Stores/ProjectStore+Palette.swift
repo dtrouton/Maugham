@@ -293,7 +293,8 @@ extension ProjectStore {
     /// (`DocumentStore.performFileSave`) keeps the write off iCloud's toes
     /// (tripwire 17 / A1-High). `typed` is the card editor's own save
     /// (`saveTypedResearchText`); anything else is `by` its writer. The door
-    /// writing nothing throws `researchTextNotSaved` (it has said why);
+    /// writing nothing throws `ResearchTextRefusedAndSaid` when it has said
+    /// why (shown nowhere else), `researchTextNotSaved` when it has not;
     /// `expecting` (what the caller read) answers `.changedSinceRead` when
     /// the card holds anything else, writing nothing. Falls back to a direct
     /// write, keeping nothing, only when this store was never given a
@@ -319,7 +320,9 @@ extension ProjectStore {
             switch saved {
             case .saved: return .written
             case .changedSinceTheCallerRead: return .changedSinceRead
-            case .notSaved, .notSavedSilently: throw ProjectStoreError.researchTextNotSaved(title: title)
+            // The door's notice is the refusal: nothing more is said.
+            case .notSaved: throw ResearchTextRefusedAndSaid(title: title)
+            case .notSavedSilently: throw ProjectStoreError.researchTextNotSaved(title: title)
             }
         }
         // A store that had a DocumentStore and lost it (teardown) refuses

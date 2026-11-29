@@ -98,6 +98,10 @@ enum PromotionFailure: LocalizedError, Equatable {
     /// missing at the path the manifest names, or the note door found other
     /// bytes than the ones the link was appended to. Nothing was written.
     case destinationMoved(title: String)
+    /// An accepted offer's member note has a row in Research and no file on
+    /// disk, found by `precheckOfferedLinks` before anything is created (a
+    /// retry would meet the same, so this is not `destinationMoved`).
+    case destinationNotOnDisk(title: String)
     /// The piece association names something a research note cannot be created
     /// under: the piece is gone (title nil), or it is a Collection reference
     /// piece, which keeps its research in its own project.
@@ -173,6 +177,8 @@ enum PromotionFailure: LocalizedError, Equatable {
             return "Maugham couldn’t save “\(title)”, so it is as it was."
         case .destinationMoved(let title):
             return "“\(title)” moved while the link was being written, so it wasn’t changed. Try again."
+        case .destinationNotOnDisk(let title):
+            return "“\(title)” isn’t in the project’s files, so nothing was promoted."
         case .pieceIsNotAResearchTarget(let title, let inherited, let canCarryItsOwnPiece):
             // Composed from halves rather than written out six times: what is
             // wrong, then the act that fixes it. The second half is the one that
@@ -468,8 +474,12 @@ struct PromotionPerformer {
         guard plan.linksAccepted, !plan.offeredLinks.isEmpty else { return }
         try? await store.documentStore?.flushPendingSave()
         for offer in plan.offeredLinks {
-            if case .researchFile(_, let path) = writableDestination(of: offer.itemID) {
-                _ = try readBody(atPath: path)
+            // A member whose file is not on disk is refused here, before
+            // anything is made: the link pass would refuse it after the
+            // artifact and its mark exist (M6-PR-075).
+            if case .researchFile(let item, let path) = writableDestination(of: offer.itemID),
+               try readBody(atPath: path) == nil {
+                throw PromotionFailure.destinationNotOnDisk(title: item.title)
             }
         }
     }
@@ -1093,7 +1103,9 @@ struct PromotionPerformer {
         switch await ds.saveResearchNote(itemId: item.id, text: text, expecting: expecting, from: store) {
         case .saved: return .written
         case .changedSinceTheCallerRead: return .changedSinceRead
-        case .notSaved, .notSavedSilently: throw PromotionFailure.noteNotSaved(title: item.title)
+        // The door's notice is the refusal: nothing more is said.
+        case .notSaved: throw ResearchTextRefusedAndSaid(title: item.title)
+        case .notSavedSilently: throw PromotionFailure.noteNotSaved(title: item.title)
         }
     }
 

@@ -609,11 +609,14 @@ final class PromotionCharacterization: XCTestCase {
         model.setScrapText("The falls at night\n\nRewritten on the canvas.", for: a)
         let existing = try XCTUnwrap(Promotion.existingArtifact(
             for: .scrap(a), target: .researchNote, in: model.scene, artifacts: index(store)))
-        let refused = await failure {
+        var refused: Error?
+        do {
             _ = try await performer.perform(try plan(.scrap(a), .researchNote, store: store,
                                                      model: model, mode: existing))
-        }
-        XCTAssertEqual(refused, .noteNotSaved(title: "The falls at night"))
+        } catch { refused = error }
+        XCTAssertEqual(refused as? ResearchTextRefusedAndSaid,
+                       ResearchTextRefusedAndSaid(title: "The falls at night"),
+                       "refused; the door's notice says why, and nothing else does")
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), afternoon,
                        "the note is byte-identical")
         let trashedAfter = try await store.trashStore.list().count

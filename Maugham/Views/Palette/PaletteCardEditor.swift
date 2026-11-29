@@ -458,7 +458,7 @@ struct PaletteCardEditor: View {
                             from: try await store.addImage(toPaletteCard: cardId, fileURL: url, typed: true))
                         dropMessage = nil
                     } catch {
-                        dropMessage = ImagePasteHandler.failureMessage(for: error)
+                        dropMessage = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : ImagePasteHandler.failureMessage(for: error)
                     }
                 case .image:
                     guard let image = await loadImage(provider: provider) else { continue }
@@ -489,7 +489,7 @@ struct PaletteCardEditor: View {
             mergeImagePaths(from: try await store.addImage(toPaletteCard: cardId, image: image, typed: true))
             dropMessage = nil
         } catch {
-            dropMessage = ImagePasteHandler.failureMessage(for: error)
+            dropMessage = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : ImagePasteHandler.failureMessage(for: error)
         }
     }
 

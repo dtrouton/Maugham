@@ -1306,7 +1306,8 @@ struct BinderTreeVerbs {
                 $subject.navigate(to: .research(item.id), in: store)
                 state.pendingRenameId = item.id
             } catch {
-                state.pendingError = error.localizedDescription
+                // A refusal the note door has said already is not said twice.
+                state.pendingError = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
             }
         }
     }

@@ -313,10 +313,14 @@ final class PaletteCardVersionsTests: XCTestCase {
         do {
             try await projectStore.updatePaletteCard(withBody(first, "Over it."))
             XCTFail("a refused card write must throw")
-        } catch ProjectStoreError.researchTextNotSaved(let title) {
-            XCTAssertEqual(title, "Harbour")
+        } catch {
+            // The door's notice is the one thing said: no surface shows a
+            // sentence of its own for this error.
+            XCTAssertEqual(error as? ResearchTextRefusedAndSaid, ResearchTextRefusedAndSaid(title: "Harbour"))
+            XCTAssertTrue(ResearchTextRefusedAndSaid.wasSaid(error))
         }
         XCTAssertEqual(try onDisk(first.researchItemId, projectStore), before)
+        XCTAssertEqual(heard.notices.count, 1, "the door's notice, alone: \(heard.notices)")
         XCTAssertTrue(heard.notices.contains { $0.contains("previous version couldn’t be kept") }, "\(heard.notices)")
     }
 

@@ -284,7 +284,7 @@ struct InboxPane: View {
                     do {
                         try await store.updateTranscriptThrowing(
                             id: entry.id, text: newText, state: .userEdited)
-                    } catch { promoteError = error.localizedDescription }
+                    } catch { promoteError = Self.alertText(for: error) }
                 }
             }
         }
@@ -444,7 +444,7 @@ struct InboxPane: View {
                     Button("Restore") {
                         Task {
                             do { try await store.restoreThrowing(id: entry.id) }
-                            catch { promoteError = error.localizedDescription }
+                            catch { promoteError = Self.alertText(for: error) }
                         }
                     }
                         .buttonStyle(.borderless)
@@ -454,7 +454,7 @@ struct InboxPane: View {
                     Button("Restore") {
                         Task {
                             do { try await store.restoreThrowing(id: entry.id) }
-                            catch { promoteError = error.localizedDescription }
+                            catch { promoteError = Self.alertText(for: error) }
                         }
                     }
                 }
@@ -578,7 +578,7 @@ struct InboxPane: View {
             Button("Trash", role: .destructive) {
                 Task {
                     do { try await store.trashThrowing(id: entry.id) }
-                    catch { promoteError = error.localizedDescription }
+                    catch { promoteError = Self.alertText(for: error) }
                 }
             }
         }
@@ -592,8 +592,14 @@ struct InboxPane: View {
             do {
                 try await store.promoteToResearch(
                     entry, projectStore: projectStore, scope: scope)
-            } catch { promoteError = error.localizedDescription }
+            } catch { promoteError = Self.alertText(for: error) }
         }
+    }
+
+    /// The "Couldn't promote" alert's text for `error`; nil (no alert) for
+    /// a refusal the note door has already said in its notice.
+    private static func alertText(for error: Error) -> String? {
+        ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
     }
 
     private func promoteToPalette(_ entry: InboxEntry, cardId: String) {
@@ -602,7 +608,7 @@ struct InboxPane: View {
             do {
                 try await store.promoteToPaletteCard(
                     entry, projectStore: projectStore, cardId: cardId)
-            } catch { promoteError = error.localizedDescription }
+            } catch { promoteError = Self.alertText(for: error) }
         }
     }
 
@@ -637,7 +643,7 @@ struct InboxPane: View {
                 CanvasCapture.show(node, in: projectStore)
                 sentToCanvas = "Sent “\(title(for: entry))” to the canvas. "
                     + "Open the Canvas in the binder to see it."
-            } catch { promoteError = error.localizedDescription }
+            } catch { promoteError = Self.alertText(for: error) }
         }
     }
 
@@ -648,7 +654,7 @@ struct InboxPane: View {
                 let card = try await projectStore.addPaletteCard(title: title, kind: .other)
                 try await store.promoteToPaletteCard(
                     entry, projectStore: projectStore, cardId: card.id)
-            } catch { promoteError = error.localizedDescription }
+            } catch { promoteError = Self.alertText(for: error) }
         }
     }
 

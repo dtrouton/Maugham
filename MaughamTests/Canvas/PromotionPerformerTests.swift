@@ -415,9 +415,9 @@ final class PromotionPerformerTests: XCTestCase {
         do {
             _ = try await performer.perform(
                 plan(.scrap(a), .paletteCard, store: store, model: model, mode: existing, kind: .location))
-            XCTFail("a card Rewrite the door refused must say so")
-        } catch PromotionFailure.noteNotSaved(let title) {
-            XCTAssertEqual(title, "The falls at night")
+            XCTFail("a card Rewrite the door refused must stop")
+        } catch let refused as ResearchTextRefusedAndSaid {
+            XCTAssertEqual(refused.title, "The falls at night")
         }
         XCTAssertEqual(try Data(contentsOf: url), bytes, "the card is byte-identical")
         let trashed = try await store.trashStore.list()
@@ -452,7 +452,7 @@ final class PromotionPerformerTests: XCTestCase {
         do {
             _ = try await performer.perform(stale)
             XCTFail("the keep fails, so the Rewrite must refuse")
-        } catch PromotionFailure.noteNotSaved {}
+        } catch is ResearchTextRefusedAndSaid {}
         XCTAssertEqual(TreeWalk.find(id: cardID, in: store.manifest.research)?.title, "Renamed since")
         XCTAssertEqual(TreeWalk.find(id: cardID, in: store.manifest.research)?.path, path)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), bytes, "byte-identical")
@@ -591,14 +591,20 @@ final class PromotionPerformerTests: XCTestCase {
         do {
             _ = try await performer.perform(
                 plan(.scrap(a), .researchNote, store: store, model: model, mode: existing))
-            XCTFail("a Rewrite the door refused must say so")
-        } catch PromotionFailure.noteNotSaved(let title) {
-            XCTAssertEqual(title, "The falls at night")
+            XCTFail("a Rewrite the door refused must stop")
+        } catch {
+            // The door's notice is the one thing said: the promotion's alert
+            // (`CanvasPromotionModifier.commit`) shows nothing for this error.
+            XCTAssertEqual(error as? ResearchTextRefusedAndSaid,
+                           ResearchTextRefusedAndSaid(title: "The falls at night"))
+            XCTAssertTrue(ResearchTextRefusedAndSaid.wasSaid(error), "no failure sentence of its own")
         }
         XCTAssertEqual(try body(of: note, in: root), "An afternoon of my own prose.\n")
         let trashed = try await store.trashStore.list()
         XCTAssertTrue(trashed.isEmpty, "no Trash entry either")
-        XCTAssertTrue(heard.notices.contains { $0.contains("previous version couldn’t be kept") }, "\(heard.notices)")
+        XCTAssertEqual(heard.notices,
+                       ["“The falls at night”’s previous version couldn’t be kept, so your edits weren’t saved over it."],
+                       "the door's notice, alone")
     }
 
     func test_aLinePromotionKeepsTheNotesTextAsAVersion() async throws {
@@ -1802,6 +1808,32 @@ final class PromotionPerformerTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: urlA.path),
                        "no file holding the link alone was made")
+    }
+
+    /// **A member whose file is already missing is refused by the precheck,
+    /// before anything is made** (M6-PR-075): no new card, no mark, no
+    /// contribution record — and the sentence does not say "moved… Try
+    /// again", because a retry would meet the same.
+    func test_anOfferedLinkWhoseFileIsAbsentBeforeThePromotionIsRefusedBeforeAnythingIsMade() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(noteA.path ?? ""))
+        let idsBefore = TreeWalk.collectIds(in: store.manifest.research)
+        var p = plan(.region(r1), .paletteCard, store: store, model: model)
+        p.linksAccepted = true
+
+        do {
+            _ = try await PromotionPerformer(store: store, model: model).perform(p)
+            XCTFail("a member with no file must be refused")
+        } catch let failure as PromotionFailure {
+            XCTAssertEqual(failure.errorDescription,
+                           "“The falls at night” isn’t in the project’s files, so nothing was promoted.")
+        }
+        XCTAssertEqual(TreeWalk.collectIds(in: store.manifest.research), idsBefore, "no new artifact")
+        XCTAssertNil(try XCTUnwrap(model.scene.region(r1)).promotedItemID, "the region is not marked")
+        XCTAssertNil(store.paletteGroup(), "not even the palette group was made")
     }
 
     /// Lands `outside` on `item`'s file as the door is about to read it —

@@ -101,6 +101,21 @@ enum ResearchNoteSave: Equatable {
     case changedSinceTheCallerRead
 }
 
+/// **A refusal the note door has already said** (`ResearchNoteSave.notSaved`:
+/// its notice is posted). A writer outside the door that stops on it throws
+/// this rather than a sentence of its own, and every surface that shows a
+/// caught error to the writer shows nothing for it (`wasSaid`), so the
+/// refusal is said once. `.notSavedSilently` is not this: the door said
+/// nothing, so the caller's own sentence stands. The description is for a
+/// reader who never saw the notice (an MCP tool's answer).
+struct ResearchTextRefusedAndSaid: LocalizedError, Equatable {
+    let title: String
+    var errorDescription: String? { ProjectStoreError.couldNotSave(title) + ", so it is as it was." }
+
+    /// Whether `error` is a refusal the door has already said.
+    static func wasSaid(_ error: Error) -> Bool { error is ResearchTextRefusedAndSaid }
+}
+
 /// **What a caller found in a note's file when it made its text** — the
 /// door's compare-and-swap (#147 R2, #154 R4): the door writes only over
 /// what the caller read, and answers `.changedSinceTheCallerRead` otherwise.

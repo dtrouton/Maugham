@@ -182,7 +182,8 @@ struct CanvasPromotionModifier: ViewModifier {
                     .perform(plan)
                 confirmation = result.confirmation(for: plan)
             } catch {
-                failure = error.localizedDescription
+                // A refusal the note door has said already is not said twice.
+                failure = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
             }
         }
     }
