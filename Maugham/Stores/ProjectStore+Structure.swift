@@ -833,9 +833,12 @@ extension ProjectStore {
             // per-item failure — logged (the door says why), and the sweep
             // goes on.
             if let ds = documentStore {
-                if case .notSaved = await ds.saveResearchNote(itemId: item.id, text: rewritten, from: self) {
+                switch await ds.saveResearchNote(itemId: item.id, text: rewritten, from: self) {
+                case .notSaved, .notSavedSilently:
                     projectStoreLog.error(
                         "Wiki-rename: research note \(path, privacy: .public) not saved, skipped")
+                case .saved, .changedSinceTheCallerRead:
+                    break
                 }
                 continue
             }

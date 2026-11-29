@@ -151,13 +151,21 @@ extension ProjectStore {
         /// read-through Task 2).
         public var inReadThrough: [String] = []
         public let changedSinceRead: [String]
+        /// Research files that would not read, left as they were (#154 R4).
+        public var couldNotBeRead: [String] = []
+        /// Notes the door wrote nothing to without saying why (#154 R4).
+        /// One it said something about is not named again here.
+        public var couldNotBeSaved: [String] = []
 
         public init(leftAlone: [String], beingPromoted: [String] = [],
-                    inReadThrough: [String] = [], changedSinceRead: [String] = []) {
+                    inReadThrough: [String] = [], changedSinceRead: [String] = [],
+                    couldNotBeRead: [String] = [], couldNotBeSaved: [String] = []) {
             self.leftAlone = leftAlone
             self.beingPromoted = beingPromoted
             self.inReadThrough = inReadThrough
             self.changedSinceRead = changedSinceRead
+            self.couldNotBeRead = couldNotBeRead
+            self.couldNotBeSaved = couldNotBeSaved
         }
 
         /// What the window says after a Replace All, each list with its own
@@ -168,10 +176,24 @@ extension ProjectStore {
                     + beingPromoted.joined(separator: ", ") + ". Try again in a moment."
             let reading = ProjectStore.readThroughSentence(inReadThrough)
             let sentences = [ProjectStore.leftAloneSentence(leftAlone),
-                             ProjectStore.changedSinceReadSentence(changedSinceRead),
-                             promoting, reading].compactMap { $0 }
-            return sentences.isEmpty ? nil : sentences.joined(separator: " ")
+                             ProjectStore.changedSinceReadSentence(changedSinceRead)]
+                + couldNotBeRead.map(ProjectStore.couldNotBeReadSentence)
+                + couldNotBeSaved.map(ProjectStore.couldNotBeSavedSentence)
+                + [promoting, reading]
+            let said = sentences.compactMap { $0 }
+            return said.isEmpty ? nil : said.joined(separator: " ")
         }
+    }
+
+    /// A Research file Replace left because it would not read (#154 R4).
+    nonisolated static func couldNotBeReadSentence(_ title: String) -> String {
+        "Left as it was — “\(title)” couldn’t be read."
+    }
+
+    /// A note Replace left because the door wrote nothing and said nothing
+    /// (#154 R4): the one thing said of it.
+    nonisolated static func couldNotBeSavedSentence(_ title: String) -> String {
+        "Left as it was — “\(title)” couldn’t be saved. Search again."
     }
 
     /// The one sentence naming the pieces in read-through a Replace All
@@ -310,7 +332,9 @@ extension ProjectStore {
                 case .text(let text, let expectation): (original, read) = (text, expectation)
                 // Moved or trashed since the search: stale, as a changed note is.
                 case .gone: throw ProjectStoreError.staleSearchMatch
-                case .unreadable: throw Self.notChanged(match.documentTitle)
+                case .unreadable:
+                    throw ProjectStoreError.fileSystemError(
+                        "“\(match.documentTitle)” couldn’t be read, so it was not changed.")
                 }
                 // Re-found in the text just read, by its ordinal in the search —
                 // never the search-time offsets, which an edit since may have moved.
@@ -319,9 +343,11 @@ extension ProjectStore {
                     replacement: replacement, clicked: clicked)
                 switch try await writeReplacedResearchText(updated, to: target, path: match.documentPath,
                                                            url: url, expecting: read) {
-                case .written: break
+                // The door said why: its notice is the one thing said.
+                case .written, .notSaved: break
                 case .changedSinceRead: throw ProjectStoreError.staleSearchMatch
-                case .notSaved: throw Self.notChanged(match.documentTitle)
+                case .notSavedSilently:
+                    throw ProjectStoreError.fileSystemError(Self.couldNotBeSavedSentence(match.documentTitle))
                 }
             } else {
                 try await replaceInManuscript(
@@ -540,9 +566,14 @@ extension ProjectStore {
         } catch CocoaError.fileReadNoSuchFile {
             return .gone
         } catch {
+            projectStoreLog.error(
+                "Replace: \(url.path, privacy: .public) couldn't be read: \(error.localizedDescription, privacy: .public)")
             return .unreadable
         }
-        guard let text = String(data: bytes, encoding: .utf8) else { return .unreadable }
+        guard let text = String(data: bytes, encoding: .utf8) else {
+            projectStoreLog.error("Replace: \(url.path, privacy: .public) isn't UTF-8 text")
+            return .unreadable
+        }
         return .text(text, .of(bytes))
     }
 
@@ -551,21 +582,22 @@ extension ProjectStore {
         case written
         /// Moved, gone or changed since it was read: nothing written.
         case changedSinceRead
-        /// The door wrote nothing for another reason, and said why if it could.
+        /// The door wrote nothing for another reason, and said why.
         case notSaved
-    }
-
-    /// The single Replace's refusal for a note it could not change.
-    private static func notChanged(_ title: String) -> ProjectStoreError {
-        .fileSystemError("“\(title)” was not changed.")
+        /// The door wrote nothing and said nothing: the caller names it.
+        case notSavedSilently
     }
 
     /// What one Replace All write did not do.
     private enum ResearchReplaceSkip: Error {
         /// Gone or changed since the read: named in `changedSinceRead`.
         case changedSinceRead
-        /// Would not read, or the door did not save it: named in `leftAlone`.
-        case leftAlone
+        /// Would not read: named in `couldNotBeRead`.
+        case unreadable
+        /// The door wrote nothing and said why: named nowhere else.
+        case doorSaidWhy
+        /// The door wrote nothing and said nothing: named in `couldNotBeSaved`.
+        case notSavedSilently
     }
 
     /// A research file's text after a replace. **A note goes through the note
@@ -575,8 +607,9 @@ extension ProjectStore {
     /// changed since writes nothing and answers `.changedSinceRead`, which the
     /// caller says and nothing else does (#154 R4: Replace, `staleSearchMatch`;
     /// Replace All names it in `changedSinceRead`). The door writing nothing
-    /// for any other reason answers `.notSaved` (Replace: "was not changed";
-    /// Replace All names it in `leftAlone`). A file
+    /// for any other reason answers `.notSaved` when the door said why (its
+    /// notice is the one thing said: Replace and Replace All add nothing), or
+    /// `.notSavedSilently` when it did not (the caller names the note). A file
     /// no item names has no door and keeps the raw atomic write; so does a
     /// note in a store never given a `DocumentStore`. A note in a store that
     /// had one and lost it (teardown) throws rather than write raw (#141 N6).
@@ -590,6 +623,7 @@ extension ProjectStore {
                 case .saved: return .written
                 case .changedSinceTheCallerRead: return .changedSinceRead
                 case .notSaved: return .notSaved
+                case .notSavedSilently: return .notSavedSilently
                 }
             }
             guard rawNoteWriteWithNoDoor() == .allowed else {
@@ -603,8 +637,8 @@ extension ProjectStore {
     /// **Every match in one Research file replaced, for Replace All** — what
     /// the file holds now, not the search-time list. Throws
     /// `ResearchReplaceSkip` for a file that is gone or changed since its read
-    /// (`changedSinceRead`) or that would not read or was not saved
-    /// (`leftAlone`); any other failure throws as it is.
+    /// (`changedSinceRead`), would not read (`unreadable`), or was not saved
+    /// (`doorSaidWhy` / `notSavedSilently`); any other failure throws as it is.
     private func replaceEveryResearchMatch(at path: String, url: URL, target: ResearchReplaceTarget,
                                            query: String, options: SearchOptions,
                                            replacement: String) async throws {
@@ -612,7 +646,7 @@ extension ProjectStore {
         switch Self.readResearchText(at: url) {
         case .text(let text, let expectation): (original, read) = (text, expectation)
         case .gone: throw ResearchReplaceSkip.changedSinceRead
-        case .unreadable: throw ResearchReplaceSkip.leftAlone
+        case .unreadable: throw ResearchReplaceSkip.unreadable
         }
         let updated = try Self.replacingResearchMatches(
             in: original, query: query, options: options, replacement: replacement, clicked: nil)
@@ -623,7 +657,8 @@ extension ProjectStore {
         case .written: return
         // Moved, gone or changed since the read just above (#147 R2): nothing was written.
         case .changedSinceRead: throw ResearchReplaceSkip.changedSinceRead
-        case .notSaved: throw ResearchReplaceSkip.leftAlone
+        case .notSaved: throw ResearchReplaceSkip.doorSaidWhy
+        case .notSavedSilently: throw ResearchReplaceSkip.notSavedSilently
         }
     }
 
@@ -679,6 +714,8 @@ extension ProjectStore {
         var beingPromoted: [String] = []
         var reading: [String] = []
         var changedSinceRead: [String] = []
+        var couldNotBeRead: [String] = []
+        var couldNotBeSaved: [String] = []
         // One gate for the whole replace, never one per path.
         let readThrough = readThroughGate()
         // Once for the whole replace: the editor's queued note edits land
@@ -733,13 +770,18 @@ extension ProjectStore {
                                                         replacement: replacement)
                 } catch ResearchReplaceSkip.changedSinceRead {
                     changedSinceRead.append(matches[0].documentTitle)
-                } catch ResearchReplaceSkip.leftAlone {
-                    leftAlone.append(matches[0].documentTitle)
+                } catch ResearchReplaceSkip.unreadable {
+                    couldNotBeRead.append(matches[0].documentTitle)
+                } catch ResearchReplaceSkip.doorSaidWhy {
+                    // The door's notice is the one thing said of it.
+                } catch ResearchReplaceSkip.notSavedSilently {
+                    couldNotBeSaved.append(matches[0].documentTitle)
                 }
             }
         }
         return ReplaceAllOutcome(leftAlone: leftAlone, beingPromoted: beingPromoted,
-                                 inReadThrough: reading, changedSinceRead: changedSinceRead)
+                                 inReadThrough: reading, changedSinceRead: changedSinceRead,
+                                 couldNotBeRead: couldNotBeRead, couldNotBeSaved: couldNotBeSaved)
     }
 
     /// **The store's read-through gate**: the pieces in read-through on this

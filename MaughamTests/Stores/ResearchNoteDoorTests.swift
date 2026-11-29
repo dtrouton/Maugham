@@ -1041,7 +1041,9 @@ final class ResearchNoteDoorTests: XCTestCase {
         let onTable = await store.saveResearchNote(itemId: table.id, text: "not,a,note")
         let onCard = await store.saveResearchNote(itemId: card.id, text: "# Harbour\n\nA card.\n")
         let onNothing = await store.saveResearchNote(itemId: "res-00000000", text: "Nothing.")
-        XCTAssertEqual([onTable, onCard, onNothing], [.notSaved, .saved(keptAVersion: false), .notSaved])
+        // A table is only logged (nothing said: `.notSavedSilently`); an id
+        // naming nothing is said gone (`.notSaved`).
+        XCTAssertEqual([onTable, onCard, onNothing], [.notSavedSilently, .saved(keptAVersion: false), .notSaved])
         XCTAssertEqual(try Data(contentsOf: file(try XCTUnwrap(table.path))), tableBytes)
         XCTAssertEqual(try text(of: card, projectStore), "# Harbour\n\nA card.\n")
         XCTAssertTrue(versions(of: table).isEmpty)
@@ -1317,7 +1319,7 @@ final class ResearchNoteDoorTests: XCTestCase {
             let before = try Data(contentsOf: file(path))
             for writer in [ResearchWriter.writer, .assistant] {
                 let saved = await store.saveResearchNote(itemId: item.id, text: "Over it.", by: writer)
-                XCTAssertEqual(saved, .notSaved, path)
+                XCTAssertEqual(saved, .notSavedSilently, "\(path): logged, not said")
             }
             XCTAssertEqual(try Data(contentsOf: file(path)), before, "\(path) is untouched")
             XCTAssertTrue(versions(of: item).isEmpty, "\(path): no version kept")

@@ -253,27 +253,67 @@ final class ResearchNoteWritersTests: XCTestCase {
         XCTAssertEqual(try newestVersionText(of: card), "# Weather\n\nCold fog.\n")
     }
 
-    /// `.notSaved` is not swallowed: Replace throws as any failed write of
-    /// it does, and the note is as it was.
-    /// A single Replace throws; Replace All names the note left alone and
-    /// goes on (#154 R4, RULING-52).
-    func test_aReplaceWhoseVersionCannotBeKeptThrowsAndLeavesTheNote() async throws {
+    /// A Replace whose version cannot be kept is refused by the door, and
+    /// the door's notice is the one thing said (#154 R4, the coordinator's
+    /// ruling): a single Replace adds no error of its own, and Replace All
+    /// names the note in no list of its own, and goes on (RULING-52).
+    func test_aReplaceWhoseVersionCannotBeKeptSaysOnlyTheDoorsNotice_andLeavesTheNote() async throws {
         let (_, projectStore) = try await openBook()
         let item = try await note("The fog came in.", in: projectStore)
         try lock(file(".maugham/research-versions"))
         let results = await search("fog", projectStore)
         projectStore.currentSearch = results
+        let doorSays = "“Notes”’s previous version couldn’t be kept, so your edits weren’t saved over it."
 
-        do {
-            try await projectStore.replaceMatch(try XCTUnwrap(researchMatches(results).first), with: "mist")
-            XCTFail("a replace the door refused must say so")
-        } catch ProjectStoreError.fileSystemError(let reason) {
-            XCTAssertEqual(reason, "“Notes” was not changed.")
-        }
+        let single = listen()
+        try await projectStore.replaceMatch(try XCTUnwrap(researchMatches(results).first), with: "mist")
+        XCTAssertEqual(single.notices, [doorSays], "the door's notice, and nothing else")
         XCTAssertEqual(try text(of: item, projectStore), "The fog came in.")
 
+        let all = listen()
         let outcome = try await projectStore.replaceAll(in: await search("fog", projectStore), with: "mist")
-        XCTAssertEqual(outcome.leftAlone, ["Notes"], "skipped and named, never a part-way throw")
+        XCTAssertEqual(outcome.leftAlone, [], "not named again")
+        XCTAssertEqual(outcome.couldNotBeSaved, [])
+        XCTAssertNil(outcome.notice, "the outcome says nothing more")
+        XCTAssertEqual(all.notices, [doorSays])
+        XCTAssertEqual(try text(of: item, projectStore), "The fog came in.")
+    }
+
+    /// A note the door refuses without a word (here: it stopped being a
+    /// note as the save was queued) is named by Replace, once, in its own
+    /// sentence — by the single Replace's error, and in Replace All's outcome.
+    func test_aReplaceTheDoorRefusesSilentlyIsNamedOnce() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("The fog came in.", in: projectStore)
+        let sentence = "Left as it was — “Notes” couldn’t be saved. Search again."
+        func unNoteItAsItsSaveIsQueued() {
+            store.researchNoteDoor.enqueuedForTesting = { [weak store, weak projectStore] id in
+                guard id == item.id else { return }
+                store?.researchNoteDoor.enqueuedForTesting = nil
+                projectStore?.mutateResearchItem(id: id) { $0.kind = .pdf }
+            }
+        }
+        let results = await search("fog", projectStore)
+        projectStore.currentSearch = results
+        let heard = listen()
+
+        unNoteItAsItsSaveIsQueued()
+        do {
+            try await projectStore.replaceMatch(try XCTUnwrap(researchMatches(results).first), with: "mist")
+            XCTFail("a replace the door refused silently must say so")
+        } catch ProjectStoreError.fileSystemError(let reason) {
+            XCTAssertEqual(reason, sentence)
+        }
+        XCTAssertEqual(heard.notices, [], "the door said nothing")
+
+        projectStore.mutateResearchItem(id: item.id) { $0.kind = .document }
+        let again = await search("fog", projectStore)
+        unNoteItAsItsSaveIsQueued()
+        let outcome = try await projectStore.replaceAll(in: again, with: "mist")
+        XCTAssertEqual(outcome.couldNotBeSaved, ["Notes"])
+        XCTAssertEqual(outcome.leftAlone, [])
+        XCTAssertEqual(outcome.notice, sentence)
+        XCTAssertEqual(heard.notices, [])
         XCTAssertEqual(try text(of: item, projectStore), "The fog came in.")
     }
 
@@ -775,9 +815,10 @@ final class ResearchNoteWritersTests: XCTestCase {
         XCTAssertEqual(outcome.leftAlone, [])
     }
 
-    /// Replace All over a note that will not read: it is named as left
-    /// alone, and the others are still replaced. Nothing throws.
-    func test_replaceAllNamesAnUnreadableNoteLeftAlone_andReplacesTheRest() async throws {
+    /// Replace All over a note that will not read: it is named for that —
+    /// never as one this Mac may not change — and the others are still
+    /// replaced. Nothing throws.
+    func test_replaceAllNamesAnUnreadableNoteAsUnread_andReplacesTheRest() async throws {
         let (_, projectStore) = try await openBook()
         let unreadable = try await note("The fog came in.", titled: "Locked", in: projectStore)
         let other = try await note("The fog stayed.", titled: "Other", in: projectStore)
@@ -790,10 +831,30 @@ final class ResearchNoteWritersTests: XCTestCase {
         let outcome = try await projectStore.replaceAll(in: results, with: "mist")
 
         XCTAssertEqual(try text(of: other, projectStore), "The mist stayed.", "the rest is replaced")
-        XCTAssertEqual(outcome.leftAlone, ["Locked"])
+        XCTAssertEqual(outcome.couldNotBeRead, ["Locked"])
+        XCTAssertEqual(outcome.leftAlone, [], "not the permission sentence")
         XCTAssertEqual(outcome.changedSinceRead, [])
+        XCTAssertEqual(outcome.notice, "Left as it was — “Locked” couldn’t be read.")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: lockedURL.path)
         XCTAssertEqual(try text(of: unreadable, projectStore), "The fog came in.", "nothing was written to it")
+    }
+
+    /// A single Replace over a note that will not read says so, in its own words.
+    func test_aReplaceOverAnUnreadableNoteSaysItCouldNotBeRead() async throws {
+        let (_, projectStore) = try await openBook()
+        let unreadable = try await note("The fog came in.", titled: "Locked", in: projectStore)
+        let results = await search("fog", projectStore)
+        projectStore.currentSearch = results
+        let lockedURL = file(try XCTUnwrap(unreadable.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedURL.path)
+        lockedPaths.append(lockedURL)
+
+        do {
+            try await projectStore.replaceMatch(try XCTUnwrap(researchMatches(results).first), with: "mist")
+            XCTFail("an unreadable note must be refused")
+        } catch ProjectStoreError.fileSystemError(let reason) {
+            XCTAssertEqual(reason, "“Locked” couldn’t be read, so it was not changed.")
+        }
     }
 
     /// The sentence for notes changed while Replace All ran: its own reason,

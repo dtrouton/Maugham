@@ -89,8 +89,12 @@ enum ResearchNoteSave: Equatable {
     /// The text is on disk; `keptAVersion` when the bytes it replaced were
     /// kept as a version first.
     case saved(keptAVersion: Bool)
-    /// Nothing was written (and, where the writer can act on it, said).
+    /// Nothing was written, and the door said why.
     case notSaved
+    /// Nothing was written and the door said nothing (only logged): the
+    /// item is not a note, its path is refused, or the door has gone. A
+    /// caller that speaks for its writer names it (#154 R4, Replace).
+    case notSavedSilently
     /// Nothing was written or kept, and nothing said: the file no longer
     /// holds the bytes the caller made its text from (`ResearchNoteExpectation`,
     /// #147 R2). The caller answers for it (Replace: `staleSearchMatch`).
@@ -195,12 +199,15 @@ final class ResearchNoteDoor {
         case stoppedTextStaysPending
         /// A caller's expectation failed (`ResearchNoteSave.changedSinceTheCallerRead`).
         case changedSinceTheCallerRead
+        /// Nothing written, nothing said (`ResearchNoteSave.notSavedSilently`).
+        case notSavedSilently
 
         var asSave: ResearchNoteSave {
             switch self {
             case .saved(let kept): return .saved(keptAVersion: kept)
             case .notSaved, .stoppedTextStaysPending: return .notSaved
             case .changedSinceTheCallerRead: return .changedSinceTheCallerRead
+            case .notSavedSilently: return .notSavedSilently
             }
         }
     }
@@ -480,7 +487,7 @@ final class ResearchNoteDoor {
             // Cleared on every way out, so `settle` never waits on a save that ended.
             defer { self?.finished(itemId, token: token) }
             _ = await before?.value
-            guard let self, let store else { return .notSaved }
+            guard let self, let store else { return .notSavedSilently }
             return await self.write(itemId, text: text, by: writer, restoring: restoring,
                                     source: source, expecting: expecting,
                                     owner: owner, in: store)
@@ -774,7 +781,7 @@ final class ResearchNoteDoor {
         let projectURL = store.projectURL
         let reason: String, title: String, anchor: URL?
         switch why {
-        case .note: return .notSaved
+        case .note: return .notSavedSilently
         case .gone:
             (reason, title, anchor) = ("it is no longer in Research", "a Research note", nil)
         case .notANote(let item):
@@ -804,10 +811,12 @@ final class ResearchNoteDoor {
                                         projectURL: projectURL)
             case .notANote:
                 researchNoteLog.error("\(itemId, privacy: .public) is not a Research note; the note door wrote nothing")
+                return .notSavedSilently
             case .beingMoved:
                 MaughamEvent.postNotice("Couldn’t save \(title): \(reason).", projectURL: projectURL)
             case .note, .refusedPath:
-                break
+                // Logged where it was refused; nothing said.
+                return .notSavedSilently
             }
             return .notSaved
         }
