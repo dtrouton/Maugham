@@ -411,7 +411,7 @@ final class ResolveEditionVerbTests: XCTestCase {
         let prompt = EditionCastPrompt(ask: .nameForBookRun(language: "xx", documentIds: ["doc-1"]))
         let notice = await EditionHeadView.confirmCast(
             EditionCastAnswer(language: nil, name: "Ana", reader: nil, collator: nil),
-            prompt: prompt, store: h.store, verbs: verbs)
+            prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
         XCTAssertNil(notice)
         XCTAssertEqual(ran.map(\.0), ["xx"])
         XCTAssertEqual(ran.map(\.1), [["doc-1"]])

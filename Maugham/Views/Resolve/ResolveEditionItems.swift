@@ -1155,7 +1155,7 @@ struct EditionHeadView: View {
                                 onConfirm: { answer in
                                     castPrompt = nil
                                     Task { notice = await Self.confirmCast(answer, prompt: prompt, store: store,
-                                                                           verbs: verbs) }
+                                                                           documentStore: documentStore, verbs: verbs) }
                                 },
                                 onCancel: {
                                     castPrompt = nil
@@ -1386,12 +1386,21 @@ struct EditionHeadView: View {
 
     /// The cast sheet's Confirm for a book run: name the cast, then run the
     /// queue it was asked over. Returns the notice.
+    /// **The settled posture is asked again here** (#155 L2), as the start
+    /// door asks it: pieces this Mac's translator may no longer write are
+    /// named and left out, and a queue with none left starts nothing.
+    @MainActor
     static func confirmCast(_ answer: EditionCastAnswer, prompt: EditionCastPrompt,
-                            store: ProjectStore, verbs: EditionHeadVerbs) async -> String? {
+                            store: ProjectStore, documentStore: DocumentStore,
+                            verbs: EditionHeadVerbs) async -> String? {
         guard case .nameForBookRun(let language, let documentIds) = prompt.ask else { return nil }
         let named = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
         guard named.translatorNamed else { return named.failure }
-        return verbs.runBookNamed(language, documentIds) ?? named.failure
+        var busy: String?
+        let refusal = await TranslationRunStart.startTranslating(
+            documentIds, in: documentStore, structure: store.manifest.structure
+        ) { allowed in busy = verbs.runBookNamed(language, allowed) }
+        return busy ?? refusal ?? named.failure
     }
 
     // MARK: The Source edition

@@ -51,8 +51,13 @@ struct ResolveHeadOffers: Equatable {
 enum ResolveHead {
 
     /// The identity of a piece-in-language head: its piece and its language.
-    static func pieceHeadIdentity(docId: String, language: String) -> String {
-        docId + "/" + language
+    struct PieceHeadIdentity: Hashable {
+        let docId: String
+        let language: String
+    }
+
+    static func pieceHeadIdentity(docId: String, language: String) -> PieceHeadIdentity {
+        PieceHeadIdentity(docId: docId, language: language)
     }
 
     /// The head for `scope`. A one-script screenplay's Book is a `.piece`

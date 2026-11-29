@@ -527,14 +527,6 @@ final class ResolvePieceInLanguageTests: XCTestCase {
 
     // MARK: - The head keeps its results on its own piece (#155 L2, L3)
 
-    func test_aResultLandsOnlyWhereItsPressWasMade() {
-        XCTAssertTrue(ResolvePieceInLanguage.landsOn(pressed: ("doc-a", "sr"), showing: ("doc-a", "sr")))
-        XCTAssertFalse(ResolvePieceInLanguage.landsOn(pressed: ("doc-a", "sr"), showing: ("doc-b", "sr")),
-                       "piece A's result never lands on piece B's head")
-        XCTAssertFalse(ResolvePieceInLanguage.landsOn(pressed: ("doc-a", "sr"), showing: ("doc-a", "es")),
-                       "nor on the same piece read in another language")
-    }
-
     func test_openingThePieceInPlaceChangesThePreflightKey() {
         let when = Date(timeIntervalSince1970: 1)
         func key(_ open: Bool) -> PieceInLanguageHeadView.PreflightKey {
@@ -879,7 +871,7 @@ final class ResolvePieceInLanguageTests: XCTestCase {
             "if let elsewhere = elsewhereLine {",
             "pipeline: ResolvePieceInLanguage.pipelineStatus(pipeline, relation: relation),",
             "}, relation: relation)",
-            "let line = await ResolvePieceInLanguage.clearAndAnnounce(",
+            "notice = await ResolvePieceInLanguage.clearAndAnnounce(ids, docId: docId, language: language,",
             "Button(ResolveEditionItems.openTheReportTitle) { onShowRound(stopped) }",
             "Button(ResolveEditionItems.openTheReportTitle) { onShowRound(round) }",
             "TranslationReveal.post(ResolvePieceInLanguage.reveal(",

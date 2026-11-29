@@ -355,15 +355,6 @@ enum ResolvePieceInLanguage {
         return busy ?? refusal ?? named.failure
     }
 
-    /// **Does a result belong on the head now showing?** A press captures its
-    /// piece and language; what comes back after an await lands only where
-    /// they still match (#155 L2). The head is also mounted `.id` on both, so
-    /// a switch makes a fresh head; this is the second guard.
-    static func landsOn(pressed: (docId: String, language: String),
-                        showing: (docId: String, language: String)) -> Bool {
-        pressed.docId == showing.docId && pressed.language == showing.language
-    }
-
     // MARK: The empty list
 
     /// **What a piece read in a language with nothing listed says** — true,
@@ -614,8 +605,6 @@ struct PieceInLanguageHeadView: View {
     /// nil: the default for the count (`leftOversStartShown`).
     @State private var showsLeftOvers: Bool?
     @State private var clearing = false
-    /// The piece and language this head shows now, for `landsOn`.
-    @State private var showing: (docId: String, language: String)?
     @State private var confirmingClear: [ResolvePieceInLanguage.LeftOver]?
 
     /// What Run costs on THIS piece in this language; nil for any other.
@@ -818,14 +807,6 @@ struct PieceInLanguageHeadView: View {
                 cost = ResolvePieceInLanguage.Cost(docId: asked.0, language: asked.1, answer: answer)
             }
         }
-        .onAppear { showing = (docId, language) }
-        .onChange(of: docId) { _, _ in
-            showing = (docId, language)
-            notice = nil
-            showsOutOfDate = false
-            showsLeftOvers = nil
-            confirmingClear = nil
-        }
         .confirmationDialog(
             ResolvePieceInLanguage.clearConfirmTitle(count: confirmingClear?.count ?? 0),
             isPresented: Binding(get: { confirmingClear != nil },
@@ -1022,11 +1003,6 @@ struct PieceInLanguageHeadView: View {
         }
     }
 
-    private func landsHere(_ pressed: (docId: String, language: String)) -> Bool {
-        guard let showing else { return true }
-        return ResolvePieceInLanguage.landsOn(pressed: pressed, showing: showing)
-    }
-
     private func runThisPiece() {
         notice = nil
         let session = TranslationRunSession.read(
@@ -1034,11 +1010,9 @@ struct PieceInLanguageHeadView: View {
             isRunning: roster?.translator.isRunning ?? false,
             pipeline: roster?.pipeline.status ?? .idle)
         let verbs = verbs
-        let pressed = (docId: docId, language: language)
         Task {
             let outcome = await ResolvePieceInLanguage.run(language: language, docId: docId,
                                                            session: session, verbs: verbs)
-            guard landsHere(pressed) else { return }
             if let prompt = outcome.castPrompt { castPrompt = prompt }
             notice = outcome.notice
         }
@@ -1114,17 +1088,14 @@ struct PieceInLanguageHeadView: View {
     /// files, and a shown one that changed refuses the whole Clear.
     private func clear(_ shown: [ResolvePieceInLanguage.LeftOver]) {
         clearing = true
-        let pressed = (docId: docId, language: language)
         Task { @MainActor in
             let now = await ResolvePieceInLanguage.readTranslation(
                 docId: docId, language: language, store: store, documentStore: documentStore)
             defer { clearing = false }
-            guard landsHere(pressed) else { return }
             switch ResolvePieceInLanguage.clearDecision(shown: shown, now: now.leftOvers) {
             case .clear(let ids):
-                let line = await ResolvePieceInLanguage.clearAndAnnounce(
-                    ids, docId: pressed.docId, language: pressed.language, projectURL: store.url)
-                if landsHere(pressed) { notice = line }
+                notice = await ResolvePieceInLanguage.clearAndAnnounce(ids, docId: docId, language: language,
+                                                                       projectURL: store.url)
             case .refuse(let sentence):
                 notice = now.unreadable.map(ResolvePieceInLanguage.unreadableLine) ?? sentence
             }
