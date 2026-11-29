@@ -319,6 +319,19 @@ final class PendingPlaceTests: XCTestCase {
         XCTAssertEqual(m.textView.selectedRange(), NSRange(location: Self.target.location, length: 0))
     }
 
+    /// A piece-level note (no paragraph) has no span: nothing is held.
+    func test_aPieceLevelNoteHoldsNothing() {
+        let control = EditorControl()
+        let whole = Annotation(
+            id: "n2", kind: .comment, paragraphId: nil, body: "b", suggestedText: nil, priorText: nil,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000), createdBySession: nil, status: .open,
+            userResponse: nil, resolvedAt: nil, isStale: false)
+        ManuscriptNavigation.holdingTheAnnotation(
+            payload: ResolveNavigation.annotationPayload(for: ProjectAnnotation(docId: Self.pieceB, annotation: whole)),
+            structure: Self.structure, control: control)
+        XCTAssertNil(control.pendingPlace)
+    }
+
     /// The editor already has the piece: nothing is held.
     func test_aNoteOnTheOpenPieceHoldsNothing() throws {
         let control = EditorControl()

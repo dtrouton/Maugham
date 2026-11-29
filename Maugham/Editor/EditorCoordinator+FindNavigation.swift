@@ -23,8 +23,12 @@ extension EditorCoordinator {
         let length = (textView.string as NSString).length
         // The resolved marks exist only once review has been entered; a piece
         // that has just loaded asks the provider directly.
+        // Over a translation the provider's spans are SOURCE positions and the
+        // marks are deliberately empty (fix I3): fall to the paragraph path,
+        // which reads the buffer's own ranges (`paragraphRangeNow`).
         let span = resolvedReviewMarks.first(where: { $0.id == id })?.absoluteRange
-            ?? reviewAnnotationsProvider?().first(where: { $0.id == id }).flatMap(absoluteSpan(of:))
+            ?? (bufferHoldsTranslation ? nil
+                : reviewAnnotationsProvider?().first(where: { $0.id == id }).flatMap(absoluteSpan(of:)))
         if let range = span,
            range.location >= 0, range.location + range.length <= length {
             textView.setSelectedRange(range)
