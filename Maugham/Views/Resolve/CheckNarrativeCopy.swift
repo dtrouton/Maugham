@@ -94,6 +94,11 @@ extension CheckNarrative {
             return .nothingNew(at: at)
         case .failed(let runDocId, .check, let failure, let at) where runDocId == docId:
             return .failed(failure, at: at)
+        // **A check whose piece closed** (#155 E1/L1, fix round 1): named on
+        // whatever piece the writer is on, because it only exists once they
+        // have left its piece — a trashed one can never be the subject again.
+        case .failed(_, .check, let failure, let at) where failure.isPieceClosed:
+            return .failed(failure, at: at)
         default:
             guard let lastRun else { return .neverRun }
             return noteCount == 0 ? .clean(lastRun: lastRun) : .idle(lastRun: lastRun)

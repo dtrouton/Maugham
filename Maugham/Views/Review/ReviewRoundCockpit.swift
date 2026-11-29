@@ -254,6 +254,10 @@ struct ReviewRoundCockpit: View {
             return .roundIsRunningElsewhere(title: titleOf(runDocId))
         case .failed(let runDocId, .round, let failure, let at) where runDocId == docId:
             return .failed(failure, at: at)
+        // A round whose piece closed: shown on any piece (#155, fix round 1),
+        // `CheckNarrativeCopy.headerState`'s rule for its reason.
+        case .failed(_, .round, let failure, let at) where failure.isPieceClosed:
+            return .failed(failure, at: at)
         default:
             return .idle
         }

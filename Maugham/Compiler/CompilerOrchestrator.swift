@@ -194,6 +194,16 @@ final class CompilerOrchestrator {
         }
     }
 
+    /// What `landOnClosedPiece` did.
+    enum LandingResult: Equatable, Sendable {
+        /// `work` ran against the piece.
+        case landed
+        /// The piece could not be loaded: not filed, and the writer is told (D2).
+        case couldNotLand
+        /// Retired or quitting mid-landing: not filed, and nothing said.
+        case abandoned
+    }
+
     /// What one landing made of the answer.
     private enum Ingested {
         case unusable
@@ -279,9 +289,13 @@ final class CompilerOrchestrator {
         /// never registered, closed after `work`. `false` means it could not
         /// be loaded (trashed, moved away, refused by posture) and the run is
         /// not filed (D2). Defaulted to that answer: a double with no landing
-        /// has none.
-        var landOnClosedPiece: @MainActor (String, @MainActor (Landing) async -> Void) async -> Bool
-            = { _, _ in false }
+        /// has none. **`stillCurrent` is re-asked after every suspension**
+        /// before anything is loaded or minted (the posture wait, the load):
+        /// `.abandoned` when the run was retired or a quit began meanwhile, so
+        /// nothing lands in a document Q5's quit sweep never sees.
+        var landOnClosedPiece: @MainActor (
+            String, _ stillCurrent: @escaping @MainActor () -> Bool, @MainActor (Landing) async -> Void
+        ) async -> LandingResult = { _, _, _ in .couldNotLand }
         /// The piece's title for the writer-facing sentence, read at the
         /// keystroke while the piece is still in the tree.
         var pieceTitle: @MainActor (String) -> String? = { _ in nil }
@@ -500,7 +514,7 @@ final class CompilerOrchestrator {
             // "Checking…", so the press is answered rather than dropped.
             guard let reading = environment.reading(docId) else {
                 self.runState = .failed(
-                    docId: docId, kind: kind, failure: .pieceClosed(title: title),
+                    docId: docId, kind: kind, failure: .pieceClosed(title: title, kind: kind),
                     at: Date())
                 return
             }
@@ -1018,12 +1032,25 @@ final class CompilerOrchestrator {
                 // door. A retired run's answer loads nothing.
                 guard runGeneration == generation else { return }
                 var landed = Ingested.unusable
-                let reached = await environment.landOnClosedPiece(docId) { landing in
+                let result = await environment.landOnClosedPiece(
+                    docId, { [weak self] in self?.runGeneration == generation }
+                ) { landing in
                     landed = await Self.ingest(
                         text, runId: runId, docId: docId, dosage: dosage,
                         context: context, on: landing)
                 }
-                ingested = reached ? landed : nil
+                switch result {
+                case .landed: ingested = landed
+                case .couldNotLand: ingested = nil
+                case .abandoned:
+                    // Not filed and not reported: the run was retired, or the
+                    // app is quitting. The live run still ends.
+                    guard runGeneration == generation else { return }
+                    discardStreamPreview()
+                    runState = .idle
+                    endLiveRun()
+                    return
+                }
             } else {
                 ingested = await Self.ingest(
                     text, runId: runId, docId: docId, dosage: dosage, context: context,
@@ -1043,7 +1070,7 @@ final class CompilerOrchestrator {
             guard let ingested else {
                 discardStreamPreview()
                 runState = .failed(
-                    docId: docId, kind: kind, failure: .pieceClosed(title: title), at: Date())
+                    docId: docId, kind: kind, failure: .pieceClosed(title: title, kind: kind), at: Date())
                 endLiveRun()
                 return
             }

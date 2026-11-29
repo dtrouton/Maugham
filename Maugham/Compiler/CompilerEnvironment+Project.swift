@@ -49,6 +49,9 @@ extension CompilerOrchestrator.Environment {
         preferences: UserPreferences,
         model: String = CompilerOrchestrator.defaultModel,
         makeDeriver: (@MainActor (String) -> WorldDeriver)? = nil,
+        /// Whether a quit has begun — `QuitRefusal`'s own question. Asked by
+        /// the closed-piece landing after each suspension; a seam for tests.
+        isQuitting: @escaping @MainActor () -> Bool = { MaughamAppDelegate.quit?.hasBegun ?? false },
         onRunAcknowledged: @escaping @MainActor (CompilerOrchestrator.Acknowledgment) -> Void
     ) -> CompilerOrchestrator.Environment {
         // Built here rather than as a default argument, which cannot see
@@ -316,7 +319,7 @@ extension CompilerOrchestrator.Environment {
                 }
                 return await Self.mintCompilerNotes(notes, context, into: document)
             },
-            landOnClosedPiece: { [weak store, weak documentStore] docId, work in
+            landOnClosedPiece: { [weak store, weak documentStore] docId, stillCurrent, work in
                 // **The piece closed mid-run** (#155 E1, D1). Its notes land
                 // the way an MCP note reaches a piece that isn't open —
                 // `withAnnotationDocument`, the one open-else-transient door,
@@ -325,34 +328,47 @@ extension CompilerOrchestrator.Environment {
                 // awaited) after the mint, so the run is over only when its
                 // notes are durable. The anchors parse against the piece's
                 // CURRENT op-log state, as an open piece's do at ingest.
-                guard let store, let documentStore else { return false }
+                guard let store, let documentStore else { return .couldNotLand }
+                // Retired, or a quit began (#152 Q7's question): the doc this
+                // would load is one Q5's quit sweep never sees.
+                let current = { stillCurrent() && !isQuitting() }
                 // Posture first, through its one door (tripwire 51): what the
-                // assistant may leave on this piece.
+                // assistant may leave on this piece. **Only this path asks**:
+                // the open path writes through the writer's own live Document,
+                // where the editor's posture already governs; here Maugham
+                // loads the piece itself, as the assistant, the way MCP does.
                 guard await documentStore.settledPosture(forDocId: docId, as: .assistant)
                     .allows(.annotate)
                 else {
                     compilerLog.error(
                         "the compiler's notes were refused by posture on closed doc \(docId, privacy: .public)")
-                    return false
+                    return current() ? .couldNotLand : .abandoned
                 }
+                // After the posture wait, and nothing suspends between here
+                // and the door's load.
+                guard current() else { return .abandoned }
                 do {
-                    try await withAnnotationDocument(
+                    let landed = try await withAnnotationDocument(
                         store: store, projectURL: projectURL, documentId: docId,
                         awaitingClose: true
-                    ) { document in
+                    ) { document -> Bool in
+                        // After the load: a quit that began during it mints
+                        // nothing (the door still closes the document).
+                        guard current() else { return false }
                         await work(CompilerOrchestrator.Landing(
                             paragraphText: { document.paragraph(id: $0) },
                             mint: { notes, context in
                                 await Self.mintCompilerNotes(notes, context, into: document)
                             }))
+                        return true
                     }
-                    return true
+                    return landed ? .landed : .abandoned
                 } catch {
                     // Trashed, moved away, being promoted, or waiting for its
                     // history: nowhere to land, so the run is not filed (D2).
                     compilerLog.error(
                         "the compiler's notes had nowhere to land: doc \(docId, privacy: .public) could not be loaded: \(error.localizedDescription, privacy: .public)")
-                    return false
+                    return current() ? .couldNotLand : .abandoned
                 }
             },
             pieceTitle: { [weak store] docId in

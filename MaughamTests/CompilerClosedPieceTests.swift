@@ -58,6 +58,11 @@ final class CompilerClosedPieceTests: XCTestCase {
         func setProgressHandler(_ handler: (@MainActor (RunProgress) -> Void)?) {}
     }
 
+    private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
+
     private struct Harness {
         let orchestrator: CompilerOrchestrator
         let diagnostics: DiagnosticsStore
@@ -74,7 +79,8 @@ final class CompilerClosedPieceTests: XCTestCase {
 
     private func makeHarness(
         runner: HeldRunner,
-        mayRunRound: (@MainActor (String) async -> Bool?)? = nil
+        mayRunRound: (@MainActor (String) async -> Bool?)? = nil,
+        isQuitting: @escaping @MainActor () -> Bool = { false }
     ) async throws -> Harness {
         let root = TestTemp.root.appendingPathComponent("CompilerClosedPiece-\(UUID())")
         temporaries.append(root)
@@ -110,6 +116,7 @@ final class CompilerClosedPieceTests: XCTestCase {
             bible: BibleStore(projectRoot: root, device: device),
             preferences: UserPreferences(
                 defaults: UserDefaults(suiteName: "CompilerClosedPiece-\(UUID())")!),
+            isQuitting: isQuitting,
             onRunAcknowledged: { _ in })
         environment.writeMCPConfig = {
             try Data("{}".utf8).write(to: configURL, options: .atomic)
@@ -182,10 +189,10 @@ final class CompilerClosedPieceTests: XCTestCase {
 
     private func isPieceClosed(_ state: CompilerOrchestrator.RunState,
                                kind: RunKind) -> Bool {
-        guard case .failed(let docId, let k, .pieceClosed(let title), _) = state else {
+        guard case .failed(let docId, let k, .pieceClosed(let title, let named), _) = state else {
             return false
         }
-        return docId == Self.docId && k == kind && title == "Chapter 1"
+        return docId == Self.docId && k == kind && named == kind && title == "Chapter 1"
     }
 
     // MARK: - 1. The notes land on the piece
@@ -269,12 +276,102 @@ final class CompilerClosedPieceTests: XCTestCase {
                        "a round that was not filed spends no number: the next one is round 2 again")
     }
 
-    /// D2's sentence, verbatim, through the one failure switch.
+    /// D2's sentence, verbatim, through the one failure switch — in the
+    /// run's own word (fix round 1's ruling).
     func test_thePieceClosedSentenceNamesThePiece() {
         XCTAssertEqual(
-            RoundNarrative.failureCopy(.pieceClosed(title: "Chapter 1")),
+            RoundNarrative.failureCopy(.pieceClosed(title: "Chapter 1", kind: .check)),
             "\u{201C}Chapter 1\u{201D} closed before the check came back, and its "
                 + "notes couldn't be added. Run it again from the piece.")
+        XCTAssertEqual(
+            RoundNarrative.failureCopy(.pieceClosed(title: "Chapter 1", kind: .round)),
+            "\u{201C}Chapter 1\u{201D} closed before the round came back, and its "
+                + "notes couldn't be added. Run it again from the piece.")
+    }
+
+    // MARK: - The failure is seen from the piece the writer moved to
+
+    /// **Shown away from its piece** (fix round 1): the failure exists only
+    /// once the writer has left the piece, so both surfaces name it whatever
+    /// piece they are drawn for. Any other failure stays its own piece's.
+    func test_aPieceClosedFailureIsShownOnAnotherPiece() {
+        let at = Date()
+        let check = CompilerOrchestrator.RunState.failed(
+            docId: Self.docId, kind: .check,
+            failure: .pieceClosed(title: "Chapter 1", kind: .check), at: at)
+        XCTAssertEqual(
+            CheckNarrative.headerState(runState: check, lastRun: nil, noteCount: 0, docId: "ch-2"),
+            .failed(.pieceClosed(title: "Chapter 1", kind: .check), at: at),
+            "the check's pane on piece B names the closed piece A")
+        let round = CompilerOrchestrator.RunState.failed(
+            docId: Self.docId, kind: .round,
+            failure: .pieceClosed(title: "Chapter 1", kind: .round), at: at)
+        XCTAssertEqual(
+            ReviewRoundCockpit.phase(runState: round, docId: "ch-2"),
+            .failed(.pieceClosed(title: "Chapter 1", kind: .round), at: at),
+            "the round cockpit on piece B names the closed piece A")
+
+        // Control: any other failure stays the failing piece's own.
+        XCTAssertEqual(
+            CheckNarrative.headerState(
+                runState: .failed(docId: Self.docId, kind: .check, failure: .unusableOutput, at: at),
+                lastRun: nil, noteCount: 0, docId: "ch-2"),
+            .neverRun)
+        XCTAssertEqual(
+            ReviewRoundCockpit.phase(
+                runState: .failed(docId: Self.docId, kind: .round, failure: .unusableOutput, at: at),
+                docId: "ch-2"),
+            .idle)
+    }
+
+    // MARK: - A quit during the landing
+
+    /// **A quit that begins in the posture wait loads nothing** (fix round 1):
+    /// the document would be one Q5's quit sweep never sees. Not filed, and
+    /// not reported — the app is quitting.
+    func test_aQuitBegunBeforeTheLandingLoadsMintsNothingAndFilesNothing() async throws {
+        let runner = HeldRunner()
+        let quitting = Box(false)
+        let fx = try await makeHarness(runner: runner, isQuitting: { quitting.value })
+        let ids = fx.document.sequence
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(1, on: runner)
+        await closeThePiece(fx)
+        quitting.value = true
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertEqual(fx.orchestrator.runState, .idle, "no banner while the app quits")
+        XCTAssertNil(fx.diagnostics.lastCheck(docId: Self.docId), "nothing is filed")
+        let notes = try await compilerNotesOnDisk(fx)
+        XCTAssertTrue(notes.isEmpty, "and nothing is minted; got \(notes.count)")
+    }
+
+    /// **And one that begins during the load mints nothing either**: the
+    /// landing asks again once the document is loaded, before the mint.
+    func test_aQuitBegunDuringTheLandingLoadMintsNothing() async throws {
+        let runner = HeldRunner()
+        let asks = Box(0)
+        // False when asked after the posture wait, true from the next ask on —
+        // the one made after the load.
+        let fx = try await makeHarness(runner: runner, isQuitting: {
+            asks.value += 1
+            return asks.value > 1
+        })
+        let ids = fx.document.sequence
+
+        fx.orchestrator.runRequested(docId: Self.docId, kind: .check)
+        await awaitSends(1, on: runner)
+        await closeThePiece(fx)
+        runner.release(.resultText(twoQuestions(ids[0], ids[1])))
+        try await awaitRunEnded(fx.orchestrator)
+
+        XCTAssertGreaterThan(asks.value, 1, "precondition: asked again after the load")
+        XCTAssertNil(fx.diagnostics.lastCheck(docId: Self.docId), "nothing is filed")
+        let notes = try await compilerNotesOnDisk(fx)
+        XCTAssertTrue(notes.isEmpty, "a quit begun during the load mints nothing; got \(notes.count)")
+        XCTAssertNil(fx.documentStore.document(forDocId: Self.docId))
     }
 
     // MARK: - 3. L1: closed during the posture wait
