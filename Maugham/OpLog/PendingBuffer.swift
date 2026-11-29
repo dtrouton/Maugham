@@ -211,6 +211,49 @@ public final class PendingBuffer {
     /// never touched the file) only memory is cleared.
     public func clearIfUnchanged() async throws {
         clearInMemoryOnly()
+        try await removeFileIfUnchanged()
+    }
+
+    /// **Forget what a burst emitted, and nothing else** (H1, #152).
+    ///
+    /// A burst snapshots this buffer, then suspends on its op-log append; the
+    /// writer's keystrokes, Returns and deletes land here meanwhile. So an entry
+    /// is removed only while it still equals the change the burst carried. One
+    /// that moved on keeps its newer `next`, and its `prior` becomes the text the
+    /// burst just made real, so the next burst describes the step it takes.
+    /// The order and basis are reset only when nothing is left and the caller
+    /// says no ordering change happened after its snapshot (`orderingSettled`);
+    /// otherwise they are the recovery order for what remains.
+    ///
+    /// Answers whether the buffer is now settled — the one case in which the
+    /// pending file has nothing left to recover and may be removed.
+    @discardableResult
+    public func forgetEmitted(
+        _ emitted: [Op.ParagraphChange], orderingSettled: Bool
+    ) -> Bool {
+        for change in emitted {
+            guard let current = buffer[change.paragraphId] else { continue }
+            if current == change {
+                buffer.removeValue(forKey: change.paragraphId)
+            } else {
+                buffer[change.paragraphId] = .init(
+                    paragraphId: change.paragraphId,
+                    prior: change.next, next: current.next)
+            }
+        }
+        let settled = buffer.isEmpty && orderingSettled
+        if settled {
+            seq = []
+            basisOpId = nil
+        }
+        return settled
+    }
+
+    /// The file half of `clearIfUnchanged`: removes the pending file only while
+    /// it still holds the bytes this instance last wrote or read (#146), and
+    /// leaves memory alone. The burst calls it only when `forgetEmitted` says
+    /// the buffer is settled.
+    public func removeFileIfUnchanged() async throws {
         let expected = lastKnownBytes
         lastKnownBytes = nil
         let url = try file()

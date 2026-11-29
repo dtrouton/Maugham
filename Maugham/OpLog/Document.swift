@@ -686,6 +686,21 @@ public final class Document {
     /// successful sequence-bearing append. Per-instance, never persisted.
     internal var _orderingChangedSinceLoad: Bool = false
 
+    /// Bumped by every ordering change, with the two flags above
+    /// (`markOrderingChanged`). `flushBurstNow` reads it before its append's
+    /// suspension and resets the flags afterwards only if it has not moved: a
+    /// Return or a delete made while the burst was being written is not in the
+    /// `sequence` that burst carried (H1, #152). Per-instance, never persisted.
+    private var _orderingGeneration: Int = 0
+
+    /// The one way an ordering change is recorded: both flags and the
+    /// generation, together.
+    private func markOrderingChanged() {
+        _orderingDirty = true
+        _orderingChangedSinceLoad = true
+        _orderingGeneration &+= 1
+    }
+
     /// Consecutive bursts emitted without an explicit `sequence` (rule 2 counter).
     internal var _burstsSinceKeyframe: Int = 0
 
@@ -1390,8 +1405,7 @@ public final class Document {
         }
         let sequenceChanged = (newSequence != sequence)
         if sequenceChanged {
-            _orderingDirty = true
-            _orderingChangedSinceLoad = true
+            markOrderingChanged()
         }
         // Detect paragraph DELETIONS — any id in the prior sequence that's
         // missing from the next sequence. Flag a sweep so the next burst
@@ -1539,8 +1553,7 @@ public final class Document {
         } else {
             sequence.append(newId)
         }
-        _orderingDirty = true
-        _orderingChangedSinceLoad = true
+        markOrderingChanged()
         pending.recordChange(paragraphId: newId, prior: nil, next: text)
         burstScheduler.recordActivity()
         autosaveScheduler.schedule(())
@@ -1558,8 +1571,7 @@ public final class Document {
         let priorText = paragraphs[id]
         paragraphs.removeValue(forKey: id)
         sequence.removeAll { $0 == id }
-        _orderingDirty = true
-        _orderingChangedSinceLoad = true
+        markOrderingChanged()
         if let reason = SweepReason.userTyped(removed: [id]) {
             flagSweep(reason)
         }
@@ -1579,8 +1591,7 @@ public final class Document {
         if rejectMutationIfNotWritable("reorder") { return }
         if rejectTextWriteIfNotPermitted("reorder") { return }
         self.sequence = sequence
-        _orderingDirty = true
-        _orderingChangedSinceLoad = true
+        markOrderingChanged()
         // No paragraph-change ops for pure reorder; the next typing_burst
         // emission will carry the new sequence as its `sequence` field.
         burstScheduler.recordActivity()
@@ -1682,6 +1693,13 @@ public final class Document {
             // for it — the sequence IS its payload.
             let emitSequence = _orderingDirty
                 || _burstsSinceKeyframe >= Self.sequenceKeyframeInterval
+            // What this burst emits, fixed before the append's suspension
+            // (H1, #152): `changes` above, and the ordering generation its
+            // `sequence` reflects. The main actor is free during the append,
+            // so the writer can type, press Return or delete a paragraph
+            // before it returns; those are not in this op, and the clear below
+            // is relative to this snapshot so they stay for the next burst.
+            let orderingGenerationEmitted = _orderingGeneration
             // P3a Task 8: a burst is manuscript text, and manuscript text is
             // the AUTHOR's whatever actor opened this document. The redirect is
             // a no-op for the writer's own editor (loaded `.author`) and for
@@ -1719,15 +1737,22 @@ public final class Document {
             _pendingIsTheAnchorSpliceAlone = nil
             // Clear the ordering signal ONLY after the append succeeded — a
             // throw above leaves `_orderingDirty` set so the close()-path
-            // durable re-flush still carries it (spec §4.2 / T7).
+            // durable re-flush still carries it (spec §4.2 / T7) — and ONLY
+            // if no ordering change happened during the append: a paragraph
+            // split or deleted meanwhile is not in the `sequence` just
+            // written, and clearing the flags would leave it out of every
+            // later one until the next ordering change (H1).
+            let orderingSettled = _orderingGeneration == orderingGenerationEmitted
             if emitSequence {
-                _orderingDirty = false
-                _orderingChangedSinceLoad = false
+                if orderingSettled {
+                    _orderingDirty = false
+                    _orderingChangedSinceLoad = false
+                }
                 _burstsSinceKeyframe = 0
             } else {
                 _burstsSinceKeyframe += 1
             }
-            // `clear()` is a no-op on the buffer for the ordering-only arm
+            // The clear is a no-op on the buffer for the ordering-only arm
             // (already empty) but also resets the durable `seq` + removes the
             // on-disk pending file, so the freshly-emitted order isn't left
             // behind as a phantom `{sequence, changes: []}` recovery candidate.
@@ -1741,16 +1766,22 @@ public final class Document {
             // declined to read. Deleting them here would undo the load's
             // promise one keystroke later, and the load has already told the
             // writer they are safe. So the buffer is forgotten and the file is
-            // left: `clearInMemoryOnly` is the same reset minus the unlink.
+            // left: the same `forgetEmitted`, minus the unlink.
             //
             // Compare-and-clear (#146): `close()` reaches this after the
             // append's suspension, and a same-path Document reopened meanwhile
             // may have written its own file there. A live Document's file is
             // its own last write, so the compare removes it as before.
-            if mayWriteThePendingFile {
-                try await pending.clearIfUnchanged()
-            } else {
-                pending.clearInMemoryOnly()
+            //
+            // Relative to the snapshot (H1): the buffer forgets an entry only
+            // while it still equals what this op carried, and the file is
+            // removed only when nothing is left to recover from it — an entry
+            // or an ordering change made during the append keeps both, and the
+            // autosave that change scheduled rewrites the file from them.
+            let settled = pending.forgetEmitted(
+                changes, orderingSettled: orderingSettled)
+            if settled && mayWriteThePendingFile {
+                try await pending.removeFileIfUnchanged()
             }
             // Inline tasks are derived from paragraph text — any pending
             // typing change may have added/removed/toggled a `- [ ]` line, and
@@ -1933,6 +1964,14 @@ public final class Document {
         var burstFlushSucceeded = true
         do {
             try await flushBurstNow()
+            // A keystroke, Return or delete made during that burst's own append
+            // is still pending (H1, #152): the close is the last burst there is,
+            // so it carries those too. One more is enough to settle what the
+            // writer could do in one suspension; anything later stays pending
+            // and keeps the file below.
+            if !pending.isEmpty() || _orderingChangedSinceLoad {
+                try await flushBurstNow()
+            }
         } catch {
             burstFlushSucceeded = false
             // Carry the live paragraph order onto the re-persisted pending buffer
@@ -2050,7 +2089,10 @@ public final class Document {
         // from here on `performAutosave` and `runAutosave` stop at `isClosed`.
         // Compare-and-clear (#146): a same-path Document reopened while this
         // close was in flight may have written its own file; it stays.
-        if burstFlushSucceeded && mayWriteThePendingFile {
+        // And only when the buffer is settled (H1): a change no burst carried
+        // is in that file and nowhere else, for the next load to fold.
+        if burstFlushSucceeded && mayWriteThePendingFile
+            && pending.isEmpty() && !_orderingChangedSinceLoad {
             try? await pending.clearIfUnchanged()
         }
         huskInMemoryState()
