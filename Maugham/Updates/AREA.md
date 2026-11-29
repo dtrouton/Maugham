@@ -94,7 +94,7 @@ The app cannot replace its own running bundle, so a detached helper does it.
    - the codesign requirement check, `spctl -a -t exec` and the version read back, all on `.inflight`; on failure it removes `.inflight`, records `refused <v>`, and exits before the swap;
    - the swap tool, then removes `.inflight` (the old bundle); exit 3 removes `.inflight` and records `failed <v> swap-unsupported`; any other failure records `failed <v> swap` and keeps `.inflight`;
    - `reopen`: with `$RELAUNCH` `1`, `open "$INSTALLED"`, now the new app.
-- **No swap under a live app**: the helper `pgrep -f`s `$INSTALLED/Contents/MacOS/` before the copy; a hit records `failed <version> busy`.
+- **No swap under a live app**: the helper `pgrep -f`s the anchored `^$INSTALLED/Contents/MacOS/<CFBundleExecutable>( |$)` (never the folder: `maugham-mcp` lives there) before the copy; a hit records `failed <version> busy`; a pgrep error fails open.
 - **`performInstall` returns whether the helper launched**; false (Finder fallback) puts the state back to `.readyToInstall`.
 - **Under Xcode/lldb the swap does not apply**: the debugger kills the process group, helper included.
 

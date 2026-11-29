@@ -255,12 +255,24 @@ public enum UpdateInstaller {
             // The writer may have relaunched Maugham while the quit was still
             // closing books; the old pid is gone but the installed bundle is
             // running again. Never swap a bundle out from under a live app.
-            // The helper's own argv holds "$INSTALLED" but never the
-            // executable directory, so it cannot match itself. Regex
-            // metacharacters in the path are escaped.
+            // Only the app's OWN executable counts: maugham-mcp sits in the
+            // same MacOS folder and Claude Desktop keeps it running across the
+            // quit. The pattern is anchored (^, then a space or the end), so a
+            // second copy of the path elsewhere never matches, and its
+            // metacharacters are escaped. The helper's own argv is
+            // /bin/bash <script> ..., so it cannot match itself.
             "# Never swap the bundle out from under a process running it.",
-            #"BUSY_PATTERN="$(printf '%s' "$INSTALLED/Contents/MacOS/" | /usr/bin/sed 's/[][\\.*^$()+?{|]/\\&/g')""#,
-            #"if /usr/bin/pgrep -f -- "$BUSY_PATTERN" >/dev/null 2>&1; then"#,
+            #"EXE="$("\#(tools.plistBuddy)" -c 'Print :CFBundleExecutable' "$INSTALLED/Contents/Info.plist" 2>/dev/null)" || EXE="""#,
+            #"if [ -z "$EXE" ]; then EXE="${INSTALLED##*/}"; EXE="${EXE%.app}"; fi"#,
+            // pgrep: 0 running, 1 none, anything else an error. An error (or
+            // an escape that failed) FAILS OPEN into the swap, unrecorded: a
+            // broken probe must not stop every update for good, and the swap
+            // itself is atomic.
+            "BUSY_RC=1",
+            #"if BUSY_PATTERN="$(printf '%s' "$INSTALLED/Contents/MacOS/$EXE" | /usr/bin/sed 's/[][\\.*^$()+?{|]/\\&/g')"; then"#,
+            #"  BUSY_RC=0; /usr/bin/pgrep -f -- "^$BUSY_PATTERN( |\$)" >/dev/null 2>&1 || BUSY_RC=$?"#,
+            "fi",
+            #"if [ "$BUSY_RC" -eq 0 ]; then"#,
             #"  record "failed $VERSION \#(HelperFailureStep.busy.rawValue)" || true"#,
             "  reopen",
             "  exit 1",

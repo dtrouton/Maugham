@@ -479,38 +479,81 @@ final class UpdateSwapHelperEndToEndTests: XCTestCase {
         XCTAssertFalse(allNamesUnderTheTestRoot().contains("PWNED"))
     }
 
-    /// A swap tool that fails moved nothing: `failed <v> swap`, the installed
-    /// app untouched and reopened, and `.inflight` — the verified new app — kept.
+    /// A stand-in for a running app: `exec -a` makes its argv[0] the bundle
+    /// path, as the real executable's is, so `pgrep -f` sees what it would see.
+    private func startStandIn(at exe: URL) throws -> Process {
+        try write("#!/bin/bash\nexec -a \"\(exe.path)\" /bin/sleep 60\n", to: exe, executable: true)
+        let p = Process()
+        p.executableURL = exe
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if Self.processTable().contains(where: { $0.line.hasSuffix(exe.path + " 60") }) { return p }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        kill(p.processIdentifier, SIGKILL)
+        XCTFail("the stand-in never showed in the process table")
+        return p
+    }
+
+    private func installInfoPlist(_ f: Fixture) {
+        XCTAssertTrue((["CFBundleIdentifier": bundleIdentifier, "CFBundleExecutable": "Maugham"]
+                       as NSDictionary).write(to: f.installed.appendingPathComponent("Contents/Info.plist"),
+                                              atomically: true))
+    }
+
     /// U5 (#152): a writer who relaunched Maugham during the quit has a live
     /// process running the installed bundle's executable. The helper must not
     /// swap that bundle out from under it: it records `busy` and leaves it be.
     func test_aProcessRunningTheInstalledExecutable_isNotSwappedAway_andRecordsBusy() throws {
         let f = try makeFixture(codesignExit: 0, spctlExit: 0)
-        let exe = f.installed.appendingPathComponent("Contents/MacOS/Maugham")
-        try write("#!/bin/bash\nsleep 60\n", to: exe, executable: true)
-        let running = Process()
-        running.executableURL = exe
-        running.standardOutput = FileHandle.nullDevice
-        running.standardError = FileHandle.nullDevice
-        try running.run()
+        installInfoPlist(f)
+        let running = try startStandIn(at: f.installed.appendingPathComponent("Contents/MacOS/Maugham"))
         defer { kill(running.processIdentifier, SIGKILL) }
-        XCTAssertTrue(waitUntilListed(exe.path), "the stand-in app never showed in the process table")
         XCTAssertEqual(try runHelper(f, relaunch: false), 1)
         XCTAssertEqual(marker(f.installed), "old", "the running app's bundle is untouched")
         XCTAssertFalse(exists(f.inflight), "nothing was even copied")
         XCTAssertEqual(try String(contentsOf: f.status, encoding: .utf8), "failed \(version) busy\n")
     }
 
-    /// The control: the same fixture with nothing running swaps as usual.
-    func test_theSameInstalledBundle_withNothingRunningItsExecutable_stillSwaps() throws {
+    /// C1: maugham-mcp lives in the same MacOS folder and Claude Desktop keeps
+    /// it running across the quit. It is not the app; the swap proceeds.
+    func test_aRunningMCPBridgeInTheSameFolder_isNotTheApp_andTheSwapProceeds() throws {
         let f = try makeFixture(codesignExit: 0, spctlExit: 0)
-        try write("#!/bin/bash\nexit 0\n",
-                  to: f.installed.appendingPathComponent("Contents/MacOS/Maugham"), executable: true)
+        installInfoPlist(f)
+        let bridge = try startStandIn(at: f.installed.appendingPathComponent("Contents/MacOS/maugham-mcp"))
+        defer { kill(bridge.processIdentifier, SIGKILL) }
         XCTAssertEqual(try runHelper(f), 0)
         XCTAssertEqual(marker(f.installed), "new")
         XCTAssertFalse(exists(f.status))
     }
 
+    /// I1: the pattern is anchored. The same executable under a path that
+    /// merely ends in the installed one is another Maugham, not this one.
+    func test_theSameAppUnderALongerPath_isNotThisBundle_andTheSwapProceeds() throws {
+        let f = try makeFixture(codesignExit: 0, spctlExit: 0)
+        installInfoPlist(f)
+        let other = f.root.appendingPathComponent("elsewhere" + f.installed.path)
+            .appendingPathComponent("Contents/MacOS/Maugham")
+        let running = try startStandIn(at: other)
+        defer { kill(running.processIdentifier, SIGKILL) }
+        XCTAssertEqual(try runHelper(f), 0)
+        XCTAssertEqual(marker(f.installed), "new")
+    }
+
+    /// The control: nothing running the executable swaps as usual.
+    func test_theSameInstalledBundle_withNothingRunningItsExecutable_stillSwaps() throws {
+        let f = try makeFixture(codesignExit: 0, spctlExit: 0)
+        installInfoPlist(f)
+        XCTAssertEqual(try runHelper(f), 0)
+        XCTAssertEqual(marker(f.installed), "new")
+        XCTAssertFalse(exists(f.status))
+    }
+
+    /// A swap tool that fails moved nothing: `failed <v> swap`, the installed
+    /// app untouched and reopened, and `.inflight` — the verified new app — kept.
     func test_aSwapToolThatFails_recordsFailedSwap_andKeepsInflight() throws {
         var f = try makeFixture(codesignExit: 0, spctlExit: 0)
         let failing = f.root.appendingPathComponent("tools/failing-swap")
