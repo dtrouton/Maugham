@@ -3,7 +3,7 @@
 **GENERATED from `register/01-claims-ledger.json` (`_meta.rulings`). Do not hand-edit.**
 Regenerate with `python3 register/scripts/23-generate-rulings.py` after any ruling change.
 
-64 rulings, 4 principles.
+65 rulings, 4 principles.
 
 Every ruling carries its **BASIS** — the reason it was made. The basis is load-bearing:
 applying a ruling to a new case means re-checking the basis, not pattern-matching the
@@ -674,6 +674,18 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *mechanism note:* `Document.load` compares the stored .md (anchors stripped) with the render of the derived state; on a mismatch it also compares it with the render of the state before a pending fold this load performed (`opsBeforeFold`) and, when equal, files no 'diverged' backup. The re-render is scheduled either way. Claim M9-OL-018 carries the residuals.
 
+### RULING-65 — roles guard the words (ADR 0032's family; ADR 0037's moves and links)  `RULED`
+
+> Rewriting a chapter's Research note text asks the owning chapter's posture. In a narrowed book a reviewer, or their assistant, can read another author's chapter research but not rewrite it, on every route: the editor, update_note, a promotion Rewrite, and every other write through the note door. This is the rule moves and links of research already follow.
+
+*basis:* Denver, 2026-11-29, in conversation
+
+*applied:*
+  - **D2_the_key** — The agent's application, awaiting Denver's confirmation: the research posture is asked under the Mac's own key (DeviceActor.author), not the assistant's. The assistant's key reads the reviewer row for all text, so asking under it would refuse the assistant every chapter's research even on the chapter author's own Mac, which the ruling does not say. On a reviewer's Mac the assistant is refused because the Mac is.
+  - **D3_the_owner** — The agent's application, awaiting Denver's confirmation: the owner is every home ResearchHomes names for the note, and a note with several homes may be rewritten only where every home allows it (the all-of rule TreeStructureVerbs.mayRestructure applies to a group). A whole-book note (no home) and a palette card ask nothing, as before: the ruling names chapter research only. Research tables are outside the ruling and are left as they are; raise them with Denver at smoke.
+
+*mechanism note:* Posture.Verb.editResearch (probed as .typingBurst in the piece, the same line as .restructure). DocumentStore.researchTextRefusal (drawn, for the editor's mounts, which lock the note under one line naming the chapter) and settledResearchTextRefusal (acting: ResearchNoteDoor.write before its read, and update_note before the door). A timer's text stays pending, a flush's is kept as a conflict backup, any other write is not made; each is said once. Callers counted by tripwire 52 (TripwireGrepTests.researchTextRefusalCallers); behaviour pinned by ResearchPostureTests. Issue #156 N3.
+
 ## The enforcement gradient — how each ruling is held
 
 prose → test → tripwire → type → model. A prose-only ruling with LIVE reach is a
@@ -732,6 +744,7 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-62** `test` — ResearchNoteDoorTests outside-change pins + ResearchNoteEditorReloadTests / PaletteCardEditorReloadTests reload pins
 - **RULING-63** `test` — ResearchMoverOutsideResearchTests missing-row, partway-failure and restore-refusal pins + TrashCharacterization moveToTrash no-folder pins
 - **RULING-64** `test` — AutosaveOffMainTests.test_anAutosaveCutBetweenTheMirrorAndTheWriteLeavesNoDivergedBackup + LoadDivergenceSnapshotTests.test_anOutsideEditBesideAPendingFileIsStillBackedUpOnce
+- **RULING-65** `tripwire+test` — TripwireGrepTests.test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces (+ planted control) + ResearchPostureTests + PostureTests.test_editResearchAnswersAsRestructureUnderEveryPosture (core)
 
 ## Principles — how to judge, not what to decide
 

@@ -1,0 +1,376 @@
+import XCTest
+@testable import Maugham
+@testable import MaughamCore
+
+/// **Rewriting a chapter's research asks the chapter's posture** (Denver's
+/// ruling RULING-65; #156 N3): on every route — `update_note`, a promotion
+/// Rewrite, a direct door write, the editor's timer and flush — a note whose
+/// home this Mac may not change is not written, and the refusal is said once.
+/// Asked under the Mac's own key (D2), of every home (D3); a whole-book note
+/// and a palette card ask nothing.
+///
+/// The book: another Mac is its root; this Mac is an author of "Chapter Q"
+/// alone, so "Chapter P" is somebody else's. Q comes first in the tree, so a
+/// note homed in both is refused by its SECOND home (the all-of rule).
+@MainActor
+final class ResearchPostureTests: XCTestCase {
+
+    private var projectURL: URL!
+    private var identities: LocalIdentities!
+    private var stores: [DocumentStore] = []
+    private var noticeObservers: [NSObjectProtocol] = []
+
+    private static let p = "doc-p", q = "doc-q"
+
+    override func setUp() async throws {
+        projectURL = TestTemp.root.appendingPathComponent("researchposture-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(
+            at: projectURL.appendingPathComponent("manuscript"), withIntermediateDirectories: true)
+        identities = LocalIdentities.softwareForTesting()
+        Document.localIdentitiesForTesting = identities
+        Document.deviceStateForTesting = OpLogDeviceState(
+            fileURL: projectURL.appendingPathComponent("op-log-state.json"))
+        Document.registryCacheForTesting = RegistryCache(
+            fileURL: projectURL.appendingPathComponent("registry-cache.json"),
+            identity: identities.author.fingerprint)
+        Document.admissionMemoryForTesting = AdmissionMemory(
+            fileURL: projectURL.appendingPathComponent("admission-memory.json"),
+            identity: identities.author.fingerprint)
+    }
+
+    override func tearDown() async throws {
+        for observer in noticeObservers { NotificationCenter.default.removeObserver(observer) }
+        noticeObservers = []
+        for store in stores { await store.close() }
+        stores = []
+        Document.localIdentitiesForTesting = nil
+        Document.deviceStateForTesting = nil
+        Document.registryCacheForTesting = nil
+        Document.admissionMemoryForTesting = nil
+        try? FileManager.default.removeItem(at: projectURL)
+    }
+
+    // MARK: - Fixture
+
+    private struct Book {
+        let ds: DocumentStore
+        let store: ProjectStore
+        let registry: ProjectRegistry
+        let id: String
+    }
+
+    private func file(_ relative: String) -> URL { projectURL.appendingPathComponent(relative) }
+
+    /// Another Mac roots the book and admits this one, then narrows it to an
+    /// author of Chapter Q — all before the window opens.
+    private func beAnAuthorOfQAlone() throws {
+        let root = DeviceIdentity.softwareForTesting()
+        try RegistryWriter.write(
+            DeviceRecord(device: root.fingerprint, name: "The other Mac", kind: .mac,
+                         actors: [DeviceActor.author.rawValue: root.fingerprint],
+                         madeAt: Date(timeIntervalSince1970: 1_000)),
+            signedBy: root, in: projectURL)
+        try RegistryWriter.write(
+            PersonRecord(person: root.fingerprint, label: "Sam", ownName: "The other Mac",
+                         role: Permit.authorRole, admittedAt: Date(timeIntervalSince1970: 1_000),
+                         admittedBy: root.fingerprint),
+            signedBy: root, in: projectURL)
+        try RegistryWriter.write(
+            DeviceRecord(device: identities.author.fingerprint, name: "This Mac", kind: .mac,
+                         actors: Dictionary(uniqueKeysWithValues: DeviceActor.allCases.map {
+                             ($0.rawValue, identities[$0].fingerprint)
+                         }),
+                         madeAt: Date(timeIntervalSince1970: 2_000)),
+            signedBy: identities.author, in: projectURL)
+        try RegistryWriter.write(
+            PersonRecord(person: identities.author.fingerprint, label: "Denver", ownName: "This Mac",
+                         role: Permit.authorRole, admittedAt: Date(timeIntervalSince1970: 2_000),
+                         admittedBy: root.fingerprint),
+            signedBy: root, in: projectURL)
+        let narrowed = Permit.author(.pieces([Self.q]))
+        _ = try RegistryAdmission.changePermit(
+            person: identities.author.fingerprint,
+            role: narrowed.wireRole, scope: narrowed.wireScope, pieces: narrowed.wirePieces,
+            mark: .nothingApplied, unsigned: .nothingApplied,
+            in: projectURL, by: root,
+            cache: RegistryCache(fileURL: projectURL.appendingPathComponent("root-cache.json"),
+                                 identity: root.fingerprint))
+    }
+
+    private func openBook(narrowed: Bool = true) async throws -> Book {
+        for name in ["q", "p"] {
+            try "Opening.\n".write(to: file("manuscript/\(name).md"), atomically: true, encoding: .utf8)
+        }
+        let manifest = ProjectManifest(
+            type: .novel, title: "T", author: "A", created: Date(), modified: Date(),
+            structure: [
+                StructureItem(id: Self.q, title: "Chapter Q", type: .document, path: "manuscript/q.md"),
+                StructureItem(id: Self.p, title: "Chapter P", type: .document, path: "manuscript/p.md"),
+            ],
+            research: [])
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        try enc.encode(manifest).write(to: file(ProjectManifest.fileName))
+        if narrowed { try beAnAuthorOfQAlone() }
+        let ds = try await DocumentStore.open(url: projectURL)
+        stores.append(ds)
+        let store = try await ProjectStore.load(from: projectURL)
+        store.documentStore = ds
+        ds.projectStore = store
+        let registry = ProjectRegistry()
+        registry.register(url: projectURL, store: store)
+        if narrowed {
+            // Premise: the book really is narrowed the way the test says.
+            let posture = await ds.settledPosture(forDocId: Self.p)
+            XCTAssertEqual(posture.reason, .notYourPiece, "premise: Chapter P is somebody else's")
+            let own = await ds.settledPosture(forDocId: Self.q)
+            XCTAssertTrue(own.allows(.writeText), "premise: Chapter Q is this Mac's")
+        }
+        return Book(ds: ds, store: store, registry: registry, id: ProjectIdentifier.id(for: projectURL))
+    }
+
+    /// A Research note holding `text`, linked to each of `pieces`.
+    private func note(_ book: Book, _ text: String, title: String = "Notes",
+                      linkedTo pieces: [String]) async throws -> ResearchItem {
+        let item = try await book.store.addResearchTextNote(parentId: nil, title: title)
+        try Data(text.utf8).write(to: file(try XCTUnwrap(item.path)))
+        for piece in pieces { try await book.store.linkResearch(researchId: item.id, toDocumentId: piece) }
+        return item
+    }
+
+    private func text(of item: ResearchItem) throws -> String {
+        try String(contentsOf: file(try XCTUnwrap(item.path)), encoding: .utf8)
+    }
+
+    private final class Heard: @unchecked Sendable { var notices: [String] = [] }   // touched on the main actor only
+
+    private func listen() -> Heard {
+        let heard = Heard()
+        noticeObservers.append(NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
+            forName: .maughamDocumentNotice, object: nil, queue: nil
+        ) { note in
+            if let message = note.userInfo?[MaughamEvent.noticeMessageKey] as? String {
+                MainActor.assumeIsolated { heard.notices.append(message) }
+            }
+        })
+        return heard
+    }
+
+    private func update(_ book: Book, _ researchId: String, _ body: String) async throws {
+        let params = try JSONSerialization.data(withJSONObject: [
+            "project_id": book.id, "research_id": researchId, "body": body])
+        _ = try await UpdateNoteTool.handle(paramsJSON: params, registry: book.registry)
+    }
+
+    private func refusal(_ call: () async throws -> Void) async -> String {
+        do {
+            try await call()
+            XCTFail("expected a refusal")
+            return ""
+        } catch MCPError.invalidArgument(let message) {
+            return message
+        } catch {
+            XCTFail("expected invalidArgument, got \(error)")
+            return ""
+        }
+    }
+
+    private static let refusedP = "this Mac may not change \u{201C}Chapter P\u{201D}\u{2019}s research"
+
+    // MARK: - Somebody else's chapter: refused on every route
+
+    func test_updateNoteOnAnotherChaptersNoteIsRefused_andTheFileIsUnchanged() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let heard = listen()
+
+        let message = await refusal { try await self.update(book, item.id, "The assistant's rewrite.\n") }
+
+        XCTAssertEqual(message, "'Notes' (\(item.id)) wasn\u{2019}t changed: \(Self.refusedP).")
+        XCTAssertEqual(try text(of: item), "Sam's research.\n")
+        XCTAssertEqual(heard.notices, [], "the error is the one thing said: the door was never reached")
+    }
+
+    func test_aDirectSaveOfAnotherChaptersNoteIsNotSaved_andSaysSoOnce() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let heard = listen()
+
+        let outcome = await book.ds.saveResearchNote(itemId: item.id, text: "Overwritten.\n")
+
+        XCTAssertEqual(outcome, .notSaved)
+        XCTAssertEqual(try text(of: item), "Sam's research.\n")
+        XCTAssertEqual(heard.notices, ["Couldn\u{2019}t save \u{201C}Notes\u{201D}: \(Self.refusedP)."])
+    }
+
+    func test_aRestoreIntoAnotherChaptersNoteIsRefusedAsADirectSave() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let heard = listen()
+
+        let outcome = await book.ds.saveResearchNote(itemId: item.id, text: "Older.\n", restoring: "v1")
+
+        XCTAssertEqual(outcome, .notSaved)
+        XCTAssertEqual(try text(of: item), "Sam's research.\n")
+        XCTAssertEqual(heard.notices, ["Couldn\u{2019}t save \u{201C}Notes\u{201D}: \(Self.refusedP)."])
+    }
+
+    func test_theEditorsTimerSaveKeepsTheTextPending_andSaysSoOnce() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let heard = listen()
+
+        book.ds.researchNoteDoor.saveDelay = .zero
+        for typed in ["Typ", "Typed."] {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                book.ds.researchNoteDoor.timerSaveFinishedForTesting = { _ in done.resume() }
+                book.ds.scheduleNoteSave(itemId: item.id, text: typed)
+            }
+        }
+        book.ds.researchNoteDoor.timerSaveFinishedForTesting = nil
+
+        XCTAssertEqual(try text(of: item), "Sam's research.\n")
+        XCTAssertTrue(book.ds.researchNoteHasPendingSave(itemId: item.id), "the edit stays in the editor")
+        XCTAssertEqual(heard.notices, [
+            "Couldn\u{2019}t save \u{201C}Notes\u{201D}: \(Self.refusedP). Your edits stay in the editor."
+        ], "said once, not once per typing pause")
+    }
+
+    func test_theEditorsFlushKeepsTheTextAsAConflictBackup_andSaysSo() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let heard = listen()
+
+        book.ds.researchNoteDoor.saveDelay = .seconds(3600)
+        book.ds.scheduleNoteSave(itemId: item.id, text: "Typed.")
+        try await book.ds.flushPendingSave()
+
+        XCTAssertEqual(try text(of: item), "Sam's research.\n")
+        XCTAssertEqual(heard.notices.count, 1, "\(heard.notices)")
+        let said = try XCTUnwrap(heard.notices.first)
+        XCTAssertTrue(said.hasPrefix(
+            "Couldn\u{2019}t save \u{201C}Notes\u{201D}: \(Self.refusedP). Your edits were kept in the project\u{2019}s .maugham/conflicts folder as \u{201C}"),
+            said)
+        let conflicts = try FileManager.default.contentsOfDirectory(
+            at: file(".maugham/conflicts"), includingPropertiesForKeys: nil)
+        XCTAssertTrue(try conflicts.contains { try String(contentsOf: $0, encoding: .utf8) == "Typed." },
+                      "the writer's text is in the backup")
+    }
+
+    func test_aPromotionRewriteIntoAnotherChaptersNoteIsRefused_andSaidOnce() async throws {
+        let book = try await openBook()
+        let model = CanvasModel()
+        model.attach(projectRoot: projectURL)
+        let scrap = CanvasNodeID("a")
+        model.withScene { s in
+            s.insert(CanvasNode(id: scrap, kind: .scrap, origin: .zero, width: 240, cachedHeight: 80))
+        }
+        model.setScrapText("The falls at night\n\nFirst.", for: scrap)
+        func plan(_ mode: PromotionMode) -> PromotionPlan {
+            Promotion.plan(
+                PromotionRequest(source: .scrap(scrap), target: .researchNote, mode: mode,
+                                 scraps: model.scraps, paletteKind: .other,
+                                 artifacts: ArtifactIndex.over(research: book.store.manifest.research,
+                                                               statements: book.store.manifest.statements,
+                                                               structure: book.store.manifest.structure)),
+                in: model.scene)!
+        }
+        let performer = PromotionPerformer(store: book.store, model: model)
+        let first = try await performer.perform(plan(.new))
+        let id = try XCTUnwrap(first.createdItemID)
+        try await book.store.linkResearch(researchId: id, toDocumentId: Self.p)
+        let item = try XCTUnwrap(TreeWalk.find(id: id, in: book.store.manifest.research))
+        let before = try text(of: item)
+        let heard = listen()
+
+        model.setScrapText("The falls at night\n\nRewritten.", for: scrap)
+        let existing = try XCTUnwrap(Promotion.existingArtifact(
+            for: .scrap(scrap), target: .researchNote, in: model.scene,
+            artifacts: ArtifactIndex.over(research: book.store.manifest.research,
+                                          statements: book.store.manifest.statements,
+                                          structure: book.store.manifest.structure)))
+        do {
+            _ = try await performer.perform(plan(existing))
+            XCTFail("the Rewrite must refuse")
+        } catch {
+            XCTAssertTrue(ResearchTextRefusedAndSaid.wasSaid(error), "the door said it: \(error)")
+        }
+        XCTAssertEqual(try text(of: item), before)
+        XCTAssertEqual(heard.notices, [
+            "Couldn\u{2019}t save \u{201C}\(item.title)\u{201D}: \(Self.refusedP)."])
+    }
+
+    // MARK: - D3: every home must allow
+
+    func test_aNoteHomedInThisMacsChapterAndAnothersIsRefused() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Shared research.\n", linkedTo: [Self.q, Self.p])
+        XCTAssertEqual(ResearchHomes.derive(structure: book.store.manifest.structure,
+                                            research: book.store.manifest.research,
+                                            projectType: .novel).homes(of: item.id),
+                       [Self.q, Self.p], "premise: Q, the Mac's own, is its first home")
+
+        XCTAssertEqual(book.ds.researchTextRefusal(itemId: item.id, in: book.store)?.chapter, "Chapter P")
+        let message = await refusal { try await self.update(book, item.id, "Rewritten.\n") }
+        XCTAssertEqual(message, "'Notes' (\(item.id)) wasn\u{2019}t changed: \(Self.refusedP).")
+        let direct = await book.ds.saveResearchNote(itemId: item.id, text: "Rewritten.\n")
+        XCTAssertEqual(direct, .notSaved)
+        XCTAssertEqual(try text(of: item), "Shared research.\n")
+    }
+
+    // MARK: - Controls: what asks nothing, and what is the Mac's own
+
+    func test_aWholeBookNoteAndAPaletteCardAreWritten() async throws {
+        let book = try await openBook()
+        let wholeBook = try await note(book, "The book's.\n", title: "Book notes", linkedTo: [])
+        let card = try await book.store.addPaletteCard(title: "Fog", kind: .other)
+
+        XCTAssertNil(book.ds.researchTextRefusal(itemId: wholeBook.id, in: book.store))
+        XCTAssertNil(book.ds.researchTextRefusal(itemId: card.id, in: book.store))
+        try await update(book, wholeBook.id, "The assistant's.\n")
+        XCTAssertEqual(try text(of: wholeBook), "The assistant's.\n")
+        guard case .saved = await book.ds.saveResearchNote(itemId: card.id, text: "# Fog\n\nGrey.\n") else {
+            return XCTFail("a palette card asks nothing")
+        }
+        XCTAssertEqual(try text(of: card), "# Fog\n\nGrey.\n")
+    }
+
+    /// D2: asked under the Mac's own key, so the assistant writes the Mac's
+    /// own chapter's research (its own key would read the reviewer row).
+    func test_theAssistantWritesThisMacsOwnChaptersNote() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Mine.\n", linkedTo: [Self.q])
+
+        XCTAssertNil(book.ds.researchTextRefusal(itemId: item.id, in: book.store))
+        try await update(book, item.id, "The assistant's.\n")
+        XCTAssertEqual(try text(of: item), "The assistant's.\n")
+    }
+
+    /// An un-narrowed book refuses nothing: the assistant's `update_note` on
+    /// a chapter's note lands.
+    func test_anUnnarrowedBookRefusesNothing() async throws {
+        let book = try await openBook(narrowed: false)
+        let item = try await note(book, "Mine.\n", linkedTo: [Self.p])
+
+        XCTAssertNil(book.ds.researchTextRefusal(itemId: item.id, in: book.store))
+        try await update(book, item.id, "The assistant's.\n")
+        XCTAssertEqual(try text(of: item), "The assistant's.\n")
+    }
+
+    // MARK: - The editor's mount
+
+    func test_theCentreLocksAnotherChaptersNoteAndSaysWhy() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let own = try await note(book, "Mine.\n", title: "Mine", linkedTo: [Self.q])
+
+        let refused = try XCTUnwrap(book.ds.researchTextRefusal(itemId: item.id, in: book.store))
+        XCTAssertEqual(refused.lockLine,
+                       "This is \u{201C}Chapter P\u{201D}\u{2019}s research. This Mac may not change it.")
+        let centre = ResearchCentreFixture.centre(store: book.store, documentStore: book.ds, itemID: item.id)
+        XCTAssertEqual(centre.researchRefusal, refused, "the mount asks the one question")
+        XCTAssertTrue(centre.locksTheNote, "the note is locked as read-through locks it")
+        let ownCentre = ResearchCentreFixture.centre(store: book.store, documentStore: book.ds, itemID: own.id)
+        XCTAssertFalse(ownCentre.locksTheNote, "the Mac's own chapter's note is editable")
+    }
+}

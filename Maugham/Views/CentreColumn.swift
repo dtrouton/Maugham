@@ -162,6 +162,7 @@ struct CentreColumn: View {
             ResearchSubjectCentre(store: store, documentStore: documentStore,
                                   itemID: id, previewVisible: researchPreviewVisible,
                                   readThrough: readThrough.refusal(.research(id)),
+                                  researchRefusal: documentStore.researchTextRefusal(itemId: id, in: store),
                                   shareIsReadOnly: editorControl.shareIsReadOnly,
                                   typography: editorControl.typography,
                                   presence: figureGridPresence, window: window)

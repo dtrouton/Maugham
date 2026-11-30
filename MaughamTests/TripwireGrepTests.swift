@@ -13674,6 +13674,121 @@ final class TripwireGrepTests: XCTestCase {
             "and a file that is not on the list fails the census it feeds")
     }
 
+    // MARK: - Tripwire 52: rewriting a chapter's research asks its posture (RULING-65)
+
+    /// **Who asks whether this Mac may rewrite a chapter's Research note**
+    /// (Denver's ruling RULING-65; #156 N3), per type, counted on both
+    /// spellings — the drawn `.researchTextRefusal(` and the acting
+    /// `.settledResearchTextRefusal(`:
+    /// - `ResearchNoteDoor` — `write`, before the read: every route that
+    ///   writes a note's text (a timer, a flush, a restore, a promotion, a
+    ///   rename's sweep, Replace, a move's refs, `update_note`) passes it.
+    /// - `UpdateNoteTool` — before the door, so its error is the one thing said.
+    /// - `CentreColumn` — the centre's `.research` mount, which locks the note.
+    /// - `PulledUpView` — the pulled-up note's mount (the second editor).
+    /// A MISSING one is a route that writes, or an editor that offers typing,
+    /// without asking; an EXTRA one is a new asker: name it here.
+    static let researchTextRefusalCallers: [String: Int] = [
+        "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
+        "type:CentreColumn": 1, "type:PulledUpView": 1,
+    ]
+
+    /// The production uses of `.editResearch`: its probe arm in Core's
+    /// `Posture` and the one question's two askers (tripwire 51: one door).
+    static let editResearchUses: [String: Int] = [
+        "Posture.swift": 1, "type:DocumentStore": 2,
+    ]
+
+    private func researchTextRefusalCallCounts(
+        keyedLike expected: [String: Int], in roots: [URL]
+    ) throws -> (found: [String: Int], unresolved: [String]) {
+        var found: [String: Int] = [:]
+        var unresolved: [String] = []
+        for pattern in [".researchTextRefusal(", ".settledResearchTextRefusal("] {
+            let (each, missing) = try countedListFound(of: pattern, keyedLike: expected, in: roots)
+            found.merge(each, uniquingKeysWith: +)
+            unresolved += missing
+        }
+        return (found, Array(Set(unresolved)).sorted())
+    }
+
+    /// `ResearchNoteDoor.write`'s body, brace-matched from its signature.
+    static func noteDoorWriteBody(in source: String) -> String? {
+        guard let sig = source.range(of: "private func write(_ itemId: String, text: String, by writer: ResearchWriter"),
+              let open = source[sig.upperBound...].firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var i = open
+        while i < source.endIndex {
+            if source[i] == "{" { depth += 1 }
+            if source[i] == "}" { depth -= 1; if depth == 0 { return String(source[open...i]) } }
+            i = source.index(after: i)
+        }
+        return nil
+    }
+
+    func test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces() throws {
+        let door = try SourceTreeCache.text(
+            sourceDir.appendingPathComponent("Stores/ResearchNoteDoor.swift"))
+        let body = Self.strippingComments(try XCTUnwrap(Self.noteDoorWriteBody(in: door),
+                                                        "ResearchNoteDoor.write not found"))
+        XCTAssertTrue(body.contains(".settledResearchTextRefusal("),
+                      "the note door's write asks the chapter's posture before it writes (RULING-65)")
+
+        let (found, unresolved) = try researchTextRefusalCallCounts(
+            keyedLike: Self.researchTextRefusalCallers, in: admissionRoots)
+        XCTAssertEqual(unresolved, [])
+        XCTAssertEqual(found, Self.researchTextRefusalCallers,
+            "The askers of a chapter's research posture moved. Update "
+            + "`researchTextRefusalCallers` with the reason, or put the ask back. Found: "
+            + "\(found.sorted(by: { $0.key < $1.key }))")
+
+        let (uses, missing) = try countedListFound(
+            of: ".editResearch", keyedLike: Self.editResearchUses, in: admissionRoots)
+        XCTAssertEqual(missing, [])
+        XCTAssertEqual(uses, Self.editResearchUses,
+            "`.editResearch` is asked through `DocumentStore.researchTextRefusal` only. Found: "
+            + "\(uses.sorted(by: { $0.key < $1.key }))")
+    }
+
+    /// The control: a planted asker is counted under its own file (so the
+    /// census fails on it), a comment naming the question is not, and a door
+    /// whose write no longer asks is caught by the body check.
+    func test_theResearchPostureCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root
+            .appendingPathComponent("tripwire-research-posture-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try """
+        struct AnotherNoteEditorMount: View {
+            // documentStore.researchTextRefusal(itemId: id, in: store) in a comment is fine.
+            var body: some View {
+                let refused = documentStore.researchTextRefusal(itemId: id, in: store)
+                Text(refused?.lockLine ?? "")
+            }
+        }
+        """.write(to: tmp.appendingPathComponent("AnotherNoteEditorMount.swift"),
+                  atomically: true, encoding: .utf8)
+
+        let (planted, _) = try researchTextRefusalCallCounts(
+            keyedLike: Self.researchTextRefusalCallers, in: [tmp])
+        XCTAssertEqual(planted, ["AnotherNoteEditorMount.swift": 1],
+                       "the call is counted once, under its file; the comment is not")
+        XCTAssertNotEqual(planted, Self.researchTextRefusalCallers, "so the census fails on it")
+
+        let unasked = """
+            private func write(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
+                               source: SaveSource) async -> Outcome {
+                // store.settledResearchTextRefusal(itemId: itemId, in: projectStore) — only named.
+                try await store.performFileSave(path: path, text: text, expecting: found)
+            }
+            """
+        let body = Self.strippingComments(try XCTUnwrap(Self.noteDoorWriteBody(in: unasked)))
+        XCTAssertFalse(body.contains(".settledResearchTextRefusal("),
+                       "a door that only names the question in a comment does not ask it")
+    }
+
     /// **A figure mutator's generic name counts only on FigureDocument's
     /// receiver shape** (report plan 6a Task 8). Plan 5's `FigureTable`
     /// mutators in Core and `FigureStructureChange`'s cases share the names

@@ -7,7 +7,7 @@ The persistence and coordination layer: the project session that owns an open pr
 Every file in `Maugham/Stores/` appears once.
 
 ### The session and the two big stores
-- `ProjectSession.swift` — an open project's stores and `claude` services, owned outside any view: `open(url:)`, `attachWindow`/`detachWindow`, `close()`; the sole assigner of the store's live canvas model (`CanvasLiveSeamTests`).
+- `ProjectSession.swift` — a project's stores and `claude` services, owned outside views: `open(url:)`, `attachWindow`/`detachWindow`, `close()`; the sole assigner of the store's live canvas model (`CanvasLiveSeamTests`).
 - `ProjectSessionRegistry.swift` — one `ProjectSession` per project, borrowed by every window (`acquire(_:as:)`, `release`, `shutdownAll()`; `quitClosers()`: ⌘Q waits, `QuitCoordinator`).
 - `ProjectStore.swift` — the façade's core types (`ProjectStoreError`, `StructureItemKind`), the `ProjectStore` class, `load`, word counts, `derivedCache`.
 - `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks (`presenterDidChangeSubitem`), the `Document` registry, manifest IO and adoption hand-off, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry (never hands back a closing or closed host), `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
@@ -16,17 +16,18 @@ Every file in `Maugham/Stores/` appears once.
 - `DocumentStore+Figures.swift`, `DocumentStore+CellTranslations.swift` — figures in a window: `openFigure`, the presenter's figure pass, `renderFigures` over `assembledFigures()`, `pinSources(for:)`, the figure cache's trust drop, a table's cell translations; `withFigureHost` lends a host for one act, closed when the last loan ends unless kept.
 - `DocumentStore+FigureAnnotations.swift` — `addFigureAnnotation`: a figure note's creation.
 - `DocumentStore+Posture.swift` — the Mac's posture door: `PostureBook`, `posture(forDocId:as:)`, `settledPosture(forDocId:as:)`, `posture(forPath:)`, `translationPosture(forDocId:as:)`/`settledTranslationPosture(forDocId:as:)`, `overrideYield(docId:)`. Tripwires 46, 51.
-- `ProjectFolderPresenter.swift` — the `NSFilePresenter` forwarding callbacks to `DocumentStore`.
+- `DocumentStore+ResearchPosture.swift` — `researchTextRefusal`: chapter research asks its homes' posture (RULING-65).
+- `ProjectFolderPresenter.swift` — forwards `NSFilePresenter` callbacks to `DocumentStore`.
 - `MaughamSidecarPath.swift` — typed classification of a project-relative URL; the presenter dispatches on it. Tripwire 40.
-- `ManifestEcho.swift` — content signature of the manifest bytes last known on disk (the adoption echo guard).
-- `ManifestConflictArchive.swift` — the one spelling of `.maugham/conflicts/manifest-<ts>.json`.
+- `ManifestEcho.swift` — signature of the manifest bytes last on disk (the adoption echo guard).
+- `ManifestConflictArchive.swift` — `.maugham/conflicts/manifest-<ts>.json`, spelled once.
 
 ### `ProjectStore` seams (one peer file per seam)
 - `ProjectStore+Structure.swift` — structure CRUD, `moveStructureItem`, `tidyFilenames`, `duplicateStructureItem`, `mintOpenings(of:)`, `propagateWikiLinkRename`. Tripwires 14, 52.
 - `ProjectStore+Trash.swift` — delete/restore, ⌘⌥Z (`armDeletion`, `TrashDeletion`), `emptyTrash`.
-- `ProjectStore+Metadata.swift` — inspector metadata, pass states, targets, review passes, typography.
+- `ProjectStore+Metadata.swift` — metadata, pass states, targets, review passes, typography.
 - `ProjectStore+Research.swift` — research CRUD, `createResearchTable` (blank, or holding cells), `deleteResearchItems(ids:)`, `trashResearchItemCore`, `renameResearchPath`. Tripwire 14.
-- `ProjectStore+Citation.swift` — `updateCitation(researchId:_:)`, the one door citation details are written through (inspector and MCP), and `suggestedCitationKey`.
+- `ProjectStore+Citation.swift` — `updateCitation(researchId:_:)`, citation details' one door (inspector and MCP), and `suggestedCitationKey`.
 - `ProjectStore+Profile.swift` — `setProfile`/`setSwitch`, the one door the Report profile and its switches are written through; a profile the kind cannot carry throws `profileNotOffered`; turning a Report's profile off writes the project's title over an "Untitled" publish config.
 - `ProjectStore+ResearchMove.swift` — `moveResearchItems(ids:to:atIndex:)`, `ResearchMoveTarget`, `researchDedupedNotePair`. Tripwire 14.
 - `ProjectStore+CollectionPieces.swift` — Collection loose pieces, `movePiece`/`renamePiece`, `promotePieceToProject` (answers `PiecePromotion`: url, `figureProblems`, `figureNotice`) and its staging rollback. Tripwire 14.

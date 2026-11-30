@@ -598,6 +598,13 @@ final class ResearchNoteDoor {
         guard let fileURL = resolved(path, in: store) else {
             return unreachable(itemId, .refusedPath(item, path), text: text, source: source, in: store)
         }
+        // A chapter's note this Mac may not change (RULING-65): asked of
+        // every home's settled posture before anything is read, kept or
+        // written, on every route; never silent.
+        if let projectStore = owner ?? store.projectStore,
+           let refusal = await store.settledResearchTextRefusal(itemId: itemId, in: projectStore) {
+            return unreachable(itemId, .notThisMacs(item, fileURL, refusal), text: text, source: source, in: store)
+        }
 
         await willReadForTesting?(itemId)
         let prior: PriorBytes = await Task.detached { PriorBytes.read(fileURL) }.value
@@ -842,6 +849,20 @@ final class ResearchNoteDoor {
             (reason, title, anchor) = ("its path isn’t a place inside this project", "“\(item.title)”", nil)
         case .beingMoved(let item, let fileURL):
             (reason, title, anchor) = ("it was being moved or deleted just then", "“\(item.title)”", fileURL)
+        case .notThisMacs(let item, let fileURL, let refusal):
+            // Its own sentences: nothing is held for a later save, since
+            // the next one is refused the same way.
+            let couldNot = "Couldn’t save “\(item.title)”: \(refusal.reason)."
+            switch source {
+            case .editorTimer:
+                sayOnceForTheTimer(itemId, "\(couldNot) Your edits stay in the editor.", projectURL: projectURL)
+                return .stoppedTextStaysPending
+            case .editorFlush:
+                return keepTheFlushedText(itemId, fileURL, text: text, couldNot: couldNot, projectURL: projectURL)
+            case .direct:
+                MaughamEvent.postNotice(couldNot, projectURL: projectURL)
+                return .notSaved
+            }
         }
         switch source {
         case .editorTimer:
@@ -865,6 +886,8 @@ final class ResearchNoteDoor {
                 return .notSavedSilently
             case .beingMoved:
                 MaughamEvent.postNotice("Couldn’t save \(title): \(reason).", projectURL: projectURL)
+            case .notThisMacs:
+                return .notSaved  // said above
             case .note, .refusedPath:
                 // Logged where it was refused; nothing said.
                 return .notSavedSilently
@@ -971,6 +994,11 @@ final class ResearchNoteDoor {
         /// one (`ProjectStore.researchItemsInFlight`). The file URL names a
         /// flush's conflict backup.
         case beingMoved(ResearchItem, URL)
+        /// A chapter's note whose chapter this Mac may not change
+        /// (RULING-65, `DocumentStore.settledResearchTextRefusal`); the URL
+        /// names a flush's conflict backup. The lookup never returns it:
+        /// the door asks it after the lookup.
+        case notThisMacs(ResearchItem, URL, ResearchTextRefusal)
     }
 
     /// The note `itemId` names and its path, asked of the manifest now

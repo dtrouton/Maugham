@@ -45,6 +45,13 @@ public enum UpdateNoteTool: MCPTool {
             throw MCPError.invalidArgument("The project's window is not ready for a Research note.")
         }
 
+        // A chapter's note this Mac may not change (RULING-65) is refused
+        // here, by the error alone: the door, which would say it in a notice
+        // too, is never reached.
+        if let refusal = await ds.settledResearchTextRefusal(itemId: item.id, in: store) {
+            throw MCPError.invalidArgument("'\(item.title)' (\(item.id)) wasn’t changed: \(refusal.reason).")
+        }
+
         // The one door: no fallback, no retry. It has already told the
         // writer why in a notice when it could not save. Notes only, asked
         // again after its awaits (#156 N7): a note that became a palette

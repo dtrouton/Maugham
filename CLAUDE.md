@@ -121,7 +121,7 @@ One line each; the why, the history and the full enforcement are in docs/tripwir
 | 49 | Each unsigned-door decision (narrowing, snapshot, unattributable, holders, held-key standing, permit offering) has one home | `TripwireGrepTests.test_theNarrowingPredicateAndTheSnapshotAreInThePermitLayerOnly` +6 |
 | 50 | The held-line and schema call-site lists are named arrays with a count per file (`TripwireGrepTests.countedLists`) | `TripwireGrepTests.test_theP3bCountedListsAreExactlyTheNamedArrays` |
 | 51 | What a Mac may offer is asked of `Posture` through one door; no other file builds a posture or asks the permit | `TripwireGrepTests.test_postureIsAskedOfThePermitInOnePlace` +1 |
-| 52 | Every manuscript writer outside the editor asks its posture first; the writer population is derived from the code and counted | `TripwireGrepTests.test_everyGuardedDocumentMutatorIsClassified` +5 |
+| 52 | Every manuscript writer outside the editor asks its posture first; the writer population is derived from the code and counted | `TripwireGrepTests.test_everyGuardedDocumentMutatorIsClassified` +7 |
 | 53 | The person key's doors (store, verifier, recogniser, link/forget, find, sign, store choice) are counted per file | `PersonKeyCensusTests` +2 |
 | 54 | The Fountain extension is spelled in `DocumentFormat` only; ask it, never a `"fountain"` literal | `TripwireGrepTests.test_theFountainExtensionIsSpelledInDocumentFormatOnly` +1 |
 | 55 | Ask a project's kind or a document's format by capability or an exhaustive `switch`, never by equality | `TripwireGrepTests.test_projectKindAndFormatAreAskedByCapabilityNotByEquality` +1 |

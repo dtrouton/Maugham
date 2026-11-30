@@ -606,7 +606,8 @@ struct PulledUpView: View {
             readThrough: readThrough.refusal(.research(id)),
             shareIsReadOnly: editorControl.shareIsReadOnly, typography: editorControl.typography,
             window: window, presence: figureGridPresence,
-            editsNotes: true)
+            editsNotes: true,
+            researchRefusal: documentStore.researchTextRefusal(itemId: id, in: store))
     }
 
     private func figureInspector(_ id: String) -> some View {
