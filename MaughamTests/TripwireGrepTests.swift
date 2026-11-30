@@ -13731,6 +13731,53 @@ final class TripwireGrepTests: XCTestCase {
         return nil
     }
 
+    /// The body of the function whose signature starts with `signature`, brace-matched.
+    static func doorBody(in source: String, signature: String) -> String? {
+        guard let sig = source.range(of: signature),
+              let open = source[sig.upperBound...].firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var i = open
+        while i < source.endIndex {
+            if source[i] == "{" { depth += 1 }
+            if source[i] == "}" { depth -= 1; if depth == 0 { return String(source[open...i]) } }
+            i = source.index(after: i)
+        }
+        return nil
+    }
+
+    static let noteDoorWriteSignature = "private func write(_ itemId: String, text: String, by writer: ResearchWriter"
+    static let tableDoorWriteSignature = "private func write(_ table: FigureTable"
+
+    /// **Both Research doors ask the in-flight set** (#154 T4, tripwire 14):
+    /// a save meeting a verb's move span is turned away, never read as a file
+    /// that has gone. The note door's and the table door's `write` bodies each
+    /// call `researchItemIsInFlightElsewhere(`.
+    func test_bothResearchDoorsAskTheInFlightSet() throws {
+        let note = try SourceTreeCache.text(sourceDir.appendingPathComponent("Stores/ResearchNoteDoor.swift"))
+        let table = try SourceTreeCache.text(sourceDir.appendingPathComponent("Editor/ResearchTableHost.swift"))
+        for (name, source, signature) in [("note door", note, Self.noteDoorWriteSignature),
+                                          ("table door", table, Self.tableDoorWriteSignature)] {
+            let body = Self.strippingComments(try XCTUnwrap(Self.doorBody(in: source, signature: signature),
+                                                            "\(name)'s write not found"))
+            XCTAssertTrue(body.contains("researchItemIsInFlightElsewhere("),
+                          "the \(name)'s write must ask `researchItemIsInFlightElsewhere(` (tripwire 14)")
+        }
+    }
+
+    /// The control: a door that only names the question in a comment, or never
+    /// asks, is caught.
+    func test_theInFlightCensusFiresOnAPlantedDoor() throws {
+        let unasked = """
+            private func write(_ table: FigureTable, by writer: ResearchWriter = .writer) async -> WriteOutcome {
+                // researchItemIsInFlightElsewhere(itemId) — only named.
+                guard await fileIsThere(at: path) else { return refused(.fileGone) }
+            }
+            """
+        let body = Self.strippingComments(try XCTUnwrap(Self.doorBody(in: unasked, signature: Self.tableDoorWriteSignature)))
+        XCTAssertFalse(body.contains("researchItemIsInFlightElsewhere("),
+                       "a door that only names the question in a comment does not ask it")
+    }
+
     func test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces() throws {
         let door = try SourceTreeCache.text(
             sourceDir.appendingPathComponent("Stores/ResearchNoteDoor.swift"))

@@ -1217,7 +1217,11 @@ extension DocumentStore {
 
     /// A verb's span over Research item `itemId` ended: a timer's save it
     /// stopped is scheduled again (`ResearchNoteDoor.rearmStoppedTimer`).
-    func researchNoteSpanEnded(itemId: String) { researchNoteDoor.rearmStoppedTimer(itemId, in: self) }
+    /// An open Research table's stopped timer is set again too (`ResearchTableHost.rearmStoppedTimer`).
+    func researchNoteSpanEnded(itemId: String) {
+        researchNoteDoor.rearmStoppedTimer(itemId, in: self)
+        researchTables[itemId]?.rearmStoppedTimer()
+    }
 
     /// An editor shows note or card `itemId` (`ResearchNoteDoor.opened`).
     func researchNoteOpened(itemId: String) { researchNoteDoor.opened(itemId) }
