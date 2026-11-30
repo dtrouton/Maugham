@@ -495,4 +495,81 @@ final class ResearchVersionStoreTests: XCTestCase {
         store.sweepLeftovers(itemId: item, device: mac, now: monthsLater)
         XCTAssertEqual(try names(root), [])
     }
+
+    // MARK: - The prune spares the writer's newest (#156 N2) and the doors share one keep (N5)
+
+    private func keepAs(_ store: ResearchVersionStore, _ text: String, _ writer: ResearchWriter?,
+                        device: DeviceSlug, at date: Date) throws -> ResearchVersion {
+        try store.keep(priorBytes: Data(text.utf8), priorSidecar: nil, writtenBy: writer,
+                       payload: .note, itemId: item, device: device, at: date)
+    }
+
+    func test_pruneSparesTheWritersNewestVersion_underFiftyAssistantRewrites() throws {
+        let store = ResearchVersionStore(projectURL: TestTemp.root)
+        let writers = try keepAs(store, "writer's own", .writer, device: mac, at: t0)
+        for i in 1...50 { _ = try keepAs(store, "a\(i)", .assistant, device: mac, at: t0.addingTimeInterval(Double(i))) }
+
+        store.prune(itemId: item, device: mac)
+
+        let mine = store.versions(itemId: item).filter { $0.isKept(by: mac) }
+        XCTAssertEqual(mine.count, 50)
+        XCTAssertTrue(mine.contains(writers), "the writer's last text outlives fifty assistant rewrites")
+    }
+
+    func test_pruneSparesTheWritersNewest_alongsideTheRestoreAndTheJustMadeVersion() throws {
+        let store = ResearchVersionStore(projectURL: TestTemp.root)
+        let writers = try keepAs(store, "writer's own", .writer, device: mac, at: t0)
+        let restored = try keepAs(store, "restored", .assistant, device: mac, at: t0.addingTimeInterval(1))
+        for i in 2...49 { _ = try keepAs(store, "a\(i)", .assistant, device: mac, at: t0.addingTimeInterval(Double(i))) }
+        let made = try keepAs(store, "made", .assistant, device: mac, at: t0.addingTimeInterval(60))
+        XCTAssertEqual(store.versions(itemId: item).count, 51)
+
+        store.prune(itemId: item, device: mac,
+                    sparing: ResearchVersionStore.sparing(made: made.name, restoring: restored.name))
+
+        let mine = store.versions(itemId: item).filter { $0.isKept(by: mac) }
+        XCTAssertEqual(mine.count, 50)
+        for spared in [writers, restored, made] { XCTAssertTrue(mine.contains(spared), spared.name) }
+    }
+
+    /// Control: with only writer versions the newest-writer rule changes nothing.
+    func test_pruneControl_fiftyOneWriterVersions_theOldestGoes() throws {
+        let store = ResearchVersionStore(projectURL: TestTemp.root)
+        let oldest = try keepAs(store, "w0", .writer, device: mac, at: t0)
+        for i in 1...50 { _ = try keepAs(store, "w\(i)", .writer, device: mac, at: t0.addingTimeInterval(Double(i))) }
+
+        store.prune(itemId: item, device: mac)
+
+        let mine = store.versions(itemId: item).filter { $0.isKept(by: mac) }
+        XCTAssertEqual(mine.count, 50)
+        XCTAssertFalse(mine.contains(oldest))
+    }
+
+    func test_pruneNeverReadsOrRemovesAnotherDevicesFiles_whenSparingTheWritersNewest() throws {
+        let store = ResearchVersionStore(projectURL: TestTemp.root)
+        let theirs = try keepAs(store, "theirs", .writer, device: other, at: t0.addingTimeInterval(500))
+        _ = try keepAs(store, "w", .writer, device: mac, at: t0)
+        for i in 1...50 { _ = try keepAs(store, "a\(i)", .assistant, device: mac, at: t0.addingTimeInterval(Double(i))) }
+
+        store.prune(itemId: item, device: mac)
+
+        XCTAssertTrue(store.versions(itemId: item).contains(theirs))
+        XCTAssertEqual(store.versions(itemId: item).filter { $0.isKept(by: mac) }.count, 50)
+    }
+
+    func test_keepAndPruneKeepsThenPrunesSparingTheWritersNewestAndTheRestore() throws {
+        let store = ResearchVersionStore(projectURL: TestTemp.root)
+        let writers = try keepAs(store, "writer's own", .writer, device: mac, at: t0)
+        for i in 1...49 { _ = try keepAs(store, "a\(i)", .assistant, device: mac, at: t0.addingTimeInterval(Double(i))) }
+
+        let made = try store.keepAndPrune(
+            priorBytes: Data("prior".utf8), priorSidecar: nil, writtenBy: .assistant, replacedBy: .writer,
+            payload: .note, itemId: item, device: mac, at: t0.addingTimeInterval(100), restoring: nil)
+
+        let mine = store.versions(itemId: item).filter { $0.isKept(by: mac) }
+        XCTAssertEqual(mine.count, 50)
+        XCTAssertTrue(mine.contains(made))
+        XCTAssertTrue(mine.contains(writers))
+        XCTAssertEqual(made.replacedBy, .writer)
+    }
 }

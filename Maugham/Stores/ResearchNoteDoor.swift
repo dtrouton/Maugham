@@ -146,7 +146,7 @@ final class ResearchNoteDoor {
     /// The run-rule clock (as `ResearchTableHost.now`); tests move it.
     var now: @MainActor () -> Date = { Date() }
     /// How long after the last keystroke the editor's edit is saved.
-    var saveDelay: Duration = .milliseconds(750)
+    var saveDelay: Duration = ResearchSaveWords.defaultSaveDelay
     /// **The debounce's wait** — the clock a timer sleeps on. A test holds it
     /// shut and opens it, so whether a timer is set is read before it can
     /// fire (shell p4 Task 11: a zero delay let a re-armed timer fire and
@@ -664,7 +664,7 @@ final class ResearchNoteDoor {
                         return .stoppedTextStaysPending
                     case .stopTheSave:
                         MaughamEvent.postNotice(
-                            "“\(item.title)”’s previous version couldn’t be kept, so \(Self.whose(writer, restoring: restoring != nil)) saved over it.",
+                            "“\(item.title)”’s previous version couldn’t be kept, so \(ResearchSaveWords.whose(writer, restoring: restoring != nil)) saved over it.",
                             projectURL: projectURL)
                         return .notSaved
                     case .saveAnyway where source == .direct(mustLand: true):
@@ -674,7 +674,7 @@ final class ResearchNoteDoor {
                             "“\(item.title)”’s previous version couldn’t be kept; its picture links were updated anyway."
                     case .saveAnyway:
                         savedAnywaySentence =
-                            "“\(item.title)”’s previous version couldn’t be kept; \(Self.saved(writer, restoring: restoring != nil)) anyway."
+                            "“\(item.title)”’s previous version couldn’t be kept; \(ResearchSaveWords.saved(writer, restoring: restoring != nil)) anyway."
                     }
                 } else {
                     // Written to the live entry, not a copy taken before the
@@ -807,7 +807,7 @@ final class ResearchNoteDoor {
             return .notSaved
         case .direct:
             MaughamEvent.postNotice(
-                "\(unread), so \(Self.whose(writer, restoring: restoring)) saved over it.",
+                "\(unread), so \(ResearchSaveWords.whose(writer, restoring: restoring)) saved over it.",
                 projectURL: projectURL)
             return .notSaved
         }
@@ -1062,35 +1062,15 @@ final class ResearchNoteDoor {
         return await Task.detached { () -> Error? in
             let record = (try? ResearchNoteRecord.read(forItem: itemId, in: projectURL)) ?? nil
             let author = record?.contentHash == ContentHash.of(prior) ? record?.writtenBy : nil
-            let made: ResearchVersion
             do {
-                made = try versions.keep(priorBytes: prior, priorSidecar: nil, writtenBy: author, replacedBy: writer,
-                                         payload: .note, itemId: itemId, device: device, at: date)
+                try versions.keepAndPrune(priorBytes: prior, priorSidecar: nil, writtenBy: author, replacedBy: writer,
+                                          payload: .note, itemId: itemId, device: device, at: date,
+                                          restoring: restoring)
             } catch {
                 return error
             }
-            versions.prune(itemId: itemId, device: device,
-                           sparing: ResearchVersionStore.sparing(made: made.name, restoring: restoring))
             return nil
         }.value
-    }
-
-    /// The words for whose change a refused save did not write.
-    private static func whose(_ writer: ResearchWriter, restoring: Bool) -> String {
-        if restoring { return "the restored version wasn’t" }
-        switch writer {
-        case .writer: return "your edits weren’t"
-        case .assistant: return "the assistant’s change wasn’t"
-        }
-    }
-
-    /// The words for whose change was saved without its version kept.
-    private static func saved(_ writer: ResearchWriter, restoring: Bool) -> String {
-        if restoring { return "the restored version was saved" }
-        switch writer {
-        case .writer: return "your edits were saved"
-        case .assistant: return "the assistant’s change was saved"
-        }
     }
 }
 

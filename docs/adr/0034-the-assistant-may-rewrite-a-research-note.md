@@ -26,7 +26,7 @@ Plan 2 of the note-versions milestone gave every Research note one write door (`
 
 - The planning plane's `research/` destination now has a rewrite as well as a create; the membrane rule in `Maugham/MCP/AREA.md` lists it.
 - The writer can undo any rewrite from the inspector, and an open note shows the assistant's text at once instead of overwriting it.
-- Every rewrite costs one version file; retention is the door's (50 per note per device).
+- Every rewrite costs one version file; retention is the door's (50 per note per device). The prune always spares the writer's newest version (the newest not written by the assistant), so fifty rewrites cannot push out their last own text.
 - No new UI event: the inspector's versions and the open editor already follow the door. The "Claude added a note" banner stays about creation.
 
 ## What it deliberately does not do
