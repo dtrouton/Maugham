@@ -1915,11 +1915,6 @@ extension Document {
     /// (RULING-5's refusal-rather-than-guess, and the constitution's first
     /// must). The disagreement survives, visibly, with a row to act on.
     ///
-    /// STANDS DOWN when any other line wrote the paragraph since the accept,
-    /// even where the text is the accept's again (RULING-33 as amended
-    /// 2026-11-30; `RejectRepairGate`): the writer may have made the change
-    /// by hand.
-    ///
     /// WAITS while the piece is unsettled (`localWritePermit.unsettledStarter`,
     /// #84): the repair signs as the author, so writing now would claim a piece
     /// somebody else started. The race stays detectable, and a merge after the
@@ -1962,13 +1957,6 @@ extension Document {
             let live = paragraphs[pid] ?? ""
             guard live == (applied.next ?? "") else {
                 documentLog.error("repairRejectedButSpliced: \(pid, privacy: .public) drifted since the accept for \(id, privacy: .public) — declining rather than writing over the writer's edit")
-                continue
-            }
-            // RULING-33 as amended 2026-11-30: equal text does not say the
-            // accept put it there. Any other line that wrote the paragraph
-            // since may be the writer's own hand.
-            if RejectRepairGate.paragraphWasWrittenSince(accept: latestChange, in: _opLogMirror) {
-                documentLog.error("repairRejectedButSpliced: \(pid, privacy: .public) was written since the accept for \(id, privacy: .public) — standing down rather than undoing what may be the writer's own words")
                 continue
             }
             // #84 (Denver's ruling (a)): never into a piece nobody has claimed.

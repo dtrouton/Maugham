@@ -10872,11 +10872,9 @@ final class TripwireGrepTests: XCTestCase {
     /// out of the draft, and so which of them spec §7.4's Send to Inbox can
     /// hand back (P3b Task 8) — a second list there would refuse a writer
     /// their own paragraph, or offer to re-file a disposition as prose.
-    /// `SuggestionSplice.swift` asks (`RejectRepairGate`) which lines may have written a paragraph
-    /// since an accept, so RULING-33's repair never undoes the writer's hand.
     static let manuscriptClassifierCallers: Set<String> = [
         "Deriver.swift", "Permit.swift", "ProcessSignals.swift", "DeltaBuilder.swift",
-        "OpLogQuarantine.swift", "SuggestionSplice.swift",
+        "OpLogQuarantine.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of
