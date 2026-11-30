@@ -588,6 +588,39 @@ final class SuggestionSpliceTests: XCTestCase {
         XCTAssertEqual(plan(ordinary, ops, span: s), .anchorLost)
     }
 
+    /// A DELETION's replacement is empty, or only whitespace (" very " → " "),
+    /// so "does the paragraph contain it" says nothing: the question is
+    /// whether the quoted words are still there.
+    func test_planAccept_aLiveDeletion_isStatusOnlyOnceItsWordsAreGone_andRefusedWhileTheyStand() {
+        func plan(_ quote: String, _ bare: String, in original: String, _ now: String,
+                  applied: String) -> SuggestionSplice.AcceptPlan {
+            // The route (a) history, the fold left live.
+            let ops = [line("01A", .claudeAccept, prior: original, next: applied),
+                       stamped("01B", .claudeArchive, source: .rewind),
+                       line("01C", .annotationReopen)]
+            return SuggestionSplice.planAccept(
+                annotationId: "01NOTE", paragraphId: "k7m3", suggestion: bare,
+                span: span(quote, in: original), paragraph: now, ops: ops,
+                amendments: .honourEverything)
+        }
+        let original = "The very dark night; the sea."
+        let applied = "The dark night; the sea."
+        let gone = "The dark night; the ocean."
+        let back = "The very dark night; the ocean."
+        for (quote, bare) in [("very ", ""), (" very ", " ")] {
+            XCTAssertEqual(plan(quote, bare, in: original, gone, applied: applied),
+                           .statusOnly, "words gone: \(bare.debugDescription)")
+            XCTAssertEqual(plan(quote, bare, in: original, back, applied: applied),
+                           .anchorLost, "words back (route a): \(bare.debugDescription)")
+        }
+        XCTAssertEqual(plan("very ", "", in: original, "The very  dark night; the sea.", applied: applied),
+                       .anchorLost, "respaced, the words still stand")
+        XCTAssertEqual(plan("don’t ", "", in: "I don’t know.", "I don't know.", applied: "I know."),
+                       .anchorLost, "re-quoted, the words still stand")
+        XCTAssertEqual(plan("very ", "", in: original, "The dark night; every sea.", applied: applied),
+                       .anchorLost, "L5: the quote inside another word refuses, conservatively")
+    }
+
     /// Controls: the gate is the note's own history, nothing else.
     func test_planAccept_aSpanNotLive_stillSplices() {
         XCTAssertEqual(blackPlan(twoDarks, []), .splice(next: twoDarksApplied), "a first accept")

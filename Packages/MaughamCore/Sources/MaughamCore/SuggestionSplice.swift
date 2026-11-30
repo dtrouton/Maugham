@@ -145,7 +145,7 @@ public enum SuggestionSplice {
     ///    place, the span is NOT re-resolved (#153 S1, D4 refined): the
     ///    splice replaced the quote, so a re-resolve can only land on another
     ///    occurrence or a fuzzy near-match and write there. The accept is
-    ///    status-only where the paragraph contains the replacement, and is
+    ///    status-only where the replacement stands (`replacementStands`), and is
     ///    otherwise refused as anchor-lost (RULING-5): a writer who rewrote
     ///    the splice away, or a travel that put the original back while the
     ///    fold stayed live, is told, never shown a false "accepted".
@@ -179,12 +179,33 @@ public enum SuggestionSplice {
             // where the replacement stands in the paragraph; otherwise the
             // RULING-5 refusal, so the note never reads accepted over text
             // that holds neither the suggestion nor a word about it.
-            return current.contains(bare) ? .statusOnly : .anchorLost
+            return replacementStands(suggestion: bare, span: span, in: current)
+                ? .statusOnly : .anchorLost
         }
         switch attempt(suggestion: bare, span: span, to: current) {
         case .anchorLost: return .anchorLost
         case .applied(let next): return next == current ? .statusOnly : .splice(next: next)
         }
+    }
+
+    /// **Does the paragraph read as though a live span splice is in it?**
+    /// (`planAccept` step 3.) It does where it contains the replacement. A
+    /// DELETION's replacement is empty or only whitespace, and finding that
+    /// proves nothing (`contains("")` is even overload-dependent: false with
+    /// Foundation, true without), so a deletion stands where the quoted words
+    /// are gone. They are looked for raw and normalized, as the resolver's
+    /// exact tier reads them, so a respaced or re-quoted copy still counts.
+    /// A copy elsewhere, or inside another word, also counts: that refuses,
+    /// and nothing is lost.
+    static func replacementStands(
+        suggestion bare: String, span: SpanAnchor?, in paragraph: String
+    ) -> Bool {
+        guard bare.allSatisfy(\.isWhitespace) else { return paragraph.contains(bare) }
+        guard let quote = span?.quote else { return false }
+        return !paragraph.contains(quote)
+            && SpanAnchorResolver.occurrences(
+                of: Array(SpanText.normalize(quote)),
+                in: Array(SpanText.normalize(paragraph))).isEmpty
     }
 
     /// **Is this span suggestion already applied, as far as its own history
