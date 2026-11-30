@@ -184,8 +184,10 @@ final class ResearchNoteRestoreTests: XCTestCase {
         do {
             try await store.restoreResearchNote(itemId: item.id, to: v1, shareIsReadOnly: false)
             XCTFail("refused")
-        } catch let error as ResearchNoteRestoreError {
-            XCTAssertTrue(error.message.contains("note is as it was"), error.message)
+        } catch {
+            // The door said why in its notice (asserted below); the restore
+            // says nothing more (final review I1).
+            XCTAssertTrue(ResearchTextRefusedAndSaid.wasSaid(error), "\(error)")
         }
         XCTAssertEqual(try bytes(of: item, projectStore), Data("Two.".utf8))
         XCTAssertTrue(heard.contains { $0.contains("the restored version wasn’t saved over it") }, "\(heard)")
@@ -241,7 +243,7 @@ final class ResearchNoteRestoreTests: XCTestCase {
         do {
             try await store.restoreResearchNote(itemId: item.id, to: v1, shareIsReadOnly: false)
             XCTFail("the write was changed twice, so the restore is refused")
-        } catch is ResearchNoteRestoreError {}
+        } catch is ResearchTextRefusedAndSaid {}
 
         XCTAssertTrue(versions(of: item).contains(v1), "the restored version's file still exists")
         XCTAssertEqual(try ResearchVersionStore(projectURL: projectURL).read(v1).0, Data("One.".utf8))

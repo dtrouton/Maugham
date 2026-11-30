@@ -156,6 +156,9 @@ extension ProjectStore {
         /// Notes the door wrote nothing to without saying why (#154 R4).
         /// One it said something about is not named again here.
         public var couldNotBeSaved: [String] = []
+        /// Chapters whose research this Mac may not change (RULING-65), each
+        /// once however many of its notes or files matched.
+        var researchNotThisMacs: [ResearchTextRefusal] = []
 
         public init(leftAlone: [String], beingPromoted: [String] = [],
                     inReadThrough: [String] = [], changedSinceRead: [String] = [],
@@ -179,6 +182,7 @@ extension ProjectStore {
                              ProjectStore.changedSinceReadSentence(changedSinceRead)]
                 + couldNotBeRead.map(ProjectStore.couldNotBeReadSentence)
                 + couldNotBeSaved.map(ProjectStore.couldNotBeSavedSentence)
+                + researchNotThisMacs.map { "Left as it was \u{2014} \($0.reason)." }
                 + [promoting, reading]
             let said = sentences.compactMap { $0 }
             return said.isEmpty ? nil : said.joined(separator: " ")
@@ -678,6 +682,18 @@ extension ProjectStore {
         return await ds.settledResearchTextRefusal(forUnnamedFileAt: path, in: self)
     }
 
+    /// **Replace All's posture question, for either target** (final review
+    /// M1): a note's is asked here too, before its read, so a chapter it
+    /// refuses is named once in the outcome rather than by the door once per
+    /// note.
+    private func replaceAllRefusal(_ target: ResearchReplaceTarget,
+                                   atPath path: String) async -> ResearchTextRefusal? {
+        if case .note(let note) = target, let ds = documentStore {
+            return await ds.settledResearchTextRefusal(itemId: note.id, in: self)
+        }
+        return await rawReplaceRefusal(target, atPath: path)
+    }
+
     /// An edit of the note typed since the replace's flush is saved before
     /// its file is read (`settleResearchNoteEdits`). Nothing for a file that
     /// is not a note.
@@ -732,6 +748,7 @@ extension ProjectStore {
         var changedSinceRead: [String] = []
         var couldNotBeRead: [String] = []
         var couldNotBeSaved: [String] = []
+        var notThisMacs: [ResearchTextRefusal] = []
         // One gate for the whole replace, never one per path.
         let readThrough = readThroughGate()
         // Once for the whole replace: the editor's queued note edits land
@@ -776,9 +793,10 @@ extension ProjectStore {
                     leftAlone.append(matches[0].documentTitle)
                     continue
                 }
-                // A chapter's research this Mac may not change: skipped and named.
-                if await rawReplaceRefusal(target, atPath: path) != nil {
-                    leftAlone.append(matches[0].documentTitle)
+                // A chapter's research this Mac may not change: skipped, and
+                // its chapter named once (RULING-65).
+                if let refusal = await replaceAllRefusal(target, atPath: path) {
+                    if !notThisMacs.contains(refusal) { notThisMacs.append(refusal) }
                     continue
                 }
                 await settleResearchEdits(target)
@@ -797,12 +815,21 @@ extension ProjectStore {
                     // The door's notice is the one thing said of it.
                 } catch ResearchReplaceSkip.notSavedSilently {
                     couldNotBeSaved.append(matches[0].documentTitle)
+                } catch {
+                    // Anything else (a raw write that failed, a project
+                    // closing): named, and the walk goes on, so what was
+                    // already replaced is still said (RULING-52).
+                    projectStoreLog.error(
+                        "Replace All: \(path, privacy: .public) not saved: \(error.localizedDescription, privacy: .public)")
+                    couldNotBeSaved.append(matches[0].documentTitle)
                 }
             }
         }
-        return ReplaceAllOutcome(leftAlone: leftAlone, beingPromoted: beingPromoted,
-                                 inReadThrough: reading, changedSinceRead: changedSinceRead,
-                                 couldNotBeRead: couldNotBeRead, couldNotBeSaved: couldNotBeSaved)
+        var outcome = ReplaceAllOutcome(leftAlone: leftAlone, beingPromoted: beingPromoted,
+                                        inReadThrough: reading, changedSinceRead: changedSinceRead,
+                                        couldNotBeRead: couldNotBeRead, couldNotBeSaved: couldNotBeSaved)
+        outcome.researchNotThisMacs = notThisMacs
+        return outcome
     }
 
     /// **The store's read-through gate**: the pieces in read-through on this

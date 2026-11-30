@@ -13677,9 +13677,10 @@ final class TripwireGrepTests: XCTestCase {
     // MARK: - Tripwire 52: rewriting a chapter's research asks its posture (RULING-65)
 
     /// **Who asks whether this Mac may rewrite a chapter's Research note**
-    /// (Denver's ruling RULING-65; #156 N3), per type, counted on both
-    /// spellings — the drawn `.researchTextRefusal(` and the acting
-    /// `.settledResearchTextRefusal(`:
+    /// (Denver's ruling RULING-65, amended 2026-11-30 for delete and
+    /// move-out; #156 N3), per type, counted on every spelling — the drawn
+    /// `.researchTextRefusal(` / `.researchRemovalRefusal(` and the acting
+    /// `.settledResearchTextRefusal(` / `.settledResearchRemovalRefusal(`:
     /// - `ResearchNoteDoor` — `write`, before the read: every route that
     ///   writes a note's text (a timer, a flush, a restore, a promotion, a
     ///   rename's sweep, Replace, a move's refs, `update_note`) passes it.
@@ -13691,13 +13692,22 @@ final class TripwireGrepTests: XCTestCase {
     ///   sweep, which says a refused chapter once rather than per note.
     /// - `AddNoteTool` — a new note in a chapter's group, before it is made.
     ///   `ProjectStore` also asks for Replace's file no item names
-    ///   (`rawReplaceRefusal`), which has no note door.
+    ///   (`rawReplaceRefusal`), which has no note door; for Replace All's
+    ///   note targets (`replaceAllRefusal`, one sentence per chapter); and
+    ///   before a delete (`deleteResearchItems`, the item and what it holds).
+    /// - `InspectorResearchPanel` — Versions' Restore, off with the lock line.
+    /// - `InboxStore`, `LetterKeep` — a new note in a chapter's scope, before
+    ///   it is made.
+    /// - `BinderTreeVerbs` — a row offers no Rename, Delete or Move.
+    /// - `MoveResearchItemTool` — the chapters a move takes a note from.
     /// A MISSING one is a route that writes, or an editor that offers typing,
     /// without asking; an EXTRA one is a new asker: name it here.
     static let researchTextRefusalCallers: [String: Int] = [
         "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
         "type:CentreColumn": 1, "type:PulledUpView": 1,
-        "type:ProjectStore": 3, "type:AddNoteTool": 1,
+        "type:ProjectStore": 5, "type:AddNoteTool": 1,
+        "type:InspectorResearchPanel": 1, "type:InboxStore": 1, "type:LetterKeep": 1,
+        "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
     ]
 
     /// The production uses of `.editResearch`: its probe arm in Core's
@@ -13711,7 +13721,8 @@ final class TripwireGrepTests: XCTestCase {
     ) throws -> (found: [String: Int], unresolved: [String]) {
         var found: [String: Int] = [:]
         var unresolved: [String] = []
-        for pattern in [".researchTextRefusal(", ".settledResearchTextRefusal("] {
+        for pattern in [".researchTextRefusal(", ".settledResearchTextRefusal(",
+                        ".researchRemovalRefusal(", ".settledResearchRemovalRefusal("] {
             let (each, missing) = try countedListFound(of: pattern, keyedLike: expected, in: roots)
             found.merge(each, uniquingKeysWith: +)
             unresolved += missing
@@ -16038,12 +16049,17 @@ extension TripwireGrepTests {
     static let refusedAndSaidEntries = [
         ".addPaletteCard(", ".updatePaletteCard(", ".addImage(toPaletteCard", ".renamePaletteCard(",
         ".promoteToPaletteCard(", "PromotionPerformer(",
+        // The take-back wrappers (final review I2) and Versions' Restore (I1):
+        // a door refusal reaches them as `ResearchTextRefusedAndSaid` too.
+        ".promoteToResearch(", "try await keep(", ".restoreResearchNote(",
     ]
     static let refusedAndSaidPresenters: [String: Int] = [
         "BinderTreeSections.swift": 1,       // `create(_:)`, the verb Add Card runs through
         "CanvasPromotionModifier.swift": 1,  // `commit`, the promotion's alert
         "InboxPane.swift": 1,                // `alertText(for:)`, every promote alert
+        "LetterKeep.swift": 1,               // `handler`'s onFailure
         "PaletteCardEditor.swift": 2,        // the image well's two drop messages
+        "ResearchVersionsSection.swift": 1,  // Restore's message
     ]
 
     /// The census over `files` (name, text): the `wasSaid` asks per caller
@@ -16066,6 +16082,8 @@ extension TripwireGrepTests {
                 for i in caught..<min(caught + 3, lines.count) {
                     let line = lines[i]
                     guard line.contains("localizedDescription") || line.contains("failureMessage(for:") else { continue }
+                    // A log line says nothing to the writer.
+                    if line.contains("privacy:") { continue }
                     if !line.contains("ResearchTextRefusedAndSaid.wasSaid(") {
                         offenders.append("\(name):\(i + 1): \(line.trimmingCharacters(in: .whitespaces))")
                     }

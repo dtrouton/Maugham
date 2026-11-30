@@ -556,9 +556,190 @@ final class ResearchPostureTests: XCTestCase {
         let book = try await openLooseBook()
         let results = try XCTUnwrap(book.store.currentSearch)
         let outcome = try await book.store.replaceAll(in: results, with: "mist")
-        XCTAssertEqual(outcome.leftAlone.count, 1, "P's file is named")
+        XCTAssertEqual(outcome.leftAlone, [], "the posture's refusal is its own sentence")
+        XCTAssertEqual(outcome.researchNotThisMacs, [ResearchTextRefusal(chapter: "Chapter P")], "P's file is named by its chapter")
         XCTAssertEqual(try readFile("pieces/02-p/research/p.md"), "The fog, P.\n")
         XCTAssertTrue(try readFile("pieces/01-q/research/q.md").contains("mist"))
         XCTAssertTrue(try readFile("research/shared.md").contains("mist"))
+    }
+    // MARK: - Fix wave (final review): Restore, creation by scope, delete, move-out, Replace All
+
+    private static let lockP = ResearchTextRefusal(chapter: "Chapter P").lockLine
+
+    /// A note of P's with one kept version: written twice while it was the
+    /// book's, then given to P.
+    private func pNoteWithAVersion(_ book: Book) async throws -> (ResearchItem, ResearchVersion) {
+        let item = try await note(book, "First.\n", linkedTo: [])
+        _ = await book.ds.saveResearchNote(itemId: item.id, text: "Second.\n")
+        try await book.store.linkResearch(researchId: item.id, toDocumentId: Self.p)
+        let version = try XCTUnwrap(ResearchVersionStore(projectURL: projectURL).versions(itemId: item.id).first)
+        return (item, version)
+    }
+
+    /// I1: Restore is not offered on another chapter's note, and says why.
+    func test_restoreIsNotOfferedOnAnotherChaptersNote() async throws {
+        let book = try await openBook()
+        let (item, _) = try await pNoteWithAVersion(book)
+        let refused = book.ds.researchTextRefusal(itemId: item.id, in: book.store)
+        let reason = try XCTUnwrap(ResearchVersionsModel.restoreRefusal(
+            shareIsReadOnly: false, readThrough: nil, research: refused))
+        XCTAssertEqual(reason.sentence(noun: "note"), Self.lockP)
+        XCTAssertNil(ResearchVersionsModel.restoreRefusal(shareIsReadOnly: false, readThrough: nil, research: nil))
+    }
+
+    /// I1: a restore the door refuses is said once — the door's notice — and
+    /// the throw is one the Versions section says nothing more for.
+    func test_aRefusedRestoreIsSaidOnce() async throws {
+        let book = try await openBook()
+        let (item, version) = try await pNoteWithAVersion(book)
+        let heard = listen()
+        do {
+            try await book.ds.restoreResearchNote(itemId: item.id, to: version, shareIsReadOnly: false)
+            XCTFail("the restore must refuse")
+        } catch {
+            XCTAssertTrue(ResearchTextRefusedAndSaid.wasSaid(error), "\(error)")
+        }
+        XCTAssertEqual(heard.notices, ["Couldn\u{2019}t save \u{201C}Notes\u{201D}: \(Self.refusedP)."])
+        XCTAssertEqual(try text(of: item), "Second.\n")
+    }
+
+    /// I2: an inbox promotion into another chapter is refused before a note
+    /// exists, once, with the lock line; into the Mac's own chapter it lands.
+    func test_anInboxPromotionIntoAnotherChapterIsRefusedBeforeAnythingIsMade() async throws {
+        let book = try await openBook()
+        let inbox = InboxStore(projectURL: projectURL, deviceId: "mac")
+        let seed = JSONLAppendStore<InboxEntry>(fileURL: file(".maugham/inbox/inbox.seed.jsonl"))
+        try FileManager.default.createDirectory(at: file(".maugham/inbox"), withIntermediateDirectories: true)
+        for id in ["t1", "t2"] {
+            try await seed.append(InboxEntry(id: id, createdAt: Date(timeIntervalSince1970: 100),
+                                             deviceId: "phone", kind: .text, inlineText: "An idea."))
+        }
+        await inbox.refresh()
+        let before = book.store.manifest.research.count
+        let heard = listen()
+
+        do {
+            _ = try await inbox.promoteToResearch(try XCTUnwrap(inbox.entries.first { $0.id == "t1" }),
+                                                  projectStore: book.store, scope: .document(Self.p))
+            XCTFail("the promotion must refuse")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, Self.lockP)
+        }
+        XCTAssertEqual(book.store.manifest.research.count, before, "no note was made")
+        XCTAssertEqual(heard.notices, [], "the error is the one thing said")
+
+        let made = try await inbox.promoteToResearch(try XCTUnwrap(inbox.entries.first { $0.id == "t2" }),
+                                                     projectStore: book.store, scope: .document(Self.q))
+        XCTAssertEqual(try text(of: made), "An idea.")
+    }
+
+    /// I2: Keep this letter into another chapter is refused the same way.
+    func test_keepingALetterInAnotherChapterIsRefusedBeforeAnythingIsMade() async throws {
+        let book = try await openBook()
+        let letter = Letter(about: "A house.", oneThing: "End early.", working: [], habits: [],
+                            questions: [], scenes: nil, scenePosition: nil)
+        let run = CompilerRun(id: "run-1", at: Date(timeIntervalSince1970: 1_788_000_000), model: "sonnet",
+                              lastOpId: nil, deltaSummary: "d", intentSnapshot: nil, passId: nil, round: nil,
+                              letter: letter)
+        let before = book.store.manifest.research.count
+        let heard = listen()
+        do {
+            _ = try await LetterKeep.keep(letter, run: run, docId: Self.p, editorName: "Le Guin", store: book.store)
+            XCTFail("the keep must refuse")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, Self.lockP)
+        }
+        XCTAssertEqual(book.store.manifest.research.count, before, "no note was made")
+        XCTAssertEqual(heard.notices, [])
+        let kept = try await LetterKeep.keep(letter, run: run, docId: Self.q, editorName: "Le Guin", store: book.store)
+        XCTAssertTrue(book.store.linkedResearchIds(forDocumentId: Self.q).contains(kept.id))
+    }
+
+    /// I3 (RULING-65 as amended 2026-11-30): another chapter's note is not
+    /// deleted, nor a group holding one; the row offers no Delete for either.
+    func test_deletingAnotherChaptersNoteOrAGroupHoldingOneIsRefused() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let group = try await book.store.addResearchItem(parentId: nil, title: "Box", kind: nil)
+        let held = try await book.store.addResearchTextNote(parentId: group.id, title: "Held")
+        try await book.store.linkResearch(researchId: held.id, toDocumentId: Self.p)
+        let own = try await note(book, "Mine.\n", title: "Mine", linkedTo: [Self.q])
+
+        for id in [item.id, group.id] {
+            do {
+                try await book.store.deleteResearchItems(ids: [id])
+                XCTFail("the delete must refuse")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, Self.lockP)
+            }
+            XCTAssertNotNil(TreeWalk.find(id: id, in: book.store.manifest.research), "still in Research")
+            let row = try XCTUnwrap(TreeWalk.find(id: id, in: book.store.manifest.research))
+            XCTAssertFalse(BinderTreeVerbs.offersChanging(row, readThroughRefuses: false, store: book.store),
+                           "the row offers no Delete")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file(try XCTUnwrap(item.path)).path))
+        let trashed = try await book.store.trashStore.list()
+        XCTAssertTrue(trashed.isEmpty, "nothing reached the Trash")
+
+        let ownRow = try XCTUnwrap(TreeWalk.find(id: own.id, in: book.store.manifest.research))
+        XCTAssertTrue(BinderTreeVerbs.offersChanging(ownRow, readThroughRefuses: false, store: book.store))
+        try await book.store.deleteResearchItems(ids: [own.id])
+        XCTAssertNil(TreeWalk.find(id: own.id, in: book.store.manifest.research), "the Mac's own is deleted")
+    }
+
+    /// I3: the assistant's `move_research_item` asks the chapters a move
+    /// takes a note from; the Mac's own moves.
+    func test_moveResearchItemOutOfAnotherChapterIsRefused() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let own = try await note(book, "Mine.\n", title: "Mine", linkedTo: [Self.q])
+        func move(_ id: String) async throws {
+            let params = try JSONSerialization.data(withJSONObject: [
+                "project_id": book.id, "research_ids": [id], "target": "shared"])
+            _ = try await MoveResearchItemTool.handle(paramsJSON: params, registry: book.registry)
+        }
+
+        let message = await refusal { try await move(item.id) }
+
+        XCTAssertEqual(message, "'Notes' (\(item.id)) wasn\u{2019}t moved: \(Self.refusedP).")
+        XCTAssertTrue(book.store.linkedResearchIds(forDocumentId: Self.p).contains(item.id), "still P's")
+        try await move(own.id)
+        XCTAssertFalse(book.store.linkedResearchIds(forDocumentId: Self.q).contains(own.id), "the Mac's own moved")
+    }
+
+    /// M1: Replace All over two of another chapter's notes says the chapter
+    /// once, and no door notice.
+    func test_replaceAllSaysARefusedChapterOnce() async throws {
+        let book = try await openBook()
+        let first = try await note(book, "The fog.\n", title: "First", linkedTo: [Self.p])
+        let second = try await note(book, "More fog.\n", title: "Second", linkedTo: [Self.p])
+        let own = try await note(book, "My fog.\n", title: "Mine", linkedTo: [Self.q])
+        await book.store.searchNow(query: "fog", options: SearchOptions())
+        let results = try XCTUnwrap(book.store.currentSearch)
+        let heard = listen()
+
+        let outcome = try await book.store.replaceAll(in: results, with: "mist")
+
+        XCTAssertEqual(outcome.researchNotThisMacs, [ResearchTextRefusal(chapter: "Chapter P")])
+        XCTAssertEqual(outcome.notice, "Left as it was \u{2014} \(Self.refusedP).")
+        XCTAssertEqual(heard.notices, [], "the outcome is the one thing said")
+        XCTAssertEqual(try text(of: first), "The fog.\n")
+        XCTAssertEqual(try text(of: second), "More fog.\n")
+        XCTAssertEqual(try text(of: own), "My mist.\n")
+    }
+
+    /// T2: an unexpected failure partway keeps the report of what was done.
+    func test_replaceAllKeepsItsReportWhenAFileThrowsPartway() async throws {
+        let book = try await openLooseBook()
+        let results = try XCTUnwrap(book.store.currentSearch)
+        let shared = file("research")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: shared.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shared.path) }
+
+        let outcome = try await book.store.replaceAll(in: results, with: "mist")
+
+        XCTAssertTrue(try readFile("pieces/01-q/research/q.md").contains("mist"), "what was done stands")
+        XCTAssertEqual(outcome.couldNotBeSaved.count, 1, "the file that threw is named: \(outcome)")
+        XCTAssertEqual(try readFile("research/shared.md"), "The fog, shared.\n")
     }
 }

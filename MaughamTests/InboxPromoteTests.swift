@@ -117,8 +117,9 @@ final class InboxPromoteTests: XCTestCase {
         do {
             _ = try await inbox.promoteToResearch(entry, projectStore: store)
             XCTFail("a body save that does not land fails the promotion")
-        } catch ProjectStoreError.researchTextNotSaved(let title) {
-            XCTAssertEqual(title, "Fog")
+        } catch let said as ResearchTextRefusedAndSaid {
+            // The door said why in its notice; nothing more is said (final review I2).
+            XCTAssertEqual(said.title, "Fog")
         }
         XCTAssertTrue(refusal.refused, "premise: the door refused the body save")
         XCTAssertEqual(TreeWalk.collectIds(in: store.manifest.research), rowsBefore, "no new row")

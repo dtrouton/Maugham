@@ -815,7 +815,7 @@ final class ReadThroughResearchSurfaceTests: XCTestCase {
          .code(file: "Maugham/Editor/FigureWindow.swift", token: "windows?.readThroughRefusal(figureId)")),
         ("Research versions' Restore",
          .code(file: "Maugham/Views/ResearchVersionsSection.swift",
-               token: "static func restoreRefusal(shareIsReadOnly: Bool, readThrough: ReadThroughRefusal?)")),
+               token: "static func restoreRefusal(shareIsReadOnly: Bool, readThrough: ReadThroughRefusal?,")),
         ("A Research table's grid",
          .code(file: "Maugham/Editor/ResearchTableGrid.swift", token: "isInReadThrough: readThrough != nil, naming: readThrough,")),
         ("A palette card on the wall", .dropped("no piece owns a palette card; it is the book's")),

@@ -1307,12 +1307,10 @@ final class ResearchNoteWritersTests: XCTestCase {
         XCTAssertEqual(projectStore.rawNoteWriteWithNoDoor(), .refused)
 
         await projectStore.propagateWikiLinkRename(excludeId: "doc-a", oldTitle: "Alpha", newTitle: "Omega")
-        do {
-            try await projectStore.replaceAll(in: results, with: "mist")
-            XCTFail("Replace with the door gone must refuse, not write raw")
-        } catch let error as ProjectStoreError {
-            XCTAssertEqual(error, .fileSystemError("The project is closing; the note was not written."))
-        }
+        // Refused, not written raw; named, and the walk goes on (final review T2).
+        let replacedAll = try await projectStore.replaceAll(in: results, with: "mist")
+        XCTAssertTrue(replacedAll.couldNotBeSaved.contains("Replaced"),
+                      "Replace with the door gone refuses, never writes raw: \(replacedAll.couldNotBeSaved)")
         await projectStore.rewriteMovedNoteAssetRefs(itemId: moved.id, oldStem: "a", newStem: "b")
         let edited = try walkUp(card, projectStore)
         do {

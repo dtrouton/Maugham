@@ -149,6 +149,12 @@ enum LetterKeep {
         let rendered = LetterMarkdown.render(
             letter, editorName: editorName,
             laneLine: laneLine(for: run, docId: docId, store: store), at: run.at)
+        // Another chapter's research this Mac may not change (RULING-65):
+        // refused before a note exists, said once.
+        if let ds = store.documentStore,
+           let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: .document(docId), in: store) {
+            throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+        }
         let created = try await store.createResearchNote(
             scope: .document(docId), title: rendered.title)
         guard let path = created.path else {
@@ -162,11 +168,15 @@ enum LetterKeep {
         // just made empty and nothing over it is lost. Not `.saved` throws —
         // the same shape as `add_note`, `LetterKeepTests` pins it.
         if let documentStore = store.documentStore {
-            guard case .saved = await documentStore.saveResearchNote(
-                itemId: created.id, text: rendered.body, by: .assistant, mustLand: true, from: store) else {
-                // The empty note it made is taken back first (#148 D1).
+            let saved = await documentStore.saveResearchNote(
+                itemId: created.id, text: rendered.body, by: .assistant, mustLand: true, from: store)
+            guard case .saved = saved else {
+                // The empty note it made is taken back first (#148 D1); a
+                // refusal the door said is not said again.
                 throw await store.takeBackUnsavedNewNote(
-                    created, refusal: ProjectStoreError.researchTextNotSaved(title: created.title))
+                    created, refusal: saved == .notSaved
+                        ? ResearchTextRefusedAndSaid(title: created.title)
+                        : ProjectStoreError.researchTextNotSaved(title: created.title))
             }
             return created
         }
@@ -212,7 +222,7 @@ enum LetterKeep {
                     onKept(Kept(runId: run.id, title: item.title))
                 } catch {
                     documentLog.error("\u{201C}Keep this letter\u{201D} refused for \(docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                    onFailure(error.localizedDescription)
+                    onFailure(ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription)
                 }
             }
         }

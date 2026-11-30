@@ -55,6 +55,9 @@ enum FigureGridGate {
         /// refused because of a piece they cannot see is told which; nil where
         /// no gate could name it.
         case readThrough(ReadThroughRefusal?)
+        /// A chapter's Research note this Mac may not change (RULING-65):
+        /// Versions' Restore says the locked editor's line.
+        case researchNotThisMacs(ResearchTextRefusal)
 
         /// Whether this is read-through's, whatever piece it names.
         var isReadThrough: Bool {
@@ -74,6 +77,7 @@ enum FigureGridGate {
             case .viewOnlyShare: return "This share is view-only, so the \(noun) can’t be changed."
             case .readThrough(let refusal?): return refusal.because("this \(noun)")
             case .readThrough(nil): return "In read-through — the \(noun) can be read, not typed into."
+            case .researchNotThisMacs(let refusal): return refusal.lockLine
             }
         }
     }

@@ -710,6 +710,12 @@ final class InboxStore {
         var originalToRetire: URL?
         switch entry.kind {
         case .text:
+            // Another chapter's research this Mac may not change (RULING-65):
+            // refused before a note exists, said once.
+            if let ds = projectStore.documentStore,
+               let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: scope, in: projectStore) {
+                throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+            }
             created = try await projectStore.createResearchNote(
                 scope: scope, title: promotionTitle(for: entry))
             // A failed body write throws, before the flip: it used to leave
@@ -718,12 +724,16 @@ final class InboxStore {
             if let documentStore = projectStore.documentStore {
                 // Through the note door, so the writer's first edit keeps
                 // this text marked as `writer`'s (#141 N5).
-                guard case .saved = await documentStore.saveResearchNote(
-                    itemId: created.id, text: entry.inlineText ?? "", by: writer, from: projectStore) else {
+                let saved = await documentStore.saveResearchNote(
+                    itemId: created.id, text: entry.inlineText ?? "", by: writer, from: projectStore)
+                guard case .saved = saved else {
                     // The empty note it made is taken back first, so a retry
-                    // makes one note, not a second (#148 D1).
+                    // makes one note, not a second (#148 D1). A refusal the
+                    // door said is not said again.
                     throw await projectStore.takeBackUnsavedNewNote(
-                        created, refusal: ProjectStoreError.researchTextNotSaved(title: created.title))
+                        created, refusal: saved == .notSaved
+                            ? ResearchTextRefusedAndSaid(title: created.title)
+                            : ProjectStoreError.researchTextNotSaved(title: created.title))
                 }
             } else {
                 // Never given a store: the raw write. Lost it (teardown):

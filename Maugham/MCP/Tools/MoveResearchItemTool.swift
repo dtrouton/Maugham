@@ -99,6 +99,15 @@ public enum MoveResearchItemTool: MCPTool {
                                          structure: store.manifest.structure,
                                          research: store.manifest.research,
                                          projectType: store.manifest.type)
+        // A chapter this Mac may not change the research of loses nothing
+        // (RULING-65 as amended 2026-11-30), as the binder's move asks its
+        // losing chapters (ADR 0037): refused before anything moves.
+        if let ds = store.documentStore,
+           let refusal = await ds.settledResearchTextRefusal(losing: plan.losingChapters, in: store) {
+            let id = params.research_ids.first { !(plan.losses[$0] ?? []).isEmpty } ?? params.research_ids[0]
+            let title = TreeWalk.find(id: id, in: store.manifest.research)?.title ?? id
+            throw MCPError.invalidArgument("'\(title)' (\(id)) wasn\u{2019}t moved: \(refusal.reason).")
+        }
         // The move stands; what it left is said in the result (RULING-52).
         let outcome = try await store.moveResearchItems(ids: params.research_ids, to: targets[0],
                                                         relinking: plan.linkEdit)

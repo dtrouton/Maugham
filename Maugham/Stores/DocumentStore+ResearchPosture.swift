@@ -5,7 +5,7 @@ import MaughamCore
 /// research it is. `reason` is the clause every refusal of it says
 /// (`Couldn’t save “<note>”: <reason>.`); `lockLine` is the line the editor
 /// shows over the note it locks.
-struct ResearchTextRefusal: Equatable {
+struct ResearchTextRefusal: Hashable, Sendable {
     /// The refusing chapter's title, as the tree names it.
     let chapter: String
 
@@ -71,6 +71,67 @@ extension DocumentStore {
         let homes = researchHomesCache.homes(structure: manifest.structure, research: manifest.research,
                                              projectType: manifest.type)
         return await settledRefusal(of: homes.homes(at: .group(groupId)), titled: homes)
+    }
+
+    /// **The acting answer for a note not made yet, by scope** (an inbox
+    /// promotion, Keep this letter): `.document(id)` makes the note that
+    /// piece's where it keeps a fold of its own (`ResearchHomes.homes(at:
+    /// .piece(id))`, the routing `ProjectStore.createResearchNote` takes);
+    /// `.shared` is the book's and asks nothing. Asked before anything is
+    /// created.
+    func settledResearchTextRefusal(forANewNoteIn scope: ResearchScope,
+                                    in projectStore: ProjectStore) async -> ResearchTextRefusal? {
+        guard case .document(let docId) = scope else { return nil }
+        let homes = homes(in: projectStore)
+        return await settledRefusal(of: homes.homes(at: .piece(docId)), titled: homes)
+    }
+
+    /// **The drawn answer for removing items** (Denver's ruling RULING-65 as
+    /// amended 2026-11-30: delete and move-out too): each item and every
+    /// note inside it (a group's delete removes its notes' text), asked as a
+    /// rewrite of that note. The row menu offers no Delete where this answers.
+    func researchRemovalRefusal(itemIds: [String], in projectStore: ProjectStore) -> ResearchTextRefusal? {
+        for id in Self.itemsAndWhatTheyHold(itemIds, in: projectStore) {
+            if let refusal = researchTextRefusal(itemId: id, in: projectStore) { return refusal }
+        }
+        return nil
+    }
+
+    /// The acting answer for removing items: the drawn one's rule, settled.
+    func settledResearchRemovalRefusal(itemIds: [String], in projectStore: ProjectStore) async -> ResearchTextRefusal? {
+        for id in Self.itemsAndWhatTheyHold(itemIds, in: projectStore) {
+            if let refusal = await settledResearchTextRefusal(itemId: id, in: projectStore) { return refusal }
+        }
+        return nil
+    }
+
+    /// **The acting answer for a move's losses** (`move_research_item`, as
+    /// the binder asks ADR 0037's losing chapters): the first of `pieces`, in
+    /// tree order, whose research this Mac may not change.
+    func settledResearchTextRefusal(losing pieces: Set<String>,
+                                    in projectStore: ProjectStore) async -> ResearchTextRefusal? {
+        let homes = homes(in: projectStore)
+        return await settledRefusal(of: homes.pieceOrder.filter(pieces.contains), titled: homes)
+    }
+
+    /// `ids` and every item beneath them, ids only.
+    private static func itemsAndWhatTheyHold(_ ids: [String], in projectStore: ProjectStore) -> [String] {
+        var out: [String] = []
+        func walk(_ item: ResearchItem) {
+            out.append(item.id)
+            for child in item.children ?? [] { walk(child) }
+        }
+        for id in ids {
+            if let item = TreeWalk.find(id: id, in: projectStore.manifest.research) { walk(item) }
+        }
+        return out
+    }
+
+    /// The window's homes for `projectStore`'s manifest, cached.
+    private func homes(in projectStore: ProjectStore) -> ResearchHomes {
+        let manifest = projectStore.manifest
+        return researchHomesCache.homes(structure: manifest.structure, research: manifest.research,
+                                        projectType: manifest.type)
     }
 
     /// **The acting answer for a file no manifest item names** (Replace's

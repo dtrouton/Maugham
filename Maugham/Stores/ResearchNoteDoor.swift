@@ -1137,7 +1137,13 @@ extension DocumentStore {
         }
         // `decoding:` keeps a leading BOM, which `String(data:encoding:)` may drop.
         let text = String(decoding: bytes, as: UTF8.self)
-        guard case .saved = await saveResearchNote(itemId: itemId, text: text, restoring: version.name) else {
+        switch await saveResearchNote(itemId: itemId, text: text, restoring: version.name) {
+        case .saved: return
+        case .notSaved:
+            // The door's notice is the one thing said (RULING-65's refusal among them).
+            let title = projectStore.flatMap { $0.findResearchItem(id: itemId, in: $0.manifest.research)?.title }
+            throw ResearchTextRefusedAndSaid(title: title ?? "the note")
+        case .notSavedSilently, .changedSinceTheCallerRead:
             throw ResearchNoteRestoreError(message: "That version wasn’t restored; the note is as it was.")
         }
     }

@@ -827,6 +827,13 @@ extension ProjectStore {
             try refuseTrashing(item)
             titles.append(item.title)
         }
+        // A chapter's note this Mac may not change, or a group holding one,
+        // is not deleted (RULING-65 as amended 2026-11-30): refused before
+        // anything moves, said once.
+        if let ds = documentStore,
+           let refusal = await ds.settledResearchRemovalRefusal(itemIds: effective, in: self) {
+            throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+        }
         var entries: [TrashEntry] = []
         var trashed: [String] = []
         var removed: [String] = []
@@ -936,6 +943,10 @@ extension ProjectStore {
     private static func saying(_ refusal: Error, _ tail: String) -> String {
         if case .researchTextNotSaved(let title)? = refusal as? ProjectStoreError {
             return ProjectStoreError.couldNotSave(title) + tail
+        }
+        // The door said why; what the take-back left is still news, in the same words.
+        if let said = refusal as? ResearchTextRefusedAndSaid {
+            return ProjectStoreError.couldNotSave(said.title) + tail
         }
         var said = refusal.localizedDescription
         if said.hasSuffix(".") { said.removeLast() }

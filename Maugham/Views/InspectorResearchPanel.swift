@@ -98,7 +98,8 @@ struct InspectorResearchPanel: View {
                                             kind: versionsKind,
                                             noun: ResearchVersionsModel.noun(for: item, structure: store.manifest.structure,
                                                                              research: store.manifest.research),
-                                            readThrough: readThrough)
+                                            readThrough: readThrough,
+                                            researchRefusal: documentStore.researchTextRefusal(itemId: item.id, in: store))
                         .id(item.id)
                 }
                 if item.type != .group {
