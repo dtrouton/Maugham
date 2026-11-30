@@ -144,8 +144,10 @@ struct AnnotationWriter: Sendable {
     /// paragraph-level suggestion (no span) replaces the whole paragraph — the
     /// bare text already is that paragraph. Identical to the Mac's
     /// `Document.acceptAnnotation` (shared `SuggestionSplice`, cross-surface
-    /// contract). `currentParagraph` is the live paragraph text from the caller's
-    /// materialised map; nil falls back to `annotation.priorText`.
+    /// contract). The live paragraph is the judged read's own (`loaded`'s
+    /// derived paragraph, else `annotation.priorText`) whenever `loaded` is
+    /// given (#153 S4); `currentParagraph` is used only without one, and nil
+    /// falls back to `annotation.priorText`.
     ///
     /// For every other kind there is nothing to materialize, so `changes` is
     /// empty: a comment/query/craftNote accept must NOT fabricate a manuscript
@@ -193,7 +195,14 @@ struct AnnotationWriter: Sendable {
                 }
                 throw WriteError.malformedSuggestion(annotationId: annotation.id)
             }
-            let current = currentParagraph ?? annotation.priorText ?? ""
+            // #153 S4: with a judged read, the live paragraph is that read's
+            // own (the ops the guard verifies against), falling back as the
+            // Mac's `Document.acceptAnnotation` does; the caller's snapshot
+            // is used only where no read is given, so a Mac edit that synced
+            // in while the view sat open is never spliced over.
+            let current = loaded.map {
+                Deriver.derive(ops: $0.ops).paragraphs[pid] ?? annotation.priorText ?? ""
+            } ?? currentParagraph ?? annotation.priorText ?? ""
             // R-B (hardening 11-11 Task 5): the Mac's guard, from the same
             // Core plan — a suggestion whose splice is already in the text
             // (reopened over it after another device's archive or stet) is

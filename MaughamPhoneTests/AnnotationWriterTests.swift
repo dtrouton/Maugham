@@ -397,6 +397,45 @@ final class AnnotationWriterTests: XCTestCase {
             ops: ops + [accept], paragraphs: ["k7m3": edited]).first?.status, .accepted)
     }
 
+    /// #153 S4: the phone splices from the FRESH judged read's paragraph,
+    /// never the view's stale snapshot. A Mac edit synced in after the view
+    /// loaded; the caller's `currentParagraph` still holds the old text.
+    func test_makeAccept_splicesFromTheJudgedReadsParagraph_notTheCallersStaleOne() throws {
+        let stale = "The dark night."
+        let fresh = "The dark night, and the cold."
+        let span = SpanAnchorResolver.capture(in: stale, range: 4..<8)
+        XCTAssertEqual(span.quote, "dark", "premise")
+        let id = "01AS4CREATION"
+        let ops = [
+            Op(opId: "01AS40BOOT", docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+               device: "mac", session: "s", kind: .bootstrap,
+               changes: [Op.ParagraphChange(paragraphId: "k7m3", prior: nil, next: stale)],
+               sequence: ["k7m3"], provenance: Op.Provenance(sessionId: "s")),
+            Op(opId: id, docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+               device: "mac", session: "s", kind: .claudeSuggestion,
+               changes: [Op.ParagraphChange(paragraphId: "k7m3", prior: stale, next: "black")],
+               provenance: Op.Provenance(
+                   sessionId: "s", annotationBody: "b",
+                   spanQuote: span.quote, spanPrefix: span.prefix,
+                   spanSuffix: span.suffix, spanPosHint: span.posHint)),
+            Op(opId: "01AS4MACEDIT", docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+               device: "mac", session: "s", kind: .typingBurst,
+               changes: [Op.ParagraphChange(paragraphId: "k7m3", prior: stale, next: fresh)],
+               provenance: Op.Provenance(sessionId: "s")),
+        ]
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs["k7m3"], fresh, "premise: the fresh read")
+        let ann = try XCTUnwrap(AnnotationDeriver.derive(ops: ops, paragraphs: ["k7m3": stale])
+            .first { $0.id == id })
+
+        let accept = try makeWriter().makeAccept(
+            for: ann, currentParagraph: stale,
+            verifyingAgainst: .init(ops: ops, amendments: .honourEverything))
+
+        XCTAssertEqual(accept.changes, [Op.ParagraphChange(
+            paragraphId: "k7m3", prior: fresh, next: "The black night, and the cold.")],
+            "prior is the judged read's paragraph, and the Mac's edit survives")
+    }
+
     /// The history gate (fix round 2): a brand-new note whose surroundings
     /// already read as the replacement splices as written on the phone too.
     func test_makeAccept_aNeverAcceptedNote_whoseSurroundingsReadAsTheReplacement_splices() throws {
@@ -433,9 +472,11 @@ final class AnnotationWriterTests: XCTestCase {
         let open = try XCTUnwrap(AnnotationDeriver.derive(
             ops: [creation], paragraphs: ["k7m3": "Alpha SUGGESTED."]).first)
         let writer = makeWriter()
+        // The judged read holds the writer's hand-typed paragraph (#153 S4:
+        // the accept reads its paragraph from the read, not the caller).
+        let read = [handTyped("01ATYPED1BURST", "Alpha SUGGESTED."), creation]
         let accept = try writer.makeAccept(
-            for: open, currentParagraph: "Alpha SUGGESTED.",
-            verifyingAgainst: .init(ops: [creation], amendments: .honourEverything))
+            for: open, verifyingAgainst: .init(ops: read, amendments: .honourEverything))
         XCTAssertEqual(accept.changes, [], "premise: status-only")
         let ops = [creation, accept]
         let accepted = try XCTUnwrap(AnnotationDeriver.derive(
@@ -466,10 +507,20 @@ final class AnnotationWriterTests: XCTestCase {
             ops: [creation], paragraphs: ["k7m3": "Alpha SUGGESTED."]).first)
 
         let accept = try makeWriter().makeAccept(
-            for: ann, currentParagraph: "Alpha SUGGESTED.",
-            verifyingAgainst: .init(ops: [creation], amendments: .honourEverything))
+            for: ann, verifyingAgainst: .init(
+                ops: [handTyped("01TYPED1BURST", "Alpha SUGGESTED."), creation],
+                amendments: .honourEverything))
 
         XCTAssertEqual(accept.changes, [])
+    }
+
+    /// The writer's own line putting `text` in the paragraph, as a judged
+    /// read carries it.
+    private func handTyped(_ opId: String, _ text: String) -> Op {
+        Op(opId: opId, docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+           device: "mac", session: "s", kind: .typingBurst,
+           changes: [Op.ParagraphChange(paragraphId: "k7m3", prior: "Alpha original.", next: text)],
+           provenance: Op.Provenance(sessionId: "s"))
     }
 
     /// Span-anchored (sub-paragraph) suggestion: the phone accept must SPLICE the

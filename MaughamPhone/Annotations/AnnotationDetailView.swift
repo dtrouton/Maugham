@@ -491,9 +491,6 @@ struct AnnotationDetailView: View {
             // empty accept (which would mark it accepted while materializing
             // nothing — silent data loss). Surface it as an alert.
             do {
-                // Pass the live paragraph so a span suggestion splices into the
-                // current text (shared SuggestionSplice; matches the Mac).
-                let currentParagraph = current.paragraphId.flatMap { paragraphs[$0] }
                 // Verify against a FRESH read (not the view's loaded snapshot):
                 // a withdraw that synced in while this view sat open must
                 // refuse the splice (RULING-33; same shared rule as the Mac).
@@ -502,9 +499,9 @@ struct AnnotationDetailView: View {
                 // note deletes nothing, on the Mac or here.
                 let fresh = (try? await AnnotationLoading.loadJudged(
                     docId: docId, from: await postures.judgingStore(for: projectURL))) ?? loaded
-                try await writer.accept(
-                    current, currentParagraph: currentParagraph,
-                    verifyingAgainst: fresh)
+                // The splice reads its paragraph from this same read (#153
+                // S4), never the view's snapshot, which can be stale.
+                try await writer.accept(current, verifyingAgainst: fresh)
             } catch AnnotationWriter.WriteError.malformedSuggestion {
                 errorMessage = "This suggestion is malformed and can’t be applied."
                 throw CancelledWrite()

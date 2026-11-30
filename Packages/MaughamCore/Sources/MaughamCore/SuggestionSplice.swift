@@ -140,7 +140,14 @@ public enum SuggestionSplice {
     ///    honoured lifecycle lines), the accept is status-only: the splice
     ///    is not applied a second time after an edit elsewhere in the
     ///    paragraph, whatever brought it back.
-    /// 3. Otherwise the span is re-resolved as ever (`attempt`); a computed
+    /// 3. If the note's own history says its splice is live
+    ///    (`spliceIsLiveForSpan`) and steps 1 and 2 did not find it in
+    ///    place, the accept is status-only and the span is NOT re-resolved
+    ///    (#153 S1, D4): the splice replaced the quote, so a re-resolve can
+    ///    only land on another occurrence or a fuzzy near-match and write
+    ///    there. A writer who removed the applied text by hand gets an
+    ///    accepted mark over their own words, which they can see.
+    /// 4. Otherwise the span is re-resolved as ever (`attempt`); a computed
     ///    paragraph equal to the live one (the writer typed the suggestion
     ///    themselves) is status-only too, since there is nothing to write.
     public static func planAccept(
@@ -164,10 +171,27 @@ public enum SuggestionSplice {
             || spliceLive(annotationId: annotationId, ops: ops, amendments: amendments) {
             return .statusOnly
         }
+        if spliceIsLiveForSpan(annotationId: annotationId, span: span, ops: ops,
+                               amendments: amendments) {
+            return .statusOnly
+        }
         switch attempt(suggestion: bare, span: span, to: current) {
         case .anchorLost: return .anchorLost
         case .applied(let next): return next == current ? .statusOnly : .splice(next: next)
         }
+    }
+
+    /// **Is this span suggestion already applied, as far as its own history
+    /// knows?** (#153 S1, `planAccept` step 3.) True iff `span` carries a
+    /// quote and `spliceLive` holds. A paragraph-level suggestion (no span)
+    /// is never asked: its bare text is the whole paragraph, so `attempt`
+    /// cannot land anywhere else.
+    public static func spliceIsLiveForSpan(
+        annotationId: String, span: SpanAnchor?, ops: [Op],
+        amendments: AnnotationAmendments
+    ) -> Bool {
+        guard let span, !span.quote.isEmpty else { return false }
+        return spliceLive(annotationId: annotationId, ops: ops, amendments: amendments)
     }
 
     /// True iff the note's splice is in the live paragraph `paragraphId`
@@ -301,7 +325,9 @@ public enum SuggestionSplice {
     /// before the resolved "dark"). Applying the suggestion there would put
     /// the replacement inside itself ("very very dark"). Only a replacement
     /// that contains its own quote can be found this way; one that does not
-    /// is caught by `isAppliedInPlace`, or its anchor is lost.
+    /// ("dark" → "black") is caught by `isAppliedInPlace` while the splice
+    /// is the paragraph's text, and otherwise by `planAccept`'s step 3
+    /// (`spliceIsLiveForSpan`), which never re-resolves a live splice.
     ///
     /// It never fires for a replacement standing ELSEWHERE in the paragraph:
     /// "It was dark, very dark." anchored on the first "dark" resolves to the

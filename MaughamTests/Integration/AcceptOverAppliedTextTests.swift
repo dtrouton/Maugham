@@ -222,23 +222,47 @@ final class AcceptOverAppliedTextTests: XCTestCase {
 
     /// The refusal stays where the splice is NOT in place: the writer rewrote
     /// the paragraph after the reopen, so the quote is truly gone (RULING-5).
-    func test_aSpanWhoseQuoteTheWriterRewroteAway_stillRefuses() async throws {
+    /// The writer rewrote a LIVE splice away (the race, then a rewrite):
+    /// the note's history says its splice is live, so the accept is
+    /// status-only and the span is never re-resolved (#153 S1, D4). The
+    /// writer's text stands and the note reads accepted, which they can see.
+    func test_aSpanWhoseQuoteTheWriterRewroteAway_isAcceptedStatusOnly_andTheTextStands() async throws {
         let r = try await raceThenReopen(
             "AOAT-span-gone", peer: .claudeArchive,
             original: "The night was very dark and cold.", suggestion: "pitch black",
             span: SpanAnchor(quote: "very dark", prefix: "was ", suffix: " and", posHint: 14))
         r.doc.setParagraph(id: r.pid, text: "Rain fell all evening.")
         try await r.doc.flushBurstNow()
-        let before = r.doc.opLogSnapshot.count
 
-        do {
-            try await r.doc.acceptAnnotation(id: r.id)
-            XCTFail("expected anchor lost")
-        } catch AnnotationAcceptError.suggestionAnchorLost {}
+        try await r.doc.acceptAnnotation(id: r.id)
 
-        XCTAssertEqual(r.doc.opLogSnapshot.count, before, "nothing appended")
+        XCTAssertEqual(accepts(r.doc, r.id).last?.changes, [], "status only")
         XCTAssertEqual(r.doc.paragraph(id: r.pid), "Rain fell all evening.")
-        XCTAssertEqual(status(r.doc, r.id), .open)
+        XCTAssertEqual(status(r.doc, r.id), .accepted)
+        await r.doc.close()
+    }
+
+    /// #153 S1, the issue's repro: "dark" → "black" on the FIRST "dark".
+    /// After the race and an edit elsewhere, the first "dark" is gone (the
+    /// splice replaced it) and a re-resolve would land on the second. The
+    /// accept is status-only, and the second "dark" is never rewritten.
+    func test_aLiveSpliceWhoseReplacementLacksItsQuote_isNeverSplicedIntoAnotherOccurrence() async throws {
+        let r = try await raceThenReopen(
+            "AOAT-other-occurrence", peer: .claudeArchive,
+            original: "The dark night; the dark sea.", suggestion: "black",
+            span: SpanAnchor(quote: "dark", prefix: "The ", suffix: " night", posHint: 4))
+        XCTAssertEqual(r.doc.paragraph(id: r.pid), "The black night; the dark sea.",
+                       "premise: open over its own splice")
+        r.doc.setParagraph(id: r.pid, text: "The black night; the dark ocean.")
+        try await r.doc.flushBurstNow()
+
+        try await r.doc.acceptAnnotation(id: r.id)
+
+        XCTAssertEqual(r.doc.paragraph(id: r.pid), "The black night; the dark ocean.",
+                       "the second \"dark\" is the writer's and stays")
+        XCTAssertEqual(accepts(r.doc, r.id).count, 2)
+        XCTAssertEqual(accepts(r.doc, r.id).last?.changes, [], "status only")
+        XCTAssertEqual(status(r.doc, r.id), .accepted)
         await r.doc.close()
     }
 

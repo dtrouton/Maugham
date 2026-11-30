@@ -125,7 +125,14 @@ final class SuggestionSpliceTests: XCTestCase {
         XCTAssertEqual(SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3", suggestion: "pitch black",
                                                    span: s, paragraph: "Rain fell.", ops: accepted,
                                         amendments: .honourEverything),
-                       .anchorLost, "the writer rewrote it: RULING-5's refusal stands")
+                       .statusOnly,
+                       "the writer rewrote a live splice away: status-only, never re-resolved (#153 S1, D4)")
+        let takenOut = accepted + [line("01B", .claudeAcceptRevert,
+                                        prior: "The night was pitch black and cold.", next: para)]
+        XCTAssertEqual(SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3", suggestion: "pitch black",
+                                                   span: s, paragraph: "Rain fell.", ops: takenOut,
+                                        amendments: .honourEverything),
+                       .anchorLost, "reverted, then rewritten: RULING-5's refusal stands")
     }
 
     func test_planAccept_isStatusOnlyWhenTheParagraphAlreadyReadsAsTheSuggestion() {
@@ -503,5 +510,82 @@ final class SuggestionSpliceTests: XCTestCase {
         XCTAssertEqual(plan(ordinaryEdited, [line("01B", .claudeArchive), line("01C", .annotationReopen)],
                             span: s),
                        .splice(next: "The night was very very dark and bitter cold."))
+    }
+
+    // MARK: - #153 S1: a live splice is never re-resolved (D4)
+
+    /// "dark" → "black" on the FIRST "dark": the replacement does not contain
+    /// its quote, so `spanAlreadyApplied` can never fire for it.
+    private let twoDarks = "The dark night; the dark sea."
+    private let twoDarksApplied = "The black night; the dark sea."
+
+    private func blackPlan(_ paragraph: String, _ ops: [Op]) -> SuggestionSplice.AcceptPlan {
+        SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3",
+                                    suggestion: "black", span: span("dark", in: twoDarks),
+                                    paragraph: paragraph, ops: ops,
+                                    amendments: .honourEverything)
+    }
+
+    /// Accept (text-carrying) → a peer's archive → the pane's Reopen → an
+    /// edit elsewhere in the paragraph, `paragraph` being the edit's result.
+    private func raced(to paragraph: String) -> [Op] {
+        [line("01A", .claudeAccept, prior: twoDarks, next: twoDarksApplied),
+         line("01B", .claudeArchive),
+         line("01C", .annotationReopen),
+         textOp("01D", .typingBurst, prior: twoDarksApplied, next: paragraph)]
+    }
+
+    /// The issue's repro: the anchor's first "dark" is gone (the splice
+    /// replaced it), so re-resolving lands on the SECOND "dark".
+    func test_planAccept_aLiveSplice_isNeverReResolvedOntoAnotherOccurrence() {
+        let edited = "The black night; the dark ocean."
+        let ops = raced(to: edited)
+        let s = span("dark", in: twoDarks)
+        XCTAssertFalse(SuggestionSplice.isAppliedInPlace(annotationId: "01NOTE", paragraphId: "k7m3",
+                                                         paragraph: edited, ops: ops),
+                       "premise: the edit elsewhere means the accept's text is not in place")
+        XCTAssertFalse(SuggestionSplice.spanAlreadyApplied(suggestion: "black", span: s, paragraph: edited),
+                       "premise: the replacement does not contain its quote")
+        XCTAssertTrue(SuggestionSplice.spliceLive(annotationId: "01NOTE", ops: ops,
+                                                  amendments: .honourEverything),
+                      "premise: the note's history says its splice is live")
+        XCTAssertEqual(SuggestionSplice.attempt(suggestion: "black", span: s, to: edited),
+                       .applied("The black night; the black ocean."),
+                       "premise: a re-resolve would splice the second \"dark\"")
+        XCTAssertEqual(blackPlan(edited, ops), .statusOnly)
+    }
+
+    /// The same history where no "dark" is left but a fuzzy (bigram)
+    /// near-match stands elsewhere: never spliced into it.
+    func test_planAccept_aLiveSplice_isNeverReResolvedOntoAFuzzyNearMatch() {
+        let edited = "The black night; the stark sea."
+        let ops = raced(to: edited)
+        XCTAssertFalse(edited.contains("dark"), "premise: no exact match left")
+        guard case .applied(let wrong) = SuggestionSplice.attempt(
+            suggestion: "black", span: span("dark", in: twoDarks), to: edited) else {
+            return XCTFail("premise: the resolver finds a fuzzy near-match")
+        }
+        XCTAssertNotEqual(wrong, edited, "premise: a re-resolve would rewrite the near-match")
+        XCTAssertEqual(blackPlan(edited, ops), .statusOnly)
+    }
+
+    /// Controls: the gate is the note's own history, nothing else.
+    func test_planAccept_aSpanNotLive_stillSplices() {
+        XCTAssertEqual(blackPlan(twoDarks, []), .splice(next: twoDarksApplied), "a first accept")
+        let reverted = [line("01A", .claudeAccept, prior: twoDarks, next: twoDarksApplied),
+                        line("01B", .claudeAcceptRevert, prior: twoDarksApplied, next: twoDarks)]
+        XCTAssertEqual(blackPlan(twoDarks, reverted), .splice(next: twoDarksApplied),
+                       "after a text-carrying Revert")
+        XCTAssertEqual(blackPlan("The dark night; the dark ocean.", reverted),
+                       .splice(next: "The black night; the dark ocean."),
+                       "after a Revert and an edit elsewhere")
+        let para = "It was dark, very dark."
+        let second = SpanAnchorResolver.capture(in: para, range: 18..<22)
+        XCTAssertEqual(SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3",
+                                                   suggestion: "very dark", span: second,
+                                                   paragraph: para, ops: [],
+                                                   amendments: .honourEverything),
+                       .splice(next: "It was dark, very very dark."),
+                       "the coincidence shape, never accepted")
     }
 }
