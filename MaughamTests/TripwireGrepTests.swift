@@ -15651,6 +15651,8 @@ extension TripwireGrepTests {
     /// here has no CSV-specific spelling; `renderResearch` is the census's
     /// grip on it.
     static let researchTableWriteSites: [String: [String: Int]] = [
+        // The one raw `keep` caller is `keepAndPrune` itself, inside MaughamCore.
+        ".keep(priorBytes:": [:],
         ".keepAndPrune(priorBytes:": ["type:ResearchTableHost": 1, "type:ResearchNoteDoor": 1],
         ".performFileSave(": [
             "type:ResearchTableHost": 1,
@@ -15683,9 +15685,10 @@ extension TripwireGrepTests {
         let dir = TestTemp.root.appendingPathComponent("research-write-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try """
-        // A comment may name .keepAndPrune(priorBytes: and .performFileSave( and TableCSV.renderResearch( freely.
+        // A comment may name .keep(priorBytes: and .keepAndPrune(priorBytes: and .performFileSave( and TableCSV.renderResearch( freely.
         func performFileSave(path: String, text: String) async throws {}
         let fine = keepTheOutsideVersion(data, of: item, at: path)
+        let raw = try versions.keep(priorBytes: data, priorSidecar: nil, writtenBy: .writer, itemId: id, device: d, at: now)
         let v = try versions.keepAndPrune(priorBytes: data, priorSidecar: nil, writtenBy: .writer, itemId: id, device: d, at: now, restoring: nil)
         try await store.performFileSave(path: csvPath, text: TableCSV.renderResearch(table, locale: l, names: n))
         """.write(to: dir.appendingPathComponent("AnotherTableWriter.swift"), atomically: true, encoding: .utf8)

@@ -65,11 +65,11 @@ Every file in `Maugham/Stores/` appears once.
 - `StatementProposalStore.swift` — staged brief and visual-language proposals.
 - `TranslationRoundStore.swift` — translation rounds: the ring, each piece's latest.
 - `ProjectFactory.swift` — new projects on disk (Novel/Screenplay/Short Story seeds, and a Report in either prose shape, writing only `profile`; a profile on any other kind throws `profileNotOffered` before anything is written). Tripwire 52 (starter).
-- `SampleProjectBuilder.swift` — materializes a bundled sample project.
+- `SampleProjectBuilder.swift` — builds the bundled sample project.
 - `ProjectSearchEngine.swift` — the walk behind project search.
 - `ResearchKindInference.swift` — file extension → `ResearchItem.AssetKind` (a CSV or TSV is a table).
-- `ResearchNoteDoor.swift` — the note door (`saveResearchNote`, `scheduleNoteSave`, `researchNoteWasRead`, `researchNoteReloadCount`, `researchNoteItem(atPath:)`, `fileMayHaveChanged` while `holdResearchNoteOpen`) and `ResearchTextRole.of`, the role-first note-or-card predicate.
-- `ResearchSaveWords.swift` — shared words, delay.
+- `ResearchNoteDoor.swift` — the note door; `ResearchTextRole.of`, role-first note-or-card.
+- `ResearchSaveWords.swift` — the “…wasn’t / was saved” sentences and save delay both doors share
 - `WikiLinkProject.swift` — the title-resolving protocol; `WikiLinkRewriter.swift` — rewrites `[[Title]]` in a body.
 - `PersonKeyAccess.swift` — the one production construction of a `PersonKeyStore`. Tripwire 53.
 - `ICloudShareMetadataReader.swift` — Mac alias for Core's `FileURLShareMetadataReader`.
