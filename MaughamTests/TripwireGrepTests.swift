@@ -15964,29 +15964,32 @@ extension TripwireGrepTests {
 
     // MARK: - A Research note's text is written over through the note door (note versions plan 2, Task 4)
 
-    /// **The production callers of the note door, by type and count.**
+    /// **The production callers of the note door, by type.**
     /// `DocumentStore.saveResearchNote` keeps the text a write replaces as a
     /// version and has an open editor reload; every writer of an existing
     /// note's text outside the editor calls it (the editor's own debounced
     /// save is `scheduleNoteSave`). Palette cards are the door's too since
     /// 2026-11-11, so each caller below writes a note's or a card's text:
-    /// - `type:ProjectStore` × 4 — the rename's link sweep
+    /// - `type:AddNoteTool` — `add_note`'s body, into the note it just made.
+    /// - `type:InboxStore` — a text capture's promotion.
+    /// - `type:LetterKeep` — a kept letter's body, as the assistant's.
+    /// - `type:ProjectStore` — the rename's link sweep
     ///   (`propagateWikiLinkRename`), Replace (`writeReplacedResearchText`,
     ///   both verbs), a moved or renamed note's asset refs
     ///   (`rewriteMovedNoteAssetRefs`), and the palette funnel
     ///   (`paletteCoordinatedWrite`: every card writer but the card editor).
-    /// - `type:PromotionPerformer` × 1 — `write(_:over:at:)`: a Rewrite, a
-    ///   new note's body, a line's link, an accepted offer's links.
-    /// - `type:UpdateNoteTool` × 1 — the assistant's `update_note` (ADR 0034).
-    /// - `type:LetterKeep` × 1 — a kept letter's body, as the assistant's.
+    /// - `type:PromotionPerformer` — `write(_:over:at:)`: a Rewrite, a new
+    ///   note's body, a line's link, an accepted offer's links.
+    /// - `type:UpdateNoteTool` — the assistant's `update_note` (ADR 0034).
     /// A new caller is a new writer of note text: name it here. The census
-    /// sees the `.saveResearchNote(` spelling only; a bare call from inside a
-    /// `DocumentStore` extension would escape it.
+    /// sees the `.saveResearchNote(` spelling only. The known escape is the
+    /// restore (`restoreResearchNote`), which is a bare call from inside a
+    /// `DocumentStore` extension; it is counted nowhere else.
     ///
     /// `researchTypedSaveCallers` is the door's other spelling, the writer's
     /// own typed save of a card (`.saveTypedResearchText(`, one version per
-    /// editing run): `type:ProjectStore` × 1, the palette funnel's `typed`
-    /// arm, which only the card editor asks for.
+    /// editing run): the palette funnel's `typed` arm, which only the card
+    /// editor asks for.
     static let researchNoteDoorCallers: [String: Int] = [
         "type:AddNoteTool": 1,
         "type:InboxStore": 1,
@@ -16123,40 +16126,38 @@ extension TripwireGrepTests {
     /// version. Each carries `// raw-research-text: <why>` on its line, and
     /// is one of two kinds:
     /// - `create` — a brand-new note's empty file: nothing is replaced.
-    /// - `no-door fallback` — a writer whose store was never given a
-    ///   `DocumentStore` (a load-only context): it asks
-    ///   `ProjectStore.rawNoteWriteWithNoDoor()` first, and a store that had
-    ///   one and lost it (teardown) refuses rather than reach this line.
+    /// - `no-door fallback` — the ONE writer, `ProjectStore.writeResearchTextWithoutDoor`
+    ///   (#156 N4): it asks `rawNoteWriteWithNoDoor()` for a note's text, the
+    ///   Core research-root rule and `SafeRelativePath`, so a store that had a
+    ///   `DocumentStore` and lost it (teardown) refuses. Its callers are
+    ///   `noDoorWriterCallers`.
     /// A new raw write of note text is either named here, with its kind and
     /// marker, or goes through the note door (`saveResearchNote`).
     static let rawResearchTextWrites: [String: Int] = [
-        "AddNoteTool.swift": 1,                    // no-door fallback — `add_note`'s body
-        "InboxStore.swift": 1,                     // no-door fallback — a text capture's promotion
-        "LetterKeep.swift": 1,                     // no-door fallback — a kept letter's body
-        "PromotionPerformer.swift": 1,             // no-door fallback — `write(_:toPath:of:)`
         "ProjectStore+CollectionPieces.swift": 1,  // create — a piece's new research note, empty
-        "ProjectStore+Palette.swift": 1,           // no-door fallback — the palette funnel
         "ProjectStore+Research.swift": 1,          // create — a new note's empty file
-        "ProjectStore+ResearchMove.swift": 1,      // no-door fallback — a moved note's asset refs
-        "ProjectStore+Search.swift": 1,            // no-door fallback — Replace (also a file no item names: it has no door)
-        "ProjectStore+Structure.swift": 1,         // no-door fallback — the rename's link sweep
+        "ProjectStore.swift": 1,                   // no-door fallback — the one writer
+    ]
+
+    /// **The callers of the one no-door writer, by type** — each folds its
+    /// own gate, root check and resolve into it. `type:ProjectStore` also
+    /// counts the writer's own declaration: the Replace write (a note, and a
+    /// file no item names), the palette funnel, a moved note's asset refs and
+    /// the rename's link sweep call it.
+    static let noDoorWriterCallers: [String: Int] = [
+        "type:AddNoteTool": 1,
+        "type:InboxStore": 1,
+        "type:LetterKeep": 1,
+        "type:ProjectStore": 6,
+        "type:PromotionPerformer": 1,
     ]
 
     /// **Every call of the one question** (`ProjectStore.rawNoteWriteWithNoDoor()`)
-    /// by file: each raw fallback that writes a note's text with no door asks
-    /// it first, so a store that had a `DocumentStore` and lost it refuses.
-    /// A file carrying a `// raw-research-text: no-door fallback` marker is
-    /// here with as many calls as it has markers
-    /// (`test_everyNoDoorFallbackAsksTheQuestion`).
+    /// by file: the one writer asks it, so a store that had a `DocumentStore`
+    /// and lost it refuses. It carries the `// raw-research-text: no-door
+    /// fallback` marker (`test_everyNoDoorFallbackAsksTheQuestion`).
     static let rawNoteWriteQuestionSites: [String: Int] = [
-        "AddNoteTool.swift": 1,
-        "InboxStore.swift": 1,
-        "LetterKeep.swift": 1,
-        "ProjectStore+Palette.swift": 1,
-        "ProjectStore+ResearchMove.swift": 1,
-        "ProjectStore+Search.swift": 1,
-        "ProjectStore+Structure.swift": 1,
-        "PromotionPerformer.swift": 1,
+        "ProjectStore.swift": 1,
     ]
     static let noDoorFallbackMarker = "raw-research-text: no-door fallback"
 
@@ -16185,6 +16186,37 @@ extension TripwireGrepTests {
             }
         }
         return (calls, markers)
+    }
+
+    func test_theNoDoorWritersCallersAreExactlyTheNamedList() throws {
+        let (found, unresolved) = try countedListFound(
+            of: "writeResearchTextWithoutDoor(", keyedLike: Self.noDoorWriterCallers, in: admissionRoots)
+        XCTAssertTrue(unresolved.isEmpty, "noDoorWriterCallers: \(unresolved)")
+        XCTAssertEqual(found, Self.noDoorWriterCallers,
+            "The callers of `writeResearchTextWithoutDoor` moved. It is the one raw write of "
+            + "Research text with no door; name the new caller in `noDoorWriterCallers`. "
+            + "Found: \(found.sorted(by: { $0.key < $1.key }))")
+    }
+
+    /// The caller census fires: a planted caller is counted under its type, a
+    /// comment naming the writer is not, and the planted list is not the real one.
+    func test_theNoDoorWriterCensusFiresOnAPlantedCaller() throws {
+        let dir = TestTemp.root.appendingPathComponent("nodoor-census-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try """
+        extension ProjectStore {
+            // writeResearchTextWithoutDoor( in a comment is no call
+            func sneak(_ text: String) throws {
+                try writeResearchTextWithoutDoor(text, toPath: "research/a.md", kind: .noteText)
+            }
+        }
+        """.write(to: dir.appendingPathComponent("ProjectStore+Planted.swift"), atomically: true, encoding: .utf8)
+        let (found, unresolved) = try countedListFound(
+            of: "writeResearchTextWithoutDoor(", keyedLike: ["type:ProjectStore": 1], in: [dir])
+        XCTAssertEqual(unresolved, [])
+        XCTAssertEqual(found, ["type:ProjectStore": 1])
+        XCTAssertNotEqual(found, ["type:ProjectStore": Self.noDoorWriterCallers["type:ProjectStore"]!])
     }
 
     func test_everyNoDoorFallbackAsksTheQuestion() throws {
@@ -16236,6 +16268,7 @@ extension TripwireGrepTests {
         "ProjectStore+CollectionPieces.swift": 4,  // a new piece's empty manuscript file, its link files, the manifest
         "ProjectStore+FigureResearch.swift": 4,    // a figure's held bytes (×2), a figure table's CSV and its sidecar
         "ProjectStore+Research.swift": 2,          // a staged table's bytes, a table's sidecar
+        "ProjectStore.swift": 3,                   // the manifest and its shadow (the no-door writer's own line is the marked one)
         "ProjectStore+StatementAdoption.swift": 1, // an adopted statement's file
         "ProjectStore+Structure.swift": 2,         // a new manuscript file's empty create, a staged manuscript's bytes
         "ResearchNoteDoor.swift": 2,               // the door's own write, and its record of who wrote last

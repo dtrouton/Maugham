@@ -327,11 +327,7 @@ extension ProjectStore {
         }
         // A store that had a DocumentStore and lost it (teardown) refuses
         // rather than write raw (#141 N6).
-        guard rawNoteWriteWithNoDoor() == .allowed else {
-            throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-        }
-        try text.write(  // palette-coordinated-write: fallback direct write for unit-test contexts (never given a documentStore); raw-research-text: no-door fallback
-            to: try resolvedProjectPathToChange(path), atomically: true, encoding: .utf8)
+        try writeResearchTextWithoutDoor(text, toPath: path, kind: .noteText)
         return .written
     }
 

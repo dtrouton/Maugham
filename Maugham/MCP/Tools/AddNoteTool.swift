@@ -90,12 +90,8 @@ public enum AddNoteTool: MCPTool {
         } else {
             // Never given a store: the raw write. Lost it (teardown): refused,
             // never raw (#141 N6).
-            guard store.rawNoteWriteWithNoDoor() == .allowed else {
-                throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-            }
             if let path = created.path {
-                let absURL = try ProjectStore.resolvedProjectPathToChange(path, under: entry.url)
-                try params.body.write(to: absURL, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+                try store.writeResearchTextWithoutDoor(params.body, toPath: path, kind: .noteText)
             }
         }
 

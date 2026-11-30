@@ -1034,4 +1034,36 @@ extension ProjectStore {
     public func rawNoteWriteWithNoDoor() -> RawNoteWrite {
         hadADocumentStore ? .refused : .allowed
     }
+
+    /// **What a no-door write is for** (`writeResearchTextWithoutDoor`).
+    enum NoDoorWrite {
+        /// A note's or card's text in a store with no `DocumentStore`: a
+        /// store that had one and lost it (teardown) refuses.
+        case noteText
+        /// Replace in a file no item names: no door by nature, so it writes
+        /// with a `DocumentStore` present too.
+        case unnamedFile
+    }
+
+    /// **The one raw write of Research text with no door** (#156 N4; the
+    /// only `// raw-research-text: no-door fallback` line). Asks, in order:
+    /// for `.noteText`, `rawNoteWriteWithNoDoor()` (teardown refuses,
+    /// `noteWriteRefusedAsTheProjectCloses`); the Core research-root rule
+    /// (`ProjectStoreError.fileSystemError` naming the path, outside it);
+    /// `resolvedProjectPathToChange` (tripwire 58); then writes atomically.
+    ///
+    /// It does not ask the chapter's posture (RULING-65,
+    /// `DocumentStore.settledResearchTextRefusal`): that question is the
+    /// `DocumentStore`'s, and a store with no `DocumentStore` has no permit
+    /// to be narrowed by, so it is never reached in a narrowed book.
+    func writeResearchTextWithoutDoor(_ text: String, toPath path: String, kind: NoDoorWrite) throws {
+        if kind == .noteText, rawNoteWriteWithNoDoor() == .refused {
+            throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
+        }
+        guard ResearchRoots.isInsideAResearchRoot(path, structure: manifest.structure) else {
+            throw ProjectStoreError.fileSystemError("\(path) is not inside a research folder; nothing was written.")
+        }
+        let target = try resolvedProjectPathToChange(path)
+        try text.write(to: target, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+    }
 }

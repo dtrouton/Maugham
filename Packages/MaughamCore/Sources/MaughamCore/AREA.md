@@ -183,7 +183,8 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `TableCSV.swift` — a table as CSV: the clean values render, research copies that keep formulas, RFC 4180 reading with separator detection, and import with formulas resolved to ids.
 - `ResearchTableSidecar.swift` — what a Research table's CSV cannot hold, at `.maugham/research-tables/<item id>.json`: the parked figure it copies, its name, caption, header and total rows, and formats and widths by position; tolerant.
 - `ResearchNoteRecord.swift` — a Research note's current writer, at `.maugham/research-notes/<item id>.json`.
-- `ResearchItemFiles.swift` — the removal the note record and table sidecar share: `remove(forItems:in:)` for destroyed items, `sweepOrphans` by file age; an item in the Trash keeps both.
+- `ResearchRoots.swift` — the research-root predicate, shared.
+- `ResearchItemFiles.swift` — the removal the note record and table sidecar share: `remove(forItems:in:)`, `sweepOrphans`; a Trashed item keeps both.
 - `ResearchVersionStore.swift` — every save of a Research table or note keeps the prior bytes and sidecar, write-once per device (tripwire 17), at `.maugham/research-versions/<item id>/`; lists every device's, prunes (sparing the version just made and, for a restore, the one restored) and sweeps only its own; `ResearchWriter`.
 - `FigureOp.swift` — a figure op's content on the shared envelope (`Op.figure`): the figure kind, cell, structure, settings, image and research-pin changes, and which fields each figure op kind needs.
 - `FigureRecord.swift` — one figure in the manifest's `figures` registry: its id, name, kind, path and the piece it belongs to, which `DocumentClass.resolve` reads into the figure's class.

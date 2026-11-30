@@ -144,7 +144,7 @@ enum LetterKeep {
     static func keep(
         _ letter: Letter, run: CompilerRun, docId: String,
         editorName: String, store: ProjectStore,
-        write: (String, URL) throws -> Void = LetterKeep.atomicWrite
+        write: ((String, String) throws -> Void)? = nil
     ) async throws -> ResearchItem {
         let rendered = LetterMarkdown.render(
             letter, editorName: editorName,
@@ -172,24 +172,16 @@ enum LetterKeep {
         }
         // Never given a store: the raw write. Lost it (teardown): refused,
         // never raw (#141 N6).
-        guard store.rawNoteWriteWithNoDoor() == .allowed else {
-            throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-        }
         // `try`, not `try?`: a failed body write used to leave an EMPTY note
         // reported as a successful promotion on this store's other callers
         // (`InboxStore.promote`, M8-IN-001/002). Falsified by
         // `LetterKeepTests.test_aRefusedBodyWriteRefusesTheWholeKeep`.
-        try write(rendered.body, try store.resolvedProjectPathToChange(path))
+        if let write {
+            try write(rendered.body, path)
+        } else {
+            try store.writeResearchTextWithoutDoor(rendered.body, toPath: path, kind: .noteText)
+        }
         return created
-    }
-
-    /// The real write. Atomic, so a crash mid-write cannot leave a half-letter
-    /// where a whole one is claimed.
-    /// `nonisolated` because it touches nothing actor-bound and because the
-    /// isolation would otherwise ride into the parameter's function type,
-    /// which Swift 6 rejects at every call site that passes it as a value.
-    nonisolated static func atomicWrite(_ text: String, _ url: URL) throws {
-        try text.write(to: url, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback — a kept letter's body, into the note `keep` has just made empty
     }
 
     /// The whole verb, as the closure `LetterSection.onKeep` takes —
@@ -205,7 +197,7 @@ enum LetterKeep {
     static func handler(
         letter: Letter, run: CompilerRun?, docId: String,
         store: ProjectStore?, editorName: String,
-        write: @escaping (String, URL) throws -> Void = LetterKeep.atomicWrite,
+        write: ((String, String) throws -> Void)? = nil,
         onKept: @escaping (Kept) -> Void,
         onFailure: @escaping (String?) -> Void
     ) -> () -> Void {

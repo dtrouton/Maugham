@@ -80,7 +80,7 @@ final class InboxCharacterization: XCTestCase {
             encoding: .utf8)
         XCTAssertFalse(source.contains("try? (entry.inlineText ?? \"\").write("),
                        "the swallow is gone")
-        XCTAssertTrue(source.contains("try (entry.inlineText ?? \"\").write("),
+        XCTAssertTrue(source.contains("try projectStore.writeResearchTextWithoutDoor("),
                       "M8-IN-001: the write throws — a failed body write fails "
                       + "the promotion before the flip")
     }

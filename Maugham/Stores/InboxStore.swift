@@ -728,13 +728,9 @@ final class InboxStore {
             } else {
                 // Never given a store: the raw write. Lost it (teardown):
                 // refused before the flip, never raw (#141 N6).
-                guard projectStore.rawNoteWriteWithNoDoor() == .allowed else {
-                    throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-                }
                 if let path = created.path {
-                    let dest = try projectStore.resolvedProjectPathToChange(path)
-                    try (entry.inlineText ?? "").write(  // raw-research-text: no-door fallback
-                        to: dest, atomically: true, encoding: .utf8)
+                    try projectStore.writeResearchTextWithoutDoor(
+                        entry.inlineText ?? "", toPath: path, kind: .noteText)
                 }
             }
         case .image, .audio:

@@ -342,7 +342,7 @@ extension ProjectStore {
                     in: original, query: query, options: options,
                     replacement: replacement, clicked: clicked)
                 switch try await writeReplacedResearchText(updated, to: target, path: match.documentPath,
-                                                           url: url, expecting: read) {
+                                                           expecting: read) {
                 // The door said why: its notice is the one thing said.
                 case .written, .notSaved: break
                 case .changedSinceRead: throw ProjectStoreError.staleSearchMatch
@@ -614,7 +614,7 @@ extension ProjectStore {
     /// note in a store never given a `DocumentStore`. A note in a store that
     /// had one and lost it (teardown) throws rather than write raw (#141 N6).
     private func writeReplacedResearchText(_ text: String, to target: ResearchReplaceTarget,
-                                           path: String, url: URL,
+                                           path: String,
                                            expecting: ResearchNoteExpectation) async throws -> ResearchReplaceWrite {
         if case .note(let note) = target {
             if let ds = documentStore {
@@ -626,11 +626,12 @@ extension ProjectStore {
                 case .notSavedSilently: return .notSavedSilently
                 }
             }
-            guard rawNoteWriteWithNoDoor() == .allowed else {
-                throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-            }
+            try writeResearchTextWithoutDoor(text, toPath: path, kind: .noteText)
+        } else {
+            // A file no item names has no door by nature: it writes with a
+            // `DocumentStore` present too.
+            try writeResearchTextWithoutDoor(text, toPath: path, kind: .unnamedFile)
         }
-        try text.write(to: url, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
         return .written
     }
 
@@ -653,7 +654,7 @@ extension ProjectStore {
         // Nothing left to replace (the query is gone since the search): the
         // file is skipped and nothing is written.
         guard updated != original else { return }
-        switch try await writeReplacedResearchText(updated, to: target, path: path, url: url, expecting: read) {
+        switch try await writeReplacedResearchText(updated, to: target, path: path, expecting: read) {
         case .written: return
         // Moved, gone or changed since the read just above (#147 R2): nothing was written.
         case .changedSinceRead: throw ResearchReplaceSkip.changedSinceRead

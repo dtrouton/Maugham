@@ -64,9 +64,13 @@ enum ReadIcons {
     /// Whether a research asset is openable in the reader: only text-like
     /// documents (`.document`/nil kind with a real path). Images, PDFs, audio
     /// and links are listed but disabled — the reader renders text, not media.
-    static func isReadableResearch(_ item: ResearchItem) -> Bool {
+    /// The path must sit inside a research root (`ResearchRoots`, the one
+    /// spelling both apps share): a synced manifest's `.document` naming a
+    /// manuscript or a `.maugham/` file is not Research and is not listed.
+    static func isReadableResearch(_ item: ResearchItem, structure: [StructureItem]) -> Bool {
         guard item.type == .asset else { return false }
-        guard let path = item.path, !path.isEmpty else { return false }
+        guard let path = item.path, !path.isEmpty,
+              ResearchRoots.isInsideAResearchRoot(path, structure: structure) else { return false }
         switch item.kind {
         case .document, .none: return true
         case .image, .pdf, .audio, .link, .table: return false

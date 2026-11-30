@@ -161,8 +161,7 @@ extension ProjectStore {
     /// nil for anything else. THE containment predicate — CollectionResearchPane
     /// and derivedResearchItems must both use this (spec: derivation agreement).
     public nonisolated static func pieceResearchPrefix(for piece: StructureItem) -> String? {
-        guard piece.pieceKind == .loose, let piecePath = piece.path else { return nil }
-        return "\((piecePath as NSString).deletingLastPathComponent)/research/"
+        ResearchRoots.pieceResearchPrefix(for: piece)
     }
 
     /// Section roots for the binder pane's tree rendering: the top-level

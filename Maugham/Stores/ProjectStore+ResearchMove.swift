@@ -105,18 +105,14 @@ extension ProjectStore {
     nonisolated static func researchFolders(
         in structure: [StructureItem]
     ) -> [(prefix: String, pieceId: String)] {
-        structure.compactMap { piece in
-            guard piece.pieceKind == .loose else { return nil }
-            return pieceResearchPrefix(for: piece).map { ($0, piece.id) }
-        }
+        ResearchRoots.researchFolders(in: structure)
     }
 
     /// `researchScopePieceId(ofPath:structure:)` over folders already worked out.
     nonisolated static func researchScopePieceId(
         ofPath path: String?, in folders: [(prefix: String, pieceId: String)]
     ) -> String? {
-        guard let path, path.hasPrefix("pieces/") else { return nil }
-        return folders.first { path.hasPrefix($0.prefix) }?.pieceId
+        ResearchRoots.researchScopePieceId(ofPath: path, in: folders)
     }
 
     /// Drop ids that are descendants of another selected group — the group's
@@ -468,10 +464,7 @@ extension ProjectStore {
                 } else {
                     // Lost its store (teardown): refused, never raw (#141 N6);
                     // the best-effort rewrite logs the throw.
-                    guard rawNoteWriteWithNoDoor() == .allowed else {
-                        throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-                    }
-                    try text.write(to: url, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+                    try writeResearchTextWithoutDoor(text, toPath: path, kind: .noteText)
                     return .written
                 }
             })

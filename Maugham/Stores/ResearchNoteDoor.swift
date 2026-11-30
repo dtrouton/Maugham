@@ -51,21 +51,11 @@ enum ResearchTextRole: Equatable {
         return .note(path: path)
     }
 
-    /// **Whether `path` sits inside a research root** — the shared
-    /// `research/` folder, or a loose piece's own research folder (asked of
-    /// `ProjectStore.researchScopePieceId(ofPath:structure:)`, that root's one
-    /// spelling) — with no component that is empty or starts with "." (so
-    /// nothing under `.maugham/` or `.trash/`, no dotfile, no `..`). Compared
-    /// by component, so `research-old/x.md` is not inside `research/`; case
-    /// as written, as every research path Maugham mints is. The manifest is
-    /// synced, untrusted input (tripwire 58's reason): a `.document` item
-    /// naming the manuscript or the op log is never Research text.
+    /// **Whether `path` sits inside a research root** — the one spelling is
+    /// `ResearchRoots.isInsideAResearchRoot` in MaughamCore (the phone asks it
+    /// too, tripwire 19); this is the Mac's name for it.
     static func isInsideAResearchRoot(_ path: String, structure: [StructureItem]) -> Bool {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard components.count >= 2,
-              components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }) else { return false }
-        if components[0] == "research" { return true }
-        return ProjectStore.researchScopePieceId(ofPath: path, structure: structure) != nil
+        ResearchRoots.isInsideAResearchRoot(path, structure: structure)
     }
 
     /// **The path of the Research table `item` is, nil when it is not one

@@ -1092,12 +1092,9 @@ struct PromotionPerformer {
         }
         guard let ds = store.documentStore else {
             if requiringTheDoor { throw PromotionFailure.noteNotSaved(title: item.title) }
-            // A store that had a DocumentStore and lost it (teardown) refuses
-            // rather than write raw (#141 N6).
-            guard store.rawNoteWriteWithNoDoor() == .allowed else {
-                throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-            }
-            try await write(text, toPath: path, of: item)
+            // No `DocumentStore`: the one no-door writer. Its caller asked the
+            // role above; the writer asks the root again at the write.
+            try store.writeResearchTextWithoutDoor(text, toPath: path, kind: .noteText)
             return .written
         }
         switch await ds.saveResearchNote(itemId: item.id, text: text, expecting: expecting, from: store) {
@@ -1107,19 +1104,6 @@ struct PromotionPerformer {
         case .notSaved: throw ResearchTextRefusedAndSaid(title: item.title)
         case .notSavedSilently: throw PromotionFailure.noteNotSaved(title: item.title)
         }
-    }
-
-    /// Text with no `DocumentStore`, in a store never given one (a load-only
-    /// context such as a unit test; `rawNoteWriteWithNoDoor`): the direct
-    /// write, mirroring `ProjectStore+Palette.paletteCoordinatedWrite`'s
-    /// fallback. It keeps nothing.
-    private func write(_ text: String, toPath path: String, of item: ResearchItem) async throws {
-        // Its caller asked the role already; asked again at the write itself.
-        guard ResearchTextRole.isInsideAResearchRoot(path, structure: store.manifest.structure) else {
-            throw PromotionFailure.artifactIsADifferentKind(itemID: item.id, found: "outside Research")
-        }
-        try text.write(to: try store.resolvedProjectPathToChange(path),  // raw-research-text: no-door fallback
-                       atomically: true, encoding: .utf8)
     }
 
     /// What is already in the destination, for the paths that APPEND to it and
