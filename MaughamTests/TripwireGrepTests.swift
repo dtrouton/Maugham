@@ -13686,11 +13686,16 @@ final class TripwireGrepTests: XCTestCase {
     /// - `UpdateNoteTool` — before the door, so its error is the one thing said.
     /// - `CentreColumn` — the centre's `.research` mount, which locks the note.
     /// - `PulledUpView` — the pulled-up note's mount (the second editor).
+    /// - `ProjectStore` — a note's rename, before anything moves (its refs
+    ///   rewrite after the move would be refused), and the wiki-rename
+    ///   sweep, which says a refused chapter once rather than per note.
+    /// - `AddNoteTool` — a new note in a chapter's group, before it is made.
     /// A MISSING one is a route that writes, or an editor that offers typing,
     /// without asking; an EXTRA one is a new asker: name it here.
     static let researchTextRefusalCallers: [String: Int] = [
         "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
         "type:CentreColumn": 1, "type:PulledUpView": 1,
+        "type:ProjectStore": 2, "type:AddNoteTool": 1,
     ]
 
     /// The production uses of `.editResearch`: its probe arm in Core's

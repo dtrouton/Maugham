@@ -57,6 +57,24 @@ extension DocumentStore {
     /// with no home asks nothing and never waits.
     func settledResearchTextRefusal(itemId: String, in projectStore: ProjectStore) async -> ResearchTextRefusal? {
         guard let (homes, pieces) = chapterHomes(of: itemId, in: projectStore) else { return nil }
+        return await settledRefusal(of: pieces, titled: homes)
+    }
+
+    /// **The acting answer for a note not made yet** (`add_note`): the homes
+    /// a new note takes in `groupId` — `ResearchHomes.homes(at:)`, the move
+    /// oracle's answer to whose a row becomes where it lands; nobody's at the
+    /// Research root (nil). Asked before anything is created.
+    func settledResearchTextRefusal(forANewNoteIn groupId: String?,
+                                    in projectStore: ProjectStore) async -> ResearchTextRefusal? {
+        guard let groupId else { return nil }
+        let manifest = projectStore.manifest
+        let homes = researchHomesCache.homes(structure: manifest.structure, research: manifest.research,
+                                             projectType: manifest.type)
+        return await settledRefusal(of: homes.homes(at: .group(groupId)), titled: homes)
+    }
+
+    /// The first of `pieces` whose settled posture refuses the verb, named.
+    private func settledRefusal(of pieces: [String], titled homes: ResearchHomes) async -> ResearchTextRefusal? {
         for piece in pieces {
             let posture = await settledPosture(forDocId: piece, as: .author)
             if !posture.allows(.editResearch) {

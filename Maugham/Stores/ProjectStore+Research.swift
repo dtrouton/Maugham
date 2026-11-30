@@ -1176,6 +1176,14 @@ extension ProjectStore {
                 _ = try resolvedProjectPathToChange(oldPath)
                 if namesAFileOutsideResearch(oldItem) { throw ProjectStoreError.outsideResearch(title: oldItem.title) }
             }
+            // A chapter's note this Mac may not change (RULING-65) is not
+            // renamed: its file and `_assets` folder would move and sync, and
+            // the refs rewrite after them would be refused by the note door,
+            // leaving its picture links naming a folder that is gone.
+            if let ds = documentStore,
+               let refusal = await ds.settledResearchTextRefusal(itemId: id, in: self) {
+                throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+            }
             let affected = oldItem.path.map { [$0] } ?? []
             let renameBody: () async throws -> Void = { [self] in
                 if let result = try await renameResearchPath(

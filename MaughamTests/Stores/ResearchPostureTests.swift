@@ -373,4 +373,115 @@ final class ResearchPostureTests: XCTestCase {
         let ownCentre = ResearchCentreFixture.centre(store: book.store, documentStore: book.ds, itemID: own.id)
         XCTAssertFalse(ownCentre.locksTheNote, "the Mac's own chapter's note is editable")
     }
+    // MARK: - Review round: rename, the link sweep, add_note, the pulled-up lock
+
+    /// A note of `piece`'s with a picture in its `_assets` folder, its ref
+    /// naming the folder by the note's stem.
+    private func noteWithAPicture(_ book: Book, title: String, linkedTo piece: String) async throws -> ResearchItem {
+        let item = try await note(book, "", title: title, linkedTo: [piece])
+        let stem = ((try XCTUnwrap(item.path)) as NSString).deletingPathExtension
+        let folder = file("\(stem)_assets")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("a.png"))
+        let leaf = (stem as NSString).lastPathComponent
+        try "![](./\(leaf)_assets/a.png)\n".write(to: file(try XCTUnwrap(item.path)), atomically: true, encoding: .utf8)
+        return item
+    }
+
+    func test_renamingAnotherChaptersNoteIsRefusedBeforeAnythingMoves() async throws {
+        let book = try await openBook()
+        let item = try await noteWithAPicture(book, title: "Notes", linkedTo: Self.p)
+        let path = try XCTUnwrap(item.path)
+        let stem = (path as NSString).deletingPathExtension
+        let before = try text(of: item)
+
+        do {
+            try await book.store.updateResearchItem(id: item.id, title: "Renamed")
+            XCTFail("the rename must refuse")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "This is \u{201C}Chapter P\u{201D}\u{2019}s research. This Mac may not change it.")
+        }
+        let now = try XCTUnwrap(TreeWalk.find(id: item.id, in: book.store.manifest.research))
+        XCTAssertEqual(now.title, "Notes")
+        XCTAssertEqual(now.path, path, "the file did not move")
+        XCTAssertEqual(try text(of: now), before, "its refs are as they were")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file("\(stem)_assets/a.png").path),
+                      "the assets folder did not move")
+    }
+
+    func test_renamingThisMacsOwnChaptersNoteMovesItAndRewritesItsRefs() async throws {
+        let book = try await openBook()
+        let item = try await noteWithAPicture(book, title: "Notes", linkedTo: Self.q)
+
+        try await book.store.updateResearchItem(id: item.id, title: "Renamed")
+
+        let now = try XCTUnwrap(TreeWalk.find(id: item.id, in: book.store.manifest.research))
+        let stem = ((try XCTUnwrap(now.path)) as NSString).deletingPathExtension
+        XCTAssertNotEqual(now.path, item.path, "the file moved")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file("\(stem)_assets/a.png").path))
+        XCTAssertEqual(try text(of: now), "![](./\((stem as NSString).lastPathComponent)_assets/a.png)\n")
+    }
+
+    /// The rename's link sweep says a refused chapter once, not per note, and
+    /// still rewrites the Mac's own chapter's note.
+    func test_theLinkSweepSaysARefusedChapterOnce() async throws {
+        let book = try await openBook()
+        let first = try await note(book, "See [[Alpha]].\n", title: "First", linkedTo: [Self.p])
+        let second = try await note(book, "Also [[Alpha]].\n", title: "Second", linkedTo: [Self.p])
+        let own = try await note(book, "Mine: [[Alpha]].\n", title: "Mine", linkedTo: [Self.q])
+        let heard = listen()
+
+        _ = await book.store.propagateWikiLinkRename(excludeId: "nobody", oldTitle: "Alpha", newTitle: "Omega")
+
+        XCTAssertEqual(heard.notices, [
+            "The links in \u{201C}Chapter P\u{201D}\u{2019}s research weren\u{2019}t updated: \(Self.refusedP)."
+        ])
+        XCTAssertEqual(try text(of: first), "See [[Alpha]].\n")
+        XCTAssertEqual(try text(of: second), "Also [[Alpha]].\n")
+        XCTAssertEqual(try text(of: own), "Mine: [[Omega]].\n", "the Mac's own chapter's note is rewritten")
+    }
+
+    func test_addNoteIntoAnotherChaptersGroupIsRefusedBeforeAnythingIsMade() async throws {
+        let book = try await openBook()
+        let group = try await book.store.addResearchItem(parentId: nil, title: "Sam's", kind: nil)
+        try await book.store.linkResearch(researchId: group.id, toDocumentId: Self.p)
+        let ownGroup = try await book.store.addResearchItem(parentId: nil, title: "Mine", kind: nil)
+        try await book.store.linkResearch(researchId: ownGroup.id, toDocumentId: Self.q)
+        let heard = listen()
+        func add(_ parent: String) async throws {
+            let params = try JSONSerialization.data(withJSONObject: [
+                "project_id": book.id, "title": "Fresh", "body": "New.\n", "parent_group_id": parent])
+            _ = try await AddNoteTool.handle(paramsJSON: params, registry: book.registry)
+        }
+
+        let message = await refusal { try await add(group.id) }
+
+        XCTAssertEqual(message, "'Fresh' wasn\u{2019}t added: \(Self.refusedP).")
+        let refusedGroup = try XCTUnwrap(TreeWalk.find(id: group.id, in: book.store.manifest.research))
+        XCTAssertEqual(refusedGroup.children ?? [], [], "no note was made")
+        XCTAssertEqual(heard.notices, [], "the error is the one thing said")
+
+        try await add(ownGroup.id)
+        let mine = try XCTUnwrap(TreeWalk.find(id: ownGroup.id, in: book.store.manifest.research))
+        XCTAssertEqual(mine.children?.count, 1, "the Mac's own chapter's group takes a note")
+    }
+
+    /// The pulled-up note's second editor is locked as the centre's is
+    /// (`PulledUpView.researchInspector`, the builder its body uses).
+    func test_thePulledUpNoteIsLockedForAnotherChapter() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let own = try await note(book, "Mine.\n", title: "Mine", linkedTo: [Self.q])
+        func inspector(_ id: String) -> ResearchSubjectInspector {
+            PulledUpView.researchInspector(
+                id, showsPreview: false, readOnly: false, store: book.store, documentStore: book.ds,
+                figureTree: nil, editorControl: EditorControl(), readThrough: .writing,
+                window: nil, figureGridPresence: FigureGridPresence())
+        }
+
+        XCTAssertEqual(inspector(item.id).researchRefusal?.chapter, "Chapter P")
+        XCTAssertTrue(inspector(item.id).locksTheNote)
+        XCTAssertFalse(inspector(own.id).locksTheNote, "the Mac's own chapter's note is editable")
+    }
 }

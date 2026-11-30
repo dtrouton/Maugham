@@ -597,6 +597,21 @@ struct PulledUpView: View {
     }
 
     private func researchInspector(_ id: String, showsPreview: Bool, readOnly: Bool) -> some View {
+        Self.researchInspector(id, showsPreview: showsPreview, readOnly: readOnly, store: store,
+                               documentStore: documentStore, figureTree: figureTree,
+                               editorControl: editorControl, readThrough: readThrough,
+                               window: window, figureGridPresence: figureGridPresence)
+    }
+
+    /// **The pulled-up research item's inspector, as built** — a pure
+    /// builder, so a test reads the lock the second editor gets
+    /// (`ResearchSubjectInspector.locksTheNote`) without mounting anything.
+    static func researchInspector(
+        _ id: String, showsPreview: Bool, readOnly: Bool, store: ProjectStore,
+        documentStore: DocumentStore, figureTree: BinderTreeSectionsState?,
+        editorControl: EditorControl, readThrough: ReadThroughGate,
+        window: NSWindow?, figureGridPresence: FigureGridPresence
+    ) -> ResearchSubjectInspector {
         ResearchSubjectInspector(
             store: store, itemID: id,
             showsPreview: showsPreview, figureTree: figureTree,

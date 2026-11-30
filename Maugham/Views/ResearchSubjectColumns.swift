@@ -402,6 +402,8 @@ struct ResearchSubjectInspector: View {
     /// asked once by the mount: the second editor is locked under the
     /// centre's line.
     var researchRefusal: ResearchTextRefusal? = nil
+    /// Whether the pulled-up note's editor is locked: read-only, or the posture.
+    var locksTheNote: Bool { readOnly || researchRefusal != nil }
 
     var body: some View {
         if let itemID, let item = TreeWalk.find(id: itemID, in: store.manifest.research) {
@@ -484,7 +486,7 @@ struct ResearchSubjectInspector: View {
                     ResearchNoteEditor(
                         store: store, documentStore: documentStore, path: path,
                         itemId: item.id, previewVisible: false,
-                        lockEditing: readOnly || researchRefusal != nil, shareIsReadOnly: shareIsReadOnly,
+                        lockEditing: locksTheNote, shareIsReadOnly: shareIsReadOnly,
                         isSecondEditor: true)
                         .id(item.id)
                 }

@@ -109,6 +109,10 @@ public enum ProjectStoreError: Error, Equatable {
     /// (`ResearchTextRole.isInsideAResearchRoot`): a synced manifest naming
     /// the manuscript or a `.maugham/` file. Refused before any write.
     case outsideResearch(title: String)
+    /// A chapter's Research note this Mac may not change (RULING-65,
+    /// `DocumentStore.settledResearchTextRefusal`): refused before anything
+    /// moves. Says the line the locked editor shows.
+    case researchNotThisMacs(lockLine: String)
     /// The note door wrote nothing for this Research text (a palette card's
     /// save whose earlier version could not be kept, a file that would not
     /// read, a failed write: the door has already said why in a notice; or a
@@ -207,6 +211,8 @@ extension ProjectStoreError: LocalizedError {
             return "“\(relativePath)” isn’t a place inside this project: \(reason)"
         case .outsideResearch(let title):
             return "“\(title)” isn’t inside Research, so Maugham didn’t write it."
+        case .researchNotThisMacs(let lockLine):
+            return lockLine
         case .researchTextNotSaved(let title):
             return Self.couldNotSave(title) + ", so it is as it was."
         case .profileFromNewerBuild:

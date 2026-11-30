@@ -51,6 +51,14 @@ public enum AddNoteTool: MCPTool {
             }
         }
 
+        // A group a chapter holds whose research this Mac may not change
+        // (RULING-65): refused before anything is created, by the error
+        // alone, as `update_note` refuses.
+        if let ds = store.documentStore,
+           let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: params.parent_group_id, in: store) {
+            throw MCPError.invalidArgument("'\(params.title)' wasn\u{2019}t added: \(refusal.reason).")
+        }
+
         // Use the existing research-create path — creates an empty .md file
         // with slug dedup, manifest mutation, autosave behavior identical to
         // New Text Note in the binder.

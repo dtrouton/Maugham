@@ -788,6 +788,10 @@ extension ProjectStore {
         // an op. The flush first means the bodies read below hold every
         // queued edit.
         try? await documentStore?.flushPendingSave()
+        // Chapters whose research this Mac may not change (RULING-65) whose
+        // notes held a renamed link: said once each after the sweep, never
+        // once per note, and the door is not asked for them.
+        var researchLeftIn: [ResearchTextRefusal] = []
         for item in TreeWalk.collect(in: manifest.research,
                                      where: { $0.kind == .document }) {
             guard let path = item.path else { continue }
@@ -810,12 +814,19 @@ extension ProjectStore {
             // read and the door's is read and renamed again, once; a second
             // change is this loop's per-item failure, logged and skipped.
             var rewrite: (text: String, read: ResearchNoteExpectation)?
+            // Asked before the read, so the read still reaches the door with
+            // no await between.
+            let refused = await documentStore?.settledResearchTextRefusal(itemId: item.id, in: self)
             for attempt in 1...2 {
                 // An edit typed during this loop's earlier awaits is saved
                 // before the read, which reaches the door with no await between.
                 await documentStore?.settleResearchNoteEdits(itemId: item.id)
                 rewrite = Self.wikiRenameRead(noteURL, path: path, pairs: pairs)
                 guard let found = rewrite, let ds = documentStore else { break }
+                if let refused {
+                    if !researchLeftIn.contains(refused) { researchLeftIn.append(refused) }
+                    break
+                }
                 // A note or a palette card goes through the note door: what
                 // it held is kept as a version, and an editor open on it
                 // reloads rather than typing over the rewrite. Not saved is
@@ -853,6 +864,11 @@ extension ProjectStore {
                 projectStoreLog.error(
                     "Wiki-rename: research note \(path, privacy: .public) skipped: \(error.localizedDescription, privacy: .public)")
             }
+        }
+        for refusal in researchLeftIn {
+            MaughamEvent.postNotice(
+                "The links in \u{201C}\(refusal.chapter)\u{201D}\u{2019}s research weren\u{2019}t updated: \(refusal.reason).",
+                projectURL: url)
         }
         return RenameOutcome(linksLeftIn: linksLeftIn,
                              linksLeftWhilePromoting: linksLeftWhilePromoting)
