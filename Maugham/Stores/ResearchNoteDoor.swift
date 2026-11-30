@@ -680,8 +680,11 @@ final class ResearchNoteDoor {
                     // The writer typed over text written behind the editor
                     // that it never showed (#156 N1, D4): theirs is saved,
                     // the other is this version, and they are told once it lands.
-                    if Self.isTheWritersEdit(source), onDiskHash == state.writtenBehindTheEditor {
-                        notes[itemId]?.behindKeptForTheWriter = state.writtenBehindBy ?? .writer
+                    // The live entry, not `state` (taken before the keep's
+                    // await): an editor that reloaded meanwhile showed them.
+                    if Self.isTheWritersEdit(source), let live = notes[itemId],
+                       onDiskHash == live.writtenBehindTheEditor {
+                        notes[itemId]?.behindKeptForTheWriter = live.writtenBehindBy ?? .writer
                     }
                     kept = true
                     store.researchVersionsRevision += 1
@@ -747,7 +750,12 @@ final class ResearchNoteDoor {
         }
         if let behindBy = notes[itemId]?.behindKeptForTheWriter, Self.isTheWritersEdit(source) {
             notes[itemId]?.behindKeptForTheWriter = nil
-            MaughamEvent.postNotice(Self.typedOverTextWrittenBehind(item.title, by: behindBy),
+            let projectStore = owner ?? store.projectStore
+            let isCard = projectStore.map {
+                ResearchTextRole.of(item, structure: $0.manifest.structure, research: $0.manifest.research)
+                    == .paletteCard
+            } ?? false
+            MaughamEvent.postNotice(Self.typedOverTextWrittenBehind(item.title, by: behindBy, isCard: isCard),
                                     projectURL: projectURL)
         }
         wroteForTesting?(itemId, text)
@@ -922,13 +930,15 @@ final class ResearchNoteDoor {
 
     /// **What the writer is told when their save landed over text written
     /// behind the editor** (#156 N1, D4): their text was kept, the other is
-    /// a version. `writer` is who wrote the text behind them.
-    static func typedOverTextWrittenBehind(_ title: String, by writer: ResearchWriter) -> String {
+    /// a version. `writer` is who wrote the text behind them; `isCard` names
+    /// a palette card as one (the assistant never writes a card).
+    static func typedOverTextWrittenBehind(_ title: String, by writer: ResearchWriter,
+                                           isCard: Bool = false) -> String {
         switch writer {
         case .assistant:
             return "The assistant changed “\(title)” while you were typing. Your text was saved; the assistant’s is in the note’s Versions."
         case .writer:
-            return "“\(title)” was changed elsewhere in Maugham while you were typing. Your text was saved; the other change is in the note’s Versions."
+            return "“\(title)” was changed elsewhere in Maugham while you were typing. Your text was saved; the other change is in the \(isCard ? "card" : "note")’s Versions."
         }
     }
 

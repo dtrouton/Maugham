@@ -1734,4 +1734,46 @@ final class ResearchNoteDoorTests: XCTestCase {
             "“Notes”’s previous version couldn’t be kept; your edits were saved anyway.",
         ])
     }
+
+    /// A palette card's writer is told the other change is in the card's
+    /// Versions: the card editor's typed save over a `.writer` write it
+    /// never showed.
+    func test_typingACardOverAnotherWritersChangeUnseenNamesTheCardsVersions() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let card = try await projectStore.addPaletteCard(title: "Harbour", kind: .location)
+        store.researchNoteOpened(itemId: card.id)
+        try read(card, store, projectStore)
+        let replaced = await store.saveResearchNote(itemId: card.id, text: "Replaced.", by: .writer)
+        XCTAssertEqual(replaced, .saved(keptAVersion: false), "premise: the blank template keeps nothing")
+
+        let typed = await store.saveTypedResearchText(itemId: card.id, text: "Typed over it.")
+
+        XCTAssertEqual(typed, .saved(keptAVersion: true))
+        XCTAssertEqual(try text(of: card, projectStore), "Typed over it.")
+        XCTAssertEqual(heard.notices, [
+            "“Harbour” was changed elsewhere in Maugham while you were typing. Your text was saved; the other change is in the card’s Versions.",
+        ])
+    }
+
+    /// The editor reloaded the text written behind it while the writer's
+    /// save was in its keep: the save is over text the writer saw, so
+    /// nothing is said (the door asks its live state, not a copy taken
+    /// before the keep's await).
+    func test_aReloadDuringTheKeepOfTheWritersSaveSaysNothing() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        let gate = try await typeDuringADirectSave(item, pending: "Typed.", behind: "The assistant's.",
+                                                   by: .assistant, keystroke: "Typed, more.", store, projectStore)
+        store.researchNoteDoor.keepWillRunForTesting = { [weak store] in
+            store?.researchNoteWasRead(itemId: item.id, bytes: Data("The assistant's.".utf8))
+        }
+
+        await openAndAwaitTheTimer(gate, store)
+        store.researchNoteDoor.keepWillRunForTesting = nil
+
+        XCTAssertEqual(try text(of: item, projectStore), "Typed, more.")
+        XCTAssertEqual(heard.notices, [])
+    }
 }
