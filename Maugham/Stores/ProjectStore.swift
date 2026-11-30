@@ -1052,11 +1052,13 @@ extension ProjectStore {
     /// (`ProjectStoreError.fileSystemError` naming the path, outside it);
     /// `resolvedProjectPathToChange` (tripwire 58); then writes atomically.
     ///
-    /// It does not ask the chapter's posture (RULING-65,
-    /// `DocumentStore.settledResearchTextRefusal`): that question is the
-    /// `DocumentStore`'s, and a store with no `DocumentStore` has no permit
-    /// to be narrowed by, so it is never reached in a narrowed book.
-    func writeResearchTextWithoutDoor(_ text: String, toPath path: String, kind: NoDoorWrite) throws {
+    /// It does not ask the chapter's posture (RULING-65): that question is
+    /// the `DocumentStore`'s. For `.noteText` it is never reached in a
+    /// narrowed book (no `DocumentStore`, no permit). `.unnamedFile` runs
+    /// WITH a store, so its one caller (Replace) asks
+    /// `settledResearchTextRefusal(forUnnamedFileAt:)` first.
+    func writeResearchTextWithoutDoor(_ text: String, toPath path: String, kind: NoDoorWrite,
+                                      writing write: ((String, URL) throws -> Void)? = nil) throws {
         if kind == .noteText, rawNoteWriteWithNoDoor() == .refused {
             throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
         }
@@ -1064,6 +1066,11 @@ extension ProjectStore {
             throw ProjectStoreError.fileSystemError("\(path) is not inside a research folder; nothing was written.")
         }
         let target = try resolvedProjectPathToChange(path)
-        try text.write(to: target, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+        // `write` is a test seam standing in for the disk write, after the checks.
+        if let write {
+            try write(text, target)
+        } else {
+            try text.write(to: target, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+        }
     }
 }

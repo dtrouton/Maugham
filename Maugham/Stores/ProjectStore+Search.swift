@@ -323,6 +323,11 @@ extension ProjectStore {
         }
         do {
             if let url, let target {
+                // A file no item names, in a chapter's research this Mac may
+                // not change (RULING-65): refused once, in the lock line's words.
+                if let refusal = await rawReplaceRefusal(target, atPath: match.documentPath) {
+                    throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+                }
                 // The editor's queued edits land first, so the bytes read below
                 // are the newest and the write cannot be undone by a later save.
                 try? await documentStore?.flushPendingSave()
@@ -663,6 +668,16 @@ extension ProjectStore {
         }
     }
 
+    /// **The posture question for Replace's `.raw` target** — a file no item
+    /// names has no note door to ask it, so the owning chapter's settled
+    /// posture is asked here (`DocumentStore.settledResearchTextRefusal(forUnnamedFileAt:)`).
+    /// A note target is asked at the door; nothing without a `DocumentStore`.
+    private func rawReplaceRefusal(_ target: ResearchReplaceTarget,
+                                   atPath path: String) async -> ResearchTextRefusal? {
+        guard case .raw = target, let ds = documentStore else { return nil }
+        return await ds.settledResearchTextRefusal(forUnnamedFileAt: path, in: self)
+    }
+
     /// An edit of the note typed since the replace's flush is saved before
     /// its file is read (`settleResearchNoteEdits`). Nothing for a file that
     /// is not a note.
@@ -758,6 +773,11 @@ extension ProjectStore {
                 let url = try resolvedProjectPathToChange(path)
                 // Not Research text Maugham may change: left as it was, and named.
                 guard let target = researchReplaceTarget(at: path) else {
+                    leftAlone.append(matches[0].documentTitle)
+                    continue
+                }
+                // A chapter's research this Mac may not change: skipped and named.
+                if await rawReplaceRefusal(target, atPath: path) != nil {
                     leftAlone.append(matches[0].documentTitle)
                     continue
                 }

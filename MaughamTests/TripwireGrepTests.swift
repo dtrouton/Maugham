@@ -13690,12 +13690,14 @@ final class TripwireGrepTests: XCTestCase {
     ///   rewrite after the move would be refused), and the wiki-rename
     ///   sweep, which says a refused chapter once rather than per note.
     /// - `AddNoteTool` — a new note in a chapter's group, before it is made.
+    ///   `ProjectStore` also asks for Replace's file no item names
+    ///   (`rawReplaceRefusal`), which has no note door.
     /// A MISSING one is a route that writes, or an editor that offers typing,
     /// without asking; an EXTRA one is a new asker: name it here.
     static let researchTextRefusalCallers: [String: Int] = [
         "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
         "type:CentreColumn": 1, "type:PulledUpView": 1,
-        "type:ProjectStore": 2, "type:AddNoteTool": 1,
+        "type:ProjectStore": 3, "type:AddNoteTool": 1,
     ]
 
     /// The production uses of `.editResearch`: its probe arm in Core's

@@ -73,6 +73,21 @@ extension DocumentStore {
         return await settledRefusal(of: homes.homes(at: .group(groupId)), titled: homes)
     }
 
+    /// **The acting answer for a file no manifest item names** (Replace's
+    /// `.raw` target, which has no note door): the piece whose research
+    /// folder holds `path` (`ResearchRoots.researchScopePieceId`, the same
+    /// folder rule `ResearchHomes` reads) is its owner; a path in shared
+    /// Research has none and asks nothing.
+    func settledResearchTextRefusal(forUnnamedFileAt path: String,
+                                    in projectStore: ProjectStore) async -> ResearchTextRefusal? {
+        let manifest = projectStore.manifest
+        guard let piece = ResearchRoots.researchScopePieceId(
+            ofPath: path, structure: manifest.structure) else { return nil }
+        let homes = researchHomesCache.homes(structure: manifest.structure, research: manifest.research,
+                                             projectType: manifest.type)
+        return await settledRefusal(of: [piece], titled: homes)
+    }
+
     /// The first of `pieces` whose settled posture refuses the verb, named.
     private func settledRefusal(of pieces: [String], titled homes: ResearchHomes) async -> ResearchTextRefusal? {
         for piece in pieces {

@@ -144,7 +144,7 @@ enum LetterKeep {
     static func keep(
         _ letter: Letter, run: CompilerRun, docId: String,
         editorName: String, store: ProjectStore,
-        write: ((String, String) throws -> Void)? = nil
+        write: ((String, URL) throws -> Void)? = nil
     ) async throws -> ResearchItem {
         let rendered = LetterMarkdown.render(
             letter, editorName: editorName,
@@ -176,11 +176,8 @@ enum LetterKeep {
         // reported as a successful promotion on this store's other callers
         // (`InboxStore.promote`, M8-IN-001/002). Falsified by
         // `LetterKeepTests.test_aRefusedBodyWriteRefusesTheWholeKeep`.
-        if let write {
-            try write(rendered.body, path)
-        } else {
-            try store.writeResearchTextWithoutDoor(rendered.body, toPath: path, kind: .noteText)
-        }
+        try store.writeResearchTextWithoutDoor(
+            rendered.body, toPath: path, kind: .noteText, writing: write)
         return created
     }
 
@@ -197,7 +194,7 @@ enum LetterKeep {
     static func handler(
         letter: Letter, run: CompilerRun?, docId: String,
         store: ProjectStore?, editorName: String,
-        write: ((String, String) throws -> Void)? = nil,
+        write: ((String, URL) throws -> Void)? = nil,
         onKept: @escaping (Kept) -> Void,
         onFailure: @escaping (String?) -> Void
     ) -> () -> Void {

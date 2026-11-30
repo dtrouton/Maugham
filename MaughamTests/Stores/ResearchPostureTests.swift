@@ -484,4 +484,81 @@ final class ResearchPostureTests: XCTestCase {
         XCTAssertTrue(inspector(item.id).locksTheNote)
         XCTAssertFalse(inspector(own.id).locksTheNote, "the Mac's own chapter's note is editable")
     }
+
+    // MARK: - A file no item names (Replace's `.raw` target)
+
+    /// A collection of two loose pieces, Q (this Mac's) and P (somebody
+    /// else's), each with a file in its own research folder, plus one in shared
+    /// Research — all saying "fog".
+    private func openLooseBook() async throws -> Book {
+        let files = ["pieces/01-q/q.md": "Opening.\n", "pieces/02-p/p.md": "Opening.\n",
+                     "pieces/01-q/research/q.md": "The fog, Q.\n", "pieces/02-p/research/p.md": "The fog, P.\n",
+                     "research/shared.md": "The fog, shared.\n"]
+        for (path, text) in files {
+            let url = file(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        let manifest = ProjectManifest(
+            type: .collection, title: "T", author: "A", created: Date(), modified: Date(),
+            structure: [
+                StructureItem(id: Self.q, title: "Chapter Q", type: .document,
+                              path: "pieces/01-q/q.md", pieceKind: .loose),
+                StructureItem(id: Self.p, title: "Chapter P", type: .document,
+                              path: "pieces/02-p/p.md", pieceKind: .loose),
+            ],
+            research: [
+                ResearchItem(id: "r-q", title: "QNote", type: .asset, kind: .document, path: "pieces/01-q/research/q.md"),
+                ResearchItem(id: "r-p", title: "PNote", type: .asset, kind: .document, path: "pieces/02-p/research/p.md"),
+                ResearchItem(id: "r-s", title: "Shared", type: .asset, kind: .document, path: "research/shared.md"),
+            ])
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        try enc.encode(manifest).write(to: file(ProjectManifest.fileName))
+        try beAnAuthorOfQAlone()
+        let ds = try await DocumentStore.open(url: projectURL)
+        stores.append(ds)
+        let store = try await ProjectStore.load(from: projectURL)
+        store.documentStore = ds
+        ds.projectStore = store
+        let posture = await ds.settledPosture(forDocId: Self.p)
+        XCTAssertEqual(posture.reason, .notYourPiece, "premise: Chapter P is somebody else's")
+        await store.searchNow(query: "fog", options: SearchOptions())
+        XCTAssertEqual(store.currentSearch?.matches.map(\.documentPath).sorted(),
+                       ["pieces/01-q/research/q.md", "pieces/02-p/research/p.md", "research/shared.md"],
+                       "premise: one match in each note")
+        // A sync drops the three items after the search; the files stay on
+        // disk, and Replace now finds no item naming them (`.raw`).
+        store.manifest.research = []
+        return Book(ds: ds, store: store, registry: ProjectRegistry(), id: ProjectIdentifier.id(for: projectURL))
+    }
+
+    private func readFile(_ path: String) throws -> String { try String(contentsOf: file(path), encoding: .utf8) }
+
+    /// **Replace in a file no item names asks the owning chapter's posture**
+    /// (RULING-65): P's is refused with the lock line and left as it was. Q's
+    /// own and shared Research are rewritten by Replace All, below.
+    func test_aSingleReplaceInAnUnnamedFileAsksTheOwningChaptersPosture() async throws {
+        let book = try await openLooseBook()
+        let matches = try XCTUnwrap(book.store.currentSearch?.matches)
+        let p = try XCTUnwrap(matches.first { $0.documentPath == "pieces/02-p/research/p.md" })
+        do {
+            try await book.store.replaceMatch(p, with: "mist")
+            XCTFail("Replace in another chapter's research must refuse")
+        } catch ProjectStoreError.researchNotThisMacs(let line) {
+            XCTAssertEqual(line, ResearchTextRefusal(chapter: "Chapter P").lockLine)
+        }
+        XCTAssertEqual(try readFile("pieces/02-p/research/p.md"), "The fog, P.\n")
+    }
+
+    func test_replaceAllLeavesAnUnnamedFileInAnotherChaptersResearchAndNamesIt() async throws {
+        let book = try await openLooseBook()
+        let results = try XCTUnwrap(book.store.currentSearch)
+        let outcome = try await book.store.replaceAll(in: results, with: "mist")
+        XCTAssertEqual(outcome.leftAlone.count, 1, "P's file is named")
+        XCTAssertEqual(try readFile("pieces/02-p/research/p.md"), "The fog, P.\n")
+        XCTAssertTrue(try readFile("pieces/01-q/research/q.md").contains("mist"))
+        XCTAssertTrue(try readFile("research/shared.md").contains("mist"))
+    }
 }
