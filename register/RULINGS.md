@@ -392,7 +392,7 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 ### RULING-33 — S — status and manuscript may not disagree  `RATIFIED_FROM_OPTIONS`
 
-> When concurrent lifecycle acts race (accept on one device, reject on another), the STATUS WINNER ALSO DECIDES THE TEXT: a reject that beats an accept carries the inverse, removing the applied change so the note's status and the manuscript agree. REVISIT at the collaboration milestone — this is the correct version of today's semantics, not the final word on collaborative conflict.
+> When concurrent lifecycle acts race (accept on one device, reject on another), the STATUS WINNER ALSO DECIDES THE TEXT: a reject that beats an accept carries the inverse, removing the applied change so the note's status and the manuscript agree. The automatic repair stands down when any later line wrote that paragraph's text after the accept; a plain accept/reject race still converges. REVISIT at the collaboration milestone — this is the correct version of today's semantics, not the final word on collaborative conflict.
 
 *basis:* Denver verbatim: '1 but also 4 — 1 is the more correct version of what happens now but we may want to revisit.' A composed answer: the semantics ruled, the revisit clause attached (RULING-3's deferral pattern). No recommendation was offered.
 
@@ -401,6 +401,10 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 *settles:* GAP-A7 / FM-3: the fix is authorised (models are the acceptance tests); the surface-the-conflict option is explicitly NOT chosen for now.
 
 *revisit when:* the collaboration milestone is scoped
+
+*amended:* 2026-11-30, Denver, in conversation (asked and answered; relayed to the implementer by the session's controller): the stand-down sentence added. Why: the repair's only drift check was that the live text equalled the accept's, so a writer who made the change by hand and rejected the note, in either order or with the reject made on another device, had their own typing undone at the next sync (reproduced, #153 Task 1 fix round 3). Before the amendment the statement read: 'When concurrent lifecycle acts race (accept on one device, reject on another), the STATUS WINNER ALSO DECIDES THE TEXT: a reject that beats an accept carries the inverse, removing the applied change so the note's status and the manuscript agree. REVISIT at the collaboration milestone — this is the correct version of today's semantics, not the final word on collaborative conflict.'
+
+*applied 2026 11 30:* The agent's application, awaiting Denver's confirmation: (1) the accept's own echo (a typing burst from a device that accepted the note, carrying exactly the accept's text) and a line whose own prior equals its next are not later writes; (2) opIds are per-device clocks, so another device's line carrying exactly the accept's text also stands the repair down when it sorts before the accept; (3) a restore or another note's accept counts as a write.
 
 ### RULING-34 — J — delete is normalised for annotations too  `RATIFIED_FROM_OPTIONS`
 
@@ -729,7 +733,7 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-30** `prose` — RULED, NOT YET RE-FILED: the presentation duty (blank reads as deletion everywhere) is unverified against the pane — residual in PLAN
 - **RULING-31** `test` — reason-history pin
 - **RULING-32** `test` — DocumentNoticeTests sweep-summary pins
-- **RULING-33** `model+test` — AnnotationRace_Fixed config green + AnnotationConvergenceTests
+- **RULING-33** `model+test` — AnnotationRace_Fixed config green + AnnotationConvergenceTests + RejectRepairGateTests (core) + RejectRepairStandsDownTests; the model has no later-write action, so the stand-down is held by tests only
 - **RULING-34** `test` — withdrawn-listed-and-restorable pin
 - **RULING-35** `test` — AnnotationRowPolicy pin
 - **RULING-36** `test` — sorted-mirror pin

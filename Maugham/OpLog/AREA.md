@@ -106,7 +106,7 @@ Every file in `Maugham/OpLog/` appears once.
 ### Op kinds and synthesis
 - **`OpKind` is closed and its switches carry no `default:`**; adding a case is a schema decision (bump `ProjectManifest.currentSchemaVersion`, per the type's SCHEMA CONTRACT note). See the recipe.
 - **`SynthesisSource` is a typed enum: read the enum, not a list in prose** (tripwire 12). Adding a case bumps `ProjectManifest.currentSchemaVersion`.
-- **A reject that beat a spliced accept is repaired by a `claudeReject` carrying the inverse**, which is why `Deriver.appliesToManuscript` admits `.claudeReject` (`AnnotationConvergenceTests`; `formal/AnnotationRace.tla`).
+- **A reject that beat a spliced accept is repaired by a `claudeReject` carrying the inverse**, unless any other line wrote since (`AnnotationConvergenceTests`; `formal/AnnotationRace.tla`).
 - **A suggestion already in the text is accepted status-only** (R-B): `SuggestionSplice.planAccept`; Revert reads `newestAppliedAccept`; Annotations claims pin both.
 
 ### Chain, identity and seals

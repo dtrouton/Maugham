@@ -421,3 +421,50 @@ public enum SuggestionSplice {
         return .reopenOnly
     }
 }
+
+/// **May RULING-33's automatic repair take an accept's text back out?**
+/// (amended 2026-11-30.) The repair rewrites a paragraph because it reads as
+/// the accept left it. Equal text does not say who put it there: a writer who
+/// made the change by hand wrote the same words. So the repair stands down
+/// once any line but the accept's own wrote the paragraph after it.
+public enum RejectRepairGate {
+
+    /// True iff the paragraph's text may be somebody's own words rather than
+    /// `accept`'s splice. `ops` is the applied log the deriver folds (held and
+    /// set-aside lines are not in it), read in the deriver's order through the
+    /// deriver's classifier.
+    ///
+    /// - **After the accept**, any manuscript line for the paragraph counts,
+    ///   even one that leaves the folded text as it was: a peer who never saw
+    ///   the accept and typed the same change reads as no change.
+    /// - **Except the accept's echo**: a typing burst carrying exactly the
+    ///   accept's text, from a device that accepted this note. A Mac accept
+    ///   records its splice as pending and the next burst carries it; the
+    ///   phone's writes no such line.
+    /// - **Except a line that records no change** (its own `prior` is its
+    ///   `next`): it wrote nothing.
+    /// - **Before the accept**, only another device's line carrying exactly
+    ///   the accept's text counts. An opId is its own device's clock, so a
+    ///   line can sort before an accept its writer had already seen. Where the
+    ///   two readings cannot be told apart, the words are kept.
+    public static func paragraphWasWrittenSince(accept: Op, in ops: [Op]) -> Bool {
+        guard let change = accept.changes.first else { return true }
+        let noteId = accept.provenance?.sourceAnnotationId
+        func isOwnAccept(_ op: Op) -> Bool {
+            op.kind == .claudeAccept && op.provenance?.sourceAnnotationId == noteId
+        }
+        let acceptors = Set(ops.filter { isOwnAccept($0) && !$0.changes.isEmpty }.map(\.device))
+        for op in ops where op.opId != accept.opId && Deriver.appliesToManuscript(op.kind) {
+            guard let written = op.changes.last(where: { $0.paragraphId == change.paragraphId }),
+                  !isOwnAccept(op), written.prior != written.next else { continue }
+            let sameText = written.next == change.next
+            if Deriver.opOrder(accept, op) {
+                let isEcho = op.kind == .typingBurst && sameText && acceptors.contains(op.device)
+                if !isEcho { return true }
+            } else if sameText, !acceptors.contains(op.device) {
+                return true
+            }
+        }
+        return false
+    }
+}
