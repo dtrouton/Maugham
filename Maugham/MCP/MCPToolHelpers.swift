@@ -64,7 +64,7 @@ enum MCPShareLock {
     /// **Every tool that writes Research or its manifest entries** — the one
     /// named set (#156 N6). `MCPRouter.dispatch` asks it before any of them
     /// runs, so a view-only share refuses once, centrally, in one sentence;
-    /// no tool asks the lock itself. `MCPShareLockCensusTests` pins that every
+    /// no tool asks the lock itself. `MCPShareAndPublishPathTests` pins that every
     /// catalog tool whose file calls a Research mutator is a member.
     static let researchWriteTools: Set<String> = [
         "add_note", "update_note", "write_research_cells", "create_research_table",
@@ -75,16 +75,18 @@ enum MCPShareLock {
     static let viewOnlySentence = "This share is view-only, so its Research can’t be changed."
 
     /// Throws the one view-only sentence when `method` writes Research and
-    /// the project `paramsJSON` names is a read-only share. A call whose
-    /// `project_id` is absent or unknown passes: the tool's own decode and
-    /// lookup say what is wrong with it.
+    /// the project `paramsJSON` names is a read-only share. A call with no
+    /// string `project_id` passes: the tool's own decode says what is wrong.
     static func refuseResearchWrite(
         method: String, paramsJSON: Data?, projectURL: (String) -> URL?
     ) throws {
         guard researchWriteTools.contains(method), let data = paramsJSON,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let id = object["project_id"] as? String,
-              let url = projectURL(id) else { return }
+              let id = object["project_id"] as? String else { return }
+        // An id that names no project is refused here, as the tool would, so
+        // this read of the JSON and the tool's own decode can never disagree
+        // in the permissive direction (a duplicated key).
+        guard let url = projectURL(id) else { throw MCPError.unknownProjectID(id) }
         try refuseUnderAViewOnlyShare(url, sentence: viewOnlySentence)
     }
 

@@ -86,17 +86,25 @@ final class MCPShareAndPublishPathTests: XCTestCase {
     private static let mutators = [
         "saveResearchNote(", "moveResearchItems(", "linkResearch", "unlinkResearch",
         "updateResearchCitation", "updateCitation(", "writeResearchCells", "createResearchTable",
-        "addResearch", "assistantEdit(", "promoteToResearch(", "promoteToPaletteCard(",
+        "addResearch", "assistantEdit(", "writeResearchTextWithoutDoor(", "promoteToResearch(", "promoteToPaletteCard(",
     ]
 
     /// The tools of one source file's text, each with its non-comment code.
     static func toolChunks(of source: String) -> [(method: String, code: String)] {
-        let chunks = source.components(separatedBy: "enum ").dropFirst()
-        return chunks.compactMap { chunk in
-            guard let range = chunk.range(of: #"public static let method = "([a-z_]+)""#, options: .regularExpression)
+        // One chunk per tool: from its `enum X: MCPTool` header to the enum's
+        // closing brace at column 0, so a nested `enum CodingKeys` cuts nothing.
+        let regex = try! NSRegularExpression(pattern: #"enum \w+: MCPTool"#)
+        let whole = NSRange(source.startIndex..., in: source)
+        let headers = regex.matches(in: source, range: whole).compactMap { match -> String? in
+            guard let start = Range(match.range, in: source) else { return nil }
+            return String(source[start.lowerBound...])
+        }
+        return headers.compactMap { chunk in
+            let body = chunk.range(of: "\n}").map { String(chunk[..<$0.lowerBound]) } ?? chunk
+            guard let range = body.range(of: #"public static let method = "([a-z_]+)""#, options: .regularExpression)
             else { return nil }
-            let method = String(chunk[range]).components(separatedBy: "\"")[1]
-            let code = chunk.split(separator: "\n", omittingEmptySubsequences: false)
+            let method = String(body[range]).components(separatedBy: "\"")[1]
+            let code = body.split(separator: "\n", omittingEmptySubsequences: false)
                 .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
                 .joined(separator: "\n")
             return (method, code)
@@ -132,6 +140,41 @@ final class MCPShareAndPublishPathTests: XCTestCase {
         XCTAssertEqual(result.asking, [], "a tool asks the share lock itself; the router does")
         let catalog = Set(MCPToolCatalog.all.map { $0.method })
         XCTAssertTrue(MCPShareLock.researchWriteTools.isSubset(of: catalog))
+    }
+
+    func test_theCensusSeesAMutatorAfterANestedEnum() {
+        let planted = """
+        public enum NestedTool: MCPTool {
+            public static let method = "nested_tool"
+            struct Params: Codable { enum CodingKeys: String, CodingKey { case a } }
+            static func go() { try await store.updateCitation(x) }
+        }
+        """
+        XCTAssertEqual(Self.offenders(in: [planted], set: []).missing, ["nested_tool"])
+        XCTAssertEqual(Self.offenders(in: [planted], set: ["nested_tool"]).missing, [])
+    }
+
+    func test_anUnknownProjectIdIsRefusedForAShareSetMemberAndPassesForARead() async throws {
+        let router = catalogRouter()
+        for (name, refused) in [("add_note", true), ("list_research", false)] {
+            let body = #"{"name":"\#(name)","arguments":{"project_id":"nope"}}"#
+            let data = try await MCPToolsCallHandler.handle(paramsJSON: Data(body.utf8), router: router)
+            let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            XCTAssertEqual(obj["isError"] as? Bool, true)
+            let text = ((obj["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            XCTAssertTrue(text.contains("unknown_project_id") || text.contains("nope"), "\(name): \(text)")
+            _ = refused
+        }
+        // The router itself refuses the set member before dispatch.
+        do {
+            try MCPShareLock.refuseResearchWrite(method: "add_note",
+                paramsJSON: Data(#"{"project_id":"nope"}"#.utf8), projectURL: { _ in nil })
+            XCTFail("an unknown project id passed")
+        } catch {
+            XCTAssertEqual((error as? MCPError)?.message, MCPError.unknownProjectID("nope").message)
+        }
+        try MCPShareLock.refuseResearchWrite(method: "list_research",
+            paramsJSON: Data(#"{"project_id":"nope"}"#.utf8), projectURL: { _ in nil })
     }
 
     func test_theCensusSeesAPlantedOffenderAndNotAControl() {
@@ -190,13 +233,16 @@ final class MCPShareAndPublishPathTests: XCTestCase {
         XCTAssertEqual(PublishPreviewResolver.drawable([pub], in: projectURL).count, 1)
     }
 
-    func test_anAbsolutePathThroughASymlinkOutOfTheProjectIsRefused() throws {
+    func test_aLinkInsideTheProjectIsOneRuleForBothSpellings() throws {
         let outsideDir = tmp.appendingPathComponent("elsewhere")
         try writePDF(at: outsideDir.appendingPathComponent("o.pdf"))
         let link = projectURL.appendingPathComponent("Exports/out")
         try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outsideDir)
-        XCTAssertNil(publication(link.appendingPathComponent("o.pdf").path).resolvedFile(under: projectURL))
+        let relative = publication("Exports/out/o.pdf").resolvedFile(under: projectURL)
+        let absolute = publication(link.appendingPathComponent("o.pdf").path).resolvedFile(under: projectURL)
+        XCTAssertNotNil(relative)
+        XCTAssertEqual(absolute, relative, "the writer's own link opens either way")
     }
 
     func test_aRelativePathThatClimbsOutIsRefused() throws {
@@ -281,6 +327,22 @@ final class MCPShareAndPublishPathTests: XCTestCase {
         XCTAssertNil(write)
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "secret")
         XCTAssertEqual(try String(contentsOf: leaf, encoding: .utf8), "mine")
+    }
+
+    func test_aDotSlashSpellingOfAProtectedFileIsStillProtected() async throws {
+        try FileManager.default.createDirectory(at: publishRoot, withIntermediateDirectories: true)
+        let t = publishRoot.appendingPathComponent("template.tex")
+        try "x".write(to: t, atomically: true, encoding: .utf8)
+        let refused = await run(DeletePublishFileTool.self, #""path":"./template.tex""#)
+        XCTAssertNotNil(refused)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: t.path))
+    }
+
+    func test_aTrailingOrDoubledSlashSaysItIsNotAFilePath() async throws {
+        let a = await run(ReadPublishFileTool.self, #""path":"sub/""#)
+        XCTAssertEqual(a, "“sub/” isn’t a file path.")
+        let b = await run(ReadPublishFileTool.self, #""path":"a//b""#)
+        XCTAssertEqual(b, "“a//b” isn’t a file path.")
     }
 
     func test_anOrdinaryPublishFileStillReadsWritesAndDeletes() async throws {

@@ -45,6 +45,8 @@ enum PublishPath {
         let candidate: URL
         do {
             candidate = try SafeRelativePath.resolveForChange(relativePath, under: publishRoot)
+        } catch SafeRelativePath.PathError.emptyComponent {
+            throw MCPError.invalidArgument("“\(relativePath)” isn’t a file path.")
         } catch {
             throw MCPError.invalidArgument("path escapes publish dir")
         }
@@ -78,9 +80,11 @@ enum PublishPath {
     /// Force still bypasses; deletes under nested dirs stay unprotected.
     static func isProtected(relativePath: String) -> Bool {
         // Reject if the path has any directory component.
-        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        // `./template.tex` is the same file as `template.tex`.
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: true)
+            .filter { $0 != "." }
         guard components.count == 1 else { return false }
-        let lower = relativePath.lowercased()
+        let lower = components[0].lowercased()
         return lower.hasSuffix(".tex")
             || lower.hasSuffix(".css")
             || lower.hasSuffix(".json")
