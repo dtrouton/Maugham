@@ -99,6 +99,10 @@ struct AnnotationWriter: Sendable {
         /// decision as the Mac's `AnnotationAcceptError.suggestionAnchorLost`,
         /// made by the same shared `SuggestionSplice.attempt`.
         case suggestionAnchorLost(annotationId: String)
+        /// `makeAccept` was refused because the suggestion was applied once
+        /// and its paragraph has changed since: the Mac's
+        /// `suggestionChangedSinceApplied`, from the same Core plan.
+        case suggestionChangedSinceApplied(annotationId: String)
         /// `makeAccept` was given merged ops in which this annotation's latest
         /// withdraw/reopen op is a WITHDRAW: the writer deleted it (possibly on
         /// another device) and a stale view must not splice its text anyway
@@ -225,6 +229,8 @@ struct AnnotationWriter: Sendable {
                 // RULING-5: a span whose quoted phrase is gone is refused, not
                 // guessed at — same decision, same shared splice, as the Mac.
                 throw WriteError.suggestionAnchorLost(annotationId: annotation.id)
+            case .changedSinceApplied:
+                throw WriteError.suggestionChangedSinceApplied(annotationId: annotation.id)
             }
         } else {
             // comment/query/craftNote: nothing to materialize.
@@ -515,6 +521,8 @@ extension AnnotationWriter.WriteError: LocalizedError {
             return "This accept can’t be reverted — its record is incomplete."
         case .suggestionAnchorLost:
             return "The passage this suggestion would replace is no longer in the paragraph. The suggestion stays open — ask Claude for a fresh one."
+        case .suggestionChangedSinceApplied:
+            return SuggestionSplice.changedSinceAppliedSentence
         case .annotationWithdrawn:
             return "You deleted this suggestion on another device, so it can no longer be applied."
         case .acceptsInTheTable:

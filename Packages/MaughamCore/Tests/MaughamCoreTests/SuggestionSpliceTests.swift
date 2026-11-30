@@ -125,7 +125,7 @@ final class SuggestionSpliceTests: XCTestCase {
         XCTAssertEqual(SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3", suggestion: "pitch black",
                                                    span: s, paragraph: "Rain fell.", ops: accepted,
                                         amendments: .honourEverything),
-                       .anchorLost, "the writer rewrote a live splice away: RULING-5's refusal stands, never re-resolved")
+                       .changedSinceApplied, "the writer rewrote a live splice away: refused, never re-resolved")
         let takenOut = accepted + [line("01B", .claudeAcceptRevert,
                                         prior: "The night was pitch black and cold.", next: para)]
         XCTAssertEqual(SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3", suggestion: "pitch black",
@@ -585,7 +585,9 @@ final class SuggestionSpliceTests: XCTestCase {
                                                   amendments: .honourEverything),
                       "premise: the fold stays live")
         XCTAssertFalse(ordinary.contains("very dark"), "premise: the replacement is nowhere")
-        XCTAssertEqual(plan(ordinary, ops, span: s), .anchorLost)
+        XCTAssertEqual(plan(ordinary, ops, span: s), .changedSinceApplied)
+        XCTAssertEqual(plan("Rain fell all evening.", [], span: s), .anchorLost,
+                       "control: never applied, and its quote is gone")
     }
 
     /// A DELETION's replacement is empty, or only whitespace (" very " → " "),
@@ -611,14 +613,14 @@ final class SuggestionSpliceTests: XCTestCase {
             XCTAssertEqual(plan(quote, bare, in: original, gone, applied: applied),
                            .statusOnly, "words gone: \(bare.debugDescription)")
             XCTAssertEqual(plan(quote, bare, in: original, back, applied: applied),
-                           .anchorLost, "words back (route a): \(bare.debugDescription)")
+                           .changedSinceApplied, "words back (route a): \(bare.debugDescription)")
         }
         XCTAssertEqual(plan("very ", "", in: original, "The very  dark night; the sea.", applied: applied),
-                       .anchorLost, "respaced, the words still stand")
+                       .changedSinceApplied, "respaced, the words still stand")
         XCTAssertEqual(plan("don’t ", "", in: "I don’t know.", "I don't know.", applied: "I know."),
-                       .anchorLost, "re-quoted, the words still stand")
+                       .changedSinceApplied, "re-quoted, the words still stand")
         XCTAssertEqual(plan("very ", "", in: original, "The dark night; every sea.", applied: applied),
-                       .anchorLost, "L5: the quote inside another word refuses, conservatively")
+                       .changedSinceApplied, "L5: the quote inside another word refuses, conservatively")
     }
 
     /// Controls: the gate is the note's own history, nothing else.
@@ -639,5 +641,10 @@ final class SuggestionSpliceTests: XCTestCase {
                                                    amendments: .honourEverything),
                        .splice(next: "It was dark, very very dark."),
                        "the coincidence shape, never accepted")
+    }
+
+    func test_theChangedSinceAppliedSentence() {
+        XCTAssertEqual(SuggestionSplice.changedSinceAppliedSentence,
+            "This suggestion was applied once and the paragraph has changed since, so it wasn’t applied again. Make the change by hand, then archive the note.")
     }
 }

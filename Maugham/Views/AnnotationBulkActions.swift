@@ -217,12 +217,16 @@ enum AnnotationBulkActions {
         /// paragraph (RULING-5). Not an error the writer caused and not one
         /// they can retry — the recourse is a fresh suggestion.
         var anchorLost: [String] = []
+        /// Accepts refused because the suggestion was applied once and its
+        /// paragraph has changed since. Counted apart: a fresh suggestion is
+        /// not the recourse.
+        var changedSinceApplied: [String] = []
         /// Anything else that threw. Logged individually; counted here so the
         /// notice can say the run was incomplete rather than implying success.
         var failed: [String] = []
 
         var attempted: Int {
-            succeeded.count + anchorLost.count + failed.count
+            succeeded.count + anchorLost.count + changedSinceApplied.count + failed.count
         }
 
         /// ONE summary for the whole batch, or nil when everything landed. A
@@ -230,7 +234,7 @@ enum AnnotationBulkActions {
         /// making it ordinary; no notice at all would be the M5-AN-050 silence
         /// back again, forty notes at a time.
         var notice: String? {
-            guard !anchorLost.isEmpty || !failed.isEmpty else { return nil }
+            guard !anchorLost.isEmpty || !changedSinceApplied.isEmpty || !failed.isEmpty else { return nil }
             var parts = ["\(succeeded.count) of \(attempted) \(verb.pastTense)."]
             if anchorLost.count == 1 {
                 parts.append(
@@ -246,6 +250,16 @@ enum AnnotationBulkActions {
                 parts.append(
                     "Those notes stay open; ask Claude for fresh suggestions "
                     + "against the current text.")
+            }
+            if changedSinceApplied.count == 1 {
+                parts.append(
+                    "One suggestion was applied once and its paragraph has "
+                    + "changed since, so it wasn’t applied again.")
+            } else if changedSinceApplied.count > 1 {
+                parts.append(
+                    "\(changedSinceApplied.count) suggestions were applied once "
+                    + "and their paragraphs have changed since, so they weren’t "
+                    + "applied again.")
             }
             if failed.count == 1 {
                 parts.append("One more could not be completed.")
@@ -294,6 +308,9 @@ enum AnnotationBulkActions {
             } catch let error as AnnotationAcceptError
                         where error == .suggestionAnchorLost {
                 outcome.anchorLost.append(id)
+            } catch let error as AnnotationAcceptError
+                        where error == .suggestionChangedSinceApplied {
+                outcome.changedSinceApplied.append(id)
             } catch {
                 documentLog.error("bulk \(verb.pastTense, privacy: .public) failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 outcome.failed.append(id)

@@ -436,6 +436,29 @@ final class AnnotationWriterTests: XCTestCase {
             "prior is the judged read's paragraph, and the Mac's edit survives")
     }
 
+    /// Applied once, and the writer has put the old words back: the shared
+    /// Core refusal and its sentence, and Archive is there to press.
+    func test_makeAccept_appliedOnceAndChangedSince_isRefusedInTheCoreSentence() throws {
+        let original = "The night was dark and cold."
+        let span = SpanAnchorResolver.capture(in: original, range: 14..<18)
+        let ops = racedOps(original: original, bare: "very dark",
+                           applied: "The night was very dark and cold.", span: span) + [
+            Op(opId: "01ARACE4BURST", docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+               device: "mac", session: "s", kind: .typingBurst,
+               changes: [Op.ParagraphChange(paragraphId: "k7m3",
+                                            prior: "The night was very dark and cold.", next: original)],
+               provenance: Op.Provenance(sessionId: "s")),
+        ]
+        let ann = try XCTUnwrap(AnnotationDeriver.derive(ops: ops, paragraphs: ["k7m3": original]).first)
+        XCTAssertThrowsError(try makeWriter().makeAccept(
+            for: ann, verifyingAgainst: .init(ops: ops, amendments: .honourEverything))) { error in
+            guard case AnnotationWriter.WriteError.suggestionChangedSinceApplied = error else {
+                return XCTFail("expected suggestionChangedSinceApplied, got \(error)")
+            }
+            XCTAssertEqual(error.localizedDescription, SuggestionSplice.changedSinceAppliedSentence)
+        }
+    }
+
     /// The history gate (fix round 2): a brand-new note whose surroundings
     /// already read as the replacement splices as written on the phone too.
     func test_makeAccept_aNeverAcceptedNote_whoseSurroundingsReadAsTheReplacement_splices() throws {

@@ -10,6 +10,8 @@ import MaughamCore
 struct ResolveNoteTarget: Identifiable {
     let document: Document
     let annotation: Annotation
+    /// Why Accept was refused; read by the accept-refusal alert alone.
+    var acceptRefusal: AnnotationAcceptError = .suggestionAnchorLost
     var id: String { annotation.id }
 }
 
@@ -172,7 +174,7 @@ struct ResolveDialogs: ViewModifier {
         ) {
             Button("OK") { anchorLostNotice = nil }
         } message: {
-            Text(anchorLostMessage)
+            Text(Self.acceptRefusalMessage(for: anchorLostNotice))
         }
         .alert(
             "Paragraph has changed since this suggestion was accepted",
@@ -225,9 +227,12 @@ struct ResolveDialogs: ViewModifier {
         }
     }
 
-    private var anchorLostMessage: String {
+    static func acceptRefusalMessage(for target: ResolveNoteTarget?) -> String {
+        if target?.acceptRefusal == .suggestionChangedSinceApplied {
+            return SuggestionSplice.changedSinceAppliedSentence
+        }
         let quoted: String
-        if let quote = anchorLostNotice?.annotation.span?.quote, !quote.isEmpty {
+        if let quote = target?.annotation.span?.quote, !quote.isEmpty {
             quoted = " (\u{201C}\(quote)\u{201D})"
         } else {
             quoted = ""

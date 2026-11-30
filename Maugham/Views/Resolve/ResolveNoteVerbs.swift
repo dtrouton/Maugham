@@ -143,8 +143,9 @@ struct ResolveNoteVerbs {
             try await document.acceptAnnotation(
                 id: ann.id, undoManager: undoManager,
                 mayWrite: mayWriteText(document))
-        } catch let error as AnnotationAcceptError where error == .suggestionAnchorLost {
-            anchorLostNotice = ResolveNoteTarget(document: document, annotation: ann)
+        } catch let error as AnnotationAcceptError {
+            anchorLostNotice = ResolveNoteTarget(
+                document: document, annotation: ann, acceptRefusal: error)
         } catch {
             documentLog.error("acceptAnnotation failed for \(ann.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }

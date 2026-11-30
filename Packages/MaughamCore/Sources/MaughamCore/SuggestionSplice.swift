@@ -120,7 +120,18 @@ public enum SuggestionSplice {
         /// The span's quote is gone and the splice is not in place: refused
         /// (RULING-5).
         case anchorLost
+        /// Applied once (the note's history says its splice is live), and the
+        /// paragraph no longer reads as though it is in it: refused. Apart
+        /// from `anchorLost`, whose sentence would be untrue where the quoted
+        /// words are back.
+        case changedSinceApplied
     }
+
+    /// What both apps say for `.changedSinceApplied`. Archive, not reject: a
+    /// device on a build before the 2026-11-30 repair fix (`RejectRepairGate`)
+    /// would undo a change made by hand beside a reject.
+    public static let changedSinceAppliedSentence =
+        "This suggestion was applied once and the paragraph has changed since, so it wasn’t applied again. Make the change by hand, then archive the note."
 
     /// **Accept is guarded at the root** (ruling R-B). The race: this device
     /// accepts, another device's newer archive or stet wins the status (no
@@ -146,7 +157,7 @@ public enum SuggestionSplice {
     ///    splice replaced the quote, so a re-resolve can only land on another
     ///    occurrence or a fuzzy near-match and write there. The accept is
     ///    status-only where the replacement stands (`replacementStands`), and is
-    ///    otherwise refused as anchor-lost (RULING-5): a writer who rewrote
+    ///    otherwise refused (`changedSinceApplied`): a writer who rewrote
     ///    the splice away, or a travel that put the original back while the
     ///    fold stayed live, is told, never shown a false "accepted".
     /// 4. Otherwise the span is re-resolved as ever (`attempt`); a computed
@@ -176,11 +187,11 @@ public enum SuggestionSplice {
         if spliceIsLiveForSpan(annotationId: annotationId, span: span, ops: ops,
                                amendments: amendments) {
             // Never re-resolve, never fake (D4 refined): status-only only
-            // where the replacement stands in the paragraph; otherwise the
-            // RULING-5 refusal, so the note never reads accepted over text
+            // where the replacement stands in the paragraph; otherwise its
+            // own refusal, so the note never reads accepted over text
             // that holds neither the suggestion nor a word about it.
             return replacementStands(suggestion: bare, span: span, in: current)
-                ? .statusOnly : .anchorLost
+                ? .statusOnly : .changedSinceApplied
         }
         switch attempt(suggestion: bare, span: span, to: current) {
         case .anchorLost: return .anchorLost

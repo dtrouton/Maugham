@@ -8,6 +8,9 @@ import MaughamCore
 /// that swallows it silently is an M5-AN-050 regression.
 public enum AnnotationAcceptError: Error, Equatable {
     case suggestionAnchorLost
+    /// Applied once and its paragraph has changed since
+    /// (`SuggestionSplice.AcceptPlan.changedSinceApplied`). Told the same way.
+    case suggestionChangedSinceApplied
 }
 
 extension Document {
@@ -592,6 +595,9 @@ extension Document {
             case .anchorLost:
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
                 throw AnnotationAcceptError.suggestionAnchorLost
+            case .changedSinceApplied:
+                try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
+                throw AnnotationAcceptError.suggestionChangedSinceApplied
             }
         case .comment, .query, .craftNote:
             changes = []

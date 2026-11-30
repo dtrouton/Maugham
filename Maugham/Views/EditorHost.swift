@@ -1067,15 +1067,14 @@ struct EditorHost: View {
                         // suggestion's ⌘Z and ⇧⌘Z (`InlineToggleUndo`'s shape).
                         try await Self.acceptFromCard(id, on: doc, undoManager: um,
                                                       documentStore: documentStore)
-                    } catch let error as AnnotationAcceptError
-                        where error == .suggestionAnchorLost {
+                    } catch let error as AnnotationAcceptError {
                         // RULING-5's told-why half on the margin-card surface —
                         // a try? here was the branch review's silent-refusal
                         // catch. Same words as the pane's alert.
                         await MainActor.run {
                             let alert = NSAlert()
                             alert.messageText = "This suggestion can no longer be applied"
-                            alert.informativeText = "The passage it would replace is no longer in the paragraph, so applying it could put the replacement in the wrong place. The suggestion stays open — ask Claude for a fresh one against the current text."
+                            alert.informativeText = Self.cardRefusalText(error)
                             alert.alertStyle = .informational
                             alert.runModal()
                         }
@@ -1331,6 +1330,16 @@ struct EditorHost: View {
     }
 
     // MARK: - The decisions' handlers (read-through: typing off, decisions on)
+
+    /// The margin card's words for a refused accept.
+    static func cardRefusalText(_ error: AnnotationAcceptError) -> String {
+        switch error {
+        case .suggestionAnchorLost:
+            return "The passage it would replace is no longer in the paragraph, so applying it could put the replacement in the wrong place. The suggestion stays open — ask Claude for a fresh one against the current text."
+        case .suggestionChangedSinceApplied:
+            return SuggestionSplice.changedSinceAppliedSentence
+        }
+    }
 
     /// **What a decision asks before it writes**: the window's yield-aware
     /// posture (#74, #79), asked at the press and again inside every undo and

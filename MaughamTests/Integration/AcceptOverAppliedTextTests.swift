@@ -233,8 +233,8 @@ final class AcceptOverAppliedTextTests: XCTestCase {
 
         do {
             try await r.doc.acceptAnnotation(id: r.id)
-            XCTFail("expected anchor lost")
-        } catch AnnotationAcceptError.suggestionAnchorLost {}
+            XCTFail("expected a refusal")
+        } catch AnnotationAcceptError.suggestionChangedSinceApplied {}
 
         XCTAssertEqual(r.doc.opLogSnapshot.count, before, "nothing appended")
         XCTAssertEqual(r.doc.paragraph(id: r.pid), "Rain fell all evening.")
