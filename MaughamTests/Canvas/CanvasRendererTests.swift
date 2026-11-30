@@ -1140,6 +1140,11 @@ final class CanvasRendererTests: XCTestCase {
             XCTAssertLessThan(try XCTUnwrap(topEdge(p).min()), Int(p.paper) - 8,
                               "the \(name) card drew no top border at all — an item node's "
                               + "border is a scrap's")
+            // Continuous: no paper-coloured gap along the edge, so a dashed
+            // placeholder border fails and antialiasing noise of 1-2 does not.
+            XCTAssertLessThan(try XCTUnwrap(topEdge(p).max()), Int(p.paper) - 8,
+                              "the \(name) card's top border has gaps — the dashes that said "
+                              + "\"placeholder\" belong to a card that no longer exists")
         }
 
         // And the RESIZE MARK, on both. The mark and the gesture are one
