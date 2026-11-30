@@ -797,7 +797,10 @@ struct BinderTreeVerbs {
             // Research a chapter in read-through holds offers no Rename,
             // Delete, Move or link verb (closing round A, branch I2): a
             // lookup in the window's gate per row; the doors refuse behind it.
-            offersChanging: { [state] item in !state.figureReadThrough.refusesEdits(.research(item.id)) },
+            offersChanging: { [state, store] item in
+                Self.offersChanging(item, readThroughRefuses: state.figureReadThrough.refusesEdits(.research(item.id)),
+                                    store: store)
+            },
             performHome: { verb in performHome(verb) },
             // Use in Document / Bring Back to Figures (report plan 8b Task 4):
             // the Figures section's helper, its refusals in this tree's alert.
@@ -923,6 +926,17 @@ struct BinderTreeVerbs {
             return
         }
         perform { try await Self.performDelete(ids, store: store) }
+    }
+
+    /// **Whether a research row offers Rename, Delete, Move and the link
+    /// verbs**: not while its chapter is in read-through (closing round A,
+    /// branch I2).
+    @MainActor
+    static func offersChanging(_ item: ResearchItem, readThroughRefuses: Bool, store: ProjectStore) -> Bool {
+        // …nor where this Mac may not change the chapter's research the row
+        // holds (RULING-65 as amended 2026-11-30): its delete is refused.
+        !readThroughRefuses
+            && store.documentStore?.researchRemovalRefusal(itemIds: [item.id], in: store) == nil
     }
 
     /// **A tree rename, through the read-through question** (closing round A).
@@ -1306,7 +1320,8 @@ struct BinderTreeVerbs {
                 $subject.navigate(to: .research(item.id), in: store)
                 state.pendingRenameId = item.id
             } catch {
-                state.pendingError = error.localizedDescription
+                // A refusal the note door has said already is not said twice.
+                state.pendingError = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
             }
         }
     }

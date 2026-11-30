@@ -93,6 +93,15 @@ enum PromotionFailure: LocalizedError, Equatable {
     /// `.notSaved`): its previous version could not be kept, or the save
     /// failed. The door's own notice says which; the note is as it was.
     case noteNotSaved(title: String)
+    /// A link-append's destination was not where it was read, or changed
+    /// again after it was read twice (#154 R5 and comment): its file was
+    /// missing at the path the manifest names, or the note door found other
+    /// bytes than the ones the link was appended to. Nothing was written.
+    case destinationMoved(title: String)
+    /// An accepted offer's member note has a row in Research and no file on
+    /// disk, found by `precheckOfferedLinks` before anything is created (a
+    /// retry would meet the same, so this is not `destinationMoved`).
+    case destinationNotOnDisk(title: String)
     /// The piece association names something a research note cannot be created
     /// under: the piece is gone (title nil), or it is a Collection reference
     /// piece, which keeps its research in its own project.
@@ -166,6 +175,10 @@ enum PromotionFailure: LocalizedError, Equatable {
                 + "write over it."
         case .noteNotSaved(let title):
             return "Maugham couldn’t save “\(title)”, so it is as it was."
+        case .destinationMoved(let title):
+            return "“\(title)” moved while the link was being written, so it wasn’t changed. Try again."
+        case .destinationNotOnDisk(let title):
+            return "“\(title)” isn’t in the project’s files, so nothing was promoted."
         case .pieceIsNotAResearchTarget(let title, let inherited, let canCarryItsOwnPiece):
             // Composed from halves rather than written out six times: what is
             // wrong, then the act that fixes it. The second half is the one that
@@ -290,6 +303,11 @@ struct PromotionPerformer {
 
     let store: ProjectStore
     let model: CanvasModel
+
+    /// Awaited once a link-append has settled its destination's edits, just
+    /// before it looks the destination up and reads it (tests move or remove
+    /// the note there).
+    var destinationSettledForTesting: (@MainActor (String) async -> Void)?
 
     /// The live index over BOTH artifact registries, read off the manifest at
     /// the moment it is asked.
@@ -456,8 +474,12 @@ struct PromotionPerformer {
         guard plan.linksAccepted, !plan.offeredLinks.isEmpty else { return }
         try? await store.documentStore?.flushPendingSave()
         for offer in plan.offeredLinks {
-            if case .researchFile(_, let path) = writableDestination(of: offer.itemID) {
-                _ = try readBody(atPath: path)
+            // A member whose file is not on disk is refused here, before
+            // anything is made: the link pass would refuse it after the
+            // artifact and its mark exist (M6-PR-075).
+            if case .researchFile(let item, let path) = writableDestination(of: offer.itemID),
+               try readBody(atPath: path) == nil {
+                throw PromotionFailure.destinationNotOnDisk(title: item.title)
             }
         }
     }
@@ -630,7 +652,7 @@ struct PromotionPerformer {
         // Read the card back and replace ONLY the title, kind and body. A card
         // the writer has since given swatches, sensory notes or images must not
         // lose them to an update that was always about the prose.
-        guard let current = store.loadPaletteCards().first(where: { $0.researchItemId == itemID })
+        guard case let (current, read)? = store.readPaletteCard(itemID)
         else { throw PromotionFailure.artifactMissing(itemID) }
         // **The card's whole file as it is now is kept as a version before
         // the write, or the write is refused** (M6-PR-037 as amended
@@ -649,16 +671,21 @@ struct PromotionPerformer {
         // a refused Rewrite leaves file, title, path and refs exactly as they
         // were. The write goes `through` the door held above, so it can never
         // fall to the funnel's raw fallback. A new card takes the plan's name.
+        // Only over the bytes read: a card changed since is read again and
+        // the prose put into it (#154 R5).
+        let cardTitle = door == nil && !plan.title.isEmpty
+            ? plan.title
+            // The ROW's title (the heading in the file can lag a rename).
+            : (TreeWalk.find(id: itemID, in: store.manifest.research)?.title ?? current.title)
+        let promoted = { (card: PaletteCard) -> PaletteCard in
+            PaletteCard(researchItemId: itemID, title: cardTitle, kind: plan.paletteKind,
+                        swatches: card.swatches, notes: card.notes,
+                        imagePaths: card.imagePaths, body: plan.body)
+        }
         do {
-            try await store.updatePaletteCard(PaletteCard(
-                researchItemId: itemID,
-                // The ROW's title (the heading in the file can lag a rename).
-                title: door == nil && !plan.title.isEmpty
-                    ? plan.title
-                    : (TreeWalk.find(id: itemID, in: store.manifest.research)?.title ?? current.title),
-                kind: plan.paletteKind,
-                swatches: current.swatches, notes: current.notes,
-                imagePaths: current.imagePaths, body: plan.body), through: door)
+            try await store.updatePaletteCard(
+                promoted(current), through: door,
+                reading: PaletteCardReading(read: read, remake: { promoted($0) }))
         } catch ProjectStoreError.researchTextNotSaved {
             throw PromotionFailure.noteNotSaved(title: current.title)
         }
@@ -757,21 +784,20 @@ struct PromotionPerformer {
         switch writableDestination(of: link.intoItemID) {
         case nil:
             throw PromotionFailure.artifactMissing(link.intoItemID)
-        case .researchFile(let item, let path):
+        case .researchFile(let first, _):
             try? await store.documentStore?.flushPendingSave()
-            // An edit queued during the flush's own awaits lands before the
-            // read, which reaches the door with no await between.
-            await store.documentStore?.settleResearchNoteEdits(itemId: item.id)
-            let body = try readBody(atPath: path)
             // The plan's own check was against a SNAPSHOT taken when the sheet
             // opened. This one is against the file — and it compares link
             // TARGETS, not spellings (RULING-50): a plain link already there
             // refuses a labelled twin the raw text check would have missed.
-            guard !Promotion.alreadyLinks(to: link.targetTitle, in: body) else {
-                throw PromotionFailure.linkAlreadyPresent(
-                    destination: plan.destinationDescription)
+            let item = try await appendToResearchFile(first, link.intoItemID) { body in
+                guard !Promotion.alreadyLinks(to: link.targetTitle, in: body) else {
+                    throw PromotionFailure.linkAlreadyPresent(
+                        destination: plan.destinationDescription)
+                }
+                return body + link.appendedText
             }
-            try await write(body + link.appendedText, over: item, at: path)
+            guard let item else { throw PromotionFailure.artifactMissing(link.intoItemID) }
             return PromotionResult(createdItemID: item.id, title: item.title, writtenLinks: [])
         case .statement(let statement):
             // **The freshest text, and not the file.** `statementText`'s live arm
@@ -956,18 +982,19 @@ struct PromotionPerformer {
             switch writableDestination(of: offer.itemID) {
             case nil:
                 continue   // genuinely gone since the sheet opened — the honest skip
-            case .researchFile(let item, let path):
-                // An edit typed during this loop's earlier awaits lands before
-                // the read, which reaches the door with no await between.
-                await store.documentStore?.settleResearchNoteEdits(itemId: item.id)
-                let body = try readBody(atPath: path)
+            case .researchFile(let first, _):
                 // Target-based, one spelling with `performWikiLink`'s guards
                 // (RULING-50). For the plain link this pass writes the raw
                 // containment test was already equivalent — the brackets close
                 // the token — but two spellings of one identity is how the
                 // asymmetry shipped in the first place.
-                guard !Promotion.alreadyLinks(to: artifactTitle, in: body) else { continue }
-                try await write(body + "\n\n" + link + "\n", over: item, at: path)
+                var alreadyLinked = false
+                let item = try await appendToResearchFile(first, offer.itemID) { body in
+                    alreadyLinked = Promotion.alreadyLinks(to: artifactTitle, in: body)
+                    return alreadyLinked ? nil : body + "\n\n" + link + "\n"
+                }
+                // Gone since the sheet opened (the honest skip), or linked already.
+                guard item != nil, !alreadyLinked else { continue }
                 written.append(offer.node)
             case .statement(let statement):
                 guard !Promotion.alreadyLinks(to: artifactTitle,
@@ -982,6 +1009,51 @@ struct PromotionPerformer {
     }
 
     // MARK: - Disk
+
+    /// **Append to a research note's text, only over what was read** (#154
+    /// R5 and its comment): the flushes and settles before the read are
+    /// awaits, and a note can move or change during any of them.
+    ///
+    /// Each attempt settles the note's edits, then looks the destination up
+    /// again (`writableDestination`), reads it and hands the door the text
+    /// with the bytes it was made from, with no await between the lookup,
+    /// the read and the door's call. A file missing where the manifest names
+    /// it is refused, never appended to as empty; a note the door finds
+    /// changed is read and appended to again, once; a second change is
+    /// refused. Both refusals are `destinationMoved`, and nothing is written.
+    ///
+    /// `append` makes the new text from the body read (nil: nothing to
+    /// write); it may throw a refusal. Returns the item appended to (or
+    /// whose append was nil), nil when the destination is gone from Research.
+    private func appendToResearchFile(
+        _ first: ResearchItem, _ itemID: String,
+        _ append: (String) throws -> String?
+    ) async throws -> ResearchItem? {
+        for _ in 1...2 {
+            await store.documentStore?.settleResearchNoteEdits(itemId: first.id)
+            await destinationSettledForTesting?(first.id)
+            switch writableDestination(of: itemID) {
+            case nil:
+                return nil
+            case .statement:
+                throw PromotionFailure.destinationMoved(title: first.title)
+            case .researchFile(let item, let path):
+                guard let read = try readBody(atPath: path) else {
+                    throw PromotionFailure.destinationMoved(title: item.title)
+                }
+                guard let text = try append(read.text) else { return item }
+                switch try await write(text, over: item, at: path, expecting: read.bytes) {
+                case .written: return item
+                case .changedSinceRead: continue
+                }
+            }
+        }
+        let title = TreeWalk.find(id: itemID, in: store.manifest.research)?.title ?? first.title
+        throw PromotionFailure.destinationMoved(title: title)
+    }
+
+    /// What one write through `write(_:over:at:)` did.
+    private enum NoteWrite { case written, changedSinceRead }
 
     /// Write a body to a research item's file.
     ///
@@ -1008,64 +1080,62 @@ struct PromotionPerformer {
     /// `.maugham/` file) is refused and never written. `requiringTheDoor`
     /// (a Rewrite) refuses rather than take the raw fallback, which keeps
     /// nothing.
+    ///
+    /// `expecting`: the bytes `text` was made from (a link-append's read);
+    /// the door writes nothing over anything else (`.changedSinceRead`).
+    @discardableResult
     private func write(_ text: String, over item: ResearchItem, at path: String,
-                       requiringTheDoor: Bool = false) async throws {
+                       requiringTheDoor: Bool = false,
+                       expecting: ResearchNoteExpectation? = nil) async throws -> NoteWrite {
         guard ResearchNoteDoor.takes(item, structure: store.manifest.structure) else {
             throw PromotionFailure.artifactIsADifferentKind(itemID: item.id, found: "outside Research")
         }
         guard let ds = store.documentStore else {
             if requiringTheDoor { throw PromotionFailure.noteNotSaved(title: item.title) }
-            // A store that had a DocumentStore and lost it (teardown) refuses
-            // rather than write raw (#141 N6).
-            guard store.rawNoteWriteWithNoDoor() == .allowed else {
-                throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-            }
-            try await write(text, toPath: path, of: item)
-            return
+            // No `DocumentStore`: the one no-door writer. Its caller asked the
+            // role above; the writer asks the root again at the write.
+            try store.writeResearchTextWithoutDoor(text, toPath: path, kind: .noteText)
+            return .written
         }
-        guard case .saved = await ds.saveResearchNote(itemId: item.id, text: text, from: store) else {
-            throw PromotionFailure.noteNotSaved(title: item.title)
+        switch await ds.saveResearchNote(itemId: item.id, text: text, expecting: expecting, from: store) {
+        case .saved: return .written
+        case .changedSinceTheCallerRead: return .changedSinceRead
+        // The door's notice is the refusal: nothing more is said.
+        case .notSaved: throw ResearchTextRefusedAndSaid(title: item.title)
+        case .notSavedSilently: throw PromotionFailure.noteNotSaved(title: item.title)
         }
-    }
-
-    /// Text with no `DocumentStore`, in a store never given one (a load-only
-    /// context such as a unit test; `rawNoteWriteWithNoDoor`): the direct
-    /// write, mirroring `ProjectStore+Palette.paletteCoordinatedWrite`'s
-    /// fallback. It keeps nothing.
-    private func write(_ text: String, toPath path: String, of item: ResearchItem) async throws {
-        // Its caller asked the role already; asked again at the write itself.
-        guard ResearchTextRole.isInsideAResearchRoot(path, structure: store.manifest.structure) else {
-            throw PromotionFailure.artifactIsADifferentKind(itemID: item.id, found: "outside Research")
-        }
-        try text.write(to: try store.resolvedProjectPathToChange(path),  // raw-research-text: no-door fallback
-                       atomically: true, encoding: .utf8)
     }
 
     /// What is already in the destination, for the paths that APPEND to it and
-    /// write the result back — `performWikiLink` and `writeOfferedLinks`.
-    /// (`performCraftIntent` was a third until M1A; a statement is appended to
-    /// through its op log, which has no read-back-and-rewrite step to be raced.)
+    /// write the result back — `performWikiLink` and `writeOfferedLinks`
+    /// (through `appendToResearchFile`) — and the bytes it was read from, the
+    /// expectation the door writes over (#154 R5). (`performCraftIntent` was
+    /// a third until M1A; a statement is appended to through its op log,
+    /// which has no read-back-and-rewrite step to be raced.)
     ///
-    /// **"Absent" and "unreadable" are not the same answer, and a `try?` cannot
-    /// tell them apart.** No file at that URL is legitimately empty — a
-    /// just-created research note is a zero-byte file, and the craft intent is
-    /// created empty by design. But a file that exists and will not read —
-    /// manifest/disk drift, a decoding failure, an uncoordinated read racing an
-    /// iCloud materialise — must REFUSE, because every caller appends to this
-    /// return value and writes it back: swallowed, an unreadable note becomes
-    /// the link and nothing else, and the writer's words are gone. That is
-    /// constitution must #1 failing on an append path, so it throws.
+    /// **Three answers, not two, and a `try?` cannot tell them apart.** An
+    /// empty file is legitimately empty: a just-created research note is a
+    /// zero-byte file. **No file at the path the manifest names is nil**, and
+    /// every caller refuses it (#154's comment): it answered `""`, so the
+    /// link alone was written there while the note's words were wherever
+    /// the note had gone. A note this promotion has just created would be
+    /// the one exception (`.noFile`), and no append path reaches one: a new
+    /// note is written whole by `writeBody`, never appended to. A file that
+    /// exists and will not read — manifest/disk drift, a decoding failure, an
+    /// uncoordinated read racing an iCloud materialise — throws
+    /// `unreadableFile`: swallowed, an unreadable note becomes the link and
+    /// nothing else, and the writer's words are gone (constitution must #1).
     ///
     /// The `// adr-0018-ok:` annotation sits on the line the read STARTS on,
     /// which is what the whole-tree ADR 0018 guard scans for.
-    private func readBody(atPath path: String) throws -> String {
+    private func readBody(atPath path: String) throws -> (text: String, bytes: ResearchNoteExpectation)? {
         let url = try store.resolvedProjectPath(path)
-        guard FileManager.default.fileExists(atPath: url.path) else { return "" }
-        do {
-            return try String(contentsOf: url, encoding: .utf8)  // adr-0018-ok: a research note is not manuscript — no op log, no second representation to drift from
-        } catch {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let data = try? Data(contentsOf: url),  // adr-0018-ok: a research note is not manuscript — no op log, no second representation to drift from
+              let text = String(data: data, encoding: .utf8) else {
             throw PromotionFailure.unreadableFile(path)
         }
+        return (text, .of(data))
     }
 
     // MARK: - The piece (spec §6.2)

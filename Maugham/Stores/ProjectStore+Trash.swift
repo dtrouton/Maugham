@@ -108,8 +108,32 @@ extension ProjectStore {
         }
 
         var report = TrashRestoreReport()
+        var restored: [String] = []
         for trashId in deletion.trashIds {
-            report.absorb(try await restoreTrashEntry(id: trashId))
+            do {
+                report.absorb(try await restoreTrashEntry(id: trashId))
+                restored.append(pending.first { $0.id == trashId }?.displayTitle ?? "")
+            } catch {
+                // What is still in the Trash decides what changed: an entry
+                // whose file came back but whose save failed has left it.
+                let still = Set(((try? await trashStore.entriesIncludingInternal()) ?? []).map(\.id))
+                trashEntries = (try? await trashStore.list()) ?? trashEntries
+                // Nothing came back: the entry's own error, ⌘⌥Z as it was.
+                guard !restored.isEmpty || !still.contains(trashId) else { throw error }
+                // Something did (#154 R6, D5): ⌘⌥Z is left with exactly the
+                // entries of this gesture still in the Trash, so a second
+                // ⌘⌥Z tries the rest — never one naming an entry already
+                // out, which would refuse the whole gesture — and the error
+                // says what came back.
+                let rest = deletion.trashIds.filter { still.contains($0) }
+                armDeletion(trashIds: rest, label: Self.deletionLabel(
+                    rest.map { id in pending.first { $0.id == id }?.displayTitle ?? "" }))
+                throw ProjectStoreError.restoredInPart(
+                    restored: restored,
+                    failed: pending.first { $0.id == trashId }?.displayTitle ?? "",
+                    underlying: error.localizedDescription,
+                    failedCameBack: !still.contains(trashId), restArmed: !rest.isEmpty)
+            }
         }
         lastDeletion = nil
         return report

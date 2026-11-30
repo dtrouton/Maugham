@@ -18,6 +18,7 @@ Plan 2 of the note-versions milestone gave every Research note one write door (`
 
 - It always keeps the previous text as a version (an open editor's unsaved edit is saved first and is that version), marked **Before the assistant’s change**; the writer restores it from the note's inspector (Versions). The text the assistant wrote is recorded as the assistant's, so a later version of it lists as **Written by assistant**.
 - It takes Research notes only — what `ResearchTextRole.of` calls a note, asked directly so a palette card stays refused though cards keep versions (P2, 2026-11-11). A note's path must sit under a research root (`research/…` or a loose piece's own `research/` folder, no component starting with "."), so a synced manifest item naming the manuscript or a `.maugham/` file is refused as not a Research note Maugham can change, and the note door writes no such path for anyone. Any other id is refused with a sentence naming what it is: a manuscript document, a figure, a statement, a table, a picture, a PDF, a recording, a web link, a palette card or a group.
+- A chapter's note whose chapter this Mac may not change is refused before the door, under the Mac's own key, of every home the note has ([RULING-65](../../register/RULINGS.md), 2026-11-29).
 - A view-only share refuses it before anything is read. When the door cannot save, the call fails and says the note was not changed; there is no retry and no raw file write.
 - It is a write tool: not in `CompilerAllowlist`, listed in `CompilerAllowlistTests.writeTools`. The response names the note (`id`, `title`, `path`, `kept_previous_version`) and never carries its body.
 
@@ -25,7 +26,7 @@ Plan 2 of the note-versions milestone gave every Research note one write door (`
 
 - The planning plane's `research/` destination now has a rewrite as well as a create; the membrane rule in `Maugham/MCP/AREA.md` lists it.
 - The writer can undo any rewrite from the inspector, and an open note shows the assistant's text at once instead of overwriting it.
-- Every rewrite costs one version file; retention is the door's (50 per note per device).
+- Every rewrite costs one version file; retention is the door's (50 per note per device). The prune always spares the writer's newest version (the newest not written by the assistant), so fifty rewrites cannot push out their last own text.
 - No new UI event: the inspector's versions and the open editor already follow the door. The "Claude added a note" banner stays about creation.
 
 ## What it deliberately does not do

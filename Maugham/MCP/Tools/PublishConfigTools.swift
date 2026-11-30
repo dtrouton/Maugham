@@ -69,8 +69,7 @@ public enum SetPublishConfigTool: MCPTool {
         // the AST from, so a config the validator accepts is one the compile
         // path can resolve (`PublishConfig.resolved(imprint:pieceIDs:)` takes
         // the same ids).
-        let publishDir = entry.url
-            .appendingPathComponent(".maugham/publish", isDirectory: true)
+        let publishDir = PublishPath.root(in: entry.url)
         let pieceIDs = ProjectStoreASTSource
             .publishablePieces(in: entry.store.manifest.structure).map(\.id)
         let result = try await cfgStore.applyPatch(patchData) { cfg in

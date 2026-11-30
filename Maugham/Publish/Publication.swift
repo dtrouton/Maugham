@@ -1,4 +1,5 @@
 import Foundation
+import MaughamCore
 
 public struct Publication: Codable, Equatable, Sendable {
     public let publicationID: String
@@ -143,5 +144,34 @@ public struct Publication: Codable, Equatable, Sendable {
         try c.encodeIfPresent(language, forKey: .language)
         try c.encode(allowStale, forKey: .allowStale)
         try c.encodeIfPresent(imprint, forKey: .imprint)
+    }
+}
+
+extension Publication {
+    /// **The one door from a record's `outputPath` to a file** (#158 P1): the
+    /// record is synced, so it may name any path. A relative path resolves
+    /// through `SafeRelativePath`; an absolute one, which a record written
+    /// before the field was normalised carries, is accepted only when it lies
+    /// textually inside `projectURL` (D6), and is then
+    /// re-relativised and resolved the same way. Anything else is nil. Both
+    /// `read_publication_page` and `PublishPreviewResolver` ask it.
+    nonisolated func resolvedFile(under projectURL: URL) -> URL? {
+        guard outputPath.hasPrefix("/") else {
+            return try? ProjectStore.resolvedProjectPath(outputPath, under: projectURL)
+        }
+        // One rule for both spellings: links are compared as written, never
+        // resolved (a link inside the project is the writer's own setup), so
+        // the absolute path is cut at the project's prefix and the remainder
+        // goes through the relative branch.
+        let absolute = URL(fileURLWithPath: outputPath).standardizedFileURL.path
+        for root in [projectURL, projectURL.resolvingSymlinksInPath()] {
+            var prefix = root.standardizedFileURL.path
+            if !prefix.hasSuffix("/") { prefix += "/" }
+            if absolute.hasPrefix(prefix), absolute.count > prefix.count {
+                return try? ProjectStore.resolvedProjectPath(
+                    String(absolute.dropFirst(prefix.count)), under: projectURL)
+            }
+        }
+        return nil
     }
 }

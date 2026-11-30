@@ -36,19 +36,26 @@ public enum UpdateNoteTool: MCPTool {
     public static func handle(paramsJSON: Data?, registry: ProjectRegistry) async throws -> Data {
         let params = try decodeParams(Params.self, from: paramsJSON)
         let entry = try resolveProject(params.project_id, in: registry)
-        // Nothing is read or written before this.
-        try MCPShareLock.refuseUnderAViewOnlyShare(
-            entry.url, sentence: "This share is view-only, so a research note can’t be changed.")
         let store = entry.store
         let item = try noteItem(params.research_id, in: store)
         guard let ds = store.documentStore else {
             throw MCPError.invalidArgument("The project's window is not ready for a Research note.")
         }
 
+        // A chapter's note this Mac may not change (RULING-65) is refused
+        // here, by the error alone: the door, which would say it in a notice
+        // too, is never reached.
+        if let refusal = await ds.settledResearchTextRefusal(itemId: item.id, in: store) {
+            throw MCPError.invalidArgument("'\(item.title)' (\(item.id)) wasn’t changed: \(refusal.reason).")
+        }
+
         // The one door: no fallback, no retry. It has already told the
-        // writer why in a notice when it could not save.
+        // writer why in a notice when it could not save. Notes only, asked
+        // again after its awaits (#156 N7): a note that became a palette
+        // card meanwhile is not written, and is named as a card.
         guard case .saved(let kept) = await ds.saveResearchNote(
-            itemId: item.id, text: params.body, by: .assistant) else {
+            itemId: item.id, text: params.body, by: .assistant, notesOnly: true) else {
+            _ = try noteItem(item.id, in: store)
             throw MCPError.invalidArgument(
                 "'\(item.title)' (\(item.id)) wasn’t changed: Maugham couldn’t save it (the project’s window says why).")
         }

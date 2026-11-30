@@ -510,18 +510,17 @@ final class ResearchTableToolsTests: XCTestCase {
         let original = try bytes(of: item)
         let researchBefore = book.store.manifest.research.count
         MCPShareLock.readerForTesting = FakeShare(canWrite: false)
-        let sentence = FigureGridGate.Reason.viewOnlyShare.sentence
-
-        var message = await refusal { try await self.write(book, item, #""cells":[{"a1":"B2","value":"11"}]"#) }
-        XCTAssertEqual(message, sentence)
-        message = await refusal { _ = try await self.create(book, #""title":"New""#) }
-        XCTAssertEqual(message, sentence)
-        message = await refusal {
-            _ = try await AddNoteTool.handle(
-                paramsJSON: Data("{\"project_id\":\"\(book.id)\",\"title\":\"N\",\"body\":\"B\"}".utf8),
-                registry: book.registry)
+        // One refusal, in the router, for the whole Research write set.
+        let router = MCPRouter()
+        MCPToolCatalog.register(router: router, registry: book.registry)
+        for name in ["write_research_cells", "create_research_table", "add_note"] {
+            let body = #"{"name":"\#(name)","arguments":{"project_id":"\#(book.id)"}}"#
+            let data = try await MCPToolsCallHandler.handle(paramsJSON: Data(body.utf8), router: router)
+            let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            let text = ((obj["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            XCTAssertEqual(obj["isError"] as? Bool, true, name)
+            XCTAssertTrue(text.contains(MCPShareLock.viewOnlySentence), "\(name): \(text)")
         }
-        XCTAssertTrue(message.contains("view-only"), message)
         XCTAssertEqual(try bytes(of: item), original)
         XCTAssertTrue(versions(of: item).isEmpty)
         XCTAssertEqual(book.store.manifest.research.count, researchBefore, "nothing was created")

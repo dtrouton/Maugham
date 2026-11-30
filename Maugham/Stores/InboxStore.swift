@@ -710,6 +710,12 @@ final class InboxStore {
         var originalToRetire: URL?
         switch entry.kind {
         case .text:
+            // Another chapter's research this Mac may not change (RULING-65):
+            // refused before a note exists, said once.
+            if let ds = projectStore.documentStore,
+               let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: scope, in: projectStore) {
+                throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+            }
             created = try await projectStore.createResearchNote(
                 scope: scope, title: promotionTitle(for: entry))
             // A failed body write throws, before the flip: it used to leave
@@ -718,23 +724,23 @@ final class InboxStore {
             if let documentStore = projectStore.documentStore {
                 // Through the note door, so the writer's first edit keeps
                 // this text marked as `writer`'s (#141 N5).
-                guard case .saved = await documentStore.saveResearchNote(
-                    itemId: created.id, text: entry.inlineText ?? "", by: writer, from: projectStore) else {
+                let saved = await documentStore.saveResearchNote(
+                    itemId: created.id, text: entry.inlineText ?? "", by: writer, from: projectStore)
+                guard case .saved = saved else {
                     // The empty note it made is taken back first, so a retry
-                    // makes one note, not a second (#148 D1).
+                    // makes one note, not a second (#148 D1). A refusal the
+                    // door said is not said again.
                     throw await projectStore.takeBackUnsavedNewNote(
-                        created, refusal: ProjectStoreError.researchTextNotSaved(title: created.title))
+                        created, refusal: saved == .notSaved
+                            ? ResearchTextRefusedAndSaid(title: created.title)
+                            : ProjectStoreError.researchTextNotSaved(title: created.title))
                 }
             } else {
                 // Never given a store: the raw write. Lost it (teardown):
                 // refused before the flip, never raw (#141 N6).
-                guard projectStore.rawNoteWriteWithNoDoor() == .allowed else {
-                    throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-                }
                 if let path = created.path {
-                    let dest = try projectStore.resolvedProjectPathToChange(path)
-                    try (entry.inlineText ?? "").write(  // raw-research-text: no-door fallback
-                        to: dest, atomically: true, encoding: .utf8)
+                    try projectStore.writeResearchTextWithoutDoor(
+                        entry.inlineText ?? "", toPath: path, kind: .noteText)
                 }
             }
         case .image, .audio:
@@ -1022,8 +1028,7 @@ final class InboxStore {
         // Read and written back whole: an edit pending or in flight in the
         // door for this card (the card editor's) lands first, so it is read.
         await projectStore.documentStore?.settleResearchNoteEdits(itemId: cardId)
-        guard let card = projectStore.loadPaletteCards()
-            .first(where: { $0.researchItemId == cardId }) else {
+        guard case let (card, read)? = projectStore.readPaletteCard(cardId) else {
             throw ProjectStoreError.structureMissing
         }
         // Idempotency guard against a double-promote retry (S8): if the most-
@@ -1033,13 +1038,18 @@ final class InboxStore {
         // letting the caller retry only the status flip. Dedup is scoped to the
         // immediately-preceding note (the retry signature), so a legitimately-
         // repeated note typed later still appends.
-        if card.notes.last == note { return card }
-        let updated = PaletteCard(
-            researchItemId: card.researchItemId, title: card.title, kind: card.kind,
-            swatches: card.swatches, notes: card.notes + [note],
-            imagePaths: card.imagePaths, body: card.body)
-        try await projectStore.updatePaletteCard(updated, by: writer)
-        return updated
+        func appended(_ card: PaletteCard) -> PaletteCard? {
+            if card.notes.last == note { return nil }
+            return PaletteCard(
+                researchItemId: card.researchItemId, title: card.title, kind: card.kind,
+                swatches: card.swatches, notes: card.notes + [note],
+                imagePaths: card.imagePaths, body: card.body)
+        }
+        guard let updated = appended(card) else { return card }
+        // Only over the bytes read: a card changed since is read again and
+        // the note appended to it (#154 R5).
+        return try await projectStore.updatePaletteCard(
+            updated, by: writer, reading: PaletteCardReading(read: read, remake: appended))
     }
 
     /// Collapse a capture's multi-line text into a single sensory-note line:

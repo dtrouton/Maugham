@@ -105,18 +105,14 @@ extension ProjectStore {
     nonisolated static func researchFolders(
         in structure: [StructureItem]
     ) -> [(prefix: String, pieceId: String)] {
-        structure.compactMap { piece in
-            guard piece.pieceKind == .loose else { return nil }
-            return pieceResearchPrefix(for: piece).map { ($0, piece.id) }
-        }
+        ResearchRoots.researchFolders(in: structure)
     }
 
     /// `researchScopePieceId(ofPath:structure:)` over folders already worked out.
     nonisolated static func researchScopePieceId(
         ofPath path: String?, in folders: [(prefix: String, pieceId: String)]
     ) -> String? {
-        guard let path, path.hasPrefix("pieces/") else { return nil }
-        return folders.first { path.hasPrefix($0.prefix) }?.pieceId
+        ResearchRoots.researchScopePieceId(ofPath: path, in: folders)
     }
 
     /// Drop ids that are descendants of another selected group — the group's
@@ -235,8 +231,21 @@ extension ProjectStore {
         var steps: [RenamePlan.Step] = []
         var pendings: [Pending] = []
         var claimed = Set<String>()  // leaf names claimed by this batch
-        let destURL = url.appendingPathComponent(dest.folder, isDirectory: true)
-        try? FileManager.default.createDirectory(
+        // The destination folder is synced (a group's path): resolved before
+        // it is made, so a folder running through a link out of the project
+        // is refused before anything moves, and a folder that cannot be made
+        // stops the move here (#156 N10, tripwire 58).
+        // A file changed INSIDE the folder is what the move makes, so the
+        // folder is asked as a parent too (the placeholder leaf, as the root
+        // check above): a group whose folder is itself a link out of the
+        // project is refused here, before its listing is read.
+        do {
+            _ = try resolvedProjectPathToChange(dest.folder + "/item")
+        } catch ProjectStoreError.unsafeProjectPath(_, let reason) {
+            throw ProjectStoreError.unsafeProjectPath(relativePath: dest.folder, reason: reason)
+        }
+        let destURL = try resolvedProjectPathToChange(dest.folder, isDirectory: true)
+        try FileManager.default.createDirectory(
             at: destURL, withIntermediateDirectories: true)
         let existingNames = (try? FileManager.default
             .contentsOfDirectory(atPath: destURL.path)) ?? []
@@ -402,13 +411,8 @@ extension ProjectStore {
             try await saveManifest()
         } catch {
             guard let refs = outcome.assetRefsAfterAFailedSave else { throw error }
-            let saveFailure: String
-            if case .manifestUnwritable(let detail)? = error as? ProjectStoreError {
-                saveFailure = detail
-            } else {
-                saveFailure = error.localizedDescription
-            }
-            throw ProjectStoreError.manifestUnwritable(Self.saveFailure(saveFailure, thenSaying: refs))
+            throw ProjectStoreError.manifestUnwritable(
+                Self.saveFailure(Self.saveFailureDetail(error), thenSaying: refs))
         }
         return outcome
     }
@@ -422,7 +426,8 @@ extension ProjectStore {
     /// write that fails is logged and the move stands.
     ///
     /// **Returns the note's title when its refs were left stale** (the file
-    /// would not resolve, read or write), so the verb's outcome names it
+    /// would not resolve, read or write, or changed twice as it was
+    /// rewritten), so the verb's outcome names it
     /// (`RenameOutcome.assetRefsLeftIn`, #148 D2, RULING-52); nil when they
     /// were rewritten, needed nothing, or the item is not a note.
     @discardableResult
@@ -440,25 +445,27 @@ extension ProjectStore {
             projectStoreLog.error("Asset refs: \(path, privacy: .public) is refused by the project, not rewritten")
             return item.title
         }
-        await documentStore?.settleResearchNoteEdits(itemId: itemId)
         let leftStale = await Self.rewriteAssetRefsBestEffort(
             oldStem: oldStem, newStem: newStem, noteURL: noteURL,
-            write: { [self] text, url in
+            settle: { [self] in await documentStore?.settleResearchNoteEdits(itemId: itemId) },
+            write: { [self] text, url, read in
                 if let ds = documentStore {
                     // It must land: the move has happened, so refs left
                     // stale point at a folder that is gone (the door says
-                    // when the earlier version could not be kept).
-                    guard case .saved = await ds.saveResearchNote(
-                        itemId: itemId, text: text, mustLand: true, from: self) else {
+                    // when the earlier version could not be kept). Only over
+                    // the bytes read (#154 R5).
+                    switch await ds.saveResearchNote(
+                        itemId: itemId, text: text, mustLand: true, expecting: read, from: self) {
+                    case .saved: return .written
+                    case .changedSinceTheCallerRead: return .changedSinceRead
+                    case .notSaved, .notSavedSilently:
                         throw ProjectStoreError.fileSystemError("“\(item.title)” was not saved")
                     }
                 } else {
                     // Lost its store (teardown): refused, never raw (#141 N6);
                     // the best-effort rewrite logs the throw.
-                    guard rawNoteWriteWithNoDoor() == .allowed else {
-                        throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-                    }
-                    try text.write(to: url, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+                    try writeResearchTextWithoutDoor(text, toPath: path, kind: .noteText)
+                    return .written
                 }
             })
         return leftStale ? item.title : nil
@@ -493,32 +500,52 @@ extension ProjectStore {
         return UUID().uuidString
     }
 
+    /// What one write of a note's rewritten refs did.
+    enum AssetRefWrite { case written, changedSinceRead }
+
     /// Post-move fix — MUST NOT abort the move. `relocate` has already
     /// committed the FS state when this runs, so a failure here is logged and
     /// never thrown, to keep the manifest rewrite (Phase 4) alive (2026-07-19
     /// sweep W1). The non-throwing signature is deliberate; the failure is
     /// RETURNED (true: the refs were left stale) so the verb can say it
     /// (#148 D2).
+    ///
+    /// **Compare-and-swap** (#154 R5): `write` is handed the expectation of
+    /// the bytes the text was made from. A note changed between this read
+    /// and the door's (`.changedSinceRead`) is settled, read and rewritten
+    /// again, once; a second change leaves the refs stale, and says so.
+    /// `settle` runs before each read (the door's pending and in-flight
+    /// edits of the note land first).
     @discardableResult
     static func rewriteAssetRefsBestEffort(
         oldStem: String, newStem: String, noteURL: URL,
-        write: (String, URL) async throws -> Void
+        settle: () async -> Void = {},
+        write: (String, URL, ResearchNoteExpectation) async throws -> AssetRefWrite
     ) async -> Bool {
-        guard let content = try? String(contentsOf: noteURL, encoding: .utf8) else {  // adr-0018-ok: research-note read, not manuscript
-            NSLog("moveResearchItems: asset-ref rewrite could not read %@ — refs stale, move intact",
-                  noteURL.lastPathComponent)
-            return true
+        for _ in 1...2 {
+            await settle()
+            guard let data = try? Data(contentsOf: noteURL),  // adr-0018-ok: research-note read, not manuscript
+                  let content = String(data: data, encoding: .utf8) else {
+                NSLog("moveResearchItems: asset-ref rewrite could not read %@ — refs stale, move intact",
+                      noteURL.lastPathComponent)
+                return true
+            }
+            let rewritten = content.replacingOccurrences(
+                of: "./\(oldStem)_assets/", with: "./\(newStem)_assets/")
+            guard rewritten != content else { return false }
+            do {
+                switch try await write(rewritten, noteURL, .of(data)) {
+                case .written: return false
+                case .changedSinceRead: continue
+                }
+            } catch {
+                NSLog("moveResearchItems: asset-ref rewrite failed for %@ — refs stale, move intact: %@",
+                      noteURL.lastPathComponent, "\(error)")
+                return true
+            }
         }
-        let rewritten = content.replacingOccurrences(
-            of: "./\(oldStem)_assets/", with: "./\(newStem)_assets/")
-        guard rewritten != content else { return false }
-        do {
-            try await write(rewritten, noteURL)
-            return false
-        } catch {
-            NSLog("moveResearchItems: asset-ref rewrite failed for %@ — refs stale, move intact: %@",
-                  noteURL.lastPathComponent, "\(error)")
-            return true
-        }
+        NSLog("moveResearchItems: %@ changed twice while its asset refs were rewritten — refs stale, move intact",
+              noteURL.lastPathComponent)
+        return true
     }
 }

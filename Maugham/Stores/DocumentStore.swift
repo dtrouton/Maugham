@@ -176,6 +176,12 @@ public final class DocumentStore {
     /// Anyway* (plan ruling R2) lifts the posture in this window alone.
     let postureBook = PostureBook()
 
+    /// **Whose each research item is, for the research posture**
+    /// (`DocumentStore+ResearchPosture`, RULING-65): derived once per manifest
+    /// change, so a mount that asks in its `body` and the note door's every
+    /// write cost a buffer comparison (tripwire 4).
+    @ObservationIgnored let researchHomesCache = ResearchHomesCache()
+
     /// **The book's figures, derived** (report plan 6a Task 7): one cache per
     /// window, keyed by each stream's file token and the registry's facts.
     /// Trust is not in its key, so `invalidateTrust` drops it whole (R-6a-6).

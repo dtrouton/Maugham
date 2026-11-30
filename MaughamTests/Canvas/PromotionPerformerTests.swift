@@ -415,9 +415,9 @@ final class PromotionPerformerTests: XCTestCase {
         do {
             _ = try await performer.perform(
                 plan(.scrap(a), .paletteCard, store: store, model: model, mode: existing, kind: .location))
-            XCTFail("a card Rewrite the door refused must say so")
-        } catch PromotionFailure.noteNotSaved(let title) {
-            XCTAssertEqual(title, "The falls at night")
+            XCTFail("a card Rewrite the door refused must stop")
+        } catch let refused as ResearchTextRefusedAndSaid {
+            XCTAssertEqual(refused.title, "The falls at night")
         }
         XCTAssertEqual(try Data(contentsOf: url), bytes, "the card is byte-identical")
         let trashed = try await store.trashStore.list()
@@ -452,7 +452,7 @@ final class PromotionPerformerTests: XCTestCase {
         do {
             _ = try await performer.perform(stale)
             XCTFail("the keep fails, so the Rewrite must refuse")
-        } catch PromotionFailure.noteNotSaved {}
+        } catch is ResearchTextRefusedAndSaid {}
         XCTAssertEqual(TreeWalk.find(id: cardID, in: store.manifest.research)?.title, "Renamed since")
         XCTAssertEqual(TreeWalk.find(id: cardID, in: store.manifest.research)?.path, path)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), bytes, "byte-identical")
@@ -591,14 +591,20 @@ final class PromotionPerformerTests: XCTestCase {
         do {
             _ = try await performer.perform(
                 plan(.scrap(a), .researchNote, store: store, model: model, mode: existing))
-            XCTFail("a Rewrite the door refused must say so")
-        } catch PromotionFailure.noteNotSaved(let title) {
-            XCTAssertEqual(title, "The falls at night")
+            XCTFail("a Rewrite the door refused must stop")
+        } catch {
+            // The door's notice is the one thing said: the promotion's alert
+            // (`CanvasPromotionModifier.commit`) shows nothing for this error.
+            XCTAssertEqual(error as? ResearchTextRefusedAndSaid,
+                           ResearchTextRefusedAndSaid(title: "The falls at night"))
+            XCTAssertTrue(ResearchTextRefusedAndSaid.wasSaid(error), "no failure sentence of its own")
         }
         XCTAssertEqual(try body(of: note, in: root), "An afternoon of my own prose.\n")
         let trashed = try await store.trashStore.list()
         XCTAssertTrue(trashed.isEmpty, "no Trash entry either")
-        XCTAssertTrue(heard.notices.contains { $0.contains("previous version couldn’t be kept") }, "\(heard.notices)")
+        XCTAssertEqual(heard.notices,
+                       ["“The falls at night”’s previous version couldn’t be kept, so your edits weren’t saved over it."],
+                       "the door's notice, alone")
     }
 
     func test_aLinePromotionKeepsTheNotesTextAsAVersion() async throws {
@@ -1686,35 +1692,237 @@ final class PromotionPerformerTests: XCTestCase {
                         .contains("Sodium light on the spray."))
     }
 
-    /// The other half of `readBody`'s "absent is not unreadable" rule, and the
-    /// one the existing empty-destination control cannot reach:
-    /// `addResearchTextNote` writes a **zero-byte file**, so that test exercises
-    /// an existing empty file and never `fileExists == false`.
-    ///
-    /// Here the file is deleted out from under a live manifest entry — the
-    /// manifest/disk drift the rule is written for. It must read as empty and
-    /// append, not throw: the branch it guards is the one where a truncating
-    /// write would cost the writer their words, so its two directions have to be
-    /// told apart by test rather than by reading.
-    func test_aDestinationFileThatIsGenuinelyAbsentReadsAsEmptyRatherThanThrowing() async throws {
+    /// **A destination whose file is not where the manifest says is refused,
+    /// never appended to as empty** (#154's comment). `readBody` answered `""`
+    /// for no file, so the link alone was written there: the note's words, if
+    /// they were anywhere, were not in what the link was appended to. Here the
+    /// file is deleted out from under a live manifest entry (the drift a move
+    /// caught mid-span looks like); the promotion says the one sentence and
+    /// creates nothing. Its control, an empty file that IS there, is
+    /// `test_anEmptyDestinationIsWrittenRatherThanRefused`.
+    func test_aDestinationFileThatIsAbsentIsRefused_andNothingIsCreated() async throws {
         let (root, store) = try await makeProject()
         let model = makeModel(at: root)
         try await promoteBothScraps(store, model)
         let noteA = try item("The falls at night", in: store)
         let urlA = root.appendingPathComponent(noteA.path ?? "")
         try FileManager.default.removeItem(at: urlA)
+
+        do {
+            _ = try await PromotionPerformer(store: store, model: model)
+                .perform(plan(.line(l1), .wikiLink, store: store, model: model))
+            XCTFail("a destination with no file must be refused")
+        } catch let failure as PromotionFailure {
+            XCTAssertEqual(failure.errorDescription,
+                           "“The falls at night” moved while the link was being written, so it wasn’t changed. Try again.")
+        }
         XCTAssertFalse(FileManager.default.fileExists(atPath: urlA.path),
-                       "absent, not present-and-unreadable — that is the whole "
-                       + "distinction, and it is the opposite fixture to "
-                       + "test_anUnreadableDestinationRefusesRatherThanOverwritingIt")
+                       "no file holding the link alone was made")
+    }
+
+    // MARK: - The link-append reads the note where it is, and only what it read (#154 R5 and comment)
+
+    /// A group to move a note into.
+    private func group(_ title: String, in store: ProjectStore) async throws -> ResearchItem {
+        try await store.addResearchItem(parentId: nil, title: title, kind: nil)
+    }
+
+    /// A line's link, with the destination note moved by a real verb after
+    /// the performer's settle and before its read: the link lands on the
+    /// note's words where the note now is, never on its own.
+    func test_aLinePromotionWhoseNoteMovesAfterTheSettleAppendsToItsWords() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try writersOwnWords("My own words.\n", into: noteA, in: root)
+        let world = try await group("World", in: store)
+        var performer = PromotionPerformer(store: store, model: model)
+        var moved = false
+        performer.destinationSettledForTesting = { id in
+            guard id == noteA.id, !moved else { return }
+            moved = true
+            try? await store.moveResearchItems(ids: [noteA.id], to: .group(world.id))
+        }
+
+        _ = try await performer.perform(plan(.line(l1), .wikiLink, store: store, model: model))
+
+        XCTAssertTrue(moved, "premise: the note moved between the settle and the read")
+        let now = try item("The falls at night", in: store)
+        XCTAssertNotEqual(now.path, noteA.path, "premise: it is somewhere else now")
+        XCTAssertEqual(try body(of: now, in: root), "My own words.\n\n\n[[October's doctor]]\n",
+                       "the writer's words, then the link — never the link alone")
+    }
+
+    /// The same for an accepted offer's links.
+    func test_anOfferedLinkWhoseNoteMovesAfterTheSettleAppendsToItsWords() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try writersOwnWords("My own words.\n", into: noteA, in: root)
+        let world = try await group("World", in: store)
+        var p = plan(.region(r1), .paletteCard, store: store, model: model)
+        p.linksAccepted = true
+        var performer = PromotionPerformer(store: store, model: model)
+        var moved = false
+        performer.destinationSettledForTesting = { id in
+            guard id == noteA.id, !moved else { return }
+            moved = true
+            try? await store.moveResearchItems(ids: [noteA.id], to: .group(world.id))
+        }
+
+        let result = try await performer.perform(p)
+
+        XCTAssertTrue(moved, "premise: the note moved between the settle and the read")
+        let now = try item("The falls at night", in: store)
+        XCTAssertNotEqual(now.path, noteA.path, "premise: it is somewhere else now")
+        XCTAssertEqual(try body(of: now, in: root), "My own words.\n\n\n[[Act II fog]]\n",
+                       "the writer's words, then the link — never the link alone")
+        XCTAssertEqual(Set(result.writtenLinks), [a, b])
+    }
+
+    /// An accepted offer whose member's file is gone from where the manifest
+    /// names it is refused with the one sentence, and writes no file there.
+    func test_anOfferedLinkWhoseFileIsAbsentIsRefused_andNothingIsCreated() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        let urlA = root.appendingPathComponent(noteA.path ?? "")
+        var p = plan(.region(r1), .paletteCard, store: store, model: model)
+        p.linksAccepted = true
+        var performer = PromotionPerformer(store: store, model: model)
+        // After the precheck has read it: the file leaves as the pass reaches it.
+        performer.destinationSettledForTesting = { id in
+            guard id == noteA.id else { return }
+            try? FileManager.default.removeItem(at: urlA)
+        }
+
+        do {
+            _ = try await performer.perform(p)
+            XCTFail("a member whose file is gone must be refused")
+        } catch let failure as PromotionFailure {
+            XCTAssertEqual(failure.errorDescription,
+                           "“The falls at night” moved while the link was being written, so it wasn’t changed. Try again.")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: urlA.path),
+                       "no file holding the link alone was made")
+    }
+
+    /// **A member whose file is already missing is refused by the precheck,
+    /// before anything is made** (M6-PR-075): no new card, no mark, no
+    /// contribution record — and the sentence does not say "moved… Try
+    /// again", because a retry would meet the same.
+    func test_anOfferedLinkWhoseFileIsAbsentBeforeThePromotionIsRefusedBeforeAnythingIsMade() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(noteA.path ?? ""))
+        let idsBefore = TreeWalk.collectIds(in: store.manifest.research)
+        var p = plan(.region(r1), .paletteCard, store: store, model: model)
+        p.linksAccepted = true
+
+        do {
+            _ = try await PromotionPerformer(store: store, model: model).perform(p)
+            XCTFail("a member with no file must be refused")
+        } catch let failure as PromotionFailure {
+            XCTAssertEqual(failure.errorDescription,
+                           "“The falls at night” isn’t in the project’s files, so nothing was promoted.")
+        }
+        XCTAssertEqual(TreeWalk.collectIds(in: store.manifest.research), idsBefore, "no new artifact")
+        XCTAssertNil(try XCTUnwrap(model.scene.region(r1)).promotedItemID, "the region is not marked")
+        XCTAssertNil(store.paletteGroup(), "not even the palette group was made")
+    }
+
+    /// Lands `outside` on `item`'s file as the door is about to read it —
+    /// after the performer's own read — `times` times.
+    private func landOutside(_ outside: [String], on item: ResearchItem, root: URL,
+                             _ store: ProjectStore) throws {
+        let ds = try XCTUnwrap(store.documentStore)
+        var left = outside
+        ds.researchNoteDoor.willReadForTesting = { itemId in
+            guard itemId == item.id, !left.isEmpty else { return }
+            let text = left.removeFirst()
+            let path = TreeWalk.find(id: item.id, in: store.manifest.research)?.path ?? item.path ?? ""
+            try? Data(text.utf8).write(to: root.appendingPathComponent(path))
+        }
+    }
+
+    /// The writer's words changed between the performer's read and the
+    /// door's: the link is appended to what is there now, never to the bytes
+    /// read before (which would version the change away).
+    func test_aLinePromotionOverAChangeLandingAfterItsReadAppendsToTheChange() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try writersOwnWords("My own words.\n", into: noteA, in: root)
+        try landOutside(["My own words, and more from outside.\n"], on: noteA, root: root, store)
 
         _ = try await PromotionPerformer(store: store, model: model)
             .perform(plan(.line(l1), .wikiLink, store: store, model: model))
-        XCTAssertEqual(try String(contentsOf: urlA, encoding: .utf8),
-                       "\n\n[[October's doctor]]\n",
-                       "an absent file is legitimately empty and the append lands "
-                       + "on it; a `readBody` that threw here would refuse a "
-                       + "promotion for a file nobody has lost anything to")
+
+        XCTAssertEqual(try body(of: noteA, in: root),
+                       "My own words, and more from outside.\n\n\n[[October's doctor]]\n")
+    }
+
+    /// Changed again after the second read: refused with the one sentence,
+    /// and the second change is on disk untouched.
+    func test_aLinePromotionWhoseNoteChangesTwiceIsRefused_andTheChangeStands() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try writersOwnWords("My own words.\n", into: noteA, in: root)
+        try landOutside(["Outside, once.\n", "Outside, twice.\n"], on: noteA, root: root, store)
+
+        do {
+            _ = try await PromotionPerformer(store: store, model: model)
+                .perform(plan(.line(l1), .wikiLink, store: store, model: model))
+            XCTFail("a note that changed twice must be refused")
+        } catch let failure as PromotionFailure {
+            XCTAssertEqual(failure.errorDescription,
+                           "“The falls at night” moved while the link was being written, so it wasn’t changed. Try again.")
+        }
+        XCTAssertEqual(try body(of: noteA, in: root), "Outside, twice.\n")
+    }
+
+    /// The same for an accepted offer's link.
+    func test_anOfferedLinkOverAChangeLandingAfterItsReadAppendsToTheChange() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try writersOwnWords("My own words.\n", into: noteA, in: root)
+        var p = plan(.region(r1), .paletteCard, store: store, model: model)
+        p.linksAccepted = true
+        try landOutside(["My own words, and more from outside.\n"], on: noteA, root: root, store)
+
+        _ = try await PromotionPerformer(store: store, model: model).perform(p)
+
+        XCTAssertEqual(try body(of: noteA, in: root),
+                       "My own words, and more from outside.\n\n\n[[Act II fog]]\n")
+    }
+
+    /// Control: with nothing changing, the line's link is written once,
+    /// exactly as before.
+    func test_aLinePromotionWithNoChangeWritesOnce() async throws {
+        let (root, store) = try await makeProject()
+        let model = makeModel(at: root)
+        try await promoteBothScraps(store, model)
+        let noteA = try item("The falls at night", in: store)
+        try writersOwnWords("My own words.\n", into: noteA, in: root)
+        let ds = try XCTUnwrap(store.documentStore)
+        var writes: [String] = []
+        ds.researchNoteDoor.wroteForTesting = { id, text in if id == noteA.id { writes.append(text) } }
+
+        _ = try await PromotionPerformer(store: store, model: model)
+            .perform(plan(.line(l1), .wikiLink, store: store, model: model))
+
+        XCTAssertEqual(writes, ["My own words.\n\n\n[[October's doctor]]\n"])
+        XCTAssertEqual(try body(of: noteA, in: root), "My own words.\n\n\n[[October's doctor]]\n")
     }
 
     // MARK: - The result reaches the writer

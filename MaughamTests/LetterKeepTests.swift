@@ -306,7 +306,10 @@ final class LetterKeepTests: XCTestCase {
             _ = try await LetterKeep.keep(
                 letter, run: makeRun(), docId: "ch-1", editorName: "Le Guin", store: store)
             XCTFail("a refused door save reported a kept letter")
-        } catch ProjectStoreError.researchTextNotSaved {}
+        } catch let said as ResearchTextRefusedAndSaid {
+            // The door said why in its notice; nothing more is said (final review I2).
+            XCTAssertTrue(ResearchTextRefusedAndSaid.wasSaid(said))
+        }
         XCTAssertTrue(refusal.refused, "premise: the door refused the body save")
         XCTAssertTrue(store.manifest.research.isEmpty, "no new row")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: research.path).sorted(), filesBefore,

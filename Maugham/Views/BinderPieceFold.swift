@@ -38,6 +38,16 @@ import AppKit
 /// when the index has entries for the piece.
 struct BinderPieceFold: View {
     @Bindable var store: ProjectStore
+
+    /// **Whether a fold row offers Rename**: in the first fold that draws it
+    /// (finding I2), not in read-through, and not where this Mac may not
+    /// change the chapter's research (RULING-65; the store refuses it).
+    @MainActor
+    static func offersRename(_ id: String, inFold documentId: String, homes: ResearchHomes,
+                             readThroughRefuses: Bool, store: ProjectStore) -> Bool {
+        homes.homes(of: id).first == documentId && !readThroughRefuses
+            && store.documentStore?.researchTextRefusal(itemId: id, in: store) == nil
+    }
     @Bindable var state: BinderTreeSectionsState
     @Binding var subject: WindowSubject
     @Environment(\.rowThumbnailRoot) private var thumbnailRoot
@@ -138,8 +148,11 @@ struct BinderPieceFold: View {
                     // whose row in the Research section renames it.)
                     // …and not while a piece in read-through holds it
                     // (closing round A): the field and the menu, one answer.
-                    offersRename: { [homes = fold.homes, documentId, gate = state.figureReadThrough] in
-                        homes.homes(of: $0).first == documentId && !gate.refusesEdits(.research($0))
+                    // …nor where this Mac may not change the chapter's research
+                    // (RULING-65): the store refuses that rename up front.
+                    offersRename: { [homes = fold.homes, documentId, gate = state.figureReadThrough, store] in
+                        Self.offersRename($0, inFold: documentId, homes: homes,
+                                          readThroughRefuses: gate.refusesEdits(.research($0)), store: store)
                     },
                     caption: fold.homes.place(of: id),
                     // **The fold's own groups share the tree's set of open

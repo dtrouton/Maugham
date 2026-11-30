@@ -109,10 +109,15 @@ public enum ProjectStoreError: Error, Equatable {
     /// (`ResearchTextRole.isInsideAResearchRoot`): a synced manifest naming
     /// the manuscript or a `.maugham/` file. Refused before any write.
     case outsideResearch(title: String)
+    /// A chapter's Research note this Mac may not change (RULING-65,
+    /// `DocumentStore.settledResearchTextRefusal`): refused before anything
+    /// moves. Says the line the locked editor shows.
+    case researchNotThisMacs(lockLine: String)
     /// The note door wrote nothing for this Research text (a palette card's
     /// save whose earlier version could not be kept, a file that would not
-    /// read, a failed write). The door has already said why in a notice;
-    /// the text on disk is as it was.
+    /// read, a failed write: the door has already said why in a notice; or a
+    /// card that changed again after it was read twice, #154 R5, which the
+    /// door does not say). The text on disk is as it was.
     case researchTextNotSaved(title: String)
     /// The project carries a profile a newer Maugham wrote (`ProjectProfile
     /// .unknown`, kept verbatim). Refused rather than overwritten: this build
@@ -127,6 +132,14 @@ public enum ProjectStoreError: Error, Equatable {
     /// was when that is empty). Never thrown when both are empty: a gesture
     /// whose first item fails changed nothing, and rethrows that item's error.
     case deletedInPart(trashed: [String], removed: [String], failed: String, underlying: String)
+    /// #154 R6: a ⌘⌥Z restore that stopped partway. `restored` came back
+    /// before `failed` could not (`underlying` is that failure's own words).
+    /// `failedCameBack`: its file left the Trash but the restore did not
+    /// finish (its save failed), so it is back yet unsaved. ⌘⌥Z is left armed
+    /// with the entries still in the Trash (D5); `restArmed` says any are.
+    /// Never thrown when nothing changed: the first entry's own error is.
+    case restoredInPart(restored: [String], failed: String, underlying: String,
+                        failedCameBack: Bool, restArmed: Bool)
     /// A single Replace whose match is no longer what the text holds: its id
     /// is not in the current results (a Replace since has refreshed them),
     /// or its occurrence is gone from the text just read. Refused before
@@ -198,6 +211,8 @@ extension ProjectStoreError: LocalizedError {
             return "“\(relativePath)” isn’t a place inside this project: \(reason)"
         case .outsideResearch(let title):
             return "“\(title)” isn’t inside Research, so Maugham didn’t write it."
+        case .researchNotThisMacs(let lockLine):
+            return lockLine
         case .researchTextNotSaved(let title):
             return Self.couldNotSave(title) + ", so it is as it was."
         case .profileFromNewerBuild:
@@ -217,6 +232,15 @@ extension ProjectStoreError: LocalizedError {
                 : " ⌘⌥Z puts " + (trashed.count == 1 ? "it" : "the \(trashed.count)") + " back."
             return done.joined(separator: " and ")
                 + ", then “\(failed)” could not be deleted: \(reason)." + undo
+        case .restoredInPart(let restored, let failed, let underlying, let failedCameBack, let restArmed):
+            let titles = restored.map { "“\($0)”" }.joined(separator: ", ")
+            // The underlying sentence's own full stop would double this one's.
+            let reason = underlying.hasSuffix(".") ? String(underlying.dropLast()) : underlying
+            let what = failedCameBack
+                ? "“\(failed)” came back but was not saved: \(reason)."
+                : "“\(failed)” could not be restored: \(reason)."
+            let lead = restored.isEmpty ? what : "Restored \(titles), then " + what
+            return lead + (restArmed ? " ⌘⌥Z tries the rest again." : "")
         }
     }
 }
@@ -1009,5 +1033,44 @@ extension ProjectStore {
     /// `TripwireGrepTests.rawResearchTextWrites` counts the raw writes.
     public func rawNoteWriteWithNoDoor() -> RawNoteWrite {
         hadADocumentStore ? .refused : .allowed
+    }
+
+    /// **What a no-door write is for** (`writeResearchTextWithoutDoor`).
+    enum NoDoorWrite {
+        /// A note's or card's text in a store with no `DocumentStore`: a
+        /// store that had one and lost it (teardown) refuses.
+        case noteText
+        /// Replace in a file no item names: no door by nature, so it writes
+        /// with a `DocumentStore` present too.
+        case unnamedFile
+    }
+
+    /// **The one raw write of Research text with no door** (#156 N4; the
+    /// only `// raw-research-text: no-door fallback` line). Asks, in order:
+    /// for `.noteText`, `rawNoteWriteWithNoDoor()` (teardown refuses,
+    /// `noteWriteRefusedAsTheProjectCloses`); the Core research-root rule
+    /// (`ProjectStoreError.fileSystemError` naming the path, outside it);
+    /// `resolvedProjectPathToChange` (tripwire 58); then writes atomically.
+    ///
+    /// It does not ask the chapter's posture (RULING-65): that question is
+    /// the `DocumentStore`'s. For `.noteText` it is never reached in a
+    /// narrowed book (no `DocumentStore`, no permit). `.unnamedFile` runs
+    /// WITH a store, so its one caller (Replace) asks
+    /// `settledResearchTextRefusal(forUnnamedFileAt:)` first.
+    func writeResearchTextWithoutDoor(_ text: String, toPath path: String, kind: NoDoorWrite,
+                                      writing write: ((String, URL) throws -> Void)? = nil) throws {
+        if kind == .noteText, rawNoteWriteWithNoDoor() == .refused {
+            throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
+        }
+        guard ResearchRoots.isInsideAResearchRoot(path, structure: manifest.structure) else {
+            throw ProjectStoreError.fileSystemError("\(path) is not inside a research folder; nothing was written.")
+        }
+        let target = try resolvedProjectPathToChange(path)
+        // `write` is a test seam standing in for the disk write, after the checks.
+        if let write {
+            try write(text, target)
+        } else {
+            try text.write(to: target, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+        }
     }
 }

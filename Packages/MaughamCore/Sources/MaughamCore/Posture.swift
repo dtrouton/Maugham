@@ -110,6 +110,9 @@ public struct Posture: Equatable, Sendable {
         /// its image (report plan 6a). Asked of the FIGURE's posture, whose
         /// class carries the piece it belongs to.
         case editFigure
+        /// Rewriting a chapter's Research note: asked of each owning piece's
+        /// posture (Denver's ruling RULING-65).
+        case editResearch
         /// Leaving a note: comment, query, suggestion, craft note. The reviewer
         /// row — everybody's.
         case annotate
@@ -166,7 +169,7 @@ public struct Posture: Equatable, Sendable {
     /// are ABOUT and there is no op a later build could disagree with.
     private static func probe(_ verb: Verb) -> Probe {
         switch verb {
-        case .writeText, .setPassState, .restructure, .runRound, .editStatement:
+        case .writeText, .setPassState, .restructure, .runRound, .editStatement, .editResearch:
             return Probe(what: .op(.typingBurst), asAnyNewPiece: false)
         case .acceptOrReject:
             return Probe(what: .op(.claudeAccept), asAnyNewPiece: false)
@@ -226,8 +229,8 @@ public struct Posture: Equatable, Sendable {
     /// widened to match the table, not the table narrowed): write, accept or
     /// reject a suggestion (a `claudeAccept` is manuscript text — applied on
     /// her Mac, held elsewhere, exactly like her typing), set a pass state,
-    /// restructure and run a round (each probed as her words, ruling R3/R4),
-    /// and edit a figure (a figure of that piece answers exactly as the
+    /// restructure, run a round and rewrite the piece's research (each probed
+    /// as her words, rulings R3/R4 and RULING-65), and edit a figure (a figure of that piece answers exactly as the
     /// piece's text does, starter yield included — Denver's ruling R-D4,
     /// `Permit.startersPiece(of:)`).
     /// What waits for *Theirs*: `.dispose` (stet, archive, triage, reopen),

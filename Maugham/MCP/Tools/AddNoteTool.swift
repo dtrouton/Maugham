@@ -29,8 +29,6 @@ public enum AddNoteTool: MCPTool {
     public static func handle(paramsJSON: Data?, registry: ProjectRegistry) async throws -> Data {
         let params = try decodeParams(Params.self, from: paramsJSON)
         let entry = try resolveProject(params.project_id, in: registry)
-        try MCPShareLock.refuseUnderAViewOnlyShare(
-            entry.url, sentence: "This share is view-only, so a research note can’t be added.")
         let store = entry.store
 
         // Validate parent group if supplied
@@ -49,6 +47,14 @@ public enum AddNoteTool: MCPTool {
                     "The Palette holds the writer's cards; add_note can't create one. "
                     + "Add the note to another Research group.")
             }
+        }
+
+        // A group a chapter holds whose research this Mac may not change
+        // (RULING-65): refused before anything is created, by the error
+        // alone, as `update_note` refuses.
+        if let ds = store.documentStore,
+           let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: params.parent_group_id, in: store) {
+            throw MCPError.invalidArgument("'\(params.title)' wasn\u{2019}t added: \(refusal.reason).")
         }
 
         // Use the existing research-create path — creates an empty .md file
@@ -82,12 +88,8 @@ public enum AddNoteTool: MCPTool {
         } else {
             // Never given a store: the raw write. Lost it (teardown): refused,
             // never raw (#141 N6).
-            guard store.rawNoteWriteWithNoDoor() == .allowed else {
-                throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-            }
             if let path = created.path {
-                let absURL = try ProjectStore.resolvedProjectPathToChange(path, under: entry.url)
-                try params.body.write(to: absURL, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+                try store.writeResearchTextWithoutDoor(params.body, toPath: path, kind: .noteText)
             }
         }
 

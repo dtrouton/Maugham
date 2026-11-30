@@ -417,17 +417,42 @@ public struct ResearchVersionStore: Sendable {
     /// keep that reported success must not have its version pruned at once,
     /// and a restore must not prune the version it is about to write back
     /// before that write has landed.
+    ///
+    /// **The writer's newest version is always spared too** (#156 N2): the
+    /// newest of `device`'s versions whose `writtenBy` is not `.assistant`
+    /// (nil counts as not the assistant), counted toward `keep` like the
+    /// others, so fifty assistant rewrites cannot push out the writer's last
+    /// own text. Only `device`'s own metas are read.
     public func prune(itemId: String, device: DeviceSlug, keep: Int = ResearchVersionStore.retention,
                       sparing: Set<String> = []) {
         let own = contents(itemId: itemId).payloads.keys
             .compactMap { name in Self.parse(name).flatMap { $0.isFrom(device) ? (name, $0) : nil } }
             .sorted { ($0.1.stamp, $0.1.suffix) > ($1.1.stamp, $1.1.suffix) }
-        let spared = Set(own.map(\.0).filter { sparing.contains($0) })
+        var protected = sparing
+        if let writers = own.first(where: { (try? readMeta($0.0, itemId: itemId))?.writtenBy != .assistant }) {
+            protected.insert(writers.0)
+        }
+        let spared = Set(own.map(\.0).filter { protected.contains($0) })
         let others = own.filter { !spared.contains($0.0) }
         let keepOthers = max(keep - spared.count, 0)
         for (name, _) in others.dropFirst(keepOthers) { remove(name, itemId: itemId) }
         sweepLeftovers(itemId: itemId, device: device)
         removeFolderIfEmpty(itemId: itemId)
+    }
+
+    /// **The one keep both doors make**: keeps `priorBytes` (see `keep`), then
+    /// prunes `device`'s versions sparing the one just made and, for a
+    /// restore, `restoring` (its file name). Throws what `keep` throws; the
+    /// prune cannot fail. Run it off the main actor.
+    @discardableResult
+    public func keepAndPrune(priorBytes: Data, priorSidecar: ResearchTableSidecar?, writtenBy: ResearchWriter?,
+                             replacedBy: ResearchWriter? = nil, payload: ResearchVersionPayload = .table,
+                             itemId: String, device: DeviceSlug, at date: Date,
+                             restoring: String?) throws -> ResearchVersion {
+        let made = try keep(priorBytes: priorBytes, priorSidecar: priorSidecar, writtenBy: writtenBy,
+                            replacedBy: replacedBy, payload: payload, itemId: itemId, device: device, at: date)
+        prune(itemId: itemId, device: device, sparing: Self.sparing(made: made.name, restoring: restoring))
+        return made
     }
 
     /// **Removes `device`'s files of every item not in `liveItemIds`** — one

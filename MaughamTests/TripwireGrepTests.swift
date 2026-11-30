@@ -13674,6 +13674,190 @@ final class TripwireGrepTests: XCTestCase {
             "and a file that is not on the list fails the census it feeds")
     }
 
+    // MARK: - Tripwire 52: rewriting a chapter's research asks its posture (RULING-65)
+
+    /// **Who asks whether this Mac may rewrite a chapter's Research note**
+    /// (Denver's ruling RULING-65, amended 2026-11-30 for delete and
+    /// move-out; #156 N3), per type, counted on every spelling — the drawn
+    /// `.researchTextRefusal(` / `.researchRemovalRefusal(` and the acting
+    /// `.settledResearchTextRefusal(` / `.settledResearchRemovalRefusal(`:
+    /// - `ResearchNoteDoor` — `write`, before the read: every route that
+    ///   writes a note's text (a timer, a flush, a restore, a promotion, a
+    ///   rename's sweep, Replace, a move's refs, `update_note`) passes it.
+    /// - `UpdateNoteTool` — before the door, so its error is the one thing said.
+    /// - `CentreColumn` — the centre's `.research` mount, which locks the note.
+    /// - `PulledUpView` — the pulled-up note's mount (the second editor).
+    /// - `ProjectStore` — a note's rename, before anything moves (its refs
+    ///   rewrite after the move would be refused), and the wiki-rename
+    ///   sweep, which says a refused chapter once rather than per note.
+    /// - `AddNoteTool` — a new note in a chapter's group, before it is made.
+    ///   `ProjectStore` also asks for Replace's file no item names
+    ///   (`rawReplaceRefusal`), which has no note door; for Replace All's
+    ///   note targets (`replaceAllRefusal`, one sentence per chapter); and
+    ///   before a delete (`deleteResearchItems`, the item and what it holds).
+    /// - `InspectorResearchPanel` — Versions' Restore, off with the lock line.
+    /// - `InboxStore`, `LetterKeep` — a new note in a chapter's scope, before
+    ///   it is made.
+    /// - `BinderTreeVerbs` — a row offers no Delete or Move where the act
+    ///   would take a chapter's note (`researchRemovalRefusal`: not a note
+    ///   the act lifts out first).
+    /// - `BinderPieceFold` — a fold row offers no Rename (`offersRename`).
+    /// - `MoveResearchItemTool` — the chapters a move takes a note from.
+    /// A MISSING one is a route that writes, or an editor that offers typing,
+    /// without asking; an EXTRA one is a new asker: name it here.
+    static let researchTextRefusalCallers: [String: Int] = [
+        "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
+        "type:CentreColumn": 1, "type:PulledUpView": 1,
+        "type:ProjectStore": 5, "type:AddNoteTool": 1,
+        "type:InspectorResearchPanel": 1, "type:InboxStore": 1, "type:LetterKeep": 1,
+        "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
+        "type:BinderPieceFold": 1,
+    ]
+
+    /// The production uses of `.editResearch`: its probe arm in Core's
+    /// `Posture` and the one question's two askers (tripwire 51: one door).
+    static let editResearchUses: [String: Int] = [
+        "Posture.swift": 1, "type:DocumentStore": 2,
+    ]
+
+    private func researchTextRefusalCallCounts(
+        keyedLike expected: [String: Int], in roots: [URL]
+    ) throws -> (found: [String: Int], unresolved: [String]) {
+        var found: [String: Int] = [:]
+        var unresolved: [String] = []
+        for pattern in [".researchTextRefusal(", ".settledResearchTextRefusal(",
+                        ".researchRemovalRefusal(", ".settledResearchRemovalRefusal("] {
+            let (each, missing) = try countedListFound(of: pattern, keyedLike: expected, in: roots)
+            found.merge(each, uniquingKeysWith: +)
+            unresolved += missing
+        }
+        return (found, Array(Set(unresolved)).sorted())
+    }
+
+    /// `ResearchNoteDoor.write`'s body, brace-matched from its signature.
+    static func noteDoorWriteBody(in source: String) -> String? {
+        guard let sig = source.range(of: "private func write(_ itemId: String, text: String, by writer: ResearchWriter"),
+              let open = source[sig.upperBound...].firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var i = open
+        while i < source.endIndex {
+            if source[i] == "{" { depth += 1 }
+            if source[i] == "}" { depth -= 1; if depth == 0 { return String(source[open...i]) } }
+            i = source.index(after: i)
+        }
+        return nil
+    }
+
+    /// The body of the function whose signature starts with `signature`, brace-matched.
+    static func doorBody(in source: String, signature: String) -> String? {
+        guard let sig = source.range(of: signature),
+              let open = source[sig.upperBound...].firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var i = open
+        while i < source.endIndex {
+            if source[i] == "{" { depth += 1 }
+            if source[i] == "}" { depth -= 1; if depth == 0 { return String(source[open...i]) } }
+            i = source.index(after: i)
+        }
+        return nil
+    }
+
+    static let noteDoorWriteSignature = "private func write(_ itemId: String, text: String, by writer: ResearchWriter"
+    static let tableDoorWriteSignature = "private func write(_ table: FigureTable"
+
+    /// **Both Research doors ask the in-flight set** (#154 T4, tripwire 14):
+    /// a save meeting a verb's move span is turned away, never read as a file
+    /// that has gone. The note door's and the table door's `write` bodies each
+    /// call `researchItemIsInFlightElsewhere(`.
+    func test_bothResearchDoorsAskTheInFlightSet() throws {
+        let note = try SourceTreeCache.text(sourceDir.appendingPathComponent("Stores/ResearchNoteDoor.swift"))
+        let table = try SourceTreeCache.text(sourceDir.appendingPathComponent("Editor/ResearchTableHost.swift"))
+        for (name, source, signature) in [("note door", note, Self.noteDoorWriteSignature),
+                                          ("table door", table, Self.tableDoorWriteSignature)] {
+            let body = Self.strippingComments(try XCTUnwrap(Self.doorBody(in: source, signature: signature),
+                                                            "\(name)'s write not found"))
+            XCTAssertTrue(body.contains("researchItemIsInFlightElsewhere("),
+                          "the \(name)'s write must ask `researchItemIsInFlightElsewhere(` (tripwire 14)")
+        }
+    }
+
+    /// The control: a door that only names the question in a comment, or never
+    /// asks, is caught.
+    func test_theInFlightCensusFiresOnAPlantedDoor() throws {
+        let unasked = """
+            private func write(_ table: FigureTable, by writer: ResearchWriter = .writer) async -> WriteOutcome {
+                // researchItemIsInFlightElsewhere(itemId) — only named.
+                guard await fileIsThere(at: path) else { return refused(.fileGone) }
+            }
+            """
+        let body = Self.strippingComments(try XCTUnwrap(Self.doorBody(in: unasked, signature: Self.tableDoorWriteSignature)))
+        XCTAssertFalse(body.contains("researchItemIsInFlightElsewhere("),
+                       "a door that only names the question in a comment does not ask it")
+    }
+
+    func test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces() throws {
+        let door = try SourceTreeCache.text(
+            sourceDir.appendingPathComponent("Stores/ResearchNoteDoor.swift"))
+        let body = Self.strippingComments(try XCTUnwrap(Self.noteDoorWriteBody(in: door),
+                                                        "ResearchNoteDoor.write not found"))
+        XCTAssertTrue(body.contains(".settledResearchTextRefusal("),
+                      "the note door's write asks the chapter's posture before it writes (RULING-65)")
+
+        let (found, unresolved) = try researchTextRefusalCallCounts(
+            keyedLike: Self.researchTextRefusalCallers, in: admissionRoots)
+        XCTAssertEqual(unresolved, [])
+        XCTAssertEqual(found, Self.researchTextRefusalCallers,
+            "The askers of a chapter's research posture moved. Update "
+            + "`researchTextRefusalCallers` with the reason, or put the ask back. Found: "
+            + "\(found.sorted(by: { $0.key < $1.key }))")
+
+        let (uses, missing) = try countedListFound(
+            of: ".editResearch", keyedLike: Self.editResearchUses, in: admissionRoots)
+        XCTAssertEqual(missing, [])
+        XCTAssertEqual(uses, Self.editResearchUses,
+            "`.editResearch` is asked through `DocumentStore.researchTextRefusal` only. Found: "
+            + "\(uses.sorted(by: { $0.key < $1.key }))")
+    }
+
+    /// The control: a planted asker is counted under its own file (so the
+    /// census fails on it), a comment naming the question is not, and a door
+    /// whose write no longer asks is caught by the body check.
+    func test_theResearchPostureCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root
+            .appendingPathComponent("tripwire-research-posture-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try """
+        struct AnotherNoteEditorMount: View {
+            // documentStore.researchTextRefusal(itemId: id, in: store) in a comment is fine.
+            var body: some View {
+                let refused = documentStore.researchTextRefusal(itemId: id, in: store)
+                Text(refused?.lockLine ?? "")
+            }
+        }
+        """.write(to: tmp.appendingPathComponent("AnotherNoteEditorMount.swift"),
+                  atomically: true, encoding: .utf8)
+
+        let (planted, _) = try researchTextRefusalCallCounts(
+            keyedLike: Self.researchTextRefusalCallers, in: [tmp])
+        XCTAssertEqual(planted, ["AnotherNoteEditorMount.swift": 1],
+                       "the call is counted once, under its file; the comment is not")
+        XCTAssertNotEqual(planted, Self.researchTextRefusalCallers, "so the census fails on it")
+
+        let unasked = """
+            private func write(_ itemId: String, text: String, by writer: ResearchWriter, restoring: String?,
+                               source: SaveSource) async -> Outcome {
+                // store.settledResearchTextRefusal(itemId: itemId, in: projectStore) — only named.
+                try await store.performFileSave(path: path, text: text, expecting: found)
+            }
+            """
+        let body = Self.strippingComments(try XCTUnwrap(Self.noteDoorWriteBody(in: unasked)))
+        XCTAssertFalse(body.contains(".settledResearchTextRefusal("),
+                       "a door that only names the question in a comment does not ask it")
+    }
+
     /// **A figure mutator's generic name counts only on FigureDocument's
     /// receiver shape** (report plan 6a Task 8). Plan 5's `FigureTable`
     /// mutators in Core and `FigureStructureChange`'s cases share the names
@@ -15531,7 +15715,9 @@ extension TripwireGrepTests {
     /// here has no CSV-specific spelling; `renderResearch` is the census's
     /// grip on it.
     static let researchTableWriteSites: [String: [String: Int]] = [
-        ".keep(priorBytes:": ["type:ResearchTableHost": 1, "type:ResearchNoteDoor": 1],
+        // The one raw `keep` caller is `keepAndPrune` itself, inside MaughamCore.
+        ".keep(priorBytes:": [:],
+        ".keepAndPrune(priorBytes:": ["type:ResearchTableHost": 1, "type:ResearchNoteDoor": 1],
         ".performFileSave(": [
             "type:ResearchTableHost": 1,
             "type:ResearchNoteDoor": 1,
@@ -15563,10 +15749,11 @@ extension TripwireGrepTests {
         let dir = TestTemp.root.appendingPathComponent("research-write-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try """
-        // A comment may name .keep(priorBytes: and .performFileSave( and TableCSV.renderResearch( freely.
+        // A comment may name .keep(priorBytes: and .keepAndPrune(priorBytes: and .performFileSave( and TableCSV.renderResearch( freely.
         func performFileSave(path: String, text: String) async throws {}
         let fine = keepTheOutsideVersion(data, of: item, at: path)
-        let v = try versions.keep(priorBytes: data, priorSidecar: nil, writtenBy: .writer, itemId: id, device: d, at: now)
+        let raw = try versions.keep(priorBytes: data, priorSidecar: nil, writtenBy: .writer, itemId: id, device: d, at: now)
+        let v = try versions.keepAndPrune(priorBytes: data, priorSidecar: nil, writtenBy: .writer, itemId: id, device: d, at: now, restoring: nil)
         try await store.performFileSave(path: csvPath, text: TableCSV.renderResearch(table, locale: l, names: n))
         """.write(to: dir.appendingPathComponent("AnotherTableWriter.swift"), atomically: true, encoding: .utf8)
 
@@ -15591,7 +15778,7 @@ extension TripwireGrepTests {
     /// `SafeRelativePath` confines a path to the project, not to research, so
     /// a write site that does not ask writes over the manuscript or the op log.
     /// - `ResearchTableHost.swift:write(_:by:restoring:source:secondRead:)` — the table door, `tablePath(`.
-    /// - `ResearchNoteDoor.swift:write(_:text:by:restoring:source:expectingBytesHash:owner:in:secondRead:)` — the
+    /// - `ResearchNoteDoor.swift:write(_:text:by:restoring:source:expecting:notesOnly:owner:in:secondRead:)` — the
     ///   note door, `noteLookup(` (which asks `ResearchNoteDoor.takes` →
     ///   `ResearchTextRole.of`).
     /// Since palette cards keep versions (2026-11-11) every card writer —
@@ -15613,7 +15800,7 @@ extension TripwireGrepTests {
     /// in different folders (keys use the file name, not its folder).
     static let researchFileSaveFunctions: [String: String] = [
         "ResearchTableHost.swift:write(_:by:restoring:source:secondRead:)": "ResearchTextRole.tablePath(",
-        "ResearchNoteDoor.swift:write(_:text:by:restoring:source:expectingBytesHash:owner:in:secondRead:)": "noteLookup(",
+        "ResearchNoteDoor.swift:write(_:text:by:restoring:source:expecting:notesOnly:owner:in:secondRead:)": "noteLookup(",
     ]
     static let researchFileSaveExempt: Set<String> = ["DocumentStore.swift:open(url:)"]
 
@@ -15794,29 +15981,32 @@ extension TripwireGrepTests {
 
     // MARK: - A Research note's text is written over through the note door (note versions plan 2, Task 4)
 
-    /// **The production callers of the note door, by type and count.**
+    /// **The production callers of the note door, by type.**
     /// `DocumentStore.saveResearchNote` keeps the text a write replaces as a
     /// version and has an open editor reload; every writer of an existing
     /// note's text outside the editor calls it (the editor's own debounced
     /// save is `scheduleNoteSave`). Palette cards are the door's too since
     /// 2026-11-11, so each caller below writes a note's or a card's text:
-    /// - `type:ProjectStore` × 4 — the rename's link sweep
+    /// - `type:AddNoteTool` — `add_note`'s body, into the note it just made.
+    /// - `type:InboxStore` — a text capture's promotion.
+    /// - `type:LetterKeep` — a kept letter's body, as the assistant's.
+    /// - `type:ProjectStore` — the rename's link sweep
     ///   (`propagateWikiLinkRename`), Replace (`writeReplacedResearchText`,
     ///   both verbs), a moved or renamed note's asset refs
     ///   (`rewriteMovedNoteAssetRefs`), and the palette funnel
     ///   (`paletteCoordinatedWrite`: every card writer but the card editor).
-    /// - `type:PromotionPerformer` × 1 — `write(_:over:at:)`: a Rewrite, a
-    ///   new note's body, a line's link, an accepted offer's links.
-    /// - `type:UpdateNoteTool` × 1 — the assistant's `update_note` (ADR 0034).
-    /// - `type:LetterKeep` × 1 — a kept letter's body, as the assistant's.
+    /// - `type:PromotionPerformer` — `write(_:over:at:)`: a Rewrite, a new
+    ///   note's body, a line's link, an accepted offer's links.
+    /// - `type:UpdateNoteTool` — the assistant's `update_note` (ADR 0034).
     /// A new caller is a new writer of note text: name it here. The census
-    /// sees the `.saveResearchNote(` spelling only; a bare call from inside a
-    /// `DocumentStore` extension would escape it.
+    /// sees the `.saveResearchNote(` spelling only. The known escape is the
+    /// restore (`restoreResearchNote`), which is a bare call from inside a
+    /// `DocumentStore` extension; it is counted nowhere else.
     ///
     /// `researchTypedSaveCallers` is the door's other spelling, the writer's
     /// own typed save of a card (`.saveTypedResearchText(`, one version per
-    /// editing run): `type:ProjectStore` × 1, the palette funnel's `typed`
-    /// arm, which only the card editor asks for.
+    /// editing run): the palette funnel's `typed` arm, which only the card
+    /// editor asks for.
     static let researchNoteDoorCallers: [String: Int] = [
         "type:AddNoteTool": 1,
         "type:InboxStore": 1,
@@ -15844,45 +16034,154 @@ extension TripwireGrepTests {
             + "same commit. Found: \(found.sorted(by: { $0.key < $1.key }))")
     }
 
+    /// **A refusal the note door has already said is said once** (#154,
+    /// hardening 2026-11-29): a palette funnel write or a canvas promotion
+    /// whose door save answered `.notSaved` (the door posted its notice)
+    /// throws `ResearchTextRefusedAndSaid`, and every surface that shows a
+    /// caught error to the writer shows nothing for it. The census is over
+    /// `Maugham/Views`, the only presenters (an MCP tool answers the
+    /// assistant, who never saw the notice):
+    /// - every file there that calls one of `refusedAndSaidEntries` asks
+    ///   `ResearchTextRefusedAndSaid.wasSaid(` exactly the counted number of
+    ///   times (`refusedAndSaidPresenters`; a new caller file, or a presenter
+    ///   gone, moves the count);
+    /// - every `catch` within a few lines after such a call that presents
+    ///   the error (`localizedDescription`, `failureMessage(for:`) asks
+    ///   `wasSaid` on that line, or goes through `InboxPane.alertText(for:)`,
+    ///   which asks it. A call whose catch is elsewhere (the binder's
+    ///   `create(_:)` verb) is pinned by the count alone.
+    static let refusedAndSaidEntries = [
+        ".addPaletteCard(", ".updatePaletteCard(", ".addImage(toPaletteCard", ".renamePaletteCard(",
+        ".promoteToPaletteCard(", "PromotionPerformer(",
+        // The take-back wrappers (final review I2) and Versions' Restore (I1):
+        // a door refusal reaches them as `ResearchTextRefusedAndSaid` too.
+        ".promoteToResearch(", ".keep(", ".restoreResearchNote(",
+    ]
+    static let refusedAndSaidPresenters: [String: Int] = [
+        "BinderTreeSections.swift": 1,       // `create(_:)`, the verb Add Card runs through
+        "CanvasPromotionModifier.swift": 1,  // `commit`, the promotion's alert
+        "InboxPane.swift": 1,                // `alertText(for:)`, every promote alert
+        "LetterKeep.swift": 1,               // `handler`'s onFailure
+        "PaletteCardEditor.swift": 2,        // the image well's two drop messages
+        "ResearchVersionsSection.swift": 1,  // Restore's message
+    ]
+
+    /// The census over `files` (name, text): the `wasSaid` asks per caller
+    /// file, and each presenting catch after a call that does not ask.
+    static func refusedAndSaidCensus(_ files: [(name: String, text: String)])
+        -> (asks: [String: Int], offenders: [String]) {
+        var asks: [String: Int] = [:]
+        var offenders: [String] = []
+        for (name, text) in files {
+            let lines = text.components(separatedBy: "\n")
+            let isCode = { (line: String) in !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            let calls = lines.indices.filter { i in
+                isCode(lines[i]) && refusedAndSaidEntries.contains { lines[i].contains($0) }
+            }
+            guard !calls.isEmpty else { continue }
+            asks[name] = lines.filter { isCode($0) && $0.contains("ResearchTextRefusedAndSaid.wasSaid(") }.count
+            for call in calls {
+                guard let caught = (call..<min(call + 7, lines.count)).first(where: { lines[$0].contains("catch") })
+                else { continue }
+                for i in caught..<min(caught + 3, lines.count) {
+                    let line = lines[i]
+                    guard line.contains("localizedDescription") || line.contains("failureMessage(for:") else { continue }
+                    // A log line says nothing to the writer.
+                    if line.contains("privacy:") { continue }
+                    if !line.contains("ResearchTextRefusedAndSaid.wasSaid(") {
+                        offenders.append("\(name):\(i + 1): \(line.trimmingCharacters(in: .whitespaces))")
+                    }
+                }
+            }
+        }
+        return (asks, offenders)
+    }
+
+    func test_aRefusalTheNoteDoorHasSaidIsShownNowhereElse() throws {
+        var files: [(name: String, text: String)] = []
+        let views = sourceDir.appendingPathComponent("Views", isDirectory: true)
+        let walker = try XCTUnwrap(SourceTreeCache.enumerator(at: views))
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            files.append((url.lastPathComponent, try SourceTreeCache.text(url)))
+        }
+        let (asks, offenders) = Self.refusedAndSaidCensus(files)
+        XCTAssertEqual(asks, Self.refusedAndSaidPresenters,
+            "The views that call a palette funnel write or a promotion moved, or one stopped asking "
+            + "ResearchTextRefusedAndSaid.wasSaid before showing its error: the door's notice is the "
+            + "one thing said. Update `refusedAndSaidPresenters` with the new presenter, which asks it.")
+        XCTAssertTrue(offenders.isEmpty,
+            "A catch after a funnel write or a promotion shows its error without asking "
+            + "ResearchTextRefusedAndSaid.wasSaid (it would say the door's refusal twice):\n"
+            + offenders.joined(separator: "\n"))
+    }
+
+    func test_theRefusedAndSaidCensusFiresOnAPlantedPresenter_andSparesOneThatAsks() {
+        let planted = """
+        Task {
+            do {
+                try await store.addImage(toPaletteCard: id, fileURL: url)
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+        """
+        let control = """
+        Task {
+            do {
+                try await store.addImage(toPaletteCard: id, fileURL: url)
+            } catch {
+                message = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
+            }
+        }
+        // store.addImage(toPaletteCard: in a comment is no call
+        """
+        let fired = Self.refusedAndSaidCensus([("Planted.swift", planted)])
+        XCTAssertEqual(fired.offenders, ["Planted.swift:5: message = error.localizedDescription"])
+        XCTAssertEqual(fired.asks, ["Planted.swift": 0], "a caller that never asks is counted as zero")
+        let spared = Self.refusedAndSaidCensus([("Control.swift", control)])
+        XCTAssertEqual(spared.offenders, [])
+        XCTAssertEqual(spared.asks, ["Control.swift": 1])
+        XCTAssertEqual(Self.refusedAndSaidCensus([("Elsewhere.swift", "message = error.localizedDescription")]).asks, [:],
+                       "a file that calls none of the entries is not counted")
+    }
+
     /// **Every raw write of a Research note's or palette card's text in the
     /// app, by file** (#141 N6) — a write straight to the file that keeps no
     /// version. Each carries `// raw-research-text: <why>` on its line, and
     /// is one of two kinds:
     /// - `create` — a brand-new note's empty file: nothing is replaced.
-    /// - `no-door fallback` — a writer whose store was never given a
-    ///   `DocumentStore` (a load-only context): it asks
-    ///   `ProjectStore.rawNoteWriteWithNoDoor()` first, and a store that had
-    ///   one and lost it (teardown) refuses rather than reach this line.
+    /// - `no-door fallback` — the ONE writer, `ProjectStore.writeResearchTextWithoutDoor`
+    ///   (#156 N4): it asks `rawNoteWriteWithNoDoor()` for a note's text, the
+    ///   Core research-root rule and `SafeRelativePath`, so a store that had a
+    ///   `DocumentStore` and lost it (teardown) refuses. Its callers are
+    ///   `noDoorWriterCallers`.
     /// A new raw write of note text is either named here, with its kind and
     /// marker, or goes through the note door (`saveResearchNote`).
     static let rawResearchTextWrites: [String: Int] = [
-        "AddNoteTool.swift": 1,                    // no-door fallback — `add_note`'s body
-        "InboxStore.swift": 1,                     // no-door fallback — a text capture's promotion
-        "LetterKeep.swift": 1,                     // no-door fallback — a kept letter's body
-        "PromotionPerformer.swift": 1,             // no-door fallback — `write(_:toPath:of:)`
         "ProjectStore+CollectionPieces.swift": 1,  // create — a piece's new research note, empty
-        "ProjectStore+Palette.swift": 1,           // no-door fallback — the palette funnel
         "ProjectStore+Research.swift": 1,          // create — a new note's empty file
-        "ProjectStore+ResearchMove.swift": 1,      // no-door fallback — a moved note's asset refs
-        "ProjectStore+Search.swift": 1,            // no-door fallback — Replace (also a file no item names: it has no door)
-        "ProjectStore+Structure.swift": 1,         // no-door fallback — the rename's link sweep
+        "ProjectStore.swift": 1,                   // no-door fallback — the one writer
+    ]
+
+    /// **The callers of the one no-door writer, by type** — each folds its
+    /// own gate, root check and resolve into it. `type:ProjectStore` also
+    /// counts the writer's own declaration: the Replace write (a note, and a
+    /// file no item names), the palette funnel, a moved note's asset refs and
+    /// the rename's link sweep call it.
+    static let noDoorWriterCallers: [String: Int] = [
+        "type:AddNoteTool": 1,
+        "type:InboxStore": 1,
+        "type:LetterKeep": 1,
+        "type:ProjectStore": 6,
+        "type:PromotionPerformer": 1,
     ]
 
     /// **Every call of the one question** (`ProjectStore.rawNoteWriteWithNoDoor()`)
-    /// by file: each raw fallback that writes a note's text with no door asks
-    /// it first, so a store that had a `DocumentStore` and lost it refuses.
-    /// A file carrying a `// raw-research-text: no-door fallback` marker is
-    /// here with as many calls as it has markers
-    /// (`test_everyNoDoorFallbackAsksTheQuestion`).
+    /// by file: the one writer asks it, so a store that had a `DocumentStore`
+    /// and lost it refuses. It carries the `// raw-research-text: no-door
+    /// fallback` marker (`test_everyNoDoorFallbackAsksTheQuestion`).
     static let rawNoteWriteQuestionSites: [String: Int] = [
-        "AddNoteTool.swift": 1,
-        "InboxStore.swift": 1,
-        "LetterKeep.swift": 1,
-        "ProjectStore+Palette.swift": 1,
-        "ProjectStore+ResearchMove.swift": 1,
-        "ProjectStore+Search.swift": 1,
-        "ProjectStore+Structure.swift": 1,
-        "PromotionPerformer.swift": 1,
+        "ProjectStore.swift": 1,
     ]
     static let noDoorFallbackMarker = "raw-research-text: no-door fallback"
 
@@ -15911,6 +16210,37 @@ extension TripwireGrepTests {
             }
         }
         return (calls, markers)
+    }
+
+    func test_theNoDoorWritersCallersAreExactlyTheNamedList() throws {
+        let (found, unresolved) = try countedListFound(
+            of: "writeResearchTextWithoutDoor(", keyedLike: Self.noDoorWriterCallers, in: admissionRoots)
+        XCTAssertTrue(unresolved.isEmpty, "noDoorWriterCallers: \(unresolved)")
+        XCTAssertEqual(found, Self.noDoorWriterCallers,
+            "The callers of `writeResearchTextWithoutDoor` moved. It is the one raw write of "
+            + "Research text with no door; name the new caller in `noDoorWriterCallers`. "
+            + "Found: \(found.sorted(by: { $0.key < $1.key }))")
+    }
+
+    /// The caller census fires: a planted caller is counted under its type, a
+    /// comment naming the writer is not, and the planted list is not the real one.
+    func test_theNoDoorWriterCensusFiresOnAPlantedCaller() throws {
+        let dir = TestTemp.root.appendingPathComponent("nodoor-census-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try """
+        extension ProjectStore {
+            // writeResearchTextWithoutDoor( in a comment is no call
+            func sneak(_ text: String) throws {
+                try writeResearchTextWithoutDoor(text, toPath: "research/a.md", kind: .noteText)
+            }
+        }
+        """.write(to: dir.appendingPathComponent("ProjectStore+Planted.swift"), atomically: true, encoding: .utf8)
+        let (found, unresolved) = try countedListFound(
+            of: "writeResearchTextWithoutDoor(", keyedLike: ["type:ProjectStore": 1], in: [dir])
+        XCTAssertEqual(unresolved, [])
+        XCTAssertEqual(found, ["type:ProjectStore": 1])
+        XCTAssertNotEqual(found, ["type:ProjectStore": Self.noDoorWriterCallers["type:ProjectStore"]!])
     }
 
     func test_everyNoDoorFallbackAsksTheQuestion() throws {
@@ -15962,6 +16292,7 @@ extension TripwireGrepTests {
         "ProjectStore+CollectionPieces.swift": 4,  // a new piece's empty manuscript file, its link files, the manifest
         "ProjectStore+FigureResearch.swift": 4,    // a figure's held bytes (×2), a figure table's CSV and its sidecar
         "ProjectStore+Research.swift": 2,          // a staged table's bytes, a table's sidecar
+        "ProjectStore.swift": 3,                   // the manifest and its shadow (the no-door writer's own line is the marked one)
         "ProjectStore+StatementAdoption.swift": 1, // an adopted statement's file
         "ProjectStore+Structure.swift": 2,         // a new manuscript file's empty create, a staged manuscript's bytes
         "ResearchNoteDoor.swift": 2,               // the door's own write, and its record of who wrote last

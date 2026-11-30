@@ -292,7 +292,7 @@
  {
   "claim_id": "M3-TR-033",
   "outcome": "NO_RULING_REACHES",
-  "reason": "Internal bookkeeping that arms a command. What that command then does is M3-TR-036/037/044."
+  "reason": "Internal bookkeeping that arms a command. What that command then does is M3-TR-036/037/044. Arming before the save, and the sentence a failed save says, are the coordinator's call (hardening 2026-11-29, #154 R1)."
  },
  {
   "claim_id": "M3-TR-034",
@@ -342,13 +342,13 @@
   "reason": "RULING-22 is not stretched to cover this. The label 'Restore Last Deleted ITEM' is singular and literal, and the command does precisely what those words say; what it does not match is the writer's model of ⌘⌥Z as an undo of their last ACTION, which is a different and genuinely unruled question. Filed as GAP-3 rather than convicted, so that RULING-22 does not become a catch-all — the discriminator against M3-TR-036 is that there the control demonstrably lies about which item is last.",
   "ruling": "RULING-40",
   "clause_that_reaches_it": "see the ruling's statement — implemented to its text",
-  "why_in_scope": "RULING-40 verbatim, label renamed to match. Fixed at 9f68b65f5b.",
+  "why_in_scope": "RULING-40 verbatim, label renamed to match. Fixed at 9f68b65f5b. A restore that stops partway after something came back (#154 R6) says what it returned and what it did not (restoredInPart) and leaves ⌘⌥Z with the rest, so it never returns part while reporting nothing; that it stops there with the rest armed is the coordinator's call (plan D5, hardening 2026-11-29), not credited to the ruling.",
   "violation_or_enhancement": "neither",
   "fix": {
    "commit": "9f68b65f5b24c028e7a7b80f7e91c02bd6078208",
    "date": "2026-08-09",
    "authorised_by": "RULING-40 — Denver 2026-08-08/09 ruling rounds",
-   "pinned_by": "TrashCharacterization.test_restoreLastDeletion_refusesAndSaysWhy_whenPartOfTheGestureIsGone"
+   "pinned_by": "TrashCharacterization.test_restoreLastDeletion_refusesAndSaysWhy_whenPartOfTheGestureIsGone; TrashArmingAndRestoreTests.test_aRestoreThatFailsOnTheSecondEntry_saysWhatItDid_andCmdOptZTriesTheRest"
   },
   "intent_expressed_when": "contemporaneous",
   "call_path": "trash pane / binder delete / ⌘⌥Z — see the pin",
@@ -805,13 +805,18 @@
   "reason": "Where a piece's nested Research rows say their files are after the piece's folder moves is bookkeeping the writer meets only as a symptom (a note the door cannot save, an add refused). RULING-52 (the collateral report) is the nearest family and does not reach it: nothing here fails part way, the verb now leaves every path right. No ruling decides that Research follows its piece; the coordinator's call, hardening 2026-11-17, not Denver's."
  },
  {
+  "claim_id": "M3-TR-072",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "Whether a delete waits for, refuses or races a move already under way is not a product decision any ruling states; RULING-63 reaches only the batch route the refusal then takes (M3-TR-069). The refusal keeps the writer's note whole, in one place; the coordinator's call, hardening 2026-11-29 (#154 R3), not Denver's."
+ },
+ {
   "_summary": {
    "reached": 45,
    "complies": 45,
    "violates": 0,
-   "no_ruling": 26,
-   "total": 71,
-   "coverage": "63%",
+   "no_ruling": 27,
+   "total": 72,
+   "coverage": "62%",
    "by_ruling": {
     "RULING-15": [
      "M3-TR-003",

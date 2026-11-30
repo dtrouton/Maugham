@@ -37,7 +37,7 @@ final class PostureTests: XCTestCase {
     /// R-6a-10; the figure rows below pin it).
     private static let writingHerStartedPiece: Set<V> = [
         .writeText, .acceptOrReject, .setPassState, .restructure, .runRound,
-        .editStatement, .startAPiece, .annotate, .editFigure,
+        .editStatement, .startAPiece, .annotate, .editFigure, .editResearch,
     ]
 
     private static let rows: [Row] = [
@@ -265,6 +265,27 @@ final class PostureTests: XCTestCase {
                         .allows(.startAPiece), "\(cls)/\(actor)")
             }
         }
+    }
+
+    /// **Rewriting a chapter's research answers exactly as restructuring it**
+    /// (Denver's ruling RULING-65): one line, `.typingBurst` in the piece —
+    /// every rung of the table (yes, no, cannot judge), the root's yield, and
+    /// the settling door's answer.
+    func test_editResearchAnswersAsRestructureUnderEveryPosture() {
+        for row in Self.rows {
+            XCTAssertEqual(row.posture.allows(.editResearch), row.posture.allows(.restructure),
+                           "\(row.name)")
+        }
+        XCTAssertTrue(Posture(Self.permit(.author(.pieces(["a"])), .piece("a"))).allows(.editResearch),
+                      "yes: her own piece")
+        XCTAssertFalse(Posture(Self.permit(.author(.pieces(["a"])), .piece("b"))).allows(.editResearch),
+                       "no: somebody else's piece")
+        XCTAssertFalse(Posture(Self.permit(.reviewer, .piece("a"))).allows(.editResearch), "no: a reviewer")
+        XCTAssertFalse(Posture(Self.permit(.unjudgeable(raw: "editor"), .piece("a"))).allows(.editResearch),
+                       "cannot judge")
+        XCTAssertFalse(Posture(.unrestricted, yieldingTo: "Sam").allows(.editResearch), "yielding")
+        XCTAssertFalse(Posture.settling.allows(.editResearch), "settling")
+        XCTAssertTrue(Posture.author.allows(.editResearch), "unrestricted")
     }
 
     /// **Settling offers the reviewer row and nothing else, and names no

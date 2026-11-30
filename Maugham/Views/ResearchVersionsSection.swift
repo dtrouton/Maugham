@@ -29,9 +29,13 @@ enum ResearchVersionsModel {
     /// the item's piece in read-through (whose grid reads the table and
     /// refuses its edits) — the grid's own reasons and sentences
     /// (`FigureGridGate.Reason`).
-    static func restoreRefusal(shareIsReadOnly: Bool, readThrough: ReadThroughRefusal?) -> FigureGridGate.Reason? {
+    /// Then a chapter's note this Mac may not change (`research`, the
+    /// window's `DocumentStore.researchTextRefusal`, RULING-65).
+    static func restoreRefusal(shareIsReadOnly: Bool, readThrough: ReadThroughRefusal?,
+                               research: ResearchTextRefusal? = nil) -> FigureGridGate.Reason? {
         if shareIsReadOnly { return .viewOnlyShare }
         if let readThrough { return .readThrough(readThrough) }
+        if let research { return .researchNotThisMacs(research) }
         return nil
     }
 
@@ -110,6 +114,9 @@ struct ResearchVersionsSection: View {
     /// The item's piece in read-through, named (`ReadThroughGate.refusal`):
     /// read, not changed, and Restore's reason says which piece.
     let readThrough: ReadThroughRefusal?
+    /// A chapter's note this Mac may not change (RULING-65), asked by the
+    /// panel that mounts this: Restore is off and says the lock line.
+    var researchRefusal: ResearchTextRefusal? = nil
 
     /// Nil until the first listing lands.
     @State private var rows: [ResearchVersionsModel.Row]?
@@ -118,7 +125,7 @@ struct ResearchVersionsSection: View {
 
     var body: some View {
         let refusal = ResearchVersionsModel.restoreRefusal(shareIsReadOnly: shareIsReadOnly,
-                                                           readThrough: readThrough)
+                                                           readThrough: readThrough, research: researchRefusal)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Versions").font(.headline)
@@ -186,7 +193,8 @@ struct ResearchVersionsSection: View {
                     message = ResearchVersionsModel.restored
                 }
             } catch {
-                message = "Couldn’t restore that version: \(error.localizedDescription)"
+                // A refusal the note door has said in its notice is said once.
+                message = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : "Couldn’t restore that version: \(error.localizedDescription)"
             }
         }
     }

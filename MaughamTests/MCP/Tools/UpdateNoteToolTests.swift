@@ -31,6 +31,8 @@ final class UpdateNoteToolTests: XCTestCase {
 
     override func tearDown() async throws {
         MCPShareLock.readerForTesting = nil
+        for observer in noticeObservers { NotificationCenter.default.removeObserver(observer) }
+        noticeObservers = []
         for store in stores { await store.close() }
         stores = []
         Document.localIdentitiesForTesting = nil
@@ -253,12 +255,22 @@ final class UpdateNoteToolTests: XCTestCase {
         let book = try await openBook()
         let item = try await note(book, "Mine.")
         MCPShareLock.readerForTesting = FakeShare(canWrite: false)
-        let sentence = "This share is view-only, so a research note can’t be changed."
+        // The refusal is the router's, once, for the whole Research write set
+        // (`MCPShareLock.researchWriteTools`), so it is asked through the handler.
+        let router = MCPRouter()
+        MCPToolCatalog.register(router: router, registry: book.registry)
+        func viaHandler(_ id: String) async throws -> String {
+            let body = #"{"name":"update_note","arguments":{"project_id":"\#(book.id)","research_id":"\#(id)","body":"Theirs."}}"#
+            let data = try await MCPToolsCallHandler.handle(paramsJSON: Data(body.utf8), router: router)
+            let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            XCTAssertEqual(obj["isError"] as? Bool, true)
+            return ((obj["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        }
 
-        var message = await refusal { try await self.update(book, item.id, "Theirs.") }
-        XCTAssertEqual(message, sentence)
-        message = await refusal { try await self.update(book, "res-nope", "Theirs.") }
-        XCTAssertEqual(message, sentence, "refused before the id is looked up")
+        var reply = try await viaHandler(item.id)
+        XCTAssertTrue(reply.contains(MCPShareLock.viewOnlySentence), reply)
+        reply = try await viaHandler("res-nope")
+        XCTAssertTrue(reply.contains(MCPShareLock.viewOnlySentence), "refused before the id is looked up")
         XCTAssertEqual(try text(of: item), "Mine.")
         XCTAssertTrue(versions(of: item).isEmpty)
 
@@ -368,5 +380,180 @@ final class UpdateNoteToolTests: XCTestCase {
         XCTAssertTrue(message.hasPrefix("'\(card.title)' (\(card.id)) is a palette card, not a note"), message)
         XCTAssertEqual(try Data(contentsOf: file(path)), before, "the card's bytes are unchanged")
         XCTAssertTrue(versions(of: card).isEmpty)
+    }
+
+    // MARK: - Text written behind the editor (#156 N1, N7, N8)
+
+    private final class Heard: @unchecked Sendable { var notices: [String] = [] }   // touched on the main actor only
+    private var noticeObservers: [NSObjectProtocol] = []
+
+    private func listen() -> Heard {
+        let heard = Heard()
+        noticeObservers.append(NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
+            forName: .maughamDocumentNotice, object: nil, queue: nil
+        ) { note in
+            if let message = note.userInfo?[MaughamEvent.noticeMessageKey] as? String {
+                MainActor.assumeIsolated { heard.notices.append(message) }
+            }
+        })
+        return heard
+    }
+
+    /// A debounce clock the test opens (`ResearchNoteDoor.debounceWait`).
+    @MainActor private final class DebounceGate {
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        func wait() async {
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        func open() {
+            isOpen = true
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+    }
+
+    static func typedOver(_ title: String) -> String {
+        "The assistant changed \u{201C}\(title)\u{201D} while you were typing. Your text was saved; the assistant\u{2019}s is in the note\u{2019}s Versions."
+    }
+
+    /// An editor open on `item` (the door's `opened`, its bytes read) with
+    /// `pending` typed and not yet saved; the debounce held shut by `gate`.
+    private func openEditor(_ book: Book, on item: ResearchItem, pending: String, gate: DebounceGate) throws {
+        book.ds.researchNoteOpened(itemId: item.id)
+        book.ds.researchNoteWasRead(itemId: item.id, bytes: Data(try text(of: item).utf8))
+        book.ds.researchNoteDoor.debounceWait = { _ in await gate.wait() }
+        book.ds.scheduleNoteSave(itemId: item.id, text: pending)
+    }
+
+    /// Opens `gate` and returns once the timer's save of `item` has finished.
+    private func letTheTimerSaveLand(_ book: Book, _ item: ResearchItem, gate: DebounceGate) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            book.ds.researchNoteDoor.timerSaveFinishedForTesting = { _ in done.resume() }
+            gate.open()
+        }
+        book.ds.researchNoteDoor.timerSaveFinishedForTesting = nil
+    }
+
+    /// **N1:** the writer typed while `update_note` wrote — after its flush
+    /// of their edit, before its write — so the editor could not reload
+    /// (an edit was pending) and their timer's save lands over the
+    /// assistant's text. Their text is kept, the assistant's is a version,
+    /// and they are told once (D4).
+    func test_aKeystrokeDuringTheAssistantsWriteIsSaved_theAssistantsTextIsAVersion_andItIsSaidOnce() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Saved earlier.")
+        let heard = listen()
+        let gate = DebounceGate()
+        try openEditor(book, on: item, pending: "Typed.", gate: gate)
+        var enqueued = 0
+        book.ds.researchNoteDoor.enqueuedForTesting = { [weak ds = book.ds] id in
+            enqueued += 1
+            // The second save queued is the assistant's: the flush has landed.
+            if enqueued == 2 { ds?.scheduleNoteSave(itemId: id, text: "Typed. And more.") }
+        }
+
+        try await update(book, item.id, "The assistant's rewrite.")
+        book.ds.researchNoteDoor.enqueuedForTesting = nil
+        XCTAssertEqual(enqueued, 2, "premise: a flush, then the assistant's save")
+        XCTAssertTrue(book.ds.researchNoteHasPendingSave(itemId: item.id), "premise: the keystroke is pending")
+        XCTAssertEqual(heard.notices, [], "nothing is said before the writer's save lands")
+
+        await letTheTimerSaveLand(book, item, gate: gate)
+
+        XCTAssertEqual(try text(of: item), "Typed. And more.", "the writer's text is saved")
+        XCTAssertTrue(try versions(of: item).map(keptText).contains("The assistant's rewrite."),
+                      "the assistant's text is in the note's Versions")
+        XCTAssertEqual(heard.notices, [Self.typedOver(item.title)])
+    }
+
+    /// The control: no keystroke during the write, so the editor reloads
+    /// the assistant's text and nothing is said.
+    func test_noKeystrokeDuringTheAssistantsWriteSaysNothing() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Saved earlier.")
+        let heard = listen()
+        let gate = DebounceGate()
+        try openEditor(book, on: item, pending: "Typed.", gate: gate)
+
+        try await update(book, item.id, "The assistant's rewrite.")
+        gate.open()
+
+        XCTAssertFalse(book.ds.researchNoteHasPendingSave(itemId: item.id))
+        XCTAssertEqual(try text(of: item), "The assistant's rewrite.")
+        XCTAssertEqual(heard.notices, [])
+    }
+
+    /// The editor reloaded the assistant's text before the writer typed
+    /// (`wasRead`): their save is over text they saw, and nothing is said.
+    func test_aKeystrokeAfterTheEditorReloadedSaysNothing() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Saved earlier.")
+        let heard = listen()
+        let gate = DebounceGate()
+        try openEditor(book, on: item, pending: "Typed.", gate: gate)
+
+        try await update(book, item.id, "The assistant's rewrite.")
+        book.ds.researchNoteWasRead(itemId: item.id, bytes: Data(try text(of: item).utf8))
+        book.ds.scheduleNoteSave(itemId: item.id, text: "The assistant's rewrite, edited.")
+        await letTheTimerSaveLand(book, item, gate: gate)
+
+        XCTAssertEqual(try text(of: item), "The assistant's rewrite, edited.")
+        XCTAssertEqual(heard.notices, [])
+    }
+
+    /// **N7:** the note became a palette card while the assistant's save
+    /// was in its keep: the door asks the role again after the keep, the
+    /// card's file is not written, and the tool says it is a card.
+    func test_aNoteThatBecomesAPaletteCardDuringTheWriteIsRefusedAsACard_andItsFileIsUnchanged() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "The writer's card text.")
+        let group = try await book.store.ensurePaletteGroup()
+        let before = try Data(contentsOf: file(try XCTUnwrap(item.path)))
+        book.ds.researchNoteDoor.keepWillRunForTesting = { [weak store = book.store] in
+            guard let store, let moved = store.findResearchItem(id: item.id, in: store.manifest.research) else { return }
+            store.manifest.research.removeAll { $0.id == item.id }
+            guard let at = store.manifest.research.firstIndex(where: { $0.id == group.id }) else { return }
+            store.manifest.research[at].children = (store.manifest.research[at].children ?? []) + [moved]
+        }
+
+        let message = await refusal { try await self.update(book, item.id, "The assistant's rewrite.") }
+        book.ds.researchNoteDoor.keepWillRunForTesting = nil
+
+        let now = try XCTUnwrap(book.store.findResearchItem(id: item.id, in: book.store.manifest.research))
+        XCTAssertEqual(ResearchTextRole.of(now, structure: book.store.manifest.structure,
+                                           research: book.store.manifest.research), .paletteCard,
+                       "premise: it is a card now")
+        XCTAssertTrue(message.hasPrefix("'\(item.title)' (\(item.id)) is a palette card, not a note"), message)
+        XCTAssertEqual(try Data(contentsOf: file(try XCTUnwrap(now.path))), before, "the card's file is unchanged")
+    }
+
+    /// **N8 (ADR 0039 ruling M1):** read-through stops the writer's own
+    /// edits, not the assistant's: `update_note` on a read-through piece's
+    /// note succeeds, and the (locked) editor open on it reloads.
+    func test_aReadThroughPiecesNoteStillTakesTheAssistantsRewrite_andItsEditorReloads() async throws {
+        let url = try await ProjectFactory.createCollectionProject(named: "Anthology", in: projectURL)
+        let store = try await ProjectStore.load(from: url)
+        let piece = try await store.addLoosePiece(title: "Story A", format: .markdown)
+        let ds = try await DocumentStore.open(url: url)
+        stores.append(ds)
+        store.documentStore = ds
+        ds.projectStore = store
+        store.readThroughPieceIds = { [piece.id] }
+        let registry = ProjectRegistry()
+        registry.register(url: url, store: store)
+        let book = Book(ds: ds, store: store, registry: registry, id: ProjectIdentifier.id(for: url))
+        let item = try await store.createResearchNote(scope: .document(piece.id), title: "Harbour")
+        let path = try XCTUnwrap(item.path)
+        XCTAssertNotNil(store.researchReadThroughRefusal(atPath: path, gate: store.readThroughGate()),
+                        "premise: the writer's own edits are refused")
+        ds.researchNoteOpened(itemId: item.id)
+        let reloads = ds.researchNoteReloadCount(itemId: item.id)
+
+        try await update(book, item.id, "The assistant's.")
+
+        XCTAssertEqual(try String(contentsOf: url.appendingPathComponent(path), encoding: .utf8), "The assistant's.")
+        XCTAssertEqual(ds.researchNoteReloadCount(itemId: item.id), reloads + 1, "the locked editor reloads")
     }
 }

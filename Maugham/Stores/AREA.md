@@ -7,7 +7,7 @@ The persistence and coordination layer: the project session that owns an open pr
 Every file in `Maugham/Stores/` appears once.
 
 ### The session and the two big stores
-- `ProjectSession.swift` — an open project's stores and `claude` services, owned outside any view: `open(url:)`, `attachWindow`/`detachWindow`, `close()`; the sole assigner of the store's live canvas model (`CanvasLiveSeamTests`).
+- `ProjectSession.swift` — a project's stores and `claude` services, owned outside views: `open(url:)`, `attachWindow`/`detachWindow`, `close()`; the sole assigner of the store's live canvas model (`CanvasLiveSeamTests`).
 - `ProjectSessionRegistry.swift` — one `ProjectSession` per project, borrowed by every window (`acquire(_:as:)`, `release`, `shutdownAll()`; `quitClosers()`: ⌘Q waits, `QuitCoordinator`).
 - `ProjectStore.swift` — the façade's core types (`ProjectStoreError`, `StructureItemKind`), the `ProjectStore` class, `load`, word counts, `derivedCache`.
 - `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks (`presenterDidChangeSubitem`), the `Document` registry, manifest IO and adoption hand-off, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry (never hands back a closing or closed host), `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
@@ -16,17 +16,18 @@ Every file in `Maugham/Stores/` appears once.
 - `DocumentStore+Figures.swift`, `DocumentStore+CellTranslations.swift` — figures in a window: `openFigure`, the presenter's figure pass, `renderFigures` over `assembledFigures()`, `pinSources(for:)`, the figure cache's trust drop, a table's cell translations; `withFigureHost` lends a host for one act, closed when the last loan ends unless kept.
 - `DocumentStore+FigureAnnotations.swift` — `addFigureAnnotation`: a figure note's creation.
 - `DocumentStore+Posture.swift` — the Mac's posture door: `PostureBook`, `posture(forDocId:as:)`, `settledPosture(forDocId:as:)`, `posture(forPath:)`, `translationPosture(forDocId:as:)`/`settledTranslationPosture(forDocId:as:)`, `overrideYield(docId:)`. Tripwires 46, 51.
-- `ProjectFolderPresenter.swift` — the `NSFilePresenter` forwarding callbacks to `DocumentStore`.
+- `DocumentStore+ResearchPosture.swift` — `researchTextRefusal`: chapter research asks its homes' posture (RULING-65).
+- `ProjectFolderPresenter.swift` — forwards `NSFilePresenter` callbacks to `DocumentStore`.
 - `MaughamSidecarPath.swift` — typed classification of a project-relative URL; the presenter dispatches on it. Tripwire 40.
-- `ManifestEcho.swift` — content signature of the manifest bytes last known on disk (the adoption echo guard).
-- `ManifestConflictArchive.swift` — the one spelling of `.maugham/conflicts/manifest-<ts>.json`.
+- `ManifestEcho.swift` — signature of the manifest bytes last on disk (the adoption echo guard).
+- `ManifestConflictArchive.swift` — `.maugham/conflicts/manifest-<ts>.json`, spelled once.
 
 ### `ProjectStore` seams (one peer file per seam)
 - `ProjectStore+Structure.swift` — structure CRUD, `moveStructureItem`, `tidyFilenames`, `duplicateStructureItem`, `mintOpenings(of:)`, `propagateWikiLinkRename`. Tripwires 14, 52.
 - `ProjectStore+Trash.swift` — delete/restore, ⌘⌥Z (`armDeletion`, `TrashDeletion`), `emptyTrash`.
-- `ProjectStore+Metadata.swift` — inspector metadata, pass states, targets, review passes, typography.
+- `ProjectStore+Metadata.swift` — metadata, pass states, targets, review passes, typography.
 - `ProjectStore+Research.swift` — research CRUD, `createResearchTable` (blank, or holding cells), `deleteResearchItems(ids:)`, `trashResearchItemCore`, `renameResearchPath`. Tripwire 14.
-- `ProjectStore+Citation.swift` — `updateCitation(researchId:_:)`, the one door citation details are written through (inspector and MCP), and `suggestedCitationKey`.
+- `ProjectStore+Citation.swift` — `updateCitation(researchId:_:)`, citation details' one door (inspector and MCP), and `suggestedCitationKey`.
 - `ProjectStore+Profile.swift` — `setProfile`/`setSwitch`, the one door the Report profile and its switches are written through; a profile the kind cannot carry throws `profileNotOffered`; turning a Report's profile off writes the project's title over an "Untitled" publish config.
 - `ProjectStore+ResearchMove.swift` — `moveResearchItems(ids:to:atIndex:)`, `ResearchMoveTarget`, `researchDedupedNotePair`. Tripwire 14.
 - `ProjectStore+CollectionPieces.swift` — Collection loose pieces, `movePiece`/`renamePiece`, `promotePieceToProject` (answers `PiecePromotion`: url, `figureProblems`, `figureNotice`) and its staging rollback. Tripwire 14.
@@ -64,10 +65,11 @@ Every file in `Maugham/Stores/` appears once.
 - `StatementProposalStore.swift` — staged brief and visual-language proposals.
 - `TranslationRoundStore.swift` — translation rounds: the ring, each piece's latest.
 - `ProjectFactory.swift` — new projects on disk (Novel/Screenplay/Short Story seeds, and a Report in either prose shape, writing only `profile`; a profile on any other kind throws `profileNotOffered` before anything is written). Tripwire 52 (starter).
-- `SampleProjectBuilder.swift` — materializes a bundled sample project.
+- `SampleProjectBuilder.swift` — builds the bundled sample project.
 - `ProjectSearchEngine.swift` — the walk behind project search.
 - `ResearchKindInference.swift` — file extension → `ResearchItem.AssetKind` (a CSV or TSV is a table).
-- `ResearchNoteDoor.swift` — the note door (`saveResearchNote`, `scheduleNoteSave`, `researchNoteWasRead`, `researchNoteReloadCount`, `researchNoteItem(atPath:)`, `fileMayHaveChanged` while `holdResearchNoteOpen`) and `ResearchTextRole.of`, the role-first note-or-card predicate.
+- `ResearchNoteDoor.swift` — the note door; `ResearchTextRole.of`, role-first note-or-card.
+- `ResearchSaveWords.swift` — the “…wasn’t / was saved” sentences and save delay both doors share
 - `WikiLinkProject.swift` — the title-resolving protocol; `WikiLinkRewriter.swift` — rewrites `[[Title]]` in a body.
 - `PersonKeyAccess.swift` — the one production construction of a `PersonKeyStore`. Tripwire 53.
 - `ICloudShareMetadataReader.swift` — Mac alias for Core's `FileURLShareMetadataReader`.
@@ -162,11 +164,11 @@ Two things deliberately live elsewhere:
 - **A bespoke move commits step by step, so choose every destination before the first step runs.**
 - **A note and its `<slug>_assets/` dedup jointly through the one helper, `researchDedupedNotePair`**: the stem must be free for the note AND for `<stem>_assets` (an orphaned assets folder makes a leaf-only dedup collide). Never write a second copy.
 - **`moveResearchItems` builds ONE `RenamePlan` for the whole batch** (files, group folders with descendant path rewrites, each note's `<slug>_assets/`) and calls `relocate(plan:)` once. Validation (unknown ids, cycles, role-guarded cross-scope moves) runs before any file call and fails the whole batch. `.link` items move in the manifest only.
-- **`deleteResearchItems(ids:)` is one validation pass, one `trashResearchItemCore` per id, one manifest save.** A `.link`, or a row whose file is truly gone (no-such-file only), takes `TrashStore.recordManifestOnlyTrash` (a meta.json, no file), so a pathless item never reaches the file mover. A failure partway saves what landed, arms ⌘⌥Z with it and throws `deletedInPart` naming both halves.
+- **`deleteResearchItems(ids:)` is one validation pass, one `trashResearchItemCore` per id, one manifest save.** A `.link`, or a row whose file is gone (no-such-file only), takes `TrashStore.recordManifestOnlyTrash` (a meta.json, no file), so a pathless item never reaches the file mover. A failure partway saves what landed, arms ⌘⌥Z and throws `deletedInPart`. An item another verb is moving is refused (`researchItemIsInFlightElsewhere`).
 - **A new mover of user content routes through one of the three entry points.** Raw moves need an `// internal-move:` marker and are allowed only for: `promotePieceToProject`'s staging moves; their inverse in `rollbackPromotionStaging`; the no-`DocumentStore` fallback branches (unit tests, and `ProjectStore.load`). A raw `removeItem` says `// raw-delete: <why>`.
 - **A promotion closes only what it moves**: `withdrawForPromotion` closes the piece's `Document` and holds its path; every manuscript load passes `DocumentStore.loadManuscript`, which refuses a held path (`ManuscriptBeingPromoted`, census). One promotion at a time; the presenter stays; the rollback stays raw.
 - **A failed promotion moves its staged files BACK from a record, never a re-derivation**: each staging helper returns its `PromotionStagedMove`, and `rollbackPromotionStaging` walks them in reverse. A failed move-back logs and keeps the staging tree; one stranded path aborts nothing; a consumed tree means the promotion completed.
-- **Palette card writes go through `paletteCoordinatedWrite(_:to:itemId:by:typed:)`**, never a raw `.write(to:)`; its fallback, only where no `DocumentStore` ever was, is the one raw write, marked `// palette-coordinated-write: <reason>` (`TripwireGrepTests.test_noRawWriteInPaletteStore`).
+- **Palette card writes go through `paletteCoordinatedWrite(_:to:itemId:by:typed:)`**, never a raw `.write(to:)`; its fallback, only where no `DocumentStore` ever was, is `writeResearchTextWithoutDoor`, the one no-door writer (`TripwireGrepTests.test_noRawWriteInPaletteStore`).
 
 ### Manifest adoption and structural verbs
 - **A manifest another device wrote is adopted, never merged.** `handleManifestChanged` passes the `ManifestEcho` guard, decodes through `decodeGuardingSchema` (a later build's manifest is archived, never adopted), and calls `ProjectStore.adoptExternalManifest`. Last writer wins.
@@ -226,7 +228,7 @@ Two things deliberately live elsewhere:
 - **`mintEntryFolder` claims a folder name** (`withIntermediateDirectories: false`; a taken name takes the next number). **Keep the timestamp a PREFIX**: the sweep dates entries by parsing the name (RULING-39).
 - **"Empty Trash" walks the directory** (`TrashStore.entryFolderIds()`, not cached `trashEntries`) and throws `trashNotEmptied` after re-listing. Never put a `try?` in that loop.
 - **The restore destination is the caller's** (`restore(trashId:to:)`, RULING-41): `TrashStore` knows nothing about manifests.
-- **⌘⌥Z is armed with one `TrashDeletion` per delete gesture** (`armDeletion`). A restore consumes its entries (`forgetTrashId`); a permanent delete does not, so the next ⌘⌥Z refuses with a reason.
+- **⌘⌥Z is armed with one `TrashDeletion` per delete gesture** (`armDeletion`), before the save. A restore consumes its entries (`forgetTrashId`), even partway; destroying does not.
 - **`trashedBy` is recorded on every trash** (`DocumentStore.trashedByLabel`).
 - **The Trash is claim-covered**: read `register/reconciliation/Trash.{claims,filings}.json` before changing delete or restore; changing pinned behaviour updates the claim and filing in the same commit.
 

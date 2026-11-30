@@ -151,13 +151,24 @@ extension ProjectStore {
         /// read-through Task 2).
         public var inReadThrough: [String] = []
         public let changedSinceRead: [String]
+        /// Research files that would not read, left as they were (#154 R4).
+        public var couldNotBeRead: [String] = []
+        /// Notes the door wrote nothing to without saying why (#154 R4).
+        /// One it said something about is not named again here.
+        public var couldNotBeSaved: [String] = []
+        /// Chapters whose research this Mac may not change (RULING-65), each
+        /// once however many of its notes or files matched.
+        var researchNotThisMacs: [ResearchTextRefusal] = []
 
         public init(leftAlone: [String], beingPromoted: [String] = [],
-                    inReadThrough: [String] = [], changedSinceRead: [String] = []) {
+                    inReadThrough: [String] = [], changedSinceRead: [String] = [],
+                    couldNotBeRead: [String] = [], couldNotBeSaved: [String] = []) {
             self.leftAlone = leftAlone
             self.beingPromoted = beingPromoted
             self.inReadThrough = inReadThrough
             self.changedSinceRead = changedSinceRead
+            self.couldNotBeRead = couldNotBeRead
+            self.couldNotBeSaved = couldNotBeSaved
         }
 
         /// What the window says after a Replace All, each list with its own
@@ -168,10 +179,25 @@ extension ProjectStore {
                     + beingPromoted.joined(separator: ", ") + ". Try again in a moment."
             let reading = ProjectStore.readThroughSentence(inReadThrough)
             let sentences = [ProjectStore.leftAloneSentence(leftAlone),
-                             ProjectStore.changedSinceReadSentence(changedSinceRead),
-                             promoting, reading].compactMap { $0 }
-            return sentences.isEmpty ? nil : sentences.joined(separator: " ")
+                             ProjectStore.changedSinceReadSentence(changedSinceRead)]
+                + couldNotBeRead.map(ProjectStore.couldNotBeReadSentence)
+                + couldNotBeSaved.map(ProjectStore.couldNotBeSavedSentence)
+                + researchNotThisMacs.map { "Left as it was \u{2014} \($0.reason)." }
+                + [promoting, reading]
+            let said = sentences.compactMap { $0 }
+            return said.isEmpty ? nil : said.joined(separator: " ")
         }
+    }
+
+    /// A Research file Replace left because it would not read (#154 R4).
+    nonisolated static func couldNotBeReadSentence(_ title: String) -> String {
+        "Left as it was — “\(title)” couldn’t be read."
+    }
+
+    /// A note Replace left because the door wrote nothing and said nothing
+    /// (#154 R4): the one thing said of it.
+    nonisolated static func couldNotBeSavedSentence(_ title: String) -> String {
+        "Left as it was — “\(title)” couldn’t be saved. Search again."
     }
 
     /// The one sentence naming the pieces in read-through a Replace All
@@ -301,18 +327,37 @@ extension ProjectStore {
         }
         do {
             if let url, let target {
+                // A file no item names, in a chapter's research this Mac may
+                // not change (RULING-65): refused once, in the lock line's words.
+                if let refusal = await rawReplaceRefusal(target, atPath: match.documentPath) {
+                    throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+                }
                 // The editor's queued edits land first, so the bytes read below
                 // are the newest and the write cannot be undone by a later save.
                 try? await documentStore?.flushPendingSave()
                 await settleResearchEdits(target)
-                let (original, readHash) = try Self.readResearchText(at: url)
+                let original: String, read: ResearchNoteExpectation
+                switch Self.readResearchText(at: url) {
+                case .text(let text, let expectation): (original, read) = (text, expectation)
+                // Moved or trashed since the search: stale, as a changed note is.
+                case .gone: throw ProjectStoreError.staleSearchMatch
+                case .unreadable:
+                    throw ProjectStoreError.fileSystemError(
+                        "“\(match.documentTitle)” couldn’t be read, so it was not changed.")
+                }
                 // Re-found in the text just read, by its ordinal in the search —
                 // never the search-time offsets, which an edit since may have moved.
                 let updated = try Self.replacingResearchMatches(
                     in: original, query: query, options: options,
                     replacement: replacement, clicked: clicked)
-                try await writeReplacedResearchText(updated, to: target, path: match.documentPath, url: url,
-                                                    readHash: readHash)
+                switch try await writeReplacedResearchText(updated, to: target, path: match.documentPath,
+                                                           expecting: read) {
+                // The door said why: its notice is the one thing said.
+                case .written, .notSaved: break
+                case .changedSinceRead: throw ProjectStoreError.staleSearchMatch
+                case .notSavedSilently:
+                    throw ProjectStoreError.fileSystemError(Self.couldNotBeSavedSentence(match.documentTitle))
+                }
             } else {
                 try await replaceInManuscript(
                     path: match.documentPath, title: match.documentTitle,
@@ -509,44 +554,144 @@ extension ProjectStore {
         return .note(item)
     }
 
-    /// **A Research file's text as Replace reads it, with the hash of the
-    /// bytes read** — the door's expectation for the write
-    /// (`writeReplacedResearchText`'s `readHash`, #147 R2).
-    private static func readResearchText(at url: URL) throws -> (text: String, bytesHash: String) {
-        let bytes = try Data(contentsOf: url)  // adr-0018-ok: research-note read (manuscript replace routes through the op log)
-        guard let text = String(data: bytes, encoding: .utf8) else {
-            throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [NSURLErrorKey: url])
+    /// A Research file as Replace read it.
+    private enum ResearchTextRead {
+        /// Its text, and what the door is to expect for the write
+        /// (`writeReplacedResearchText`'s `expecting`, #147 R2).
+        case text(String, ResearchNoteExpectation)
+        /// No file at the path: moved or trashed since the search.
+        case gone
+        /// A file that will not read, or is not UTF-8.
+        case unreadable
+    }
+
+    /// **A Research file's text as Replace reads it** — never a raw Cocoa
+    /// error (#154 R4): a missing file is `.gone`, one that will not read
+    /// `.unreadable`.
+    private static func readResearchText(at url: URL) -> ResearchTextRead {
+        let bytes: Data
+        do {
+            bytes = try Data(contentsOf: url)  // adr-0018-ok: research-note read (manuscript replace routes through the op log)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .gone
+        } catch {
+            projectStoreLog.error(
+                "Replace: \(url.path, privacy: .public) couldn't be read: \(error.localizedDescription, privacy: .public)")
+            return .unreadable
         }
-        return (text, ContentHash.of(bytes))
+        guard let text = String(data: bytes, encoding: .utf8) else {
+            projectStoreLog.error("Replace: \(url.path, privacy: .public) isn't UTF-8 text")
+            return .unreadable
+        }
+        return .text(text, .of(bytes))
+    }
+
+    /// What one write of a replaced Research text did.
+    private enum ResearchReplaceWrite {
+        case written
+        /// Moved, gone or changed since it was read: nothing written.
+        case changedSinceRead
+        /// The door wrote nothing for another reason, and said why.
+        case notSaved
+        /// The door wrote nothing and said nothing: the caller names it.
+        case notSavedSilently
+    }
+
+    /// What one Replace All write did not do.
+    private enum ResearchReplaceSkip: Error {
+        /// Gone or changed since the read: named in `changedSinceRead`.
+        case changedSinceRead
+        /// Would not read: named in `couldNotBeRead`.
+        case unreadable
+        /// The door wrote nothing and said why: named nowhere else.
+        case doorSaidWhy
+        /// The door wrote nothing and said nothing: named in `couldNotBeSaved`.
+        case notSavedSilently
     }
 
     /// A research file's text after a replace. **A note goes through the note
     /// door** — what it held is kept as a version, and an editor open on it
     /// reloads — **as compare-and-swap** (#147 R2): the door is handed
-    /// `readHash`, the hash of the bytes `text` was made from, and a note
-    /// changed since writes nothing and throws `staleSearchMatch` (Replace All
-    /// skips that note and names it in `changedSinceRead`). The door writing nothing for any
-    /// other reason throws, as any other failure of this write does
-    /// (`replaceAll` stops there, as it always has). A file
+    /// `expecting`, what `text` was made from, and a note moved, gone or
+    /// changed since writes nothing and answers `.changedSinceRead`, which the
+    /// caller says and nothing else does (#154 R4: Replace, `staleSearchMatch`;
+    /// Replace All names it in `changedSinceRead`). The door writing nothing
+    /// for any other reason answers `.notSaved` when the door said why (its
+    /// notice is the one thing said: Replace and Replace All add nothing), or
+    /// `.notSavedSilently` when it did not (the caller names the note). A file
     /// no item names has no door and keeps the raw atomic write; so does a
     /// note in a store never given a `DocumentStore`. A note in a store that
     /// had one and lost it (teardown) throws rather than write raw (#141 N6).
     private func writeReplacedResearchText(_ text: String, to target: ResearchReplaceTarget,
-                                           path: String, url: URL, readHash: String) async throws {
+                                           path: String,
+                                           expecting: ResearchNoteExpectation) async throws -> ResearchReplaceWrite {
         if case .note(let note) = target {
             if let ds = documentStore {
                 switch await ds.saveResearchNote(itemId: note.id, text: text,
-                                                 expectingBytesHash: readHash, from: self) {
-                case .saved: return
-                case .changedSinceTheCallerRead: throw ProjectStoreError.staleSearchMatch
-                case .notSaved: throw ProjectStoreError.fileSystemError("“\(note.title)” was not changed.")
+                                                 expecting: expecting, from: self) {
+                case .saved: return .written
+                case .changedSinceTheCallerRead: return .changedSinceRead
+                case .notSaved: return .notSaved
+                case .notSavedSilently: return .notSavedSilently
                 }
             }
-            guard rawNoteWriteWithNoDoor() == .allowed else {
-                throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-            }
+            try writeResearchTextWithoutDoor(text, toPath: path, kind: .noteText)
+        } else {
+            // A file no item names has no door by nature: it writes with a
+            // `DocumentStore` present too.
+            try writeResearchTextWithoutDoor(text, toPath: path, kind: .unnamedFile)
         }
-        try text.write(to: url, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback
+        return .written
+    }
+
+    /// **Every match in one Research file replaced, for Replace All** — what
+    /// the file holds now, not the search-time list. Throws
+    /// `ResearchReplaceSkip` for a file that is gone or changed since its read
+    /// (`changedSinceRead`), would not read (`unreadable`), or was not saved
+    /// (`doorSaidWhy` / `notSavedSilently`); any other failure throws as it is.
+    private func replaceEveryResearchMatch(at path: String, url: URL, target: ResearchReplaceTarget,
+                                           query: String, options: SearchOptions,
+                                           replacement: String) async throws {
+        let original: String, read: ResearchNoteExpectation
+        switch Self.readResearchText(at: url) {
+        case .text(let text, let expectation): (original, read) = (text, expectation)
+        case .gone: throw ResearchReplaceSkip.changedSinceRead
+        case .unreadable: throw ResearchReplaceSkip.unreadable
+        }
+        let updated = try Self.replacingResearchMatches(
+            in: original, query: query, options: options, replacement: replacement, clicked: nil)
+        // Nothing left to replace (the query is gone since the search): the
+        // file is skipped and nothing is written.
+        guard updated != original else { return }
+        switch try await writeReplacedResearchText(updated, to: target, path: path, expecting: read) {
+        case .written: return
+        // Moved, gone or changed since the read just above (#147 R2): nothing was written.
+        case .changedSinceRead: throw ResearchReplaceSkip.changedSinceRead
+        case .notSaved: throw ResearchReplaceSkip.doorSaidWhy
+        case .notSavedSilently: throw ResearchReplaceSkip.notSavedSilently
+        }
+    }
+
+    /// **The posture question for Replace's `.raw` target** — a file no item
+    /// names has no note door to ask it, so the owning chapter's settled
+    /// posture is asked here (`DocumentStore.settledResearchTextRefusal(forUnnamedFileAt:)`).
+    /// A note target is asked at the door; nothing without a `DocumentStore`.
+    private func rawReplaceRefusal(_ target: ResearchReplaceTarget,
+                                   atPath path: String) async -> ResearchTextRefusal? {
+        guard case .raw = target, let ds = documentStore else { return nil }
+        return await ds.settledResearchTextRefusal(forUnnamedFileAt: path, in: self)
+    }
+
+    /// **Replace All's posture question, for either target** (final review
+    /// M1): a note's is asked here too, before its read, so a chapter it
+    /// refuses is named once in the outcome rather than by the door once per
+    /// note.
+    private func replaceAllRefusal(_ target: ResearchReplaceTarget,
+                                   atPath path: String) async -> ResearchTextRefusal? {
+        if case .note(let note) = target, let ds = documentStore {
+            return await ds.settledResearchTextRefusal(itemId: note.id, in: self)
+        }
+        return await rawReplaceRefusal(target, atPath: path)
     }
 
     /// An edit of the note typed since the replace's flush is saved before
@@ -601,6 +746,9 @@ extension ProjectStore {
         var beingPromoted: [String] = []
         var reading: [String] = []
         var changedSinceRead: [String] = []
+        var couldNotBeRead: [String] = []
+        var couldNotBeSaved: [String] = []
+        var notThisMacs: [ResearchTextRefusal] = []
         // One gate for the whole replace, never one per path.
         let readThrough = readThroughGate()
         // Once for the whole replace: the editor's queued note edits land
@@ -645,27 +793,43 @@ extension ProjectStore {
                     leftAlone.append(matches[0].documentTitle)
                     continue
                 }
+                // A chapter's research this Mac may not change: skipped, and
+                // its chapter named once (RULING-65).
+                if let refusal = await replaceAllRefusal(target, atPath: path) {
+                    if !notThisMacs.contains(refusal) { notThisMacs.append(refusal) }
+                    continue
+                }
                 await settleResearchEdits(target)
-                let (original, readHash) = try Self.readResearchText(at: url)
-                // Every match the text just read holds, not the search-time list.
-                let updated = try Self.replacingResearchMatches(
-                    in: original, query: results.query, options: results.options,
-                    replacement: replacement, clicked: nil)
-                // Nothing left to replace (the query is gone since the
-                // search): the file is skipped and nothing is written.
-                guard updated != original else { continue }
+                // A note gone, changed, unreadable or not saved is skipped and
+                // named, and the walk goes on, so what was already replaced is
+                // said (#154 R4, RULING-52).
                 do {
-                    try await writeReplacedResearchText(updated, to: target, path: path, url: url,
-                                                        readHash: readHash)
-                } catch ProjectStoreError.staleSearchMatch {
-                    // Changed since the read just above (#147 R2): nothing
-                    // was written; left as it was, and named for that.
+                    try await replaceEveryResearchMatch(at: path, url: url, target: target,
+                                                        query: results.query, options: results.options,
+                                                        replacement: replacement)
+                } catch ResearchReplaceSkip.changedSinceRead {
                     changedSinceRead.append(matches[0].documentTitle)
+                } catch ResearchReplaceSkip.unreadable {
+                    couldNotBeRead.append(matches[0].documentTitle)
+                } catch ResearchReplaceSkip.doorSaidWhy {
+                    // The door's notice is the one thing said of it.
+                } catch ResearchReplaceSkip.notSavedSilently {
+                    couldNotBeSaved.append(matches[0].documentTitle)
+                } catch {
+                    // Anything else (a raw write that failed, a project
+                    // closing): named, and the walk goes on, so what was
+                    // already replaced is still said (RULING-52).
+                    projectStoreLog.error(
+                        "Replace All: \(path, privacy: .public) not saved: \(error.localizedDescription, privacy: .public)")
+                    couldNotBeSaved.append(matches[0].documentTitle)
                 }
             }
         }
-        return ReplaceAllOutcome(leftAlone: leftAlone, beingPromoted: beingPromoted,
-                                 inReadThrough: reading, changedSinceRead: changedSinceRead)
+        var outcome = ReplaceAllOutcome(leftAlone: leftAlone, beingPromoted: beingPromoted,
+                                        inReadThrough: reading, changedSinceRead: changedSinceRead,
+                                        couldNotBeRead: couldNotBeRead, couldNotBeSaved: couldNotBeSaved)
+        outcome.researchNotThisMacs = notThisMacs
+        return outcome
     }
 
     /// **The store's read-through gate**: the pieces in read-through on this

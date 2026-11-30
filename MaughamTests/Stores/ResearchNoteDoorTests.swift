@@ -612,7 +612,7 @@ final class ResearchNoteDoorTests: XCTestCase {
         let item = try await note("From outside.", in: projectStore)
 
         let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
-                                                 expectingBytesHash: ContentHash.of(Data("Before.".utf8)))
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
 
         XCTAssertEqual(saved, .changedSinceTheCallerRead)
         XCTAssertEqual(try text(of: item, projectStore), "From outside.")
@@ -627,7 +627,7 @@ final class ResearchNoteDoorTests: XCTestCase {
         let item = try await note("Before.", in: projectStore)
 
         let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
-                                                 expectingBytesHash: ContentHash.of(Data("Before.".utf8)))
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
 
         XCTAssertEqual(saved, .saved(keptAVersion: true))
         XCTAssertEqual(try text(of: item, projectStore), "Replaced.")
@@ -646,13 +646,66 @@ final class ResearchNoteDoorTests: XCTestCase {
         landOutside(["From outside."], at: file(try XCTUnwrap(item.path)))
 
         let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
-                                                 expectingBytesHash: ContentHash.of(Data("Before.".utf8)))
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
 
         XCTAssertEqual(saved, .changedSinceTheCallerRead)
         XCTAssertEqual(try text(of: item, projectStore), "From outside.")
         XCTAssertEqual(try versions(of: item).map(versionText), ["Before."],
                        "the first pass's version of the bytes read remains; the outside bytes were not kept")
         XCTAssertEqual(heard.notices, [])
+    }
+
+    /// A caller that found no file (a note it has just made) expects none:
+    /// a file that has appeared since is never written over — nothing
+    /// written, kept or said.
+    func test_aSaveExpectingNoFileWhereOneHasAppearedWritesNothing() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Appeared.", in: projectStore)
+
+        let saved = await store.saveResearchNote(itemId: item.id, text: "Mine.", expecting: .noFile)
+
+        XCTAssertEqual(saved, .changedSinceTheCallerRead)
+        XCTAssertEqual(try text(of: item, projectStore), "Appeared.")
+        XCTAssertTrue(versions(of: item).isEmpty, "nothing was kept")
+        XCTAssertEqual(heard.notices, [])
+        XCTAssertEqual(store.researchNoteReloadCount(itemId: item.id), 0)
+    }
+
+    /// A caller whose note has left Research since it read it is turned
+    /// away as changed, the caller's one refusal: the door says nothing of
+    /// its own (#154 R4).
+    func test_aSaveWithAnExpectationWhoseNoteIsGoneAnswersChangedAndSaysNothing() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        projectStore.removeResearchItem(id: item.id)
+
+        let saved = await store.saveResearchNote(itemId: item.id, text: "Replaced.",
+                                                 expecting: .bytesHashing(ContentHash.of(Data("Before.".utf8))))
+
+        XCTAssertEqual(saved, .changedSinceTheCallerRead)
+        XCTAssertEqual(heard.notices, [])
+    }
+
+    /// Expecting no file, and finding none, the save is made.
+    func test_aSaveExpectingNoFileWhereThereIsNoneIsMade() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await note("Gone.", in: projectStore)
+        try FileManager.default.removeItem(at: file(try XCTUnwrap(item.path)))
+
+        let saved = await store.saveResearchNote(itemId: item.id, text: "Mine.", expecting: .noFile)
+
+        XCTAssertEqual(saved, .saved(keptAVersion: false))
+        XCTAssertEqual(try text(of: item, projectStore), "Mine.")
+    }
+
+    /// The expectation is built from the bytes the caller read — or from
+    /// none, when it read no file.
+    func test_anExpectationIsTheHashOfTheBytesRead_orNoFile() {
+        XCTAssertEqual(ResearchNoteExpectation.of(Data("Read.".utf8)),
+                       .bytesHashing(ContentHash.of(Data("Read.".utf8))))
+        XCTAssertEqual(ResearchNoteExpectation.of(nil), .noFile)
     }
 
     // MARK: - The prior file
@@ -988,7 +1041,9 @@ final class ResearchNoteDoorTests: XCTestCase {
         let onTable = await store.saveResearchNote(itemId: table.id, text: "not,a,note")
         let onCard = await store.saveResearchNote(itemId: card.id, text: "# Harbour\n\nA card.\n")
         let onNothing = await store.saveResearchNote(itemId: "res-00000000", text: "Nothing.")
-        XCTAssertEqual([onTable, onCard, onNothing], [.notSaved, .saved(keptAVersion: false), .notSaved])
+        // A table is only logged (nothing said: `.notSavedSilently`); an id
+        // naming nothing is said gone (`.notSaved`).
+        XCTAssertEqual([onTable, onCard, onNothing], [.notSavedSilently, .saved(keptAVersion: false), .notSaved])
         XCTAssertEqual(try Data(contentsOf: file(try XCTUnwrap(table.path))), tableBytes)
         XCTAssertEqual(try text(of: card, projectStore), "# Harbour\n\nA card.\n")
         XCTAssertTrue(versions(of: table).isEmpty)
@@ -1264,7 +1319,7 @@ final class ResearchNoteDoorTests: XCTestCase {
             let before = try Data(contentsOf: file(path))
             for writer in [ResearchWriter.writer, .assistant] {
                 let saved = await store.saveResearchNote(itemId: item.id, text: "Over it.", by: writer)
-                XCTAssertEqual(saved, .notSaved, path)
+                XCTAssertEqual(saved, .notSavedSilently, "\(path): logged, not said")
             }
             XCTAssertEqual(try Data(contentsOf: file(path)), before, "\(path) is untouched")
             XCTAssertTrue(versions(of: item).isEmpty, "\(path): no version kept")
@@ -1602,5 +1657,123 @@ final class ResearchNoteDoorTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.path), "the record is gone")
         XCTAssertTrue(versions(of: item).isEmpty, "the versions are gone")
+    }
+
+    // MARK: - Typed over text written behind the editor (#156 N1, D4)
+
+    /// An editor open on `item` with `pending` typed; a direct save by
+    /// `writer` of `behind` during which (after its flush) the writer types
+    /// `keystroke`. The debounce is held shut by the returned gate.
+    private func typeDuringADirectSave(_ item: ResearchItem, pending: String, behind: String,
+                                       by writer: ResearchWriter, keystroke: String,
+                                       _ store: DocumentStore, _ projectStore: ProjectStore) async throws -> DebounceGate {
+        let gate = DebounceGate()
+        store.researchNoteOpened(itemId: item.id)
+        try read(item, store, projectStore)
+        store.researchNoteDoor.debounceWait = { _ in await gate.wait() }
+        store.scheduleNoteSave(itemId: item.id, text: pending)
+        var enqueued = 0
+        store.researchNoteDoor.enqueuedForTesting = { [weak store] id in
+            enqueued += 1
+            if enqueued == 2 { store?.scheduleNoteSave(itemId: id, text: keystroke) }
+        }
+        let saved = await store.saveResearchNote(itemId: item.id, text: behind, by: writer)
+        store.researchNoteDoor.enqueuedForTesting = nil
+        XCTAssertEqual(saved, .saved(keptAVersion: true))
+        XCTAssertTrue(store.researchNoteHasPendingSave(itemId: item.id), "premise: the keystroke is pending")
+        return gate
+    }
+
+    private func openAndAwaitTheTimer(_ gate: DebounceGate, _ store: DocumentStore) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            store.researchNoteDoor.timerSaveFinishedForTesting = { _ in done.resume() }
+            gate.open()
+        }
+        store.researchNoteDoor.timerSaveFinishedForTesting = nil
+    }
+
+    /// Anyone but the assistant (a rename's sweep, Replace, a restore) is
+    /// "elsewhere in Maugham".
+    func test_typingOverAnotherWritersChangeUnseenSaysItWasChangedElsewhere() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        let gate = try await typeDuringADirectSave(item, pending: "Typed.", behind: "Replaced.", by: .writer,
+                                                   keystroke: "Typed, more.", store, projectStore)
+
+        await openAndAwaitTheTimer(gate, store)
+
+        XCTAssertEqual(try text(of: item, projectStore), "Typed, more.")
+        XCTAssertTrue(try versions(of: item).map(versionText).contains("Replaced."))
+        XCTAssertEqual(heard.notices, [
+            "“Notes” was changed elsewhere in Maugham while you were typing. Your text was saved; the other change is in the note’s Versions.",
+        ])
+    }
+
+    /// The keep of the text behind the editor failed: the timer's save
+    /// stops and says so, the flush saves anyway and says so, and neither
+    /// says the text behind is in Versions — it is not.
+    func test_typingOverTextWrittenBehindWhoseKeepFailsSaysOnlyTheKeepsOwnSentence() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        let gate = try await typeDuringADirectSave(item, pending: "Typed.", behind: "The assistant's.",
+                                                   by: .assistant, keystroke: "Typed, more.", store, projectStore)
+        try lock(file(ResearchVersionStore.folder), 0o555)
+        let lockedVersions = try FileManager.default.contentsOfDirectory(
+            atPath: file(ResearchVersionStore.folder).path)
+        for name in lockedVersions { try lock(file(ResearchVersionStore.folder + "/" + name), 0o555) }
+
+        await openAndAwaitTheTimer(gate, store)
+        XCTAssertEqual(try text(of: item, projectStore), "The assistant's.", "premise: the timer's save stopped")
+        try await store.flushPendingSave()
+
+        XCTAssertEqual(try text(of: item, projectStore), "Typed, more.", "the flush saved anyway")
+        XCTAssertEqual(heard.notices, [
+            "“Notes”’s previous version couldn’t be kept, so your edits aren’t saved yet. They stay in the editor and are saved when you leave the note.",
+            "“Notes”’s previous version couldn’t be kept; your edits were saved anyway.",
+        ])
+    }
+
+    /// A palette card's writer is told the other change is in the card's
+    /// Versions: the card editor's typed save over a `.writer` write it
+    /// never showed.
+    func test_typingACardOverAnotherWritersChangeUnseenNamesTheCardsVersions() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let card = try await projectStore.addPaletteCard(title: "Harbour", kind: .location)
+        store.researchNoteOpened(itemId: card.id)
+        try read(card, store, projectStore)
+        let replaced = await store.saveResearchNote(itemId: card.id, text: "Replaced.", by: .writer)
+        XCTAssertEqual(replaced, .saved(keptAVersion: false), "premise: the blank template keeps nothing")
+
+        let typed = await store.saveTypedResearchText(itemId: card.id, text: "Typed over it.")
+
+        XCTAssertEqual(typed, .saved(keptAVersion: true))
+        XCTAssertEqual(try text(of: card, projectStore), "Typed over it.")
+        XCTAssertEqual(heard.notices, [
+            "“Harbour” was changed elsewhere in Maugham while you were typing. Your text was saved; the other change is in the card’s Versions.",
+        ])
+    }
+
+    /// The editor reloaded the text written behind it while the writer's
+    /// save was in its keep: the save is over text the writer saw, so
+    /// nothing is said (the door asks its live state, not a copy taken
+    /// before the keep's await).
+    func test_aReloadDuringTheKeepOfTheWritersSaveSaysNothing() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        let gate = try await typeDuringADirectSave(item, pending: "Typed.", behind: "The assistant's.",
+                                                   by: .assistant, keystroke: "Typed, more.", store, projectStore)
+        store.researchNoteDoor.keepWillRunForTesting = { [weak store] in
+            store?.researchNoteWasRead(itemId: item.id, bytes: Data("The assistant's.".utf8))
+        }
+
+        await openAndAwaitTheTimer(gate, store)
+        store.researchNoteDoor.keepWillRunForTesting = nil
+
+        XCTAssertEqual(try text(of: item, projectStore), "Typed, more.")
+        XCTAssertEqual(heard.notices, [])
     }
 }

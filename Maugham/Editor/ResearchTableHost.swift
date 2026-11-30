@@ -151,7 +151,7 @@ final class ResearchTableHost: FigureGridHost {
     /// The last save asked; each waits for the one before it.
     @ObservationIgnored private(set) var saving: Task<Void, Never>?
     /// How long after the last edit the file is written.
-    @ObservationIgnored var saveDelay: Duration = .milliseconds(750)
+    @ObservationIgnored var saveDelay: Duration = ResearchSaveWords.defaultSaveDelay
     /// The writer's editing run: whether the next save keeps a version.
     @ObservationIgnored private(set) var run = ResearchSaveRun()
     /// The run rule's clock (a test sets it; the rule is never timed on the wall).
@@ -412,6 +412,9 @@ final class ResearchTableHost: FigureGridHost {
             case outsideResearch
             /// The file has gone (another Mac trashed it): it is not made again.
             case fileGone
+            /// Another verb is moving the table just now (`ProjectStore.withResearchItemsInFlight`):
+            /// the table waits, and the span's end sets its timer again.
+            case beingMoved
             /// The file is there but will not read, so its prior version cannot be kept.
             case priorUnreadable
             /// The file changed outside, and that version could not be backed up.
@@ -487,6 +490,17 @@ final class ResearchTableHost: FigureGridHost {
         await flush()
         isClosed = true
     }
+
+    /// **A verb's span over this table ended** (`DocumentStore.researchNoteSpanEnded`):
+    /// edits a save stopped on it (dirty, no timer) are scheduled again, so
+    /// they land where the table now is.
+    func rearmStoppedTimer() {
+        guard isDirty, scheduledSave == nil, !isClosed else { return }
+        scheduleSave()
+    }
+
+    /// Test seam: the `DocumentStore` has gone (a window closed under the grid).
+    func dropStoreForTesting() { store = nil }
 
     private func scheduleSave() {
         isDirty = true
@@ -669,15 +683,6 @@ final class ResearchTableHost: FigureGridHost {
         return outcome
     }
 
-    /// The words for whose change a refused save did not write.
-    private static func whose(_ writer: ResearchWriter, restoring: Bool) -> String {
-        if restoring { return "the restored version wasn’t" }
-        switch writer {
-        case .writer: return "your edits weren’t"
-        case .assistant: return "the assistant’s change wasn’t"
-        }
-    }
-
     /// The outside versions kept as conflict backups by a save that has not
     /// landed yet: a retry over the same bytes keeps no second, and the
     /// writer is told once the save lands. More than one when the file
@@ -721,7 +726,16 @@ final class ResearchTableHost: FigureGridHost {
             return .refused(why)
         }
         let flushing = source == .flush
-        guard let store else { return refused(.noStore) }
+        guard let store else {
+            // A flush never drops the edits: with no store to ask, the table is
+            // kept aside under the project's own folder, and said (#154 T5).
+            if flushing {
+                return await keepTheFlushedTable(
+                    table, couldNot: "Couldn’t save a Research table: the project was closing.",
+                    anchor: backupAnchor(nil))
+            }
+            return refused(.noStore)
+        }
         guard let item = store.projectStore.flatMap({ $0.findResearchItem(id: itemId, in: $0.manifest.research) }),
               let path = item.path else {
             if flushing {
@@ -744,7 +758,7 @@ final class ResearchTableHost: FigureGridHost {
                                            anchor: backupAnchor(path))
             }
             MaughamEvent.postNotice(
-                "“\(item.title)” isn’t a table inside Research any more, so \(Self.whose(writer, restoring: restoring != nil)) saved.",
+                "“\(item.title)” isn’t a table inside Research any more, so \(ResearchSaveWords.whose(writer, restoring: restoring != nil)) saved.",
                 projectURL: projectURL)
             return refused(.outsideResearch)
         }
@@ -752,6 +766,22 @@ final class ResearchTableHost: FigureGridHost {
         // not caught up) is not made again (task 7 re-review R2-2): the timer's
         // edits wait, and it is said; a flush's are kept aside and said.
         guard await fileIsThere(at: path) else {
+            // A verb moving the table has its file out of place for a moment
+            // (#154 T4, as the note door): not a file that has gone. A timer's
+            // edits wait quietly (the span's end sets it again); a flush keeps
+            // them aside and a direct save says why, in the note door's words.
+            if store.projectStore?.researchItemIsInFlightElsewhere(itemId) == true {
+                let couldNot = "Couldn’t save “\(item.title)”: it was being moved or deleted just then."
+                switch source {
+                case .timer:
+                    break
+                case .flush:
+                    return await keepTheFlushedTable(table, couldNot: couldNot, anchor: backupAnchor(path))
+                case .direct:
+                    MaughamEvent.postNotice(couldNot, projectURL: projectURL)
+                }
+                return refused(.beingMoved)
+            }
             if flushing {
                 return await keepTheFlushedTable(table, couldNot: "Couldn’t save “\(item.title)”: it isn’t there any more.",
                                            anchor: backupAnchor(path))
@@ -768,7 +798,7 @@ final class ResearchTableHost: FigureGridHost {
                     anchor: backupAnchor(path))
             }
             MaughamEvent.postNotice(
-                "Maugham couldn’t read “\(item.title)” to keep its previous version, so \(Self.whose(writer, restoring: restoring != nil)) saved over it.",
+                "Maugham couldn’t read “\(item.title)” to keep its previous version, so \(ResearchSaveWords.whose(writer, restoring: restoring != nil)) saved over it.",
                 projectURL: projectURL)
             return refused(.priorUnreadable)
         }
@@ -927,15 +957,12 @@ final class ResearchTableHost: FigureGridHost {
         let kept: Error? = await Task.detached { () -> Error? in
             let described = (try? ResearchTableSidecar.read(forItem: itemId, in: projectURL)) ?? held
             let author = described?.contentHash == ContentHash.of(prior) ? described?.writtenBy : nil
-            let made: ResearchVersion
             do {
-                made = try versions.keep(priorBytes: prior, priorSidecar: described, writtenBy: author, replacedBy: writer,
-                                         itemId: itemId, device: device, at: date)
+                try versions.keepAndPrune(priorBytes: prior, priorSidecar: described, writtenBy: author, replacedBy: writer,
+                                          itemId: itemId, device: device, at: date, restoring: restoring)
             } catch {
                 return error
             }
-            versions.prune(itemId: itemId, device: device,
-                           sparing: ResearchVersionStore.sparing(made: made.name, restoring: restoring))
             return nil
         }.value
         guard let kept else { return true }
@@ -944,7 +971,7 @@ final class ResearchTableHost: FigureGridHost {
         // A flush's is said once its save lands (`write`).
         guard source != .flush else { return false }
         MaughamEvent.postNotice(
-            "“\(item.title)”’s previous version couldn’t be kept, so \(Self.whose(writer, restoring: restoring != nil)) saved over it.",
+            "“\(item.title)”’s previous version couldn’t be kept, so \(ResearchSaveWords.whose(writer, restoring: restoring != nil)) saved over it.",
             projectURL: projectURL)
         return false
     }
@@ -969,7 +996,7 @@ final class ResearchTableHost: FigureGridHost {
                 "\(path, privacy: .public)'s outside version was not kept: \(error.localizedDescription, privacy: .public)")
             guard source != .flush else { return nil }
             MaughamEvent.postNotice(
-                "“\(item.title)” changed outside Maugham, and that version couldn’t be kept, so \(Self.whose(writer, restoring: restoring)) saved over it.",
+                "“\(item.title)” changed outside Maugham, and that version couldn’t be kept, so \(ResearchSaveWords.whose(writer, restoring: restoring)) saved over it.",
                 projectURL: projectURL)
             return nil
         }

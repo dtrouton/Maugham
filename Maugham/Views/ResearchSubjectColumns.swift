@@ -286,6 +286,13 @@ struct ResearchSubjectCentre: View {
     let readThrough: ReadThroughRefusal?
     /// Read-only exactly while a piece's read-through refuses it.
     var readOnly: Bool { readThrough != nil }
+    /// **This Mac may not change the note's chapter's research** (RULING-65),
+    /// asked once by the mount (`DocumentStore.researchTextRefusal`), never in
+    /// here. Locks a `.note`'s editor as read-through does, under one line
+    /// naming the chapter; a card, a table and a preview ask nothing.
+    var researchRefusal: ResearchTextRefusal? = nil
+    /// Whether the `.note` arm's editor is locked: read-through, or the posture.
+    var locksTheNote: Bool { readOnly || researchRefusal != nil }
     /// The share is view-only: a Research table's grid reads, never writes.
     var shareIsReadOnly: Bool = false
     /// The grid's typography and the window's Format ▸ Table presence.
@@ -297,6 +304,9 @@ struct ResearchSubjectCentre: View {
         VStack(spacing: 0) {
             if let readThrough {
                 ReadThroughLine(offer: readThrough.resumeOffer, window: window)
+            }
+            if let researchRefusal, case .note = ProjectWindow.researchCentreRoute(id: itemID, in: store.manifest) {
+                ResearchRefusalLine(refusal: researchRefusal)
             }
             surface.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -317,7 +327,7 @@ struct ResearchSubjectCentre: View {
                 path: path,
                 itemId: item.id,
                 previewVisible: previewVisible,
-                lockEditing: readOnly,
+                lockEditing: locksTheNote,
                 shareIsReadOnly: shareIsReadOnly)
         case .table(let item, _):
             ResearchTableGrid(
@@ -388,6 +398,12 @@ struct ResearchSubjectInspector: View {
     /// `readOnly`, where it previewed read-only before. Needs `documentStore`
     /// (the note door); without one, or false, a note previews.
     var editsNotes: Bool = false
+    /// The pulled-up note's chapter is not this Mac's to change (RULING-65),
+    /// asked once by the mount: the second editor is locked under the
+    /// centre's line.
+    var researchRefusal: ResearchTextRefusal? = nil
+    /// Whether the pulled-up note's editor is locked: read-only, or the posture.
+    var locksTheNote: Bool { readOnly || researchRefusal != nil }
 
     var body: some View {
         if let itemID, let item = TreeWalk.find(id: itemID, in: store.manifest.research) {
@@ -465,12 +481,15 @@ struct ResearchSubjectInspector: View {
                 // read-through or a view-only share exactly as in the centre. Never the
                 // note the centre shows — this half is drawn only where the
                 // placement is `.beside`.
-                ResearchNoteEditor(
-                    store: store, documentStore: documentStore, path: path,
-                    itemId: item.id, previewVisible: false,
-                    lockEditing: readOnly, shareIsReadOnly: shareIsReadOnly,
-                    isSecondEditor: true)
-                    .id(item.id)
+                VStack(spacing: 0) {
+                    if let researchRefusal { ResearchRefusalLine(refusal: researchRefusal) }
+                    ResearchNoteEditor(
+                        store: store, documentStore: documentStore, path: path,
+                        itemId: item.id, previewVisible: false,
+                        lockEditing: locksTheNote, shareIsReadOnly: shareIsReadOnly,
+                        isSecondEditor: true)
+                        .id(item.id)
+                }
             } else {
                 ResearchPreview(projectURL: store.url, item: item)
             }
@@ -484,6 +503,22 @@ struct ResearchSubjectInspector: View {
             ContentUnavailableView("Select an item", systemImage: "info.circle")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// **The line over a note this Mac may not change** (RULING-65): names the
+/// chapter whose research it is. Quiet, as `ReadThroughLine`; no verb — what
+/// would unlock it is the chapter's author's, on the people sheet.
+struct ResearchRefusalLine: View {
+    let refusal: ResearchTextRefusal
+
+    var body: some View {
+        Text(refusal.lockLine)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
     }
 }
 

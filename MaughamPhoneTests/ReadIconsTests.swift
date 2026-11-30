@@ -46,22 +46,37 @@ final class ReadIconsTests: XCTestCase {
 
     func test_isReadableResearch_onlyTextDocumentsWithPath() {
         let doc = ResearchItem(id: "r_1", title: "Notes", type: .asset, kind: .document, path: "research/notes.md")
-        XCTAssertTrue(ReadIcons.isReadableResearch(doc))
+        XCTAssertTrue(ReadIcons.isReadableResearch(doc, structure: []))
 
         // nil kind with a path is treated as openable text.
         let untyped = ResearchItem(id: "r_2", title: "Loose", type: .asset, kind: nil, path: "research/x.md")
-        XCTAssertTrue(ReadIcons.isReadableResearch(untyped))
+        XCTAssertTrue(ReadIcons.isReadableResearch(untyped, structure: []))
 
         // Media/link kinds are listed but not openable in the text reader.
         let image = ResearchItem(id: "r_3", title: "Map", type: .asset, kind: .image, path: "research/map.png")
-        XCTAssertFalse(ReadIcons.isReadableResearch(image))
+        XCTAssertFalse(ReadIcons.isReadableResearch(image, structure: []))
 
         // A group is not an asset.
         let group = ResearchItem(id: "r_4", title: "Refs", type: .group)
-        XCTAssertFalse(ReadIcons.isReadableResearch(group))
+        XCTAssertFalse(ReadIcons.isReadableResearch(group, structure: []))
 
         // A path-less document can't be opened.
         let pathless = ResearchItem(id: "r_5", title: "Stub", type: .asset, kind: .document, path: nil)
-        XCTAssertFalse(ReadIcons.isReadableResearch(pathless))
+        XCTAssertFalse(ReadIcons.isReadableResearch(pathless, structure: []))
+    }
+
+    /// A synced manifest's `.document` naming a manuscript or an op-log path is
+    /// not research (#156 N9); a piece's own research folder is.
+    func test_isReadableResearch_onlyInsideAResearchRoot() {
+        let piece = StructureItem(id: "p_1", title: "One", type: .document, path: "pieces/01-one/one.md", pieceKind: .loose)
+        let structure = [piece]
+        let manuscript = ResearchItem(id: "r_6", title: "Chapter", type: .asset, kind: .document, path: "manuscript/ch1.md")
+        XCTAssertFalse(ReadIcons.isReadableResearch(manuscript, structure: structure))
+        let opLog = ResearchItem(id: "r_7", title: "Log", type: .asset, kind: .document, path: ".maugham/ops/x.jsonl")
+        XCTAssertFalse(ReadIcons.isReadableResearch(opLog, structure: structure))
+        let shared = ResearchItem(id: "r_8", title: "Shared", type: .asset, kind: .document, path: "research/n.md")
+        XCTAssertTrue(ReadIcons.isReadableResearch(shared, structure: structure))
+        let own = ResearchItem(id: "r_9", title: "Own", type: .asset, kind: .document, path: "pieces/01-one/research/n.md")
+        XCTAssertTrue(ReadIcons.isReadableResearch(own, structure: structure))
     }
 }

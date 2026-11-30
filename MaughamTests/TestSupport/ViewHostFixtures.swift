@@ -218,7 +218,9 @@ enum CentreTopLinesFixture {
 /// `ResearchSubjectCentre` as `CentreColumn`'s `.research` arm builds it
 /// (`HostBuilderCensusTests` pins the labels to that call): `readThrough` is
 /// the window's gate asked of THIS item (`ReadThroughGate.refusal(.research(id))`),
-/// the share, typography and presence off the window's control plane.
+/// `researchRefusal` the window's research posture asked of it
+/// (`DocumentStore.researchTextRefusal`, RULING-65), the share, typography
+/// and presence off the window's control plane.
 @MainActor
 enum ResearchCentreFixture {
     static func centre(
@@ -231,6 +233,8 @@ enum ResearchCentreFixture {
         return ResearchSubjectCentre(store: store, documentStore: documentStore,
                                      itemID: itemID, previewVisible: previewVisible,
                                      readThrough: readThrough.refusal(.research(itemID)),
+                                     researchRefusal: documentStore.researchTextRefusal(
+                                        itemId: itemID, in: store),
                                      shareIsReadOnly: control.shareIsReadOnly,
                                      typography: control.typography,
                                      presence: presence ?? FigureGridPresence(), window: window)

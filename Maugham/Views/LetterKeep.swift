@@ -144,11 +144,17 @@ enum LetterKeep {
     static func keep(
         _ letter: Letter, run: CompilerRun, docId: String,
         editorName: String, store: ProjectStore,
-        write: (String, URL) throws -> Void = LetterKeep.atomicWrite
+        write: ((String, URL) throws -> Void)? = nil
     ) async throws -> ResearchItem {
         let rendered = LetterMarkdown.render(
             letter, editorName: editorName,
             laneLine: laneLine(for: run, docId: docId, store: store), at: run.at)
+        // Another chapter's research this Mac may not change (RULING-65):
+        // refused before a note exists, said once.
+        if let ds = store.documentStore,
+           let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: .document(docId), in: store) {
+            throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+        }
         let created = try await store.createResearchNote(
             scope: .document(docId), title: rendered.title)
         guard let path = created.path else {
@@ -162,34 +168,27 @@ enum LetterKeep {
         // just made empty and nothing over it is lost. Not `.saved` throws —
         // the same shape as `add_note`, `LetterKeepTests` pins it.
         if let documentStore = store.documentStore {
-            guard case .saved = await documentStore.saveResearchNote(
-                itemId: created.id, text: rendered.body, by: .assistant, mustLand: true, from: store) else {
-                // The empty note it made is taken back first (#148 D1).
+            let saved = await documentStore.saveResearchNote(
+                itemId: created.id, text: rendered.body, by: .assistant, mustLand: true, from: store)
+            guard case .saved = saved else {
+                // The empty note it made is taken back first (#148 D1); a
+                // refusal the door said is not said again.
                 throw await store.takeBackUnsavedNewNote(
-                    created, refusal: ProjectStoreError.researchTextNotSaved(title: created.title))
+                    created, refusal: saved == .notSaved
+                        ? ResearchTextRefusedAndSaid(title: created.title)
+                        : ProjectStoreError.researchTextNotSaved(title: created.title))
             }
             return created
         }
         // Never given a store: the raw write. Lost it (teardown): refused,
         // never raw (#141 N6).
-        guard store.rawNoteWriteWithNoDoor() == .allowed else {
-            throw ProjectStoreError.noteWriteRefusedAsTheProjectCloses
-        }
         // `try`, not `try?`: a failed body write used to leave an EMPTY note
         // reported as a successful promotion on this store's other callers
         // (`InboxStore.promote`, M8-IN-001/002). Falsified by
         // `LetterKeepTests.test_aRefusedBodyWriteRefusesTheWholeKeep`.
-        try write(rendered.body, try store.resolvedProjectPathToChange(path))
+        try store.writeResearchTextWithoutDoor(
+            rendered.body, toPath: path, kind: .noteText, writing: write)
         return created
-    }
-
-    /// The real write. Atomic, so a crash mid-write cannot leave a half-letter
-    /// where a whole one is claimed.
-    /// `nonisolated` because it touches nothing actor-bound and because the
-    /// isolation would otherwise ride into the parameter's function type,
-    /// which Swift 6 rejects at every call site that passes it as a value.
-    nonisolated static func atomicWrite(_ text: String, _ url: URL) throws {
-        try text.write(to: url, atomically: true, encoding: .utf8)  // raw-research-text: no-door fallback — a kept letter's body, into the note `keep` has just made empty
     }
 
     /// The whole verb, as the closure `LetterSection.onKeep` takes —
@@ -205,7 +204,7 @@ enum LetterKeep {
     static func handler(
         letter: Letter, run: CompilerRun?, docId: String,
         store: ProjectStore?, editorName: String,
-        write: @escaping (String, URL) throws -> Void = LetterKeep.atomicWrite,
+        write: ((String, URL) throws -> Void)? = nil,
         onKept: @escaping (Kept) -> Void,
         onFailure: @escaping (String?) -> Void
     ) -> () -> Void {
@@ -217,13 +216,13 @@ enum LetterKeep {
             }
             Task {
                 do {
-                    let item = try await keep(
+                    let item = try await Self.keep(
                         letter, run: run, docId: docId,
                         editorName: editorName, store: store, write: write)
                     onKept(Kept(runId: run.id, title: item.title))
                 } catch {
                     documentLog.error("\u{201C}Keep this letter\u{201D} refused for \(docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                    onFailure(error.localizedDescription)
+                    onFailure(ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription)
                 }
             }
         }

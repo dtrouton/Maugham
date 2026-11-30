@@ -15,7 +15,9 @@ struct BinderView: View {
     /// Those get their own Palette section, so leaving them here would duplicate
     /// them. Computed once — not in a row body (tripwire 4).
     private var readableResearch: [ResearchItem] {
-        let leaves = TreeWalk.leaves(in: project.manifest.research).filter(ReadIcons.isReadableResearch)
+        let leaves = TreeWalk.leaves(in: project.manifest.research).filter {
+            ReadIcons.isReadableResearch($0, structure: project.manifest.structure)
+        }
         return PaletteLoading.excludingPalette(
             leaves, research: project.manifest.research,
             statements: project.manifest.statements)

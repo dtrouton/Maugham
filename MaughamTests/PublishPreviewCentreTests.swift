@@ -281,9 +281,9 @@ final class PublishPreviewCentreTests: XCTestCase {
     /// is documented relative to the project root, and `PublicationTools` carries
     /// the absolute-prefix branch for the records that are not — so the resolver
     /// shares that idiom rather than assuming.
-    func test_anAbsoluteOutputPathIsResolvedAsItself() async throws {
+    func test_anAbsoluteOutputPathInsideTheProjectIsResolvedAsItself() async throws {
         let project = try makeProject()
-        let outside = temp.url.appendingPathComponent("elsewhere.pdf")
+        let outside = project.appendingPathComponent("legacy-absolute.pdf")
         try Self.writePDF(at: outside)
         let store = PublicationStore(projectURL: project)
         let pub = Self.publication(version: "0.1", outputPath: outside.path,
@@ -294,7 +294,7 @@ final class PublishPreviewCentreTests: XCTestCase {
             store: store, projectURL: project)
 
         assertReady(resolution, is: pub,
-                    "an absolute path is resolved as itself")
+                    "an absolute path inside the project is resolved as itself (D6; one outside it is refused, MCPShareAndPublishPathTests)")
     }
 
     /// **"Unreadable" is never presented as "empty"** (RULING-7's shape, and the
