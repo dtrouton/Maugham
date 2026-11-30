@@ -46,9 +46,12 @@ public enum UpdateNoteTool: MCPTool {
         }
 
         // The one door: no fallback, no retry. It has already told the
-        // writer why in a notice when it could not save.
+        // writer why in a notice when it could not save. Notes only, asked
+        // again after its awaits (#156 N7): a note that became a palette
+        // card meanwhile is not written, and is named as a card.
         guard case .saved(let kept) = await ds.saveResearchNote(
-            itemId: item.id, text: params.body, by: .assistant) else {
+            itemId: item.id, text: params.body, by: .assistant, notesOnly: true) else {
+            _ = try noteItem(item.id, in: store)
             throw MCPError.invalidArgument(
                 "'\(item.title)' (\(item.id)) wasn’t changed: Maugham couldn’t save it (the project’s window says why).")
         }

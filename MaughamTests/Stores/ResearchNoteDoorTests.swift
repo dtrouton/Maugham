@@ -1658,4 +1658,80 @@ final class ResearchNoteDoorTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.path), "the record is gone")
         XCTAssertTrue(versions(of: item).isEmpty, "the versions are gone")
     }
+
+    // MARK: - Typed over text written behind the editor (#156 N1, D4)
+
+    /// An editor open on `item` with `pending` typed; a direct save by
+    /// `writer` of `behind` during which (after its flush) the writer types
+    /// `keystroke`. The debounce is held shut by the returned gate.
+    private func typeDuringADirectSave(_ item: ResearchItem, pending: String, behind: String,
+                                       by writer: ResearchWriter, keystroke: String,
+                                       _ store: DocumentStore, _ projectStore: ProjectStore) async throws -> DebounceGate {
+        let gate = DebounceGate()
+        store.researchNoteOpened(itemId: item.id)
+        try read(item, store, projectStore)
+        store.researchNoteDoor.debounceWait = { _ in await gate.wait() }
+        store.scheduleNoteSave(itemId: item.id, text: pending)
+        var enqueued = 0
+        store.researchNoteDoor.enqueuedForTesting = { [weak store] id in
+            enqueued += 1
+            if enqueued == 2 { store?.scheduleNoteSave(itemId: id, text: keystroke) }
+        }
+        let saved = await store.saveResearchNote(itemId: item.id, text: behind, by: writer)
+        store.researchNoteDoor.enqueuedForTesting = nil
+        XCTAssertEqual(saved, .saved(keptAVersion: true))
+        XCTAssertTrue(store.researchNoteHasPendingSave(itemId: item.id), "premise: the keystroke is pending")
+        return gate
+    }
+
+    private func openAndAwaitTheTimer(_ gate: DebounceGate, _ store: DocumentStore) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            store.researchNoteDoor.timerSaveFinishedForTesting = { _ in done.resume() }
+            gate.open()
+        }
+        store.researchNoteDoor.timerSaveFinishedForTesting = nil
+    }
+
+    /// Anyone but the assistant (a rename's sweep, Replace, a restore) is
+    /// "elsewhere in Maugham".
+    func test_typingOverAnotherWritersChangeUnseenSaysItWasChangedElsewhere() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        let gate = try await typeDuringADirectSave(item, pending: "Typed.", behind: "Replaced.", by: .writer,
+                                                   keystroke: "Typed, more.", store, projectStore)
+
+        await openAndAwaitTheTimer(gate, store)
+
+        XCTAssertEqual(try text(of: item, projectStore), "Typed, more.")
+        XCTAssertTrue(try versions(of: item).map(versionText).contains("Replaced."))
+        XCTAssertEqual(heard.notices, [
+            "“Notes” was changed elsewhere in Maugham while you were typing. Your text was saved; the other change is in the note’s Versions.",
+        ])
+    }
+
+    /// The keep of the text behind the editor failed: the timer's save
+    /// stops and says so, the flush saves anyway and says so, and neither
+    /// says the text behind is in Versions — it is not.
+    func test_typingOverTextWrittenBehindWhoseKeepFailsSaysOnlyTheKeepsOwnSentence() async throws {
+        let (store, projectStore) = try await openBook()
+        let heard = listen()
+        let item = try await note("Before.", in: projectStore)
+        let gate = try await typeDuringADirectSave(item, pending: "Typed.", behind: "The assistant's.",
+                                                   by: .assistant, keystroke: "Typed, more.", store, projectStore)
+        try lock(file(ResearchVersionStore.folder), 0o555)
+        let lockedVersions = try FileManager.default.contentsOfDirectory(
+            atPath: file(ResearchVersionStore.folder).path)
+        for name in lockedVersions { try lock(file(ResearchVersionStore.folder + "/" + name), 0o555) }
+
+        await openAndAwaitTheTimer(gate, store)
+        XCTAssertEqual(try text(of: item, projectStore), "The assistant's.", "premise: the timer's save stopped")
+        try await store.flushPendingSave()
+
+        XCTAssertEqual(try text(of: item, projectStore), "Typed, more.", "the flush saved anyway")
+        XCTAssertEqual(heard.notices, [
+            "“Notes”’s previous version couldn’t be kept, so your edits aren’t saved yet. They stay in the editor and are saved when you leave the note.",
+            "“Notes”’s previous version couldn’t be kept; your edits were saved anyway.",
+        ])
+    }
 }
