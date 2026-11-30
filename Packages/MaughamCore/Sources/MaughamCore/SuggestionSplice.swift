@@ -127,9 +127,8 @@ public enum SuggestionSplice {
         case changedSinceApplied
     }
 
-    /// What both apps say for `.changedSinceApplied`. Archive, not reject: a
-    /// device on a build before the 2026-11-30 repair fix (`RejectRepairGate`)
-    /// would undo a change made by hand beside a reject.
+    /// What both apps say for `.changedSinceApplied`. Archive, not reject:
+    /// RULING-33's repair can undo a change made by hand beside a reject.
     public static let changedSinceAppliedSentence =
         "This suggestion was applied once and the paragraph has changed since, so it wasn’t applied again. Make the change by hand, then archive the note."
 

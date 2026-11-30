@@ -127,8 +127,9 @@ acquire_gate_lock
 prune_old_logs() {
   local dir="${TMPDIR:-/tmp}" keep="$1" pattern="$2" old
   # Names are fixed patterns with a timestamp or mktemp suffix: no spaces.
+  # `|| true`: no match fails `ls`, and pipefail + -e would end the gate silently.
   # shellcheck disable=SC2012
-  ls -dt "${dir%/}"/$pattern 2>/dev/null | tail -n +"$((keep + 1))" | while IFS= read -r old; do
+  { ls -dt "${dir%/}"/$pattern 2>/dev/null || true; } | tail -n +"$((keep + 1))" | while IFS= read -r old; do
     rm -rf "$old" "$old.tests.json"
   done
 }
