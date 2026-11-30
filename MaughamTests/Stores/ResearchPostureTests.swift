@@ -660,9 +660,10 @@ final class ResearchPostureTests: XCTestCase {
     func test_deletingAnotherChaptersNoteOrAGroupHoldingOneIsRefused() async throws {
         let book = try await openBook()
         let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        // A group P holds (linked to P), with a note in it: P's research.
         let group = try await book.store.addResearchItem(parentId: nil, title: "Box", kind: nil)
-        let held = try await book.store.addResearchTextNote(parentId: group.id, title: "Held")
-        try await book.store.linkResearch(researchId: held.id, toDocumentId: Self.p)
+        _ = try await book.store.addResearchTextNote(parentId: group.id, title: "Held")
+        try await book.store.linkResearch(researchId: group.id, toDocumentId: Self.p)
         let own = try await note(book, "Mine.\n", title: "Mine", linkedTo: [Self.q])
 
         for id in [item.id, group.id] {
@@ -741,5 +742,41 @@ final class ResearchPostureTests: XCTestCase {
         XCTAssertTrue(try readFile("pieces/01-q/research/q.md").contains("mist"), "what was done stands")
         XCTAssertEqual(outcome.couldNotBeSaved.count, 1, "the file that threw is named: \(outcome)")
         XCTAssertEqual(try readFile("research/shared.md"), "The fog, shared.\n")
+    }
+    /// The re-review's ruling: the writer's own whole-book group holding a
+    /// note P links is theirs to delete — the held Delete lifts P's note out
+    /// first, its homes kept, so P loses nothing and nothing is refused.
+    func test_aWholeBookGroupHoldingANotePLinksIsDeletedAndTheNoteLiftedOut() async throws {
+        let book = try await openBook()
+        let group = try await book.store.addResearchItem(parentId: nil, title: "Mine", kind: nil)
+        let held = try await book.store.addResearchTextNote(parentId: group.id, title: "Held")
+        try Data("P's words.\n".utf8).write(to: file(try XCTUnwrap(held.path)))
+        try await book.store.linkResearch(researchId: held.id, toDocumentId: Self.p)
+        let row = try XCTUnwrap(TreeWalk.find(id: group.id, in: book.store.manifest.research))
+
+        XCTAssertTrue(BinderTreeVerbs.offersChanging(row, readThroughRefuses: false, store: book.store),
+                      "the group offers Delete and Move")
+        let act = try XCTUnwrap(BinderTreeVerbs.deleteAct([group.id], store: book.store,
+                                                          state: BinderTreeSectionsState()),
+                                "the delete lifts P's note first")
+        _ = try await BinderTreeVerbs.performHeld(act, store: book.store)
+
+        XCTAssertNil(TreeWalk.find(id: group.id, in: book.store.manifest.research), "the group is gone")
+        let lifted = try XCTUnwrap(TreeWalk.find(id: held.id, in: book.store.manifest.research), "P's note stays")
+        XCTAssertEqual(try text(of: lifted), "P's words.\n")
+        XCTAssertTrue(book.store.linkedResearchIds(forDocumentId: Self.p).contains(held.id), "still P's")
+    }
+
+    /// The re-review's (a): a refused chapter's note offers no Rename.
+    func test_aRefusedChaptersNoteOffersNoRename() async throws {
+        let book = try await openBook()
+        let item = try await note(book, "Sam's research.\n", linkedTo: [Self.p])
+        let own = try await note(book, "Mine.\n", title: "Mine", linkedTo: [Self.q])
+        let homes = ResearchHomes.derive(structure: book.store.manifest.structure,
+                                         research: book.store.manifest.research, projectType: .novel)
+        XCTAssertFalse(BinderPieceFold.offersRename(item.id, inFold: Self.p, homes: homes,
+                                                    readThroughRefuses: false, store: book.store))
+        XCTAssertTrue(BinderPieceFold.offersRename(own.id, inFold: Self.q, homes: homes,
+                                                   readThroughRefuses: false, store: book.store))
     }
 }

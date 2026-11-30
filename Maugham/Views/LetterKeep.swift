@@ -216,7 +216,7 @@ enum LetterKeep {
             }
             Task {
                 do {
-                    let item = try await keep(
+                    let item = try await Self.keep(
                         letter, run: run, docId: docId,
                         editorName: editorName, store: store, write: write)
                     onKept(Kept(runId: run.id, title: item.title))

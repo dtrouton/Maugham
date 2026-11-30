@@ -13698,7 +13698,10 @@ final class TripwireGrepTests: XCTestCase {
     /// - `InspectorResearchPanel` — Versions' Restore, off with the lock line.
     /// - `InboxStore`, `LetterKeep` — a new note in a chapter's scope, before
     ///   it is made.
-    /// - `BinderTreeVerbs` — a row offers no Rename, Delete or Move.
+    /// - `BinderTreeVerbs` — a row offers no Delete or Move where the act
+    ///   would take a chapter's note (`researchRemovalRefusal`: not a note
+    ///   the act lifts out first).
+    /// - `BinderPieceFold` — a fold row offers no Rename (`offersRename`).
     /// - `MoveResearchItemTool` — the chapters a move takes a note from.
     /// A MISSING one is a route that writes, or an editor that offers typing,
     /// without asking; an EXTRA one is a new asker: name it here.
@@ -13708,6 +13711,7 @@ final class TripwireGrepTests: XCTestCase {
         "type:ProjectStore": 5, "type:AddNoteTool": 1,
         "type:InspectorResearchPanel": 1, "type:InboxStore": 1, "type:LetterKeep": 1,
         "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
+        "type:BinderPieceFold": 1,
     ]
 
     /// The production uses of `.editResearch`: its probe arm in Core's
@@ -16051,7 +16055,7 @@ extension TripwireGrepTests {
         ".promoteToPaletteCard(", "PromotionPerformer(",
         // The take-back wrappers (final review I2) and Versions' Restore (I1):
         // a door refusal reaches them as `ResearchTextRefusedAndSaid` too.
-        ".promoteToResearch(", "try await keep(", ".restoreResearchNote(",
+        ".promoteToResearch(", ".keep(", ".restoreResearchNote(",
     ]
     static let refusedAndSaidPresenters: [String: Int] = [
         "BinderTreeSections.swift": 1,       // `create(_:)`, the verb Add Card runs through

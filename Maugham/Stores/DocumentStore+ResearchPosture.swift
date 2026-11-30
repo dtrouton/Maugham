@@ -86,18 +86,29 @@ extension DocumentStore {
         return await settledRefusal(of: homes.homes(at: .piece(docId)), titled: homes)
     }
 
-    /// **The drawn answer for removing items** (Denver's ruling RULING-65 as
-    /// amended 2026-11-30: delete and move-out too): each item and every
-    /// note inside it (a group's delete removes its notes' text), asked as a
-    /// rewrite of that note. The row menu offers no Delete where this answers.
+    /// **The drawn answer for a row's Delete and Move** (Denver's ruling
+    /// RULING-65 as amended 2026-11-30: delete and move-out too): only what
+    /// the act takes from a chapter — `ResearchHomes.take`'s `taken` subtrees
+    /// and `staying` groups. A note a chapter holds beyond the row's own
+    /// pieces is `held`: the binder's Delete and Move lift it out first, homes
+    /// kept (`HeldResearchAct`), so it costs that chapter nothing and asks
+    /// nothing (the coordinator's ruling, re-review). The row offers no
+    /// Delete or Move where this answers.
     func researchRemovalRefusal(itemIds: [String], in projectStore: ProjectStore) -> ResearchTextRefusal? {
-        for id in Self.itemsAndWhatTheyHold(itemIds, in: projectStore) {
+        let research = projectStore.manifest.research
+        let take = homes(in: projectStore).take(itemIds, in: research)
+        let removed = Self.itemsAndWhatTheyHold(take.taken, in: projectStore) + take.staying
+        for id in removed {
             if let refusal = researchTextRefusal(itemId: id, in: projectStore) { return refusal }
         }
         return nil
     }
 
-    /// The acting answer for removing items: the drawn one's rule, settled.
+    /// **The acting answer for the store's delete**: every item and every
+    /// note beneath it, since `deleteResearchItems` removes the whole subtree.
+    /// The binder's held Delete has already lifted out what a chapter holds
+    /// beyond the rows (`researchRemovalRefusal`'s `held`), so what reaches
+    /// here is exactly what the act removes.
     func settledResearchRemovalRefusal(itemIds: [String], in projectStore: ProjectStore) async -> ResearchTextRefusal? {
         for id in Self.itemsAndWhatTheyHold(itemIds, in: projectStore) {
             if let refusal = await settledResearchTextRefusal(itemId: id, in: projectStore) { return refusal }

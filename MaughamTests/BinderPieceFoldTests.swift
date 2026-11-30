@@ -586,7 +586,7 @@ final class BinderPieceFoldTests: XCTestCase {
 
         let foldSource = try source(of: "Maugham/Views/BinderPieceFold.swift")
         XCTAssertTrue(
-            foldSource.contains("homes.homes(of: $0).first == documentId"),
+            foldSource.contains("homes.homes(of: id).first == documentId"),
             "a fold offers rename on one row per item: its first home in tree "
             + "order (`ResearchHomes.homes`)")
     }
