@@ -125,8 +125,7 @@ final class SuggestionSpliceTests: XCTestCase {
         XCTAssertEqual(SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3", suggestion: "pitch black",
                                                    span: s, paragraph: "Rain fell.", ops: accepted,
                                         amendments: .honourEverything),
-                       .statusOnly,
-                       "the writer rewrote a live splice away: status-only, never re-resolved (#153 S1, D4)")
+                       .anchorLost, "the writer rewrote a live splice away: RULING-5's refusal stands, never re-resolved")
         let takenOut = accepted + [line("01B", .claudeAcceptRevert,
                                         prior: "The night was pitch black and cold.", next: para)]
         XCTAssertEqual(SuggestionSplice.planAccept(annotationId: "01NOTE", paragraphId: "k7m3", suggestion: "pitch black",
@@ -567,6 +566,26 @@ final class SuggestionSpliceTests: XCTestCase {
         }
         XCTAssertNotEqual(wrong, edited, "premise: a re-resolve would rewrite the near-match")
         XCTAssertEqual(blackPlan(edited, ops), .statusOnly)
+    }
+
+    /// Route (a), the ordinary shape: accept → a rewind that removes the
+    /// paragraph (a travel archive, neutral in the fold) → the pane's
+    /// Reopen (unstamped, the fold stays live) → a return journey to before
+    /// the accept. The text is the original and holds no "very dark", so
+    /// Accept is refused rather than marked accepted over nothing.
+    func test_planAccept_aLiveSpliceWhoseReplacementIsNowhere_isRefused_neverFaked() {
+        let s = span("dark", in: ordinary)
+        let ops = [
+            line("01A", .claudeAccept, prior: ordinary, next: ordinaryApplied),
+            stamped("01B", .claudeArchive, source: .rewind),
+            line("01C", .annotationReopen),
+            textOp("01D", .checkpointRestore, prior: "", next: ordinary),
+        ]
+        XCTAssertTrue(SuggestionSplice.spliceLive(annotationId: "01NOTE", ops: ops,
+                                                  amendments: .honourEverything),
+                      "premise: the fold stays live")
+        XCTAssertFalse(ordinary.contains("very dark"), "premise: the replacement is nowhere")
+        XCTAssertEqual(plan(ordinary, ops, span: s), .anchorLost)
     }
 
     /// Controls: the gate is the note's own history, nothing else.

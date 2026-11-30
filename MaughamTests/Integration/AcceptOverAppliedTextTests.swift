@@ -222,23 +222,23 @@ final class AcceptOverAppliedTextTests: XCTestCase {
 
     /// The refusal stays where the splice is NOT in place: the writer rewrote
     /// the paragraph after the reopen, so the quote is truly gone (RULING-5).
-    /// The writer rewrote a LIVE splice away (the race, then a rewrite):
-    /// the note's history says its splice is live, so the accept is
-    /// status-only and the span is never re-resolved (#153 S1, D4). The
-    /// writer's text stands and the note reads accepted, which they can see.
-    func test_aSpanWhoseQuoteTheWriterRewroteAway_isAcceptedStatusOnly_andTheTextStands() async throws {
+    func test_aSpanWhoseQuoteTheWriterRewroteAway_stillRefuses() async throws {
         let r = try await raceThenReopen(
             "AOAT-span-gone", peer: .claudeArchive,
             original: "The night was very dark and cold.", suggestion: "pitch black",
             span: SpanAnchor(quote: "very dark", prefix: "was ", suffix: " and", posHint: 14))
         r.doc.setParagraph(id: r.pid, text: "Rain fell all evening.")
         try await r.doc.flushBurstNow()
+        let before = r.doc.opLogSnapshot.count
 
-        try await r.doc.acceptAnnotation(id: r.id)
+        do {
+            try await r.doc.acceptAnnotation(id: r.id)
+            XCTFail("expected anchor lost")
+        } catch AnnotationAcceptError.suggestionAnchorLost {}
 
-        XCTAssertEqual(accepts(r.doc, r.id).last?.changes, [], "status only")
+        XCTAssertEqual(r.doc.opLogSnapshot.count, before, "nothing appended")
         XCTAssertEqual(r.doc.paragraph(id: r.pid), "Rain fell all evening.")
-        XCTAssertEqual(status(r.doc, r.id), .accepted)
+        XCTAssertEqual(status(r.doc, r.id), .open)
         await r.doc.close()
     }
 

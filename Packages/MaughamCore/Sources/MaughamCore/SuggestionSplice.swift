@@ -142,11 +142,13 @@ public enum SuggestionSplice {
     ///    paragraph, whatever brought it back.
     /// 3. If the note's own history says its splice is live
     ///    (`spliceIsLiveForSpan`) and steps 1 and 2 did not find it in
-    ///    place, the accept is status-only and the span is NOT re-resolved
-    ///    (#153 S1, D4): the splice replaced the quote, so a re-resolve can
-    ///    only land on another occurrence or a fuzzy near-match and write
-    ///    there. A writer who removed the applied text by hand gets an
-    ///    accepted mark over their own words, which they can see.
+    ///    place, the span is NOT re-resolved (#153 S1, D4 refined): the
+    ///    splice replaced the quote, so a re-resolve can only land on another
+    ///    occurrence or a fuzzy near-match and write there. The accept is
+    ///    status-only where the paragraph contains the replacement, and is
+    ///    otherwise refused as anchor-lost (RULING-5): a writer who rewrote
+    ///    the splice away, or a travel that put the original back while the
+    ///    fold stayed live, is told, never shown a false "accepted".
     /// 4. Otherwise the span is re-resolved as ever (`attempt`); a computed
     ///    paragraph equal to the live one (the writer typed the suggestion
     ///    themselves) is status-only too, since there is nothing to write.
@@ -173,7 +175,11 @@ public enum SuggestionSplice {
         }
         if spliceIsLiveForSpan(annotationId: annotationId, span: span, ops: ops,
                                amendments: amendments) {
-            return .statusOnly
+            // Never re-resolve, never fake (D4 refined): status-only only
+            // where the replacement stands in the paragraph; otherwise the
+            // RULING-5 refusal, so the note never reads accepted over text
+            // that holds neither the suggestion nor a word about it.
+            return current.contains(bare) ? .statusOnly : .anchorLost
         }
         switch attempt(suggestion: bare, span: span, to: current) {
         case .anchorLost: return .anchorLost
@@ -327,7 +333,8 @@ public enum SuggestionSplice {
     /// that contains its own quote can be found this way; one that does not
     /// ("dark" → "black") is caught by `isAppliedInPlace` while the splice
     /// is the paragraph's text, and otherwise by `planAccept`'s step 3
-    /// (`spliceIsLiveForSpan`), which never re-resolves a live splice.
+    /// (`spliceIsLiveForSpan`), which never re-resolves a live splice: it is
+    /// status-only where the replacement stands, and refused otherwise.
     ///
     /// It never fires for a replacement standing ELSEWHERE in the paragraph:
     /// "It was dark, very dark." anchored on the first "dark" resolves to the
