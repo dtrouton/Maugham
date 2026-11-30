@@ -69,7 +69,6 @@ public enum WriteResearchCellsTool: MCPTool {
     public static func handle(paramsJSON: Data?, registry: ProjectRegistry) async throws -> Data {
         let params = try ResearchTableToolSupport.decode(Params.self, from: paramsJSON, method: method)
         let entry = try resolveProject(params.project_id, in: registry)
-        try ResearchTableToolSupport.refuseUnderAViewOnlyShare(entry)
         let ds = try ResearchTableToolSupport.documentStore(of: entry)
         let item = try ResearchTableToolSupport.tableItem(params.item_id, in: entry.store)
         let edits = try ResearchTableToolSupport.edits(params.cells ?? [])
@@ -151,7 +150,6 @@ public enum CreateResearchTableTool: MCPTool {
     public static func handle(paramsJSON: Data?, registry: ProjectRegistry) async throws -> Data {
         let params = try ResearchTableToolSupport.decode(Params.self, from: paramsJSON, method: method)
         let entry = try resolveProject(params.project_id, in: registry)
-        try ResearchTableToolSupport.refuseUnderAViewOnlyShare(entry)
         let ds = try ResearchTableToolSupport.documentStore(of: entry)
         let store = entry.store
         let scope: ResearchScope
@@ -379,13 +377,6 @@ enum ResearchTableToolSupport {
         } catch {
             throw MCPError.invalidArgument("malformed parameters for \(method)")
         }
-    }
-
-    /// A read-only iCloud share takes no Research table write, grid open or
-    /// not (the grid's own sentence).
-    @MainActor
-    static func refuseUnderAViewOnlyShare(_ entry: ProjectRegistry.Entry) throws {
-        try MCPShareLock.refuseUnderAViewOnlyShare(entry.url, sentence: FigureGridGate.Reason.viewOnlyShare.sentence)
     }
 
     @MainActor

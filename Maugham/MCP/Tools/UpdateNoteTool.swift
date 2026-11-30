@@ -36,9 +36,6 @@ public enum UpdateNoteTool: MCPTool {
     public static func handle(paramsJSON: Data?, registry: ProjectRegistry) async throws -> Data {
         let params = try decodeParams(Params.self, from: paramsJSON)
         let entry = try resolveProject(params.project_id, in: registry)
-        // Nothing is read or written before this.
-        try MCPShareLock.refuseUnderAViewOnlyShare(
-            entry.url, sentence: "This share is view-only, so a research note can’t be changed.")
         let store = entry.store
         let item = try noteItem(params.research_id, in: store)
         guard let ds = store.documentStore else {

@@ -17,6 +17,10 @@ public final class MCPRouter {
     /// `tools/call` answers every call with `quittingMessage` (#152 Q7).
     public var isQuitting: @MainActor () -> Bool = { false }
 
+    /// The project a `project_id` names, for the view-only-share refusal
+    /// (`MCPShareLock.researchWriteTools`); `MCPToolCatalog.register` sets it.
+    var projectURL: (String) -> URL? = { _ in nil }
+
     public static let quittingMessage = "Maugham is quitting; try again after it relaunches."
     public static let quittingPayload = MCPError.ToolErrorPayload(
         error: "maugham_quitting", message: quittingMessage)
@@ -41,6 +45,11 @@ public final class MCPRouter {
         if isQuitting() && !Self.staysOpenDuringQuit(method) {
             throw MCPError.toolError(payload: Self.quittingPayload)
         }
+        // A view-only share takes no Research write: refused once, here, for
+        // the whole set, so no tool spells its own. The quit refusal above
+        // comes first, so the two never stack.
+        try MCPShareLock.refuseResearchWrite(
+            method: method, paramsJSON: paramsJSON, projectURL: projectURL)
         guard let handler = handlers[method] else {
             throw MCPRouterError.methodNotFound(method)
         }

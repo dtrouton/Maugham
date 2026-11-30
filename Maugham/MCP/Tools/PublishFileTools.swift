@@ -10,8 +10,21 @@ import MaughamCore
 /// the resolved path is still inside the publish root.
 enum PublishPath {
 
+    /// What the caller will do with the resolved URL.
+    enum Access { case read, change }
+
+    /// **The one `.maugham/publish` spelling in the MCP tools** (#158 P2).
+    static func root(in projectURL: URL) -> URL {
+        projectURL.appendingPathComponent(".maugham/publish", isDirectory: true) // local-path: the publish folder's fixed spelling
+    }
+
+    /// The string checks, then `SafeRelativePath` (tripwire 58). `.change`
+    /// (write, delete) refuses a path through a folder a symlink takes out of
+    /// the publish folder, and never follows the leaf: a link is replaced or
+    /// removed as a link. `.read` also refuses a leaf whose symlink-resolved
+    /// path is outside the folder. Both say `path escapes publish dir`.
     static func validateAndResolve(
-        relativePath: String, in projectURL: URL
+        relativePath: String, in projectURL: URL, for access: Access
     ) throws -> URL {
         if relativePath.isEmpty {
             throw MCPError.invalidArgument("path is empty")
@@ -28,14 +41,20 @@ enum PublishPath {
         if segments.contains("..") {
             throw MCPError.invalidArgument("path must not contain '..' segments")
         }
-        let publishRoot = projectURL
-            .appendingPathComponent(".maugham/publish", isDirectory: true)
-        let candidate = publishRoot.appendingPathComponent(relativePath)
-        let resolvedPath = candidate.standardizedFileURL.path
-        let rootPath = publishRoot.standardizedFileURL.path
-        guard resolvedPath == rootPath
-            || resolvedPath.hasPrefix(rootPath + "/") else {
+        let publishRoot = root(in: projectURL)
+        let candidate: URL
+        do {
+            candidate = try SafeRelativePath.resolveForChange(relativePath, under: publishRoot)
+        } catch {
             throw MCPError.invalidArgument("path escapes publish dir")
+        }
+        if access == .read {
+            var prefix = publishRoot.resolvingSymlinksInPath().standardizedFileURL.path
+            if !prefix.hasSuffix("/") { prefix += "/" }
+            let real = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+            guard real.hasPrefix(prefix) else {
+                throw MCPError.invalidArgument("path escapes publish dir")
+            }
         }
         return candidate
     }
@@ -87,8 +106,7 @@ public enum ListPublishFilesTool: MCPTool {
     public static func handle(paramsJSON: Data?, registry: ProjectRegistry) async throws -> Data {
         let params = try decodeParams(Params.self, from: paramsJSON)
         let entry = try resolveProject(params.projectID, in: registry)
-        let publishRoot = entry.url
-            .appendingPathComponent(".maugham/publish", isDirectory: true)
+        let publishRoot = PublishPath.root(in: entry.url)
         var files: [[String: Any]] = []
         var buildArtifacts: [[String: Any]] = []
 
@@ -171,7 +189,7 @@ public enum ReadPublishFileTool: MCPTool {
         let params = try decodeParams(Params.self, from: paramsJSON)
         let entry = try resolveProject(params.projectID, in: registry)
         let url = try PublishPath.validateAndResolve(
-            relativePath: params.path, in: entry.url)
+            relativePath: params.path, in: entry.url, for: .read)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw MCPError.invalidArgument("file not found: \(params.path)")
         }
@@ -222,7 +240,7 @@ public enum ReadPublishImageTool: MCPTool {
         let params = try decodeParams(Params.self, from: paramsJSON)
         let entry = try resolveProject(params.projectID, in: registry)
         let url = try PublishPath.validateAndResolve(
-            relativePath: params.path, in: entry.url)
+            relativePath: params.path, in: entry.url, for: .read)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw MCPError.invalidArgument("image not found: \(params.path)")
         }
@@ -266,7 +284,7 @@ public enum WritePublishFileTool: MCPTool {
         let params = try decodeParams(Params.self, from: paramsJSON)
         let entry = try resolveProject(params.projectID, in: registry)
         let url = try PublishPath.validateAndResolve(
-            relativePath: params.path, in: entry.url)
+            relativePath: params.path, in: entry.url, for: .change)
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true)
@@ -323,8 +341,10 @@ public enum DeletePublishFileTool: MCPTool {
                 "\(params.path) is protected (any .tex/.css/.json directly under .maugham/publish/ — these are load-bearing for compile). Pass force=true to delete anyway.")
         }
         let url = try PublishPath.validateAndResolve(
-            relativePath: params.path, in: entry.url)
-        if FileManager.default.fileExists(atPath: url.path) {
+            relativePath: params.path, in: entry.url, for: .change)
+        // Existence of the entry itself: a link is removed as a link, even a
+        // dangling one (`fileExists` follows it).
+        if (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil {
             try FileManager.default.removeItem(at: url)
         }
         return try JSONSerialization.data(

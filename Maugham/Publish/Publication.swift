@@ -1,4 +1,5 @@
 import Foundation
+import MaughamCore
 
 public struct Publication: Codable, Equatable, Sendable {
     public let publicationID: String
@@ -143,5 +144,26 @@ public struct Publication: Codable, Equatable, Sendable {
         try c.encodeIfPresent(language, forKey: .language)
         try c.encode(allowStale, forKey: .allowStale)
         try c.encodeIfPresent(imprint, forKey: .imprint)
+    }
+}
+
+extension Publication {
+    /// **The one door from a record's `outputPath` to a file** (#158 P1): the
+    /// record is synced, so it may name any path. A relative path resolves
+    /// through `SafeRelativePath`; an absolute one, which a record written
+    /// before the field was normalised carries, is accepted only when, with
+    /// symlinks resolved, it lies inside `projectURL` (D6), and is then
+    /// re-relativised and resolved the same way. Anything else is nil. Both
+    /// `read_publication_page` and `PublishPreviewResolver` ask it.
+    nonisolated func resolvedFile(under projectURL: URL) -> URL? {
+        guard outputPath.hasPrefix("/") else {
+            return try? ProjectStore.resolvedProjectPath(outputPath, under: projectURL)
+        }
+        var rootPrefix = projectURL.resolvingSymlinksInPath().standardizedFileURL.path
+        if !rootPrefix.hasSuffix("/") { rootPrefix += "/" }
+        let inside = URL(fileURLWithPath: outputPath).resolvingSymlinksInPath().standardizedFileURL.path
+        guard inside.hasPrefix(rootPrefix), inside.count > rootPrefix.count else { return nil }
+        return try? ProjectStore.resolvedProjectPath(
+            String(inside.dropFirst(rootPrefix.count)), under: projectURL)
     }
 }

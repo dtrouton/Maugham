@@ -255,12 +255,22 @@ final class UpdateNoteToolTests: XCTestCase {
         let book = try await openBook()
         let item = try await note(book, "Mine.")
         MCPShareLock.readerForTesting = FakeShare(canWrite: false)
-        let sentence = "This share is view-only, so a research note can’t be changed."
+        // The refusal is the router's, once, for the whole Research write set
+        // (`MCPShareLock.researchWriteTools`), so it is asked through the handler.
+        let router = MCPRouter()
+        MCPToolCatalog.register(router: router, registry: book.registry)
+        func viaHandler(_ id: String) async throws -> String {
+            let body = #"{"name":"update_note","arguments":{"project_id":"\#(book.id)","research_id":"\#(id)","body":"Theirs."}}"#
+            let data = try await MCPToolsCallHandler.handle(paramsJSON: Data(body.utf8), router: router)
+            let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            XCTAssertEqual(obj["isError"] as? Bool, true)
+            return ((obj["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        }
 
-        var message = await refusal { try await self.update(book, item.id, "Theirs.") }
-        XCTAssertEqual(message, sentence)
-        message = await refusal { try await self.update(book, "res-nope", "Theirs.") }
-        XCTAssertEqual(message, sentence, "refused before the id is looked up")
+        var reply = try await viaHandler(item.id)
+        XCTAssertTrue(reply.contains(MCPShareLock.viewOnlySentence), reply)
+        reply = try await viaHandler("res-nope")
+        XCTAssertTrue(reply.contains(MCPShareLock.viewOnlySentence), "refused before the id is looked up")
         XCTAssertEqual(try text(of: item), "Mine.")
         XCTAssertTrue(versions(of: item).isEmpty)
 

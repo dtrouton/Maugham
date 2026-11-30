@@ -70,7 +70,7 @@ public enum SetPieceStyleTool: MCPTool {
         }
 
         let rel = "pieces/\(name)"
-        let url = try PublishPath.validateAndResolve(relativePath: rel, in: entry.url)
+        let url = try PublishPath.validateAndResolve(relativePath: rel, in: entry.url, for: .change)
 
         // If a file already exists at this path, send the prior version to the
         // project trash before overwriting (recoverable safety net).
@@ -167,7 +167,7 @@ public enum ClearPieceStyleTool: MCPTool {
         var deletedFile = false
         if !stillReferenced {
             let rel = "pieces/\(name)"
-            let url = try PublishPath.validateAndResolve(relativePath: rel, in: entry.url)
+            let url = try PublishPath.validateAndResolve(relativePath: rel, in: entry.url, for: .change)
             if FileManager.default.fileExists(atPath: url.path) {
                 let metadata = try JSONSerialization.data(
                     withJSONObject: ["id": "style-\(name)"])

@@ -196,16 +196,9 @@ enum PublishPreviewResolver {
         }
     }
 
-    /// `Publication.outputPath` is documented relative to the project root, and
-    /// the absolute-prefix branch is `PublicationTools`' idiom rather than an
-    /// invention here — the records a republish wrote before the field was
-    /// normalised carry absolute paths.
-    ///
-    /// A relative path that leaves the project answers nil (tripwire 58): the
-    /// record is synced.
+    /// The record's file, through `Publication.resolvedFile` (the one door,
+    /// #158 P1); nil when the synced path names nothing inside the project.
     nonisolated static func fileURL(of publication: Publication, in projectURL: URL) -> URL? {
-        publication.outputPath.hasPrefix("/")
-            ? URL(fileURLWithPath: publication.outputPath)
-            : try? SafeRelativePath.resolve(publication.outputPath, under: projectURL)
+        publication.resolvedFile(under: projectURL)
     }
 }

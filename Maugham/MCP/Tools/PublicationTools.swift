@@ -197,10 +197,12 @@ public enum ReadPublicationPageTool: MCPTool {
                 "either publication_id or version must be provided")
         }
 
-        // Resolve to absolute path; outputPath is stored relative to the project root.
-        let path = pub.outputPath.hasPrefix("/")
-            ? URL(fileURLWithPath: pub.outputPath)
-            : try ProjectStore.resolvedProjectPath(pub.outputPath, under: projectURL)
+        // The one door (#158 P1): a synced record never names a file outside
+        // this project.
+        guard let path = pub.resolvedFile(under: projectURL) else {
+            throw MCPError.invalidArgument(
+                "publication \(pub.publicationID)'s file isn't inside this project")
+        }
 
         guard let pdf = PDFDocument(url: path) else {
             throw MCPError.internalError("could not open PDF at \(path.path)")

@@ -108,6 +108,7 @@ public enum MCPToolCatalog {
     /// for the seam test — both use the same path so drift is impossible.
     @MainActor
     public static func register(router: MCPRouter, registry: ProjectRegistry) {
+        router.projectURL = { registry.lookup(id: $0)?.url }
         for tool in all {
             router.register(method: tool.method) { params in
                 try await tool.handle(paramsJSON: params, registry: registry)
