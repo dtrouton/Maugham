@@ -15844,6 +15844,110 @@ extension TripwireGrepTests {
             + "same commit. Found: \(found.sorted(by: { $0.key < $1.key }))")
     }
 
+    /// **A refusal the note door has already said is said once** (#154,
+    /// hardening 2026-11-29): a palette funnel write or a canvas promotion
+    /// whose door save answered `.notSaved` (the door posted its notice)
+    /// throws `ResearchTextRefusedAndSaid`, and every surface that shows a
+    /// caught error to the writer shows nothing for it. The census is over
+    /// `Maugham/Views`, the only presenters (an MCP tool answers the
+    /// assistant, who never saw the notice):
+    /// - every file there that calls one of `refusedAndSaidEntries` asks
+    ///   `ResearchTextRefusedAndSaid.wasSaid(` exactly the counted number of
+    ///   times (`refusedAndSaidPresenters`; a new caller file, or a presenter
+    ///   gone, moves the count);
+    /// - every `catch` within a few lines after such a call that presents
+    ///   the error (`localizedDescription`, `failureMessage(for:`) asks
+    ///   `wasSaid` on that line, or goes through `InboxPane.alertText(for:)`,
+    ///   which asks it. A call whose catch is elsewhere (the binder's
+    ///   `create(_:)` verb) is pinned by the count alone.
+    static let refusedAndSaidEntries = [
+        ".addPaletteCard(", ".updatePaletteCard(", ".addImage(toPaletteCard", ".renamePaletteCard(",
+        ".promoteToPaletteCard(", "PromotionPerformer(",
+    ]
+    static let refusedAndSaidPresenters: [String: Int] = [
+        "BinderTreeSections.swift": 1,       // `create(_:)`, the verb Add Card runs through
+        "CanvasPromotionModifier.swift": 1,  // `commit`, the promotion's alert
+        "InboxPane.swift": 1,                // `alertText(for:)`, every promote alert
+        "PaletteCardEditor.swift": 2,        // the image well's two drop messages
+    ]
+
+    /// The census over `files` (name, text): the `wasSaid` asks per caller
+    /// file, and each presenting catch after a call that does not ask.
+    static func refusedAndSaidCensus(_ files: [(name: String, text: String)])
+        -> (asks: [String: Int], offenders: [String]) {
+        var asks: [String: Int] = [:]
+        var offenders: [String] = []
+        for (name, text) in files {
+            let lines = text.components(separatedBy: "\n")
+            let isCode = { (line: String) in !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            let calls = lines.indices.filter { i in
+                isCode(lines[i]) && refusedAndSaidEntries.contains { lines[i].contains($0) }
+            }
+            guard !calls.isEmpty else { continue }
+            asks[name] = lines.filter { isCode($0) && $0.contains("ResearchTextRefusedAndSaid.wasSaid(") }.count
+            for call in calls {
+                guard let caught = (call..<min(call + 7, lines.count)).first(where: { lines[$0].contains("catch") })
+                else { continue }
+                for i in caught..<min(caught + 3, lines.count) {
+                    let line = lines[i]
+                    guard line.contains("localizedDescription") || line.contains("failureMessage(for:") else { continue }
+                    if !line.contains("ResearchTextRefusedAndSaid.wasSaid(") {
+                        offenders.append("\(name):\(i + 1): \(line.trimmingCharacters(in: .whitespaces))")
+                    }
+                }
+            }
+        }
+        return (asks, offenders)
+    }
+
+    func test_aRefusalTheNoteDoorHasSaidIsShownNowhereElse() throws {
+        var files: [(name: String, text: String)] = []
+        let views = sourceDir.appendingPathComponent("Views", isDirectory: true)
+        let walker = try XCTUnwrap(SourceTreeCache.enumerator(at: views))
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            files.append((url.lastPathComponent, try SourceTreeCache.text(url)))
+        }
+        let (asks, offenders) = Self.refusedAndSaidCensus(files)
+        XCTAssertEqual(asks, Self.refusedAndSaidPresenters,
+            "The views that call a palette funnel write or a promotion moved, or one stopped asking "
+            + "ResearchTextRefusedAndSaid.wasSaid before showing its error: the door's notice is the "
+            + "one thing said. Update `refusedAndSaidPresenters` with the new presenter, which asks it.")
+        XCTAssertTrue(offenders.isEmpty,
+            "A catch after a funnel write or a promotion shows its error without asking "
+            + "ResearchTextRefusedAndSaid.wasSaid (it would say the door's refusal twice):\n"
+            + offenders.joined(separator: "\n"))
+    }
+
+    func test_theRefusedAndSaidCensusFiresOnAPlantedPresenter_andSparesOneThatAsks() {
+        let planted = """
+        Task {
+            do {
+                try await store.addImage(toPaletteCard: id, fileURL: url)
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+        """
+        let control = """
+        Task {
+            do {
+                try await store.addImage(toPaletteCard: id, fileURL: url)
+            } catch {
+                message = ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
+            }
+        }
+        // store.addImage(toPaletteCard: in a comment is no call
+        """
+        let fired = Self.refusedAndSaidCensus([("Planted.swift", planted)])
+        XCTAssertEqual(fired.offenders, ["Planted.swift:5: message = error.localizedDescription"])
+        XCTAssertEqual(fired.asks, ["Planted.swift": 0], "a caller that never asks is counted as zero")
+        let spared = Self.refusedAndSaidCensus([("Control.swift", control)])
+        XCTAssertEqual(spared.offenders, [])
+        XCTAssertEqual(spared.asks, ["Control.swift": 1])
+        XCTAssertEqual(Self.refusedAndSaidCensus([("Elsewhere.swift", "message = error.localizedDescription")]).asks, [:],
+                       "a file that calls none of the entries is not counted")
+    }
+
     /// **Every raw write of a Research note's or palette card's text in the
     /// app, by file** (#141 N6) — a write straight to the file that keeps no
     /// version. Each carries `// raw-research-text: <why>` on its line, and
