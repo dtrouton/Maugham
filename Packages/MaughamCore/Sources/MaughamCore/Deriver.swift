@@ -61,10 +61,9 @@ public enum Deriver {
     /// empty (or the proposed text for suggestions) and MUST NOT overwrite
     /// the live paragraph. Same for `claude_archive`, which always carries
     /// empty changes. claude_accept of a suggested change DOES mutate the
-    /// manuscript and is included — and so, since RULING-33, does
-    /// `claude_reject`: the writer's own rejects still carry nothing, but the
-    /// post-merge convergence repair issues one carrying the inverse of the
-    /// accept it beat. See `appliesToManuscript`.
+    /// manuscript and is included — and so does `claude_reject`: a writer's
+    /// rejects carry nothing, but logs hold lines from a retired repair that
+    /// carry the inverse of an accept. See `appliesToManuscript`.
     public static func derive(ops: [Op]) -> DerivedState {
         var paragraphs: [String: String] = [:]
         var sequence: [String] = []
@@ -190,15 +189,14 @@ public enum Deriver {
     /// is inert through it.
     public static func appliesToManuscript(_ kind: OpKind) -> Bool {
         switch kind {
-        // `.claudeReject` is here for RULING-33 and for nothing else. Every
-        // reject a writer issues carries `changes: []`, so folding it is a
-        // no-op and this classification changes nothing for them. The one
-        // reject that carries a payload is the convergence repair
-        // (`Document.repairRejectedButSplicedAnnotations`): when a reject beats
-        // an accept whose text was already spliced, the STATUS WINNER DECIDES
-        // THE TEXT, which it can only do if a reject is allowed to move it.
-        // Manifest schemaVersion 5 is the gate that keeps an older build —
-        // which folds none of this — from opening such a project.
+        // `.claudeReject` is here for lines already written, and for nothing
+        // else. Every reject a writer issues carries `changes: []`, so folding
+        // it is a no-op. The one reject that carries a payload is the retired
+        // RULING-33 repair's (withdrawn 2026-12-01; no build writes one now):
+        // it took an accept's words out of the text. Old logs hold such lines
+        // and older Macs still write them, so dropping this would bring back
+        // words every Mac has shown as removed. Manifest schemaVersion 5 keeps
+        // a build that folds none of this from opening such a project.
         case .typingBurst, .bootstrap, .externalEdit,
              .checkpointRestore, .claudeAccept, .claudeAcceptRevert,
              .claudeReject:

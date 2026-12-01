@@ -94,7 +94,7 @@ final class ProjectManifestTests: XCTestCase {
         // (M1A, 2026-07-31) bumped 3 -> 4 — see ProjectManifest.statements for why
         // an additive, absent-tolerant section still needs the bump. RULING-33
         // (2026-08-09) bumped 4 -> 5: `claudeReject` became manuscript-affecting
-        // so the convergence repair can carry the inverse of the accept it beat,
+        // so the convergence repair (since removed) could carry the inverse of the accept it beat,
         // and an older build folding none of it would show the suggestion's text
         // under a `rejected` status. M3 P1 (2026-08-14) bumped 5 -> 6: the
         // `reviewPasses` section, plus `passStates` on each `StructureItem` — an

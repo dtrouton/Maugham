@@ -178,8 +178,7 @@ final class AnnotationWriterTests: XCTestCase {
     }
 
     /// A suggestion the writer WITHDREW on another device must not be
-    /// spliceable from a stale phone view (RULING-33's status/manuscript
-    /// agreement + tripwire 19: the same rule as the Mac's guard, decided by
+    /// spliceable from a stale phone view (RULING-22 + tripwire 19: the same rule as the Mac's guard, decided by
     /// the same shared AnnotationDeriver.isWithdrawn).
     func test_accept_refusesAWithdrawnSuggestion_givenTheMergedOps() throws {
         let para = "She was very angry."
@@ -251,7 +250,8 @@ final class AnnotationWriterTests: XCTestCase {
     /// its own splice. Lines in opId order, all older than any ULID the
     /// writer mints now, so its accept and revert sort after them.
     private func racedOps(
-        original: String, bare: String, applied: String, span: SpanAnchor? = nil
+        original: String, bare: String, applied: String, span: SpanAnchor? = nil,
+        peer: OpKind = .claudeArchive
     ) -> [Op] {
         let id = "01ARACE0CREATION"
         func line(_ opId: String, _ kind: OpKind, _ changes: [Op.ParagraphChange] = []) -> Op {
@@ -271,7 +271,7 @@ final class AnnotationWriterTests: XCTestCase {
             creation,
             line("01ARACE1MACACCEPT", .claudeAccept,
                  [Op.ParagraphChange(paragraphId: "k7m3", prior: original, next: applied)]),
-            line("01ARACE2PEERARCHIVE", .claudeArchive),
+            line("01ARACE2PEERLINE", peer),
             line("01ARACE3REOPEN", .annotationReopen),
         ]
     }
@@ -335,6 +335,36 @@ final class AnnotationWriterTests: XCTestCase {
 
         XCTAssertEqual(revert.changes.first?.next, "Alpha original.")
         XCTAssertEqual(Deriver.derive(ops: all + [revert]).paragraphs["k7m3"], "Alpha original.")
+    }
+
+    /// A peer's reject beat the Mac's accept, and no merge takes the words out
+    /// (RULING-33 withdrawn 2026-12-01). The phone's way out: Reopen, Accept
+    /// (status only), Reopen & Revert, and the pre-accept text is back.
+    func test_afterAPeersReject_reopenAcceptRevert_restoresTheOriginal() throws {
+        let raced = racedOps(original: "Alpha original.", bare: "Alpha SUGGESTED.",
+                             applied: "Alpha SUGGESTED.", peer: .claudeReject)
+        let rejected = Array(raced.prefix(3))
+        func note(_ ops: [Op]) throws -> Annotation {
+            try XCTUnwrap(AnnotationDeriver.derive(
+                ops: ops, paragraphs: Deriver.derive(ops: ops).paragraphs).first)
+        }
+        XCTAssertEqual(try note(rejected).status, .rejected, "premise")
+        XCTAssertEqual(Deriver.derive(ops: rejected).paragraphs["k7m3"], "Alpha SUGGESTED.")
+        let writer = makeWriter()
+
+        let reopened = rejected + [try writer.makeReopen(for: note(rejected))]
+        XCTAssertEqual(try note(reopened).status, .open)
+        let accept = try writer.makeAccept(
+            for: note(reopened), verifyingAgainst: .init(ops: reopened, amendments: .honourEverything))
+        XCTAssertEqual(accept.changes, [], "status only: no line records its own text")
+        let accepted = reopened + [accept]
+        XCTAssertEqual(try note(accepted).status, .accepted)
+        let revert = try writer.makeRevert(
+            for: note(accepted), in: accepted, currentParagraph: "Alpha SUGGESTED.")
+
+        XCTAssertEqual(revert.changes.first?.prior, "Alpha SUGGESTED.")
+        XCTAssertEqual(Deriver.derive(ops: accepted + [revert]).paragraphs["k7m3"], "Alpha original.")
+        XCTAssertEqual(try note(accepted + [revert]).status, .open)
     }
 
     /// The writer edited elsewhere in the paragraph after the race: the

@@ -2,20 +2,19 @@ import XCTest
 import MaughamCore
 @testable import Maugham
 
-/// RULING-33 — **status and manuscript may not disagree.**
+/// **Sync never changes the manuscript to settle a note** (RULING-33
+/// withdrawn 2026-12-01; `docs/superpowers/specs/2026-12-01-remove-reject-repair-design.md`).
 ///
-/// The race is modelled at `formal/AnnotationRace.tla` and this suite is the
-/// Swift half of its acceptance: `AnnotationRace_Fixed_NoRejectedButSpliced`
-/// passes over the full 7,709-state space, and these tests pin that the code
-/// reaches the same converged state the constant describes.
+/// Status is the newest LIFECYCLE line; text is a fold of every line's
+/// `changes`. A reject that beats an accept across a merge therefore leaves
+/// the note rejected and the accepted words in the text, as an archive or a
+/// stet over an accept always did. A merge used to rewrite the paragraph to
+/// make the two agree, and could not tell the writer's own typing from the
+/// accept's text. Now no merge writes a line or moves a word for a note; the
+/// writer takes the words out (Reopen, Accept, Revert).
 ///
-/// The shape, from the model's own header: status derives from the single
-/// latest LIFECYCLE op by opId, text from a fold of EVERY op's `changes` in
-/// opId order, and the two derivations never consult each other. Accept on one
-/// Mac, reject on another that had not seen it, reject wins the order — the
-/// annotation settles `rejected` with the suggestion sitting in the manuscript.
-/// Nothing repairs it by syncing harder, because neither reject nor reopen
-/// could move text. Now the repair reject can.
+/// Lines the old repair wrote are in real logs, and an older Mac still writes
+/// them: they fold, and History words them apart.
 @MainActor
 final class AnnotationConvergenceTests: XCTestCase {
 
@@ -74,98 +73,216 @@ final class AnnotationConvergenceTests: XCTestCase {
             .first { $0.id == id }?.status
     }
 
-    // MARK: - The headline: NoRejectedButSpliced
-
-    /// The model's Divergence A, in Swift. After the merge the annotation reads
-    /// `rejected` AND the manuscript holds the original again — the writer
-    /// rejected a change and does not have it.
-    func test_aRejectThatBeatsAnAcceptTakesTheSplicedTextBackOut() async throws {
-        let s = try await makeSplicedAccept("Converge-A")
-
-        // The peer never saw the accept: on its screen the suggestion was open,
-        // so rejecting it was an ordinary thing to do. Its op is newer.
-        try await OpLogStore(projectURL: s.dir).append(
-            peerOp(.claudeReject, for: s.annotationId, doc: s.doc,
-                   userResponse: "not in this scene"))
-        try await s.doc.handleExternalLogChange()
-
-        XCTAssertEqual(status(s.doc, s.annotationId), .rejected,
-                       "the status winner is unchanged — the reject still wins")
-        XCTAssertEqual(s.doc.paragraph(id: s.pid), s.originalText,
-                       "and the text it won now agrees with it")
+    /// The peer's line merges: appended to the shared log, then re-read.
+    private func merge(_ op: Op, into doc: Document, _ dir: URL) async throws {
+        try await OpLogStore(projectURL: dir).append(op)
+        try await doc.handleExternalLogChange()
     }
 
-    /// The repair is an op, not a mutation: it says in the log what it did and
-    /// why, and it carries the writer's own reason forward so the row still
-    /// explains itself.
-    func test_theRepairIsAStampedRejectCarryingTheInverseAndTheWritersReason() async throws {
-        let s = try await makeSplicedAccept("Converge-Prov")
-        try await OpLogStore(projectURL: s.dir).append(
-            peerOp(.claudeReject, for: s.annotationId, doc: s.doc,
-                   userResponse: "not in this scene"))
-        try await s.doc.handleExternalLogChange()
-
-        let repair = try XCTUnwrap(s.doc.opLogSnapshot.last {
-            $0.provenance?.synthesisSource == .rejectConvergence })
-        XCTAssertEqual(repair.kind, .claudeReject,
-                       "one op is both the newest lifecycle op and the newest payload")
-        XCTAssertEqual(repair.provenance?.sourceAnnotationId, s.annotationId)
-        XCTAssertEqual(repair.changes.first?.paragraphId, s.pid)
-        XCTAssertEqual(repair.changes.first?.prior, s.suggestedText)
-        XCTAssertEqual(repair.changes.first?.next, s.originalText)
-        XCTAssertEqual(repair.provenance?.userResponse, "not in this scene",
-                       "the reason the writer gave survives the repair")
+    /// A line from another Mac that has nothing to do with the note.
+    private func unrelatedLine(_ doc: Document, paragraph: String) -> Op {
+        Op(opId: ULID.generate(), docId: doc.docId, at: Date(),
+           device: "peer-mac", session: "peer-session", kind: .typingBurst,
+           changes: [.init(paragraphId: paragraph, prior: "Beta.", next: "Beta, edited elsewhere.")],
+           sequence: nil, provenance: nil)
     }
 
-    /// The converged state is reached by DERIVING the merged log, not only by
-    /// the live instance's in-memory bookkeeping — which is what makes it
-    /// converged rather than local. A second device folding the same ops sees
-    /// the same paragraph.
-    func test_theRepairConvergesForAnyReaderOfTheMergedLog() async throws {
-        let s = try await makeSplicedAccept("Converge-Derive")
-        try await OpLogStore(projectURL: s.dir).append(
-            peerOp(.claudeReject, for: s.annotationId, doc: s.doc))
-        try await s.doc.handleExternalLogChange()
+    /// What the retired repair wrote, as an old log or an older Mac holds it.
+    private func oldRepairLine(_ s: Spliced, userResponse: String? = nil) -> Op {
+        Op(opId: ULID.generate(), docId: s.doc.docId, at: Date(),
+           device: "older-mac", session: "older", kind: .claudeReject,
+           changes: [.init(paragraphId: s.pid, prior: s.suggestedText, next: s.originalText)],
+           sequence: nil,
+           provenance: Op.Provenance(
+            sessionId: "older", synthesisSource: .rejectConvergence,
+            sourceAnnotationId: s.annotationId, userResponse: userResponse))
+    }
 
-        let ops = try await OpLogStore(projectURL: s.dir).load(docId: s.doc.docId)
+    /// `text` stands in `paragraphs`, in what the log on disk derives, and in
+    /// the display text; the note is rejected; and the log on disk is
+    /// `before` plus `merged` and nothing else.
+    private func assertStands(
+        _ text: String, _ doc: Document, _ dir: URL, pid: String, id: String,
+        before: [Op], merged: [Op], file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let ops = try await OpLogStore(projectURL: dir).load(docId: doc.docId)
         let derived = Deriver.derive(ops: ops)
-        XCTAssertEqual(derived.paragraphs[s.pid], s.originalText)
-        let projection = AnnotationDeriver.derive(
-            ops: ops, paragraphs: derived.paragraphs)
-        XCTAssertEqual(projection.first { $0.id == s.annotationId }?.status, .rejected)
-    }
-
-    /// Idempotence, which is what stops two devices repairing the same race
-    /// from ping-ponging: once the repair is the newest payload the detection
-    /// is false, so a second merge appends nothing.
-    func test_theRepairRunsOnceAndNotAgainOnEveryLaterMerge() async throws {
-        let s = try await makeSplicedAccept("Converge-Once")
-        try await OpLogStore(projectURL: s.dir).append(
-            peerOp(.claudeReject, for: s.annotationId, doc: s.doc))
-        try await s.doc.handleExternalLogChange()
-        let afterFirst = s.doc.opLogSnapshot.count
-
-        // Another peer op lands for an unrelated reason; the merge re-runs.
-        try await OpLogStore(projectURL: s.dir).append(
-            Op(opId: ULID.generate(), docId: s.doc.docId, at: Date(),
-               device: "peer-mac", session: "peer-session",
-               kind: .typingBurst,
-               changes: [.init(paragraphId: s.pid, prior: s.originalText,
-                               next: s.originalText)],
-               sequence: nil, provenance: nil))
-        try await s.doc.handleExternalLogChange()
-
+        XCTAssertEqual(doc.paragraph(id: pid), text, "paragraphs", file: file, line: line)
+        XCTAssertEqual(derived.paragraphs[pid], text, "the log's derive", file: file, line: line)
+        XCTAssertTrue(doc.displayText.contains(text), "displayText: \(doc.displayText)", file: file, line: line)
+        XCTAssertEqual(status(doc, id), .rejected, file: file, line: line)
         XCTAssertEqual(
-            s.doc.opLogSnapshot.filter {
-                $0.provenance?.synthesisSource == .rejectConvergence }.count, 1,
-            "exactly one repair, however many merges follow")
-        XCTAssertEqual(s.doc.opLogSnapshot.count, afterFirst + 1,
-                       "and the second merge added only the peer's own op")
+            AnnotationDeriver.derive(ops: ops, paragraphs: derived.paragraphs)
+                .first { $0.id == id }?.status,
+            .rejected, "any reader of the merged log", file: file, line: line)
+        XCTAssertEqual(ops.map(\.opId), (before + merged).map(\.opId).sorted(),
+                       "the merge appended no line", file: file, line: line)
     }
 
-    /// A reject that LOSES the race is not a disagreement and must not be
-    /// repaired: the accept is the latest lifecycle op, the annotation reads
-    /// `accepted`, and the suggestion belongs in the manuscript.
+    private func log(_ doc: Document, _ dir: URL) async throws -> [Op] {
+        try await doc.flushBurstNow()
+        return try await OpLogStore(projectURL: dir).load(docId: doc.docId)
+    }
+
+    // MARK: - The plain race
+
+    func test_aRejectThatBeatsAnAccept_leavesTheWords_andTheMergeWritesNothing() async throws {
+        let s = try await makeSplicedAccept("Converge-A")
+        let before = try await log(s.doc, s.dir)
+
+        let reject = peerOp(.claudeReject, for: s.annotationId, doc: s.doc)
+        try await merge(reject, into: s.doc, s.dir)
+        try await assertStands(s.suggestedText, s.doc, s.dir, pid: s.pid, id: s.annotationId,
+                               before: before, merged: [reject])
+
+        // Nor does any later merge.
+        let later = peerOp(.claudeArchive, for: "01UNRELATED", doc: s.doc)
+        try await merge(later, into: s.doc, s.dir)
+        try await assertStands(s.suggestedText, s.doc, s.dir, pid: s.pid, id: s.annotationId,
+                               before: before, merged: [reject, later])
+        await s.doc.close()
+    }
+
+    /// The way out: Reopen, Accept (status only, so no line records its own
+    /// text), Revert, and the paragraph is as it was before the accept.
+    func test_theWayOutOfThePlainRace_isReopenAcceptRevert() async throws {
+        let s = try await makeSplicedAccept("Converge-Out")
+        try await merge(peerOp(.claudeReject, for: s.annotationId, doc: s.doc), into: s.doc, s.dir)
+
+        try await s.doc.reopenAnnotation(id: s.annotationId)
+        XCTAssertEqual(status(s.doc, s.annotationId), .open)
+        XCTAssertEqual(s.doc.paragraph(id: s.pid), s.suggestedText)
+        try await s.doc.acceptAnnotation(id: s.annotationId)
+        XCTAssertEqual(status(s.doc, s.annotationId), .accepted)
+        XCTAssertEqual(s.doc.paragraph(id: s.pid), s.suggestedText)
+        XCTAssertEqual(s.doc.opLogSnapshot.last { $0.kind == .claudeAccept }?.changes, [])
+        let ops = try await log(s.doc, s.dir)
+        XCTAssertFalse(ops.contains {
+            [.claudeAccept, .claudeAcceptRevert].contains($0.kind)
+                && $0.changes.contains { $0.prior == $0.next }
+        })
+        try await s.doc.revertAcceptedAnnotation(id: s.annotationId)
+        XCTAssertEqual(s.doc.paragraph(id: s.pid), s.originalText)
+        XCTAssertEqual(status(s.doc, s.annotationId), .open)
+        try await s.doc.flushBurstNow()
+        let after = try await OpLogStore(projectURL: s.dir).load(docId: s.doc.docId)
+        XCTAssertEqual(Deriver.derive(ops: after).paragraphs[s.pid], s.originalText)
+        await s.doc.close()
+    }
+
+    // MARK: - The writer's own typing
+
+    /// One Mac sets it up: accept, rewind to before it, make the change by
+    /// hand, reject the note. Another Mac's unrelated line then merges.
+    func test_typedByHandAfterARewind_thenRejected_anUnrelatedMergeKeepsTheTyping() async throws {
+        let (dir, docURL) = try makeTestProject(
+            prefix: "Converge-Rewind", initialMd: "Alpha original.\n\nBeta.\n")
+        let doc = try await Document.load(
+            url: docURL, device: "test", session: "s", presenter: nil)
+        let pid = try XCTUnwrap(doc.sequence.first)
+        let other = try XCTUnwrap(doc.sequence.last)
+        let id = try await doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: pid, body: "try this",
+            suggestedText: "Alpha SUGGESTED.")
+        let early = try await log(doc, dir).last?.opId
+        try await doc.acceptAnnotation(id: id)
+        _ = try await doc.restoreToOp(opId: XCTUnwrap(early))
+        XCTAssertEqual(doc.paragraph(id: pid), "Alpha original.", "premise: rewound")
+        XCTAssertEqual(status(doc, id), .open, "premise: the rewind reopened it")
+        doc.setParagraph(id: pid, text: "Alpha SUGGESTED.")
+        try await doc.flushBurstNow()
+        try await doc.rejectAnnotation(id: id)
+        let before = try await log(doc, dir)
+
+        let line = unrelatedLine(doc, paragraph: other)
+        try await merge(line, into: doc, dir)
+
+        XCTAssertEqual(doc.paragraph(id: other), "Beta, edited elsewhere.", "control: it merged")
+        try await assertStands("Alpha SUGGESTED.", doc, dir, pid: pid, id: id,
+                               before: before, merged: [line])
+        await doc.close()
+    }
+
+    /// No rewind: accept, a peer's archive, Reopen, and the writer puts the
+    /// old words back. Accept now refuses; they make the change by hand.
+    private func wordsPutBack(_ prefix: String) async throws -> Spliced {
+        let s = try await makeSplicedAccept(prefix)
+        try await merge(peerOp(.claudeArchive, for: s.annotationId, doc: s.doc), into: s.doc, s.dir)
+        try await s.doc.reopenAnnotation(id: s.annotationId)
+        try await type(s.originalText, s)
+        return s
+    }
+
+    private func type(_ text: String, _ s: Spliced) async throws {
+        s.doc.setParagraph(id: s.pid, text: text)
+        try await s.doc.flushBurstNow()
+    }
+
+    func test_typedByHand_thenRejected_anUnrelatedMergeKeepsTheTyping() async throws {
+        let s = try await wordsPutBack("Converge-type-reject")
+        try await type(s.suggestedText, s)
+        try await s.doc.rejectAnnotation(id: s.annotationId)
+        let before = try await log(s.doc, s.dir)
+        let line = peerOp(.claudeArchive, for: "01UNRELATED", doc: s.doc)
+        try await merge(line, into: s.doc, s.dir)
+        try await assertStands(s.suggestedText, s.doc, s.dir, pid: s.pid, id: s.annotationId,
+                               before: before, merged: [line])
+        await s.doc.close()
+    }
+
+    func test_rejected_thenTypedByHand_anUnrelatedMergeKeepsTheTyping() async throws {
+        let s = try await wordsPutBack("Converge-reject-type")
+        try await s.doc.rejectAnnotation(id: s.annotationId)
+        try await type(s.suggestedText, s)
+        let before = try await log(s.doc, s.dir)
+        let line = peerOp(.claudeArchive, for: "01UNRELATED", doc: s.doc)
+        try await merge(line, into: s.doc, s.dir)
+        try await assertStands(s.suggestedText, s.doc, s.dir, pid: s.pid, id: s.annotationId,
+                               before: before, merged: [line])
+        await s.doc.close()
+    }
+
+    func test_typedByHand_thenAnotherDevicesRejectMerges_keepsTheTyping() async throws {
+        let s = try await wordsPutBack("Converge-phone-reject")
+        try await type(s.suggestedText, s)
+        let before = try await log(s.doc, s.dir)
+        let line = peerOp(.claudeReject, for: s.annotationId, doc: s.doc)
+        try await merge(line, into: s.doc, s.dir)
+        try await assertStands(s.suggestedText, s.doc, s.dir, pid: s.pid, id: s.annotationId,
+                               before: before, merged: [line])
+        await s.doc.close()
+    }
+
+    // MARK: - Lines the retired repair wrote
+
+    /// An old log, or an older Mac still running the repair: its line folds
+    /// (the text goes back, the note reads rejected, with its reason), live
+    /// and at load alike, and this Mac adds nothing of its own.
+    func test_anOldRepairLineStillFolds() async throws {
+        let s = try await makeSplicedAccept("Converge-Old")
+        let before = try await log(s.doc, s.dir)
+        let reject = peerOp(.claudeReject, for: s.annotationId, doc: s.doc,
+                            userResponse: "not in this scene")
+        let repair = oldRepairLine(s, userResponse: "not in this scene")
+        try await OpLogStore(projectURL: s.dir).append(reject)
+        try await merge(repair, into: s.doc, s.dir)
+
+        try await assertStands(s.originalText, s.doc, s.dir, pid: s.pid, id: s.annotationId,
+                               before: before, merged: [reject, repair])
+        XCTAssertEqual(
+            s.doc.annotations(filter: AnnotationFilter(statuses: nil))
+                .first { $0.id == s.annotationId }?.userResponse,
+            "not in this scene")
+        let onDisk = try await OpLogStore(projectURL: s.dir).load(docId: s.doc.docId)
+        XCTAssertEqual(onDisk.last?.provenance?.synthesisSource, .rejectConvergence,
+                       "the stamp decodes off disk")
+        await s.doc.close()
+    }
+
+    // MARK: - Controls
+
+    /// A reject that LOSES the race: the accept is the latest lifecycle op,
+    /// the annotation reads `accepted`, and the suggestion is in the manuscript.
     func test_anAcceptThatBeatsARejectIsLeftAlone() async throws {
         let (dir, docURL) = try makeTestProject(
             prefix: "Converge-Loser", initialMd: "Alpha original.\n")
@@ -185,55 +302,22 @@ final class AnnotationConvergenceTests: XCTestCase {
 
         XCTAssertEqual(status(doc, aid), .accepted)
         XCTAssertEqual(doc.paragraph(id: pid), "Alpha SUGGESTED.")
-        XCTAssertTrue(doc.opLogSnapshot.allSatisfy {
-            $0.provenance?.synthesisSource != .rejectConvergence },
-                      "nothing to repair — the two derivations already agree")
     }
 
-    /// The refusal. If the writer has typed over the accepted paragraph, the
-    /// suggestion's text is no longer what is there, and removing it would mean
-    /// writing over sentences of theirs. Convergence is not worth that; the
-    /// disagreement survives, visibly, with a row to act on.
-    func test_itDeclinesRatherThanWriteOverTheWritersOwnEdit() async throws {
+    /// The writer typed over the accepted paragraph before the reject merged:
+    /// their sentence stands, and nothing is written.
+    func test_aRejectMergedOverTheWritersOwnEdit_leavesIt() async throws {
         let s = try await makeSplicedAccept("Converge-Drift")
-        s.doc.setParagraph(id: s.pid, text: "Alpha, and then a sentence of mine.")
-        try await s.doc.flushBurstNow()
-
-        try await OpLogStore(projectURL: s.dir).append(
-            peerOp(.claudeReject, for: s.annotationId, doc: s.doc))
-        try await s.doc.handleExternalLogChange()
-
-        XCTAssertEqual(s.doc.paragraph(id: s.pid),
-                       "Alpha, and then a sentence of mine.",
-                       "the writer's words are untouched")
-        XCTAssertTrue(s.doc.opLogSnapshot.allSatisfy {
-            $0.provenance?.synthesisSource != .rejectConvergence },
-                      "and no repair was appended")
+        try await type("Alpha, and then a sentence of mine.", s)
+        let before = try await log(s.doc, s.dir)
+        let line = peerOp(.claudeReject, for: s.annotationId, doc: s.doc)
+        try await merge(line, into: s.doc, s.dir)
+        try await assertStands("Alpha, and then a sentence of mine.", s.doc, s.dir,
+                               pid: s.pid, id: s.annotationId, before: before, merged: [line])
+        await s.doc.close()
     }
 
-    /// A comment or a query has no spliced text to disagree about, and the
-    /// repair must not invent one. (Guards the walk, which iterates every
-    /// creation op in the mirror.)
-    func test_aRejectedCommentIsNotATextDisagreement() async throws {
-        let (dir, docURL) = try makeTestProject(
-            prefix: "Converge-Comment", initialMd: "Alpha original.\n")
-        let doc = try await Document.load(
-            url: docURL, device: "test", session: "s", presenter: nil)
-        let pid = try XCTUnwrap(doc.sequence.first)
-        let cid = try await doc.addAnnotation(
-            kind: .comment, paragraphId: pid, body: "a thought")
-        try await doc.acceptAnnotation(id: cid)
-
-        try await OpLogStore(projectURL: dir).append(
-            peerOp(.claudeReject, for: cid, doc: doc))
-        try await doc.handleExternalLogChange()
-
-        XCTAssertEqual(doc.paragraph(id: pid), "Alpha original.")
-        XCTAssertTrue(doc.opLogSnapshot.allSatisfy {
-            $0.provenance?.synthesisSource != .rejectConvergence })
-    }
-
-    // MARK: - The other half: a withdrawn suggestion is not acceptable
+    // MARK: - A withdrawn suggestion is not acceptable
 
     /// M5-AN-028. Deleting your own annotation is Maugham telling you it is
     /// gone — it vanishes from every surface at every status. Accepting it
@@ -258,10 +342,10 @@ final class AnnotationConvergenceTests: XCTestCase {
                        "no accept op either — the refusal is before the append")
     }
 
-    /// The repair is an act of Maugham's, not the writer's, and the history has
-    /// to say so — a row reading plainly "Rejected" would put it in their
-    /// column, which is the misattribution the `.rewind` / `.paragraphDeleted`
-    /// arms beside it already exist to avoid.
+    /// The retired repair's lines are an act of Maugham's, not the writer's,
+    /// and they are still in logs: a row reading plainly "Rejected" would put
+    /// them in the writer's column, the misattribution the `.rewind` /
+    /// `.paragraphDeleted` arms beside it already exist to avoid.
     ///
     /// A source census rather than a mounted row: what is worth guarding is
     /// that the distinction is DRAWN at all, in whichever of the pane's files
@@ -271,7 +355,7 @@ final class AnnotationConvergenceTests: XCTestCase {
     func test_theHistoryPaneTellsTheRepairApartFromTheWritersOwnReject() throws {
         let source = try HistoryPaneSource.surfaceSource()
         XCTAssertTrue(source.contains(".rejectConvergence"),
-                      "the pane must branch on the repair's synthesis source")
+                      "the pane must branch on the old repair's synthesis source")
         XCTAssertTrue(source.contains("Rejection applied"),
                       "and give it a badge of its own, not the writer's 'Rejected'")
         XCTAssertTrue(

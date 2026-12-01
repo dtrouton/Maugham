@@ -17,12 +17,12 @@ public enum SynthesisSource: String, Codable, Equatable, Hashable, Sendable {
     /// tell "the writer rewound" from "the writer undid a rewind".
     case undoRewind = "undo_rewind"
 
-    /// RULING-33: a reject that beat an accept across a merge, carrying the
-    /// inverse so the manuscript agrees with the status the log settled on.
-    /// Written only by `Document.repairRejectedButSplicedAnnotations` after an
-    /// op-log merge — nothing a writer does directly produces one, which is
-    /// why it is stamped: the paragraph moved and no gesture of theirs moved
-    /// it. Distinct from `.useCloudResolution` (the `.md` conflict path, which
+    /// **Read, never written.** The retired RULING-33 repair stamped it on a
+    /// reject carrying the inverse of an accept that reject beat across a
+    /// merge (withdrawn 2026-12-01: no merge changes the manuscript to settle
+    /// a note). Old logs hold such lines and older Macs still write them, so
+    /// they decode, fold, and History words them apart: the paragraph moved
+    /// and no gesture of the writer's moved it. Distinct from `.useCloudResolution` (the `.md` conflict path, which
     /// is about bytes on disk rather than a lifecycle race).
     case rejectConvergence = "reject_convergence"
 

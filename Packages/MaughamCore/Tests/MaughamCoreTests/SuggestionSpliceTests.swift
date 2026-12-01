@@ -103,8 +103,8 @@ final class SuggestionSpliceTests: XCTestCase {
             .statusOnly)
     }
 
-    /// Not in place: the newest text-carrying line is a revert or a RULING-33
-    /// repair, or the writer has typed over the accept's text.
+    /// Not in place: the newest text-carrying line is a revert or an old
+    /// RULING-33 repair line, or the writer has typed over the accept's text.
     func test_planAccept_splicesOrRefusesOnceTheSpliceIsNoLongerInPlace() {
         let reverted = [line("01A", .claudeAccept, prior: "A.", next: "B."),
                         line("01B", .claudeAcceptRevert, prior: "B.", next: "A.")]
@@ -284,7 +284,7 @@ final class SuggestionSpliceTests: XCTestCase {
         let revert = line("01B", .claudeAcceptRevert, prior: "B.", next: "A.")
         XCTAssertFalse(live([accept, revert]), "taken out by Revert")
         let repair = line("01B", .claudeReject, prior: "B.", next: "A.")
-        XCTAssertFalse(live([accept, repair]), "taken out by the RULING-33 repair")
+        XCTAssertFalse(live([accept, repair]), "taken out by an old RULING-33 repair line")
         XCTAssertTrue(live([accept, revert, line("01C", .claudeAccept)]),
                       "a travel's status-only re-accept after the Revert")
         XCTAssertTrue(live([accept, line("01B", .claudeAcceptRevert)]),

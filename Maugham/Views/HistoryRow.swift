@@ -331,8 +331,9 @@ struct HistoryRow: View {
                         Text("Auto-archived: paragraph removed by rewind.")
                             .font(.caption2).foregroundStyle(.orange)
                     } else if op.provenance?.synthesisSource == .rejectConvergence {
-                        // RULING-33. The paragraph moved and no gesture of the
-                        // writer's moved it, so the history has to say who did
+                        // The retired RULING-33 repair; old logs and older Macs
+                        // hold its lines. The paragraph moved and no gesture of
+                        // the writer's moved it, so the history says who did
                         // and why — otherwise this reads as a second rejection
                         // they do not remember making.
                         Text("Removed a change accepted on another device, so the "
@@ -360,8 +361,8 @@ struct HistoryRow: View {
             case .claudeAccept: return "Accepted"
             case .claudeAcceptRevert: return "Accept reverted"
             case .claudeReject:
-                // The convergence repair is a reject the WRITER did not issue
-                // (RULING-33) — same op kind, different actor. Labelling both
+                // The retired RULING-33 repair's line is a reject the WRITER
+                // did not issue — same op kind, different actor. Labelling both
                 // "Rejected" would put an act of Maugham's in the writer's
                 // column, which is the same misattribution the `.rewind` /
                 // `.paragraphDeleted` arms above exist to avoid.

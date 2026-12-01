@@ -80,28 +80,29 @@ log to a totally-ordered set, which is the contract `OpLogSync` established.
 
 | Config | Expected |
 |---|---|
-| `AnnotationRace_NoRejectedButSpliced` | **violated** — rejected, yet the change is in the manuscript |
+| `AnnotationRace_NoRejectedButSpliced` | **violated**, the shipped behaviour and **not a bug** — rejected, yet the change is in the manuscript |
 | `AnnotationRace_NoOpenButSpliced` | **violated** — unresolved, yet the change is in the manuscript |
-| `AnnotationRace_AcceptedImpliesSpliced` | no violation (a useful negative — bounds the defect to the two shapes above) |
+| `AnnotationRace_AcceptedImpliesSpliced` | no violation (a useful negative — bounds the disagreement to the shapes above) |
 | `AnnotationRace_NoArchivedButSpliced` | violated, and **not a bug** — archiving an accepted annotation legitimately leaves the text spliced. Asserted only to make the archive arm visible in a counterexample. |
-| `AnnotationRace_Fixed_NoRejectedButSpliced` | no violation — `RejectCarriesInverse = TRUE`, over the full 7,709-state space |
-| `AnnotationRace_Fixed_NoOpenButSpliced` | **violated**, deliberately — the fix is scoped to what RULING-33 ruled |
+| `AnnotationRace_Fixed_NoRejectedButSpliced` | no violation — `RejectCarriesInverse = TRUE`, over the full 7,709-state space; a repair the app no longer has |
+| `AnnotationRace_Fixed_NoOpenButSpliced` | **violated**, deliberately — that repair was scoped to what RULING-33 ruled |
 
-**The `Fixed_` pair is RULING-33's acceptance test**, in BackupRetention's sense
-and by its pattern: one constant apart, same spec, no second `.tla`.
-`RejectCarriesInverse = FALSE` is the shipped-before behaviour the first row
-describes, so every pre-existing config now pins it explicitly and is still
-*meant* to exit 12. The Swift fix is
-`Document.repairRejectedButSplicedAnnotations`, and the constant models it
-faithfully because both arrangements — a reject born with the inverse, and a
-repair reject appended after the merge — reach the same **converged** state,
-which is the only state these properties are evaluated on.
+**The `Fixed_` pair no longer describes the app.** It was the acceptance test
+of RULING-33's repair, which put the text back when a reject beat an accept at
+a merge. RULING-33 was withdrawn and the repair removed on 2026-12-01
+(`docs/superpowers/specs/2026-12-01-remove-reject-repair-design.md`), so
+`RejectCarriesInverse = FALSE` is once more what ships, and every config that
+sets it is still *meant* to exit 12. `TRUE` describes only a log an older Mac's
+repair wrote into. The pair is kept: it is still the right answer to the
+question the model asks.
 
-`Fixed_NoOpenButSpliced` is in the table because a fix that closed it too would
-be a fix that overreached. RULING-33 rules on a reject beating an accept and
-parks the rest at the collaboration milestone; TLC's counterexample under the
-fix is `reject a / accept b / reopen a` — an ordering in which no reject is the
-newest payload — so the row is evidence of scope, not of an incomplete job.
+**Why `NoRejectedButSpliced` being violated is not a bug.** The model's actions
+are lifecycle acts only: **it has no typing.** Every splice in it was put there
+by an accept, so "rejected, and the words are there" can only mean a change the
+writer refused. In the app the same words may be the writer's own: they rewind
+the accept, make the change by hand, and reject the note. The repair could not
+tell the two apart and undid the typing. A green model over actions that leave
+out the one that matters proves nothing about it.
 
 Predictions were pre-registered in `PREDICTIONS-annotation.md` and committed
 before the model existed, so confirmation can be told from discovery. That file

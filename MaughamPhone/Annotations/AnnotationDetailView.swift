@@ -493,7 +493,7 @@ struct AnnotationDetailView: View {
             do {
                 // Verify against a FRESH read (not the view's loaded snapshot):
                 // a withdraw that synced in while this view sat open must
-                // refuse the splice (RULING-33; same shared rule as the Mac).
+                // refuse the splice (RULING-22; same shared rule as the Mac).
                 // Judged (P3c plan 2, Task 5): a withdrawal only counts if the
                 // Mac would honour it — a reviewer's Delete of somebody else's
                 // note deletes nothing, on the Mac or here.

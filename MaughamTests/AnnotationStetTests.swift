@@ -616,9 +616,8 @@ final class AnnotationStetTests: XCTestCase {
     // MARK: - The census (a census beats a warning)
 
     /// `AnnotationDeriver.isLifecycleKind` is internal to MaughamCore, so the
-    /// app restates it as `Document.isLifecycleOpKind` —
-    /// `repairRejectedButSplicedAnnotations`' whole correctness is that it
-    /// applies the deriver's own rule rather than a second opinion. Two
+    /// app restates it as `Document.isLifecycleOpKind`, which must be the
+    /// deriver's own rule rather than a second opinion. Two
     /// hand-maintained lists with nothing binding them is how one gains a
     /// member and the other silently does not; `.annotationStet` is precisely
     /// that shape of member.

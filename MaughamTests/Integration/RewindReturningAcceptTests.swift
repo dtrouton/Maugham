@@ -275,28 +275,6 @@ final class RewindReturningAcceptTests: XCTestCase {
         XCTAssertEqual(status(h.doc, stranded), .open)
     }
 
-    // MARK: - RULING-33
-
-    /// The reject/splice repair never undoes a re-accept: its trigger is a
-    /// winning reject, and the re-accept is the winner. Travel's own revert
-    /// is status only, so the newest changes-carrying op here is still the
-    /// accept — the reject test is the one guard that stands between them.
-    func test_theRejectRepairLeavesAReacceptAlone() async throws {
-        let h = try await makeHarness()
-        let early = try await tip(h.doc)
-        let id = try await acceptFirst(h.doc, h.pid)
-        let later = try await tip(h.doc)
-        _ = try await h.doc.restoreToOp(opId: early)
-        _ = try await h.doc.restoreToOp(opId: later)
-        XCTAssertEqual(status(h.doc, id), .accepted, "precondition")
-
-        let repaired = await h.doc.repairRejectedButSplicedAnnotations()
-
-        XCTAssertEqual(repaired, 0)
-        XCTAssertEqual(status(h.doc, id), .accepted)
-        XCTAssertTrue(h.doc.materialize().contains("First, improved."))
-    }
-
     // MARK: - Accepted with its text at the target (M4-RW-042)
 
     /// Accept → checkpoint → Revert → accept again → other typing → rewind to

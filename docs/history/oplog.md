@@ -1269,6 +1269,9 @@ nothing: the piece's own author makes the same repair the next time she opens
 it, and a disagreement standing visibly is what the repair already does when a
 paragraph has drifted.
 
+*(The repair was removed on 2026-12-01, RULING-33 withdrawn; the sweep is the
+one automation left.)*
+
 **P3c Task 5 widened that guard from the automations to every caller.** Every
 disposition mutator — accept, revert, reject, stet, archive, triage, reopen —
 asks the stamp first (`requireDispositionPermitted`, or the same check inside
@@ -2250,7 +2253,7 @@ claims + rulings").
 - `MaughamTests/OpLog/DeriverUpToTests.swift` — `derive(ops:upTo:)` semantics.
 - `MaughamTests/Integration/RewindFlowTests.swift` — end-to-end `Document.restoreToOp`.
 - `MaughamTests/Integration/SynthesisSourceMigrationTests.swift` — string raw value on disk decodes into the enum.
-- `MaughamTests/OpLog/AnnotationConvergenceTests.swift` — RULING-33's Swift half. Status derives from the latest LIFECYCLE op; text from a fold of every op's `changes`; nothing made them agree, so a reject beating an already-spliced accept settled `rejected` with the suggestion still in the manuscript, permanently. The post-merge repair appends a `claudeReject` carrying the INVERSE — one op that is both the newest lifecycle op and the newest payload — which is why `Deriver.appliesToManuscript` admits `.claudeReject` (writer-issued rejects still carry nothing) and why the manifest schema went 4→5. **The formal half is `formal/AnnotationRace.tla`'s `Fixed_NoRejectedButSpliced` config**, green over 7,709 states with its red partner one constant away.
+- `MaughamTests/OpLog/AnnotationConvergenceTests.swift` — RULING-33's Swift half. Status derives from the latest LIFECYCLE op; text from a fold of every op's `changes`; nothing made them agree, so a reject beating an already-spliced accept settled `rejected` with the suggestion still in the manuscript, permanently. The post-merge repair appends a `claudeReject` carrying the INVERSE — one op that is both the newest lifecycle op and the newest payload — which is why `Deriver.appliesToManuscript` admits `.claudeReject` (writer-issued rejects still carry nothing) and why the manifest schema went 4→5. **The formal half is `formal/AnnotationRace.tla`'s `Fixed_NoRejectedButSpliced` config**, green over 7,709 states with its red partner one constant away. *(RULING-33 was withdrawn and the repair removed on 2026-12-01: no merge changes the manuscript to settle a note; the suite now pins that, and the fold of old repair lines stays.)*
 - `MaughamTests/OpLog/DocumentNoticeTests.swift` — the writer-facing channel above, all three occasions plus the controls that keep a *successful* undo quiet.
 
 Known thin coverage (file an issue before relying on these areas for novel behavior):

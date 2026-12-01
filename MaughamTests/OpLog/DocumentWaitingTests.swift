@@ -740,81 +740,11 @@ final class DocumentWaitingTests: XCTestCase {
                        "and writes no line at all")
     }
 
-    /// **The reject/splice repair, the same two ways.** It is the sharper of
-    /// the pair: it carries manuscript CHANGES, so a reviewer's Mac signing it
-    /// would be her machine putting words back into somebody else's piece.
-    func test_theRejectRepairSignsAsTheAuthorAndStopsWhereItMayNotWrite()
-        async throws
-    {
-        let docURL = try makeProject()
-        // Under MCP: the repair is the author's.
-        let doc = try await Document.load(
-            url: docURL, actor: .assistant, session: "mcp-repair", presenter: nil,
-            burstIdle: .seconds(3600), burstMax: .seconds(3600))
-        let log = try await doc.opLog()
-        let pid = try XCTUnwrap(
-            log.first { $0.kind == .bootstrap }?.changes.first?.paragraphId)
-        let suggestion = try await doc.addAnnotation(
-            kind: .suggestedChange, paragraphId: pid, body: "try this",
-            suggestedText: "A replaced paragraph.",
-            author: AnnotationAuthor(sourceKind: .human, displayName: "Denver"))
-        try await doc.acceptAnnotation(id: suggestion, userResponse: nil)
-        try await doc.rejectAnnotation(id: suggestion, userResponse: "no")
-        let repaired = await doc.repairRejectedButSplicedAnnotations()
-        await doc.close()
+    // MARK: - (4) A merged reject writes nothing here
 
-        XCTAssertEqual(repaired, 1, "the disagreement was repaired")
-        let repairs = try ops(of: identities.author).filter {
-            $0.provenance?.synthesisSource == .rejectConvergence
-        }
-        XCTAssertEqual(repairs.count, 1)
-        XCTAssertEqual(repairs[0].device, identities.author.deviceId,
-                       "a merge wrote it, not the assistant")
-    }
-
-    /// Its other half, through a real narrowing: the repair is refused, the
-    /// disagreement stands visibly, and nothing is signed.
-    func test_aScopedAuthorOutsideHerPiecesMakesNoRejectRepair() async throws {
-        let docURL = try makeProject()
-        let seeded = try await Document.load(
-            url: docURL, actor: .author, session: "s0", presenter: nil,
-            burstIdle: .seconds(3600), burstMax: .seconds(3600))
-        let log = try await seeded.opLog()
-        let pid = try XCTUnwrap(
-            log.first { $0.kind == .bootstrap }?.changes.first?.paragraphId)
-        let suggestion = try await seeded.addAnnotation(
-            kind: .suggestedChange, paragraphId: pid, body: "try this",
-            suggestedText: "A replaced paragraph.",
-            author: AnnotationAuthor(sourceKind: .human, displayName: "Denver"))
-        try await seeded.acceptAnnotation(id: suggestion, userResponse: nil)
-        try await seeded.rejectAnnotation(id: suggestion, userResponse: "no")
-        await seeded.close()
-
-        let root = try makeRoot()
-        // An author of SOME pieces, and this is not one of them.
-        try narrow(
-            by: root, role: Permit.authorRole, scope: Permit.piecesScope,
-            pieces: [Self.otherDocId], mark: try appliedSoFar())
-
-        let doc = try await Document.load(
-            url: docURL, actor: .author, session: "s1", presenter: nil,
-            burstIdle: .seconds(3600), burstMax: .seconds(3600))
-        let before = try ops(of: identities.author).count
-        let repaired = await doc.repairRejectedButSplicedAnnotations()
-        await doc.close()
-
-        XCTAssertEqual(repaired, 0, "the disagreement stands, visibly")
-        XCTAssertEqual(try ops(of: identities.author).count, before,
-                       "and this Mac signed nothing for it")
-    }
-
-    // MARK: - (4) The repair waits for a claimed piece (#84, Denver's ruling (a))
-
-    /// The race the repair exists for, made on this Mac: a suggestion accepted
-    /// here (its text spliced in), then a peer's reject that never saw the
-    /// accept arriving through the shared log. The reject is newer, so it wins
-    /// the status; the text still holds the suggestion. Returns the open
-    /// document BEFORE the merge that brings the reject.
+    /// A suggestion accepted here (its text spliced in), then a peer's reject
+    /// that never saw the accept, newer, arriving through the shared log.
+    /// Made open, BEFORE the merge that brings the reject.
     private struct SplicedRace {
         let doc: Document
         let pid: String
@@ -842,33 +772,10 @@ final class DocumentWaitingTests: XCTestCase {
                            original: original, suggested: suggested)
     }
 
-    /// A peer device's op, written to the shared log the way a synced file
-    /// arrives; newer than everything this Mac wrote.
-    private func appendPeerOp(
-        _ kind: OpKind, to race: SplicedRace, annotation: Bool = true
-    ) async throws {
-        let docId = race.doc.docId
-        try await OpLogStore(projectURL: projectURL).append(
-            Op(opId: ULID.generate(), docId: docId, at: Date(),
-               device: "peer-mac", session: "peer-session", kind: kind,
-               changes: annotation
-                   ? []
-                   : [.init(paragraphId: race.pid, prior: race.suggested,
-                            next: race.suggested)],
-               sequence: nil,
-               provenance: annotation
-                   ? Op.Provenance(
-                       sessionId: "peer-session",
-                       sourceAnnotationId: race.annotationId,
-                       userResponse: "not in this scene")
-                   : nil))
-    }
-
     /// The stamp `LocalWritePermitBuilder` gives a book author's hand in a
     /// piece somebody else started and nobody has claimed (Ruling U). Built
     /// by hand here, as `DocumentStorePostureTests` does for the pure half:
-    /// the builder's own derivation of it is pinned there, and this suite is
-    /// about what the repair does with the fact.
+    /// the builder's own derivation of it is pinned there.
     private static let unsettled = LocalWritePermit(
         permit: .bookAuthor, actor: .author, documentClass: .piece(docId),
         startedHere: false,
@@ -880,93 +787,39 @@ final class DocumentWaitingTests: XCTestCase {
         permit: .bookAuthor, actor: .author, documentClass: .piece(docId),
         startedHere: false)
 
-    private func repairs(in doc: Document) -> [Op] {
-        doc.opLogSnapshot.filter { $0.provenance?.synthesisSource == .rejectConvergence }
-    }
-
     private func status(_ doc: Document, _ id: String) -> AnnotationStatus? {
         doc.annotations(filter: AnnotationFilter(statuses: nil))
             .first { $0.id == id }?.status
     }
 
-    /// **Unsettled: the repair writes nothing.** The repair's text would
-    /// CLAIM the piece in the author's name and set the starter's held words
-    /// aside on every Mac — an act nobody performed. The stamp says yes (the
-    /// yield "widens nothing and refuses nothing"), so the repair must ask the
-    /// yield itself. The disagreement stands, visibly: the text keeps the
-    /// suggestion, the note reads rejected, and nothing is lost.
-    func test_theRepairWritesNothingIntoAPieceNobodyHasClaimed() async throws {
-        let race = try await makeSplicedRace()
-        race.doc.stamp(localWritePermit: Self.unsettled)
-        // The merge flushes this Mac's own un-bursted typing first (E3a) —
-        // here the accept's splice. That is the writer's own act, not the
-        // repair; flush it now so the count below sees only the merge's own.
-        try await race.doc.flushBurstNow()
-        let linesBefore = try ops(of: identities.author).count
+    /// **Settled or unsettled, this Mac signs nothing for the note.** A book
+    /// author's text in an unsettled piece would CLAIM it and set the
+    /// starter's held words aside on every Mac, so a merge writing any would
+    /// be an act nobody performed (#84).
+    func test_aMergedRejectSignsNothing_settledOrUnsettled() async throws {
+        for permit in [Self.unsettled, Self.settled] {
+            let race = try await makeSplicedRace()
+            race.doc.stamp(localWritePermit: permit)
+            // The accept's own burst; flushed so the count sees only the merge.
+            try await race.doc.flushBurstNow()
+            let linesBefore = try ops(of: identities.author).count
 
-        try await appendPeerOp(.claudeReject, to: race)
-        try await race.doc.handleExternalLogChange()
+            try await OpLogStore(projectURL: projectURL).append(
+                Op(opId: ULID.generate(), docId: race.doc.docId, at: Date(),
+                   device: "peer-mac", session: "peer-session", kind: .claudeReject,
+                   changes: [], sequence: nil,
+                   provenance: Op.Provenance(
+                    sessionId: "peer-session", sourceAnnotationId: race.annotationId)))
+            try await race.doc.handleExternalLogChange()
 
-        XCTAssertTrue(repairs(in: race.doc).isEmpty, "no repair line was made")
-        XCTAssertEqual(try ops(of: identities.author).count, linesBefore,
-                       "and this Mac signed nothing for it")
-        XCTAssertEqual(race.doc.paragraph(id: race.pid), race.suggested,
-                       "the text is exactly what it was")
-        XCTAssertEqual(status(race.doc, race.annotationId), .rejected,
-                       "and the note still reads the reject that won")
-        await race.doc.close()
-    }
-
-    /// **Settled control: the repair is exactly today's.** The same hand, the
-    /// same race, the piece claimed — the text goes back, signed as the author.
-    func test_theRepairStillRepairsASettledPiece() async throws {
-        let race = try await makeSplicedRace()
-        race.doc.stamp(localWritePermit: Self.settled)
-
-        try await appendPeerOp(.claudeReject, to: race)
-        try await race.doc.handleExternalLogChange()
-
-        XCTAssertEqual(repairs(in: race.doc).count, 1)
-        XCTAssertEqual(repairs(in: race.doc).first?.device, identities.author.deviceId)
-        XCTAssertEqual(race.doc.paragraph(id: race.pid), race.original)
-        XCTAssertEqual(status(race.doc, race.annotationId), .rejected)
-        await race.doc.close()
-    }
-
-    /// **Once the piece settles, a later merge repairs it.** The skip is not
-    /// a drop: the trigger (the reject is the status winner, the accept the
-    /// newest payload, the text unmoved) persists, so the repair retries at
-    /// the next merge that applies another device's op.
-    ///
-    /// Note the ORDER, which is production's: `DocumentStore` re-stamps
-    /// (`restampWhereItsStarterArmMayHaveClosed`) AFTER `handleExternalLogChange`
-    /// returns, so the merge that brings the claiming text still runs the
-    /// repair against the OLD, unsettled stamp and skips. The stamp lifts
-    /// between merges — modelled here by stamping the settled permit — and it
-    /// is the merge after THAT which repairs. Nothing re-runs the repair on the
-    /// re-stamp itself (Denver's ruling (a), not (b)).
-    func test_aLaterMergeRepairsOnceThePieceIsClaimed() async throws {
-        let race = try await makeSplicedRace()
-        race.doc.stamp(localWritePermit: Self.unsettled)
-        try await appendPeerOp(.claudeReject, to: race)
-        try await race.doc.handleExternalLogChange()
-        XCTAssertTrue(repairs(in: race.doc).isEmpty, "precondition: skipped while unsettled")
-
-        // The piece is claimed; DocumentStore's re-stamp lifts the yield.
-        race.doc.stamp(localWritePermit: Self.settled)
-        // The stamp alone repairs nothing — no merge has run.
-        XCTAssertEqual(race.doc.paragraph(id: race.pid), race.suggested)
-
-        // The next peer op, for any reason, brings the next merge.
-        try await appendPeerOp(.typingBurst, to: race, annotation: false)
-        try await race.doc.handleExternalLogChange()
-
-        XCTAssertEqual(repairs(in: race.doc).count, 1, "the later merge repaired it")
-        XCTAssertEqual(race.doc.paragraph(id: race.pid), race.original)
-        XCTAssertEqual(status(race.doc, race.annotationId), .rejected)
-        XCTAssertEqual(repairs(in: race.doc).first?.provenance?.userResponse,
-                       "not in this scene", "carrying the winning reject's reason")
-        await race.doc.close()
+            XCTAssertEqual(try ops(of: identities.author).count, linesBefore,
+                           "this Mac signed nothing")
+            XCTAssertEqual(race.doc.paragraph(id: race.pid), race.suggested)
+            XCTAssertEqual(status(race.doc, race.annotationId), .rejected)
+            await race.doc.close()
+            // A fresh book for the second permit.
+            try FileManager.default.removeItem(at: projectURL.appendingPathComponent(".maugham"))
+        }
     }
 
     // MARK: - Neutrality

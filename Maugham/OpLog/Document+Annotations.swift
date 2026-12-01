@@ -1458,11 +1458,8 @@ extension Document {
     /// a pure status transition back to `.accepted`, the exact mirror of D3's
     /// empty-changes `claudeAcceptRevert` reopen.
     ///
-    /// `changes` defaults to empty, which is what every writer-issued
-    /// resolution passes and what "status-only" means. The one caller that
-    /// supplies a payload is `repairRejectedButSplicedAnnotations` (RULING-33),
-    /// whose repair reject has to be both the newest lifecycle op and the
-    /// newest changes-carrying op to make status and manuscript agree.
+    /// It takes no `changes`: every line it writes is status only. Nothing
+    /// settles a note by changing the manuscript (RULING-33 withdrawn).
     ///
     /// `announcing` is the one seam in the announce contract, and it exists for
     /// a caller that appends N ops for ONE writer-visible event: the deletion
@@ -1474,9 +1471,9 @@ extension Document {
     /// `AnnotationChangeEventTests` polices both halves: the funnel still
     /// announces by default, and the sweep is the only site that suppresses it.
     /// **An automation of the writer's hand asked to write where it may
-    /// not** (final fix wave, W4). Both callers log it and move on, which is
-    /// the whole intent: the repair is not urgent and the author's own Mac
-    /// makes it anyway.
+    /// not** (final fix wave, W4). Its one caller, the orphan sweep, logs it
+    /// and moves on, which is the whole intent: the tidying is not urgent and
+    /// the author's own Mac does it anyway.
     internal struct AutomationNotPermitted: LocalizedError {
         let kind: OpKind
         var errorDescription: String? {
@@ -1730,7 +1727,6 @@ extension Document {
         sourceAnnotationId: String,
         userResponse: String?,
         synthesisSource: SynthesisSource? = nil,
-        changes: [Op.ParagraphChange] = [],
         // **Before `announcing:`, deliberately.** `AnnotationChangeEventTests
         // .test_theOnlySitesThatSuppressTheAnnounceBatchItInstead` pins the
         // sweep's call as ending `announcing: false)` — pinned to the closing
@@ -1747,13 +1743,13 @@ extension Document {
         if rejectMutationIfReadOnlyRecovery("appendLifecycleOp") { return }
         // **The app's own repairs are the writer's hand, and are not made at
         // all where this device may not make them** (final fix wave, W4 —
-        // Task 8's rule, extended to the two automations that reached this
-        // funnel without asking).
+        // Task 8's rule; the orphan sweep is the one automation that reaches
+        // this funnel).
         //
-        // ONE flag rather than a device argument plus a guard at each site,
-        // because two things to remember at two call sites is one thing to
-        // forget. The throw is what both callers already handle: they log and
-        // carry on, which is right — a reviewer's Mac declining to repair
+        // ONE flag rather than a device argument plus a guard at the site,
+        // because two things to remember is one thing to forget. The throw
+        // is what the sweep already handles: it logs and carries on, which
+        // is right — a reviewer's Mac declining to repair
         // somebody else's piece has lost nothing, and the piece's own author
         // makes the same repair the next time she opens it.
         let signing = automation
@@ -1762,8 +1758,8 @@ extension Document {
         // …and since P3c Task 5, not made by ANY caller where this device may
         // not make them: every kind this funnel writes is a disposition or an
         // accept (reject, archive, stet, the restores ⌘Z puts back), so the
-        // one question is asked here for all of them. The automations keep
-        // their own error, which both of their callers catch by type.
+        // one question is asked here for all of them. The automation keeps
+        // its own error, which the sweep catches by type.
         if localWritePermit.allows(.op(Self.dispositionProbe(kind))) != .yes {
             if automation { throw AutomationNotPermitted(kind: kind) }
             throw PostureRefusal(kind: kind)
@@ -1772,7 +1768,7 @@ extension Document {
             opId: ULID.generate(),
             docId: docId, at: Date(),
             device: signing, session: session,
-            kind: kind, changes: changes, sequence: nil,
+            kind: kind, changes: [], sequence: nil,
             provenance: Op.Provenance(
                 sessionId: session,
                 synthesisSource: synthesisSource,
@@ -1870,7 +1866,7 @@ extension Document {
         if archived > 0 { announceAnnotationsChanged() }
     }
 
-    // MARK: - Convergence: status and manuscript may not disagree (RULING-33)
+    // MARK: - Withdrawn, and the lifecycle kinds
 
     /// True iff the writer has withdrawn (deleted) this annotation and not
     /// reopened it — i.e. it is absent from the projection by their own
@@ -1884,141 +1880,11 @@ extension Document {
             amendments: annotationAmendments)
     }
 
-    /// Undo the splice of an accept that a reject beat across a merge, so the
-    /// note's status and the manuscript stop disagreeing (RULING-33).
-    ///
-    /// THE RACE, from `formal/AnnotationRace.tla`: status derives from the
-    /// single latest LIFECYCLE op, text from a fold of every op's `changes`.
-    /// The two never consult each other. Accept on one Mac, reject on another
-    /// before it merged, reject wins the opId order — the annotation settles
-    /// `rejected` and the suggestion is in the manuscript anyway. TLC calls it
-    /// `NoRejectedButSpliced` and it is not transient: no amount of further
-    /// syncing repairs it, because neither reject nor reopen can move text.
-    ///
-    /// The ruling: THE STATUS WINNER ALSO DECIDES THE TEXT. So the repair is a
-    /// fresh `.claudeReject` carrying the inverse changes — one op that is
-    /// both the newest lifecycle op (status stays `rejected`, and the writer's
-    /// reason rides along) and the newest changes-carrying op (the text goes
-    /// back). That is why `Deriver.appliesToManuscript` now admits
-    /// `.claudeReject`; every reject a writer issues still carries nothing.
-    ///
-    /// Runs after a merge, which is the only thing that can create the state.
-    /// Idempotent by construction: once the repair op is the newest
-    /// changes-carrying op for the annotation, the `latestChange.kind ==
-    /// .claudeAccept` test is false and it never fires again — including when
-    /// both devices repair independently and the two repairs then merge, since
-    /// they write identical `next` text.
-    ///
-    /// DECLINES, loudly, when the paragraph has drifted since the accept.
-    /// Removing the suggestion then would mean writing over sentences the
-    /// writer has typed on top of it, and no convergence rule is worth that
-    /// (RULING-5's refusal-rather-than-guess, and the constitution's first
-    /// must). The disagreement survives, visibly, with a row to act on.
-    ///
-    /// WAITS while the piece is unsettled (`localWritePermit.unsettledStarter`,
-    /// #84): the repair signs as the author, so writing now would claim a piece
-    /// somebody else started. The race stays detectable, and a merge after the
-    /// piece is claimed repairs it.
-    ///
-    /// Does NOT recompute display text — the merge path that calls it does
-    /// that once for everything, and its pure-append test wants the
-    /// pre-merge `displayText` intact until then.
-    @discardableResult
-    internal func repairRejectedButSplicedAnnotations() async -> Int {
-        var repaired = 0
-        for creation in _opLogMirror
-        where AnnotationKind.fromOpKind(creation.kind) == .suggestedChange {
-            let id = creation.opId
-            let forThis = _opLogMirror.filter {
-                $0.provenance?.sourceAnnotationId == id
-            }
-            // The status side: latest lifecycle op wins (AnnotationDeriver).
-            // Honoured ops only (ruling P): a reopen the deriver does not
-            // honour is not the status winner, so it must not hide one.
-            let amendments = annotationAmendments
-            guard let latestLifecycle = forThis
-                    .filter({ AnnotationDeriver.isHonouredLifecycleOp($0, amendments: amendments) })
-                    .max(by: { $0.opId < $1.opId }),
-                  latestLifecycle.kind == .claudeReject else { continue }
-            // The text side: latest op carrying a payload for this annotation.
-            // A `.claudeAcceptRevert` or an earlier repair here means the text
-            // is already back and there is nothing to disagree about.
-            guard let latestChange = forThis
-                    .filter({ !$0.changes.isEmpty
-                              && Document.isLifecycleOpKind($0.kind) })
-                    .max(by: { $0.opId < $1.opId }),
-                  latestChange.kind == .claudeAccept,
-                  let applied = latestChange.changes.first else { continue }
-            let pid = applied.paragraphId
-            guard sequence.contains(pid) else {
-                documentLog.error("repairRejectedButSpliced: paragraph \(pid, privacy: .public) for \(id, privacy: .public) is gone — leaving the log alone")
-                continue
-            }
-            let live = paragraphs[pid] ?? ""
-            guard live == (applied.next ?? "") else {
-                documentLog.error("repairRejectedButSpliced: \(pid, privacy: .public) drifted since the accept for \(id, privacy: .public) — declining rather than writing over the writer's edit")
-                continue
-            }
-            // #84 (Denver's ruling (a)): never into a piece nobody has claimed.
-            // The repair carries manuscript text, and a book author's text
-            // CLAIMS a piece somebody else started — setting the starter's
-            // held words aside on every Mac, through an act nobody performed.
-            // The stamp below says yes (the yield "widens nothing and refuses
-            // nothing"), so the yield is asked here. The disagreement stands
-            // visibly and loses nothing; the trigger persists, so a later
-            // merge repairs it once the piece is claimed. Not the merge that
-            // brings the claim: `DocumentStore` re-stamps after this pass.
-            if let starter = localWritePermit.unsettledStarter {
-                documentLog.info("repairRejectedButSpliced: \(id, privacy: .public) is in a piece \(starter.deviceId, privacy: .public) started and nobody has claimed — leaving the disagreement until it is")
-                continue
-            }
-            let restored = applied.prior ?? ""
-            do {
-                // `automation: true` — nothing the writer did produced this
-                // op; a merge did. It signs with the AUTHOR key, and on a Mac
-                // that may not write this piece's manuscript text it is not
-                // written at all: the disagreement stands visibly, exactly as
-                // it does when the paragraph has drifted (final fix wave, W4).
-                try await appendLifecycleOp(
-                    kind: .claudeReject,
-                    sourceAnnotationId: id,
-                    // The winning reject's reason, carried onto the repair so
-                    // the row still shows why the writer said no. Dropping it
-                    // would make the repair look like a second, silent refusal.
-                    userResponse: latestLifecycle.provenance?.userResponse,
-                    synthesisSource: .rejectConvergence,
-                    changes: [.init(paragraphId: pid, prior: live, next: restored)],
-                    automation: true)
-            } catch is AutomationNotPermitted {
-                // The sweep's rule, for the sibling automation: expected on a
-                // Mac that may not write here, and not an error anywhere.
-                documentLog.debug("repairRejectedButSpliced: this Mac may not repair \(id, privacy: .public) here; the disagreement stands until the author's Mac opens it")
-                continue
-            } catch {
-                documentLog.error("repairRejectedButSpliced: append failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public) — the disagreement stands")
-                continue
-            }
-            paragraphs[pid] = restored
-            // Deliberately NOT `pending.recordChange` (which the sibling
-            // `revertAcceptedAnnotation` does): the repair op is already the
-            // durable record of this text, so a pending entry would re-emit it
-            // at the next burst as a `.typingBurst` — a change attributed to
-            // the writer that the writer did not make. Crash safety is
-            // unaffected for the same reason; the op is on disk before this
-            // line runs. The autosave is still scheduled so the derived `.md`
-            // catches up with `paragraphs`.
-            autosaveScheduler.schedule(())
-            repaired += 1
-        }
-        return repaired
-    }
-
     /// The kinds `AnnotationDeriver` reads as lifecycle — the ops that can move
     /// an annotation's status. Mirrors its `isLifecycleKind`, which is internal
-    /// to MaughamCore and so unreachable from here; the two are read together
-    /// by `repairRejectedButSplicedAnnotations`, whose whole correctness is
-    /// that it applies the deriver's own rule rather than a second opinion
-    /// about which op wins. `AnnotationStetTests`' census binds the restatement
+    /// to MaughamCore and so unreachable from here; the rewind must apply the
+    /// deriver's own rule rather than a second opinion about which op wins.
+    /// `AnnotationStetTests`' census binds the restatement
     /// case by case — `.annotationStet` is exactly the member one list gains
     /// and the other silently does not.
     ///

@@ -33,7 +33,9 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     /// 4 → 5 (RULING-33, the reject/accept convergence): `.claudeReject` became
     /// a manuscript-affecting kind (`Deriver.appliesToManuscript`) so the
     /// repair reject can carry the inverse of the accept it beat, and
-    /// `SynthesisSource` gained `.rejectConvergence` to stamp it. The bump is
+    /// `SynthesisSource` gained `.rejectConvergence` to stamp it. (The repair
+    /// was removed 2026-12-01; its lines are still in logs, so this gate and
+    /// the fold stay.) The bump is
     /// load-bearing for the FIRST of those, not the second: an older build
     /// reads the repair op's kind fine and folds none of its changes, so it
     /// would show the suggestion's text under a `rejected` status — the exact

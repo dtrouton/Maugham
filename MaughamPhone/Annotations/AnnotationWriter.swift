@@ -106,7 +106,7 @@ struct AnnotationWriter: Sendable {
         /// `makeAccept` was given merged ops in which this annotation's latest
         /// withdraw/reopen op is a WITHDRAW: the writer deleted it (possibly on
         /// another device) and a stale view must not splice its text anyway
-        /// (RULING-33's status/manuscript agreement; the Mac's guard is the
+        /// (RULING-22, intent has duration; the Mac's guard is the
         /// same shared `AnnotationDeriver.isWithdrawn` — tripwire 19).
         case annotationWithdrawn(annotationId: String)
         /// A suggested change on a table figure writes a cell, so it is

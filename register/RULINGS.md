@@ -390,9 +390,15 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *settles:* GAP-A4; gives M5-AN-041 its specified replacement behaviour.
 
-### RULING-33 — S — status and manuscript may not disagree  `RATIFIED_FROM_OPTIONS`
+### RULING-33 — S — status and manuscript may not disagree  `WITHDRAWN`
 
 > When concurrent lifecycle acts race (accept on one device, reject on another), the STATUS WINNER ALSO DECIDES THE TEXT: a reject that beats an accept carries the inverse, removing the applied change so the note's status and the manuscript agree. REVISIT at the collaboration milestone — this is the correct version of today's semantics, not the final word on collaborative conflict.
+
+* superseded verdict:* RATIFIED_FROM_OPTIONS
+
+*withdrawn:* WITHDRAWN 2026-12-01 (Denver). The statement is kept as ruled and no longer binds: no merge writes a line or changes a paragraph to settle a note. A reject that beats an accept leaves the note rejected and the words in the text until the writer takes them out. The repair this ruling authorised was removed; it could not tell the writer's typing from the accept's own text. No ruling replaces it.
+
+*withdrawal basis:* Denver, 2026-12-01: 'this feels like we are maybe getting into an area where something is maybe clashing in intent', then 'yes' to removing the repair. The removal is a ratified option (the agent's option text, Denver's yes): RULING-25's weaker basis, not a verbatim ruling. Weigh it accordingly. Design: docs/superpowers/specs/2026-12-01-remove-reject-repair-design.md.
 
 *basis:* Denver verbatim: '1 but also 4 — 1 is the more correct version of what happens now but we may want to revisit.' A composed answer: the semantics ruled, the revisit clause attached (RULING-3's deferral pattern). No recommendation was offered.
 
@@ -729,7 +735,7 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-30** `prose` — RULED, NOT YET RE-FILED: the presentation duty (blank reads as deletion everywhere) is unverified against the pane — residual in PLAN
 - **RULING-31** `test` — reason-history pin
 - **RULING-32** `test` — DocumentNoticeTests sweep-summary pins
-- **RULING-33** `model+test` — AnnotationRace_Fixed config green + AnnotationConvergenceTests
+- **RULING-33** `test` — WITHDRAWN 2026-12-01 — the withdrawal is pinned by AnnotationConvergenceTests and TripwireGrepTests.test_noProductionCodeWritesRejectConvergence; AnnotationRace_Fixed no longer describes the app
 - **RULING-34** `test` — withdrawn-listed-and-restorable pin
 - **RULING-35** `test` — AnnotationRowPolicy pin
 - **RULING-36** `test` — sorted-mirror pin

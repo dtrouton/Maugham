@@ -637,7 +637,7 @@ final class AnnotationsCharacterization: XCTestCase {
         XCTAssertEqual(one(h.doc, aid)?.userResponse, "second")
     }
 
-    /// M5-AN-028 (fixed under RULING-33, 2026-08-09) — accepting a WITHDRAWN
+    /// M5-AN-028 (fixed 2026-08-09; ruled by RULING-22) — accepting a WITHDRAWN
     /// suggestion no longer rewrites the manuscript. The creation op is still
     /// in the mirror, which is why accept used to proceed and splice while the
     /// annotation stayed absent from every surface: no row to notice it, no
@@ -658,13 +658,11 @@ final class AnnotationsCharacterization: XCTestCase {
         XCTAssertNil(one(h.doc, sid), "still absent — as the writer left it")
     }
 
-    /// The other half of RULING-33, at the level this file characterises: the
-    /// convergence rule. When a reject BEATS an accept whose text was already
-    /// applied, the status winner also decides the text. Full coverage — the
-    /// drift refusal, idempotence, the provenance stamp — lives in
-    /// `MaughamTests/OpLog/AnnotationConvergenceTests`, which is the production
-    /// pin; this is the claim's own witness that the two derivations agree.
-    func test_aRejectThatBeatsAnAcceptAlsoTakesItsTextBack() async throws {
+    /// M5-AN-057 — a peer's reject that beats an accept settles the note
+    /// `rejected` and leaves the accepted words in the text; the merge writes
+    /// nothing (RULING-33 withdrawn 2026-12-01). Full coverage is
+    /// `MaughamTests/OpLog/AnnotationConvergenceTests`, the production pin.
+    func test_aRejectThatBeatsAnAcceptLeavesItsTextIn() async throws {
         let h = try await makeHarness("Alpha.")
         let sid = try await h.doc.addAnnotation(
             kind: .suggestedChange, paragraphId: h.pid, body: "s",
@@ -683,8 +681,8 @@ final class AnnotationsCharacterization: XCTestCase {
         try await h.doc.handleExternalLogChange()
 
         XCTAssertEqual(status(h.doc, sid), .rejected)
-        XCTAssertEqual(h.doc.paragraphs[h.pid], "Alpha.",
-                       "the writer rejected a change and does not have it")
+        XCTAssertEqual(h.doc.paragraphs[h.pid], "REPLACED.",
+                       "no merge takes words out to settle a note")
     }
 
     // MARK: - Drift and revert

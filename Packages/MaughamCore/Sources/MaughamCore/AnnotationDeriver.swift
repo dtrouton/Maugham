@@ -319,7 +319,7 @@ public enum AnnotationDeriver {
     /// **Is this a lifecycle op the deriver honours?** — the lifecycle kinds,
     /// less a reopen that fails the DISPOSITION judgement (ruling P). The one
     /// predicate for every reader that walks the raw lifecycle ops of a
-    /// stream (the Mac's rewind, its preview, the reject/splice repair): a
+    /// stream (the Mac's rewind, its preview, `SuggestionSplice.spliceLive`): a
     /// reopen the fold does not honour never happened as far as the status
     /// goes, so a reader taking "the latest lifecycle op" must not see it.
     public static func isHonouredLifecycleOp(

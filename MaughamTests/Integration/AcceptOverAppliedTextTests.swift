@@ -7,9 +7,8 @@ import MaughamCore
 /// Mac accepts, another device's newer reject / archive / stet wins (latest
 /// lifecycle op wins), the writer Reopens, and Accepts again.
 ///
-/// - A peer REJECT is repaired by RULING-33 at the merge (the text goes back
-///   to the original before any Reopen), so the second accept is ordinary.
-/// - A peer ARCHIVE or STET triggers no repair, so the note reopens over its
+/// - A peer REJECT, ARCHIVE or STET leaves the text alone (no merge takes
+///   words out to settle a note), so the note reopens over its
 ///   own splice. Before the guard the second Accept wrote a change whose
 ///   before-text equalled its after-text, or spliced the suggestion in twice,
 ///   and neither ⌘Z nor Revert could reach the original again. Now the accept
@@ -73,25 +72,56 @@ final class AcceptOverAppliedTextTests: XCTestCase {
         return Raced(dir: dir, doc: doc, pid: pid, id: id)
     }
 
-    // MARK: - Safe: the reject route (RULING-33 repairs first)
+    // MARK: - The reject route: guarded, as archive and stet are
 
-    func test_aPeerRejectIsRepairedFirst_soTheSecondAcceptIsOrdinary() async throws {
+    func test_aPeerReject_theSecondAcceptIsStatusOnly_andRevertReachesTheOriginal() async throws {
         let r = try await raceThenReopen("AOAT-reject", peer: .claudeReject)
-        XCTAssertEqual(r.doc.paragraph(id: r.pid), Self.original,
-                       "the RULING-33 repair took the splice out at the merge")
+        XCTAssertEqual(r.doc.paragraph(id: r.pid), Self.suggested, "premise: open over its own text")
+
+        try await r.doc.acceptAnnotation(id: r.id)
+
+        XCTAssertEqual(accepts(r.doc, r.id).count, 2)
+        XCTAssertEqual(accepts(r.doc, r.id).last?.changes, [])
+        XCTAssertEqual(status(r.doc, r.id), .accepted)
+        let none = try await linesRecordingTheirOwnText(r)
+        XCTAssertEqual(none, [])
+        try await r.doc.revertAcceptedAnnotation(id: r.id)
+        XCTAssertEqual(r.doc.paragraph(id: r.pid), Self.original)
+        await r.doc.close()
+    }
+
+    /// An older Mac still runs the retired RULING-33 repair and its line
+    /// syncs: the splice is out, so the second accept is ordinary.
+    func test_anOlderMacsRepairLine_makesTheSecondAcceptOrdinary() async throws {
+        let (dir, docURL) = try makeTestProject(prefix: "AOAT-older", initialMd: "\(Self.original)\n")
+        let doc = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
+        let pid = try XCTUnwrap(doc.sequence.first)
+        let id = try await doc.addAnnotation(kind: .suggestedChange, paragraphId: pid,
+                                             body: "b", suggestedText: Self.suggested)
+        try await doc.acceptAnnotation(id: id)
+        try await doc.flushBurstNow()
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: doc.docId, at: Date(), device: "older-mac", session: "o",
+            kind: .claudeReject,
+            changes: [.init(paragraphId: pid, prior: Self.suggested, next: Self.original)],
+            sequence: nil, provenance: Op.Provenance(
+                sessionId: "o", synthesisSource: .rejectConvergence, sourceAnnotationId: id)))
+        try await doc.handleExternalLogChange()
+        XCTAssertEqual(doc.paragraph(id: pid), Self.original, "the older Mac's line took the splice out")
+        try await doc.reopenAnnotation(id: id)
         let um = UndoManager()
 
-        try await r.doc.acceptAnnotation(id: r.id, undoManager: um)
+        try await doc.acceptAnnotation(id: id, undoManager: um)
 
-        let second = try XCTUnwrap(accepts(r.doc, r.id).last?.changes.first)
+        let second = try XCTUnwrap(accepts(doc, id).last?.changes.first)
         XCTAssertEqual(second.prior, Self.original)
         XCTAssertEqual(second.next, Self.suggested)
-        um.undo(); await r.doc.awaitPendingUndoWork()
-        XCTAssertEqual(r.doc.paragraph(id: r.pid), Self.original, "⌘Z reaches the original")
-        um.redo(); await r.doc.awaitPendingUndoWork()
-        try await r.doc.revertAcceptedAnnotation(id: r.id)
-        XCTAssertEqual(r.doc.paragraph(id: r.pid), Self.original, "and so does Revert")
-        await r.doc.close()
+        um.undo(); await doc.awaitPendingUndoWork()
+        XCTAssertEqual(doc.paragraph(id: pid), Self.original, "⌘Z reaches the original")
+        um.redo(); await doc.awaitPendingUndoWork()
+        try await doc.revertAcceptedAnnotation(id: id)
+        XCTAssertEqual(doc.paragraph(id: pid), Self.original, "and so does Revert")
+        await doc.close()
     }
 
     // MARK: - The archive / stet route: guarded

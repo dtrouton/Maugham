@@ -175,18 +175,18 @@
  {
   "claim_id": "M5-AN-028",
   "outcome": "COMPLIES",
-  "ruling": "RULING-33",
-  "clause_that_reaches_it": "When concurrent lifecycle acts race, the STATUS WINNER ALSO DECIDES THE TEXT.",
-  "why_in_scope": "Re-filed from RULING-22 to RULING-33, which is the more specific ruling and did not exist when this was filed. R22 reached it as a surprise (the writer deleted the annotation and Maugham rewrote their paragraph for it anyway); R33 reaches the same case as what it actually is — a status and a manuscript disagreeing, with the status the writer set being ignored by the text path. WHY_IT_VIOLATED: the creation op stays in the mirror after a withdraw, so accept proceeded and spliced; the annotation stayed absent from the projection, so no row recorded that the paragraph had been changed and none offered a Revert. Intent has duration (discipline 2): the withdrawal was not withdrawn. Reachability is a cross-device race — a second Mac's pane rendered before the withdraw merged still offers Accept — so PRINCIPLE-4 applies and the priority was low; the fix is a four-line guard on the deriver's own withdraw/reopen rule, which is why low priority did not mean deferred. As of the fix accept refuses BEFORE the append: no splice and no accept op, and a reopen makes the suggestion acceptable again.",
+  "ruling": "RULING-22",
+  "clause_that_reaches_it": "Maugham should never surprise the writer. Controls are unambiguous and DO WHAT THEY SAY.",
+  "why_in_scope": "Filed under RULING-22, re-filed to RULING-33 in 2026-08, and back to RULING-22 on 2026-12-01 when RULING-33 was withdrawn. The guard is unchanged and RULING-22 reaches it as a surprise: the writer deleted the annotation, every surface showed it gone, and Maugham rewrote their paragraph for it anyway. WHY_IT_VIOLATED: the creation op stays in the mirror after a withdraw, so accept proceeded and spliced; the annotation stayed absent from the projection, so no row recorded that the paragraph had been changed and none offered a Revert. Intent has duration (discipline 2): the withdrawal was not withdrawn. Reachability is a cross-device race — a second Mac's pane rendered before the withdraw merged still offers Accept — so PRINCIPLE-4 applies and the priority was low; the fix is a four-line guard on the deriver's own withdraw/reopen rule, which is why low priority did not mean deferred. As of the fix accept refuses BEFORE the append: no splice and no accept op, and a reopen makes the suggestion acceptable again.",
   "intent_expressed_when": "earlier — the writer deleted the annotation, and that instruction persists",
   "call_path": "UNTRACED single-device. Cross-device: Mac B's pane rendered before Mac A's withdraw merged still shows the row; clicking Accept inside the sync window reaches Document.acceptAnnotation with a withdrawn id and the creation op still in Mac B's mirror.",
   "violation_or_enhancement": "violation",
   "fix": {
    "commit": "234eb143d0e9116c90d070b7dd2f692e1efe7e9e",
    "date": "2026-08-09",
-   "authorised_by": "RULING-33 — Denver 2026-08-08, RATIFIED_FROM_OPTIONS ('1 but also 4'), with the revisit-at-collaboration clause attached",
+   "authorised_by": "RULING-33 — Denver 2026-08-08, RATIFIED_FROM_OPTIONS ('1 but also 4'), with the revisit-at-collaboration clause attached (withdrawn 2026-12-01; RULING-22 reaches the guard)",
    "pinned_by": "MaughamTests/OpLog/AnnotationConvergenceTests (production) + the rewritten characterisation pin",
-   "note": "the single-device half of RULING-33; the merge race it shares the ruling with is claimed at M5-AN-057"
+   "note": "the single-device half of what RULING-33 ruled; the merge race is claimed at M5-AN-057. RULING-33 withdrawn 2026-12-01; the guard stays under RULING-22"
   },
   "independent_verification": {
    "date": "2026-08-09",
@@ -244,7 +244,7 @@
  {
   "claim_id": "M5-AN-034",
   "outcome": "NO_RULING_REACHES",
-  "reason": "Traced 2026-11-12 (hardening 11-11 Task 5): LIVE across devices. This Mac accepts a suggested change, and another device's newer `claudeArchive` or `annotationStet` wins the status. No repair runs (RULING-33 is reject-only). The pane's Reopen (RULING-29) and the phone's then act from those statuses as this claim says, and open the note over its own splice. Before R-B's guard, a second Accept wrote `claudeAccept` with prior == next, or spliced a span twice, and ⌘Z and Revert could no longer reach the original. Since `f5f12108`/`56f6cd55`/`128174cd`/`24d6349a`/`18b28714` the second Accept is status-only or splices only where the splice is out (M5-AN-076). A peer REJECT was always safe, because RULING-33 restores the text at the merge. Pinned by MaughamTests/Integration/AcceptOverAppliedTextTests.swift. Outcome unchanged: the claim is about the reopen verb's statuses and no ruling reaches it."
+  "reason": "Traced 2026-11-12 (hardening 11-11 Task 5): LIVE across devices. This Mac accepts a suggested change, and another device's newer `claudeReject`, `claudeArchive` or `annotationStet` wins the status, and no merge takes the words out. The pane's Reopen (RULING-29) and the phone's then act from those statuses as this claim says, and open the note over its own splice. Before R-B's guard, a second Accept wrote `claudeAccept` with prior == next, or spliced a span twice, and ⌘Z and Revert could no longer reach the original. Since `f5f12108`/`56f6cd55`/`128174cd`/`24d6349a`/`18b28714` the second Accept is status-only or splices only where the splice is out (M5-AN-076). A peer REJECT used to be repaired at the merge (RULING-33, which restored the text); since 2026-12-01 (RULING-33 withdrawn) it behaves as archive and stet do, and the same guard makes the second Accept status-only. Pinned by MaughamTests/Integration/AcceptOverAppliedTextTests.swift. Outcome unchanged: the claim is about the reopen verb's statuses and no ruling reaches it."
  },
  {
   "claim_id": "M5-AN-035",
@@ -469,32 +469,37 @@
  },
  {
   "claim_id": "M5-AN-057",
-  "outcome": "COMPLIES",
-  "ruling": "RULING-33",
-  "clause_that_reaches_it": "a reject that beats an accept carries the inverse, removing the applied change so the note's status and the manuscript agree",
-  "why_in_scope": "The ruling was written for this claim: RULING-33 settles GAP-A7 / FM-3 and says the models ARE the acceptance tests. The new claim exists because the fix created behaviour that had no claim — M5-AN-028 covers the single-device half (a withdrawn suggestion is not acceptable) and nothing covered the merge race the model found. Filed COMPLIES on arrival rather than VIOLATES-then-flipped: there was never a shipped build in which this claim was true and unruled. NOT an enhancement — the disagreement it ends was a defect with a TLA+ counterexample, filed before the code existed. The ruling's revisit-at-collaboration clause is honoured by what was deliberately NOT done: the surface-the-conflict option is unbuilt, and the sibling property NoOpenButSpliced (a reopen after a foreign accept) is still red in BOTH modes, on purpose — RULING-33 rules on a reject beating an accept and says nothing about a reopen doing so, so AnnotationRace_Fixed_NoOpenButSpliced staying red is the evidence the fix did not overreach.",
-  "intent_expressed_when": "contemporaneous on both devices — each writer acted on what their own screen showed, which is what makes every interleaving a real user story rather than a nonsensical sequence",
-  "call_path": "Mac A accepts a suggestion (text spliced) → Mac B, whose pane predates the accept, rejects it → B's op syncs with the higher opId → A's NSFilePresenter fires → handleExternalLogChange merges, sweeps, then repairs",
-  "violation_or_enhancement": "violation",
-  "fix": {
-   "commit": "234eb143d0e9116c90d070b7dd2f692e1efe7e9e",
-   "date": "2026-08-09",
-   "authorised_by": "RULING-33 — Denver 2026-08-08, RATIFIED_FROM_OPTIONS ('1 but also 4 — 1 is the more correct version of what happens now but we may want to revisit'); the CONVERGENCE shape, and the first ruling proved by a model before it was made",
-   "pinned_by": "formal/AnnotationRace_Fixed_NoRejectedButSpliced.cfg (green) + its red partner AnnotationRace_NoRejectedButSpliced.cfg + MaughamTests/OpLog/AnnotationConvergenceTests (production, nine cases incl. the drift refusal, idempotence and the accept-beats-reject control) + MaughamTests/OpLog/DocumentWaitingTests (#84: test_theRepairWritesNothingIntoAPieceNobodyHasClaimed, test_theRepairStillRepairsASettledPiece, test_aLaterMergeRepairsOnceThePieceIsClaimed)",
-   "note": "carries a schema bump (ProjectManifest 4→5) because `claudeReject` became manuscript-affecting; MaughamCore changed, so `swift test --parallel --package-path Packages/MaughamCore` (472/472) and the MaughamPhone scheme were both run green. 2026-10-19 (#84, Denver's ruling (a)): the repair now skips while the piece is unsettled (`localWritePermit.unsettledStarter`), still COMPLIES — RULING-33's convergence holds at the later merge once the piece is claimed; pinned in MaughamTests/OpLog/DocumentWaitingTests"
-  },
-  "independent_verification": {
-   "date": "2026-08-09",
-   "outcome": "CONFIRMED (blind, phase-2 round)",
-   "record": "register/reconciliation/Phase2.verification-2026-08-09.json"
+  "outcome": "NO_RULING_REACHES",
+  "reason": "RULING-33 was the ruling this claim was filed under, and it was withdrawn on 2026-12-01: Denver, 'this feels like we are maybe getting into an area where something is maybe clashing in intent', then 'yes' to removing the repair (a ratified option: the weaker basis). No ruling replaces it. RULING-59 reaches the next Accept (M5-AN-076), not the merge. Whether a note may read rejected while its words are in the text is left to the collaboration milestone (docs/superpowers/notes/2026-12-01-suggestion-intent-analysis.md).",
+  "_superseded_filing": {
+   "claim_id": "M5-AN-057",
+   "outcome": "COMPLIES",
+   "ruling": "RULING-33",
+   "clause_that_reaches_it": "a reject that beats an accept carries the inverse, removing the applied change so the note's status and the manuscript agree",
+   "why_in_scope": "The ruling was written for this claim: RULING-33 settles GAP-A7 / FM-3 and says the models ARE the acceptance tests. The new claim exists because the fix created behaviour that had no claim — M5-AN-028 covers the single-device half (a withdrawn suggestion is not acceptable) and nothing covered the merge race the model found. Filed COMPLIES on arrival rather than VIOLATES-then-flipped: there was never a shipped build in which this claim was true and unruled. NOT an enhancement — the disagreement it ends was a defect with a TLA+ counterexample, filed before the code existed. The ruling's revisit-at-collaboration clause is honoured by what was deliberately NOT done: the surface-the-conflict option is unbuilt, and the sibling property NoOpenButSpliced (a reopen after a foreign accept) is still red in BOTH modes, on purpose — RULING-33 rules on a reject beating an accept and says nothing about a reopen doing so, so AnnotationRace_Fixed_NoOpenButSpliced staying red is the evidence the fix did not overreach.",
+   "intent_expressed_when": "contemporaneous on both devices — each writer acted on what their own screen showed, which is what makes every interleaving a real user story rather than a nonsensical sequence",
+   "call_path": "Mac A accepts a suggestion (text spliced) → Mac B, whose pane predates the accept, rejects it → B's op syncs with the higher opId → A's NSFilePresenter fires → handleExternalLogChange merges, sweeps, then repairs",
+   "violation_or_enhancement": "violation",
+   "fix": {
+    "commit": "234eb143d0e9116c90d070b7dd2f692e1efe7e9e",
+    "date": "2026-08-09",
+    "authorised_by": "RULING-33 — Denver 2026-08-08, RATIFIED_FROM_OPTIONS ('1 but also 4 — 1 is the more correct version of what happens now but we may want to revisit'); the CONVERGENCE shape, and the first ruling proved by a model before it was made",
+    "pinned_by": "formal/AnnotationRace_Fixed_NoRejectedButSpliced.cfg (green) + its red partner AnnotationRace_NoRejectedButSpliced.cfg + MaughamTests/OpLog/AnnotationConvergenceTests (production, nine cases incl. the drift refusal, idempotence and the accept-beats-reject control) + MaughamTests/OpLog/DocumentWaitingTests (#84: test_theRepairWritesNothingIntoAPieceNobodyHasClaimed, test_theRepairStillRepairsASettledPiece, test_aLaterMergeRepairsOnceThePieceIsClaimed)",
+    "note": "carries a schema bump (ProjectManifest 4→5) because `claudeReject` became manuscript-affecting; MaughamCore changed, so `swift test --parallel --package-path Packages/MaughamCore` (472/472) and the MaughamPhone scheme were both run green. 2026-10-19 (#84, Denver's ruling (a)): the repair now skips while the piece is unsettled (`localWritePermit.unsettledStarter`), still COMPLIES — RULING-33's convergence holds at the later merge once the piece is claimed; pinned in MaughamTests/OpLog/DocumentWaitingTests"
+   },
+   "independent_verification": {
+    "date": "2026-08-09",
+    "outcome": "CONFIRMED (blind, phase-2 round)",
+    "record": "register/reconciliation/Phase2.verification-2026-08-09.json"
+   }
   }
  },
  {
   "claim_id": "M5-AN-058",
   "outcome": "COMPLIES",
-  "ruling": "RULING-33",
-  "clause_that_reaches_it": "status and manuscript may not disagree",
-  "why_in_scope": "The verification round's load-bearing residual: the Mac guard existed, the phone's wider exposure did not — RULING-8's sameness clause (one writer question, one answer) plus tripwire 19 (one shared implementation, no restatement). Fixed same-day.",
+  "ruling": "RULING-22",
+  "clause_that_reaches_it": "Maugham should never surprise the writer. Controls are unambiguous and DO WHAT THEY SAY.",
+  "why_in_scope": "The verification round's load-bearing residual: the Mac guard existed, the phone's wider exposure did not — RULING-8's sameness clause (one writer question, one answer) plus tripwire 19 (one shared implementation, no restatement). Fixed same-day. Re-filed from RULING-33 to RULING-22 on 2026-12-01, when RULING-33 was withdrawn: the guard stays, and splicing a suggestion its writer deleted is the surprise M5-AN-028 is filed as.",
   "intent_expressed_when": "earlier — the withdraw is the writer's standing instruction",
   "call_path": "phone AnnotationDetailView Accept → fresh OpLogStore.load → writer.accept(verifyingAgainst:) → shared isWithdrawn",
   "violation_or_enhancement": "neither"
@@ -770,21 +775,23 @@
  },
  {
   "_summary": {
-   "reached": 34,
-   "complies": 34,
+   "reached": 33,
+   "complies": 33,
    "violates": 0,
-   "no_ruling": 47,
+   "no_ruling": 48,
    "total": 81,
-   "coverage": "42%",
+   "coverage": "41%",
    "by_ruling": {
     "RULING-1": [
      "M5-AN-006"
     ],
     "RULING-22": [
      "M5-AN-019",
+     "M5-AN-028",
      "M5-AN-029",
      "M5-AN-031",
      "M5-AN-036",
+     "M5-AN-058",
      "M5-AN-059",
      "M5-AN-060",
      "M5-AN-061",
@@ -809,11 +816,6 @@
     ],
     "RULING-32": [
      "M5-AN-041"
-    ],
-    "RULING-33": [
-     "M5-AN-028",
-     "M5-AN-057",
-     "M5-AN-058"
     ],
     "RULING-34": [
      "M5-AN-056"

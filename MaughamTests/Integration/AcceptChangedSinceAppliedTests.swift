@@ -142,8 +142,14 @@ final class AcceptChangedSinceAppliedTests: XCTestCase {
         n.doc.setParagraph(id: n.pid, text: "The night was pitch black and cold.")
         try await n.doc.flushBurstNow()
         try await n.doc.archiveAnnotation(id: n.id)
+        let lines = n.doc.opLogSnapshot.count
+        // A real peer line, so the merge runs past its echo guard.
+        try await OpLogStore(projectURL: n.store.url).append(Op(
+            opId: ULID.generate(), docId: n.doc.docId, at: Date(), device: "peer", session: "p",
+            kind: .claudeArchive, changes: [], sequence: nil,
+            provenance: Op.Provenance(sessionId: "p", sourceAnnotationId: "01UNRELATED")))
         try await n.doc.handleExternalLogChange()
-        _ = await n.doc.repairRejectedButSplicedAnnotations()
+        XCTAssertEqual(n.doc.opLogSnapshot.count, lines + 1, "the merge added the peer's line and nothing else")
         XCTAssertEqual(n.doc.paragraph(id: n.pid), "The night was pitch black and cold.")
         XCTAssertEqual(try note(n).status, .archived)
         await n.doc.close()

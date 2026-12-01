@@ -127,14 +127,15 @@ public enum SuggestionSplice {
         case changedSinceApplied
     }
 
-    /// What both apps say for `.changedSinceApplied`. Archive, not reject:
-    /// RULING-33's repair can undo a change made by hand beside a reject.
+    /// What both apps say for `.changedSinceApplied`. Archive, not reject: an
+    /// older Mac still runs the retired repair of a rejected note, which can
+    /// undo a change made by hand, and its line syncs.
     public static let changedSinceAppliedSentence =
         "This suggestion was applied once and the paragraph has changed since, so it wasn’t applied again. Make the change by hand, then archive the note."
 
     /// **Accept is guarded at the root** (ruling R-B). The race: this device
-    /// accepts, another device's newer archive or stet wins the status (no
-    /// RULING-33 repair runs for those), a Reopen leaves the note open over
+    /// accepts, another device's newer reject, archive or stet wins the status
+    /// (no merge takes the words out), a Reopen leaves the note open over
     /// its own splice, and a second Accept would record the applied text as
     /// its own "before" — or splice a span suggestion a second time — and
     /// leave Revert unable to reach the original. So:
@@ -234,12 +235,9 @@ public enum SuggestionSplice {
     /// True iff the note's splice is in the live paragraph `paragraphId`
     /// though its status may say otherwise: the newest accept that carries
     /// text (`newestAppliedAccept`) is for that paragraph and has the live
-    /// paragraph as its `next`. This subsumes the RULING-33 repair's own
-    /// detection turned round (the newest text-carrying lifecycle op being
-    /// such an accept — it is then also the newest text-carrying accept), and
-    /// also covers a restore op, which is not a lifecycle op, putting the
-    /// splice back after a Revert (RULING-57's travel). Exact text, as the
-    /// repair and `Document.acceptedTextDrifted` compare.
+    /// paragraph as its `next`. It also covers a restore op, which is not a lifecycle op, putting the
+    /// splice back after a Revert (RULING-57's travel). Exact text, as
+    /// `Document.acceptedTextDrifted` compares.
     public static func isAppliedInPlace(
         annotationId: String, paragraphId: String, paragraph: String, ops: [Op]
     ) -> Bool {
@@ -297,7 +295,7 @@ public enum SuggestionSplice {
     /// - any `claudeAccept` (text-carrying, or status-only: a travel's
     ///   RULING-26/57 re-accept, an earlier guarded accept) → live;
     /// - a text-carrying `claudeAcceptRevert` or `claudeReject` (the writer's
-    ///   Revert, the RULING-33 repair) → not live;
+    ///   Revert, an old or older Mac's RULING-33 repair line) → not live;
     /// - a status-only `claudeAcceptRevert` or `annotationReopen` that
     ///   Maugham's own travel wrote (`isTravelStatusLine`) → not live: the
     ///   travel moved the text with a restore op, which is not a lifecycle

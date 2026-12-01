@@ -10858,6 +10858,51 @@ final class TripwireGrepTests: XCTestCase {
             + offenders.joined(separator: "\n"))
     }
 
+    // MARK: - No merge settles a note in the text (RULING-33 withdrawn)
+
+    /// A line naming `rejectConvergence` other than to compare with it. The
+    /// stamp is read (History words an old repair line apart) and never
+    /// written: no production code settles a note by changing the manuscript.
+    private static func writesRejectConvergence(_ line: String) -> Bool {
+        guard !admissionExcludeLine(line) else { return false }
+        let rest = line
+            .replacingOccurrences(of: "== .rejectConvergence", with: "")
+            .replacingOccurrences(of: "!= .rejectConvergence", with: "")
+        return rest.contains("rejectConvergence") || rest.contains("reject_convergence")
+    }
+
+    private func rejectConvergenceWriters(in dir: URL) throws -> [String] {
+        try grepSwift(in: dir, patterns: [], extraOffender: Self.writesRejectConvergence)
+    }
+
+    func test_noProductionCodeWritesRejectConvergence() throws {
+        for dir in ["Maugham", "MaughamPhone"] {
+            XCTAssertEqual(
+                try rejectConvergenceWriters(in: repoRoot.appendingPathComponent(dir)), [],
+                "Something in \(dir) writes `.rejectConvergence`. RULING-33's repair was removed "
+                + "2026-12-01: no merge changes the manuscript to settle a note.")
+        }
+        // Control: the read the stamp is kept for is there to be seen.
+        XCTAssertFalse(try grepSwift(in: sourceDir, patterns: ["== .rejectConvergence"]).isEmpty)
+    }
+
+    func test_theRejectConvergenceCensusCatchesAPlantedWriter() throws {
+        let dir = TestTemp.root.appendingPathComponent("tripwire-reject-convergence-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try """
+        // a comment naming .rejectConvergence
+        return op.provenance?.synthesisSource == .rejectConvergence
+        """.write(to: dir.appendingPathComponent("Reader.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try rejectConvergenceWriters(in: dir), [], "control: a read and a comment pass")
+        try """
+        synthesisSource: .rejectConvergence,
+        let s = SynthesisSource(rawValue: "reject_convergence")
+        let t = op.source == .rejectConvergence ? SynthesisSource.rejectConvergence : nil
+        """.write(to: dir.appendingPathComponent("Writer.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try rejectConvergenceWriters(in: dir).count, 3)
+    }
+
     // MARK: - One table (P3a Task 10, spec §2, §4.2)
 
     /// The one classifier that says which ops become words.
