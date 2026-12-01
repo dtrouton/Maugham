@@ -1,0 +1,364 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// A merge suspends: the burst it flushes, the trust table it resolves off the
+/// main actor, the orphan sweep's appends. The writer can type in any of them,
+/// and what they type must be in the live text and reach the log, beside what
+/// the merge brought.
+///
+/// No sleeps or polls. The LOAD suspends for real: `OpLogStore.trust()` hops to
+/// a detached task whenever the table is stale, so a main-actor task queued
+/// before the merge runs inside that hop. The appends are entered through
+/// `OpLogStore.beforeChainedAppendForTesting`.
+@MainActor
+final class MergeTypingTests: XCTestCase {
+
+    private var dir: URL!
+    private var doc: Document!
+
+    private func open(_ md: String) async throws {
+        let (d, url) = try makeTestProject(prefix: "MergeTyping", initialMd: md)
+        dir = d
+        doc = try await Document.load(url: url, device: "m", session: "s", presenter: nil)
+        // The first burst after a load carries the order; spend it, so a test
+        // says what it is about.
+        doc.setFullText(md + "\n\nLast.")
+        try await doc.flushBurstNow()
+    }
+
+    override func tearDown() async throws {
+        await doc?.close()
+        doc = nil
+    }
+
+    private func peer(
+        _ changes: [(String, String)], sequence: [String]? = nil
+    ) async throws {
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: doc.docId, at: Date(),
+            device: "peer-mac", session: "peer", kind: .typingBurst,
+            changes: changes.map { .init(paragraphId: $0.0, prior: nil, next: $0.1) },
+            sequence: sequence, provenance: nil))
+    }
+
+    /// Merge, with `body` run inside the load's own suspension.
+    private func merge(whileLoading body: @escaping @MainActor () -> Void) async throws {
+        let doc = doc!
+        doc.opStore.invalidateTrust()
+        var merging = true, ranInside = false
+        let task = Task { @MainActor in ranInside = merging; body() }
+        try await doc.handleExternalLogChange()
+        merging = false
+        await task.value
+        XCTAssertTrue(ranInside, "premise: typed while the merge was suspended")
+    }
+
+    /// Run `body` inside the `nth` append from now.
+    private func duringAppend(_ nth: Int, _ body: @escaping @MainActor () -> Void) {
+        var n = 0
+        doc.opStore.beforeChainedAppendForTesting = {
+            n += 1
+            if n == nth { MainActor.assumeIsolated { body() } }
+        }
+    }
+
+    private func type(_ old: String, _ new: String) {
+        XCTAssertTrue(doc.displayText.contains(old), "premise: \(doc.displayText)")
+        doc.setFullText(doc.displayText.replacingOccurrences(of: old, with: new))
+    }
+
+    private func render(_ s: Deriver.DerivedState) -> String {
+        s.sequence.compactMap { s.paragraphs[$0] }.joined(separator: "\n\n")
+    }
+
+    /// Live paragraphs, display, the log's derive and a crash's reload agree,
+    /// and nothing is left that a later burst would change them with.
+    private func assertAll(
+        _ expected: String, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        XCTAssertEqual(doc.displayText, expected, "display", file: file, line: line)
+        XCTAssertEqual(
+            render(.init(paragraphs: doc.paragraphs, sequence: doc.sequence)), expected,
+            "live paragraphs", file: file, line: line)
+        XCTAssertEqual(Set(doc.paragraphs.keys), Set(doc.sequence), "no orphans", file: file, line: line)
+        let url = doc.url
+        func logged() async throws -> String {
+            render(Document.reconcile(derived: Deriver.deriveWithSequenceFallback(
+                ops: try await OpLogStore(projectURL: dir).load(docId: doc.docId))))
+        }
+        let log = try await logged()
+        XCTAssertEqual(log, expected, "the log's derive", file: file, line: line)
+        // The crash: nothing closed, the next launch loads.
+        let reloaded = try await Document.load(
+            url: url, device: "m", session: "crash", presenter: nil)
+        XCTAssertEqual(reloaded.displayText, expected, "after a crash", file: file, line: line)
+        try await doc.flushBurstNow()
+        let after = try await logged()
+        XCTAssertEqual(after, expected, "after the next burst", file: file, line: line)
+        XCTAssertTrue(doc.pending.isEmpty(), "pending", file: file, line: line)
+        await reloaded.close()
+    }
+
+    // MARK: - Suspended in the load
+
+    func test_load_typingInAParagraphTheMergeLeft() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[1], "Beta PEER.")])
+        try await merge { self.type("Alpha.", "Alpha typed.") }
+        try await assertAll("Alpha typed.\n\nBeta PEER.\n\nLast.")
+    }
+
+    /// Latest wins, and the line says what it replaced.
+    func test_load_typingInAParagraphTheMergeChanged() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = doc.sequence[1]
+        try await peer([(beta, "Beta PEER.")])
+        try await merge { self.type("Beta.", "Beta typed.") }
+        try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
+        let line = try XCTUnwrap(doc.opLogSnapshot.last { $0.changes.contains { $0.paragraphId == beta } })
+        XCTAssertEqual(line.changes, [.init(paragraphId: beta, prior: "Beta PEER.", next: "Beta typed.")])
+    }
+
+    /// The peer's new paragraph and the writer's both stay: the writer's line
+    /// carries the whole order and is the newest.
+    func test_load_typingANewParagraph() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let s = doc.sequence
+        try await peer([("pppp", "Peer new.")], sequence: [s[0], "pppp", s[1], s[2]])
+        try await merge { self.type("Beta.", "Beta.\n\nTyped new.") }
+        try await assertAll("Alpha.\n\nPeer new.\n\nBeta.\n\nTyped new.\n\nLast.")
+    }
+
+    func test_load_typingANewFirstParagraph() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[1], "Beta PEER.")])
+        try await merge { _ = self.doc.insertParagraph(after: nil, text: "Tail."); self.doc.reorder(
+            sequence: [self.doc.sequence[3]] + self.doc.sequence.prefix(3)) }
+        try await assertAll("Tail.\n\nAlpha.\n\nBeta PEER.\n\nLast.")
+    }
+
+    /// Typing the first words after an open, so the burst carries the order:
+    /// the order it carries holds the peer's paragraph.
+    func test_load_theFirstTypingAfterAnOpenKeepsThePeersParagraph() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let url = doc.url
+        await doc.close()
+        doc = try await Document.load(url: url, device: "m", session: "s2", presenter: nil)
+        XCTAssertTrue(doc._orderingDirty, "premise: the next burst carries the order")
+        let s = doc.sequence
+        try await peer([("pppp", "Peer new.")], sequence: s + ["pppp"])
+        try await merge { self.type("Alpha.", "Alpha typed.") }
+        try await assertAll("Alpha typed.\n\nBeta.\n\nLast.\n\nPeer new.")
+    }
+
+    func test_load_deletingAParagraph() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[0], "Alpha PEER.")])
+        try await merge { self.type("\n\nBeta.", "") }
+        try await assertAll("Alpha PEER.\n\nLast.")
+    }
+
+    /// Deleted through the API, which records the deletion as a change.
+    func test_load_deletingAParagraphTheMergeChanged() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = doc.sequence[1]
+        try await peer([(beta, "Beta PEER.")])
+        try await merge { self.doc.deleteParagraph(id: beta) }
+        try await assertAll("Alpha.\n\nLast.")
+    }
+
+    func test_load_reordering() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let s = doc.sequence
+        try await peer([("pppp", "Peer new.")], sequence: [s[0], "pppp", s[1], s[2]])
+        try await merge { self.doc.reorder(sequence: [s[2], s[1], s[0]]) }
+        try await assertAll("Last.\n\nBeta.\n\nAlpha.\n\nPeer new.")
+    }
+
+    /// The merge took the paragraph out while the writer was typing in it: the
+    /// words stay, where they were.
+    func test_load_typingInAParagraphTheMergeDeleted() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let s = doc.sequence
+        try await peer([], sequence: [s[0], s[2]])
+        try await merge { self.type("Beta.", "Beta typed.") }
+        try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
+    }
+
+    /// Control: a paragraph nobody typed in goes as the peer says.
+    func test_load_aPeersDeletionStandsBesideTyping() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let s = doc.sequence
+        try await peer([], sequence: [s[0], s[2]])
+        try await merge { self.type("Alpha.", "Alpha typed.") }
+        try await assertAll("Alpha typed.\n\nLast.")
+    }
+
+    /// The autosave fired inside the load: the file it wrote has the pre-merge
+    /// basis, and a crash after the merge must not read it as the newer copy.
+    func test_load_anAutosaveInsideTheLoadThenACrash() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let s = doc.sequence
+        try await peer([("pppp", "Peer new.")], sequence: s + ["pppp"])
+        let doc = doc!
+        doc.opStore.invalidateTrust()
+        var saved = false
+        let task = Task { @MainActor in
+            self.type("Alpha.", "Alpha typed.\n\nTyped new.")
+            doc.pending.setSequence(doc.sequence, basis: doc.currentFoldBasis)
+            try await doc.pending.flushToDisk()
+            saved = true
+        }
+        try await doc.handleExternalLogChange()
+        XCTAssertTrue(saved, "premise: mirrored while the merge was suspended")
+        try await task.value
+        try await assertAll("Alpha typed.\n\nTyped new.\n\nBeta.\n\nLast.\n\nPeer new.")
+    }
+
+    /// The real trigger: another Mac's record syncs in beside its line, so the
+    /// next read resolves the table again.
+    func test_load_aRegistryRecordArrivingIsTheSuspension() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let peersOp = doc.sequence[1]
+        try await peer([(peersOp, "Beta PEER.")])
+        let before = doc.opStore.trustResolutionCount
+        let folder = RegistryWriter.directoryURL(.devices, in: dir)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = try RegistryPresence.ensureDeviceRecord(
+            in: dir, identities: .softwareForTesting(), name: "Ren’s Mac", kind: .mac)
+        var typedInside = false, merging = true
+        let task = Task { @MainActor in typedInside = merging; self.type("Alpha.", "Alpha typed.") }
+        try await doc.handleExternalLogChange()
+        merging = false
+        await task.value
+        XCTAssertTrue(typedInside, "premise")
+        XCTAssertGreaterThan(doc.opStore.trustResolutionCount, before, "premise")
+        XCTAssertTrue(doc.displayText.contains("Alpha typed."), doc.displayText)
+    }
+
+    /// Typing twice, the second time after the merge: the editor holds the
+    /// merged text, so what is pending must not be overwritten by it.
+    func test_load_typingOnAfterTheMerge() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[1], "Beta PEER.")])
+        try await merge { self.type("Alpha.", "Alpha typed.") }
+        type("Beta PEER.", "Beta PEER, and more.")
+        try await doc.flushBurstNow()
+        try await assertAll("Alpha typed.\n\nBeta PEER, and more.\n\nLast.")
+    }
+
+    /// Control: nothing new on disk. The typing stays pending as it was, and
+    /// the merge writes nothing.
+    func test_load_aPureEchoLeavesTheTypingPending() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let before = doc.opLogMirrorCount
+        try await merge { self.type("Alpha.", "Alpha typed.") }
+        XCTAssertEqual(doc.displayText, "Alpha typed.\n\nBeta.\n\nLast.")
+        XCTAssertEqual(doc.opLogMirrorCount, before, "an echo flushes nothing")
+        XCTAssertEqual(doc.pending.snapshot().map(\.next), ["Alpha typed."])
+        try await doc.flushBurstNow()
+        try await assertAll("Alpha typed.\n\nBeta.\n\nLast.")
+    }
+
+    // MARK: - Suspended in the flush's append
+
+    func test_append_typingInTheParagraphBeingFlushed() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[1], "Beta PEER.")])
+        type("Alpha.", "Alpha one.")
+        duringAppend(1) { self.type("Alpha one.", "Alpha one two.") }
+        try await doc.handleExternalLogChange()
+        try await assertAll("Alpha one two.\n\nBeta PEER.\n\nLast.")
+    }
+
+    func test_append_aReturnBesideAFlush() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[1], "Beta PEER.")])
+        type("Alpha.", "Alpha one.")
+        duringAppend(1) { self.type("Alpha one.", "Alpha one.\n\nTyped new.") }
+        try await doc.handleExternalLogChange()
+        try await assertAll("Alpha one.\n\nTyped new.\n\nBeta PEER.\n\nLast.")
+    }
+
+    func test_append_aDeletionBesideAFlush() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[2], "Last PEER.")])
+        type("Alpha.", "Alpha one.")
+        duringAppend(1) { self.type("\n\nBeta.", "") }
+        try await doc.handleExternalLogChange()
+        try await assertAll("Alpha one.\n\nLast PEER.")
+    }
+
+    /// Control: the append lands, nothing is typed, the merge emits one burst.
+    func test_append_nothingTypedWritesNoSecondBurst() async throws {
+        try await open("Alpha.\n\nBeta.")
+        try await peer([(doc.sequence[1], "Beta PEER.")])
+        type("Alpha.", "Alpha one.")
+        let before = doc.opLogMirrorCount
+        try await doc.handleExternalLogChange()
+        XCTAssertEqual(doc.opLogMirrorCount, before + 2, "the burst and the peer's line")
+        try await assertAll("Alpha one.\n\nBeta PEER.\n\nLast.")
+    }
+
+    // MARK: - Suspended in the sweep (the last await before the display)
+
+    /// The peer deleted a paragraph with an open note, so the merge archives
+    /// the note. The writer types over what is on screen at that moment; the
+    /// peer's other change must not read as theirs to undo.
+    func test_sweep_typingWhileTheSweepArchives() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let s = doc.sequence
+        _ = try await doc.addAnnotation(kind: .comment, paragraphId: s[1], body: "n")
+        try await peer([(s[0], "Alpha PEER.")], sequence: [s[0], s[2]])
+        var inSweep = false
+        duringAppend(1) {
+            inSweep = true
+            self.type("Last.", "Last typed.")
+        }
+        try await doc.handleExternalLogChange()
+        XCTAssertTrue(inSweep, "premise: the sweep appended")
+        try await assertAll("Alpha PEER.\n\nLast typed.")
+    }
+
+    // MARK: - ⌘Z afterwards
+
+    /// The real editor: a keystroke inside the load, the update pass, then ⌘Z.
+    /// The stack is cleared because the buffer moved under it (ADR 0023 D1),
+    /// so ⌘Z takes nothing, and the two texts agree.
+    func test_undoAfterAMergeThatMovedTheText() async throws {
+        let h = try await EditorIntegrationHarness.withRealDocument(initialText: "Alpha.\n\nBeta.")
+        let d = h.document
+        dir = h.projectURL
+        doc = d
+        let store = OpLogStore(projectURL: h.projectURL)
+        for op in d._opLogMirror { try await store.append(op) }
+        try await peer([(d.sequence[0], "Alpha PEER.")])
+        let tv = h.harness.textView
+        tv.allowsUndo = true
+        d.opStore.invalidateTrust()
+        var merging = true, inside = false
+        let task = Task { @MainActor in
+            inside = merging
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            tv.insertText(" typed", replacementRange: tv.selectedRange())
+        }
+        try await d.handleExternalLogChange()
+        merging = false
+        await task.value
+        XCTAssertTrue(inside, "premise")
+        func pump() {
+            let keep = d.consumeUndoCoherentApplyFlag()
+            if tv.string != d.displayText {
+                h.harness.coordinator.applyExternalText(d.displayText, preserveUndoStack: keep)
+            }
+        }
+        pump()
+        XCTAssertEqual(tv.string, "Alpha PEER.\n\nBeta. typed")
+        tv.undoManager?.undo()
+        pump()
+        XCTAssertEqual(tv.string, "Alpha PEER.\n\nBeta. typed")
+        XCTAssertEqual(d.displayText, tv.string)
+        try await assertAll("Alpha PEER.\n\nBeta. typed")
+    }
+}

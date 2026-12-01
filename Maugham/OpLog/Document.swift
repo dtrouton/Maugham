@@ -695,7 +695,7 @@ public final class Document {
 
     /// The one way an ordering change is recorded: both flags and the
     /// generation, together.
-    private func markOrderingChanged() {
+    internal func markOrderingChanged() {
         _orderingDirty = true
         _orderingChangedSinceLoad = true
         _orderingGeneration &+= 1

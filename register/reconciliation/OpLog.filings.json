@@ -211,16 +211,27 @@
   "violation_or_enhancement": "neither"
  },
  {
+  "claim_id": "M9-OL-028",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-24",
+  "clause_that_reaches_it": "THE WORK — the prose, the screenplay, the thing being created — is protected AT ALL COSTS and is version-controlled: every change to it is retained.",
+  "why_in_scope": "A keystroke, a Return, a delete or a reorder in a manuscript is a change to THE WORK. Before the fix a merge threw away the ones made while it was suspended. The claim is that every such change stays in the live text and reaches the op log.",
+  "intent_expressed_when": "earlier — RULING-24, ratified before this code changed; the fix keeps an existing promise",
+  "call_path": "another device's line and registry record sync in → NSFilePresenter → Document.handleExternalLogChange → OpLogStore.trust() suspends → the writer types → the merge assigns the state it loaded",
+  "violation_or_enhancement": "neither"
+ },
+ {
   "_summary": {
-   "reached": 19,
-   "complies": 19,
+   "reached": 20,
+   "complies": 20,
    "violates": 0,
    "no_ruling": 4,
-   "total": 23,
+   "total": 24,
    "coverage": "83%",
    "by_ruling": {
     "RULING-24": [
-     "M9-OL-027"
+     "M9-OL-027",
+     "M9-OL-028"
     ],
     "RULING-52": [
      "M9-OL-004",

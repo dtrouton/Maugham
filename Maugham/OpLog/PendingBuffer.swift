@@ -96,6 +96,16 @@ public final class PendingBuffer {
         buffer[paragraphId] = .init(paragraphId: paragraphId, prior: priorToKeep, next: next)
     }
 
+    /// The text underneath moved (a merge): each entry's `prior` becomes what
+    /// the merged log says, and an entry it already says is forgotten.
+    public func rebase(onto merged: [String: String]) {
+        for (id, change) in buffer {
+            let prior = merged[id]
+            buffer[id] = prior == change.next
+                ? nil : .init(paragraphId: id, prior: prior, next: change.next)
+        }
+    }
+
     public func snapshot() -> [Op.ParagraphChange] {
         // Sort by paragraphId for deterministic output.
         return buffer.values.sorted { $0.paragraphId < $1.paragraphId }

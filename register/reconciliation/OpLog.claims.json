@@ -366,5 +366,22 @@
   "evidence": {
    "property_test": null
   }
+ },
+ {
+  "claim_id": "M9-OL-028",
+  "scope": "Document.handleExternalLogChange — a change made while the merge is suspended",
+  "kind": "POSTCONDITION",
+  "statement": "A merge never discards what the writer types, makes, deletes or reorders while it is suspended: in the append of the burst it flushes, in the load (`OpLogStore.trust()` resolves off the main actor whenever the registry moved), or in the orphan sweep. Past the echo guard the merged state is assigned with the buffer's text over it and the order rebased (`Document.rebasedOrder`: the merged order, less what the writer deleted since the merge began, plus what they made, and plus a paragraph the merge dropped while they were typing in it; where they reordered, the live order is the frame), with no suspension between reading the buffer and assigning. Each pending entry's `prior` becomes the merged text and an entry the merged log already says is forgotten (`PendingBuffer.rebase`). The sweep runs after the display is published, so text typed in it is typed over the merged text. Then, when anything is pending or the order changed, one burst is flushed, so the log's derive and a crash's reload agree with the live text; its order holds both hands' paragraphs. Two devices' edits to one paragraph are latest-wins, as they are for typing before the flush. A pure echo changes nothing: the typing stays pending and nothing is written. With nothing typed, the merge writes no second burst. Not claimed: typing that was un-bursted BEFORE the merge is flushed with the order as it was then, so a paragraph a peer added that this Mac had not read can drop out of the order (unchanged by this); a peer whose clock is ahead still sorts after this Mac's later burst (opId order, unchanged)",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/MergeTypingTests.swift: test_load_typingInAParagraphTheMergeLeft, test_load_typingInAParagraphTheMergeChanged, test_load_typingANewParagraph, test_load_typingANewFirstParagraph, test_load_theFirstTypingAfterAnOpenKeepsThePeersParagraph, test_load_deletingAParagraph, test_load_deletingAParagraphTheMergeChanged, test_load_reordering, test_load_typingInAParagraphTheMergeDeleted, test_load_aPeersDeletionStandsBesideTyping, test_load_anAutosaveInsideTheLoadThenACrash, test_load_aRegistryRecordArrivingIsTheSuspension, test_load_typingOnAfterTheMerge, test_load_aPureEchoLeavesTheTypingPending, test_append_typingInTheParagraphBeingFlushed, test_append_aReturnBesideAFlush, test_append_aDeletionBesideAFlush, test_append_nothingTypedWritesNoSecondBurst, test_sweep_typingWhileTheSweepArchives, test_undoAfterAMergeThatMovedTheText"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — the coordinator's call, hardening batch 3 Task 1c, not Denver's",
+  "reachability": "RACE, LIVE — the load: a line and a registry record syncing in together while the writer types (the trust table is resolved in a detached task; run for real in the tests). The appends do not suspend in today's store: those cases are entered through its test seam",
+  "evidence": {
+   "property_test": null
+  },
+  "fix_history": "Released builds broke it: `paragraphs` and `sequence` were assigned unconditionally from the loaded ops. Text typed in the load left the screen and stayed only in the pending buffer, where the writer's next keystroke in that paragraph overwrote it; a new, deleted or moved paragraph was lost from the order for good"
  }
 ]

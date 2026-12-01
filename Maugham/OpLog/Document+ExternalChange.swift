@@ -64,6 +64,8 @@ extension Document {
         // behind the reader's back — the real open is how a fixed file lands.
         if rejectMutationIfNotWritable("handleExternalLogChange") { return }
         await externalLogChangeWillBegin?()
+        // What the writer's order was before anything below could suspend.
+        let sequenceAtStart = self.sequence
         // Flush any un-bursted local work BEFORE the merge (E3a). This
         // re-derives purely from the on-disk ops, so anything that hasn't
         // reached a burst boundary would otherwise be silently discarded the
@@ -194,8 +196,32 @@ extension Document {
         let state = Document.reconcile(
             derived: Deriver.deriveWithSequenceFallback(ops: ops))
         let priorSequence = self.sequence
-        self.paragraphs = state.paragraphs
-        self.sequence = state.sequence
+        // **The writer may have typed while this was suspended** (the flush's
+        // append; the load, whose trust table resolves off the main actor when
+        // the registry moved). Those changes are in the buffer, the order and
+        // nowhere else, so they are put back over the merged state here, with
+        // no suspension between the read of them and the assignment, and
+        // flushed below. Newest wins, as it does for typing before the flush;
+        // the order keeps both hands' changes, so the burst that carries it
+        // does not drop a paragraph the peer has just added.
+        let typed = pending.snapshot()
+        var paragraphs = state.paragraphs
+        let sequence = Document.rebasedOrder(
+            base: sequenceAtStart, live: priorSequence, merged: state.sequence,
+            edited: Set(typed.map(\.paragraphId)))
+        if sequence != state.sequence {
+            for id in Set(state.sequence).subtracting(sequence) {
+                paragraphs.removeValue(forKey: id)
+            }
+            markOrderingChanged()
+        }
+        let inOrder = Set(sequence)
+        for change in typed where inOrder.contains(change.paragraphId) {
+            paragraphs[change.paragraphId] = change.next
+        }
+        pending.rebase(onto: state.paragraphs)
+        self.paragraphs = paragraphs
+        self.sequence = sequence
         // External op-log changes (cross-Mac sync) can shrink sequence —
         // flag a sweep so any annotations on now-removed paragraphs get
         // auto-archived on the next burst.
@@ -233,16 +259,6 @@ extension Document {
         // reason — a peer's paragraph edit changes no count.
         if newOps.contains(where: { Document.isAnnotationOpKind($0.kind) }) {
             announceAnnotationsChanged()
-        }
-
-        // Sweep only when a paragraph genuinely disappeared (flagged above
-        // by comparing priorSequence to the merged-state sequence). For
-        // cross-Mac sync that only adds new ops without dropping paragraphs,
-        // no sweep is needed — and avoiding it prevents the false-archive
-        // cascade when sequence reconstruction differs from the live view.
-        if let reason = _pendingSweep {
-            await sweepOrphanedAnnotations(reason: reason)
-            _pendingSweep = nil
         }
 
         // No conflict UI for log merge. Just publish the new state.
@@ -292,6 +308,55 @@ extension Document {
         // callback, and `handleExternalDiskChange`'s echo guard
         // (`lastDiskEcho.isOurOwn`) absorbs it.
         if rendersOnItsOwnAccount { autosaveScheduler.schedule(()) }
+
+        // Sweep only when a paragraph genuinely disappeared (flagged above
+        // by comparing priorSequence to the merged-state sequence). For
+        // cross-Mac sync that only adds new ops without dropping paragraphs,
+        // no sweep is needed — and avoiding it prevents the false-archive
+        // cascade when sequence reconstruction differs from the live view.
+        //
+        // AFTER the display: the sweep's appends are awaits, and text typed
+        // over a display the merge had not reached yet would read as the
+        // writer undoing the peer's change.
+        if let reason = _pendingSweep {
+            await sweepOrphanedAnnotations(reason: reason)
+            _pendingSweep = nil
+        }
+
+        // What was typed during the suspensions above, in the log now: the
+        // pending file an autosave wrote meanwhile has the pre-merge basis,
+        // and a crash would load it as stale, without its order.
+        if !pending.isEmpty() || _orderingChangedSinceLoad {
+            try await flushBurstNow()
+        }
+    }
+
+    /// **The order after a merge, with the writer's own changes since `base`
+    /// kept** (pure). The merged order, less what they deleted, plus what they
+    /// made — and plus a paragraph the merge dropped while they were typing in
+    /// it (`edited`) — each after its live predecessor. Where they reordered,
+    /// the live order is the frame and the peer's new paragraphs are placed
+    /// into it the same way. `merged` itself when they changed nothing.
+    internal nonisolated static func rebasedOrder(
+        base: [String], live: [String], merged: [String], edited: Set<String>
+    ) -> [String] {
+        let inBase = Set(base), inLive = Set(live), inMerged = Set(merged)
+        let theirs = merged.filter { inLive.contains($0) || !inBase.contains($0) }
+        let mine = live.filter {
+            inMerged.contains($0) || !inBase.contains($0) || edited.contains($0)
+        }
+        let reordered = base.filter(inLive.contains) != live.filter(inBase.contains)
+        var order = reordered ? mine : theirs
+        var placed = Set(order)
+        var after: String?
+        for id in reordered ? theirs : mine {
+            if placed.insert(id).inserted {
+                let at = after.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+                order.insert(id, at: at)
+            }
+            after = id
+        }
+        return order
     }
 
     /// **May a re-read or a load re-render the `.md` when nobody typed?**
