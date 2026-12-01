@@ -791,19 +791,30 @@
   }
  },
  {
+  "claim_id": "M5-AN-095",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-20",
+  "clause_that_reaches_it": "We trust the writer to know what they want, and we do our best to honour it. Where their intent is unclear, we default SAFE.",
+  "why_in_scope": "A Revert on another device is the writer's own instruction, given after the accept. Emitting the accept's text a second time undid it with nobody asking.",
+  "intent_expressed_when": "earlier — RULING-20, ratified before this code changed",
+  "call_path": "Accept here → another device's Revert syncs in → NSFilePresenter → Document.handleExternalLogChange → flushBurstNow",
+  "violation_or_enhancement": "neither"
+ },
+ {
   "_summary": {
-   "reached": 34,
-   "complies": 34,
+   "reached": 35,
+   "complies": 35,
    "violates": 0,
    "no_ruling": 48,
-   "total": 82,
-   "coverage": "41%",
+   "total": 83,
+   "coverage": "42%",
    "by_ruling": {
     "RULING-1": [
      "M5-AN-006"
     ],
     "RULING-20": [
-     "M5-AN-094"
+     "M5-AN-094",
+     "M5-AN-095"
     ],
     "RULING-22": [
      "M5-AN-019",

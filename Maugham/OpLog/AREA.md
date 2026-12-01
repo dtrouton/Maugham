@@ -108,7 +108,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **`OpKind` is closed and its switches carry no `default:`**; adding a case is a schema decision (bump `ProjectManifest.currentSchemaVersion`, per the type's SCHEMA CONTRACT note). See the recipe.
 - **`SynthesisSource` is a typed enum: read the enum, not a list in prose** (tripwire 12). Adding a case bumps `ProjectManifest.currentSchemaVersion`.
 - **No merge changes a paragraph to settle a note; a reject beating an accept makes it write nothing** (`AnnotationConvergenceTests`). `Deriver.appliesToManuscript` admits `.claudeReject` for a retired repair's lines.
-- **A suggestion already in the text is accepted status-only** (R-B): `SuggestionSplice.planAccept`; Revert reads `newestAppliedAccept`; Annotations claims pin both.
+- **A suggestion already in the text is accepted status-only** (R-B): `SuggestionSplice.planAccept`; Revert reads `newestAppliedAccept`. No burst re-emits either (`PendingBuffer.forget`).
 
 ### Chain, identity and seals
 - **Verification never refuses to open a book.** A load classifies every line and applies what it can account for; provenance, never a lock.

@@ -96,6 +96,14 @@ public final class PendingBuffer {
         buffer[paragraphId] = .init(paragraphId: paragraphId, prior: priorToKeep, next: next)
     }
 
+    /// The paragraph's text is in the log by another line (an accept's or a
+    /// revert's, whose `next` is the whole paragraph), so no burst may emit it
+    /// again, nor the older text it was made from. Typing after it records
+    /// afresh, with that text as its `prior`.
+    public func forget(paragraphId: String) {
+        buffer[paragraphId] = nil
+    }
+
     /// The text underneath moved (a merge): each entry's `prior` becomes what
     /// the merged log says, and an entry it already says is forgotten.
     public func rebase(onto merged: [String: String]) {

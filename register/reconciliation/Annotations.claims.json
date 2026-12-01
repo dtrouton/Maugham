@@ -1530,5 +1530,22 @@
    "property_test": null
   },
   "fix_history": "Split from M5-AN-057 on 2026-12-01. Released builds broke it: RULING-33's repair took `live == accept.next` as proof that the accept put the words there. Fixed by removing the repair, 3c56ae42"
+ },
+ {
+  "claim_id": "M5-AN-095",
+  "scope": "Document.acceptAnnotation / Document.revertAcceptedAnnotation / PendingBuffer.forget",
+  "kind": "POSTCONDITION",
+  "statement": "an accept's or a revert's text is written once, by its own line. Neither records its paragraph in the pending buffer, and both forget what the buffer held for it (text typed and not yet bursted, which is in the line's `prior`), so no burst, merge flush or close emits the accepted or restored text again, or older text over it. So a peer's Revert that arrives after this Mac's accept, before or after the burst, stands in the live text, on screen, in the log's derive and after a crash; and a peer's accept after this Mac's revert. Typing in that paragraph afterwards is bursted with the accepted (or restored) text as its `prior`. Other paragraphs' typing, and a new paragraph's place in the order, stay pending. Accept, ⌘Z and ⇧⌘Z write no burst for the paragraph. A crash is recovered from the accept's own line; an autosave's older file does not fold over it. The line is sealed at the next burst pause, as before, though there is nothing to emit (`flushBurstNow` seals whether or not it emitted)",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/AcceptNotReemittedTests.swift: test_acceptThenAPeersRevert_theRevertStands, test_revertThenAPeersAccept_theAcceptStands, test_acceptThenTheBurst_thenAPeersOlderRevertArrives, test_accept_typing_thenAPeersLine_keepsTheTypingWithItsPrior, test_revert_typing_hasItsPrior, test_typing_accept_theOlderTextIsNotEmittedOverTheAccept, test_accept_leavesOtherTypingPending, test_acceptOverAParagraphNoBurstCarried_keepsItsPlace, test_accept_thenACrashBeforeAnything, test_typing_autosave_accept_thenACrash, test_accept_autosave_aPeersRevert_thenACrash, test_accept_thenAClose_writesTheAcceptAlone, test_undoAndRedoOfTheAccept_thenAPeersRevert, test_theNextBurstStillSealsTheAccept"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — the coordinator's call, hardening batch 3 Task 1c, not Denver's",
+  "reachability": "LIVE — accept here, then another device's Revert syncs in before this Mac's burst (30 s idle, 90 s max), or is stamped before it and syncs in later",
+  "evidence": {
+   "property_test": null
+  },
+  "fix_history": "Released builds broke it: both recorded the paragraph in `pending`, so the merge's own flush, a burst or a close emitted the text again with the newest opId, and the note read open over the accepted words (or accepted over the original)"
  }
 ]

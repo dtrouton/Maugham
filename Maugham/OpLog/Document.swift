@@ -1811,27 +1811,32 @@ public final class Document {
             // unconditionally on burst; the cache rebuilds lazily on the next
             // `tasks(filter:)` read.
             invalidateTasksCache()
-            // Seal what this burst just wrote (signed op log P1, spec §4.3's
-            // third trigger — a burst IS "typing followed by idle"). One
-            // signature over the whole run since the last seal, so the tail
-            // this device wrote is not merely chained (tamper-EVIDENT) but
-            // signed. Best-effort by construction: `sealChain` answers false
-            // rather than throwing on a device with no key and on a file with
-            // nothing new, and a genuine failure is LOGGED and dropped —
-            // sealing is maintenance, and it must never cost the writer the
-            // burst that has already landed. Enclave signing is ~4.5 ms once
-            // per burst, which is the accepted price — and it stays ONE
-            // signature because `sealChain` decides from its own
-            // `linesSinceSeal` counters (the whole-branch review's I1). A
-            // burst wrote into the writer's file, so the writer's file is what
-            // is read, verified and signed; the assistant's and the
-            // translator's are not opened at all.
-            do {
-                _ = try await opStore.sealChain(docId: docId)
-            } catch {
-                documentLog.error(
-                    "burst seal failed for \(self.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            }
+        }
+
+        // Seal what this burst just wrote (signed op log P1, spec §4.3's
+        // third trigger — a burst IS "typing followed by idle"). One
+        // signature over the whole run since the last seal, so the tail
+        // this device wrote is not merely chained (tamper-EVIDENT) but
+        // signed. Best-effort by construction: `sealChain` answers false
+        // rather than throwing on a device with no key and on a file with
+        // nothing new, and a genuine failure is LOGGED and dropped —
+        // sealing is maintenance, and it must never cost the writer the
+        // burst that has already landed. Enclave signing is ~4.5 ms once
+        // per burst, which is the accepted price — and it stays ONE
+        // signature because `sealChain` decides from its own
+        // `linesSinceSeal` counters (the whole-branch review's I1). A
+        // burst wrote into the writer's file, so the writer's file is what
+        // is read, verified and signed; the assistant's and the
+        // translator's are not opened at all.
+        //
+        // Asked even when there was nothing to emit: an accept's line is not
+        // re-emitted, and it is sealed at this pause all the same. With no
+        // line unsealed it asks the counters and stops.
+        do {
+            _ = try await opStore.sealChain(docId: docId)
+        } catch {
+            documentLog.error(
+                "burst seal failed for \(self.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
 
         // Annotation maintenance — two separate gates:

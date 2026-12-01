@@ -641,9 +641,9 @@ extension Document {
         // displayText are distinct surfaces driving distinct views.
         if kind == .suggestedChange, let change = changes.first {
             paragraphs[change.paragraphId] = change.next
-            pending.recordChange(
-                paragraphId: change.paragraphId,
-                prior: change.prior, next: change.next)
+            // The op above is this text's one line: a burst emitting it again
+            // would override a peer's Revert that arrived in between.
+            pending.forget(paragraphId: change.paragraphId)
             burstScheduler.recordActivity()
             autosaveScheduler.schedule(())
 
@@ -888,7 +888,7 @@ extension Document {
         }
 
         paragraphs[pid] = restored
-        pending.recordChange(paragraphId: pid, prior: currentText, next: restored)
+        pending.forget(paragraphId: pid)   // the op above is its one line, as in accept
         burstScheduler.recordActivity()
         autosaveScheduler.schedule(())
 
