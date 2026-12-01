@@ -396,7 +396,7 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 * superseded verdict:* RATIFIED_FROM_OPTIONS
 
-*withdrawn:* WITHDRAWN 2026-12-01 (Denver). The statement is kept as ruled and no longer binds: no merge writes a line or changes a paragraph to settle a note. A reject that beats an accept leaves the note rejected and the words in the text until the writer takes them out. The repair this ruling authorised was removed; it could not tell the writer's typing from the accept's own text. No ruling replaces it.
+*withdrawn:* WITHDRAWN 2026-12-01 (Denver). The statement is kept as ruled and no longer binds: no merge changes a paragraph to settle a note, and a reject that beats an accept makes the merge write nothing. Such a reject leaves the note rejected and the words in the text until the writer takes them out. The repair this ruling authorised was removed; it could not tell the writer's typing from the accept's own text. No ruling replaces it.
 
 *withdrawal basis:* Denver, 2026-12-01: 'this feels like we are maybe getting into an area where something is maybe clashing in intent', then 'yes' to removing the repair. The removal is a ratified option (the agent's option text, Denver's yes): RULING-25's weaker basis, not a verbatim ruling. Weigh it accordingly. Design: docs/superpowers/specs/2026-12-01-remove-reject-repair-design.md.
 

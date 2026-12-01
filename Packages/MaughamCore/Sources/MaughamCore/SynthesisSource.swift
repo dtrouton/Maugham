@@ -22,8 +22,9 @@ public enum SynthesisSource: String, Codable, Equatable, Hashable, Sendable {
     /// merge (withdrawn 2026-12-01: no merge changes the manuscript to settle
     /// a note). Old logs hold such lines and older Macs still write them, so
     /// they decode, fold, and History words them apart: the paragraph moved
-    /// and no gesture of the writer's moved it. Distinct from `.useCloudResolution` (the `.md` conflict path, which
-    /// is about bytes on disk rather than a lifecycle race).
+    /// and no gesture of the writer's moved it. Distinct from
+    /// `.useCloudResolution` (the `.md` conflict path, which is about bytes on
+    /// disk rather than a lifecycle race).
     case rejectConvergence = "reject_convergence"
 
     /// **A crashed session's pending buffer, folded in by the LOAD** (signed op

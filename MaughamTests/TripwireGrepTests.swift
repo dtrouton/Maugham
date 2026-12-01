@@ -10858,13 +10858,121 @@ final class TripwireGrepTests: XCTestCase {
             + offenders.joined(separator: "\n"))
     }
 
-    // MARK: - No merge settles a note in the text (RULING-33 withdrawn)
+    // MARK: - No merge changes a paragraph to settle a note (RULING-33 withdrawn)
+    //
+    // A reject writes no words. Every production line that could build a
+    // `claudeReject` is pinned below, with the bodies that give it its empty
+    // changes, so a reject carrying text cannot come back unstamped; and the
+    // retired repair's stamp is read, never written.
+    //
+    // What this cannot catch: a merge that takes words out with another kind
+    // (a `claudeAcceptRevert`, a typing burst, a restore), or one that reaches
+    // a reject through a kind computed elsewhere or the two indirect restores'
+    // variable. `AnnotationConvergenceTests` catches those by behaviour: the
+    // merged log holds the peer's lines and no others, and the text stands.
 
-    /// A line naming `rejectConvergence` other than to compare with it. The
-    /// stamp is read (History words an old repair line apart) and never
-    /// written: no production code settles a note by changing the manuscript.
+    private static let rejectRoots = ["Maugham", "MaughamPhone", "Packages/MaughamCore/Sources"]
+
+    /// The lines that BUILD a reject, one per app door.
+    static let rejectConstructionSites = [
+        "Document+Annotations.swift: kind: .claudeReject,",  // rejectAnnotation → appendLifecycleOp
+        "AnnotationWriter.swift: return makeLifecycleOp(for: annotation, kind: .claudeReject, changes: [], userResponse: reason)",
+        "FigureAnnotationOps.swift: lifecycle(.claudeReject, annotationId, stamp, userResponse: reason)",
+    ]
+
+    /// The two ⌘Z restores that put a rejection back, each through
+    /// `appendLifecycleOp`: withdraw's undo, and `registerResolutionUndo`'s.
+    static let indirectRejectRestores = [
+        "Document+Annotations.swift: case .rejected: .claudeReject",
+        "Document+Annotations.swift: case .rejected: kind = .claudeReject",
+    ]
+
+    /// Lines naming the kind outside a `case` pattern that build nothing.
+    static let rejectMentions = [
+        "OpKind.swift: case claudeReject = \"claude_reject\"",  // the declaration
+        "Document+Annotations.swift: case .rejected: undoneKind = .claudeReject",  // which reopen
+        "AnnotationWriter.swift: case .rejected: undone = .claudeReject",  // which reopen
+        // Continuation lines of a multi-line pattern or kind list.
+        "Document+Annotations.swift: .claudeAccept, .claudeReject, .claudeArchive, .claudeAcceptRevert,",
+        "RewindWindow.swift: .claudeReject, .claudeArchive,",
+        "HistoryRow.swift: .claudeQuery, .claudeCraftNote, .claudeReject, .claudeArchive,",
+        "HistoryPane.swift: .claudeAcceptRevert, .claudeReject, .claudeArchive,",
+        "Permit.swift: .claudeAccept, .claudeAcceptRevert, .claudeReject:",
+        "Permit.swift: .claudeAccept, .claudeAcceptRevert, .claudeReject, .claudeArchive,",
+        "Deriver.swift: .claudeReject:",
+        "SuggestionSplice.swift: .claudeReject where !op.changes.isEmpty:",
+        "FigureRestoreNotePlan.swift: .claudeAccept, .claudeAcceptRevert, .claudeReject, .claudeArchive,",
+    ]
+
+    /// Every code line naming the kind (or its raw value) other than as a
+    /// `case` pattern or a comparison, as `file: line`.
+    private static func rejectLines(in dir: URL) throws -> [String] {
+        guard let walker = SourceTreeCache.enumerator(at: dir) else { return [] }
+        var found: [String] = []
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            for raw in try SourceTreeCache.text(url).components(separatedBy: "\n")
+            where !admissionExcludeLine(raw) {
+                let line = raw.trimmingCharacters(in: .whitespaces)
+                var rest = line
+                if line.hasPrefix("case .") {
+                    rest = line.firstIndex(of: ":").map { String(line[$0...]) } ?? ""
+                }
+                rest = rest.replacingOccurrences(of: "== .claudeReject", with: "")
+                    .replacingOccurrences(of: "!= .claudeReject", with: "")
+                if rest.contains("claudeReject") || rest.contains("claude_reject") {
+                    found.append("\(url.lastPathComponent): \(line)")
+                }
+            }
+        }
+        return found
+    }
+
+    /// The code lines mentioning `changes` in the first function in `text`
+    /// whose declaration contains `declaration`, signature included.
+    private static func changesLines(of declaration: String, in text: String) -> [String]? {
+        guard let start = text.range(of: declaration),
+              let end = text.range(of: "\n    }\n", range: start.upperBound..<text.endIndex)
+        else { return nil }
+        return text[start.lowerBound..<end.upperBound].components(separatedBy: "\n")
+            .filter { !admissionExcludeLine($0) && $0.contains("changes") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    func test_everyLineThatCanBuildARejectIsPinned() throws {
+        var found: [String] = []
+        for root in Self.rejectRoots {
+            found += try Self.rejectLines(in: repoRoot.appendingPathComponent(root))
+        }
+        XCTAssertEqual(
+            found.sorted(),
+            (Self.rejectConstructionSites + Self.indirectRejectRestores + Self.rejectMentions).sorted(),
+            "The production lines naming `.claudeReject` moved. A new CONSTRUCTION site must carry no "
+            + "changes (RULING-33 withdrawn: no reject changes the text); a list or pattern goes in "
+            + "`rejectMentions`.")
+    }
+
+    func test_theRejectBuildersWriteNoChanges() throws {
+        for (file, declaration, expected) in [
+            ("Maugham/OpLog/Document+Annotations.swift", "func appendLifecycleOp(",
+             ["kind: kind, changes: [], sequence: nil,"]),
+            ("MaughamPhone/Annotations/AnnotationWriter.swift", "func makeReject(",
+             ["return makeLifecycleOp(for: annotation, kind: .claudeReject, changes: [], userResponse: reason)"]),
+            ("Packages/MaughamCore/Sources/MaughamCore/Table/FigureAnnotationOps.swift",
+             "func lifecycle(",
+             ["device: stamp.device, session: stamp.session, kind: kind, changes: [],"]),
+        ] {
+            let text = try SourceTreeCache.text(repoRoot.appendingPathComponent(file))
+            XCTAssertEqual(Self.changesLines(of: declaration, in: text), expected,
+                           "\(declaration)…) in \(file) must build its line with no changes and take none")
+        }
+    }
+
+    /// A line naming `rejectConvergence` other than to compare with it, or to
+    /// declare it in the enum.
     private static func writesRejectConvergence(_ line: String) -> Bool {
-        guard !admissionExcludeLine(line) else { return false }
+        guard !admissionExcludeLine(line),
+              line.trimmingCharacters(in: .whitespaces)
+                != "case rejectConvergence = \"reject_convergence\"" else { return false }
         let rest = line
             .replacingOccurrences(of: "== .rejectConvergence", with: "")
             .replacingOccurrences(of: "!= .rejectConvergence", with: "")
@@ -10876,31 +10984,67 @@ final class TripwireGrepTests: XCTestCase {
     }
 
     func test_noProductionCodeWritesRejectConvergence() throws {
-        for dir in ["Maugham", "MaughamPhone"] {
+        for root in Self.rejectRoots {
             XCTAssertEqual(
-                try rejectConvergenceWriters(in: repoRoot.appendingPathComponent(dir)), [],
-                "Something in \(dir) writes `.rejectConvergence`. RULING-33's repair was removed "
-                + "2026-12-01: no merge changes the manuscript to settle a note.")
+                try rejectConvergenceWriters(in: repoRoot.appendingPathComponent(root)), [],
+                "Something in \(root) writes `.rejectConvergence`. RULING-33's repair was removed "
+                + "2026-12-01: no merge changes a paragraph to settle a note.")
         }
-        // Control: the read the stamp is kept for is there to be seen.
+        // Controls: the read and the declaration are there to be seen.
         XCTAssertFalse(try grepSwift(in: sourceDir, patterns: ["== .rejectConvergence"]).isEmpty)
+        XCTAssertFalse(try grepSwift(
+            in: repoRoot.appendingPathComponent("Packages/MaughamCore/Sources"),
+            patterns: ["case rejectConvergence"]).isEmpty)
     }
 
-    func test_theRejectConvergenceCensusCatchesAPlantedWriter() throws {
-        let dir = TestTemp.root.appendingPathComponent("tripwire-reject-convergence-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    func test_theRejectCensusCatchesPlantedOffenders() throws {
+        let dir = TestTemp.root.appendingPathComponent("tripwire-reject-\(UUID().uuidString)")
+        let core = dir.appendingPathComponent("Packages/MaughamCore/Sources/MaughamCore")
+        try FileManager.default.createDirectory(at: core, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Controls: reads, comments and the stamp's declaration pass.
         try """
-        // a comment naming .rejectConvergence
+        // a comment naming .claudeReject and .rejectConvergence
+        case .claudeAccept, .claudeReject: return true
+        guard op.kind == .claudeReject else { return }
+        case rejectConvergence = "reject_convergence"
         return op.provenance?.synthesisSource == .rejectConvergence
         """.write(to: dir.appendingPathComponent("Reader.swift"), atomically: true, encoding: .utf8)
-        XCTAssertEqual(try rejectConvergenceWriters(in: dir), [], "control: a read and a comment pass")
+        XCTAssertEqual(try Self.rejectLines(in: dir), [])
+        XCTAssertEqual(try rejectConvergenceWriters(in: dir), [])
+
+        // An unstamped reject carrying text, and one in Core by its raw value.
         try """
-        synthesisSource: .rejectConvergence,
+        let op = Op(opId: id, kind: .claudeReject, changes: [back], sequence: nil)
+        case .rejected: build(.claudeReject, changes: [back])
+        """.write(to: dir.appendingPathComponent("Unstamped.swift"), atomically: true, encoding: .utf8)
+        try """
+        Op(opId: id, kind: OpKind(rawValue: "claude_reject")!, changes: [back])
+        """.write(to: core.appendingPathComponent("InCore.swift"), atomically: true, encoding: .utf8)
+        let planted = try Self.rejectLines(in: dir)
+        XCTAssertEqual(planted.count, 3, "\(planted)")
+        XCTAssertTrue(planted.contains { $0.hasPrefix("InCore.swift: ") })
+
+        // The stamp, in Core too.
+        try """
         let s = SynthesisSource(rawValue: "reject_convergence")
         let t = op.source == .rejectConvergence ? SynthesisSource.rejectConvergence : nil
-        """.write(to: dir.appendingPathComponent("Writer.swift"), atomically: true, encoding: .utf8)
-        XCTAssertEqual(try rejectConvergenceWriters(in: dir).count, 3)
+        """.write(to: core.appendingPathComponent("Stamp.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try rejectConvergenceWriters(in: dir).count, 2)
+
+        // A builder that takes or writes changes is not the pinned body.
+        let clean = "    func appendLifecycleOp(\n        kind: OpKind\n    ) {\n"
+            + "        // changes: a comment\n        kind: kind, changes: [], sequence: nil,\n    }\n"
+        XCTAssertEqual(Self.changesLines(of: "func appendLifecycleOp(", in: clean),
+                       ["kind: kind, changes: [], sequence: nil,"])
+        for offender in [
+            clean.replacingOccurrences(of: "kind: OpKind\n", with: "kind: OpKind,\n        changes: [Op.ParagraphChange] = []\n"),
+            clean.replacingOccurrences(of: "changes: []", with: "changes: back"),
+        ] {
+            XCTAssertNotEqual(Self.changesLines(of: "func appendLifecycleOp(", in: offender),
+                              ["kind: kind, changes: [], sequence: nil,"])
+        }
     }
 
     // MARK: - One table (P3a Task 10, spec §2, §4.2)

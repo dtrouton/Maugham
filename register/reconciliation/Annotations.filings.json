@@ -470,7 +470,7 @@
  {
   "claim_id": "M5-AN-057",
   "outcome": "NO_RULING_REACHES",
-  "reason": "RULING-33 was the ruling this claim was filed under, and it was withdrawn on 2026-12-01: Denver, 'this feels like we are maybe getting into an area where something is maybe clashing in intent', then 'yes' to removing the repair (a ratified option: the weaker basis). No ruling replaces it. RULING-59 reaches the next Accept (M5-AN-076), not the merge. Whether a note may read rejected while its words are in the text is left to the collaboration milestone (docs/superpowers/notes/2026-12-01-suggestion-intent-analysis.md).",
+  "reason": "RULING-33 was the ruling this claim was filed under, and it was withdrawn on 2026-12-01: Denver, 'this feels like we are maybe getting into an area where something is maybe clashing in intent', then 'yes' to removing the repair (a ratified option: the weaker basis). No ruling replaces it. RULING-59 reaches the next Accept (M5-AN-076), not the merge. Whether a note may read rejected while its words are in the text is left to the collaboration milestone (docs/superpowers/notes/2026-12-01-suggestion-intent-analysis.md). Split 2026-12-01: the writer's own typing is M5-AN-094, under RULING-20. What is left here is the race of two answers, weighed by scope (PRINCIPLE-3): RULING-4's scope is whether words are RECOVERABLE; every version stays in the op log whether the merge moves the text or not, so it does not choose between them. RULING-20 reaches unclear intent and says default SAFE and non-destructive, but here each act is clear on its own and they contradict; keeping the words overrides the reject, removing them overrides the accept, both recoverable, and its text does not say which is the safe one. Reading it as 'leave the text alone' would be choosing an answer Denver has left open. RULING-22 is the closest: its scope is an expectation formed from what Maugham showed, said or labelled, and a note that reads rejected over its own words may be one. But a Reject moves no text and promises none, the words came by another of the writer's acts, and either outcome contradicts one of the two controls, so the ruling would convict both and decide neither; nor is it filed against archive and stet over an accept (M5-AN-034), the same case. Denver approved this outcome on 2026-12-01 knowing it. A CLOSE call, flagged to him, not settled here. GAP, as a product statement to rule on: 'When a note was accepted on one device and rejected on another, and the words are in the text, does the note say so?'",
   "_superseded_filing": {
    "claim_id": "M5-AN-057",
    "outcome": "COMPLIES",
@@ -774,16 +774,36 @@
   "reason": "No ruling states what a compiler run does with its notes when the piece it read closes before the answer, or what it files when they cannot land. Landing them through the closed-piece door (D1) and filing nothing when they cannot (D2) are the coordinator's calls on Denver's behalf, hardening 2026-11-29, not Denver's; to confirm at smoke. PRINCIPLE-2: an enhancement is not a defect."
  },
  {
+  "claim_id": "M5-AN-094",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-20",
+  "clause_that_reaches_it": "We trust the writer to know what they want, and we do our best to honour it. Where their intent is unclear, we default SAFE.",
+  "why_in_scope": "The root's scope is the writer's intent, and both clauses meet the case. The typing is intent plainly expressed: they put those words there by hand. Whether the reject also asked for those words to go is unclear at most (a Reject moves no text), so the default is the safe one, and its collapsed clause 'a guess never destroys — the default-safe clause, applied where intent is uncertain' is this case exactly: the removed repair GUESSED from equal text that the accept had put the words there, and wrote over them. WHY_IT_VIOLATED in released builds: that guess. No sub-ruling reaches it, so the root is the most specific: RULING-4 is about recoverability, and the undone words stayed in the op log; RULING-22's scope is an expectation formed from what Maugham showed, said or labelled, and a merge shows and labels nothing; RULING-5 is about a suggestion whose phrase is gone; RULING-59 is about the Accept.",
+  "intent_expressed_when": "earlier — the typing, and nothing withdrew it",
+  "call_path": "accept → rewind (or put the old words back) → type the change by hand → Reject here, or on another device → any other device's line → NSFilePresenter → Document.handleExternalLogChange",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "3c56ae42",
+   "date": "2026-12-01",
+   "authorised_by": "RULING-20; the removal is Denver's 'yes' of 2026-12-01, a ratified option",
+   "pinned_by": "MaughamTests/OpLog/AnnotationConvergenceTests",
+   "note": "Filed already fixed."
+  }
+ },
+ {
   "_summary": {
-   "reached": 33,
-   "complies": 33,
+   "reached": 34,
+   "complies": 34,
    "violates": 0,
    "no_ruling": 48,
-   "total": 81,
+   "total": 82,
    "coverage": "41%",
    "by_ruling": {
     "RULING-1": [
      "M5-AN-006"
+    ],
+    "RULING-20": [
+     "M5-AN-094"
     ],
     "RULING-22": [
      "M5-AN-019",
@@ -853,7 +873,8 @@
     ]
    },
    "reached_by_a_root_only": [
-    "M5-AN-021"
+    "M5-AN-021",
+    "M5-AN-094"
    ],
    "specificity_current_ruling_set": "14/15 = 93%",
    "distinct_defects": "As ORIGINALLY FILED: 9 violations over 7 distinct defects — M5-AN-049 and M5-AN-050 are two faces of the lost-anchor accept (applied at all; applied with no warning) and are counted once; M5-AN-046/047 are mechanism and consequence of the unsorted mirror and are counted once, the mechanism filed NO_RULING_REACHES. TODAY: all of them are fixed and every filing is COMPLIES, which is why `violates` reads 0 — the rows still carry `violation_or_enhancement: violation` because that field records what the claim was WHEN FILED, not what it is now. Corrected 2026-08-18: this line ended 'None fixed.' against `violates: 0`, pre-existing drift left behind as each defect was fixed and flipped through 2026-08-09. M5-AN-059 is the one row that entered already fixed, filed `enhancement` rather than `violation` for that reason.",

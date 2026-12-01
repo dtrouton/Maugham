@@ -4,7 +4,7 @@ Status: approved by Denver, 2026-12-01 ("yes", to "Shall I go with 1 now and fil
 
 **Why.** `Document.repairRejectedButSplicedAnnotations` rewrites a paragraph at a merge so that a rejected note's words are out. It decides by `live == accept.next`, so it cannot tell the writer's typing from the accept's own text, and released builds can put old words over hand-typed ones. The clash underneath ("accepted" is both what the writer said and a promise about the text) is in `docs/superpowers/notes/2026-12-01-suggestion-intent-analysis.md`.
 
-**Goal.** No merge writes a line or changes a paragraph to settle a note. A reject that beats an accept behaves as archive and stet over an accept already do: the note says what was pressed last, and the words stay until the writer takes them out (Reopen, Accept, Revert; or by hand where Accept refuses).
+**Goal.** No merge changes a paragraph to settle a note, and a reject that beats an accept makes the merge write nothing. (The orphan sweep still archives open notes on a paragraph a merge dropped.) A reject that beats an accept behaves as archive and stet over an accept already do: the note says what was pressed last, and the words stay until the writer takes them out (Reopen, Accept, Revert; or by hand where Accept refuses).
 
 **Non-goals.** Any change to how a status is derived, to rewind, checkpoints, figures, the doors or the rows. No schema bump. No new UI (option 2 is filed as its own issue).
 

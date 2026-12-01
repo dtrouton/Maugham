@@ -235,9 +235,9 @@ public enum SuggestionSplice {
     /// True iff the note's splice is in the live paragraph `paragraphId`
     /// though its status may say otherwise: the newest accept that carries
     /// text (`newestAppliedAccept`) is for that paragraph and has the live
-    /// paragraph as its `next`. It also covers a restore op, which is not a lifecycle op, putting the
-    /// splice back after a Revert (RULING-57's travel). Exact text, as
-    /// `Document.acceptedTextDrifted` compares.
+    /// paragraph as its `next`. It also covers a restore op, which is
+    /// not a lifecycle op, putting the splice back after a Revert (RULING-57's
+    /// travel). Exact text, as `Document.acceptedTextDrifted` compares.
     public static func isAppliedInPlace(
         annotationId: String, paragraphId: String, paragraph: String, ops: [Op]
     ) -> Bool {

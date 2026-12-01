@@ -1458,8 +1458,9 @@ extension Document {
     /// a pure status transition back to `.accepted`, the exact mirror of D3's
     /// empty-changes `claudeAcceptRevert` reopen.
     ///
-    /// It takes no `changes`: every line it writes is status only. Nothing
-    /// settles a note by changing the manuscript (RULING-33 withdrawn).
+    /// It takes no `changes`: every line it writes is status only. The
+    /// lines that change text are built elsewhere, by the writer's own Accept
+    /// and Revert.
     ///
     /// `announcing` is the one seam in the announce contract, and it exists for
     /// a caller that appends N ops for ONE writer-visible event: the deletion
@@ -1478,7 +1479,7 @@ extension Document {
         let kind: OpKind
         var errorDescription: String? {
             "this Mac may not write \(kind.rawValue) here, "
-                + "so the app made no repair of its own"
+                + "so the app left the note as it was"
         }
     }
 
@@ -1488,13 +1489,13 @@ extension Document {
     /// other pieces.
     ///
     /// The P3a automation guard (`AutomationNotPermitted`) widened from the
-    /// app's own repairs to every caller: the surfaces HIDE these verbs where
+    /// app's own tidying to every caller: the surfaces HIDE these verbs where
     /// the posture forbids them, and this is the door behind them, so a stale
     /// row, a margin card drawn before a demotion landed, or a ⌘Z registered
     /// while this Mac could still write does not append a line every read then
     /// sets aside. Thrown BEFORE any write — nothing reaches the op log, the
     /// mirror or the manuscript. A separate type rather than that one, because
-    /// its sentence is about a repair the app declined to make, and these are
+    /// its sentence is about tidying the app declined to do, and these are
     /// the writer's own presses.
     internal struct PostureRefusal: LocalizedError, Equatable {
         let kind: OpKind
@@ -1741,7 +1742,7 @@ extension Document {
         // Recovery arm only: M5-AN-048 pins archive and reject as appending to
         // a CLOSED doc.
         if rejectMutationIfReadOnlyRecovery("appendLifecycleOp") { return }
-        // **The app's own repairs are the writer's hand, and are not made at
+        // **The app's own tidying is the writer's hand, and is not done at
         // all where this device may not make them** (final fix wave, W4 —
         // Task 8's rule; the orphan sweep is the one automation that reaches
         // this funnel).
@@ -1749,9 +1750,9 @@ extension Document {
         // ONE flag rather than a device argument plus a guard at the site,
         // because two things to remember is one thing to forget. The throw
         // is what the sweep already handles: it logs and carries on, which
-        // is right — a reviewer's Mac declining to repair
-        // somebody else's piece has lost nothing, and the piece's own author
-        // makes the same repair the next time she opens it.
+        // is right — a reviewer's Mac declining to tidy somebody else's
+        // piece has lost nothing, and the piece's own author's Mac archives
+        // the same notes the next time she opens it.
         let signing = automation
             ? Document.authorEmissionDevice(loadedAs: device)
             : device

@@ -178,7 +178,8 @@ final class AnnotationWriterTests: XCTestCase {
     }
 
     /// A suggestion the writer WITHDREW on another device must not be
-    /// spliceable from a stale phone view (RULING-22 + tripwire 19: the same rule as the Mac's guard, decided by
+    /// spliceable from a stale phone view (RULING-22 +
+    /// tripwire 19: the same rule as the Mac's guard, decided by
     /// the same shared AnnotationDeriver.isWithdrawn).
     func test_accept_refusesAWithdrawnSuggestion_givenTheMergedOps() throws {
         let para = "She was very angry."

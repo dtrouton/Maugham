@@ -181,8 +181,8 @@ AcceptedImpliesSpliced == (Status = "accepted") => Spliced
 \*
 \* VIOLATED IN BOTH MODES, deliberately. RULING-33 rules on a reject that beats
 \* an accept and says nothing about a reopen that does, and its revisit clause
-\* parks the rest at the collaboration milestone. The repair (retired 2026-12-01) was scoped to what was
-\* ruled: the divergence-B trace (accept a / reject b / reopen b) survives with
+\* parks the rest at the collaboration milestone. The repair (retired
+\* 2026-12-01) was scoped to what was ruled: the divergence-B trace (accept a / reject b / reopen b) survives with
 \* RejectCarriesInverse = TRUE through a DIFFERENT ordering — reject first, then
 \* a foreign accept, then the reopen — where no reject is the newest payload.
 \* This config staying red is the evidence that the fix did not overreach.

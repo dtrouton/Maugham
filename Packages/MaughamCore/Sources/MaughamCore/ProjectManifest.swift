@@ -32,15 +32,13 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     ///
     /// 4 → 5 (RULING-33, the reject/accept convergence): `.claudeReject` became
     /// a manuscript-affecting kind (`Deriver.appliesToManuscript`) so the
-    /// repair reject can carry the inverse of the accept it beat, and
-    /// `SynthesisSource` gained `.rejectConvergence` to stamp it. (The repair
-    /// was removed 2026-12-01; its lines are still in logs, so this gate and
-    /// the fold stay.) The bump is
-    /// load-bearing for the FIRST of those, not the second: an older build
-    /// reads the repair op's kind fine and folds none of its changes, so it
-    /// would show the suggestion's text under a `rejected` status — the exact
-    /// disagreement the repair exists to end. Refusing the project outright is
-    /// the honest answer.
+    /// repair reject could carry the inverse of the accept it beat, and
+    /// `SynthesisSource` gained `.rejectConvergence` to stamp it. The bump was
+    /// load-bearing for the FIRST of those, not the second: a build older than
+    /// 5 reads such a line's kind fine and folds none of its changes, so it
+    /// would show words that every newer build has taken out. The repair was
+    /// removed 2026-12-01 (RULING-33 withdrawn); its lines are still in logs,
+    /// so this gate and the fold stay.
     ///
     /// 5 → 6 (M3 P1, review passes): the `reviewPasses` section on the
     /// manifest, plus `passStates` on each `StructureItem` (Task 2). Both are

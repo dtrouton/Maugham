@@ -2225,8 +2225,8 @@ one `AnnotationAmendments` policy.
   reopen is a disposition and needs author rights alone
   (`AnnotationOwnership.mayDispose` — no same-person arm). So her own note the
   root archived stays archived.
-- **The raw mirror asks the same judgement.** The
-  rewind's return journey and `RewindImpact.preview` walk
+- **The raw mirror asks the same judgement.** The rewind's return
+  journey and `RewindImpact.preview` walk
   `AnnotationDeriver.isHonouredLifecycleOp`, never the bare lifecycle kinds.
 - **The Mac's doors branch the same way.** `reopenAnnotation` asks
   `requireRestoreHonoured` (the deriver's own walk over the mirror plus the

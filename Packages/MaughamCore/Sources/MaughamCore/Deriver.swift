@@ -192,8 +192,8 @@ public enum Deriver {
         // `.claudeReject` is here for lines already written, and for nothing
         // else. Every reject a writer issues carries `changes: []`, so folding
         // it is a no-op. The one reject that carries a payload is the retired
-        // RULING-33 repair's (withdrawn 2026-12-01; no build writes one now):
-        // it took an accept's words out of the text. Old logs hold such lines
+        // RULING-33 repair's (withdrawn 2026-12-01; this build and later write
+        // none): it took an accept's words out of the text. Old logs hold such lines
         // and older Macs still write them, so dropping this would bring back
         // words every Mac has shown as removed. Manifest schemaVersion 5 keeps
         // a build that folds none of this from opening such a project.

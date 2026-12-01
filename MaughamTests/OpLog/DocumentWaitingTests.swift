@@ -667,7 +667,7 @@ final class DocumentWaitingTests: XCTestCase {
             "the error's own words, unchanged")
     }
 
-    // MARK: - (3) The two automations (final fix wave, W4)
+    // MARK: - (3) The automation (final fix wave, W4)
 
     /// **The orphan sweep is the app's own act and signs as the author.**
     ///
@@ -797,7 +797,7 @@ final class DocumentWaitingTests: XCTestCase {
     /// starter's held words aside on every Mac, so a merge writing any would
     /// be an act nobody performed (#84).
     func test_aMergedRejectSignsNothing_settledOrUnsettled() async throws {
-        for permit in [Self.unsettled, Self.settled] {
+        for (arm, permit) in [("unsettled", Self.unsettled), ("settled", Self.settled)] {
             let race = try await makeSplicedRace()
             race.doc.stamp(localWritePermit: permit)
             // The accept's own burst; flushed so the count sees only the merge.
@@ -813,9 +813,9 @@ final class DocumentWaitingTests: XCTestCase {
             try await race.doc.handleExternalLogChange()
 
             XCTAssertEqual(try ops(of: identities.author).count, linesBefore,
-                           "this Mac signed nothing")
-            XCTAssertEqual(race.doc.paragraph(id: race.pid), race.suggested)
-            XCTAssertEqual(status(race.doc, race.annotationId), .rejected)
+                           "\(arm): this Mac signed nothing")
+            XCTAssertEqual(race.doc.paragraph(id: race.pid), race.suggested, "\(arm): the text")
+            XCTAssertEqual(status(race.doc, race.annotationId), .rejected, "\(arm): the status")
             await race.doc.close()
             // A fresh book for the second permit.
             try FileManager.default.removeItem(at: projectURL.appendingPathComponent(".maugham"))

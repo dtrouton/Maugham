@@ -10,8 +10,10 @@ import MaughamCore
 /// the note rejected and the accepted words in the text, as an archive or a
 /// stet over an accept always did. A merge used to rewrite the paragraph to
 /// make the two agree, and could not tell the writer's own typing from the
-/// accept's text. Now no merge writes a line or moves a word for a note; the
-/// writer takes the words out (Reopen, Accept, Revert).
+/// accept's text. Now no merge changes a paragraph to settle a note, and a
+/// reject that beats an accept makes the merge write nothing (the orphan sweep
+/// still archives open notes on a paragraph a merge dropped). The writer takes
+/// the words out (Reopen, Accept, Revert).
 ///
 /// Lines the old repair wrote are in real logs, and an older Mac still writes
 /// them: they fold, and History words them apart.
@@ -116,7 +118,7 @@ final class AnnotationConvergenceTests: XCTestCase {
                 .first { $0.id == id }?.status,
             .rejected, "any reader of the merged log", file: file, line: line)
         XCTAssertEqual(ops.map(\.opId), (before + merged).map(\.opId).sorted(),
-                       "the merge appended no line", file: file, line: line)
+                       "the merge appended no line of its own", file: file, line: line)
     }
 
     private func log(_ doc: Document, _ dir: URL) async throws -> [Op] {

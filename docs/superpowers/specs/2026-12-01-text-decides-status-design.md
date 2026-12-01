@@ -13,7 +13,7 @@ Why: RULING-33 was ruled from a model with no typing in it. Its repair (`Documen
 ## Goals
 
 1. One rule for what a suggestion's history means, used by every reader on both apps.
-2. No line is written, and no text changed, by a merge in order to settle a note.
+2. No text is changed by a merge in order to settle a note, and a reject that beats an accept makes the merge write nothing. (The orphan sweep still archives open notes on a paragraph a merge dropped.)
 3. The accept → archive elsewhere → Reopen trap (#153 S1) no longer forms between updated devices.
 
 Non-goals: conflict UI; migrating or rewriting logs; protecting a device that has not updated; comments, queries and craft notes (no text, latest line still wins).
