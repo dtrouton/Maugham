@@ -35,19 +35,26 @@ For a `suggestedChange` only (manuscript or figure), walk its honoured lifecycle
 | `claudeAccept` | stays accepted; the newest accept supplies the reply and time |
 | `claudeAcceptRevert`, any | open |
 | `claudeReject` carrying changes (an old repair's line) | rejected; the text really was removed |
-| `claudeArchive` or `annotationReopen` written by Maugham itself | archived, or open. Maugham's own: full rewind and its undo, a checkpoint return, a figure restore, the sweep of a deleted paragraph |
-| `annotationReopen`, the writer's, while **no text-carrying accept is live** | open (an older build's ⌘Z of a status-only accept) |
+| `claudeArchive` or `annotationReopen` written by Maugham itself | archived, or open. Maugham's own: full rewind and its undo (stamped lines only), a checkpoint return, a figure restore, the sweep of a deleted paragraph |
 | every other reject, archive, stet, reopen | **no effect on the status: passed over** |
 
-From any other status, latest line wins, exactly as today. "Text-carrying" means `changes` for a manuscript and a cell for a figure. A text-carrying accept stops being live when the note leaves accepted by any row of this table, except an archive by Maugham (a later line decides). Withdrawal is its own fold and does not change: a deleted accepted note is still absent.
+From any other status, latest line wins, exactly as today. Withdrawal is its own fold and does not change: a deleted accepted note is still absent, and a restored one is accepted again (the reopen is passed over).
 
-**A line that is passed over is gone for good [C].** After a Revert the note is open; a reject passed over earlier does not come back.
+**The walk keeps no record of whether the text is in [C].** An earlier draft let a writer's reopen through after a status-only accept. The builder check showed that travel's re-accepts are status-only too, so an ordinary rewind, ⌘Z, Delete, Restore reopened a note over its own words. The cost of the simpler rule: an older build's ⌘Z of a status-only accept (a bare reopen) reads as still accepted. Nothing is lost; Revert opens it.
+
+**A line that is passed over is gone for good [C].** After a Revert the note is open; a reject passed over earlier does not come back, and its reason does not feed `previousRejectionReason` (the deriver's separate `latestReject` walk).
 
 **Order [C].** A reject, archive or stet whose opId is *before* the accept already loses to it today. So the result is accepted whichever device's clock is ahead.
 
-**Telling Maugham's own lines apart.** By what they carry, as `SuggestionSplice.isTravelStatusLine` does for travel and `synthesisSource` does for the sweep. Never by time or device. If a figure restore's lines cannot be told apart today, stamp them from now on; state what becomes of unstamped ones in the plan. **[B]**
+**Telling Maugham's own lines apart.** By what they carry, as `SuggestionSplice.isTravelStatusLine` does for travel and `synthesisSource` does for the sweep. Never by time or device. The unstamped reopen a rewind's ⌘Z writes (`Document+RewindUndo`, for a note the sweep archived) is NOT one of them and must not be stamped: over an archived note latest-wins already opens it, and over another device's accept it must be passed over.
 
-**Known limit, accepted [C]:** a device that had not heard of the accept deletes the paragraph (its sweep archives the note) and then undoes the deletion. The undo's reopen leaves the note open as today, possibly over its own change. `planAccept`'s guards stay for this and for old logs.
+**Known limits, accepted [C]:**
+
+- A device that had not heard of the accept deletes the paragraph (its sweep archives the note) and then undoes the deletion. The undo's reopen leaves the note open as today, possibly over its own change. `planAccept`'s guards stay for this.
+- Two devices each accept (one had typed the change by hand, so its accept is status-only); that one presses ⌘Z or Revert before hearing of the other. The note opens with the words in. They are the words that writer typed.
+- Paragraph text is latest-wins, whole paragraph, by design. Another device's later edit or rewind of the same paragraph can displace accepted words, and the note still says accepted. This ruling stops removals made to settle a note; it does not change how text merges.
+- A Revert from a device whose clock is well behind the accept's sorts before it and loses, as today.
+- The merge's sweep still archives OPEN notes whose paragraph is gone. It settles no disagreement and changes no text, so Goal 2 exempts it.
 
 ## Where it lives
 
@@ -69,10 +76,10 @@ A passed-over line must not be the "latest line" in any of them: otherwise rewin
 
 ## Doors
 
-- `Document.rejectAnnotation`, `stetAnnotation`, `archiveAnnotation` refuse on an accepted suggestion, as `FigureDocument.rejectAnnotation` already does (`notAnAcceptedSuggestion`); figure stet and archive do too. Nothing is appended and no ⌘Z is registered. The phone's `makeReject` and `makeArchive` refuse on the status in the fresh judged read. One Core answer (tripwire 19).
-- The refusal is visible, in the place each surface shows other note refusals: **"This suggestion has been accepted. Revert it to take the change out."** **[C]** A bulk action counts it among what it could not do.
+- `Document.rejectAnnotation`, `stetAnnotation`, `archiveAnnotation` refuse on an accepted suggestion. **FIGURES: OPEN, see the question.** Nothing is appended and no ⌘Z is registered. The phone's `makeReject` and `makeArchive` refuse on the status in the fresh judged read. One Core answer (tripwire 19).
+- The refusal is visible, in the place each surface shows other note refusals: **"This suggestion has been accepted. Revert it to take the change out."** Where its paragraph was deleted since, Revert is off, so it says only **"This suggestion has been accepted."** **[C]** A bulk action counts it among what it could not do.
 - Every caller that can reach those doors is swept, including ⌘Z, ⇧⌘Z and put-back paths, the letter and ledger routes and figures. An undo that finds the note has become accepted declines aloud, as drifted undos do now, and registers nothing.
-- ⌘Z of a status-only accept of a suggestion writes a status-only `claudeAcceptRevert` (today: a bare reopen), so it always opens the note. The refusal where the newest accept carries text stays.
+- ⌘Z of a status-only accept of a suggestion writes a status-only `claudeAcceptRevert` (today: a bare reopen), so the note opens (a bare reopen would be passed over). The refusal where the newest accept carries text stays.
 
 ## What the writer sees
 
@@ -90,18 +97,21 @@ Also rejected on another device: “too much”
 
 ## Also in this plan: the merge overwriting typing
 
-Separate mechanism, same harm. `Document.handleExternalLogChange`'s load is `await`ed, then `paragraphs` and `sequence` are assigned from what was read, so text typed during the load, or still pending and unwritten, can be lost from the live document. Contract: **text the writer typed is never lost to a merge, whether typed before or during its load**; the op log, live text and display end agreeing. First write a test that fails on today's code. If it cannot be made to fail, report why and change nothing. Mechanism **[B]**.
+Two separate mechanisms with the same harm. For each, first write a test that fails on today's code. If it cannot be made to fail, report why and change nothing. Mechanism **[B]**.
+
+1. **Typing during the load.** `Document.handleExternalLogChange` flushes what is pending, awaits the load, then assigns `paragraphs` and `sequence` from what was read. Text typed during that flush's append, the load or `externalLogChangeWillBegin` stays pending but is overwritten live. Contract: it is still in the live text and reaches the log. Two devices' edits to one paragraph stay latest-wins.
+2. **An accept re-written by a later burst.** `acceptAnnotation` (and Revert) also record their paragraph in the pending buffer. If the phone Reverts before this Mac's burst flushes, the merge flushes first, with a newer opId, and the accepted words return after the writer's Revert. Contract: an accept's or revert's own text is never emitted a second time; typing that follows it in that paragraph still is, with a right `prior`.
 
 ## Register, model, docs
 
 - A new ruling, RULING-67, verbatim from Denver's words ("yes to both" to "the text decides the status"; "yes" to all three verbs; "a"). RULING-33 stays with a "superseded by" line; RULING-66 is batch 3's. Refile every RULING-33 claim and filing that the change makes false; check that each of RULING-5, 22, 26, 28, 29, 31, 57 and 58 still holds, and say so in the plan.
-- `formal/AnnotationRace.tla`: new status rule; a **type** action (a writer changes the text at any moment); stet and Maugham's own lines. Invariants: no state in which an unreverted accept exists and the status is rejected, archived, stetted or open by a writer's line; no step other than a writer's or a travel's act changes text. The old repair becomes a config that **violates** the second. Keep `PREDICTIONS-annotation.md` unedited.
+- `formal/AnnotationRace.tla`: the new status rule, a **type** action, stet, and Maugham's own lines. Invariants: (I1) in the settled log, walked in id order, no writer's reject, archive, stet or reopen moves the status off accepted; (I2) Deliver writes no line except the sweep's archive of an open note, and after it the text is exactly the fold of the lines received; (I3) the text's newest writer is never a line Maugham wrote to settle a status. The old repair is kept as a config that **violates** I2 and I3. The known limits above are not invariants and get no config that claims otherwise. Keep `PREDICTIONS-annotation.md` unedited.
 - Tests that pin RULING-33 are rewritten to pin the new rule, not deleted. Each new test is shown to fail with its rule disabled.
 - `Maugham/OpLog/AREA.md`, Core `AREA.md`, the writer guide if it mentions any of this, `docs/release-notes/v0.49.3.md`, and phone notes.
 
 ## Cases to test
 
-Both arrival orders and both clock orders for each; Mac and phone readers.
+Both arrival orders for each, and both clock orders except where the known limits exclude them (cases 3 and 5); Mac and phone readers. No test uses a figure unless the rule covers figures.
 
 1. Accept on A; reject, archive, stet on B → accepted on both, text in, line shown.
 2. Hand-type the change, reject, merge → typed words stay, note rejected. (The released bug.)
@@ -110,7 +120,7 @@ Both arrival orders and both clock orders for each; Mac and phone readers.
 5. Accept, Revert, accept; a reject anywhere between → follows the rule.
 6. Case 1, rewind before the accept and back, including with the paragraph removed at the target, and each ⌘Z. Same for a checkpoint return and for a figure.
 7. Unaware device deletes the paragraph → archived.
-8. Status-only accept (writer typed it) with each verb elsewhere; its ⌘Z.
+8. Status-only accept (writer typed it) with each verb elsewhere; its ⌘Z. Accept, rewind before it, ⌘Z, delete the note, Restore → accepted.
 9. Old logs: repair line; archive over accept; reopen over a live splice.
 10. Withdrawn note; amendments that a narrowed book does not honour.
 11. A row drawn before the merge: each verb, bulk, ⌘Z and ⇧⌘Z.
