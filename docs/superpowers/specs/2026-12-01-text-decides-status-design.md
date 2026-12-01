@@ -1,6 +1,6 @@
 # The text decides the status
 
-Status: draft for Denver's approval. Replaces RULING-33. Starting note: `docs/superpowers/notes/2026-11-30-text-decides-status.md`.
+Status: SHELVED 2026-12-01, not built. Denver chose `2026-12-01-remove-reject-repair-design.md` instead. Kept as a record. Starting note: `docs/superpowers/notes/2026-11-30-text-decides-status.md`.
 
 Marks: **[D]** Denver decided it. **[C]** the author's call, open to correction. **[B]** left to the builder.
 

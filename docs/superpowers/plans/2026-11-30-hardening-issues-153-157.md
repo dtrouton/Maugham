@@ -119,6 +119,27 @@ Steps:
 - [ ] Amend M5-AN-076 with case (3), recompute Annotations, and update START-HERE.
 - [ ] `./scripts/test.sh core`, `./scripts/test.sh phone`, then the fast gate. Quote all three. Commit.
 
+### Task 1b: Remove RULING-33's repair (Denver, 2026-12-01) — opus
+
+Design: `docs/superpowers/specs/2026-12-01-remove-reject-repair-design.md`.
+
+- [ ] Tests first, red for the stated reason on today's code, each then green by the removal: (a) **the typed-words bug, one Mac sets it up:** accept, rewind to before it, retype the change by hand, flush, reject, then a peer's unrelated line merges: the typed paragraph stands in `paragraphs`, in the log's derive and in `displayText`, the note is rejected, and the merge appended no line for the note; (b) the plain race (accept here, a newer peer reject merges): rejected, accepted words stay, no line appended; (c) the typed-by-hand shape without a rewind, if one of the earlier probes is distinct from (a).
+- [ ] Also pin the way out: (b), then Reopen, then Accept (status-only, no line records prior == next), then Revert puts the pre-accept text back. Both Mac and, through Core's plan and `makeRevert`, the phone.
+- [ ] An OLD repair line in a log still folds (text out, rejected) and History still words it apart. Keep those tests; build the line as a fixture.
+- [ ] Delete the function, its call and comment in `handleExternalLogChange` and anything left with no reader. `appendLifecycleOp`'s `changes:` parameter goes only if nothing else passes it.
+- [ ] Every test that calls the repair: rewrite to pin the new behaviour, or delete where its whole subject was the repair (say which, and why, per test). `AcceptChangedSinceAppliedTests:146` was vacuous (called on an archived note). `test_acceptingAWithdrawnSuggestion…` and `test_reopeningAWithdrawn…` are unrelated to the repair and stay.
+- [ ] A census (planted offender and control): no production code in `Maugham/` writes `.rejectConvergence`.
+- [ ] Register: RULING-33 marked withdrawn 2026-12-01, text kept, with Denver's words: "this feels like we are maybe getting into an area where something is maybe clashing in intent", then "yes" to removing the repair (a ratified option: the weaker basis). Refile M5-AN-057, M5-AN-034's "A peer REJECT was always safe" sentence, and M5-AN-028 / M5-AN-058, which cite RULING-33 for the withdrawn-note guard (that guard stays; RULING-22 reaches it). Sweep the ledger, hashes, counts, RULING-33's row in the pin list, every other citation. Do not invent a new ruling number.
+- [ ] `formal/`: the repair's `Fixed_` pair no longer describes the app. README says so, `NoRejectedButSpliced`'s violated config is once more the shipped behaviour and not a bug; say why (the model has no typing). Do not edit `PREDICTIONS-annotation.md`. Run TLC only if `formal/check.sh` already works here; otherwise say it was not run.
+- [ ] `Maugham/OpLog/AREA.md` (both bullets; word ceiling), source comments naming the repair (`SuggestionSplice`, `Deriver`, `SynthesisSource`, `ProjectManifest`, `HistoryRow`, phone), `docs/release-notes/v0.49.3.md` (fixed, and: update every Mac). Grep for `RULING-33`, `repairRejected` and `onvergence` at the end and account for every hit left.
+
+### Task 1c: Two suspected word-loss paths in a merge — opus
+
+Each: a failing test first, through the real entry point. If it cannot be made to fail, report how it was tried and change nothing.
+
+- [ ] **Typing during the load.** `handleExternalLogChange` flushes, awaits the load, then assigns `paragraphs` and `sequence`. Type (through `setFullText`, as the editor does) while suspended in the flush's append, in the load, and in any later await before the display recompute. Contract: the words are in the live text and display, and reach the log. Two devices' edits to one paragraph stay latest-wins.
+- [ ] **An accept re-emitted.** `acceptAnnotation` and `revertAcceptedAnnotation` record their paragraph in `pending`. A peer Revert that arrives before this Mac's burst flushes is overridden by the flush. Contract: an accept's or revert's own text is not emitted a second time; typing after it in that paragraph still is, with a right `prior`; crash safety and autosave are no worse.
+
 ### Task 2: One travel rule for the manuscript and the figure (S2; #153) — opus
 
 **Files:**

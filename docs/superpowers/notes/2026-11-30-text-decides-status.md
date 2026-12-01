@@ -1,6 +1,6 @@
 # The text decides the status: starting point for replacing RULING-33
 
-Status: direction agreed by Denver on 2026-11-30 in conversation; not specced, not built. RULING-33 stands in the register until a spec replaces it.
+Status: superseded 2026-12-01. RULING-33 is withdrawn and the repair removed (`../specs/2026-12-01-remove-reject-repair-design.md`); nothing else here was built.
 
 ## Direction
 
