@@ -140,6 +140,17 @@ Each: a failing test first, through the real entry point. If it cannot be made t
 - [ ] **Typing during the load.** `handleExternalLogChange` flushes, awaits the load, then assigns `paragraphs` and `sequence`. Type (through `setFullText`, as the editor does) while suspended in the flush's append, in the load, and in any later await before the display recompute. Contract: the words are in the live text and display, and reach the log. Two devices' edits to one paragraph stay latest-wins.
 - [ ] **An accept re-emitted.** `acceptAnnotation` and `revertAcceptedAnnotation` record their paragraph in `pending`. A peer Revert that arrives before this Mac's burst flushes is overridden by the flush. Contract: an accept's or revert's own text is not emitted a second time; typing after it in that paragraph still is, with a right `prior`; crash safety and autosave are no worse.
 
+### Task 1d: Typing no longer drops another Mac's paragraphs (step 1) — opus
+
+Design: `docs/superpowers/specs/2026-12-02-paragraph-order-step1-design.md`. Ruling RULING-67 (RULING-66 is reserved for Task 5).
+
+- [ ] Tests first, through real entry points with two Documents on two device streams and lines copied across (the reviewer's probe shape). Red on a036683b for: first burst after load drops a peer's new paragraphs (pending, and already flushed with a newer opId); a peer's deletion comes back; a peer's reorder is undone; the 50-burst floor drops them; a flush during a merge (timer, ⌘S, a second `handleExternalLogChange`) drops them; typing during a merge resurrects a DEPARTED paragraph (RULING-67). Controls that must stay green: a writer's own Return/delete/move/split/paste still reaches every Mac; rewind, crash recovery, a legacy sequence-less log and a fresh log derive as before; growth spec T1–T6.
+- [ ] State as a test what is NOT fixed (both Macs changed order while apart) so step 2 starts from a red test.
+- [ ] Fix per the design. If dropping the first-burst anchor or the floor breaks something the design did not foresee, stop and report.
+- [ ] Two Documents to quiescence, random edits on both sides (the reviewer's 40-seed loop): no lost paragraph that neither side deleted, no resurrection, no ping-pong.
+- [ ] RULING-67 into RULINGS.md (Denver's words: question put, answer "It leaves"), its pin and claim; fix M9-OL-028 and v0.49.3 (what is fixed, and a Known issue: two Macs that both add or remove paragraphs while apart, until step 2); AREA.md (ADR 0016 / keyframing statement now false) and the growth spec's status note.
+- [ ] Review minors m1, m3, m6 from the Task 1c review.
+
 ### Task 2: One travel rule for the manuscript and the figure (S2; #153) — opus
 
 **Files:**
