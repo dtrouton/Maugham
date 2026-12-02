@@ -472,6 +472,69 @@ final class DocumentStoreAdmissionTests: XCTestCase {
         try await revocationEmptiesAnOpenChapter(keeping: .nothing)
     }
 
+    /// **RULING-67 (Denver, 2026-12-02, "It leaves").** A paragraph that
+    /// leaves because its lines are no longer trusted leaves even where this
+    /// writer typed in it, and the same whether they typed just before the
+    /// revocation's re-read or during it. Their typing stays in the log.
+    private func typingInTheirParagraphThenARevocation(during: Bool) async throws {
+        beThisMac()
+        let store = try await DocumentStore.open(url: projectURL)
+        let doc = try await openDocument()
+        store.register(document: doc, for: "manuscript/c1.md")
+        let docId = doc.docId
+        let mine = doc.sequence
+        await doc.close()
+        try await writeStrangerParagraph(docId: docId, after: mine)
+        _ = try await store.admit(
+            device: stranger.fingerprint, label: "Denver", ownName: "Denver’s iPhone")
+        let open = try await openDocument()
+        store.register(document: open, for: "manuscript/c1.md")
+        XCTAssertTrue(open.displayText.contains(Self.theirWords), "premise")
+        let typed = Self.theirWords + ", and mine"
+        func type() {
+            open.setFullText(open.displayText.replacingOccurrences(
+                of: Self.theirWords, with: typed))
+        }
+        var typedInside = false
+        if during {
+            // Queued at the re-read's start, run at its first suspension: the
+            // trust table the revocation made stale, resolved off the main actor.
+            open.externalLogChangeWillBegin = {
+                open.externalLogChangeWillBegin = nil
+                Task { @MainActor in
+                    typedInside = open.displayText.contains(Self.theirWords)
+                    type()
+                }
+            }
+        } else {
+            type()
+        }
+
+        _ = try await store.revoke(person: stranger.fingerprint, keeping: .nothing)
+
+        if during { XCTAssertTrue(typedInside, "premise: typed before the re-read assigned") }
+        XCTAssertFalse(open.displayText.contains(Self.theirWords), "their paragraph leaves")
+        XCTAssertFalse(open.sequence.contains("aaaa"), "from the order too")
+        try await open.flushBurstNow()
+        XCTAssertTrue(
+            open.opLogSnapshot.contains { op in
+                op.kind == .typingBurst && op.changes.contains { $0.next == typed }
+            },
+            "the writer's typing stays in the log")
+        let reopened = try await openDocument()
+        XCTAssertFalse(reopened.displayText.contains(Self.theirWords), "and stays gone")
+        await reopened.close()
+        await open.close()
+    }
+
+    func test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves() async throws {
+        try await typingInTheirParagraphThenARevocation(during: false)
+    }
+
+    func test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves() async throws {
+        try await typingInTheirParagraphThenARevocation(during: true)
+    }
+
     /// **The gentle scope removes nothing from an open chapter, and cannot** —
     /// find 5's ruling, seen from the live document.
     ///

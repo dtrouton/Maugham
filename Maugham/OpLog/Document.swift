@@ -656,24 +656,26 @@ public final class Document {
         await _undoDeclineReportTask?.value
     }
 
-    /// Keyframe floor (ADR 0016 / growth spec §4.1 rule 2): emit an explicit
-    /// `sequence` at least every Nth burst even when ordering is unchanged —
-    /// a robustness anchor bounding how far back a reader reconstructs
-    /// ordering. Default confirmed against the M0 baseline (spec §9.1).
-    internal static let sequenceKeyframeInterval = 50
-
     /// Accumulated "paragraph ordering changed since the last sequence-bearing
-    /// burst" flag (growth spec §4.2). Starts TRUE so the first burst after
-    /// load always carries an ordering anchor (rule 3). Set by every in-place
-    /// sequence mutator; cleared ONLY after a *successful* sequence-bearing
-    /// append — on append failure it survives so the durable re-flush still
-    /// carries the ordering signal (T7). Per-instance, not persisted — same
-    /// lifecycle shape as `_pendingSweep`.
+    /// burst" flag (growth spec §4.2). Set by every in-place sequence mutator;
+    /// cleared ONLY after a *successful* sequence-bearing append — on append
+    /// failure it survives so the durable re-flush still carries the ordering
+    /// signal (T7). Per-instance, not persisted — same lifecycle shape as
+    /// `_pendingSweep`.
+    ///
+    /// **A burst carries the order only when this writer changed it** (Task
+    /// 1d, design 2026-12-02). A line with `sequence` replaces the whole order
+    /// on every Mac, newest wins, so an order the writer did not change, from a
+    /// Mac that had not yet read another's new paragraph, took that paragraph
+    /// out of the text everywhere. So there is no first-burst anchor and no
+    /// keyframe floor (growth spec §4.1 rules 2 and 3, retired): `Document.load`
+    /// leaves it set only when the log holds no order at all (a legacy log),
+    /// where the first burst still anchors one.
     internal var _orderingDirty: Bool = true
 
     /// Whether a REAL ordering mutation happened since this Document was loaded.
-    /// Distinct from `_orderingDirty` (which inits TRUE to anchor the first
-    /// burst's keyframe): this inits FALSE and flips true only at the genuine
+    /// Distinct from `_orderingDirty` (which stays TRUE after a load of a log
+    /// with no order, to anchor one): this inits FALSE and flips true only at the genuine
     /// ordering-change sites (`setFullText`'s sequenceChanged branch, insert /
     /// delete / reorder). It gates ONLY the ordering-only burst arm in
     /// `flushBurstNow` — without it, an UNTOUCHED doc's `close()` would see
@@ -700,9 +702,6 @@ public final class Document {
         _orderingChangedSinceLoad = true
         _orderingGeneration &+= 1
     }
-
-    /// Consecutive bursts emitted without an explicit `sequence` (rule 2 counter).
-    internal var _burstsSinceKeyframe: Int = 0
 
     /// **The pending buffer exactly as the task-anchor splice left it, and only
     /// where the splice is the whole of what is in it** (signed op log P3b
@@ -1653,7 +1652,20 @@ public final class Document {
         }
     }
 
+    /// **Waits for a merge in flight** (Task 1d). The merge takes in another
+    /// Mac's order and writes the writer's own rebased on it
+    /// (`handleExternalLogChange`); a burst written in the middle, by the
+    /// timer, ⌘S, a compiler check or a close, would carry the order from
+    /// before the merge and, being newest, take the other Mac's new paragraphs
+    /// out of the text on every Mac. The merge's own flush is `emitBurst`.
     public func flushBurstNow() async throws {
+        await awaitNoMergeInFlight()
+        try await emitBurst()
+    }
+
+    /// The burst itself: `flushBurstNow` without the wait. Called directly only
+    /// from inside the merge, which is what the wait waits for.
+    internal func emitBurst() async throws {
         // Everything below this line appends ops, clears the pending buffer or
         // sweeps annotations — writes, every one. `close()` calls it while the
         // doc is still writable, so the normal path is unaffected; this rejects
@@ -1682,17 +1694,15 @@ public final class Document {
         if hadPending || emitOrderingOnly {
             let changes = hadPending ? pending.snapshot() : []
             // Keyframed sequence emission (ADR 0016 / growth spec §4.1):
-            // attach `sequence` only when the ordering changed since the last
-            // sequence-bearing burst (`_orderingDirty`, which starts true so
-            // the first burst after load anchors the session), or every
-            // `sequenceKeyframeInterval`th burst as a robustness floor.
-            // Otherwise emit nil — the deriver carries the last explicit
-            // sequence forward (`Deriver.derive`), so cross-Mac merge still
-            // sees every ordering change. An ordering-only burst only reaches
-            // here with `_orderingDirty` set, so `emitSequence` is always true
-            // for it — the sequence IS its payload.
+            // attach `sequence` only when this writer changed the ordering
+            // since the last sequence-bearing burst (`_orderingDirty`; see it
+            // for why there is no first-burst anchor or floor). Otherwise emit
+            // nil — the deriver carries the last explicit sequence forward
+            // (`Deriver.derive`), so cross-Mac merge still sees every ordering
+            // change. An ordering-only burst only reaches here with
+            // `_orderingDirty` set, so `emitSequence` is always true for it —
+            // the sequence IS its payload.
             let emitSequence = _orderingDirty
-                || _burstsSinceKeyframe >= Self.sequenceKeyframeInterval
             // What this burst emits, fixed before the append's suspension
             // (H1, #152): `changes` above, and the ordering generation its
             // `sequence` reflects. The main actor is free during the append,
@@ -1747,14 +1757,9 @@ public final class Document {
             // written, and clearing the flags would leave it out of every
             // later one until the next ordering change (H1).
             let orderingSettled = _orderingGeneration == orderingGenerationEmitted
-            if emitSequence {
-                if orderingSettled {
-                    _orderingDirty = false
-                    _orderingChangedSinceLoad = false
-                }
-                _burstsSinceKeyframe = 0
-            } else {
-                _burstsSinceKeyframe += 1
+            if emitSequence && orderingSettled {
+                _orderingDirty = false
+                _orderingChangedSinceLoad = false
             }
             // The clear is a no-op on the buffer for the ordering-only arm
             // (already empty) but also resets the durable `seq` + removes the
@@ -1931,6 +1936,33 @@ public final class Document {
     /// writability guard, so a test can land a keystroke inside a re-read the
     /// way one lands during its real suspensions. Nil in production.
     @ObservationIgnored internal var externalLogChangeWillBegin: (@MainActor () async -> Void)?
+
+    /// True while `handleExternalLogChange` runs past its guards. A burst and a
+    /// second merge wait for it (`awaitNoMergeInFlight`), so nothing writes an
+    /// order from before the merge while it is suspended (Task 1d).
+    @ObservationIgnored internal private(set) var mergeInFlight = false
+
+    /// The callers waiting for the merge in flight.
+    @ObservationIgnored private var mergeWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Returns once no merge is in flight. A waiter that resumes behind another
+    /// merge that started first waits again.
+    internal func awaitNoMergeInFlight() async {
+        while mergeInFlight {
+            await withCheckedContinuation { mergeWaiters.append($0) }
+        }
+    }
+
+    internal func beginMerge() {
+        mergeInFlight = true
+    }
+
+    internal func endMerge() {
+        mergeInFlight = false
+        let waiting = mergeWaiters
+        mergeWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
 
     /// Test seam: awaited after close's seals and before its final drain, so
     /// a test can land a late autosave there. Nil in production.

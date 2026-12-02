@@ -1,0 +1,505 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// **A Mac's typing never drops another Mac's paragraphs** (hardening batch 3,
+/// Task 1d; design `docs/superpowers/specs/2026-12-02-paragraph-order-step1-design.md`).
+///
+/// A line that carries `sequence` replaces the whole paragraph order, newest
+/// opId wins, and the paragraphs it leaves out leave the text. So a line may
+/// carry the order only when this Mac's writer changed it, and an open
+/// document takes in a merge's order before it writes its own.
+///
+/// Two Macs here are two project folders, each with its own `Document` on its
+/// own device stream. Sync is a copy of one Mac's own op-log files into the
+/// other's folder, then the presenter's call (`handleExternalLogChange`).
+@MainActor
+final class ParagraphOrderTests: XCTestCase {
+
+    private var macs: [Mac] = []
+
+    override func tearDown() async throws {
+        for mac in macs { await mac.doc?.close() }
+        macs = []
+    }
+
+    /// One Mac: its folder, its device, its open document.
+    @MainActor
+    final class Mac {
+        let device: String
+        let dir: URL
+        var doc: Document!
+
+        init(device: String, dir: URL) {
+            self.device = device
+            self.dir = dir
+        }
+
+        var url: URL { dir.appendingPathComponent("manuscript/c1.md") }
+
+        func open() async throws {
+            doc = try await Document.load(
+                url: url, device: device, session: UUID().uuidString, presenter: nil,
+                burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        }
+
+        /// The writer types: one replacement in the text, as the editor sends it.
+        func type(
+            _ old: String, _ new: String, file: StaticString = #filePath, line: UInt = #line
+        ) {
+            XCTAssertTrue(
+                doc.displayText.contains(old), "premise: \(doc.displayText)",
+                file: file, line: line)
+            doc.setFullText(doc.displayText.replacingOccurrences(of: old, with: new))
+        }
+
+        func flush() async throws { try await doc.flushBurstNow() }
+
+        func merge() async throws { try await doc.handleExternalLogChange() }
+
+        /// iCloud delivers this Mac's own op-log files to `other` (none yet
+        /// when this Mac has written nothing).
+        func send(to other: Mac) throws {
+            let slug = DeviceSlug.make(from: device).raw
+            let ops = dir.appendingPathComponent(".maugham/ops")
+            let theirs = other.dir.appendingPathComponent(".maugham/ops")
+            try FileManager.default.createDirectory(at: theirs, withIntermediateDirectories: true)
+            let mine = try FileManager.default.contentsOfDirectory(atPath: ops.path)
+                .filter { $0.contains(".\(slug).") }
+            for name in mine {
+                try Data(contentsOf: ops.appendingPathComponent(name))
+                    .write(to: theirs.appendingPathComponent(name), options: .atomic)
+            }
+        }
+
+        /// What this Mac's folder derives, read cold: a third Mac's first open.
+        func logged() async throws -> String {
+            let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(
+                ops: try await OpLogStore(projectURL: dir).load(docId: doc.docId)))
+            return state.sequence.compactMap { state.paragraphs[$0] }
+                .joined(separator: "\n\n")
+        }
+    }
+
+    /// Two Macs on one book: A made it and closed it, iCloud copied the folder
+    /// to B, and both have the chapter open again.
+    private func twoMacs(_ md: String) async throws -> (Mac, Mac) {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrder", initialMd: md)
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        await a.doc.close()
+        let dirB = TestTemp.root.appendingPathComponent("ParagraphOrder-B-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: dirA, to: dirB)
+        let b = Mac(device: "mac-b", dir: dirB)
+        try await a.open()
+        try await b.open()
+        macs = [a, b]
+        return (a, b)
+    }
+
+    /// Both Macs' screens and both folders say `expected`.
+    private func assertEverywhere(
+        _ expected: String, _ a: Mac, _ b: Mac,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        XCTAssertEqual(a.doc.displayText, expected, "A's screen", file: file, line: line)
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen", file: file, line: line)
+        let la = try await a.logged(), lb = try await b.logged()
+        XCTAssertEqual(la, expected, "A's folder", file: file, line: line)
+        XCTAssertEqual(lb, expected, "B's folder", file: file, line: line)
+    }
+
+    /// A's lines to B, B's to A, each merged.
+    private func exchange(_ a: Mac, _ b: Mac) async throws {
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+    }
+
+    // MARK: - The first burst after an open
+
+    /// A opened the chapter before B's new paragraph arrived and typed one
+    /// word; the burst is still pending when the paragraph syncs in.
+    func test_aPeersNewParagraphSurvivesTheFirstWordsTypedAfterAnOpen() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        a.type("Alpha.", "Alpha typed.")
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha typed.\n\nBeta.\n\nPeer new.\n\nGamma.", a, b)
+    }
+
+    /// The same, with A's first burst already written, after B's line.
+    func test_aPeersNewParagraphSurvivesAFirstBurstWrittenAfterIt() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        a.type("Alpha.", "Alpha typed.")
+        try await a.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha typed.\n\nBeta.\n\nPeer new.\n\nGamma.", a, b)
+    }
+
+    /// B wrote eight paragraphs; A typed one word.
+    func test_eightNewParagraphsSurviveOneWord() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        let eight = (1...8).map { "New \($0)." }
+        b.type("Beta.", (["Beta."] + eight).joined(separator: "\n\n"))
+        try await b.flush()
+        a.type("Alpha.", "Alpha typed.")
+        try await a.flush()
+        try await exchange(a, b)
+        try await assertEverywhere(
+            (["Alpha typed.", "Beta."] + eight).joined(separator: "\n\n"), a, b)
+    }
+
+    func test_aPeersDeletionStaysDeleted() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        b.type("\n\nBeta.", "")
+        try await b.flush()
+        a.type("Alpha.", "Alpha typed.")
+        try await a.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha typed.\n\nGamma.", a, b)
+    }
+
+    func test_aPeersReorderStands() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        let s = b.doc.sequence
+        b.doc.reorder(sequence: [s[2], s[0], s[1]])
+        try await b.flush()
+        a.type("Alpha.", "Alpha typed.")
+        try await a.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Gamma.\n\nAlpha typed.\n\nBeta.", a, b)
+    }
+
+    func test_theTailOfAPeersSplitSurvives() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta. Tail.\n\nGamma.")
+        b.type("Beta. Tail.", "Beta.\n\nTail.")
+        try await b.flush()
+        a.type("Alpha.", "Alpha typed.")
+        try await a.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha typed.\n\nBeta.\n\nTail.\n\nGamma.", a, b)
+    }
+
+    /// One writer, two Macs: they wrote a paragraph on B and closed it, then
+    /// opened the chapter on A and typed before B's line arrived.
+    func test_oneWriterMovingBetweenMacs() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        b.type("Beta.", "Beta.\n\nWritten on B.")
+        await b.doc.close()
+        await a.doc.close()
+        try await a.open()
+        a.type("Alpha.", "Alpha typed on A.")
+        try await a.flush()
+        try b.send(to: a)
+        try await a.merge()
+        try a.send(to: b)
+        try await b.open()
+        try await assertEverywhere("Alpha typed on A.\n\nBeta.\n\nWritten on B.", a, b)
+    }
+
+    // MARK: - The keyframe floor
+
+    /// Fifty-one bursts of plain typing while B's paragraph had not arrived.
+    func test_manyBurstsOfTypingOfflineKeepAPeersParagraph() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        a.type("Alpha.", "Alpha 0.")
+        try await a.flush()
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        for i in 1...51 {
+            a.type("Alpha \(i - 1).", "Alpha \(i).")
+            try await a.flush()
+        }
+        XCTAssertTrue(
+            a.doc.opLogSnapshot.filter { $0.device == "mac-a" && $0.kind == .typingBurst }
+                .allSatisfy { $0.sequence == nil },
+            "plain typing carries no order")
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha 51.\n\nBeta.\n\nPeer new.", a, b)
+    }
+
+    // MARK: - A flush during the merge
+
+    /// Land `body` inside the merge's load: the trust table is stale, so the
+    /// load resolves it off the main actor, and a main-actor task queued before
+    /// the merge runs in that hop (`MergeTypingTests`' shape). `body` checks it
+    /// ran before the merge's state was assigned.
+    private func merge(
+        _ mac: Mac, whileLoading body: @escaping @MainActor () async throws -> Void
+    ) async throws {
+        mac.doc.opStore.invalidateTrust()
+        var merging = true, ranInside = false
+        let task = Task { @MainActor in
+            ranInside = merging
+            try await body()
+        }
+        try await mac.merge()
+        merging = false
+        try await task.value
+        XCTAssertTrue(ranInside, "premise: ran while the merge was suspended")
+    }
+
+    /// The burst timer (or ⌘S, or a compiler check: all `flushBurstNow`) fires
+    /// in the merge with the first words typed after an open.
+    func test_theFirstBurstFlushedDuringTheMergeKeepsThePeersParagraph() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        try b.send(to: a)
+        try await merge(a) {
+            XCTAssertFalse(a.doc.displayText.contains("Peer new."), "premise: before the merge")
+            a.type("Alpha.", "Alpha typed.")
+            try await a.flush()
+        }
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await assertEverywhere("Alpha typed.\n\nBeta.\n\nPeer new.\n\nGamma.", a, b)
+    }
+
+    /// A Return in the merge, flushed in it: the order it carries is the merged one.
+    func test_aReturnFlushedDuringTheMergeKeepsThePeersParagraph() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        a.type("Alpha.", "Alpha 0.")
+        try await a.flush()
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        try b.send(to: a)
+        try await merge(a) {
+            XCTAssertFalse(a.doc.displayText.contains("Peer new."), "premise: before the merge")
+            a.type("Alpha 0.", "Alpha 0.\n\nMine new.")
+            try await a.flush()
+        }
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await assertEverywhere(
+            "Alpha 0.\n\nMine new.\n\nBeta.\n\nPeer new.\n\nGamma.", a, b)
+    }
+
+    /// A second presenter callback while the first merge is suspended.
+    func test_aSecondMergeDuringTheFirstKeepsThePeersParagraph() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        a.type("Alpha.", "Alpha 0.")
+        try await a.flush()
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        try b.send(to: a)
+        try await merge(a) {
+            XCTAssertFalse(a.doc.displayText.contains("Peer new."), "premise: before the merge")
+            a.type("Alpha 0.", "Alpha 0.\n\nMine new.")
+            try await a.merge()
+        }
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await assertEverywhere(
+            "Alpha 0.\n\nMine new.\n\nBeta.\n\nPeer new.\n\nGamma.", a, b)
+    }
+
+    // MARK: - What the writer does still reaches every Mac (controls)
+
+    private func assertReachesB(
+        _ act: (Mac) -> Void, _ expected: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let (a, b) = try await twoMacs("Alpha. More.\n\nBeta.\n\nGamma.")
+        act(a)
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await assertEverywhere(expected, a, b, file: file, line: line)
+        // And after B, who took it in, types.
+        b.type("Gamma.", "Gamma typed.")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        try await assertEverywhere(
+            expected.replacingOccurrences(of: "Gamma.", with: "Gamma typed."), a, b,
+            file: file, line: line)
+    }
+
+    func test_control_aReturnReachesTheOtherMac() async throws {
+        try await assertReachesB(
+            { $0.type("Beta.", "Beta.\n\nNew.") }, "Alpha. More.\n\nBeta.\n\nNew.\n\nGamma.")
+    }
+
+    func test_control_aDeletionReachesTheOtherMac() async throws {
+        try await assertReachesB({ $0.type("\n\nBeta.", "") }, "Alpha. More.\n\nGamma.")
+    }
+
+    func test_control_aMoveReachesTheOtherMac() async throws {
+        try await assertReachesB({ mac in
+            let s = mac.doc.sequence
+            mac.doc.reorder(sequence: [s[2], s[0], s[1]])
+        }, "Gamma.\n\nAlpha. More.\n\nBeta.")
+    }
+
+    func test_control_aSplitReachesTheOtherMac() async throws {
+        try await assertReachesB(
+            { $0.type("Alpha. More.", "Alpha.\n\nMore.") }, "Alpha.\n\nMore.\n\nBeta.\n\nGamma.")
+    }
+
+    func test_control_aPasteReachesTheOtherMac() async throws {
+        try await assertReachesB(
+            { $0.type("Beta.", "Beta.\n\nOne.\n\nTwo.\n\nThree.") },
+            "Alpha. More.\n\nBeta.\n\nOne.\n\nTwo.\n\nThree.\n\nGamma.")
+    }
+
+    /// A log written before every burst carried an order has none, so the
+    /// first burst after an open still writes one (the anchor stays).
+    func test_control_aLogWithNoOrderIsAnchoredByTheFirstBurst() async throws {
+        let (dir, url) = try makeTestProject(prefix: "ParagraphOrderLegacy", initialMd: "")
+        let docId = "doc-test"
+        let store = OpLogStore(projectURL: dir)
+        for (id, text) in [("aaaa", "One."), ("bbbb", "Two.")] {
+            try await store.append(Op(
+                opId: ULID.generate(), docId: docId, at: Date(),
+                device: "old-mac", session: "s", kind: .typingBurst,
+                changes: [.init(paragraphId: id, prior: nil, next: text)],
+                sequence: nil, provenance: nil))
+        }
+        try "One.\n\nTwo.".write(to: url, atomically: true, encoding: .utf8)
+        let mac = Mac(device: "mac-a", dir: dir)
+        try await mac.open()
+        macs = [mac]
+        XCTAssertEqual(mac.doc.docId, docId, "premise: the log's document")
+        XCTAssertEqual(mac.doc.displayText, "One.\n\nTwo.", "premise: first-appearance order")
+        mac.type("Two.", "Two typed.")
+        try await mac.flush()
+        let burst = try XCTUnwrap(mac.doc.opLogSnapshot.last { $0.kind == .typingBurst })
+        XCTAssertEqual(burst.sequence, ["aaaa", "bbbb"], "the first burst anchors the order")
+        mac.type("Two typed.", "Two typed again.")
+        try await mac.flush()
+        XCTAssertNil(mac.doc.opLogSnapshot.last { $0.kind == .typingBurst }?.sequence)
+    }
+
+    // MARK: - Not fixed by step 1
+
+    /// Both Macs changed the order while apart, and both lines are written
+    /// before either Mac reads the other's: the newer line's order stands and
+    /// the older one's new paragraph leaves the text on both Macs ("From A."
+    /// today; its words stay in the log). Step 2's subject: remove the
+    /// `XCTExpectFailure` when a paragraph leaves only by an explicit deletion.
+    func test_notFixed_bothMacsAddAParagraphWhileApart() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        a.type("Alpha.", "Alpha.\n\nFrom A.")
+        try await a.flush()
+        b.type("Beta.", "Beta.\n\nFrom B.")
+        try await b.flush()
+        try await exchange(a, b)
+        XCTExpectFailure("step 2: a paragraph leaves only by an explicit deletion")
+        try await assertEverywhere("Alpha.\n\nFrom A.\n\nBeta.\n\nFrom B.", a, b)
+    }
+
+    // MARK: - Random edits on both Macs, to quiescence
+
+    /// Each round one Mac edits and writes its burst; the other edits, takes
+    /// that in before its own burst, writes, and the first takes that in. No
+    /// paragraph that neither Mac deleted is lost, none comes back, and the
+    /// two settle without writing to each other again.
+    func test_randomEditsOnBothMacsSettleWithNothingLost() async throws {
+        for seed in UInt64(1)...40 {
+            try await randomRun(seed: seed)
+        }
+    }
+
+    private func randomRun(seed: UInt64) async throws {
+        var rng = SplitMix64(seed: seed)
+        func pick(_ n: Int) -> Int { Int(rng.next() % UInt64(n)) }
+        // Every paragraph's words are its own, so the editor's alignment of a
+        // replaced text never has two near-identical paragraphs to choose from.
+        let words = ["amber", "falcon", "river", "copper", "meadow", "lantern", "violet",
+                     "harbor", "thistle", "granite", "willow", "ember", "saffron", "quarry",
+                     "orchard", "beacon", "cobalt", "juniper", "marble", "tundra"]
+        func body() -> String { (0..<5).map { _ in words[pick(words.count)] }.joined(separator: " ") }
+        let (a, b) = try await twoMacs(
+            (0..<3).map { "P\($0) \(body())." }.joined(separator: "\n\n"))
+        var next = 3
+        var alive: Set<String> = ["P0", "P1", "P2"]
+        func paras(_ m: Mac) -> [String] { m.doc.displayText.components(separatedBy: "\n\n") }
+        func token(_ p: String) -> String { String(p.prefix { $0 != " " }) }
+        func tokens(_ m: Mac) -> [String] { paras(m).map(token) }
+
+        /// One random act on `m`. Returns the token it deleted, or typed in.
+        func act(_ m: Mac) -> (deleted: String?, typed: String?) {
+            var ps = paras(m)
+            let i = pick(ps.count)
+            switch pick(4) {
+            case 0:
+                ps[i] += " w"
+                m.doc.setFullText(ps.joined(separator: "\n\n"))
+                return (nil, token(ps[i]))
+            case 1:
+                // Through the model's own verb: a whole paragraph pasted in
+                // one replacement leaves the editor's alignment to guess which
+                // id moved, which a Return typed at a caret never does.
+                let t = "P\(next)"
+                next += 1
+                alive.insert(t)
+                _ = m.doc.insertParagraph(after: m.doc.sequence[i], text: "\(t) \(body()).")
+                return (nil, nil)
+            case 2 where ps.count > 2:
+                let t = token(ps.remove(at: i))
+                m.doc.setFullText(ps.joined(separator: "\n\n"))
+                return (t, nil)
+            default:
+                var s = m.doc.sequence
+                let j = pick(s.count)
+                s.swapAt(i, j)
+                m.doc.reorder(sequence: s)
+                return (nil, nil)
+            }
+        }
+
+        for round in 0..<5 {
+            let (x, y) = pick(2) == 0 ? (a, b) : (b, a)
+            var deletedByX: Set<String> = []
+            for _ in 0...pick(3) {
+                if let d = act(x).deleted { deletedByX.insert(d); alive.remove(d) }
+            }
+            try await x.flush()
+            try x.send(to: y)
+            for _ in 0...pick(3) {
+                let r = act(y)
+                if let d = r.deleted { alive.remove(d) }
+                // RULING-20: typing in a paragraph the peer deleted keeps it.
+                if let t = r.typed, deletedByX.contains(t) { alive.insert(t) }
+            }
+            try await y.merge()
+            try await y.flush()
+            try y.send(to: x)
+            try await x.merge()
+            try await x.flush()
+
+            let ctx = "seed \(seed) round \(round)"
+            XCTAssertEqual(a.doc.displayText, b.doc.displayText, ctx)
+            XCTAssertEqual(Set(tokens(a)), alive, "\(ctx): nothing lost, nothing back")
+            XCTAssertEqual(tokens(a).count, alive.count, "\(ctx): each once")
+            let la = try await a.logged(), lb = try await b.logged()
+            XCTAssertEqual(la, a.doc.displayText, "\(ctx): A's folder")
+            XCTAssertEqual(lb, a.doc.displayText, "\(ctx): B's folder")
+
+            // Quiescence: another exchange writes nothing.
+            let written = a.doc.opLogMirrorCount + b.doc.opLogMirrorCount
+            try x.send(to: y)
+            try await y.merge()
+            try await y.flush()
+            try y.send(to: x)
+            try await x.merge()
+            try await x.flush()
+            XCTAssertEqual(
+                a.doc.opLogMirrorCount + b.doc.opLogMirrorCount, written, "\(ctx): no ping-pong")
+            if a.doc.displayText != b.doc.displayText || Set(tokens(a)) != alive { break }
+        }
+        await a.doc.close()
+        await b.doc.close()
+        macs = []
+    }
+}

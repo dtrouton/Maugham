@@ -56,7 +56,9 @@ final class BurstFlushConcurrentEditTests: XCTestCase {
         do {
             let doc = try await Document.load(
                 url: url, device: "m", session: "s1", presenter: nil)
-            // The first burst after a load carries `sequence` (the keyframe).
+            // A burst carries `sequence` only after an ordering change: a
+            // move, here put back where it was.
+            doc.reorder(sequence: doc.sequence)
             doc.setFullText("Alpha edited.\n\nBravo.")
             XCTAssertTrue(doc._orderingDirty,
                 "premise: this burst is sequence-bearing")

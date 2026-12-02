@@ -63,30 +63,20 @@ extension Document {
         // partial view must neither write nor silently become a fuller one
         // behind the reader's back — the real open is how a fixed file lands.
         if rejectMutationIfNotWritable("handleExternalLogChange") { return }
+        // One merge at a time, and no burst while one runs (Task 1d): both
+        // wait here. A close may have run meanwhile.
+        await awaitNoMergeInFlight()
+        if rejectMutationIfNotWritable("handleExternalLogChange") { return }
+        beginMerge()
+        defer { endMerge() }
         await externalLogChangeWillBegin?()
-        // What the writer's order was before anything below could suspend.
-        let sequenceAtStart = self.sequence
-        // Flush any un-bursted local work BEFORE the merge (E3a). This
-        // re-derives purely from the on-disk ops, so anything that hasn't
-        // reached a burst boundary would otherwise be silently discarded the
-        // instant a peer op syncs in mid-draft (a second Mac, a phone Accept) —
-        // losing up to a burst window of live edits and autosaving the wrong
-        // text. Flushing turns them into real ops so they participate in the
-        // opId-ordered merge like any peer's. Reuses the tested flush path (the
-        // same one `close()` runs) rather than inventing a fold. The flushed op
-        // lands in `_opLogMirror` here, BEFORE `opStore.load` below, so the
-        // `newOps` echo-filter still sees only the foreign op — our own op is
-        // never re-processed as foreign.
-        //
-        // The guard is the SAME disjunction `flushBurstNow` uses to decide
-        // whether to emit (`hadPending || emitOrderingOnly`, Document.swift):
-        // `!pending.isEmpty()` catches un-bursted TYPING, and
-        // `_orderingChangedSinceLoad` catches a pure REORDER / DELETE, which
-        // records nothing in the pending buffer (its sequence IS the payload) —
-        // without the second arm that ordering change would be re-derived away.
-        if !pending.isEmpty() || _orderingChangedSinceLoad {
-            try await flushBurstNow()
-        }
+        // **Nothing is flushed before the merge** (Task 1d). Un-bursted typing
+        // used to be flushed here, with the order as it was before the merge:
+        // the newest line, so a paragraph another Mac had just added left the
+        // text on every Mac. What is pending now stays in the buffer, is put
+        // back over the merged state below with the order rebased on the
+        // merged one, and is flushed at the end (E3a's promise, kept: nothing
+        // un-bursted is discarded by a merge).
         // Reload the log file (OpLogStore.load dedupes by op_id and sorts).
         //
         // Through `loadDiagnosed`, because what this document is MADE OF can
@@ -196,19 +186,34 @@ extension Document {
         let state = Document.reconcile(
             derived: Deriver.deriveWithSequenceFallback(ops: ops))
         let priorSequence = self.sequence
-        // **The writer may have typed while this was suspended** (the flush's
-        // append; the load, whose trust table resolves off the main actor when
-        // the registry moved). Those changes are in the buffer, the order and
-        // nowhere else, so they are put back over the merged state here, with
-        // no suspension between the read of them and the assignment, and
-        // flushed below. Newest wins, as it does for typing before the flush;
-        // the order keeps both hands' changes, so the burst that carries it
-        // does not drop a paragraph the peer has just added.
+        // **What the writer has not written yet** (typed before the merge, or
+        // while it was suspended: the load, whose trust table resolves off the
+        // main actor when the registry moved). Those changes are in the buffer,
+        // the order and nowhere else, so they are put back over the merged
+        // state here, with no suspension between the read of them and the
+        // assignment, and flushed below. Newest wins; the order keeps both
+        // hands' changes, so the burst that carries it does not drop a
+        // paragraph the peer has just added.
+        //
+        // Their order changes are the live order's against the order the log
+        // held as this Document last read or wrote it (its mirror): no burst
+        // ran during the merge, so the mirror is the merge's base.
         let typed = pending.snapshot()
         var paragraphs = state.paragraphs
+        let base = Deriver.deriveWithSequenceFallback(ops: _opLogMirror).sequence
+        // RULING-67 (Denver, 2026-12-02, "It leaves"): a paragraph that left
+        // because its lines departed (a revocation, a retirement, a registry
+        // Restore) leaves even where the writer typed in it, however their
+        // typing and the departure interleaved. Their typing is still flushed
+        // below, so it stays in the log. A paragraph a peer merely DELETED and
+        // the writer typed in stays (RULING-20).
+        let departedOps = _opLogMirror.filter { departed.contains($0.opId) }
+        let leftWithTheirLines = departedOps.isEmpty ? [] : Set(
+            Deriver.deriveWithSequenceFallback(ops: ops + departedOps).sequence
+        ).subtracting(state.sequence)
         let sequence = Document.rebasedOrder(
-            base: sequenceAtStart, live: priorSequence, merged: state.sequence,
-            edited: Set(typed.map(\.paragraphId)))
+            base: base, live: priorSequence, merged: state.sequence,
+            edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
         if sequence != state.sequence {
             for id in Set(state.sequence).subtracting(sequence) {
                 paragraphs.removeValue(forKey: id)
@@ -323,11 +328,12 @@ extension Document {
             _pendingSweep = nil
         }
 
-        // What was typed during the suspensions above, in the log now: the
-        // pending file an autosave wrote meanwhile has the pre-merge basis,
-        // and a crash would load it as stale, without its order.
+        // What was typed before and during the merge, in the log now, with the
+        // order rebased above: the pending file an autosave wrote meanwhile has
+        // the pre-merge basis, and a crash would load it as stale, without its
+        // order. `emitBurst`, not `flushBurstNow`, which waits for this merge.
         if !pending.isEmpty() || _orderingChangedSinceLoad {
-            try await flushBurstNow()
+            try await emitBurst()
         }
     }
 

@@ -72,6 +72,16 @@ extension Document {
         return initial
     }
 
+    /// Whether any line gives the document an order, as `Deriver.derive`
+    /// reads one: a `sequence`, less the empty one an old junk bootstrap wrote.
+    /// False for a legacy log, whose order is synthesised from first appearance.
+    internal nonisolated static func logHoldsAnOrder(_ ops: [Op]) -> Bool {
+        ops.contains { op in
+            guard let order = op.sequence else { return false }
+            return !(op.kind == .bootstrap && order.isEmpty)
+        }
+    }
+
     /// **The production door: say WHICH of this device's four writers is
     /// acting, and the id follows from the key** (signed op log P1b).
     ///
@@ -760,6 +770,9 @@ extension Document {
         }
         doc.recomputeDisplayText()
         doc._opLogMirror = ops
+        // The first burst anchors an order only in a log that holds none
+        // (Task 1d; see `_orderingDirty`).
+        doc._orderingDirty = !Document.logHoldsAnOrder(ops)
         doc.invalidateRestoreStandingMemo()
         doc._annotationsCacheValid = false
         doc._hasAnyAnnotationOps = ops.contains {

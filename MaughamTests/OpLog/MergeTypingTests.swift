@@ -21,8 +21,7 @@ final class MergeTypingTests: XCTestCase {
         let (d, url) = try makeTestProject(prefix: "MergeTyping", initialMd: md)
         dir = d
         doc = try await Document.load(url: url, device: "m", session: "s", presenter: nil)
-        // The first burst after a load carries the order; spend it, so a test
-        // says what it is about.
+        // A Return, written, so the tests start from a written order.
         doc.setFullText(md + "\n\nLast.")
         try await doc.flushBurstNow()
     }
@@ -138,14 +137,14 @@ final class MergeTypingTests: XCTestCase {
         try await assertAll("Tail.\n\nAlpha.\n\nBeta PEER.\n\nLast.")
     }
 
-    /// Typing the first words after an open, so the burst carries the order:
-    /// the order it carries holds the peer's paragraph.
+    /// Typing the first words after an open: the burst carries no order
+    /// (Task 1d), and the peer's paragraph stays.
     func test_load_theFirstTypingAfterAnOpenKeepsThePeersParagraph() async throws {
         try await open("Alpha.\n\nBeta.")
         let url = doc.url
         await doc.close()
         doc = try await Document.load(url: url, device: "m", session: "s2", presenter: nil)
-        XCTAssertTrue(doc._orderingDirty, "premise: the next burst carries the order")
+        XCTAssertFalse(doc._orderingDirty, "a log with an order: the first burst carries none")
         let s = doc.sequence
         try await peer([("pppp", "Peer new.")], sequence: s + ["pppp"])
         try await merge { self.type("Alpha.", "Alpha typed.") }
@@ -261,7 +260,11 @@ final class MergeTypingTests: XCTestCase {
         try await assertAll("Alpha typed.\n\nBeta.\n\nLast.")
     }
 
-    // MARK: - Suspended in the flush's append
+    // MARK: - Suspended in the append of the burst the merge ends with
+    //
+    // The merge flushes nothing before it loads (Task 1d), so the one append is
+    // its closing burst's. What is typed in it is on screen and pending, and
+    // the next burst writes it, as for any burst's append (M9-OL-027).
 
     func test_append_typingInTheParagraphBeingFlushed() async throws {
         try await open("Alpha.\n\nBeta.")
@@ -269,6 +272,7 @@ final class MergeTypingTests: XCTestCase {
         type("Alpha.", "Alpha one.")
         duringAppend(1) { self.type("Alpha one.", "Alpha one two.") }
         try await doc.handleExternalLogChange()
+        try await doc.flushBurstNow()
         try await assertAll("Alpha one two.\n\nBeta PEER.\n\nLast.")
     }
 
@@ -278,6 +282,7 @@ final class MergeTypingTests: XCTestCase {
         type("Alpha.", "Alpha one.")
         duringAppend(1) { self.type("Alpha one.", "Alpha one.\n\nTyped new.") }
         try await doc.handleExternalLogChange()
+        try await doc.flushBurstNow()
         try await assertAll("Alpha one.\n\nTyped new.\n\nBeta PEER.\n\nLast.")
     }
 
@@ -287,6 +292,7 @@ final class MergeTypingTests: XCTestCase {
         type("Alpha.", "Alpha one.")
         duringAppend(1) { self.type("\n\nBeta.", "") }
         try await doc.handleExternalLogChange()
+        try await doc.flushBurstNow()
         try await assertAll("Alpha one.\n\nLast PEER.")
     }
 

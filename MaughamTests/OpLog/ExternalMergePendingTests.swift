@@ -149,15 +149,14 @@ final class ExternalMergePendingTests: XCTestCase {
     /// so the orphan surfaced a PHANTOM task row that only disappeared on
     /// reopen (where load's orphan-drop runs).
     ///
-    /// Deterministic construction (no ULID race): the writer makes a live text
-    /// edit, so `pending` is genuinely dirty and the merge's flush-first step
-    /// (Task 5) is guaranteed to fire, appending an ordering burst generated
-    /// LAST — the newest sequence-bearing op. Its sequence is `[p1]` (the local
-    /// order). A peer then syncs in a brand-new paragraph `p2`. Because the
-    /// local flush's `[p1]` wins the merged order (newest), the peer's `p2`
-    /// lands in the deriver's `paragraphs` accumulator but NOT in `sequence` —
-    /// an orphan. `Document.load` would trim it (`reconcile`); the live-merge
+    /// Construction: a peer's line writes the text of a paragraph no order
+    /// names (a line from a build that carried no `sequence`), so the merged
+    /// derive holds `p2` in its `paragraphs` accumulator but not in `sequence`
+    /// — an orphan. `Document.load` would trim it (`reconcile`); the live-merge
     /// path did not, so the orphan surfaced a phantom task row until reopen.
+    /// (Until hardening batch 3 Task 1d the orphan was made by the merge's own
+    /// first burst re-asserting the local order over the peer's new paragraph —
+    /// the defect that task fixed, so it no longer makes one.)
     func test_externalLogChange_dropsOrphanParagraph_matchingLoad() async throws {
         let (dir, docURL) = try makeTestProject(
             prefix: "ExternalMergeOrphan",
@@ -168,18 +167,6 @@ final class ExternalMergePendingTests: XCTestCase {
         XCTAssertEqual(doc.sequence.count, 1, "fixture seeds one paragraph")
         let p1 = doc.sequence[0]
 
-        // Live text edit: a genuine pending change so the merge's flush-first
-        // step fires deterministically and re-asserts the local sequence `[p1]`.
-        doc.setFullText("- [ ] item A local\n")
-        XCTAssertFalse(doc.pending.isEmpty(),
-            "precondition: the local edit is un-bursted (pending is dirty)")
-        XCTAssertEqual(doc.sequence, [p1], "the edit stays within the one paragraph")
-
-        // A peer (second Mac) ADDS a new paragraph and syncs its op to disk
-        // under a different device slug. Its `sequence` includes the new
-        // paragraph, but the local flush (generated later, at merge time) is the
-        // newest sequence-bearing op, so `[p1]` wins — the peer's `p2` becomes
-        // an orphan (present in `paragraphs`, absent from the merged `sequence`).
         let p2 = ParagraphID.mint()
         let foreign = Op(
             opId: ULID.generate(),
@@ -189,14 +176,12 @@ final class ExternalMergePendingTests: XCTestCase {
             changes: [.init(paragraphId: p2,
                             prior: nil,
                             next: "- [ ] item B")],
-            sequence: [p1, p2], provenance: nil)
+            sequence: nil, provenance: nil)
         try await OpLogStore(projectURL: dir).append(foreign)
 
         try await doc.handleExternalLogChange()
 
-        // The local ordering flush wins: sequence is just p1.
-        XCTAssertEqual(doc.sequence, [p1],
-            "the local flush is the newest sequence-bearing op")
+        XCTAssertEqual(doc.sequence, [p1], "no order names the peer's paragraph")
         // Orphan trim: the peer's `p2` was accumulated into `paragraphs` but is
         // absent from `sequence` — it must be dropped, exactly as
         // `Document.load`'s reconcile does. Today it survives (no reconcile).

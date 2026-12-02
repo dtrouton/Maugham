@@ -3,8 +3,11 @@ import XCTest
 @testable import MaughamCore
 
 /// M1 — sequence keyframing (ADR 0016 / growth spec §4). Burst ops carry
-/// `sequence` only when ordering changed, at the keyframe floor, or on the
-/// first burst after load; otherwise nil (deriver carries forward).
+/// `sequence` only when the writer changed the ordering (or, in a log with no
+/// order at all, on the first burst after load); otherwise nil (deriver carries
+/// forward). The first-burst anchor and the keyframe floor were retired in
+/// hardening batch 3 Task 1d: an order the writer did not change, written by a
+/// Mac that had not read another's new paragraph, took it out of the text.
 @MainActor
 final class SequenceKeyframingTests: XCTestCase {
 
@@ -39,16 +42,16 @@ final class SequenceKeyframingTests: XCTestCase {
         doc.opLogSnapshot.last { $0.kind == .typingBurst }
     }
 
-    // T1 + spec §4.1 rule 3 (first burst after load anchors the session).
+    // T1, and spec §4.1 rule 3 retired (Task 1d): the bootstrap's order is the
+    // log's anchor, so the first burst after load carries none either.
     func test_textOnlyBurst_omitsSequence() async throws {
         let doc = try await makeDoc()
         let id = doc.sequence[0]
 
-        // First burst after load: carries sequence (rule 3).
         doc.setParagraph(id: id, text: "First paragraph, edited.")
         try await doc.flushBurstNow()
-        XCTAssertNotNil(lastBurst(of: doc)?.sequence,
-                        "first burst after load must anchor the session")
+        XCTAssertNil(lastBurst(of: doc)?.sequence,
+                     "the first burst after load carries no order the writer did not change")
 
         // Second, text-only burst: ordering unchanged → nil.
         doc.setParagraph(id: id, text: "First paragraph, edited twice.")
@@ -62,7 +65,7 @@ final class SequenceKeyframingTests: XCTestCase {
     func test_orderingChange_capturesSequence() async throws {
         let doc = try await makeDoc()
 
-        // Drain the first-burst keyframe so each case below isolates its mutator.
+        // A text-only burst first, so each case below isolates its mutator.
         doc.setParagraph(id: doc.sequence[0], text: "Edited 0.")
         try await doc.flushBurstNow()
 
@@ -96,27 +99,18 @@ final class SequenceKeyframingTests: XCTestCase {
         await doc.close()
     }
 
-    // T6 — keyframe floor: the (interval+1)th sequence-less burst keyframes.
-    func test_keyframeFloor_emitsEveryNth() async throws {
+    // T6, re-argued (Task 1d): the keyframe floor is retired. Its burst
+    // restated this Mac's order, which took out another Mac's paragraphs this
+    // one had not read yet. Every reader still finds an order: the bootstrap
+    // carries one and every ordering change carries one (§4.3).
+    func test_noKeyframeFloor_plainTypingNeverCarriesTheOrder() async throws {
         let doc = try await makeDoc()
         let id = doc.sequence[0]
-
-        // Burst 1: rule-3 keyframe.
-        doc.setParagraph(id: id, text: "v0")
-        try await doc.flushBurstNow()
-
-        // Bursts 2..(interval+1): text-only → nil.
-        for i in 1...Document.sequenceKeyframeInterval {
+        for i in 0...60 {
             doc.setParagraph(id: id, text: "v\(i)")
             try await doc.flushBurstNow()
-            XCTAssertNil(lastBurst(of: doc)?.sequence, "burst \(i) within the floor window")
+            XCTAssertNil(lastBurst(of: doc)?.sequence, "burst \(i)")
         }
-
-        // Next burst crosses the floor → keyframe.
-        doc.setParagraph(id: id, text: "floor")
-        try await doc.flushBurstNow()
-        XCTAssertNotNil(lastBurst(of: doc)?.sequence,
-                        "the floor keyframe must fire after \(Document.sequenceKeyframeInterval) sequence-less bursts")
         await doc.close()
     }
 
@@ -244,7 +238,7 @@ final class SequenceKeyframingTests: XCTestCase {
     func test_appendFailure_preservesOrderingDirty() async throws {
         struct Boom: Error {}
         let doc = try await makeDoc()
-        // Drain the rule-3 keyframe.
+        // A text-only burst first.
         doc.setParagraph(id: doc.sequence[0], text: "warmup")
         try await doc.flushBurstNow()
 

@@ -19,7 +19,7 @@ final class AcceptNotReemittedTests: XCTestCase {
         let (d, url) = try makeTestProject(prefix: "AcceptOnce", initialMd: "Alpha.\n\nBeta.")
         dir = d
         doc = try await Document.load(url: url, device: "m", session: "s", presenter: nil)
-        // The first burst after a load carries the order; spend it.
+        // A Return, written, so the tests start from a written order.
         doc.setFullText("Alpha.\n\nBeta.\n\nLast.")
         try await doc.flushBurstNow()
         pid = doc.sequence[0]
