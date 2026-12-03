@@ -164,8 +164,8 @@ final class ReMintAliasTests: XCTestCase {
             XCTAssertEqual(render(s), ["Alpha.", "Bravo, typed on C.", "Charlie."])
             XCTAssertNil(s.paragraphs["xxxx"])
         }
-        XCTAssertEqual(Deriver.deriveWithSequenceFallbackCounting(ops: ops).1.passes, 2,
-                       "premise: the skew is caught by a second fold")
+        XCTAssertEqual(Deriver.deriveWithSequenceFallbackCounting(ops: ops).1.passes, 1,
+                       "aligned before the fold: one fold, no refold")
     }
 
     /// The same skew for a removal: C deletes Bravo under B's id, witnessing
@@ -194,6 +194,91 @@ final class ReMintAliasTests: XCTestCase {
             XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
             XCTAssertEqual(s.paragraphs.count, 3)
             XCTAssertEqual(s.paragraphs["bbbb"], "Bravo.")
+        }
+    }
+
+    // MARK: - Fix round 2: aligned once, by position
+
+    /// N1: a 20-scene screenplay; B copies it; A deletes scene 2; B
+    /// re-mints. Every `CUT TO:` aliases, and scene 2 stays deleted.
+    func test_aDeletionAfterTheCopyLeavesEveryRepeatAliased() {
+        var pairs: [(String, String)] = []
+        for k in 0..<20 {
+            pairs.append((pid(3 * k), "INT. ROOM \(k) - DAY"))
+            pairs.append((pid(3 * k + 1), "Action \(k)."))
+            pairs.append((pid(3 * k + 2), "CUT TO:"))
+        }
+        let order = pairs.map(\.0)
+        let scene2 = Array(order[6..<9])
+        let kept = order.filter { !scene2.contains($0) }
+        let copy = pairs.enumerated().map { (pid(1000 + $0.offset), $0.element.1) }
+        let ops = [line(1, .bootstrap, changes: pairs, seq: order, created: order),
+                   line(2, seq: kept, removed: scene2.map { ($0, 1) }),
+                   reMint(3, copy)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, kept)
+            XCTAssertEqual(s.paragraphs.count, kept.count)
+        }
+        // And with ten scenes added at the front before the copy was taken.
+        var front: [(String, String)] = []
+        for k in 0..<10 {
+            front.append((pid(500 + 2 * k), "Prologue \(k)."))
+            front.append((pid(501 + 2 * k), "CUT TO:"))
+        }
+        let longer = front.map(\.0) + kept
+        let copy2 = (front + pairs.filter { !scene2.contains($0.0) }).enumerated()
+            .map { (pid(2000 + $0.offset), $0.element.1) }
+        let ops2 = [line(1, .bootstrap, changes: pairs, seq: order, created: order),
+                    line(2, seq: kept, removed: scene2.map { ($0, 1) }),
+                    line(3, changes: front, seq: longer, created: front.map(\.0)),
+                    reMint(4, copy2)]
+        for derive in both {
+            let s = derive(ops2)
+            XCTAssertEqual(s.sequence, longer)
+            XCTAssertEqual(s.paragraphs.count, longer.count)
+        }
+    }
+
+    /// A rearranged the paragraphs after B's copy was taken: every copy
+    /// paragraph still aliases (none shows twice), in A's arrangement.
+    func test_aParagraphRearrangedAfterTheCopyStillAliases() {
+        let ops = [original(),
+                   line(2, seq: ["cccc", "bbbb", "aaaa"]),
+                   reMint(3, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["cccc", "bbbb", "aaaa"])
+            XCTAssertEqual(s.paragraphs.count, 3)
+        }
+    }
+
+    /// N2's ordinary case: a stale re-mint leaves two repeated paragraphs
+    /// shown twice (they moved past a unique anchor). Both writers type, A
+    /// in its own, B in its copy; then B deletes its other copy and undoes.
+    /// Nothing merges and nothing leaves, before or after the undo.
+    func test_aDeleteAndUndoAfterAStaleReMintReAlignsNothing() {
+        let start = line(1, .bootstrap, changes: [("xxxx", "Unique."), ("aaaa", "Same."), ("bbbb", "Same.")],
+                         seq: ["xxxx", "aaaa", "bbbb"], created: ["xxxx", "aaaa", "bbbb"])
+        let copy = reMint(2, [("qqqq", "Same."), ("rrrr", "Same."), ("pppp", "Unique.")])
+        let typed = [line(3, changes: [("aaaa", "Same, typed by A.")]),
+                     line(4, device: "mac-b", changes: [("qqqq", "Same, typed by B.")])]
+        let deleteUndo = [line(5, device: "mac-b", seq: ["xxxx", "aaaa", "bbbb", "qqqq"], removed: [("rrrr", 2)]),
+                          line(6, device: "mac-b", changes: [("rrrr", "Same.")],
+                               seq: ["xxxx", "aaaa", "bbbb", "qqqq", "rrrr"], restored: ["rrrr"])]
+        let before = [start, copy] + typed
+        let after = before + deleteUndo
+        for derive in both {
+            for ops in [before, after] {
+                let s = derive(ops)
+                let shown = Set(s.paragraphs.values)
+                XCTAssertTrue(shown.contains("Same, typed by A."), "\(s.paragraphs)")
+                XCTAssertTrue(shown.contains("Same, typed by B."), "\(s.paragraphs)")
+                XCTAssertEqual(s.paragraphs.count, s.sequence.count)
+                XCTAssertEqual(s.paragraphs["aaaa"], "Same, typed by A.")
+            }
+            let a = derive(before), b = derive(after)
+            XCTAssertEqual(a.paragraphs, b.paragraphs, "the undo changes nothing shown")
         }
     }
 
@@ -375,10 +460,13 @@ final class ReMintAliasTests: XCTestCase {
             XCTAssertEqual(cost.passes, 1, name)
             XCTAssertLessThanOrEqual(cost.changes, changes, name)
             XCTAssertLessThanOrEqual(cost.indexProbes, changes, name)
-            let reach = ParagraphMembership.repeatedTextReach + 1
-            XCTAssertLessThanOrEqual(cost.alignPairs, reach * cost.copyParagraphs, name)
-            let logM = Int(log2(Double(max(got.sequence.count, 2)))) + 2
-            XCTAssertLessThanOrEqual(cost.alignSteps, 2 * logM * cost.alignPairs, name)
+            // Every alignment step and its setup, per re-mint, is bounded by
+            // the size it works on (copy + ids considered), up to the gap
+            // LCS's 64 cells per paragraph and a log factor.
+            let logSize = Int(log2(Double(max(cost.alignSize, 2)))) + 2
+            XCTAssertLessThanOrEqual(cost.alignSetup, 3 * cost.alignSize, name)
+            XCTAssertLessThanOrEqual(cost.alignSteps, (64 + 4 * logSize) * cost.alignSize, name)
+            if name != "all-old" { XCTAssertGreaterThan(cost.alignSize, 0, "premise: \(name) aligned") }
         }
         XCTAssertEqual(Deriver.deriveWithSequenceFallbackCounting(ops: screenplay.ops).1.copyParagraphs,
                        screenplay.order.count, "premise: the screenplay was re-minted whole")
