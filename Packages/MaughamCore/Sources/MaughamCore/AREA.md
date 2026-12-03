@@ -11,7 +11,8 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity
 - `Op.swift` — the on-disk envelope of one operation, with its `Provenance` bag of optional fields.
 - `OpKind.swift` — the closed set of op kinds; every permission and derivation switch is exhaustive over it.
 - `SynthesisSource.swift` — typed cause of a synthesised op (rewind, pending recovery, anchor splice…); snake_case on disk (tripwire 12).
-- `Deriver.swift` — ops → `DerivedState` (paragraph map plus `sequence`); owns `appliesToManuscript`, the one which-ops-become-words classifier.
+- `Deriver.swift` — ops → `DerivedState`; owns `appliesToManuscript`, the one which-ops-become-words classifier.
+- `ParagraphMembership.swift` — `Deriver`'s fold: which paragraphs are members, in what order.
 - `Materializer.swift` — renders derived state back to anchored Markdown text.
 - `Bootstrap.swift` — first-open migration of a plain `.md` into an op log, minting the `¶id` anchors; idempotent.
 - `DerivedManuscript.swift` — the one sanctioned read of a CLOSED document's content, derived from the op log (tripwire 20).

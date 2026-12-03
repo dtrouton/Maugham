@@ -22,6 +22,10 @@ public struct Op: Codable, Equatable, Sendable {
     public let removed: [Removal]?
     /// Marks a step-2 line (`Op.currentOrderRule`); nil on every older line.
     public let orderRule: Int?
+    /// Paragraphs this step-2 line mints (spec rule 2a): an id some step-2
+    /// line marks is a member only if a trusted line marks it. Never inferred
+    /// from `prior == nil`. Nil on every other op, and then absent from the line.
+    public let created: [String]?
 
     /// The value `orderRule` carries on a line written under the step-2 rule.
     public static let currentOrderRule = 2
@@ -259,6 +263,7 @@ public struct Op: Codable, Equatable, Sendable {
         case docId = "doc_id"
         case at, device, session, kind, changes, sequence, provenance, figure, removed
         case orderRule = "order_rule"
+        case created
     }
 
     public init(
@@ -266,7 +271,8 @@ public struct Op: Codable, Equatable, Sendable {
         session: String, kind: OpKind, changes: [ParagraphChange],
         sequence: [String]? = nil, provenance: Provenance? = nil,
         figure: FigureOpPayload? = nil,
-        removed: [Removal]? = nil, orderRule: Int? = nil
+        removed: [Removal]? = nil, orderRule: Int? = nil,
+        created: [String]? = nil
     ) {
         self.opId = opId
         self.docId = docId
@@ -280,6 +286,7 @@ public struct Op: Codable, Equatable, Sendable {
         self.figure = figure
         self.removed = removed
         self.orderRule = orderRule
+        self.created = created
     }
 
     /// Returns a copy of this op with `opId` replaced. All other fields are
@@ -291,7 +298,7 @@ public struct Op: Codable, Equatable, Sendable {
             opId: newOpId, docId: docId, at: at, device: device,
             session: session, kind: kind, changes: changes,
             sequence: sequence, provenance: provenance, figure: figure,
-            removed: removed, orderRule: orderRule)
+            removed: removed, orderRule: orderRule, created: created)
     }
 
     /// **The kind a raw op line carries**, read off the OBJECT rather than by

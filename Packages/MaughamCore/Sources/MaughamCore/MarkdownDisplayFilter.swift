@@ -48,7 +48,9 @@ public enum MarkdownDisplayFilter {
         var skipNextBlank = false
         for line in lines {
             let s = String(line)
-            if ParagraphID.parseComment(s) != nil {
+            // Both anchor kinds spell `<!--`; a line without it skips the
+            // per-line regex (`Deriver.visibleText` runs this per change).
+            if s.contains("<!--"), ParagraphID.parseComment(s) != nil {
                 // Drop this anchor line and the single blank that immediately
                 // follows it (the separator between the comment and its
                 // paragraph).
@@ -65,7 +67,8 @@ public enum MarkdownDisplayFilter {
         }
         let paragraphStripped = out.joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return stripTaskAnchorsInline(paragraphStripped)
+        return paragraphStripped.contains("<!--")
+            ? stripTaskAnchorsInline(paragraphStripped) : paragraphStripped
     }
 
     /// Strip inline task anchors from arbitrary text. Used by the display strip

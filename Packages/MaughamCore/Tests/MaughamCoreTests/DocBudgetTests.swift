@@ -25,7 +25,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Editor/AREA.md": 6_807,
         "Maugham/Updates/AREA.md": 3_997,
         "Maugham/Publish/AREA.md": 3_895,
-        "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_276,
+        "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_290,
     ]
 
     /// Repo-relative path → the longest line it may hold, in characters.

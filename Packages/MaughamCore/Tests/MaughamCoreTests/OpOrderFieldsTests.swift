@@ -20,6 +20,7 @@ final class OpOrderFieldsTests: XCTestCase {
         XCTAssertEqual(try encode(plainOp()), #"{"at":"2023-11-14T22:13:20.000Z","changes":[{"next":"Hello","paragraph_id":"abcd"}],"device":"dev","doc_id":"d_test","kind":"typing_burst","op_id":"01J0000000000000000000ABCD","sequence":["abcd"],"session":"s1"}"#)
         XCTAssertFalse(try encode(plainOp()).contains("removed"))
         XCTAssertFalse(try encode(plainOp()).contains("order_rule"))
+        XCTAssertFalse(try encode(plainOp()).contains("created"))
     }
 
     func test_aStep2LineRoundTrips() throws {
@@ -28,15 +29,22 @@ final class OpOrderFieldsTests: XCTestCase {
                     at: Date(timeIntervalSince1970: 1_700_000_000), device: "dev", session: "s1",
                     kind: .typingBurst, changes: [], sequence: ["abcd"],
                     removed: [Op.Removal(paragraphId: "abcd", witness: witness)],
-                    orderRule: Op.currentOrderRule)
+                    orderRule: Op.currentOrderRule, created: ["efgh"])
         XCTAssertEqual(Op.currentOrderRule, 2)
         let line = try encode(op)
         XCTAssertTrue(line.contains(#""removed":[{"paragraph_id":"abcd","witness":"\#(witness)"}]"#))
         XCTAssertTrue(line.contains(#""order_rule":2"#))
+        XCTAssertTrue(line.contains(#""created":["efgh"]"#))
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = JSONLAppendStore<Op>.dateDecoding
         XCTAssertEqual(try dec.decode(Op.self, from: Data(line.utf8)), op)
         XCTAssertEqual(try dec.decode(Op.self, from: Data(line.utf8)).removed?.first?.witness, witness)
+        XCTAssertEqual(try dec.decode(Op.self, from: Data(line.utf8)).created, ["efgh"])
+        // A copy under a new opId keeps every step-2 field.
+        let copy = op.withReplacedOpId("01J0000000000000000000ABCF")
+        XCTAssertEqual(copy.removed, op.removed)
+        XCTAssertEqual(copy.orderRule, op.orderRule)
+        XCTAssertEqual(copy.created, ["efgh"])
     }
 
     func test_anOldReaderIgnoresTheNewFields() throws {
@@ -53,7 +61,7 @@ final class OpOrderFieldsTests: XCTestCase {
                     at: Date(timeIntervalSince1970: 1_700_000_000), device: "dev", session: "s1",
                     kind: .typingBurst, changes: [], sequence: ["abcd"],
                     removed: [Op.Removal(paragraphId: "abcd", witness: "01J0000000000000000000WXYZ")],
-                    orderRule: 2)
+                    orderRule: 2, created: ["efgh"])
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = JSONLAppendStore<Op>.dateDecoding
         let old = try dec.decode(OldOp.self, from: Data(try encode(op).utf8))
