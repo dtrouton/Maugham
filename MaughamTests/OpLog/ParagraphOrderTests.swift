@@ -744,6 +744,84 @@ final class ParagraphOrderTests: XCTestCase {
         try await assertEverywhere("Alpha.\n\nFrom A.\n\nBeta.\n\nFrom B.", a, b)
     }
 
+    // MARK: - Known limits of step 1 (#162; step 2 removes their cause)
+    //
+    // Denver, 2026-12-03, option B: recorded, not fixed here. Step 2 makes a
+    // paragraph leave only by an explicit deletion, which removes the shared
+    // cause. I-1 and T-1 are strict expected failures: remove the wrapper when
+    // step 2 makes them pass. T-2 is open (Denver rules on it in step 2's
+    // design), so it pins today's behaviour instead.
+
+    /// I-1, a partly reused re-mint. B's copy of the `.md` names Alpha's id but
+    /// not Beta's (an outside edit before iCloud copied it), so B's bootstrap
+    /// reuses one id and mints the other. B types in the minted paragraph;
+    /// when A's log arrives that paragraph leaves the text (its words stay in
+    /// the log). d4ab65d1 kept it.
+    func test_knownLimit_I1_typingInAPartlyReusedReMintsNewParagraph() async throws {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderPartial", initialMd: "Alpha.\n\nBeta.")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        let ids = a.doc.sequence
+        await a.doc.close()
+        let b = try reMint(from: a)
+        let md = try String(contentsOf: b.url, encoding: .utf8)
+        try md.replacingOccurrences(of: "<!-- ¶\(ids[1]) -->\n", with: "")
+            .replacingOccurrences(of: "<!-- ¶\(ids[1]) -->", with: "")
+            .write(to: b.url, atomically: true, encoding: .utf8)
+        try await b.open()
+        macs = [b]
+        XCTAssertEqual(b.doc.sequence.first, ids[0], "premise: Alpha's id reused")
+        XCTAssertNotEqual(b.doc.sequence.last, ids[1], "premise: Beta's id minted afresh")
+        b.type("Beta.", "Beta typed on B for an hour.")
+        try await b.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await b.flush()
+        XCTExpectFailure("#162, step 2: a paragraph leaves only by an explicit deletion")
+        XCTAssertTrue(b.doc.displayText.contains("for an hour"), "B's screen: \(b.doc.displayText)")
+        let lb = try await b.logged()
+        XCTAssertTrue(lb.contains("for an hour"), "B's folder: \(lb)")
+    }
+
+    /// T-1, an all-new-ids re-mint and both Macs write: B types in its copy,
+    /// A presses Return in the original. One writer's words leave the text:
+    /// today A's new paragraph (B's copy is kept, its order written); on
+    /// d4ab65d1 it was B's typing. Neither keeps both.
+    func test_knownLimit_T1_aReMintAndTheOriginalBothWritten() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        try await a.open()
+        macs = [a, b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try await b.flush()
+        a.type("Beta. A typed.", "Beta. A typed.\n\nA new para.")
+        try await a.flush()
+        try a.send(to: b); try await b.merge(); try await b.flush()
+        try b.send(to: a); try await a.merge(); try await a.flush()
+        try a.send(to: b); try await b.merge()
+        XCTExpectFailure("#162, step 2: a paragraph leaves only by an explicit deletion")
+        for (name, m) in [("A", a), ("B", b)] {
+            XCTAssertTrue(m.doc.displayText.contains("Alpha typed on B."), "\(name): \(m.doc.displayText)")
+            XCTAssertTrue(m.doc.displayText.contains("A new para."), "\(name): \(m.doc.displayText)")
+        }
+    }
+
+    /// T-2, OPEN (Denver rules in step 2's design; #162). Typing in a
+    /// paragraph the other Mac deleted: typing already written to the log
+    /// leaves with the paragraph (pinned here, today's behaviour); typing
+    /// still pending when the sync arrives is kept
+    /// (`MergeTypingTests.test_load_typingInAParagraphTheMergeDeleted`).
+    func test_open_T2_writtenTypingInAParagraphThePeerDeletedLeaves() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        b.type("Beta.", "Beta typed on B.")
+        try await b.flush()
+        a.type("\n\nBeta.", "")
+        try await a.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha.", a, b)
+    }
+
     // MARK: - Random edits on both Macs, to quiescence
 
     /// Each round one Mac edits and writes its burst; the other edits, takes
