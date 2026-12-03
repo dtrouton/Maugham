@@ -235,18 +235,28 @@
   "outcome": "COMPLIES",
   "ruling": "RULING-67",
   "clause_that_reaches_it": "A paragraph that leaves an open chapter because its lines are no longer trusted ... leaves even where this writer typed in it during or just before that change, and the answer is the same whichever came first.",
-  "why_in_scope": "The claim is the ruling's own case, run through the revocation verb with the typing on each side of the merge's suspension.",
+  "why_in_scope": "The claim is the ruling's own case, run through the revocation verb with the typing on each side of the merge's suspension, and through the Deriver's trusted-creation rule that carries it in a step-2 log.",
   "intent_expressed_when": "contemporaneous — RULING-67 was ruled for this fix",
-  "call_path": "DocumentStore.revoke → settle → Document.handleExternalLogChange → the load comes back without the revoked ops → rebasedOrder excludes the departed paragraph from 'edited'",
+  "call_path": "DocumentStore.revoke → settle → Document.handleExternalLogChange → the load comes back without the revoked ops → Deriver: the paragraph's creating line is not handed, so it is no member; rebasedOrder excludes it from 'edited' (leftWithTheirLines), so this Mac's order does not name it",
   "violation_or_enhancement": "neither"
  },
  {
+  "claim_id": "M9-OL-031",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-68",
+  "clause_that_reaches_it": "the paragraph comes back with the writer's words, where it was ... A deletion takes a paragraph only when it saw the paragraph's latest words.",
+  "why_in_scope": "The claim is the rule that decides whether a deleted paragraph stays deleted, and the ruling's case is its central branch: a removal covers a paragraph only when its witness saw the paragraph's latest visible words.",
+  "intent_expressed_when": "contemporaneous — RULING-68 was ruled for step 2's design",
+  "call_path": "a writer deletes on one Mac → Document.removals writes `removed` with the witness → the line syncs → the other Mac, which typed in the paragraph unseen, merges → Deriver.derive (ParagraphMembership) keeps it, the witness's visible text differing from the latest → Document.adoptTheLogIfSettled shows it",
+  "violation_or_enhancement": "neither — born with the fix"
+ },
+ {
   "_summary": {
-   "reached": 22,
-   "complies": 22,
+   "reached": 23,
+   "complies": 23,
    "violates": 0,
    "no_ruling": 4,
-   "total": 26,
+   "total": 27,
    "coverage": "85%",
    "by_ruling": {
     "RULING-24": [
@@ -276,6 +286,9 @@
     ],
     "RULING-67": [
      "M9-OL-030"
+    ],
+    "RULING-68": [
+     "M9-OL-031"
     ],
     "RULING-7": [
      "M9-OL-002",

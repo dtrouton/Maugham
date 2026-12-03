@@ -20,7 +20,7 @@ Branch `claude/hardening-2026-11-30c`. This runs as batch 3's Task 1e, before Ta
 
 - **The membership rule.** A paragraph is a member when all three hold:
   - it has text from a manuscript-applying line (`Deriver.appliesToManuscript`, tripwire 44: the one classifier, its callers named);
-  - the line that first gave it text (`prior == nil`) is among the trusted lines `derive` is handed (rule 2a, RULING-67);
+  - the line that first gave it text (`prior == nil`) is among the trusted lines `derive` is handed (rule 2a, RULING-67). **Superseded after the Task 2 check:** creation is explicit, `created` and `restored` on step-2 lines; spec rules 2a and 3 govern;
   - no removal covers it. A removal covers a paragraph when the paragraph's latest *visible* text equals the visible text of the witness change. "Visible" means the text as `Materializer` renders it to the `.md`: anchors stripped, ADR 0019. Use that same transform; don't write a second one.
 - **Naming a paragraph in an order never brings it back.** Only a new text change does.
 - **A log with no step-2 line derives byte-identically to today.** That includes T-2 between old builds and quiet re-mints in old logs.
@@ -36,7 +36,7 @@ Branch `claude/hardening-2026-11-30c`. This runs as batch 3's Task 1e, before Ta
 2. **Join two paragraphs while the peer, unaware, types in the one joined away.** It comes back with the peer's words (RULING-68). The joined text keeps the first half too: duplication, never loss. Pinned in Task 4.
 3. **Rewind or checkpoint revert across a period in which the peer added a paragraph and later typed in it.** The rewind removes it, witnessing what it saw. Typing the peer adds later, unseen, brings it back. Pinned in Task 4.
 4. **Delete every paragraph.** The text is empty on both Macs, and the old empty-bootstrap junk guard still holds. Pinned in Task 2.
-5. **A long log.** Derive over a synthetic 20,000-line log with 50 re-mint paragraphs and 500 removals takes no more than 2× today's `derive` on the same log, as a `measure` comparison. Pinned in Task 3.
+5. **A long log.** Derive over a synthetic 20,000-line log with 50 re-mint paragraphs and 500 removals takes no more than 2× today's `derive` on the same log, as a `measure` comparison. Pinned in Task 3 (as built: a step-count bound with a 3× wall-clock backstop; see Task 3).
 
 ---
 
@@ -113,6 +113,7 @@ Fold, in `opOrder`:
 - Produces: no new API. Aliases are internal to the fold, and `sequence` and `paragraphs` use original ids only.
 
 The rule is in spec § Re-mints. It applies only once the log holds a step-2 line.
+- **As built:** the alignment is anchors-first, not a strict LCS, and decided once per re-mint before the fold. The spec's Re-mints section describes it. The original wording follows.
 - Align each later bootstrap's paragraphs against the original ids with a longest-common-subsequence alignment. A paragraph matches an id when its visible text equals any visible text that id ever had in the trusted log. Ties break by position, then id.
 - A matched id is an alias. Its bootstrap text is not applied.
 - Later changes, removals and order names under the alias mean the original.
@@ -127,6 +128,7 @@ The rule is in spec § Re-mints. It applies only once the log holds a step-2 lin
   - `test_aReMintsBootstrapTextNeverOverwritesNewerWords`
   - `test_anAllOldLogWithAQuietReMintDerivesAsToday`
   - `test_aLongLogDerivesWithinTwiceTodaysTime`: Review Focus 5, using `measure` against `LegacyDeriver`.
+  - **As built (deviation):** the test is `test_aLongLogDerivesInBoundedSteps`. A 2× wall-clock comparison was flake-prone on a shared machine (Task 3 review I2), so it bounds counted steps instead (one pass; changes and index probes at most the log's changes; alignment work linear in the copy, up to a log factor) over three logs (all-old, step-2, and a whole re-mint of a 330-scene screenplay), with a wall-clock backstop of at most 3× today's deriver, best of 11 interleaved runs.
 - [ ] **Step 2:** `./scripts/test.sh core`. Expected: the alias cases fail.
 - [ ] **Step 3:** Implement the alignment and alias map.
 - [ ] **Step 4:** `./scripts/test.sh core`. All pass.
@@ -182,6 +184,8 @@ Rules:
 - Modify: `Packages/MaughamCore/Sources/MaughamCore/RecoveredHistory.swift`, for its orphan accounting
 - Modify: the Mac test seam `OpLogStore.trustResolutionWillRunForTesting`, only if it is now unused
 - Test: the existing suites
+
+**As built:** nothing was retired. Each item proved load-bearing for a log with no step-2 line, and `recoveredOrder` and `leftWithTheirLines` for step-2 logs too; `RecoveredHistory` changed. See the spec's rule 5.
 
 For each item, write one line in the task report: deleted, kept as is, or changed, and why. Argue from the spec's rule, not from current behaviour.
 - `reconcile` trims nothing now that `sequence` lists exactly the members. Delete it, or keep it as an assertion.

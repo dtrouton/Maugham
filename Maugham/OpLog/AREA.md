@@ -60,7 +60,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **Conflict backups** (`Document+ExternalChange.swift`) root via `resolveProjectURL` (a Collection piece's land under the project root), are named `<stem>-<docId>-<kind>-<stamp>.<ext>` so same-stem pieces never cross-prune, and keep the newest 20 per docId.
 - **Ping-pong damping counts EVERY discard per session, a byte-identical repeat included**, and after `Document.discardDampThreshold` (3) stops auto-rewriting (still snapshotting) until a local edit re-arms it. Never count distinct bytes or skip the rewrite for a repeat (`ExternalDiscardDampingTests`).
 - **Every manuscript load goes through `Document.load`**, which runs `Bootstrap.run` to mint the `¶id` anchors the op log joins on; never construct a `Document` any other way (`BootstrapWiringTests`). In a narrowed book the load mints only where `LocalWritePermit.mayMintOpening` says, and otherwise refuses with `DocumentLoadError.waitingForPiece` (see The load seam).
-- **The load contract is op-log-domain**: the bootstrap signal is op-log emptiness (`!logExists`), never the `.md`'s anchors; content and order come from `Deriver.deriveWithSequenceFallback`; `reconcile(derived:)` only drops orphans (a paragraph in the map but not in `sequence`).
+- **The load contract is op-log-domain**: the bootstrap signal is op-log emptiness (`!logExists`), never the `.md`'s anchors; content and order come from `Deriver.deriveWithSequenceFallback`; `reconcile(derived:)` only drops orphans (in the map, not in `sequence`).
 - **The derived `.md` follows the op log's own changes**: `handleExternalLogChange` schedules the ordinary autosave past its echo guard, and the load schedules one when the disk diverged, own stale render included. Neither is a second writer: `performAutosave`'s guards (closed, husked, `rendersToDisk`) decide.
 - **A document holding lines renders nothing on its own account** (`Document.rendersOnItsOwnAccount`, `provenance.hasPendingHistory != true`), at load or re-read; a keystroke still writes, and the admission or *Theirs* that lets them in re-reads and renders.
 - **The op log is append-only**: no mutation, no deletion. Checkpoints capture state and never truncate; sealing a segment changes storage layout, never the logical log.
@@ -70,16 +70,16 @@ Every file in `Maugham/OpLog/` appears once.
 ### Merge / derive resolution contract
 - **Two devices with identical logs derive identical text, whatever the load order.** `OpLogStore.mergeSortedDedup` sorts on the total order `(opId, canonicalEncoding)` and keeps the first per opId; `load` and `loadSyncMerged` both use it.
 - **`Deriver.derive` and `deriveWithSequenceFallback` sort by the same order themselves**. `derive(ops:upTo:)` is the exception and must NOT re-sort: a cursor state is a timeline prefix.
-- **A merge flushes nothing first; bursts wait for it.** Pending text stands over it, rebased (`rebasedOrder`). Known limits I-1, T-1, T-2: `ParagraphOrderTests`, #162.
+- **A merge flushes nothing first; bursts wait for it.** Pending text stands over it, rebased (`rebasedOrder`).
 - **A same-opId pair with divergent payloads is a corruption signal.** The merge picks a deterministic survivor.
 - **A pipe table is one paragraph, so two devices' edits to it merge whole-table (last writer wins)** (ADR 0033 §4). A table figure keeps its cells in a cell-keyed log and merges per cell; Convert to Table Figure is the writer's route.
 - **`Op.at` is display-only.** Resolution is by opId; never put a wall-clock comparison in merge or derive.
-- **`sequence: nil` on a typing burst means "ordering unchanged"**: bursts carry one only after this writer's ordering change (or none logged).
-- **First bootstrap wins**: the Deriver honours only the first `.bootstrap` op's sequence (ULID order) and keeps a later one's changes.
+- **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`order_rule` 2); witnesses come from `Document.removals`. Bursts carry `sequence` only after this writer's ordering change (or none logged).
+- **First bootstrap wins** the order; later ones' changes are kept, aliased onto the originals in a step-2 log (`ReMintPlan`, ADR 0019).
 
 ### Typing, the pending file and close
 - **Don't bypass `PendingBuffer`**. The pending file carries the live `sequence`.
-- **A sequence-only burst is gated on `_orderingChangedSinceLoad`, never `_orderingDirty`**: otherwise every transient load (MCP read, search, rename sweep) appends a junk op whose sequence can revert a peer's delete.
+- **A sequence-only burst is gated on `_orderingChangedSinceLoad`, never `_orderingDirty`**: otherwise every transient load appends a junk op.
 - **A clean `close()` leaves no pending file; a failed flush keeps it**. ⌘Q closes the stores (`QuitCoordinator`, bounded at ten seconds); a statement still closes unawaited. On load an empty-changes pending file folds only when its `sequence` differs from the derived one AND its `basis` is the log's newest opId.
 - **`close()` husks the instance only after flush, trailing autosave, seal, a final drain, `isClosed` (no suspension between the drain and it) and the clean `pending.clearIfUnchanged`.** `isClosed` gates every mutation entry (`setFullText`, `setParagraph`, `insert`, `delete`, `reorder` → no-op and log); `performAutosave` bails (data-safety-critical); `handleExternal*` bail. A `Document` is abandoned after `close()` (`DocumentDoubleCloseTests`).
 - **The echo guard is `Document.lastDiskEcho: EchoState`**; don't add a parallel "last text" string, and build it only through its factories (ADR 0010). Landed and in-flight bytes are both ours (`isOurOwn`).

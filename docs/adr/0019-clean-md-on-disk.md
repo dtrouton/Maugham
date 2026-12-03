@@ -234,8 +234,9 @@ edges. Fixed:
   taken leaves the screen and stays in the log. A re-mint that reused ALL the
   original ids, seeded from a `.md` that still named them, merges like any
   peer. A partly reused one (an outside edit added paragraphs before the copy)
-  does not: typing in its newly minted paragraphs leaves the text when the
-  real log arrives, and stays in the log (known limit I-1, #162, step 2). Before 2026-12-02 the newer of the two order lines decided which copy
+  did not: typing in its newly minted paragraphs left the text when the
+  real log arrived, and stayed in the log (known limit I-1, #162; resolved by
+  step 2, the addendum below). Before 2026-12-02 the newer of the two order lines decided which copy
   stood, so either Mac's typing could be the one lost.) — both rarer and smaller than the annotation mass-archive this
   prevents. **Clock-skew winner inversion (accepted):** first-vs-later is by opId
   (ULID), whose high bits are wall-clock, so a behind-clock device's re-mint can
@@ -247,3 +248,30 @@ edges. Fixed:
 None of these change the ADR 0019 decision — clean output, op-log-domain
 recovery, external edits discarded. They harden the recovery and discard paths
 the clean cutover created.
+
+## Addendum #3 (2026-12-03) — a re-mint aliases onto the original ids (F3, step 2 of #162)
+
+F3's first-bootstrap-wins kept a re-mint's text but not its order, which left
+the copy's ids as orphans or, with typing, as a second copy of the chapter
+that pushed the original's ids out. Step 2 made membership explicit (ADR 0016,
+amended 2026-12-03), and a copy under fresh ids would then show the chapter
+twice. So `Deriver` (MaughamCore, `ReMintPlan`) aliases each re-mint's
+paragraphs onto the original ids, once the log holds a step-2 line:
+
+- One alignment per re-mint, decided before the fold, in opId order, against
+  the whole log's texts of the candidate roots. Removed paragraphs are
+  candidates too, so a stale copy of a deleted scene stays deleted.
+- The alignment anchors on texts unique on both sides, aligns the gaps between
+  anchors, then pairs unique leftovers wherever they sit, then extends a
+  matched pair to neighbours whose texts agree. It is not a strict longest
+  common subsequence.
+- An alias's bootstrap text is never applied, so a stale copy never overwrites
+  newer words. Lines under a copy id (typing, removals, restores, orders)
+  resolve through the final alias map to the original.
+- A copy paragraph that matches nothing stays a member under its own id, placed
+  among its aliased neighbours: words may show twice, never go missing.
+
+First-bootstrap-wins still decides whose bootstrap order counts. A log with no
+step-2 line keeps the behaviour above (`Document.aReMintWentQuiet` still runs
+for it). The clock-skew caveat above still applies to which bootstrap is first.
+

@@ -18,7 +18,7 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 
 ## Rulings this rests on
 
-- **T-2 (Denver, 2026-12-03, "keep"):** you typed in a paragraph on one Mac while, unseen, the other Mac deleted it. When they sync, the paragraph comes back with your words, where it was. You can delete it again. RULING number to be allocated in the register; it applies RULING-20 (default safe where intent is unclear).
+- **T-2 (Denver, 2026-12-03, "keep"):** you typed in a paragraph on one Mac while, unseen, the other Mac deleted it. When they sync, the paragraph comes back with your words, where it was. You can delete it again. Filed as RULING-68; it applies RULING-20 (default safe where intent is unclear).
 - **RULING-67 stands:** a paragraph whose lines are no longer trusted (revocation, retirement, registry Restore: lines that *depart* a merge) leaves. That is trust, not deletion, and this design does not change it.
 
 ## Approaches
@@ -38,9 +38,10 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
   - typing or cutting it away
   - a join (the joined-away paragraph)
   - Delete
-  - rewind, partial restore and checkpoint revert (each paragraph the target lacks)
+  - rewind (each paragraph the target lacks)
   - recovery that drops a paragraph
   - suggestion accept or revert where it removes one
+- Checkpoint revert (the History sheet's partial restore) is not among them: it brings back each paragraph the target holds and the present lacks (`restored`, rule 3) and takes nothing out. Restoring the order is #163.
 - The builder enumerates these from the code, not from this list. Every writer of `sequence` today is in the grep the plan must start from: `sequence:` in `Maugham/OpLog`.
 
 **2. Membership.** A paragraph is a member when it has text from a manuscript-applying line (`Deriver.appliesToManuscript`), its creation is trusted (rule 2a), and no removal covers it. A removal **covers** a paragraph when the paragraph's latest *visible* text equals the visible text at its witness change, where visible means as rendered to the `.md` (ADR 0019: anchors stripped; `MarkdownDisplayFilter.stripAnchors`, whose per-paragraph trim of leading and trailing whitespace is accepted: an indentation-only edit doesn't reopen a deletion). Compare text, not opIds: a write that adds no visible words (the load's anchor splice, a merge's rebase of text already held, a recovery burst re-stating text) must not bring a deleted paragraph back, and any write that adds words the deleter never saw does, as T-2 requires. *(Builder check Q4; my call.)*
@@ -56,6 +57,7 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 **3. Restoring is explicit.**
 - Undo of a delete, rewind, restore and checkpoint revert bring a paragraph back on a step-2 line. The line lists it in `restored: [paragraph_id]` and writes its text as a change.
 - A removal covers a paragraph only if the removal is newer, by opId, than that paragraph's latest `restored` mark. Text comparison alone can't tell a restore from a rebase re-stating the same words.
+- A writer's removal resolves through the re-mint alias map (Re-mints, below) and names the original. Deleting a duplicate copy while its original is still in the order writes no removal: the writer took out a duplicate, not the paragraph.
 - Naming a paragraph in an order never brings it back. Otherwise a stale order from a device that missed the deletion would resurrect it: the same bug, the other way round.
 - A removal whose witness line is not among the handed (trusted) lines covers nothing, so the paragraph is kept: keep, never lose.
 - *(Task 2 review; my call.)*
@@ -68,7 +70,7 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 
 **5. One place.**
 - `Deriver.derive` (MaughamCore) returns `sequence` already resolved to the members in order. Every caller walks `sequence` today and gets the new behaviour without change: about 35 call files across Mac, phone and Core.
-- `Document.reconcile` then has nothing to trim; keep it as an assertion or delete it.
+- In a log holding a step-2 line `Document.reconcile` has nothing to trim. It stays, because a log with no step-2 line still keeps every id ever given text in `paragraphs` and needs the trim. As built (Task 5) nothing was retired: `reconcile`, `aReMintWentQuiet`, the first-burst anchor, `derivedOrder`, `recoveredOrder` and `leftWithTheirLines` all stay, each still needed by a log with no step-2 line, or by step-2 logs too (`recoveredOrder`, `leftWithTheirLines`).
 - `deriveWithSequenceFallback`, `logHoldsAnOrder`, `derivedOrder`, `recoveredOrder` and `RecoveredHistory`'s orphan accounting must be re-argued against the new rule, not assumed.
 
 ## Old lines
@@ -78,6 +80,18 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 - **Mixed logs.** Fold in opId order: an old order line resets membership to the ids it names (today's meaning) and old text lines apply as today; step-2 lines apply rules 1–4. A step-2 text change to an id the last old order omitted is kept (T-2).
 - **A Mac still on an old build** keeps writing whole orders, and its stale order can bring back a paragraph a step-2 line removed. Accepted: refusing old lines would lock that Mac out until updated, which is worse. The updater moves Macs forward and the release notes say to update every Mac. Acceptance 4 applies to step-2 lines.
 
+## Re-mints
+
+A re-mint is a later bootstrap: a Mac opened the chapter from a copy of the `.md` before the history arrived and minted fresh ids for text that already exists. Under rule 2 the copy would show the chapter twice. Once the log holds a step-2 line, `Deriver` folds each copy onto the original ids (`ReMintPlan`, MaughamCore), as built in Task 3:
+- **One alignment per re-mint, decided before the fold**, in opId order, against the whole log's text sets of the candidate roots (every text of every id that resolves to that root through the aliases decided so far). Arrival order, a later delete and undo, or a rebase cannot re-align anything.
+- **Removed originals count as candidates**, so a stale copy of a deleted paragraph aliases onto it and stays deleted.
+- **The alignment** anchors on texts unique on both sides, then aligns the gaps between anchors, then pairs unique leftovers wherever they sit, then extends a matched pair to neighbours whose texts agree.
+- **An alias's bootstrap text is never applied**, so a stale copy never overwrites newer words.
+- **Lines under a copy id resolve through the final alias map**: typing, removals, restores and order names mean the original.
+- **A copy paragraph that matches nothing stays a member** under its own id, placed after its aliased neighbour by the re-mint's own order: words may show twice, never go missing.
+
+First-bootstrap-wins still decides whose bootstrap order counts. A log with no step-2 line keeps step 1's handling (`Document.aReMintWentQuiet`).
+
 ## The phone
 
 - The phone writes text changes and annotations, never an order, and mints no paragraphs. It reads through Core's `Deriver`, so a phone on this build gets the new rule with no phone code change. Verify with `./scripts/test.sh phone`.
@@ -86,7 +100,7 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 ## Non-goals
 
 - Merging two Macs' rearrangements (approach B).
-- Checkpoint revert restoring order (#163) and the accept-crash hole (#164). Separate issues; but revert and rewind must write removals and restoring changes under this rule, since they are writers of order.
+- Checkpoint revert restoring order (#163) and the accept-crash hole (#164). Separate issues; but rewind must write removals and restoring changes under this rule, and revert restoring changes, since they are writers of order.
 - Compaction or log growth. `removed` entries are small and only on lines that delete.
 
 ## Anti-goals
@@ -103,7 +117,7 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 - Tripwire 19: the rule lives once, in Core.
 - Register: read `register/reconciliation/OpLog.claims.json` first.
   - M9-OL-029 and M9-OL-030 and RULING-67's filings change.
-  - The new T-2 ruling gets a number.
+  - The new T-2 ruling gets a number (RULING-68).
   - `test_notFixed_bothMacsAddAParagraphWhileApart` is expected to flip to passing: both Macs' additions are members. Their relative order follows rule 4.
 - ADRs 0016 and 0019 are amended where they define order or the re-mint.
 
@@ -131,6 +145,6 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 
 1. Deletion coverage compares visible text, not opIds, so housekeeping writes never bring a deleted paragraph back.
 2. RULING-67 is kept through trusted creation: a departed paragraph leaves without a synced deletion.
-3. The re-mint fold is deterministic in `Deriver` (alias by any past text), not a write by the re-minting Mac.
+3. The re-mint fold is deterministic in `Deriver` (alias by any past text), not a write by the re-minting Mac. The alignment is anchors-first (see Re-mints), not a strict longest common subsequence.
 4. Every step-2 manuscript line is marked; a log with no step-2 line derives exactly as today.
 5. An old-build Mac's stale order can still bring a deleted paragraph back until that Mac updates.

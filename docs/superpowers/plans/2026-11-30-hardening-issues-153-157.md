@@ -480,6 +480,7 @@ Steps:
   - G7.
   - G3, G4 and G8 are not writer-visible and get no line.
 - [ ] **The phone release owes these lines** (S1, S4, G4, G6, G9 change the phone: the shared accept guard, the fresh paragraph, an image figure's picture, a table suggestion's status and anchor). Write them in `docs/release-notes/phone/v0.17.1.md`, unreleased.
+  - Also carry step 2's phone line (Task 1e; the phone has no code change, but it derives through Core): a phone on this build follows the new rule, that a paragraph leaves only when someone deletes it having seen its words. An older phone ignores the deletion records and, in the rare cases step 2 fixes (two Macs that both changed paragraphs while apart, typing in a paragraph the other Mac deleted, a chapter opened from a copy before its history arrived), shows the previous result until it is updated. Nothing it writes is wrong.
   - Replace 0.49.3's `_Mac only: the phone app is unchanged._` with a line saying the phone has its own fixes in MaughamPhone 0.17.1 and the two need not be updated together. No schema changes (D2).
 - [ ] Sweep sibling docs for now-false claims (CLAUDE.md default workflow item 10), including `Maugham/OpLog/AREA.md`'s Figures bullets and the spec's F3 line (word ceiling).
 - [ ] `./scripts/test.sh full`, `./scripts/test.sh core` and `./scripts/test.sh phone`; quote all three summaries. Commit.

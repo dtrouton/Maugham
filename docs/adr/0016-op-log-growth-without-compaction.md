@@ -141,6 +141,29 @@ chain seal at close and at project open, so a rotated segment ends on a seal
 line and its whole span is verified inside the container. See
 [ADR 0032](0032-the-signed-op-log.md).
 
+### Amended 2026-12-03 — an order arranges; it does not decide membership (step 2, #162)
+
+Keyframing rested on "the deriver carries the last order forward", and an order
+line used to mean "these are all the paragraphs": the newest one dropped every
+paragraph it omitted. So a Mac that had not yet read another Mac's paragraph
+could take it out of the text by writing its order. Step 2 splits the two jobs:
+
+- **Membership** comes from text and explicit, witnessed deletions. A step-2
+  line (`order_rule` 2) lists each paragraph it takes out in `removed`, with
+  the change it saw as that paragraph's latest; a paragraph stays unless a
+  removal saw its latest visible words (RULING-68). It lists the paragraphs it
+  mints in `created` and the ones it brings back in `restored`. A paragraph
+  whose creating line is not trusted is not a member (RULING-67).
+- **Arrangement** is the newest order line's job, over the members it names.
+  A member it does not name goes after its predecessor in the newest line that
+  names it, else at the end. Naming a paragraph never brings it back.
+
+`Deriver` (MaughamCore) resolves both and returns `sequence` as exactly the
+members in order, so every reader is unchanged. A log with no step-2 line
+derives byte-identically to before. Keyframing itself is unchanged: `sequence`
+is still written only when the writer changed the order. Design:
+`docs/superpowers/specs/2026-12-03-paragraph-order-step2-design.md`.
+
 ## Enforcement / verification
 
 - `OpLogStorePartitioningParityTests`' invariant extends to segments:

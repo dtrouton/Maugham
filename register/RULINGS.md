@@ -3,7 +3,7 @@
 **GENERATED from `register/01-claims-ledger.json` (`_meta.rulings`). Do not hand-edit.**
 Regenerate with `python3 register/scripts/23-generate-rulings.py` after any ruling change.
 
-66 rulings, 4 principles.
+67 rulings, 4 principles.
 
 Every ruling carries its **BASIS** — the reason it was made. The basis is load-bearing:
 applying a ruling to a new case means re-checking the basis, not pattern-matching the
@@ -706,6 +706,14 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *mechanism note:* Document.handleExternalLogChange: a paragraph the merged order drops that the departed ops would have kept (`leftWithTheirLines`, derived from the loaded ops plus the departed ones) is not kept as 'edited' by rebasedOrder; the pending change is still flushed. Pinned by DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves and test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves; claim M9-OL-030. Hardening batch 3 Task 1d.
 
+### RULING-68 — a deletion takes only the words it saw (RULING-20's family; the deletion half beside RULING-67's trust half)  `RULED`
+
+> When a writer typed in a paragraph on one device while another device, not having seen that typing, deleted the paragraph, the paragraph comes back with the writer's words, where it was, once the two devices have each other's changes. The writer can delete it again. A deletion takes a paragraph only when it saw the paragraph's latest words. This is about deletion, not trust: a paragraph that leaves because its lines are no longer trusted still leaves (RULING-67).
+
+*basis:* Denver, 2026-12-03, in conversation, on step 2's design for #162. Case T-2: typing already written to the log in a paragraph the other Mac deleted left the text with it, while typing still pending was kept. Asked which should hold, he answered "keep". It applies RULING-20: the deleter never saw the words, so its intent toward them is unclear, and the safe default keeps them in the text, where a second delete is easy.
+
+*mechanism note:* Step 2 of #162. A step-2 line (`order_rule` 2) records each paragraph it takes out as `removed: [{paragraph_id, witness}]`, the witness being the change this device held as that paragraph's latest. MaughamCore's `Deriver` (`ParagraphMembership`) keeps a paragraph unless a handed removal, newer than the paragraph's latest `restored` mark, has a witness whose visible text (as rendered to the `.md`) equals the paragraph's latest visible text. So words the deleter never saw bring it back, and a write that adds no visible words does not. The Mac picks witnesses in `Document.removals(leavingOut:changes:opId:)`. Pinned by ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core), ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack and MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt; claim M9-OL-031. Until it updates, a Mac on an older build can still bring a deleted paragraph back with its stale order.
+
 ## The enforcement gradient — how each ruling is held
 
 prose → test → tripwire → type → model. A prose-only ruling with LIVE reach is a
@@ -765,7 +773,8 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-63** `test` — ResearchMoverOutsideResearchTests missing-row, partway-failure and restore-refusal pins + TrashCharacterization moveToTrash no-folder pins
 - **RULING-64** `test` — AutosaveOffMainTests.test_anAutosaveCutBetweenTheMirrorAndTheWriteLeavesNoDivergedBackup + LoadDivergenceSnapshotTests.test_anOutsideEditBesideAPendingFileIsStillBackedUpOnce
 - **RULING-65** `tripwire+test` — TripwireGrepTests.test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces (+ planted control) + ResearchPostureTests + PostureTests.test_editResearchAnswersAsRestructureUnderEveryPosture (core)
-- **RULING-67** `test` — DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves
+- **RULING-67** `test` — DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves + ParagraphMembershipTests.test_aMarkedCreationNotHandedLeavesThoughTypedIn + test_anOldCreationNotHandedLeavesThoughTypedIn (core, step 2's trusted creation)
+- **RULING-68** `test` — ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core) + ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack + MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt
 
 ## Principles — how to judge, not what to decide
 
