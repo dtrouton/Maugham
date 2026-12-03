@@ -231,9 +231,11 @@ edges. Fixed:
   of a re-mint's ids, a Mac whose writer typed in that re-mint keeps it and
   writes its order, `Document.aReMintWentQuiet`; the original's ids then leave
   the order on every Mac, so text written on the original after the copy was
-  taken leaves the screen and stays in the log. A re-mint that reused the
+  taken leaves the screen and stays in the log. A re-mint that reused ALL the
   original ids, seeded from a `.md` that still named them, merges like any
-  peer. Before 2026-12-02 the newer of the two order lines decided which copy
+  peer. A partly reused one (an outside edit added paragraphs before the copy)
+  does not: typing in its newly minted paragraphs leaves the text when the
+  real log arrives, and stays in the log (known limit I-1, #162, step 2). Before 2026-12-02 the newer of the two order lines decided which copy
   stood, so either Mac's typing could be the one lost.) — both rarer and smaller than the annotation mass-archive this
   prevents. **Clock-skew winner inversion (accepted):** first-vs-later is by opId
   (ULID), whose high bits are wall-clock, so a behind-clock device's re-mint can
