@@ -16,6 +16,31 @@ public struct Op: Codable, Equatable, Sendable {
     /// op, and then absent from the line, so an existing op's bytes are
     /// unchanged. See `FigureOpPayload`.
     public let figure: FigureOpPayload?
+    /// Paragraphs this line removes from the manuscript (step 2 of issue #162),
+    /// each with the witness change that covers it. Nil on every other op, and
+    /// then absent from the line, so an existing op's bytes are unchanged.
+    public let removed: [Removal]?
+    /// Marks a step-2 line (`Op.currentOrderRule`); nil on every older line.
+    public let orderRule: Int?
+
+    /// The value `orderRule` carries on a line written under the step-2 rule.
+    public static let currentOrderRule = 2
+
+    public struct Removal: Codable, Equatable, Sendable {
+        public let paragraphId: String
+        /// An opId: the change whose text the removal covers.
+        public let witness: String
+
+        enum CodingKeys: String, CodingKey {
+            case paragraphId = "paragraph_id"
+            case witness
+        }
+
+        public init(paragraphId: String, witness: String) {
+            self.paragraphId = paragraphId
+            self.witness = witness
+        }
+    }
 
     public struct ParagraphChange: Codable, Equatable, Sendable {
         public let paragraphId: String
@@ -232,14 +257,16 @@ public struct Op: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case opId = "op_id"
         case docId = "doc_id"
-        case at, device, session, kind, changes, sequence, provenance, figure
+        case at, device, session, kind, changes, sequence, provenance, figure, removed
+        case orderRule = "order_rule"
     }
 
     public init(
         opId: String, docId: String, at: Date, device: String,
         session: String, kind: OpKind, changes: [ParagraphChange],
         sequence: [String]? = nil, provenance: Provenance? = nil,
-        figure: FigureOpPayload? = nil
+        figure: FigureOpPayload? = nil,
+        removed: [Removal]? = nil, orderRule: Int? = nil
     ) {
         self.opId = opId
         self.docId = docId
@@ -251,6 +278,8 @@ public struct Op: Codable, Equatable, Sendable {
         self.sequence = sequence
         self.provenance = provenance
         self.figure = figure
+        self.removed = removed
+        self.orderRule = orderRule
     }
 
     /// Returns a copy of this op with `opId` replaced. All other fields are
@@ -261,7 +290,8 @@ public struct Op: Codable, Equatable, Sendable {
         Op(
             opId: newOpId, docId: docId, at: at, device: device,
             session: session, kind: kind, changes: changes,
-            sequence: sequence, provenance: provenance, figure: figure)
+            sequence: sequence, provenance: provenance, figure: figure,
+            removed: removed, orderRule: orderRule)
     }
 
     /// **The kind a raw op line carries**, read off the OBJECT rather than by
