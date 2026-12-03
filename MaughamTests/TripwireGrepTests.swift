@@ -11064,6 +11064,9 @@ final class TripwireGrepTests: XCTestCase {
     static let manuscriptClassifierCallers: Set<String> = [
         "Deriver.swift", "Permit.swift", "ProcessSignals.swift", "DeltaBuilder.swift",
         "OpLogQuarantine.swift",
+        // Asks, to tell a re-mint the writer wrote in from one nobody did
+        // (`Document.anythingWrittenAfterTheBootstrap`, Task 1d fix round C1).
+        "Document+ExternalChange.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of
