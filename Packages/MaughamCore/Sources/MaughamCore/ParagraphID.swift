@@ -33,9 +33,18 @@ public enum ParagraphID {
     /// Termination: documents hold hundreds-to-thousands of paragraphs
     /// against a 1,048,576-id space, so the expected retry count is ~1.001.
     public static func mintUnique(excluding used: Set<String>) -> String {
-        var id = mint()
-        while used.contains(id) { id = mint() }
+        var id = nextCandidate()
+        while used.contains(id) { id = nextCandidate() }
         return id
+    }
+
+    /// Test seam: ids `mintUnique` offers before it draws at random, so a
+    /// test can force a collision. Empty in production; a test that sets it
+    /// empties it again.
+    nonisolated(unsafe) static var queuedForTesting: [String] = []
+
+    private static func nextCandidate() -> String {
+        queuedForTesting.isEmpty ? mint() : queuedForTesting.removeFirst()
     }
 
     public static func formatComment(_ id: String) -> String {

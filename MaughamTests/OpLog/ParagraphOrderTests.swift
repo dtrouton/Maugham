@@ -461,6 +461,31 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(lb, expected, "B's folder")
     }
 
+    /// Fix round 1, I1: B is typing in its re-minted copy when A's real log
+    /// arrives, and a key lands while the merge's own burst is being written.
+    /// The screen still comes to show the paragraph once (the adoption the
+    /// merge owed runs at the next settled burst), and nothing leaves the log.
+    func test_reMint_aKeystrokeDuringTheMergesBurstStillShowsTheParagraphOnce() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try a.send(to: b)
+        var landed = false
+        b.doc.burstAppendDidLandForTesting = { @MainActor in
+            landed = true
+            b.type("Alpha typed on B.", "Alpha typed on B, more.")
+        }
+        try await b.merge()
+        XCTAssertTrue(landed, "premise: a key landed inside the merge's burst")
+        try await b.flush()
+        let expected = "Alpha typed on B, more.\n\nBeta. A typed."
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen: one copy")
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, expected, "B's folder: nothing left the log")
+    }
+
     /// Two re-mints: C's arrives at B too, beside A's real log.
     func test_reMint_twoReMintsAndTheRealLogArriveAndBsTypingStays() async throws {
         let a = try await bookWrittenOnA()
@@ -866,6 +891,48 @@ final class ParagraphOrderTests: XCTestCase {
         try await b.flush()
         try await exchange(a, b)
         try await assertEverywhere("Alpha.\n\nBeta.\n\nPeer new, typed on B.", a, b)
+    }
+
+    // MARK: - A fresh id never reuses one the log has given text (fix round 1, M1)
+
+    /// The id generator offers the id of a paragraph the writer deleted
+    /// earlier (with the same words): the editor must mint another, or the
+    /// new paragraph is unmarked and the old removal covers it on reload.
+    func test_aReturnNeverMintsTheIdOfADeletedParagraph() async throws {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderMint", initialMd: "Alpha.\n\nBeta.\n\nGamma.")
+        let m = Mac(device: "mac-a", dir: dirA)
+        try await m.open()
+        macs = [m]
+        let beta = m.doc.sequence[1]
+        m.type("\n\nBeta.", "")
+        try await m.flush()
+        ParagraphID.queuedForTesting = [beta]
+        defer { ParagraphID.queuedForTesting = [] }
+        m.type("Gamma.", "Gamma.\n\nBeta.")
+        XCTAssertTrue(ParagraphID.queuedForTesting.isEmpty, "premise: the generator offered Beta's old id")
+        XCTAssertFalse(m.doc.sequence.contains(beta), "a fresh id, not the deleted paragraph's")
+        try await m.flush()
+        let logged = try await m.logged()
+        XCTAssertEqual(logged, "Alpha.\n\nGamma.\n\nBeta.")
+    }
+
+    /// The same through the model's own verb.
+    func test_insertParagraphNeverMintsTheIdOfADeletedParagraph() async throws {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderMintInsert", initialMd: "Alpha.\n\nBeta.\n\nGamma.")
+        let m = Mac(device: "mac-a", dir: dirA)
+        try await m.open()
+        macs = [m]
+        let beta = m.doc.sequence[1]
+        m.type("\n\nBeta.", "")
+        try await m.flush()
+        ParagraphID.queuedForTesting = [beta]
+        defer { ParagraphID.queuedForTesting = [] }
+        let id = m.doc.insertParagraph(after: m.doc.sequence.last, text: "Beta.")
+        XCTAssertTrue(ParagraphID.queuedForTesting.isEmpty, "premise: the generator offered Beta's old id")
+        XCTAssertNotEqual(id, beta, "a fresh id, not the deleted paragraph's")
+        try await m.flush()
+        let logged = try await m.logged()
+        XCTAssertEqual(logged, "Alpha.\n\nGamma.\n\nBeta.")
     }
 
     // MARK: - Every line this build writes is a step-2 line

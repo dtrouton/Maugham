@@ -421,6 +421,10 @@ public final class Document {
     // mints in `created` (spec 2026-12-03-paragraph-order-step2-design.md,
     // rules 1–3). These four are how a writer here knows what to name.
 
+    /// A merge's adoption of the log that could not run yet: the next burst
+    /// that leaves nothing unwritten runs it (`adoptTheLogIfSettled`).
+    @ObservationIgnored internal var _adoptionOwed = false
+
     /// Each paragraph's latest change as this Document knows it: the log's
     /// `DerivedState.latestChange` when it last took the log in, advanced by
     /// every step-2 line it writes. A removal's witness.
@@ -518,9 +522,21 @@ public final class Document {
     /// writer's order and words; the log may still say more — a paragraph the
     /// writer took out comes back for the peer's unseen words (RULING-68), a
     /// re-minted copy lands on the original ids — and the two must not part.
+    ///
+    /// **Owed, never dropped** (fix round 1, I1). A key typed while the
+    /// merge's burst was being written leaves something unwritten, and the
+    /// screen may meanwhile show a re-minted copy beside its original; a later
+    /// deletion of that copy would then take the original out of the log. So
+    /// the adoption is owed (`_adoptionOwed`) and `emitBurst` runs it the
+    /// moment a burst leaves nothing unwritten, in the same main-actor turn as
+    /// that burst's `forgetEmitted`, before the writer can type again.
     internal func adoptTheLogIfSettled() {
-        guard pending.isEmpty(), !_orderingChangedSinceLoad,
-              _opLogMirror.contains(where: { $0.orderRule != nil }) else { return }
+        guard _opLogMirror.contains(where: { $0.orderRule != nil }) else { return }
+        guard pending.isEmpty(), !_orderingChangedSinceLoad else {
+            _adoptionOwed = true
+            return
+        }
+        _adoptionOwed = false
         let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: _opLogMirror))
         takeIn(state, ops: [])
         guard state.sequence != sequence || state.paragraphs != paragraphs else { return }
@@ -1482,7 +1498,8 @@ public final class Document {
             priorByIdStripped: priorByIdStripped,
             storedOrder: sequence,
             displayParsed: displayParsed,
-            cache: _shingleSetCache)
+            cache: _shingleSetCache,
+            neverMinting: idsGivenText)
 
         // V2 task-anchor alignment (spec §2.4.1). Inputs:
         //   - priorById[id] is the *anchored* prior paragraph text.
@@ -1667,8 +1684,11 @@ public final class Document {
         if rejectTextWriteIfNotPermitted("insertParagraph") { return "" }
         // Unique against the doc's live id population (birthday hazard over
         // the ~1.05M id space — see ParagraphID.mintUnique).
+        // …and against every id a line has given text (fix round 1, M1): a
+        // reused one is not marked `created`, and a removal of the paragraph
+        // it once named could cover the new one.
         let newId = ParagraphID.mintUnique(
-            excluding: Set(sequence).union(paragraphs.keys))
+            excluding: Set(sequence).union(paragraphs.keys).union(idsGivenText))
         paragraphs[newId] = text
         if let after, let idx = sequence.firstIndex(of: after) {
             sequence.insert(newId, at: idx + 1)
@@ -1921,6 +1941,9 @@ public final class Document {
             // autosave that change scheduled rewrites the file from them.
             let settled = pending.forgetEmitted(
                 changes, orderingSettled: orderingSettled)
+            // A merge's adoption owed since a key landed in its burst: now,
+            // with nothing unwritten and no suspension since the forget.
+            if settled && _adoptionOwed { adoptTheLogIfSettled() }
             let mayWriteFile = mayWriteThePendingFile
             if mayWriteFile && settled {
                 try await pending.removeFileIfUnchanged()

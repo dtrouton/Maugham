@@ -219,7 +219,8 @@ public enum RenderFilter {
         priorByIdStripped: [String: String],
         storedOrder: [String],
         displayParsed: [ParsedParagraph],
-        cache: ShingleSetCache? = nil
+        cache: ShingleSetCache? = nil,
+        neverMinting retired: Set<String> = []
     ) -> [(id: String, text: String)] {
         // Resolve candidate sets through the cache when present; otherwise
         // compute fresh (identical result). `restorePairs` tier 2 is fixed at
@@ -251,6 +252,7 @@ public enum RenderFilter {
         // with near-certainty (birthday over a ~1.05M space; the 2026-06-10
         // paste crash) — see `ParagraphID.mintUnique`.
         var usedIds = Set(priorByIdStripped.keys).union(storedOrder)
+        var retiredExcluded = false
 
         var pairs: [(id: String, text: String)] = []
         pairs.reserveCapacity(displayParsed.count)
@@ -319,6 +321,14 @@ public enum RenderFilter {
             }
             // Mint fresh — unique against every stored id AND every prior
             // mint in this pass (see usedIds above).
+            // And never an id a line once gave text that is no longer in the
+            // text (`retired`, `Document.idsGivenText`): a fresh mint reusing
+            // one would read as that paragraph (step 2, #162). Added only when
+            // a paragraph is minted, so typing pays nothing for it.
+            if !retired.isEmpty, !retiredExcluded {
+                usedIds.formUnion(retired)
+                retiredExcluded = true
+            }
             let fresh = ParagraphID.mintUnique(excluding: usedIds)
             usedIds.insert(fresh)
             pairs.append((fresh, d.text))
