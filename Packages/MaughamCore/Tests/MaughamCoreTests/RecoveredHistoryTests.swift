@@ -292,6 +292,84 @@ final class RecoveredHistoryTests: XCTestCase {
         return allOps
     }
 
+    // MARK: - Step 2 (#162): a deliberate removal or a departure is no lost words
+
+    private func step2(
+        _ opId: String, device: String = "m", kind: OpKind = .typingBurst,
+        changes: [Op.ParagraphChange] = [], sequence: [String]? = nil,
+        removed: [(String, String)]? = nil, created: [String]? = nil
+    ) -> Op {
+        Op(opId: opId, docId: "doc-1", at: Date(timeIntervalSince1970: 0),
+           device: device, session: "s", kind: kind, changes: changes, sequence: sequence,
+           removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: $0.1) } },
+           orderRule: Op.currentOrderRule, created: created)
+    }
+
+    /// A step-2 bootstrap minting `aaaa` and `bbbb`.
+    private var step2Bootstrap: Op {
+        step2("01J0000001", device: "p", kind: .bootstrap,
+              changes: [change("aaaa", "Alpha."), change("bbbb", "Bravo.")],
+              sequence: ["aaaa", "bbbb"], created: ["aaaa", "bbbb"])
+    }
+
+    /// The writer deleted `bbbb` having seen its latest words (a witnessed
+    /// removal). The returned file still carries it, but nothing was lost:
+    /// whether or not the file moved, it is not an orphan.
+    func test_aWitnessedRemovalIsNotLostWords() {
+        let current = [step2Bootstrap,
+                       step2("01J0000002", sequence: ["aaaa"], removed: [("bbbb", "01J0000001")])]
+        for merged in [true, false] {
+            let report = RecoveredHistory.report(
+                currentOps: current, returnedOps: [step2Bootstrap], mergeHappened: merged)
+            XCTAssertEqual(report.orphans, [], "mergeHappened: \(merged)")
+        }
+    }
+
+    /// Control (RULING-68): the returned file carries words in `bbbb` the
+    /// deleter never saw. Returned, they bring it back (no orphan); left
+    /// where it is, they live in no readable log, so they ARE lost words.
+    func test_wordsTheDeleterNeverSawStillCount() {
+        let current = [step2Bootstrap,
+                       step2("01J0000002", sequence: ["aaaa"], removed: [("bbbb", "01J0000001")])]
+        let returned = [step2Bootstrap,
+                        step2("01J0000003", device: "p", changes: [change("bbbb", "Bravo, unseen.")])]
+        XCTAssertEqual(RecoveredHistory.report(
+            currentOps: current, returnedOps: returned, mergeHappened: true).orphans, [])
+        XCTAssertEqual(RecoveredHistory.report(
+            currentOps: current, returnedOps: returned, mergeHappened: false).orphans,
+            [.init(paragraphId: "bbbb", text: "Bravo, unseen.")])
+    }
+
+    /// `cccc`'s creating line departed by trust (RULING-67): the trusted log
+    /// still holds this Mac's typing in it, but not its creation, so the
+    /// draft has left it. The returned file carries the creating line; with
+    /// nothing moved, the paragraph is a departure, not lost words.
+    func test_aParagraphThatDepartedByTrustIsNotLostWords() {
+        let creating = step2("01J0000002", device: "x", changes: [change("cccc", "Charlie.")],
+                             sequence: ["aaaa", "bbbb", "cccc"], created: ["cccc"])
+        let typed = step2("01J0000003", changes: [change("cccc", "Charlie, typed here.")])
+        let current = [step2Bootstrap, typed]
+        XCTAssertFalse(Deriver.deriveWithSequenceFallback(ops: current).sequence.contains("cccc"),
+                       "premise: it left the draft")
+        let report = RecoveredHistory.report(
+            currentOps: current, returnedOps: [creating], mergeHappened: false)
+        XCTAssertEqual(report.orphans, [])
+    }
+
+    /// Control: an all-old log keeps today's accounting. An old order that
+    /// leaves a paragraph out still reports it.
+    func test_anAllOldLogStillReportsAParagraphItsOrderLeftOut() {
+        let returned = [makeOp(opId: "01J0000001", device: "p",
+                               changes: [change("aaaa", "Alpha."), change("bbbb", "Bravo.")],
+                               sequence: ["aaaa", "bbbb"])]
+        let current = returned + [makeOp(opId: "01J0000002", changes: [], sequence: ["aaaa"])]
+        for merged in [true, false] {
+            XCTAssertEqual(RecoveredHistory.report(
+                currentOps: current, returnedOps: returned, mergeHappened: merged).orphans,
+                [.init(paragraphId: "bbbb", text: "Bravo.")], "mergeHappened: \(merged)")
+        }
+    }
+
     // MARK: - aggregate (fix round: I1 — `redundant` gets a production reader)
 
     private func report(orphanIds: [String], redundant: Bool) -> RecoveredHistoryReport {

@@ -169,6 +169,28 @@ public enum Deriver {
     }
 
     private static func fold(ops: [Op], synthesizeOrder: Bool, cost: DeriveCost? = nil) -> DerivedState {
+        let (sorted, applies, reMints, step2Log) = prepare(ops)
+        // The membership fold may read the log twice (a re-mint aligned
+        // against texts written after it), so the classifier is asked once
+        // per op, in `prepare`.
+        return ParagraphMembership.derive(
+            sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints,
+            step2Log: step2Log, synthesizeOrder: synthesizeOrder, cost: cost)
+    }
+
+    /// Why each paragraph with text in a step-2 log is not a member
+    /// (`ParagraphMembership.Absence`); empty for an all-old log. The same
+    /// fold as `derive`, read for its non-members (`RecoveredHistory`).
+    static func absences(ops: [Op]) -> [String: ParagraphMembership.Absence] {
+        let (sorted, applies, reMints, step2Log) = prepare(ops)
+        return ParagraphMembership.absences(
+            sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints, step2Log: step2Log)
+    }
+
+    /// The log sorted by `opOrder`, each op classified once
+    /// (`appliesToManuscript`), each later bootstrap marked a re-mint, and
+    /// whether any line is a step-2 line.
+    private static func prepare(_ ops: [Op]) -> (sorted: [Op], applies: [Bool], reMints: [Bool], step2Log: Bool) {
         let sorted = ops.sorted(by: opOrder)
         var applies = [Bool](repeating: false, count: sorted.count)
         var reMints = [Bool](repeating: false, count: sorted.count)
@@ -207,12 +229,7 @@ public enum Deriver {
                 applies[i] = Deriver.appliesToManuscript(ops[i].kind)
             }
         }
-        // The membership fold may read the log twice (a re-mint aligned
-        // against texts written after it), so the classifier is asked once
-        // per op, here.
-        return ParagraphMembership.derive(
-            sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints,
-            step2Log: step2Log, synthesizeOrder: synthesizeOrder, cost: cost)
+        return (sorted, applies, reMints, step2Log)
     }
 
     /// Whether an op of this kind mutates the derived manuscript text.

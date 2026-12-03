@@ -521,6 +521,15 @@ final class DocumentStoreAdmissionTests: XCTestCase {
                 op.kind == .typingBurst && op.changes.contains { $0.next == typed }
             },
             "the writer's typing stays in the log")
+        // Step 2 Task 5: the merge's own line does not name it in its order
+        // either (`leftWithTheirLines`). A step-2 derive would ignore the
+        // name, but an older build reads an order as membership and, with the
+        // writer's typing beside it, would show the departed paragraph again.
+        XCTAssertFalse(
+            open.opLogSnapshot.contains { op in
+                op.device != stranger.deviceId && (op.sequence ?? []).contains("aaaa")
+            },
+            "no line of this Mac's names the departed paragraph in its order")
         let reopened = try await openDocument()
         XCTAssertFalse(reopened.displayText.contains(Self.theirWords), "and stays gone")
         await reopened.close()

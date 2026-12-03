@@ -52,6 +52,11 @@ extension Document {
     /// it alone via `deriveWithSequenceFallback`, never the `.md` — and F2's
     /// fix seeds the op log at Bootstrap for the one state (anchored file +
     /// empty log) branch 1 covered, so those branches were dead and removed.
+    ///
+    /// **Step 2 (#162):** in a log holding a step-2 line `Deriver` returns the
+    /// members only, so this trims nothing there. It stays for a log with no
+    /// step-2 line, whose derive still carries every id ever given text
+    /// (`ExternalMergePendingTests.test_externalLogChange_dropsOrphanParagraph_matchingLoad`).
     internal nonisolated static func reconcile(
         derived: Deriver.DerivedState
     ) -> Deriver.DerivedState {

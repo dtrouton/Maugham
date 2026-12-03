@@ -77,8 +77,11 @@ public enum RecoveredHistory {
         let returnedState = Deriver.deriveWithSequenceFallback(ops: returnedOps)
 
         let survivingIds = Set(survivingState.sequence)
+        let explained = Self.explainedAbsences(
+            currentOps: currentOps, returnedOps: returnedOps, survivingOps: survivingOps,
+            mergeHappened: mergeHappened)
         let orphans = returnedState.sequence
-            .filter { !survivingIds.contains($0) }
+            .filter { !survivingIds.contains($0) && !explained.contains($0) }
             .map {
                 RecoveredHistoryReport.Orphan(
                     paragraphId: $0, text: returnedState.paragraphs[$0] ?? "")
@@ -91,6 +94,33 @@ public enum RecoveredHistory {
         let redundant = returnedOps.allSatisfy { currentIds.contains($0.opId) }
 
         return RecoveredHistoryReport(orphans: orphans, redundant: redundant)
+    }
+
+    /// **Returned paragraphs the draft lacks for a reason, not a loss**
+    /// (step 2 of #162). In a log holding a step-2 line a paragraph leaves
+    /// the text only by a witnessed removal or by trust; neither is words
+    /// the writer lost, so neither is an orphan. An all-old log answers
+    /// empty: today's accounting, unchanged.
+    ///
+    /// - **Removed:** judged over BOTH op sets. A removal covers a paragraph
+    ///   only when its witness saw the paragraph's newest words, so words in
+    ///   the returned file the deleter never saw uncover it (RULING-68): with
+    ///   the file moved they bring it back, and with it left where it is
+    ///   they live in no readable log, and are reported.
+    /// - **Departed:** judged over the ops the draft derives from. The draft
+    ///   holds lines that give the paragraph text but not a trusted creation
+    ///   (rule 2a, RULING-67). The report cannot read the trust table, so a
+    ///   returned creating line is not proof it would be trusted.
+    private static func explainedAbsences(
+        currentOps: [Op], returnedOps: [Op], survivingOps: [Op], mergeHappened: Bool
+    ) -> Set<String> {
+        guard currentOps.contains(where: { $0.orderRule != nil })
+                || returnedOps.contains(where: { $0.orderRule != nil }) else { return [] }
+        let both = mergeHappened ? survivingOps : union(currentOps, returnedOps)
+        var explained: Set<String> = []
+        for (id, why) in Deriver.absences(ops: both) where why == .removed { explained.insert(id) }
+        for (id, why) in Deriver.absences(ops: survivingOps) where why == .departed { explained.insert(id) }
+        return explained
     }
 
     /// Local opId-keyed union of the two op sets, deduped first-occurrence-

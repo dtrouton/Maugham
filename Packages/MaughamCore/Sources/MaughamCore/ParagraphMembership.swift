@@ -90,6 +90,40 @@ struct ParagraphMembership {
         return membership.result(synthesizeOrder: synthesizeOrder)
     }
 
+    /// Why a paragraph with text is not a member of a step-2 log
+    /// (`RecoveredHistory` asks: a deliberate act or a trust departure is
+    /// not lost words).
+    enum Absence: Equatable {
+        /// A step-2 removal covers it (rule 3): someone deleted it having
+        /// seen its latest words.
+        case removed
+        /// Its creation is not among the handed lines (rule 2a, RULING-67).
+        case departed
+        /// An old order line left it out and no step-2 text brought it back.
+        case outOfPlay
+    }
+
+    /// Each non-member with text, and why — for a step-2 log only (an
+    /// all-old log answers empty: its membership is the newest order alone).
+    /// The same fold `derive` runs; `members()` is the one rule.
+    static func absences(
+        sortedOps: [Op], appliesToManuscript applies: [Bool], isReMint: [Bool], step2Log: Bool
+    ) -> [String: Absence] {
+        guard step2Log else { return [:] }
+        let plan = isReMint.contains(true)
+            ? ReMintPlan(sortedOps: sortedOps, applies: applies, isReMint: isReMint, cost: nil) : nil
+        var membership = ParagraphMembership(
+            sortedOps: sortedOps, applies: applies, step2Log: true, plan: plan, cost: nil)
+        sortedOps.withUnsafeBufferPointer { ops in
+            for i in ops.indices {
+                membership.fold(ops[i], appliesToManuscript: applies[i], isReMint: isReMint[i])
+            }
+        }
+        var absences: [String: Absence] = [:]
+        _ = membership.members(absences: &absences)
+        return absences
+    }
+
     // MARK: - State
 
     private let sortedOps: [Op]
@@ -331,6 +365,20 @@ struct ParagraphMembership {
     }
 
     private func members() -> Set<String> {
+        var unused: [String: Absence]?
+        return members(explaining: &unused)
+    }
+
+    private func members(absences: inout [String: Absence]) -> Set<String> {
+        var explained: [String: Absence]? = [:]
+        let out = members(explaining: &explained)
+        absences = explained ?? [:]
+        return out
+    }
+
+    /// Rules 2, 2a and 3; with `absences` non-nil, also why each paragraph
+    /// with text is not a member.
+    private func members(explaining absences: inout [String: Absence]?) -> Set<String> {
         let oldOrder = latestOldOrder.map { Set(originals($0)) }
         var created: Set<String> = []
         for id in markedCreated { created.insert(original(id)) }
@@ -356,8 +404,11 @@ struct ParagraphMembership {
             if !inPlay {
                 if let oldOrder { inPlay = oldOrder.contains(pid) } else { inPlay = oldTextBeforeAnyOrder[k] }
             }
-            if inPlay && (oldGaveText[k] || created.contains(pid)) && !covered.contains(pid) {
+            let trusted = oldGaveText[k] || created.contains(pid)
+            if inPlay && trusted && !covered.contains(pid) {
                 out.insert(pid)
+            } else if absences != nil {
+                absences?[pid] = covered.contains(pid) ? .removed : (!trusted ? .departed : .outOfPlay)
             }
         }
         return out

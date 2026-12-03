@@ -707,6 +707,42 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertTrue(b.doc.displayText.contains("Alpha A again."), b.doc.displayText)
     }
 
+    /// **An all-old log still needs the step-1 re-mint check** (step 2 Task
+    /// 5). B re-minted and typed on an old build, so every line in its folder
+    /// lacks `order_rule`; it opens on this build, and A's real log, from an
+    /// old build too, arrives. The merged log holds no step-2 line, so the
+    /// deriver's alias fold does not run and first-bootstrap-wins takes B's
+    /// copy out of the order. `aReMintWentQuiet` is what keeps B's written
+    /// words on the screen and in the log: disable it and they leave.
+    func test_reMint_anAllOldLogStillKeepsTheWritersCopy() async throws {
+        let (dir, url) = try makeTestProject(prefix: "ParagraphOrderOldReMint", initialMd: "Alpha.\n\nBeta.")
+        let docId = try resolveDocId(for: url)
+        func old(_ id: String, _ device: String, _ kind: OpKind,
+                 _ changes: [(String, String)], _ seq: [String]?) -> Op {
+            Op(opId: id, docId: docId, at: Date(), device: device, session: "old", kind: kind,
+               changes: changes.map { .init(paragraphId: $0.0, prior: nil, next: $0.1) },
+               sequence: seq, provenance: nil)
+        }
+        let (a1, a2, b1, b2) = (ULID.generate(), ULID.generate(), ULID.generate(), ULID.generate())
+        let store = OpLogStore(projectURL: dir)
+        try await store.append(old(b1, "mac-b", .bootstrap,
+                                   [("cccc", "Alpha."), ("dddd", "Beta.")], ["cccc", "dddd"]))
+        try await store.append(old(b2, "mac-b", .typingBurst, [("cccc", "Alpha typed on B, old build.")], nil))
+        let b = Mac(device: "mac-b", dir: dir)
+        try await b.open()
+        macs = [b]
+        XCTAssertFalse(b.doc.opLogSnapshot.contains { $0.orderRule != nil }, "premise: an old log")
+        XCTAssertTrue(b.doc.displayText.contains("Alpha typed on B, old build."), "premise")
+        try await store.append(old(a1, "mac-a", .bootstrap,
+                                   [("aaaa", "Alpha."), ("bbbb", "Beta.")], ["aaaa", "bbbb"]))
+        try await store.append(old(a2, "mac-a", .typingBurst, [("bbbb", "Beta. A typed.")], nil))
+        try await b.merge()
+        XCTAssertTrue(b.doc.displayText.contains("Alpha typed on B, old build."),
+                      "B's screen keeps its words: \(b.doc.displayText)")
+        let lb = try await b.logged()
+        XCTAssertTrue(lb.contains("Alpha typed on B, old build."), "B's folder keeps them: \(lb)")
+    }
+
     /// Control: a re-mint nobody typed in goes quiet when the real log
     /// arrives (ADR 0019 F3), and typing afterwards reaches A.
     func test_control_reMintMergedBeforeAnyTypingIsInert() async throws {
