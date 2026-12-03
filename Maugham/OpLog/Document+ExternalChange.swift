@@ -374,8 +374,10 @@ extension Document {
         // the pre-merge basis, and a crash would load it as stale, without its
         // order. `emitBurst`, not `flushBurstNow`, which waits for this merge.
         if !pending.isEmpty() || _orderingChangedSinceLoad {
+            // The adoption is owed from here: the burst runs it once it
+            // settles (or leaves it owed), so one merge derives for it once.
+            if ops.contains(where: { $0.orderRule != nil }) { _adoptionOwed = true }
             try await emitBurst()
-            adoptTheLogIfSettled()
         }
     }
 

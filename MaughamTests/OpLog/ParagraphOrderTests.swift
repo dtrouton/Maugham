@@ -486,6 +486,109 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(lb, expected, "B's folder: nothing left the log")
     }
 
+    /// Fix round 2: inside that window the screen shows B's copy beside the
+    /// original. B deletes the copy, the one with the newest words. The
+    /// copy's id means the original in the log, and the original is still in
+    /// the text, so nothing is removed: the original stays, and after the
+    /// next burst the paragraph shows once.
+    func test_reMint_deletingTheCopyInTheWindowKeepsTheOriginal() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try a.send(to: b)
+        b.doc.burstAppendDidLandForTesting = { @MainActor in
+            b.type("Alpha typed on B.", "Alpha typed on B, more.")
+        }
+        try await b.merge()
+        XCTAssertEqual(b.doc.displayText, "Alpha typed on B, more.\n\nAlpha.\n\nBeta. A typed.",
+                       "premise: the window, copy beside original")
+        b.type("Alpha typed on B, more.\n\n", "")
+        try await b.flush()
+        XCTAssertFalse(b.doc.opLogSnapshot.contains { !($0.removed ?? []).isEmpty },
+                       "a duplicate taken out removes nothing")
+        let lb = try await b.logged()
+        XCTAssertEqual(b.doc.displayText, lb, "screen and folder agree")
+        XCTAssertEqual(lb.components(separatedBy: "\n\n").count, 2, "the paragraph once: \(lb)")
+        XCTAssertTrue(lb.hasSuffix("Beta. A typed."), lb)
+        try await b.open()
+        XCTAssertEqual(b.doc.displayText, lb, "and on reload")
+    }
+
+    /// Fix round 2: the copy and the original both taken out — a lone copy
+    /// deleted. Its id resolves to the original, which the line removes: the
+    /// paragraph leaves, and stays gone on reload.
+    func test_reMint_deletingALoneCopyRemovesTheOriginal() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try a.send(to: b)
+        b.doc.burstAppendDidLandForTesting = { @MainActor in
+            b.type("Alpha typed on B.", "Alpha typed on B, more.")
+        }
+        try await b.merge()
+        b.type("Alpha typed on B, more.\n\nAlpha.\n\n", "")
+        XCTAssertEqual(b.doc.displayText, "Beta. A typed.", "premise: both copies taken out")
+        try await b.flush()
+        XCTAssertFalse(b.doc._adoptionOwed, "premise: nothing owed after the settled burst")
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, "Beta. A typed.", "the paragraph leaves the log")
+        XCTAssertEqual(b.doc.displayText, "Beta. A typed.")
+        await b.doc.close()
+        try await b.open()
+        XCTAssertEqual(b.doc.displayText, "Beta. A typed.", "and stays gone on reload")
+    }
+
+    /// Fix round 2 (re-review N1): an adoption owed from an earlier merge
+    /// and a new merge's own: one derive, not two.
+    func test_reMint_anOwedAdoptionDerivesOncePerMerge() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try a.send(to: b)
+        b.doc.burstAppendDidLandForTesting = { @MainActor in
+            b.type("Alpha typed on B.", "Alpha typed on B, more.")
+        }
+        try await b.merge()
+        XCTAssertTrue(b.doc._adoptionOwed, "premise: owed")
+        try await a.open()
+        a.type("Beta. A typed.", "Beta. A typed again.")
+        try await a.flush()
+        try a.send(to: b)
+        let before = b.doc.adoptionDerivesForTesting
+        try await b.merge()
+        XCTAssertEqual(b.doc.adoptionDerivesForTesting - before, 1, "one derive for the merge")
+        XCTAssertFalse(b.doc._adoptionOwed)
+        macs = [a, b]
+    }
+
+    /// The rule itself: a removal is worked out through the aliases.
+    func test_removalsResolveThroughTheAliases() async throws {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderAlias", initialMd: "Alpha.\n\nBeta.")
+        let m = Mac(device: "mac-a", dir: dirA)
+        try await m.open()
+        macs = [m]
+        let doc = m.doc!
+        doc.aliases = ["cccc": "rrrr"]
+        doc.orderTakenIn = ["cccc", "rrrr", "xxxx"]
+        doc.latestChange = ["rrrr": "W-O", "cccc": "W-C", "xxxx": "W-X"]
+        XCTAssertEqual(doc.removals(leavingOut: ["rrrr", "xxxx"], changes: [], opId: "SELF"), [],
+                       "the copy out, its original kept: nothing removed")
+        XCTAssertEqual(doc.removals(leavingOut: ["cccc", "xxxx"], changes: [], opId: "SELF"), [],
+                       "the original out, its copy kept: nothing removed")
+        XCTAssertEqual(doc.removals(leavingOut: ["xxxx"], changes: [], opId: "SELF"),
+                       [.init(paragraphId: "rrrr", witness: "W-O")], "both out: the original, once")
+        XCTAssertEqual(
+            doc.removals(leavingOut: ["xxxx"],
+                         changes: [.init(paragraphId: "cccc", prior: nil, next: "typed")], opId: "SELF"),
+            [.init(paragraphId: "rrrr", witness: "SELF")], "the copy's words in this line witness it")
+    }
+
     /// Two re-mints: C's arrives at B too, beside A's real log.
     func test_reMint_twoReMintsAndTheRealLogArriveAndBsTypingStays() async throws {
         let a = try await bookWrittenOnA()

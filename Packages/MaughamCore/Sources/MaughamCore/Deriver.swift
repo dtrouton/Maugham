@@ -26,11 +26,18 @@ public enum Deriver {
         /// change that alters no visible text (an anchor splice, whitespace)
         /// does not advance it. A step-2 removal names this as its witness.
         public let latestChange: [String: String]
+        /// A re-mint's copy id → the original id it lands on (`ReMintPlan`),
+        /// in a step-2 log; empty otherwise. A writer resolves a paragraph it
+        /// takes out through it: taking out a copy whose original stays in the
+        /// text removes nothing (Task 4 fix round 2).
+        public let aliases: [String: String]
         public init(paragraphs: [String: String], sequence: [String],
-                    latestChange: [String: String] = [:]) {
+                    latestChange: [String: String] = [:],
+                    aliases: [String: String] = [:]) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
+            self.aliases = aliases
         }
     }
 

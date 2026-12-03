@@ -326,7 +326,8 @@ struct ParagraphMembership {
             latestChange[ids[k]] = latest[k]
         }
         return Deriver.DerivedState(
-            paragraphs: paragraphs, sequence: resolveOrder(of: members), latestChange: latestChange)
+            paragraphs: paragraphs, sequence: resolveOrder(of: members), latestChange: latestChange,
+            aliases: alias)
     }
 
     private func members() -> Set<String> {

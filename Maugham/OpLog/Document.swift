@@ -421,9 +421,15 @@ public final class Document {
     // mints in `created` (spec 2026-12-03-paragraph-order-step2-design.md,
     // rules 1–3). These four are how a writer here knows what to name.
 
+    /// The log's re-mint aliases (`DerivedState.aliases`) as this Document
+    /// last took the log in: a copy id → the original it lands on.
+    @ObservationIgnored internal var aliases: [String: String] = [:]
+
     /// A merge's adoption of the log that could not run yet: the next burst
     /// that leaves nothing unwritten runs it (`adoptTheLogIfSettled`).
     @ObservationIgnored internal var _adoptionOwed = false
+    /// Test-observable: how many times the adoption derived the log.
+    @ObservationIgnored internal var adoptionDerivesForTesting = 0
 
     /// Each paragraph's latest change as this Document knows it: the log's
     /// `DerivedState.latestChange` when it last took the log in, advanced by
@@ -466,6 +472,7 @@ public final class Document {
     internal func takeIn(_ state: Deriver.DerivedState, ops: [Op]) {
         latestChange = state.latestChange
         orderTakenIn = state.sequence
+        aliases = state.aliases
         for op in ops { for change in op.changes { idsGivenText.insert(change.paragraphId) } }
         let held = Set(orderTakenIn)
         removalWitnesses = removalWitnesses.filter { held.contains($0.key) }
@@ -487,23 +494,35 @@ public final class Document {
     /// it. A paragraph made and taken out again before any line was written
     /// (a Return typed away) is in the line's changes only, and the line takes
     /// it out the same way: its words reach the history, never the text.
+    ///
+    /// **Through the aliases** (Task 4 fix round 2). A re-minted copy's id
+    /// means its original in the log (`aliases`). Every id taken out is
+    /// resolved to its root first: where the root is still in `order`, the
+    /// writer took out a duplicate and the line removes nothing; otherwise the
+    /// removal names the root, once, so deleting a lone copy still sticks.
+    /// The one function every writer's removals come from.
     internal func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String
     ) -> [Op.Removal] {
-        let keep = Set(order)
-        let changedHere = Set(changes.map(\.paragraphId))
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        let kept = Set(order.map(root))
+        let changedHere = Set(changes.map { root($0.paragraphId) })
         let held = Set(orderTakenIn)
-        var out: [Op.Removal] = orderTakenIn.compactMap { id in
-            guard !keep.contains(id) else { return nil }
-            if changedHere.contains(id) { return .init(paragraphId: id, witness: opId) }
-            guard let witness = removalWitnesses[id] ?? latestChange[id] else { return nil }
-            return .init(paragraphId: id, witness: witness)
+        var candidates = orderTakenIn
+        for change in changes where !held.contains(change.paragraphId) {
+            candidates.append(change.paragraphId)
         }
-        var seen: Set<String> = []
-        for change in changes
-        where !keep.contains(change.paragraphId) && !held.contains(change.paragraphId)
-            && seen.insert(change.paragraphId).inserted {
-            out.append(.init(paragraphId: change.paragraphId, witness: opId))
+        var named: Set<String> = []
+        var out: [Op.Removal] = []
+        for id in candidates {
+            let r = root(id)
+            guard !kept.contains(r), named.insert(r).inserted else { continue }
+            if changedHere.contains(r) {
+                out.append(.init(paragraphId: r, witness: opId))
+            } else if let witness = removalWitnesses[r] ?? removalWitnesses[id]
+                        ?? latestChange[r] ?? latestChange[id] {
+                out.append(.init(paragraphId: r, witness: witness))
+            }
         }
         return out
     }
@@ -531,12 +550,16 @@ public final class Document {
     /// moment a burst leaves nothing unwritten, in the same main-actor turn as
     /// that burst's `forgetEmitted`, before the writer can type again.
     internal func adoptTheLogIfSettled() {
-        guard _opLogMirror.contains(where: { $0.orderRule != nil }) else { return }
+        guard _opLogMirror.contains(where: { $0.orderRule != nil }) else {
+            _adoptionOwed = false
+            return
+        }
         guard pending.isEmpty(), !_orderingChangedSinceLoad else {
             _adoptionOwed = true
             return
         }
         _adoptionOwed = false
+        adoptionDerivesForTesting += 1
         let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: _opLogMirror))
         takeIn(state, ops: [])
         guard state.sequence != sequence || state.paragraphs != paragraphs else { return }
