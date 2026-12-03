@@ -26,6 +26,11 @@ public struct Op: Codable, Equatable, Sendable {
     /// line marks is a member only if a trusted line marks it. Never inferred
     /// from `prior == nil`. Nil on every other op, and then absent from the line.
     public let created: [String]?
+    /// Paragraphs this step-2 line brings back (spec rule 3: undo of a delete,
+    /// rewind, restore, revert). A removal covers a paragraph only if it is
+    /// newer than the paragraph's latest restore. Nil on every other op, and
+    /// then absent from the line.
+    public let restored: [String]?
 
     /// The value `orderRule` carries on a line written under the step-2 rule.
     public static let currentOrderRule = 2
@@ -263,7 +268,7 @@ public struct Op: Codable, Equatable, Sendable {
         case docId = "doc_id"
         case at, device, session, kind, changes, sequence, provenance, figure, removed
         case orderRule = "order_rule"
-        case created
+        case created, restored
     }
 
     public init(
@@ -272,7 +277,7 @@ public struct Op: Codable, Equatable, Sendable {
         sequence: [String]? = nil, provenance: Provenance? = nil,
         figure: FigureOpPayload? = nil,
         removed: [Removal]? = nil, orderRule: Int? = nil,
-        created: [String]? = nil
+        created: [String]? = nil, restored: [String]? = nil
     ) {
         self.opId = opId
         self.docId = docId
@@ -287,6 +292,7 @@ public struct Op: Codable, Equatable, Sendable {
         self.removed = removed
         self.orderRule = orderRule
         self.created = created
+        self.restored = restored
     }
 
     /// Returns a copy of this op with `opId` replaced. All other fields are
@@ -298,7 +304,8 @@ public struct Op: Codable, Equatable, Sendable {
             opId: newOpId, docId: docId, at: at, device: device,
             session: session, kind: kind, changes: changes,
             sequence: sequence, provenance: provenance, figure: figure,
-            removed: removed, orderRule: orderRule, created: created)
+            removed: removed, orderRule: orderRule, created: created,
+            restored: restored)
     }
 
     /// **The kind a raw op line carries**, read off the OBJECT rather than by

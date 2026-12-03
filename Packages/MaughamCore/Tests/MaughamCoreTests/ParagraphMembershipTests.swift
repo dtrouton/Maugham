@@ -15,7 +15,8 @@ final class ParagraphMembershipTests: XCTestCase {
     private func line(
         _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
         changes: [(String, String)] = [], seq: [String]? = nil,
-        removed: [(String, Int)]? = nil, created: [String]? = nil, step2: Bool = true
+        removed: [(String, Int)]? = nil, created: [String]? = nil,
+        restored: [String]? = nil, step2: Bool = true
     ) -> Op {
         Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
            device: device, session: "s", kind: kind,
@@ -23,7 +24,7 @@ final class ParagraphMembershipTests: XCTestCase {
            sequence: seq,
            removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: u($0.1)) } },
            orderRule: step2 ? Op.currentOrderRule : nil,
-           created: created)
+           created: created, restored: restored)
     }
 
     private func old(
@@ -205,6 +206,45 @@ final class ParagraphMembershipTests: XCTestCase {
         XCTAssertNil(s.paragraphs["bbbb"])
     }
 
+    // MARK: - Rule 3: restoring is explicit
+
+    /// Undo of a delete writes the same words back, marked `restored`, on a
+    /// line newer than the removal: the paragraph is a member again.
+    func test_undoOfADeleteWithIdenticalTextBringsItBack() {
+        let ops = [step2Bootstrap(),
+                   line(2, seq: ["aaaa"], removed: [("bbbb", 1)]),
+                   line(3, changes: [("bbbb", "Bravo.")], seq: ["aaaa", "bbbb"], restored: ["bbbb"])]
+        for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb"])
+            XCTAssertEqual(s.paragraphs["bbbb"], "Bravo.")
+        }
+    }
+
+    /// The same change without `restored` (a merge's rebase re-stating text it
+    /// already held) does not bring it back.
+    func test_aRebaseRestatingTheSameTextDoesNotBringItBack() {
+        let ops = [step2Bootstrap(),
+                   line(2, seq: ["aaaa"], removed: [("bbbb", 1)]),
+                   line(3, changes: [("bbbb", "Bravo.")], seq: ["aaaa", "bbbb"])]
+        let s = Deriver.derive(ops: ops)
+        XCTAssertEqual(s.sequence, ["aaaa"])
+        XCTAssertNil(s.paragraphs["bbbb"])
+    }
+
+    func test_aRemovalNewerThanARestoreCoversAgain() {
+        let ops = [step2Bootstrap(),
+                   line(2, seq: ["aaaa"], removed: [("bbbb", 1)]),
+                   line(3, changes: [("bbbb", "Bravo.")], seq: ["aaaa", "bbbb"], restored: ["bbbb"]),
+                   line(4, seq: ["aaaa"], removed: [("bbbb", 3)])]
+        let s = Deriver.derive(ops: ops)
+        XCTAssertEqual(s.sequence, ["aaaa"])
+        XCTAssertNil(s.paragraphs["bbbb"])
+        // Restore again, newer still: back.
+        let again = Deriver.derive(ops: ops + [line(5, changes: [("bbbb", "Bravo.")], restored: ["bbbb"])])
+        XCTAssertEqual(again.sequence, ["aaaa", "bbbb"])
+    }
+
     // MARK: - Rule 2a: creation must be trusted
 
     /// The marked creating line is not handed to derive (its signer departed);
@@ -314,6 +354,9 @@ final class ParagraphMembershipTests: XCTestCase {
             [old(1, .bootstrap, changes: [("aaaa", "Alpha."), ("bbbb", "Bravo.")], seq: ["aaaa", "bbbb"]),
              old(2, device: "mac-old", changes: [("aaaa", "Alpha, old Mac.")], seq: ["aaaa"]),
              line(3, device: "mac-b", changes: [("bbbb", "Bravo, typed on B.")])],
+            [step2Bootstrap(), line(2, seq: ["aaaa"], removed: [("bbbb", 1)]),
+             line(3, changes: [("bbbb", "Bravo.")], seq: ["aaaa", "bbbb"], restored: ["bbbb"]),
+             line(4, seq: ["aaaa"], removed: [("bbbb", 3)])],
             // Two step-2 lines sharing one opId with divergent content.
             [step2Bootstrap(),
              line(2, changes: [("cccc", "X.")], seq: ["cccc", "aaaa", "bbbb"], created: ["cccc"]),

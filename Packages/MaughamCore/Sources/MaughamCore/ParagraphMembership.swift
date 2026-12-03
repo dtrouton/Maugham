@@ -17,9 +17,10 @@ import Foundation
 ///     meaning; an old Mac still writes them). A step-2 text change puts its
 ///     paragraph back in play (T-2, RULING-68). A step-2 order never does:
 ///     naming a paragraph never brings it back.
-///   - Covered: some step-2 removal of it whose witness change's visible text
-///     equals the paragraph's latest visible text (`Deriver.visibleText`).
-///     A witness this device was not handed covers nothing (keep, never lose).
+///   - Covered (rule 3): some step-2 removal of it, newer by opId than its
+///     latest `restored` mark, whose witness change's visible text equals the
+///     paragraph's latest visible text (`Deriver.visibleText`). A witness this
+///     device was not handed covers nothing (keep, never lose).
 /// - **Order (rule 4).** The newest order line arranges the members it names;
 ///   any other member goes right after its nearest member predecessor in the
 ///   newest line that names it, applied repeatedly; members no line names go
@@ -45,11 +46,17 @@ struct ParagraphMembership {
 
     // The step-2 rule.
     private var sawStep2 = false
-    private var inPlay: Set<String> = []
-    private var oldOrderSeen = false
+    // Play is built once, in `members()`, from the newest old order and what
+    // was typed around it: re-hashing a whole order on every old order line
+    // would cost an all-old log's load O(ops × paragraphs).
+    private var latestOldOrder: [String]?
+    private var oldTextBeforeAnyOrder: Set<String> = []
+    private var step2TextSinceOldOrder: Set<String> = []
     private var markedCreated: Set<String> = []
     private var oldGaveText: Set<String> = []
-    private var removals: [Op.Removal] = []
+    private var removals: [(opId: String, removal: Op.Removal)] = []
+    /// Each paragraph's latest `restored` mark (an opId; folded in order).
+    private var latestRestore: [String: String] = [:]
     private var witnessVisible: [String: [String: String]] = [:]
     /// Every order line that counts, oldest first (arrays are shared, not copied).
     private var arrangements: [[String]] = []
@@ -77,10 +84,10 @@ struct ParagraphMembership {
                     witnessVisible[op.opId, default: [:]][pid] = Deriver.visibleText(change.next)
                 }
                 if step2 {
-                    if !isReMint { inPlay.insert(pid) }
+                    if !isReMint { step2TextSinceOldOrder.insert(pid) }
                 } else {
                     oldGaveText.insert(pid)
-                    if !oldOrderSeen && !isReMint { inPlay.insert(pid) }
+                    if latestOldOrder == nil && !isReMint { oldTextBeforeAnyOrder.insert(pid) }
                 }
             }
         }
@@ -90,7 +97,8 @@ struct ParagraphMembership {
         // The alias fold that carries a re-minted id onto its original joins here.
         if step2, !isReMint {
             if let created = op.created { markedCreated.formUnion(created) }
-            if let removed = op.removed { removals.append(contentsOf: removed) }
+            for r in op.removed ?? [] { removals.append((op.opId, r)) }
+            for pid in op.restored ?? [] { latestRestore[pid] = op.opId }
         }
 
         guard let s = op.sequence, !isReMint else { return }
@@ -103,8 +111,8 @@ struct ParagraphMembership {
         sequenceWasExplicit = true
         arrangements.append(s)
         if !step2 {
-            inPlay = Set(s)
-            oldOrderSeen = true
+            latestOldOrder = s
+            step2TextSinceOldOrder = []
         }
     }
 
@@ -139,10 +147,18 @@ struct ParagraphMembership {
     }
 
     private func members() -> Set<String> {
+        var inPlay = step2TextSinceOldOrder
+        if let order = latestOldOrder {
+            inPlay.formUnion(order)
+        } else {
+            inPlay.formUnion(oldTextBeforeAnyOrder)
+        }
         var covered: Set<String> = []
-        for r in removals {
-            if let seen = witnessVisible[r.witness]?[r.paragraphId], seen == visible[r.paragraphId] {
-                covered.insert(r.paragraphId)
+        for (opId, r) in removals {
+            let pid = r.paragraphId
+            if let restore = latestRestore[pid], opId <= restore { continue }
+            if let seen = witnessVisible[r.witness]?[pid], seen == visible[pid] {
+                covered.insert(pid)
             }
         }
         var out: Set<String> = []
