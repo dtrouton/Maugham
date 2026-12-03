@@ -74,7 +74,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **A same-opId pair with divergent payloads is a corruption signal.** The merge picks a deterministic survivor.
 - **A pipe table is one paragraph, so two devices' edits to it merge whole-table (last writer wins)** (ADR 0033 §4). A table figure keeps its cells in a cell-keyed log and merges per cell; Convert to Table Figure is the writer's route.
 - **`Op.at` is display-only.** Resolution is by opId; never put a wall-clock comparison in merge or derive.
-- **`sequence: nil` on a typing burst means "ordering unchanged"**: bursts carry one only when this writer reordered (or the log has none); newer orders drop what they omit.
+- **`sequence: nil` on a typing burst means "ordering unchanged"**: bursts carry one only after this writer's ordering change (or none logged); newer orders drop what they omit.
 - **First bootstrap wins**: the Deriver honours only the first `.bootstrap` op's sequence (ULID order) and keeps a later one's changes.
 
 ### Typing, the pending file and close

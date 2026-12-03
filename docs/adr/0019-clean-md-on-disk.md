@@ -130,8 +130,10 @@ edges. Fixed:
   explicit sequence could revert a peer device's not-yet-synced delete/reorder. The
   arm is now gated on a separate `_orderingChangedSinceLoad` (inits `false`, set
   only at the genuine delete/reorder/insert sites, cleared alongside
-  `_orderingDirty` after a successful sequence-bearing append); `_orderingDirty`'s
-  init-true keyframe semantics for the text-change arm are untouched.
+  `_orderingDirty` after a successful sequence-bearing append). (Since
+  2026-12-02 `_orderingDirty` stays true after a load only when the log holds no
+  order the deriver would use, a legacy log; the first-burst keyframe is
+  otherwise retired. A re-mint's typing is kept by the merge itself, below.)
 
 - **Clean close leaves no pending file; the recovery fold is basis-aware
   (Issue 2, hardening).** A clean `close()` used to leave a `{sequence, changes: []}`
@@ -224,7 +226,9 @@ edges. Fixed:
   **Residual risk (known limitation):** with no post-re-mint edit the kept re-mint
   texts are orphan paragraphs (ids not in the surviving sequence) that
   `Document.reconcile` drops; with a post-re-mint edit annotations on the original
-  ids are orphaned — both rarer and smaller than the annotation mass-archive this
+  ids are orphaned (since 2026-12-02 no burst carries the order on its own
+  account, so an open Mac whose writer typed in its re-mint keeps that copy and
+  writes its order when the earlier bootstrap arrives: `Document.aReMintWentQuiet`) — both rarer and smaller than the annotation mass-archive this
   prevents. **Clock-skew winner inversion (accepted):** first-vs-later is by opId
   (ULID), whose high bits are wall-clock, so a behind-clock device's re-mint can
   sort BEFORE the original and win; single-editor by ethos makes concurrent

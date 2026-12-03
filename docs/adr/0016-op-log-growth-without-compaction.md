@@ -44,7 +44,11 @@ complete, and attack the three costs separately:**
 
 1. **Sequence keyframing (write less at the source).** Emit `sequence` on a
    burst op only when the ordering actually changed since the last flushed
-   burst, plus a periodic keyframe (every Nth op) for robustness. `Op.sequence`
+   burst. (The periodic keyframe every Nth op, and the anchor on the first
+   burst after a load, were retired on 2026-12-02: each restated an order the
+   writer had not changed, and a newer order drops every paragraph it omits,
+   so another Mac's unread paragraphs left the text. Growth spec §4 status
+   note.) `Op.sequence`
    is already `Optional`; the deriver already carries forward the last-seen
    sequence across ops that omit it; `setFullText` already computes
    `sequenceChanged` (`Document.swift:398`) — it just isn't consulted at flush
@@ -103,9 +107,11 @@ All three are gated on **measuring first**: the perf-pass fixture (100k words /
 - **Sealing rewrites a file the integrity layer knows.** The Merkle manifest
   and backup signature must treat `tail → sealed segment` as the planned,
   recognized transition (one-time signature change per seal), not corruption.
-- **Keyframe cadence is a tunable** — too sparse and a reader that lost a
-  middle segment reconstructs ordering from further back; per-segment
-  checksums plus the keyframe-every-Nth-op floor bound this.
+- **No keyframe floor (retired 2026-12-02)** — a reader that lost a middle
+  segment reconstructs ordering from the last order line before the gap; the
+  per-segment checksums and the quarantine record say what is missing. The
+  floor that bounded this restated the order in normal sync and took out other
+  Macs' paragraphs, a worse cost.
 - **Derive time is only fixed by the cache**, which is the one piece that adds
   a staleness-invalidation surface. Keeping it a pure deletable cache (never
   truth) is the guard; it must never be consulted by integrity checks, rewind,
