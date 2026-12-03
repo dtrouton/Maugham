@@ -43,7 +43,9 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
   - suggestion accept or revert where it removes one
 - The builder enumerates these from the code, not from this list. Every writer of `sequence` today is in the grep the plan must start from: `sequence:` in `Maugham/OpLog`.
 
-**2. Membership.** A paragraph is a member when it has text from a manuscript-applying line (`Deriver.appliesToManuscript`) and no removal covers it. A removal **covers** a paragraph when its witness *equals* the opId of that paragraph's latest text change. Equality, not ≥: any other latest change means somebody wrote words the deleter never saw, and T-2 says keep them.
+**2. Membership.** A paragraph is a member when it has text from a manuscript-applying line (`Deriver.appliesToManuscript`), its creation is trusted (rule 2a), and no removal covers it. A removal **covers** a paragraph when the paragraph's latest *visible* text equals the visible text at its witness change, where visible means as rendered to the `.md` (ADR 0019: anchors stripped). Compare text, not opIds: a write that adds no visible words (the load's anchor splice, a merge's rebase of text already held, a recovery burst re-stating text) must not bring a deleted paragraph back, and any write that adds words the deleter never saw does, as T-2 requires. *(Builder check Q4; my call.)*
+
+**2a. RULING-67 without a synced deletion.** A departure is trust, not deletion, so the merge writes no removal for it. Instead a paragraph is a member only if the line that first gave it text (a change with `prior == nil`: the bootstrap or the burst that minted it) is among the trusted lines derive is handed. A writer's typing in a paragraph whose creating line departed edits a paragraph that no longer exists for this Mac: it stays in the log and History but is not a member. This keeps `test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves` and `…DuringTheRevocationsReReadLeaves` passing and M9-OL-030 true. *(Builder check Q1; my call: the reading of RULING-67 that changes nothing Denver ruled.)* The builder confirms that a minting change carries `prior == nil` and no other change does; if not, stop and report.
 
 **3. Restoring is writing.**
 - Undo of a delete, rewind, restore and checkpoint revert bring a paragraph back by writing its text as a new change. The new change is never the witness, so the paragraph is a member again.
@@ -62,29 +64,10 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 
 ## Old lines
 
-- **Lines written before step 2** carry no `removed`. For them, keep today's meaning: a pre-step-2 order line sets membership to exactly the ids it names. The pins below prove that an all-old log derives exactly as today.
-- **Mixed logs.** Fold in opId order: a pre-step-2 order line resets membership; step-2 lines then apply removals.
-  - One deliberate difference: a text change *newer* than every order line, to a paragraph the newest old order omits, is kept. That is the T-2 case.
-  - The builder must say whether any real log has that shape. See acceptance, the census.
-- **The marker** is a step-2 line: one that carries `removed`, even empty, whenever it carries `sequence`. A step-2 build writes it on every order line. An absent field means an old line.
-- **A Mac still on an old build** keeps writing whole orders and keeps today's loss. The release notes say to update every Mac.
-  - The updater already moves Macs forward. No refusal of old lines; the cost of refusing (a Mac locked out until updated) is worse than the loss it prevents.
-
-## Re-mints (I-1, T-1)
-
-**The problem.** A re-mint is a second bootstrap: a Mac opened the chapter from a copy of the `.md` before the history arrived, and minted fresh ids for text that already exists under the original ids. Under the membership rule, those fresh ids have text and nobody deleted them, so the chapter would show **twice**. This must not ship.
-
-**Required.** When a Document takes in a log in which its own bootstrap is a re-mint (`aReMintWentQuiet`'s neighbourhood, `Document+ExternalChange.swift`):
-- It folds its re-minted paragraphs onto the original ids where the alignment is unambiguous: same position and same text before the writer's typing.
-- It writes the writer's typing as changes to the original ids.
-- It removes the re-minted ids, each with its own witness.
-- Where alignment is ambiguous, the re-minted paragraph stays as a member: duplicated words, never lost words.
-
-**Result.** Both I-1 and T-1 then keep both writers' words. `test_knownLimit_I1_…` and `test_knownLimit_T1_…` flip from expected failures to passing pins.
-
-**A re-mint whose Mac never takes in the real log** (closed before sync) leaves its bootstrap's ids with text and no order line naming them.
-- They must not appear as duplicates on the other Macs.
-- Rule: a re-mint bootstrap's paragraphs are members only once a line from that device, after the bootstrap, names them in an order or changes their text. First-bootstrap-wins already skips its order; this extends it to membership.
+- **Every manuscript-applying line a step-2 build writes carries the marker**, text-only bursts included, so the fold can tell old typing from new. *(Builder check Q3; my call.)*
+- **A log with no step-2 line derives exactly as today, byte for byte**, including T-2 between two old builds and quiet re-mints in old logs.
+- **Mixed logs.** Fold in opId order: an old order line resets membership to the ids it names (today's meaning) and old text lines apply as today; step-2 lines apply rules 1–4. A step-2 text change to an id the last old order omitted is kept (T-2).
+- **A Mac still on an old build** keeps writing whole orders, and its stale order can bring back a paragraph a step-2 line removed. Accepted: refusing old lines would lock that Mac out until updated, which is worse. The updater moves Macs forward and the release notes say to update every Mac. Acceptance 4 applies to step-2 lines.
 
 ## The phone
 
@@ -121,7 +104,7 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 2. `test_knownLimit_I1_…`, `test_knownLimit_T1_…` and `test_notFixed_bothMacsAddAParagraphWhileApart` pass without `XCTExpectFailure`. `test_open_T2_…` is rewritten to the "keep" ruling.
 3. A delete on one Mac seen by the other: the paragraph leaves on both. An undo brings it back on both.
 4. A stale order that names a deleted paragraph does not bring it back.
-5. An all-old log derives byte-identically to today, pinned over the existing fixtures and the step-1 suites.
+5. A log with no step-2 line derives byte-identically to today, pinned over the existing fixtures and the step-1 suites. RULING-67's two pins still pass.
 6. **Census (needs Denver's OK; read-only, ids only, no text, no iCloud downloads, as on 2026-12-02).** Over the real projects, compare old and new membership per document and count differences by shape. Expected: zero, or only T-2-shaped. Any other difference stops the merge.
 7. Gates: core, fast, full, phone, register; a whole-branch review before merge.
 
@@ -132,4 +115,13 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 - How `PendingBuffer` computes removals: ids in the order it last took in, minus ids in the order it emits.
 - Whether `reconcile` survives.
 - How the plan is split, under 10 tasks per plan.
+- Keeping the alias map and the "texts ever held" index cheap on a long log; derive is on the load path.
 - The rule above is the contract. Where code disagrees with it, stop and report; don't bend the rule.
+
+## Calls made after the builder check (for Denver to check)
+
+1. Deletion coverage compares visible text, not opIds, so housekeeping writes never bring a deleted paragraph back.
+2. RULING-67 is kept through trusted creation: a departed paragraph leaves without a synced deletion.
+3. The re-mint fold is deterministic in `Deriver` (alias by any past text), not a write by the re-minting Mac.
+4. Every step-2 manuscript line is marked; a log with no step-2 line derives exactly as today.
+5. An old-build Mac's stale order can still bring a deleted paragraph back until that Mac updates.
