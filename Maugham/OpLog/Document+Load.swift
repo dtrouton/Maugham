@@ -72,14 +72,53 @@ extension Document {
         return initial
     }
 
-    /// Whether any line gives the document an order, as `Deriver.derive`
-    /// reads one: a `sequence`, less the empty one an old junk bootstrap wrote.
-    /// False for a legacy log, whose order is synthesised from first appearance.
+    /// The lines that can carry an order: those with a `sequence`, and every
+    /// bootstrap (the deriver's first-bootstrap-wins rule reads them all).
+    /// `Deriver.derive` over these alone gives the order it gives over the
+    /// whole log, sorting a handful of lines instead of every one.
+    private nonisolated static func orderCarriers(_ ops: [Op]) -> [Op] {
+        ops.filter { $0.sequence != nil || $0.kind == .bootstrap }
+    }
+
+    /// Whether the deriver finds an order in these lines: exactly the one it
+    /// would use, so a later bootstrap's (a re-mint's) and an old junk empty
+    /// bootstrap's do not count. False for a legacy log, whose order is
+    /// synthesised from first appearance (and for a log whose last order is
+    /// empty, where anchoring one costs nothing).
     internal nonisolated static func logHoldsAnOrder(_ ops: [Op]) -> Bool {
-        ops.contains { op in
-            guard let order = op.sequence else { return false }
-            return !(op.kind == .bootstrap && order.isEmpty)
+        !Deriver.derive(ops: orderCarriers(ops)).sequence.isEmpty
+    }
+
+    /// `Deriver.deriveWithSequenceFallback(ops:).sequence`, cheaply: the
+    /// explicit order from the carrying lines, and the full derive only where
+    /// there is none (a legacy log, or an empty one).
+    internal nonisolated static func derivedOrder(_ ops: [Op]) -> [String] {
+        let explicit = Deriver.derive(ops: orderCarriers(ops)).sequence
+        return explicit.isEmpty
+            ? Deriver.deriveWithSequenceFallback(ops: ops).sequence : explicit
+    }
+
+    /// The order a crash recovery's burst carries, or nil when it would change
+    /// nothing (Task 1d fix round). The pending file always holds the live
+    /// order, so attaching it whenever the basis was current restated an order
+    /// the writer had not changed and took out a peer's paragraph written
+    /// before the recovery and delivered after it. With a stale basis the
+    /// merged order is the frame and only what the writer MADE (a change with
+    /// no `prior`: a Return, a paste) is placed into it after its predecessor;
+    /// their deletions and moves are not asserted over lines they never saw.
+    internal nonisolated static func recoveredOrder(
+        pending: [String], derived: [String], changes: [Op.ParagraphChange],
+        basisStale: Bool
+    ) -> [String]? {
+        guard !pending.isEmpty else { return nil }
+        var order = pending
+        if basisStale {
+            let made = Set(changes.filter { $0.prior == nil }.map(\.paragraphId))
+            order = rebasedOrder(
+                base: pending.filter { !made.contains($0) }, live: pending,
+                merged: derived, edited: made)
         }
+        return order == derived ? nil : order
     }
 
     /// **The production door: say WHICH of this device's four writers is
@@ -627,11 +666,13 @@ extension Document {
             // later op: nothing to recover, and the stale order is not asserted.
             try await pending.clear()
         } else if !pending.isEmpty() {
-            // Non-empty changes: recover the text (less any superseded above). Attach the pending
-            // sequence unless the basis is stale — a stale basis recovers text
-            // with `sequence: nil` so the deriver carries the last explicit
-            // sequence forward instead of reasserting a superseded order.
-            let recoveredSequence = basisStale ? [] : pending.sequence
+            // Non-empty changes: recover the text (less any superseded above),
+            // with an order only where the writer changed one
+            // (`recoveredOrder`): never a superseded order over lines the
+            // pending file did not see.
+            let recoveredSequence = Document.recoveredOrder(
+                pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
+                changes: recoveredChanges, basisStale: basisStale)
             // **It says what it is** (P3b Task 3, handoff ruling 3). This burst
             // is the LOAD's own — a crashed session's buffer, folded in before
             // the writer has touched anything — and until this label it was
@@ -642,7 +683,7 @@ extension Document {
                 opId: ULID.generate(), docId: docId, at: Date(),
                 device: emissionDevice, session: session, kind: .typingBurst,
                 changes: recoveredChanges,
-                sequence: recoveredSequence.isEmpty ? nil : recoveredSequence,
+                sequence: recoveredSequence,
                 provenance: Op.Provenance(synthesisSource: .pendingRecovery))
             opsBeforeFold = ops
             try await opStore.append(recovered)

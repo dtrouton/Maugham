@@ -1938,31 +1938,54 @@ public final class Document {
     /// way one lands during its real suspensions. Nil in production.
     @ObservationIgnored internal var externalLogChangeWillBegin: (@MainActor () async -> Void)?
 
-    /// True while `handleExternalLogChange` runs past its guards. A burst and a
-    /// second merge wait for it (`awaitNoMergeInFlight`), so nothing writes an
-    /// order from before the merge while it is suspended (Task 1d).
-    @ObservationIgnored internal private(set) var mergeInFlight = false
+    /// How many `handleExternalLogChange` calls are past their guards. A burst
+    /// and a second merge wait for none (`awaitNoMergeInFlight`), so nothing
+    /// writes an order from before the merge while it is suspended (Task 1d).
+    /// A count, not a flag: a waiter that gives up (below) lets merges overlap.
+    @ObservationIgnored internal private(set) var mergesInFlight = 0
 
-    /// The callers waiting for the merge in flight.
-    @ObservationIgnored private var mergeWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The callers waiting for the merges in flight, each answered `true`
+    /// when they finish or `false` when its bound passes.
+    @ObservationIgnored private var mergeWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
 
-    /// Returns once no merge is in flight. A waiter that resumes behind another
-    /// merge that started first waits again.
+    /// **No wait is unbounded** (Task 1d fix round, I3). A merge's load can
+    /// sit in a registry resolve that does not return; before Task 1d nothing
+    /// waited for it, so the burst timer, ⌘S, a check, a rewind and a close
+    /// must not now wait for ever. Past this bound the caller goes on: a burst
+    /// still carries an order only where the writer changed one.
+    internal static let mergeWaitBound: Duration = .seconds(5)
+
+    /// Returns once no merge is in flight, or once `mergeWaitBound` has passed.
     internal func awaitNoMergeInFlight() async {
-        while mergeInFlight {
-            await withCheckedContinuation { mergeWaiters.append($0) }
+        let deadline = ContinuousClock.now.advanced(by: Self.mergeWaitBound)
+        while mergesInFlight > 0 {
+            let id = UUID()
+            let finished = await withCheckedContinuation {
+                (waiter: CheckedContinuation<Bool, Never>) in
+                mergeWaiters[id] = waiter
+                Task { @MainActor in
+                    try? await Task.sleep(until: deadline, clock: .continuous)
+                    self.mergeWaiters.removeValue(forKey: id)?.resume(returning: false)
+                }
+            }
+            if !finished {
+                documentLog.error(
+                    "a merge of \(self.docId, privacy: .public) has not finished within the bound; going on without it")
+                return
+            }
         }
     }
 
     internal func beginMerge() {
-        mergeInFlight = true
+        mergesInFlight += 1
     }
 
     internal func endMerge() {
-        mergeInFlight = false
+        mergesInFlight -= 1
+        guard mergesInFlight == 0 else { return }
         let waiting = mergeWaiters
-        mergeWaiters = []
-        for waiter in waiting { waiter.resume() }
+        mergeWaiters = [:]
+        for waiter in waiting.values { waiter.resume(returning: true) }
     }
 
     /// Test seam: awaited after close's seals and before its final drain, so

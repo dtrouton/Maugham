@@ -120,6 +120,7 @@ public final class OpLogStore {
         // The registry is not what this store last saw: any actor it asked
         // about may be due again (whole-branch review M2).
         declaredActors.removeAll()
+        if let hold = trustResolutionWillRunForTesting { await hold() }
         let table = try await Task.detached(priority: .userInitiated) {
             try TrustResolution.resolve(
                 projectURL: projectURL, identities: identities, cache: cache)
@@ -325,6 +326,11 @@ public final class OpLogStore {
     /// Test-only observation seam: called in `append` after the actor's key is
     /// declared and before the line is written, so a test can see the order.
     var beforeChainedAppendForTesting: (() -> Void)?
+
+    /// Test seam: awaited in `trust()` before a resolution leaves for its
+    /// detached task, so a test can hold a read there for as long as it likes
+    /// (a registry resolve that never returns). Nil in production.
+    var trustResolutionWillRunForTesting: (@MainActor () async -> Void)?
 
     /// The actors this store has asked about since it last saw the registry
     /// change — whatever the answer was, because asking per line would be a

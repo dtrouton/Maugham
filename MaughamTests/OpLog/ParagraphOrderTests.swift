@@ -406,6 +406,224 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertNil(mac.doc.opLogSnapshot.last { $0.kind == .typingBurst }?.sequence)
     }
 
+    // MARK: - A partial-sync re-mint (Task 1d fix round, C1)
+
+    /// A wrote the book and closed it; iCloud gave B the `.md` before
+    /// `.maugham/ops/`, so B's open re-minted every id. A's real log arrives
+    /// later. A's own Mac is not open: only its folder syncs.
+    private func reMint(device: String = "mac-b", from a: Mac) throws -> Mac {
+        let dir = TestTemp.root.appendingPathComponent("ParagraphOrder-\(device)-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: a.dir, to: dir)
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(".maugham/ops"))
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(".maugham/pending"))
+        return Mac(device: device, dir: dir)
+    }
+
+    private func bookWrittenOnA() async throws -> Mac {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderReMint", initialMd: "Alpha.\n\nBeta.")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        a.type("Beta.", "Beta. A typed.")
+        try await a.flush()
+        await a.doc.close()
+        return a
+    }
+
+    /// B typed for an hour and its bursts are written; then A's log arrives.
+    func test_reMint_typingWrittenBeforeTheRealLogArrivesStays() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B for an hour.")
+        try await b.flush()
+        try a.send(to: b)
+        try await b.merge()
+        let expected = "Alpha typed on B for an hour.\n\nBeta. A typed."
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen")
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, expected, "B's folder")
+    }
+
+    /// The same, B's typing still pending when A's log arrives.
+    func test_reMint_typingPendingWhenTheRealLogArrivesStays() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try a.send(to: b)
+        try await b.merge()
+        try await b.flush()
+        let expected = "Alpha typed on B.\n\nBeta. A typed."
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen")
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, expected, "B's folder")
+    }
+
+    /// Two re-mints: C's arrives at B too, beside A's real log.
+    func test_reMint_twoReMintsAndTheRealLogArriveAndBsTypingStays() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        let c = try reMint(device: "mac-c", from: a)
+        try await c.open()
+        macs = [b, c]
+        b.type("Alpha.", "Alpha typed on B.")
+        try await b.flush()
+        try c.send(to: b)
+        try a.send(to: b)
+        try await b.merge()
+        let expected = "Alpha typed on B.\n\nBeta. A typed."
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen")
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, expected, "B's folder")
+    }
+
+    /// Control: a re-mint nobody typed in goes quiet when the real log
+    /// arrives (ADR 0019 F3), and typing afterwards reaches A.
+    func test_control_reMintMergedBeforeAnyTypingIsInert() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertEqual(b.doc.displayText, "Alpha.\n\nBeta. A typed.", "premise: A's ids")
+        try await a.open()
+        macs = [a, b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        try await assertEverywhere("Alpha typed on B.\n\nBeta. A typed.", a, b)
+    }
+
+    /// The order the load asks about is the one the deriver would use: a later
+    /// bootstrap's (a re-mint's) is skipped, and so is an old junk empty one.
+    func test_aLogHoldsAnOrderOnlyWhereTheDeriverFindsOne() {
+        func op(_ id: String, _ kind: OpKind, _ seq: [String]?) -> Op {
+            Op(opId: id, docId: "d", at: Date(timeIntervalSince1970: 0), device: "m",
+               session: "s", kind: kind,
+               changes: [.init(paragraphId: "aaaa", prior: nil, next: "One.")],
+               sequence: seq, provenance: nil)
+        }
+        XCTAssertFalse(Document.logHoldsAnOrder([
+            op("01", .bootstrap, []), op("02", .bootstrap, ["aaaa"])]),
+            "the junk first bootstrap wins, so the re-mint's order is skipped")
+        XCTAssertTrue(Document.logHoldsAnOrder([op("01", .bootstrap, ["aaaa"])]))
+        XCTAssertTrue(Document.logHoldsAnOrder([
+            op("01", .bootstrap, nil), op("02", .typingBurst, ["aaaa"])]))
+    }
+
+    // MARK: - Crash recovery (fix round, I1 and I2)
+
+    /// A crashed with plain typing pending and a current basis; B's new
+    /// paragraph was written before A's recovery and delivered after it.
+    func test_recoveredPlainTypingKeepsAPeersParagraph() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        let docId = a.doc.docId
+        let ids = a.doc.sequence
+        await a.doc.close()
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        let onDisk = try await OpLogStore(projectURL: a.dir).load(docId: docId)
+        let newest = try XCTUnwrap(onDisk.map(\.opId).max())
+        let pending = PendingBuffer(projectURL: a.dir, docId: docId, device: "mac-a")
+        pending.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha typed.")
+        pending.setSequence(ids, basis: newest)
+        try await pending.flushToDisk()
+        try await a.open()
+        XCTAssertNil(
+            a.doc.opLogSnapshot.last { $0.kind == .typingBurst }?.sequence,
+            "the recovered typing changed no order, so it carries none")
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha typed.\n\nBeta.\n\nPeer new.", a, b)
+    }
+
+    /// Typing made before a merge waits for the merge's closing burst; a crash
+    /// inside the merge recovers it from a pending file whose basis is now
+    /// stale. A paragraph made with Return keeps its place.
+    func test_aCrashDuringTheMergeKeepsANewParagraphTypedBeforeIt() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        a.type("Alpha.", "Alpha.\n\nMine new.")
+        a.doc.pending.setSequence(a.doc.sequence, basis: a.doc.currentFoldBasis)
+        try await a.doc.pending.flushToDisk()
+        b.type("Beta.", "Beta typed.")
+        try await b.flush()
+        try b.send(to: a)
+        var crashed: String?
+        try await merge(a) {
+            // The crash: the folder as it is now, opened by the next launch.
+            let dir = TestTemp.root.appendingPathComponent("ParagraphOrderCrash-\(UUID().uuidString)")
+            try FileManager.default.copyItem(at: a.dir, to: dir)
+            let next = Mac(device: "mac-a", dir: dir)
+            try await next.open()
+            crashed = next.doc.displayText
+            await next.doc.close()
+        }
+        XCTAssertEqual(crashed, "Alpha.\n\nMine new.\n\nBeta typed.", "after a crash inside the merge")
+    }
+
+    // MARK: - A merge that never finishes (fix round, I3)
+
+    /// Completes when `body` does or when `bound` passes, whichever is first;
+    /// answers whether `body` did. `body` is left running otherwise.
+    private func finishes(
+        within bound: Duration, _ body: @escaping @MainActor () async throws -> Void
+    ) async -> Bool {
+        final class Once { var done = false }
+        let once = Once()
+        return await withCheckedContinuation { (answer: CheckedContinuation<Bool, Never>) in
+            Task { @MainActor in
+                try? await body()
+                if !once.done { once.done = true; answer.resume(returning: true) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: bound)
+                if !once.done { once.done = true; answer.resume(returning: false) }
+            }
+        }
+    }
+
+    /// The registry resolve in a merge's load never returns. The burst timer,
+    /// ⌘S and a close still write the writer's typing, with no order (the
+    /// writer changed none).
+    func test_aMergeThatNeverFinishesDoesNotHoldTheBurstOrTheClose() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        try b.send(to: a)
+        a.type("Alpha.", "Alpha typed.")
+        let doc = a.doc!
+        var release: CheckedContinuation<Void, Never>?
+        var stuck: CheckedContinuation<Void, Never>?
+        doc.opStore.invalidateTrust()
+        doc.opStore.trustResolutionWillRunForTesting = {
+            await withCheckedContinuation { (hold: CheckedContinuation<Void, Never>) in
+                release = hold
+                stuck?.resume()
+            }
+        }
+        await withCheckedContinuation { (reached: CheckedContinuation<Void, Never>) in
+            stuck = reached
+            Task { @MainActor in try? await doc.handleExternalLogChange() }
+        }
+        let flushed = await finishes(within: .seconds(10)) { try await doc.flushBurstNow() }
+        XCTAssertTrue(flushed, "a burst does not wait for ever")
+        XCTAssertTrue(
+            doc.opLogSnapshot.contains { op in
+                op.sequence == nil && op.changes.contains { $0.next == "Alpha typed." }
+            },
+            "the typing is in the log, with no order")
+        a.type("Alpha typed.", "Alpha typed twice.")
+        let closed = await finishes(within: .seconds(10)) { await doc.close() }
+        XCTAssertTrue(closed, "nor does a close")
+        release?.resume()
+        let la = try await a.logged()
+        XCTAssertTrue(la.contains("Alpha typed twice."), la)
+        a.doc = nil
+    }
+
     // MARK: - Not fixed by step 1
 
     /// Both Macs changed the order while apart, and both lines are written

@@ -110,6 +110,10 @@ extension Document {
             docId: docId, amendmentPermits: amendmentPermits,
             lineSigners: lineSigners)
         let ops = loaded.ops
+        // A close that ran while the load was suspended (a burst or close
+        // waits for this merge only so long, `mergeWaitBound`) leaves nothing
+        // to merge into.
+        if rejectMutationIfNotWritable("handleExternalLogChange") { return }
         // Shell p5 Task 1: taken BEFORE the echo guard, because a seal
         // arriving (this Document's own included) or a registry change applies
         // no new op and still changes whose a note is; where it did, the
@@ -183,8 +187,8 @@ extension Document {
         //      no longer references but the deriver's accumulator still carries).
         //      Without it a live merge left orphans the load path trims, so the
         //      inline-task deriver surfaced phantom task rows until reopen.
-        let state = Document.reconcile(
-            derived: Deriver.deriveWithSequenceFallback(ops: ops))
+        let derived = Deriver.deriveWithSequenceFallback(ops: ops)
+        let state = Document.reconcile(derived: derived)
         let priorSequence = self.sequence
         // **What the writer has not written yet** (typed before the merge, or
         // while it was suspended: the load, whose trust table resolves off the
@@ -194,37 +198,58 @@ extension Document {
         // assignment, and flushed below. Newest wins; the order keeps both
         // hands' changes, so the burst that carries it does not drop a
         // paragraph the peer has just added.
-        //
-        // Their order changes are the live order's against the order the log
-        // held as this Document last read or wrote it (its mirror): no burst
-        // ran during the merge, so the mirror is the merge's base.
         let typed = pending.snapshot()
-        var paragraphs = state.paragraphs
-        let base = Deriver.deriveWithSequenceFallback(ops: _opLogMirror).sequence
-        // RULING-67 (Denver, 2026-12-02, "It leaves"): a paragraph that left
-        // because its lines departed (a revocation, a retirement, a registry
-        // Restore) leaves even where the writer typed in it, however their
-        // typing and the departure interleaved. Their typing is still flushed
-        // below, so it stays in the log. A paragraph a peer merely DELETED and
-        // the writer typed in stays (RULING-20).
-        let departedOps = _opLogMirror.filter { departed.contains($0.opId) }
-        let leftWithTheirLines = departedOps.isEmpty ? [] : Set(
-            Deriver.deriveWithSequenceFallback(ops: ops + departedOps).sequence
-        ).subtracting(state.sequence)
-        let sequence = Document.rebasedOrder(
-            base: base, live: priorSequence, merged: state.sequence,
-            edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
-        if sequence != state.sequence {
-            for id in Set(state.sequence).subtracting(sequence) {
-                paragraphs.removeValue(forKey: id)
-            }
+        var paragraphs: [String: String]
+        let sequence: [String]
+        let underneath: [String: String]
+        if Document.aReMintWentQuiet(mirror: _opLogMirror, merged: ops),
+           !typed.isEmpty || Document.anythingWrittenAfterTheBootstrap(_opLogMirror) {
+            // **The writer's own re-minted copy stands** (Task 1d fix round,
+            // C1). This Document's ids came from a bootstrap minted before the
+            // real log arrived (iCloud gave this Mac the `.md` first, ADR 0019
+            // F3), and that log's earlier bootstrap now wins, so the merged
+            // order names none of them. The writer has typed in this copy, so
+            // their order is kept and written below: the copy they wrote in
+            // stays, and the original's ids leave (ADR 0019's accepted
+            // degradation, content kept under new ids). A re-mint nobody wrote
+            // in goes quiet, as F3 intends.
+            sequence = priorSequence
+            let mine = Set(priorSequence)
+            underneath = derived.paragraphs.filter { mine.contains($0.key) }
+            paragraphs = underneath
             markOrderingChanged()
+        } else {
+            // Their order changes are the live order's against the order the
+            // log held as this Document last read or wrote it (its mirror): no
+            // burst ran during the merge, so the mirror is the merge's base.
+            let base = Document.derivedOrder(_opLogMirror)
+            // RULING-67 (Denver, 2026-12-02, "It leaves"): a paragraph that
+            // left because its lines departed (a revocation, a retirement, a
+            // registry Restore) leaves even where the writer typed in it,
+            // however their typing and the departure interleaved. Their typing
+            // is still flushed below, so it stays in the log. A paragraph a
+            // peer merely DELETED and the writer typed in stays (RULING-20).
+            let departedOps = _opLogMirror.filter { departed.contains($0.opId) }
+            let leftWithTheirLines = departedOps.isEmpty ? [] : Set(
+                Document.derivedOrder(ops + departedOps)
+            ).subtracting(state.sequence)
+            sequence = Document.rebasedOrder(
+                base: base, live: priorSequence, merged: state.sequence,
+                edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
+            underneath = state.paragraphs
+            paragraphs = state.paragraphs
+            if sequence != state.sequence {
+                for id in Set(state.sequence).subtracting(sequence) {
+                    paragraphs.removeValue(forKey: id)
+                }
+                markOrderingChanged()
+            }
         }
         let inOrder = Set(sequence)
         for change in typed where inOrder.contains(change.paragraphId) {
             paragraphs[change.paragraphId] = change.next
         }
-        pending.rebase(onto: state.paragraphs)
+        pending.rebase(onto: underneath)
         self.paragraphs = paragraphs
         self.sequence = sequence
         // External op-log changes (cross-Mac sync) can shrink sequence —
@@ -363,6 +388,23 @@ extension Document {
             after = id
         }
         return order
+    }
+
+    /// Whether this Document's order came from a bootstrap alone and the
+    /// merged log holds an earlier bootstrap, which the deriver now prefers
+    /// (first bootstrap wins): a re-mint, gone quiet (ADR 0019 F3).
+    internal nonisolated static func aReMintWentQuiet(mirror: [Op], merged: [Op]) -> Bool {
+        guard let own = mirror.filter({ $0.kind == .bootstrap }).map(\.opId).min(),
+              !mirror.contains(where: { $0.kind != .bootstrap && $0.sequence != nil })
+        else { return false }
+        return merged.contains { $0.kind == .bootstrap && $0.opId < own }
+    }
+
+    /// Whether any line after the bootstrap wrote manuscript text.
+    internal nonisolated static func anythingWrittenAfterTheBootstrap(_ mirror: [Op]) -> Bool {
+        mirror.contains {
+            $0.kind != .bootstrap && Deriver.appliesToManuscript($0.kind) && !$0.changes.isEmpty
+        }
     }
 
     /// **May a re-read or a load re-render the `.md` when nobody typed?**
