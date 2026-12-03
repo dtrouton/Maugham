@@ -151,6 +151,10 @@ Design: `docs/superpowers/specs/2026-12-02-paragraph-order-step1-design.md`. Rul
 - [ ] RULING-67 into RULINGS.md (Denver's words: question put, answer "It leaves"), its pin and claim; fix M9-OL-028 and v0.49.3 (what is fixed, and a Known issue: two Macs that both add or remove paragraphs while apart, until step 2); AREA.md (ADR 0016 / keyframing statement now false) and the growth spec's status note.
 - [ ] Review minors m1, m3, m6 from the Task 1c review.
 
+### Task 1e: A paragraph leaves only when someone deletes it (step 2) — opus
+
+Its own plan: `docs/superpowers/plans/2026-12-03-paragraph-order-step2.md` (spec `docs/superpowers/specs/2026-12-03-paragraph-order-step2-design.md`, approved 2026-12-03). Seven tasks; Task 2 below starts after its whole-branch review.
+
 ### Task 2: One travel rule for the manuscript and the figure (S2; #153) — opus
 
 **Files:**
