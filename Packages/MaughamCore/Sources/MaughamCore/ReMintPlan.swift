@@ -23,7 +23,8 @@ import Foundation
 ///    exact LCS when the gap is small, else an in-order greedy match by
 ///    text; then any copy paragraph left over matches a candidate left over
 ///    when their text is unique among the leftovers on both sides, wherever
-///    it sits (a paragraph rearranged after the copy still aliases).
+///    it sits (a paragraph rearranged after the copy still aliases); and a
+///    matched pair carries its untaken neighbours whose texts agree.
 ///
 /// The fold then reads every line through the final aliases. The answer is a
 /// function of the sorted log alone: arrival order, a later delete and undo,
@@ -288,6 +289,27 @@ struct ReMintPlan {
             let v = copy[i]
             guard leftCopy[v] == 1, let h = leftHolder[v], h.count == 1, !taken[h[0]] else { continue }
             pair(i, h[0])
+        }
+
+        // Neighbours: a matched pair (i, j) carries its untaken neighbours
+        // with it, (i+1, j+1) and (i-1, j-1), when their texts agree;
+        // repeated until nothing changes. A cut or moved scene's `CUT TO:`
+        // follows its unique slugline and action to their root instead of
+        // staying a stray (several untaken holders defeat the pass above).
+        // Each pair enters the worklist once: O(n).
+        var work: [(i: Int, j: Int)] = []
+        for i in 0..<n where matchOfCopy[i] >= 0 { work.append((i, matchOfCopy[i])) }
+        var w = 0
+        while w < work.count {
+            let (i, j) = work[w]
+            w += 1
+            for (ni, nj) in [(i + 1, j + 1), (i - 1, j - 1)] {
+                cost?.alignSteps += 1
+                guard ni >= 0, ni < n, nj >= 0, nj < m, matchOfCopy[ni] < 0, !taken[nj],
+                      holds(nj, copy[ni]) else { continue }
+                pair(ni, nj)
+                work.append((ni, nj))
+            }
         }
 
         var out: [(Int, Int)] = []

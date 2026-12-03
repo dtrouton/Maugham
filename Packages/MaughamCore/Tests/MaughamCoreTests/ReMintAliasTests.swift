@@ -240,6 +240,75 @@ final class ReMintAliasTests: XCTestCase {
         }
     }
 
+    // MARK: - Fix round 3: a matched pair carries its neighbours
+
+    private func screenplay(_ scenes: Int) -> [(String, String)] {
+        (0..<scenes).flatMap { k in
+            [(pid(3 * k), "INT. ROOM \(k) - DAY"), (pid(3 * k + 1), "Action \(k)."), (pid(3 * k + 2), "CUT TO:")]
+        }
+    }
+
+    private func scene(_ k: Int) -> [String] { [pid(3 * k), pid(3 * k + 1), pid(3 * k + 2)] }
+
+    /// B's copy of `paragraphs` (by id), re-minted at `n` under fresh ids.
+    private func copyOf(_ ids: [String], _ text: [String: String], at n: Int) -> Op {
+        reMint(n, ids.enumerated().map { (pid(1000 + $0.offset), text[$0.element]!) })
+    }
+
+    /// R1: a scene cut long ago (its `CUT TO:` an untaken holder), then one
+    /// cut after the copy. The later cut scene's `CUT TO:` follows its
+    /// slugline and action to their removed roots: no stray, still deleted.
+    func test_anEarlierCutSceneDoesNotLeaveAStrayCutTo() {
+        let pairs = screenplay(20)
+        let text = Dictionary(uniqueKeysWithValues: pairs)
+        let all = pairs.map(\.0)
+        let afterOld = all.filter { !scene(19).contains($0) }
+        let afterNew = afterOld.filter { !scene(2).contains($0) }
+        let ops = [line(1, .bootstrap, changes: pairs, seq: all, created: all),
+                   line(2, seq: afterOld, removed: scene(19).map { ($0, 1) }),
+                   line(3, seq: afterNew, removed: scene(2).map { ($0, 1) }),
+                   copyOf(afterOld, text, at: 4)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, afterNew)
+            XCTAssertEqual(s.paragraphs.count, afterNew.count)
+        }
+    }
+
+    /// R1: two adjacent scenes cut after the copy.
+    func test_twoAdjacentScenesCutAfterTheCopyLeaveNoStray() {
+        let pairs = screenplay(20)
+        let text = Dictionary(uniqueKeysWithValues: pairs)
+        let all = pairs.map(\.0)
+        let cut = scene(2) + scene(3)
+        let kept = all.filter { !cut.contains($0) }
+        let ops = [line(1, .bootstrap, changes: pairs, seq: all, created: all),
+                   line(2, seq: kept, removed: cut.map { ($0, 1) }),
+                   copyOf(all, text, at: 3)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, kept)
+            XCTAssertEqual(s.paragraphs.count, kept.count)
+        }
+    }
+
+    /// R1: two scenes moved to the end after the copy.
+    func test_twoScenesMovedAfterTheCopyLeaveNoStray() {
+        let pairs = screenplay(20)
+        let text = Dictionary(uniqueKeysWithValues: pairs)
+        let all = pairs.map(\.0)
+        let moved = scene(2) + scene(5)
+        let arranged = all.filter { !moved.contains($0) } + moved
+        let ops = [line(1, .bootstrap, changes: pairs, seq: all, created: all),
+                   line(2, seq: arranged),
+                   copyOf(all, text, at: 3)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, arranged)
+            XCTAssertEqual(s.paragraphs.count, arranged.count)
+        }
+    }
+
     /// A rearranged the paragraphs after B's copy was taken: every copy
     /// paragraph still aliases (none shows twice), in A's arrangement.
     func test_aParagraphRearrangedAfterTheCopyStillAliases() {
@@ -256,7 +325,9 @@ final class ReMintAliasTests: XCTestCase {
     /// N2's ordinary case: a stale re-mint leaves two repeated paragraphs
     /// shown twice (they moved past a unique anchor). Both writers type, A
     /// in its own, B in its copy; then B deletes its other copy and undoes.
-    /// Nothing merges and nothing leaves, before or after the undo.
+    /// Nothing merges and nothing leaves, before or after the undo. Its
+    /// expected state INCLUDES a duplicate: bbbb and rrrr both show "Same."
+    /// (the copy's repeats are unaliased, an accepted shown-twice).
     func test_aDeleteAndUndoAfterAStaleReMintReAlignsNothing() {
         let start = line(1, .bootstrap, changes: [("xxxx", "Unique."), ("aaaa", "Same."), ("bbbb", "Same.")],
                          seq: ["xxxx", "aaaa", "bbbb"], created: ["xxxx", "aaaa", "bbbb"])
@@ -276,6 +347,8 @@ final class ReMintAliasTests: XCTestCase {
                 XCTAssertTrue(shown.contains("Same, typed by B."), "\(s.paragraphs)")
                 XCTAssertEqual(s.paragraphs.count, s.sequence.count)
                 XCTAssertEqual(s.paragraphs["aaaa"], "Same, typed by A.")
+                // Premise: the copy's two "Same." paragraphs are unaliased.
+                XCTAssertTrue(s.sequence.contains("qqqq") && s.sequence.contains("rrrr"), "\(s.sequence)")
             }
             let a = derive(before), b = derive(after)
             XCTAssertEqual(a.paragraphs, b.paragraphs, "the undo changes nothing shown")
