@@ -227,8 +227,14 @@ edges. Fixed:
   texts are orphan paragraphs (ids not in the surviving sequence) that
   `Document.reconcile` drops; with a post-re-mint edit annotations on the original
   ids are orphaned (since 2026-12-02 no burst carries the order on its own
-  account, so an open Mac whose writer typed in its re-mint keeps that copy and
-  writes its order when the earlier bootstrap arrives: `Document.aReMintWentQuiet`) — both rarer and smaller than the annotation mass-archive this
+  account. When the earlier bootstrap arrives and the merged order names none
+  of a re-mint's ids, a Mac whose writer typed in that re-mint keeps it and
+  writes its order, `Document.aReMintWentQuiet`; the original's ids then leave
+  the order on every Mac, so text written on the original after the copy was
+  taken leaves the screen and stays in the log. A re-mint that reused the
+  original ids, seeded from a `.md` that still named them, merges like any
+  peer. Before 2026-12-02 the newer of the two order lines decided which copy
+  stood, so either Mac's typing could be the one lost.) — both rarer and smaller than the annotation mass-archive this
   prevents. **Clock-skew winner inversion (accepted):** first-vs-later is by opId
   (ULID), whose high bits are wall-clock, so a behind-clock device's re-mint can
   sort BEFORE the original and win; single-editor by ethos makes concurrent

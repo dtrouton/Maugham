@@ -108,10 +108,12 @@ All three are gated on **measuring first**: the perf-pass fixture (100k words /
   and backup signature must treat `tail → sealed segment` as the planned,
   recognized transition (one-time signature change per seal), not corruption.
 - **No keyframe floor (retired 2026-12-02)** — a reader that lost a middle
-  segment reconstructs ordering from the last order line before the gap; the
-  per-segment checksums and the quarantine record say what is missing. The
-  floor that bounded this restated the order in normal sync and took out other
-  Macs' paragraphs, a worse cost.
+  segment reconstructs ordering from the last order line before the gap. A
+  segment that is present and corrupt is caught (each sealed segment carries a
+  SHA-256 of its contents, and an unreadable file stops the load, RULING-54);
+  a segment that is simply absent is not detected. The floor that bounded this
+  restated the order in normal sync and took out other Macs' paragraphs, a
+  worse cost.
 - **Derive time is only fixed by the cache**, which is the one piece that adds
   a staleness-invalidation surface. Keeping it a pure deletable cache (never
   truth) is the guard; it must never be consulted by integrity checks, rewind,
