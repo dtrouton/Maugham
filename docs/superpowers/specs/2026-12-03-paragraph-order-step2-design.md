@@ -43,20 +43,22 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
   - suggestion accept or revert where it removes one
 - The builder enumerates these from the code, not from this list. Every writer of `sequence` today is in the grep the plan must start from: `sequence:` in `Maugham/OpLog`.
 
-**2. Membership.** A paragraph is a member when it has text from a manuscript-applying line (`Deriver.appliesToManuscript`), its creation is trusted (rule 2a), and no removal covers it. A removal **covers** a paragraph when the paragraph's latest *visible* text equals the visible text at its witness change, where visible means as rendered to the `.md` (ADR 0019: anchors stripped). Compare text, not opIds: a write that adds no visible words (the load's anchor splice, a merge's rebase of text already held, a recovery burst re-stating text) must not bring a deleted paragraph back, and any write that adds words the deleter never saw does, as T-2 requires. *(Builder check Q4; my call.)*
+**2. Membership.** A paragraph is a member when it has text from a manuscript-applying line (`Deriver.appliesToManuscript`), its creation is trusted (rule 2a), and no removal covers it. A removal **covers** a paragraph when the paragraph's latest *visible* text equals the visible text at its witness change, where visible means as rendered to the `.md` (ADR 0019: anchors stripped; `MarkdownDisplayFilter.stripAnchors`, whose per-paragraph trim of leading and trailing whitespace is accepted: an indentation-only edit doesn't reopen a deletion). Compare text, not opIds: a write that adds no visible words (the load's anchor splice, a merge's rebase of text already held, a recovery burst re-stating text) must not bring a deleted paragraph back, and any write that adds words the deleter never saw does, as T-2 requires. *(Builder check Q4; my call.)*
 
 **2a. RULING-67 without a synced deletion.** A departure is trust, not deletion, so the merge writes no removal for it. Instead, creation is explicit and must be trusted:
 - A step-2 line that mints paragraphs lists them in `created: [paragraph_id]`. (Not inferred from `prior == nil`: the Task 2 check found mints written with a non-nil `prior`, when several keystrokes fold into one burst, and non-mints written with `prior == nil`, in restore, revert and rebase.)
-- An id some step-2 line marks as created is a member only if a trusted line handed to derive marks it.
-- An id no line marks (created before step 2) is a member only if some trusted *old* line (no `order_rule`) gives it text.
+- Computable form: a paragraph's creation is trusted when a handed step-2 line marks it `created`, or a handed old line (no `order_rule`) gives it text. Untrusted lines are never handed, so their marks are invisible. The one case this admits beyond the intent (an untrusted step-2 creation that a trusted old-build Mac then typed in) is a rare mixed-build edge; accepted.
 - So a writer's step-2 typing in a paragraph whose creating line departed edits a paragraph that no longer exists for this Mac. It stays in the log and History, but it is not a member. This keeps `test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves` and `…DuringTheRevocationsReReadLeaves` passing and M9-OL-030 true.
 - Restoring a removed paragraph (undo, rewind, revert) does not mark it created; its original creation still stands.
 - *(Builder check Q1, amended after the Task 2 check; my call, and the reading of RULING-67 that changes nothing Denver ruled.)*
 - A writer that mints without marking would make a paragraph vanish. Task 4's census pins that every mint is marked.
 
-**3. Restoring is writing.**
-- Undo of a delete, rewind, restore and checkpoint revert bring a paragraph back by writing its text as a new change. The new change is never the witness, so the paragraph is a member again.
+**3. Restoring is explicit.**
+- Undo of a delete, rewind, restore and checkpoint revert bring a paragraph back on a step-2 line. The line lists it in `restored: [paragraph_id]` and writes its text as a change.
+- A removal covers a paragraph only if the removal is newer, by opId, than that paragraph's latest `restored` mark. Text comparison alone can't tell a restore from a rebase re-stating the same words.
 - Naming a paragraph in an order never brings it back. Otherwise a stale order from a device that missed the deletion would resurrect it: the same bug, the other way round.
+- A removal whose witness line is not among the handed (trusted) lines covers nothing, so the paragraph is kept: keep, never lose.
+- *(Task 2 review; my call.)*
 
 **4. Order.**
 - The newest order line arranges the members it names.
