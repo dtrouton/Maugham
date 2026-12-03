@@ -1,6 +1,6 @@
 # A paragraph leaves only when someone deletes it (step 2)
 
-Status: approach A chosen by Denver, 2026-12-03 ("a"); T-2 ruled "keep" the same day. Full design. Issue #162; step 1 is `2026-12-02-paragraph-order-step1-design.md` (built on `claude/hardening-2026-11-30c`, unreleased).
+Status: APPROVED by Denver, 2026-12-03 (approach A; T-2 "keep"; the five calls; read-only ids-only census OK). Issue #162; step 1 is `2026-12-02-paragraph-order-step1-design.md` (built on `claude/hardening-2026-11-30c`, unreleased).
 
 ## Why
 
