@@ -480,6 +480,105 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(lb, expected, "B's folder")
     }
 
+    /// A made the book and closed it before typing, so its `.md` still names
+    /// its ids; B's open seeds from it and its bootstrap REUSES A's ids. B
+    /// types; A types on and presses Return. Both Macs' words stay: the merged
+    /// order still names B's ids, so B's copy has not lost anything and the
+    /// ordinary rebase applies (fix round 2, I-A).
+    func test_reMint_thatReusedTheIdsMergesLikeAnyPeer() async throws {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderReuse", initialMd: "Alpha.\n\nBeta.")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        await a.doc.close()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try await b.flush()
+        try await a.open()
+        macs = [a, b]
+        XCTAssertEqual(a.doc.sequence, b.doc.sequence, "premise: B's bootstrap reused A's ids")
+        a.type("Beta.", "Beta typed on A later.")
+        try await a.flush()
+        a.type("Beta typed on A later.", "Beta typed on A later.\n\nA new para.")
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await assertEverywhere(
+            "Alpha typed on B.\n\nBeta typed on A later.\n\nA new para.", a, b)
+    }
+
+    /// Three Macs: C wrote the book; A re-minted from C's `.md` and typed; B
+    /// got A's folder and typed in A's copy; then C's log reaches everyone.
+    /// A's and B's typing both stay on every Mac.
+    func test_reMint_threeMacsKeepBothCopiesTyping() async throws {
+        let (dirC, _) = try makeTestProject(prefix: "ParagraphOrderThree", initialMd: "Alpha.\n\nBeta.")
+        let c = Mac(device: "mac-c", dir: dirC)
+        try await c.open()
+        c.type("Beta.", "Beta. C typed.")
+        try await c.flush()
+        await c.doc.close()
+        let a = try reMint(device: "mac-a", from: c)
+        try await a.open()
+        a.type("Alpha.", "Alpha typed on A.")
+        try await a.flush()
+        await a.doc.close()
+        let bdir = TestTemp.root.appendingPathComponent("ParagraphOrderThreeB-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: a.dir, to: bdir)
+        let b = Mac(device: "mac-b", dir: bdir)
+        try await b.open()
+        try await a.open()
+        try await c.open()
+        macs = [a, b, c]
+        b.type("Beta. C typed.", "Beta typed on B.")
+        try await b.flush()
+        try c.send(to: b); try await b.merge(); try await b.flush()
+        try c.send(to: a); try await a.merge(); try await a.flush()
+        try b.send(to: a); try await a.merge(); try await a.flush()
+        try a.send(to: b); try await b.merge(); try await b.flush()
+        try a.send(to: c); try b.send(to: c); try await c.merge(); try await c.flush()
+        try c.send(to: a); try c.send(to: b); try await a.merge(); try await b.merge()
+        for (name, m) in [("A", a), ("B", b), ("C", c)] {
+            XCTAssertEqual(
+                m.doc.displayText, "Alpha typed on A.\n\nBeta typed on B.", "\(name)'s screen")
+        }
+    }
+
+    /// A re-mint whose only line after its bootstrap is the load's own task
+    /// anchor splice was not typed in: it goes quiet like any other, and A's
+    /// later words reach B (fix round 2, M-b).
+    func test_reMint_anAnchorSpliceAloneIsNotTyping() async throws {
+        let (dirA, _) = try makeTestProject(
+            prefix: "ParagraphOrderSplice", initialMd: "Alpha.\n\n- [ ] water the plants")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        a.type("Alpha.", "Alpha A.")
+        try await a.flush()
+        await a.doc.close()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        _ = b.doc.tasks(filter: TaskFilter(
+            scope: .document(docId: b.doc.docId), statuses: Set(TaskStatus.allCases)))
+        try await b.flush()
+        XCTAssertTrue(
+            b.doc.opLogSnapshot.contains { $0.provenance?.synthesisSource == .anchorSplice },
+            "premise: the splice was written")
+        try await a.open()
+        macs = [a, b]
+        a.type("Alpha A.", "Alpha A again.")
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertTrue(b.doc.displayText.contains("Alpha A again."), b.doc.displayText)
+    }
+
     /// Control: a re-mint nobody typed in goes quiet when the real log
     /// arrives (ADR 0019 F3), and typing afterwards reaches A.
     func test_control_reMintMergedBeforeAnyTypingIsInert() async throws {

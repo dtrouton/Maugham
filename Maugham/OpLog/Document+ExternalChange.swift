@@ -202,7 +202,8 @@ extension Document {
         var paragraphs: [String: String]
         let sequence: [String]
         let underneath: [String: String]
-        if Document.aReMintWentQuiet(mirror: _opLogMirror, merged: ops),
+        if Document.aReMintWentQuiet(
+            mirror: _opLogMirror, merged: ops, mergedOrder: state.sequence),
            !typed.isEmpty || Document.anythingWrittenAfterTheBootstrap(_opLogMirror) {
             // **The writer's own re-minted copy stands** (Task 1d fix round,
             // C1). This Document's ids came from a bootstrap minted before the
@@ -390,20 +391,33 @@ extension Document {
         return order
     }
 
-    /// Whether this Document's order came from a bootstrap alone and the
-    /// merged log holds an earlier bootstrap, which the deriver now prefers
-    /// (first bootstrap wins): a re-mint, gone quiet (ADR 0019 F3).
-    internal nonisolated static func aReMintWentQuiet(mirror: [Op], merged: [Op]) -> Bool {
+    /// **A re-mint the real log has made quiet** (ADR 0019 F3): this
+    /// Document's order came from a bootstrap alone, the merged log holds an
+    /// earlier bootstrap (first bootstrap wins), and the merged order names
+    /// NONE of this copy's ids. The last clause is the signature (fix round
+    /// 2): a bootstrap seeded from a `.md` that still carried its anchors
+    /// reuses the original ids, and that copy loses nothing in the merge; it
+    /// is only when every one of its ids is gone from the order that the
+    /// writer's copy would leave the screen.
+    internal nonisolated static func aReMintWentQuiet(
+        mirror: [Op], merged: [Op], mergedOrder: [String]
+    ) -> Bool {
         guard let own = mirror.filter({ $0.kind == .bootstrap }).map(\.opId).min(),
-              !mirror.contains(where: { $0.kind != .bootstrap && $0.sequence != nil })
+              !mirror.contains(where: { $0.kind != .bootstrap && $0.sequence != nil }),
+              merged.contains(where: { $0.kind == .bootstrap && $0.opId < own })
         else { return false }
-        return merged.contains { $0.kind == .bootstrap && $0.opId < own }
+        let copy = Set(derivedOrder(mirror))
+        return !copy.isEmpty && copy.isDisjoint(with: mergedOrder)
     }
 
-    /// Whether any line after the bootstrap wrote manuscript text.
+    /// Whether the writer wrote manuscript text after the bootstrap: a line
+    /// that moves the prose and is not the load's own anchor splice (which
+    /// is housekeeping, `SynthesisSource.anchorSplice`). A recovered pending
+    /// fold counts: it is the writer's typing from a crashed session.
     internal nonisolated static func anythingWrittenAfterTheBootstrap(_ mirror: [Op]) -> Bool {
         mirror.contains {
             $0.kind != .bootstrap && Deriver.appliesToManuscript($0.kind) && !$0.changes.isEmpty
+                && $0.provenance?.synthesisSource != .anchorSplice
         }
     }
 
