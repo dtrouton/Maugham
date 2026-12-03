@@ -726,38 +726,26 @@ final class ParagraphOrderTests: XCTestCase {
         a.doc = nil
     }
 
-    // MARK: - Not fixed by step 1
+    // MARK: - Step 2: a paragraph leaves only when someone deletes it (#162)
 
     /// Both Macs changed the order while apart, and both lines are written
-    /// before either Mac reads the other's: the newer line's order stands and
-    /// the older one's new paragraph leaves the text on both Macs ("From A."
-    /// today; its words stay in the log). Step 2's subject: remove the
-    /// `XCTExpectFailure` when a paragraph leaves only by an explicit deletion.
-    func test_notFixed_bothMacsAddAParagraphWhileApart() async throws {
+    /// before either Mac reads the other's: neither new paragraph leaves the
+    /// text, each after the paragraph it was written after (rule 4).
+    func test_bothMacsAddAParagraphWhileApart() async throws {
         let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
         a.type("Alpha.", "Alpha.\n\nFrom A.")
         try await a.flush()
         b.type("Beta.", "Beta.\n\nFrom B.")
         try await b.flush()
         try await exchange(a, b)
-        XCTExpectFailure("step 2: a paragraph leaves only by an explicit deletion")
         try await assertEverywhere("Alpha.\n\nFrom A.\n\nBeta.\n\nFrom B.", a, b)
     }
-
-    // MARK: - Known limits of step 1 (#162; step 2 removes their cause)
-    //
-    // Denver, 2026-12-03, option B: recorded, not fixed here. Step 2 makes a
-    // paragraph leave only by an explicit deletion, which removes the shared
-    // cause. I-1 and T-1 are strict expected failures: remove the wrapper when
-    // step 2 makes them pass. T-2 is open (Denver rules on it in step 2's
-    // design), so it pins today's behaviour instead.
 
     /// I-1, a partly reused re-mint. B's copy of the `.md` names Alpha's id but
     /// not Beta's (an outside edit before iCloud copied it), so B's bootstrap
     /// reuses one id and mints the other. B types in the minted paragraph;
-    /// when A's log arrives that paragraph leaves the text (its words stay in
-    /// the log). d4ab65d1 kept it.
-    func test_knownLimit_I1_typingInAPartlyReusedReMintsNewParagraph() async throws {
+    /// when A's log arrives the words stay, once.
+    func test_typingInAPartlyReusedReMintsNewParagraph() async throws {
         let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderPartial", initialMd: "Alpha.\n\nBeta.")
         let a = Mac(device: "mac-a", dir: dirA)
         try await a.open()
@@ -777,17 +765,15 @@ final class ParagraphOrderTests: XCTestCase {
         try a.send(to: b)
         try await b.merge()
         try await b.flush()
-        XCTExpectFailure("#162, step 2: a paragraph leaves only by an explicit deletion")
-        XCTAssertTrue(b.doc.displayText.contains("for an hour"), "B's screen: \(b.doc.displayText)")
+        let expected = "Alpha.\n\nBeta typed on B for an hour."
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen")
         let lb = try await b.logged()
-        XCTAssertTrue(lb.contains("for an hour"), "B's folder: \(lb)")
+        XCTAssertEqual(lb, expected, "B's folder")
     }
 
     /// T-1, an all-new-ids re-mint and both Macs write: B types in its copy,
-    /// A presses Return in the original. One writer's words leave the text:
-    /// today A's new paragraph (B's copy is kept, its order written); on
-    /// d4ab65d1 it was B's typing. Neither keeps both.
-    func test_knownLimit_T1_aReMintAndTheOriginalBothWritten() async throws {
+    /// A presses Return in the original. Both writers' words stay, once.
+    func test_aReMintAndTheOriginalBothWritten() async throws {
         let a = try await bookWrittenOnA()
         let b = try reMint(from: a)
         try await b.open()
@@ -800,26 +786,197 @@ final class ParagraphOrderTests: XCTestCase {
         try a.send(to: b); try await b.merge(); try await b.flush()
         try b.send(to: a); try await a.merge(); try await a.flush()
         try a.send(to: b); try await b.merge()
-        XCTExpectFailure("#162, step 2: a paragraph leaves only by an explicit deletion")
-        for (name, m) in [("A", a), ("B", b)] {
-            XCTAssertTrue(m.doc.displayText.contains("Alpha typed on B."), "\(name): \(m.doc.displayText)")
-            XCTAssertTrue(m.doc.displayText.contains("A new para."), "\(name): \(m.doc.displayText)")
-        }
+        try await assertEverywhere("Alpha typed on B.\n\nBeta. A typed.\n\nA new para.", a, b)
     }
 
-    /// T-2, OPEN (Denver rules in step 2's design; #162). Typing in a
-    /// paragraph the other Mac deleted: typing already written to the log
-    /// leaves with the paragraph (pinned here, today's behaviour); typing
-    /// still pending when the sync arrives is kept
-    /// (`MergeTypingTests.test_load_typingInAParagraphTheMergeDeleted`).
-    func test_open_T2_writtenTypingInAParagraphThePeerDeletedLeaves() async throws {
+    /// T-2 (RULING-68, "keep"): B's typing in a paragraph A deleted, unseen,
+    /// is written before the sync. The paragraph comes back with B's words,
+    /// where it was, on both Macs.
+    func test_writtenTypingInAParagraphThePeerDeletedComesBack() async throws {
         let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
         b.type("Beta.", "Beta typed on B.")
         try await b.flush()
         a.type("\n\nBeta.", "")
         try await a.flush()
         try await exchange(a, b)
-        try await assertEverywhere("Alpha.", a, b)
+        try await assertEverywhere("Alpha.\n\nBeta typed on B.", a, b)
+    }
+
+    /// Control for T-2: a deletion nobody typed against leaves on both Macs.
+    func test_control_aDeletionNobodyTypedAgainstLeavesOnBoth() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        a.type("\n\nBeta.", "")
+        try await a.flush()
+        b.type("Alpha.", "Alpha typed on B.")
+        try await b.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha typed on B.", a, b)
+    }
+
+    /// Review Focus 1: delete, then undo on the same Mac before any sync. The
+    /// undo writes the paragraph's text as a new change, so it is back on
+    /// both Macs.
+    func test_deleteThenUndoBeforeSyncComesBackOnBoth() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        let before = a.doc.displayText
+        a.type("\n\nBeta.", "")
+        try await a.flush()
+        XCTAssertFalse(
+            try XCTUnwrap(a.doc.opLogSnapshot.last).removed?.isEmpty ?? true,
+            "premise: the deletion is written as a removal")
+        a.doc.setFullText(before)   // the editor's ⌘Z hands the text back
+        try await a.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha.\n\nBeta.\n\nGamma.", a, b)
+    }
+
+    /// Review Focus 2: A joins Alpha and Beta while B, unaware, types in Beta.
+    /// Beta comes back with B's words (RULING-68); the joined text keeps the
+    /// second half too: duplication, never loss.
+    func test_aJoinWhileThePeerTypesInTheJoinedAwayParagraphKeepsTheWords() async throws {
+        let alpha = "Alpha one two three four five six seven eight."
+        let (a, b) = try await twoMacs("\(alpha)\n\nBeta nine.\n\nGamma.")
+        let ids = a.doc.sequence
+        a.type("\(alpha)\n\nBeta nine.", "\(alpha) Beta nine.")
+        try await a.flush()
+        XCTAssertEqual(a.doc.sequence, [ids[0], ids[2]], "premise: Beta is the paragraph joined away")
+        b.type("Beta nine.", "Beta nine, typed on B.")
+        try await b.flush()
+        try await exchange(a, b)
+        try await assertEverywhere(
+            "\(alpha) Beta nine.\n\nBeta nine, typed on B.\n\nGamma.", a, b)
+    }
+
+    /// Review Focus 3: A rewinds across the period in which B added a
+    /// paragraph. The rewind removes it, witnessing what A saw; B's typing in
+    /// it, written later and unseen by A, brings it back on both Macs.
+    func test_aRewindRemovesAPeersParagraphButLaterUnseenTypingBringsItBack() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        let target = try XCTUnwrap(a.doc.opLogSnapshot.last { $0.kind == .bootstrap }).opId
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        XCTAssertEqual(a.doc.displayText, "Alpha.\n\nBeta.\n\nPeer new.", "premise: A has B's paragraph")
+        _ = try await a.doc.restoreToOp(opId: target)
+        XCTAssertEqual(a.doc.displayText, "Alpha.\n\nBeta.", "the rewind takes it out on A")
+        let la = try await a.logged()
+        XCTAssertEqual(la, "Alpha.\n\nBeta.", "and in A's folder")
+        b.type("Peer new.", "Peer new, typed on B.")
+        try await b.flush()
+        try await exchange(a, b)
+        try await assertEverywhere("Alpha.\n\nBeta.\n\nPeer new, typed on B.", a, b)
+    }
+
+    // MARK: - Every line this build writes is a step-2 line
+
+    /// The census (spec "Old lines", rule 2a): a script of typing, Return,
+    /// delete, join, paste, undo, rewind, checkpoint revert, accept, revert
+    /// and reject. Every manuscript-applying line in the log carries
+    /// `order_rule: 2`; every id a line first gives text is in that line's
+    /// `created` or `restored`; a line that takes a paragraph out names it.
+    func test_everyLineThisBuildWritesIsMarked() async throws {
+        let (dir, url) = try makeTestProject(prefix: "ParagraphOrderCensus", initialMd: "Alpha.\n\nBeta.\n\nGamma.")
+        let identities = LocalIdentities.softwareForTesting()
+        Document.localIdentitiesForTesting = identities
+        Document.deviceStateForTesting = OpLogDeviceState(
+            fileURL: dir.appendingPathComponent("op-log-state.json"))
+        Document.registryCacheForTesting = RegistryCache(
+            fileURL: dir.appendingPathComponent("registry-cache.json"),
+            identity: identities.author.fingerprint)
+        Document.admissionMemoryForTesting = AdmissionMemory(
+            fileURL: dir.appendingPathComponent("admission-memory.json"),
+            identity: identities.author.fingerprint)
+        defer {
+            Document.localIdentitiesForTesting = nil
+            Document.deviceStateForTesting = nil
+            Document.registryCacheForTesting = nil
+            Document.admissionMemoryForTesting = nil
+        }
+        let store = try await DocumentStore.open(url: dir)
+        let projectStore = try await ProjectStore.load(from: dir)
+        projectStore.documentStore = store
+        store.projectStore = projectStore
+        let doc = try await Document.load(url: url, actor: .author, session: "census", presenter: nil)
+        store.register(document: doc, for: "manuscript/c1.md")
+        defer { Task { await doc.close() } }
+        func type(_ old: String, _ new: String) {
+            XCTAssertTrue(doc.displayText.contains(old), "premise: \(doc.displayText)")
+            doc.setFullText(doc.displayText.replacingOccurrences(of: old, with: new))
+        }
+
+        type("Alpha.", "Alpha typed.")                                  // typing
+        try await doc.flushBurstNow()
+        let checkpointAt = try XCTUnwrap(doc.opLogSnapshot.last).opId
+        type("Beta.", "Beta.\n\nReturned.")                            // Return
+        try await doc.flushBurstNow()
+        type("\n\nReturned.", "")                                     // delete
+        try await doc.flushBurstNow()
+        let beforeUndo = doc.displayText
+        type("Alpha typed.\n\nBeta.", "Alpha typed. Beta.")             // join
+        try await doc.flushBurstNow()
+        doc.setFullText(beforeUndo)                                    // undo
+        try await doc.flushBurstNow()
+        type("Gamma.", "Gamma.\n\nPasted one.\n\nPasted two.")         // paste
+        try await doc.flushBurstNow()
+        doc.deleteParagraph(id: doc.sequence.last!)                    // Delete
+        try await doc.flushBurstNow()
+        let note = try await doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: doc.sequence[1], body: "b",
+            suggestedText: "Beta, improved.")
+        try await doc.acceptAnnotation(id: note, userResponse: "yes")    // accept
+        try await doc.revertAcceptedAnnotation(id: note)                // revert
+        let other = try await doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: doc.sequence[0], body: "b",
+            suggestedText: "Alpha, no.")
+        try await doc.rejectAnnotation(id: other)                       // reject
+        _ = try await doc.restoreToOp(opId: checkpointAt)               // rewind
+        type("Gamma.", "Gamma.\n\nAfter the rewind.")
+        try await doc.flushBurstNow()
+        let checkpoint = Checkpoint(
+            checkpointId: "ckpt-census", label: "Then", labelSource: .user,
+            at: Date(), device: "m", activeDoc: "doc-test",
+            docPointers: ["doc-test": checkpointAt], manuscriptWordCount: 3)
+        let picker = PartialRestorePicker(
+            checkpoint: checkpoint, projectURL: dir, activeDocId: "doc-test",
+            allDocIds: ["doc-test"], figures: [],
+            device: DeviceIdentity.author.deviceId, session: "s",
+            docPaths: ["doc-test": "manuscript/c1.md"],
+            documentStore: store, onComplete: {}, onCancel: {})
+        type("Alpha typed.", "Alpha typed again.")
+        try await doc.flushBurstNow()
+        let sentence = await picker.restore(.document("doc-test"))      // checkpoint revert
+        XCTAssertNil(sentence, "premise: the revert landed")
+
+        let ops = try await OpLogStore(projectURL: dir).load(docId: doc.docId)
+            .sorted { $0.opId < $1.opId }
+        let manuscript = ops.filter { Deriver.appliesToManuscript($0.kind) }
+        for kind in [OpKind.bootstrap, .typingBurst, .claudeAccept, .claudeAcceptRevert,
+                     .claudeReject, .checkpointRestore] {
+            XCTAssertTrue(manuscript.contains { $0.kind == kind }, "premise: the script wrote a \(kind)")
+        }
+        XCTAssertTrue(manuscript.contains { !($0.removed ?? []).isEmpty }, "premise: a removal")
+        XCTAssertTrue(manuscript.contains { !($0.restored ?? []).isEmpty }, "premise: a restore")
+        var given: Set<String> = []
+        for op in manuscript {
+            XCTAssertEqual(op.orderRule, Op.currentOrderRule, "\(op.kind) \(op.opId) is marked")
+            let marks = Set(op.created ?? []).union(op.restored ?? [])
+            for change in op.changes where !given.contains(change.paragraphId) {
+                XCTAssertTrue(marks.contains(change.paragraphId),
+                              "\(op.kind) \(op.opId) first gives \(change.paragraphId) text unmarked")
+            }
+            for id in op.restored ?? [] {
+                XCTAssertTrue(op.changes.contains { $0.paragraphId == id },
+                              "\(op.kind) \(op.opId) restores \(id) with its text")
+            }
+            given.formUnion(op.changes.map(\.paragraphId))
+        }
+        // The census is worth nothing if the marks are wrong: the log derives
+        // what the screen shows.
+        try await store.reReadAfterExternalChange(doc)
+        let state = Deriver.deriveWithSequenceFallback(ops: ops)
+        XCTAssertEqual(state.sequence.compactMap { state.paragraphs[$0] }.joined(separator: "\n\n"),
+                       doc.displayText)
     }
 
     // MARK: - Random edits on both Macs, to quiescence
@@ -846,6 +1003,7 @@ final class ParagraphOrderTests: XCTestCase {
         let (a, b) = try await twoMacs(
             (0..<3).map { "P\($0) \(body())." }.joined(separator: "\n\n"))
         var next = 3
+        var typedWords = 0
         var alive: Set<String> = ["P0", "P1", "P2"]
         func paras(_ m: Mac) -> [String] { m.doc.displayText.components(separatedBy: "\n\n") }
         func token(_ p: String) -> String { String(p.prefix { $0 != " " }) }
@@ -857,7 +1015,10 @@ final class ParagraphOrderTests: XCTestCase {
             let i = pick(ps.count)
             switch pick(4) {
             case 0:
-                ps[i] += " w"
+                // Each keystroke's words are its own: two Macs typing the
+                // same words leave a text the deleter saw (spec rule 2).
+                typedWords += 1
+                ps[i] += " w\(typedWords)"
                 m.doc.setFullText(ps.joined(separator: "\n\n"))
                 return (nil, token(ps[i]))
             case 1:
@@ -884,15 +1045,26 @@ final class ParagraphOrderTests: XCTestCase {
 
         for round in 0..<5 {
             let (x, y) = pick(2) == 0 ? (a, b) : (b, a)
-            var deletedByX: Set<String> = []
+            var deletedByX: Set<String> = [], typedByX: Set<String> = []
             for _ in 0...pick(3) {
-                if let d = act(x).deleted { deletedByX.insert(d); alive.remove(d) }
+                let r = act(x)
+                if let d = r.deleted { deletedByX.insert(d); alive.remove(d) }
+                if let t = r.typed { typedByX.insert(t) }
             }
             try await x.flush()
             try x.send(to: y)
+            var typedByY: Set<String> = []
             for _ in 0...pick(3) {
                 let r = act(y)
-                if let d = r.deleted { alive.remove(d) }
+                // RULING-68: deleting a paragraph whose words the peer changed,
+                // unseen, keeps it — unless the deleter's own newer words in it
+                // are what the text holds (last write wins, and the deleter saw
+                // those).
+                if let d = r.deleted,
+                   !typedByX.contains(d) || deletedByX.contains(d) || typedByY.contains(d) {
+                    alive.remove(d)
+                }
+                if let t = r.typed { typedByY.insert(t) }
                 // RULING-20: typing in a paragraph the peer deleted keeps it.
                 if let t = r.typed, deletedByX.contains(t) { alive.insert(t) }
             }

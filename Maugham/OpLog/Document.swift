@@ -411,6 +411,129 @@ public final class Document {
             _opLogMirror.append(op)
         }
         invalidateRestoreStandingMemo()
+        noteWritten(op)
+    }
+
+    // MARK: - Step 2: what this Document's lines say about membership (#162)
+    //
+    // A paragraph leaves the text only by a line that names it in `removed`,
+    // with the change it saw last as its witness; a line names the ids it
+    // mints in `created` (spec 2026-12-03-paragraph-order-step2-design.md,
+    // rules 1–3). These four are how a writer here knows what to name.
+
+    /// Each paragraph's latest change as this Document knows it: the log's
+    /// `DerivedState.latestChange` when it last took the log in, advanced by
+    /// every step-2 line it writes. A removal's witness.
+    @ObservationIgnored internal var latestChange: [String: String] = [:]
+
+    /// The paragraphs the log holds, as this Document last took the log in or
+    /// wrote an order: the basis a line's removals are measured from (those
+    /// ids minus the ids its order names).
+    @ObservationIgnored internal var orderTakenIn: [String] = []
+
+    /// Every paragraph id a line this Document has read or written gives
+    /// text. It only grows: a paragraph whose lines departed (RULING-67) is
+    /// not new when the writer types in it, so the line does not mark it
+    /// `created` and it stays out (spec rule 2a). An id outside it is a mint.
+    @ObservationIgnored internal var idsGivenText: Set<String> = []
+
+    /// The witness a paragraph taken out here had when the merge that
+    /// followed arrived, kept until a line writes the removal: the deletion
+    /// saw that change, not the peer's words the merge brought (RULING-68).
+    @ObservationIgnored internal var removalWitnesses: [String: String] = [:]
+
+    /// A step-2 line this Document wrote: its words are the latest it knows,
+    /// its removals are spent, and its order is what the log now holds.
+    private func noteWritten(_ op: Op) {
+        guard op.orderRule != nil else { return }
+        for change in op.changes {
+            latestChange[change.paragraphId] = op.opId
+            idsGivenText.insert(change.paragraphId)
+        }
+        for removal in op.removed ?? [] {
+            latestChange[removal.paragraphId] = nil
+            removalWitnesses[removal.paragraphId] = nil
+        }
+        if let order = op.sequence { orderTakenIn = order }
+    }
+
+    /// Take in what the log derives (the load, a merge, a read of the log
+    /// after a merge's own line).
+    internal func takeIn(_ state: Deriver.DerivedState, ops: [Op]) {
+        latestChange = state.latestChange
+        orderTakenIn = state.sequence
+        for op in ops { for change in op.changes { idsGivenText.insert(change.paragraphId) } }
+        let held = Set(orderTakenIn)
+        removalWitnesses = removalWitnesses.filter { held.contains($0.key) }
+    }
+
+    /// Before a merge: each paragraph taken out here and not yet written
+    /// keeps the witness it had, whatever the merge brings.
+    internal func holdRemovalWitnesses() {
+        let live = Set(sequence)
+        for id in orderTakenIn where !live.contains(id) && removalWitnesses[id] == nil {
+            if let witness = latestChange[id] { removalWitnesses[id] = witness }
+        }
+    }
+
+    /// The removals a line carrying `changes` and ordering the text as
+    /// `order` carries: each paragraph the log holds that `order` leaves out,
+    /// witnessed by the change this Document held as its latest — this very
+    /// line (`opId`) when it also carries the writer's own unwritten words for
+    /// it. A paragraph made and taken out again before any line was written
+    /// (a Return typed away) is in the line's changes only, and the line takes
+    /// it out the same way: its words reach the history, never the text.
+    internal func removals(
+        leavingOut order: [String], changes: [Op.ParagraphChange], opId: String
+    ) -> [Op.Removal] {
+        let keep = Set(order)
+        let changedHere = Set(changes.map(\.paragraphId))
+        let held = Set(orderTakenIn)
+        var out: [Op.Removal] = orderTakenIn.compactMap { id in
+            guard !keep.contains(id) else { return nil }
+            if changedHere.contains(id) { return .init(paragraphId: id, witness: opId) }
+            guard let witness = removalWitnesses[id] ?? latestChange[id] else { return nil }
+            return .init(paragraphId: id, witness: witness)
+        }
+        var seen: Set<String> = []
+        for change in changes
+        where !keep.contains(change.paragraphId) && !held.contains(change.paragraphId)
+            && seen.insert(change.paragraphId).inserted {
+            out.append(.init(paragraphId: change.paragraphId, witness: opId))
+        }
+        return out
+    }
+
+    /// The ids these changes give text for the first time: the mints a
+    /// line marks `created`.
+    internal func mints(in changes: [Op.ParagraphChange]) -> [String] {
+        var seen: Set<String> = []
+        return changes.map(\.paragraphId).filter {
+            !idsGivenText.contains($0) && seen.insert($0).inserted
+        }
+    }
+
+    /// After a merge's own line: in a step-2 log, with nothing left unwritten,
+    /// the screen is what the log derives. The merge's rebase keeps the
+    /// writer's order and words; the log may still say more — a paragraph the
+    /// writer took out comes back for the peer's unseen words (RULING-68), a
+    /// re-minted copy lands on the original ids — and the two must not part.
+    internal func adoptTheLogIfSettled() {
+        guard pending.isEmpty(), !_orderingChangedSinceLoad,
+              _opLogMirror.contains(where: { $0.orderRule != nil }) else { return }
+        let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: _opLogMirror))
+        takeIn(state, ops: [])
+        guard state.sequence != sequence || state.paragraphs != paragraphs else { return }
+        let removed = Set(sequence).subtracting(state.sequence)
+        paragraphs = state.paragraphs
+        sequence = state.sequence
+        if let reason = SweepReason.externalLog(removed: removed) { flagSweep(reason) }
+        // The text moved again under the editor: never a preserved undo.
+        _undoCoherentApplyPending = false
+        recomputeDisplayText()
+        invalidateAnnotationsCache()
+        invalidateTasksCache()
+        if rendersOnItsOwnAccount { autosaveScheduler.schedule(()) }
     }
 
     /// Diagnostic accessor: size of the in-memory op log mirror.
@@ -1729,17 +1852,26 @@ public final class Document {
             // permission table in either direction.
             let isTheAnchorSpliceAlone =
                 hadPending && _pendingIsTheAnchorSpliceAlone == changes
+            // A step-2 line (#162): the paragraphs its order takes out of the
+            // log's, each with the change the writer saw last, and the ids it
+            // gives text for the first time.
+            let opId = ULID.generate()
+            let order = emitSequence ? sequence : nil
             let op = Op(
-                opId: ULID.generate(),
+                opId: opId,
                 docId: docId, at: Date(),
                 device: Document.authorEmissionDevice(loadedAs: device),
                 session: session,
                 kind: .typingBurst,
                 changes: changes,
-                sequence: emitSequence ? sequence : nil,
+                sequence: order,
                 provenance: isTheAnchorSpliceAlone
                     ? Op.Provenance(synthesisSource: .anchorSplice)
-                    : nil)
+                    : nil
+            ).markedStepTwo(
+                removed: removals(
+                    leavingOut: order ?? sequence, changes: changes, opId: opId),
+                created: mints(in: changes))
             try await opStore.append(op)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil

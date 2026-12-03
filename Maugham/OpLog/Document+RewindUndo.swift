@@ -315,7 +315,8 @@ extension Document {
             changes: [], sequence: nil,
             provenance: .init(
                 sourceCheckpoint: originalRewindOpId,
-                synthesisSource: .rewind))
+                synthesisSource: .rewind)
+        ).markedStepTwo()
         try await opStore.append(marker)
         appendToMirror(marker)
         invalidateTasksCache()

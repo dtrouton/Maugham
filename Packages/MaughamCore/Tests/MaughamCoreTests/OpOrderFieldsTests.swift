@@ -72,4 +72,55 @@ final class OpOrderFieldsTests: XCTestCase {
         XCTAssertEqual(old.opId, op.opId)
         XCTAssertEqual(old.sequence, ["abcd"])
     }
+
+    /// The Mac's one marking door (Task 4): every field kept, the marker
+    /// set, the marks attached; a line that moves no words is left alone.
+    func test_markedStepTwoKeepsEveryFieldAndMarksOnlyLinesThatMoveWords() {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        let burst = Op(opId: "01J0000000000000000000ABCE", docId: "d_test", at: at,
+                       device: "dev", session: "s1", kind: .typingBurst,
+                       changes: [.init(paragraphId: "abcd", prior: nil, next: "A.")],
+                       sequence: ["abcd"], provenance: Op.Provenance(synthesisSource: .anchorSplice))
+        let removal = Op.Removal(paragraphId: "efgh", witness: "01J0000000000000000000WXYZ")
+        let marked = burst.markedStepTwo(removed: [removal], created: ["abcd"])
+        XCTAssertEqual(marked.orderRule, Op.currentOrderRule)
+        XCTAssertEqual(marked.removed, [removal])
+        XCTAssertEqual(marked.created, ["abcd"])
+        XCTAssertNil(marked.restored, "an empty list is no field")
+        XCTAssertEqual(marked.withSequence(nil).sequence, nil)
+        XCTAssertEqual(marked.withSequence(["abcd", "efgh"]).created, ["abcd"])
+        XCTAssertEqual(
+            Op(opId: marked.opId, docId: marked.docId, at: at, device: "dev", session: "s1",
+               kind: .typingBurst, changes: marked.changes, sequence: marked.sequence,
+               provenance: marked.provenance),
+            burst, "nothing else moved")
+
+        let note = Op(opId: "01J0000000000000000000ABCF", docId: "d_test", at: at,
+                      device: "dev", session: "s1", kind: .claudeComment,
+                      changes: [.init(paragraphId: "abcd", prior: "A.", next: "")])
+        XCTAssertEqual(note.markedStepTwo(created: ["abcd"]), note, "a note's line is not marked")
+    }
+
+    /// A bootstrap marks every id it gives text: this device has no log, so
+    /// each is a first for it (Task 4).
+    @MainActor
+    func test_aBootstrapIsAStep2LineThatMarksEveryIdCreated() async throws {
+        let dir = TestTemp.root
+            .appendingPathComponent("OpOrderFieldsBootstrap-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(
+            at: dir.appendingPathComponent("manuscript"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let md = dir.appendingPathComponent("manuscript/c1.md")
+        try "One.\n\nTwo.".write(to: md, atomically: true, encoding: .utf8)
+        let store = OpLogStore(projectURL: dir)
+        let result = try await Bootstrap.run(
+            projectURL: dir, docId: "d_test", mdURL: md, device: "dev", session: "s1",
+            opStore: store)
+        let ops = try await store.load(docId: "d_test")
+        let op = try XCTUnwrap(ops.first { $0.kind == .bootstrap })
+        XCTAssertEqual(op.orderRule, Op.currentOrderRule)
+        XCTAssertEqual(op.created, result.paragraphIds)
+        XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: [op]).sequence, result.paragraphIds,
+                       "the bootstrap's paragraphs are members")
+    }
 }

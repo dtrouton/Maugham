@@ -603,8 +603,12 @@ extension Document {
             changes = []
         }
 
+        // A step-2 line (#162). An accept writes words into a paragraph and
+        // never brings one back: where the paragraph is no longer in the text,
+        // the line takes its own words out again, witnessed by itself.
+        let acceptOpId = ULID.generate()
         let acceptOp = Op(
-            opId: ULID.generate(),
+            opId: acceptOpId,
             docId: docId, at: Date(),
             device: device, session: session,
             kind: .claudeAccept,
@@ -613,7 +617,15 @@ extension Document {
             provenance: Op.Provenance(
                 sessionId: session,
                 sourceAnnotationId: id,
-                userResponse: userResponse))
+                userResponse: userResponse)
+        ).markedStepTwo(
+            removed: changes.compactMap {
+                sequence.contains($0.paragraphId)
+                    ? nil : Op.Removal(paragraphId: $0.paragraphId, witness: acceptOpId)
+            },
+            // A paragraph typed and not yet written: this line is the first
+            // to give it text, so it mints it.
+            created: mints(in: changes))
         try await opStore.append(acceptOp)
         appendToMirror(acceptOp)
         _hasAnyAnnotationOps = true
@@ -869,7 +881,8 @@ extension Document {
             sequence: nil,
             provenance: Op.Provenance(
                 sessionId: session,
-                sourceAnnotationId: id))
+                sourceAnnotationId: id)
+        ).markedStepTwo(created: mints(in: [change]))
         try await opStore.append(op)
         appendToMirror(op)
         _hasAnyAnnotationOps = true
@@ -947,7 +960,8 @@ extension Document {
             sequence: nil,
             provenance: Op.Provenance(
                 sessionId: session,
-                sourceAnnotationId: id))
+                sourceAnnotationId: id)
+        ).markedStepTwo()
         try await appendAnnotationOpInternal(op)
         OpUndoRegistrar.register(
             undoManager, actionName: "Revert Suggestion", target: self,
@@ -1615,12 +1629,7 @@ extension Document {
             .filter { $0.provenance?.sourceAnnotationId == src }
             .map(\.opId)
             .max() ?? reopen.opId
-        let probe = Op(
-            opId: max(latestOnThisNote, reopen.opId) + "~",
-            docId: reopen.docId, at: reopen.at, device: reopen.device,
-            session: reopen.session, kind: reopen.kind,
-            changes: reopen.changes, sequence: reopen.sequence,
-            provenance: reopen.provenance)
+        let probe = reopen.withReplacedOpId(max(latestOnThisNote, reopen.opId) + "~")
         let honouredInItsPlace = !AnnotationDeriver.isWithdrawn(
             annotationId: src, in: _opLogMirror + [probe],
             amendments: annotationAmendments)
@@ -1774,7 +1783,8 @@ extension Document {
                 sessionId: session,
                 synthesisSource: synthesisSource,
                 sourceAnnotationId: sourceAnnotationId,
-                userResponse: userResponse))
+                userResponse: userResponse)
+        ).markedStepTwo()
         try await opStore.append(op)
         appendToMirror(op)
         _hasAnyAnnotationOps = true

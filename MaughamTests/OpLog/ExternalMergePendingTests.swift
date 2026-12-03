@@ -157,12 +157,23 @@ final class ExternalMergePendingTests: XCTestCase {
     /// (Until hardening batch 3 Task 1d the orphan was made by the merge's own
     /// first burst re-asserting the local order over the peer's new paragraph —
     /// the defect that task fixed, so it no longer makes one.)
+    ///
+    /// The log is an OLD build's (no line carries `order_rule`): in a step-2
+    /// log a paragraph with text that no removal names is a member wherever no
+    /// order names it (#162, rule 4), so there is no orphan to trim.
     func test_externalLogChange_dropsOrphanParagraph_matchingLoad() async throws {
         let (dir, docURL) = try makeTestProject(
             prefix: "ExternalMergeOrphan",
             initialMd: "- [ ] item A\n")
+        let seed = "abcd"
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: try resolveDocId(for: docURL), at: Date(),
+            device: "old-mac", session: "old", kind: .bootstrap,
+            changes: [.init(paragraphId: seed, prior: nil, next: "- [ ] item A")],
+            sequence: [seed], provenance: nil))
         let doc = try await Document.load(
             url: docURL, device: "test", session: "s", presenter: nil)
+        XCTAssertFalse(doc.opLogSnapshot.contains { $0.orderRule != nil }, "premise: an old log")
 
         XCTAssertEqual(doc.sequence.count, 1, "fixture seeds one paragraph")
         let p1 = doc.sequence[0]

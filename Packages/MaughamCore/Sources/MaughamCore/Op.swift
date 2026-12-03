@@ -300,12 +300,52 @@ public struct Op: Codable, Equatable, Sendable {
     /// `TaskDeriver`'s placeholder rebalance op ids (`rebalance_<task_id>`)
     /// into the project's standard `ULID.generate()` format before appending.
     public func withReplacedOpId(_ newOpId: String) -> Op {
+        copy(opId: newOpId)
+    }
+
+    /// The one field-by-field copy of a line: every copy goes through it, so
+    /// a field added to `Op` is added here once and no copy drops it.
+    private func copy(
+        opId newOpId: String? = nil, sequence newSequence: [String]?? = nil,
+        removed newRemoved: [Removal]?? = nil, orderRule newOrderRule: Int?? = nil,
+        created newCreated: [String]?? = nil, restored newRestored: [String]?? = nil
+    ) -> Op {
         Op(
-            opId: newOpId, docId: docId, at: at, device: device,
+            opId: newOpId ?? opId, docId: docId, at: at, device: device,
             session: session, kind: kind, changes: changes,
-            sequence: sequence, provenance: provenance, figure: figure,
-            removed: removed, orderRule: orderRule, created: created,
-            restored: restored)
+            sequence: newSequence ?? sequence, provenance: provenance, figure: figure,
+            removed: newRemoved ?? removed, orderRule: newOrderRule ?? orderRule,
+            created: newCreated ?? created, restored: newRestored ?? restored)
+    }
+
+    /// **This line as a step-2 build writes it** (issue #162, spec
+    /// 2026-12-03-paragraph-order-step2-design.md, "Old lines"): every field
+    /// kept, `orderRule` set, and the given marks attached (an empty list is
+    /// written as no field). A line of a kind that moves no words
+    /// (`Deriver.appliesToManuscript`) is returned as it is: the marker is the
+    /// manuscript's, and an annotation line carrying it would turn an old
+    /// log's derive into a step-2 one for no word.
+    ///
+    /// The one place a Mac writer marks a line, so a writer cannot set the
+    /// marker and forget a field, or copy a line and drop one.
+    public func markedStepTwo(
+        removed: [Removal] = [], created: [String] = [], restored: [String] = []
+    ) -> Op {
+        guard Deriver.appliesToManuscript(kind) else { return self }
+        func merged<T>(_ old: [T]?, _ new: [T]) -> [T]? {
+            let all = (old ?? []) + new
+            return all.isEmpty ? nil : all
+        }
+        return copy(
+            removed: .some(merged(self.removed, removed)),
+            orderRule: .some(Op.currentOrderRule),
+            created: .some(merged(self.created, created)),
+            restored: .some(merged(self.restored, restored)))
+    }
+
+    /// A copy of this line with `sequence` replaced, every other field kept.
+    public func withSequence(_ sequence: [String]?) -> Op {
+        copy(sequence: .some(sequence))
     }
 
     /// **The kind a raw op line carries**, read off the OBJECT rather than by

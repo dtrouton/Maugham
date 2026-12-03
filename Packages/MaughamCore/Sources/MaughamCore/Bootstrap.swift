@@ -123,10 +123,17 @@ public enum Bootstrap {
         changes: [Op.ParagraphChange], sequence: [String],
         paragraphMap: [String: String], opStore: OpLogStore
     ) async throws {
+        // A step-2 line (issue #162): it marks every id it gives text as
+        // created, the reused anchors' too. This device has no log for the
+        // document (that is why it bootstraps), so for it every id here is a
+        // first: an unmarked one would have no trusted creation and leave the
+        // text, and where the real log arrives later the re-mint fold
+        // (`ReMintPlan`) keeps the original's words under a reused id.
         let op = Op(
             opId: ULID.generate(), docId: docId, at: Date(),
             device: device, session: session, kind: .bootstrap,
-            changes: changes, sequence: sequence, provenance: nil)
+            changes: changes, sequence: sequence, provenance: nil
+        ).markedStepTwo(created: sequence)
         try await opStore.append(op)
 
         let wordCount = paragraphMap.values

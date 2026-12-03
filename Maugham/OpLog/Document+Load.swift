@@ -66,7 +66,8 @@ extension Document {
                     sequenceIdSet.contains($0.key)
                 }
                 initial = Deriver.DerivedState(
-                    paragraphs: trimmed, sequence: initial.sequence)
+                    paragraphs: trimmed, sequence: initial.sequence,
+                    latestChange: initial.latestChange.filter { sequenceIdSet.contains($0.key) })
             }
         }
         return initial
@@ -93,6 +94,11 @@ extension Document {
     /// explicit order from the carrying lines, and the full derive only where
     /// there is none (a legacy log, or an empty one).
     internal nonisolated static func derivedOrder(_ ops: [Op]) -> [String] {
+        // A step-2 log's members come from text and removals, not the order
+        // lines alone (#162): a text-only line can bring a paragraph back.
+        if ops.contains(where: { $0.orderRule != nil }) {
+            return Deriver.deriveWithSequenceFallback(ops: ops).sequence
+        }
         let explicit = Deriver.derive(ops: orderCarriers(ops)).sequence
         return explicit.isEmpty
             ? Deriver.deriveWithSequenceFallback(ops: ops).sequence : explicit
@@ -593,8 +599,35 @@ extension Document {
         // own last-explicit sequence forward.
         // NOTE (growth spec §4.2): this is a recovery op — correctness over
         // bytes. Keyframing applies only to flushBurstNow.
-        let derivedSequenceBeforeRecovery =
-            Deriver.deriveWithSequenceFallback(ops: ops).sequence
+        let derivedBeforeRecovery = Deriver.deriveWithSequenceFallback(ops: ops)
+        let derivedSequenceBeforeRecovery = derivedBeforeRecovery.sequence
+        // A recovery burst is a step-2 line (#162): it names the paragraphs its
+        // order takes out of the log's, each witnessed by the change the log
+        // held as its latest (the basis was current, so the writer saw it; a
+        // paragraph the burst also carries words for is witnessed by the burst
+        // itself), and marks the ids no line had given text before.
+        let stepTwo: (Op) -> Op = { op in
+            var given: Set<String> = []
+            for line in ops { for change in line.changes { given.insert(change.paragraphId) } }
+            var created: [String] = []
+            for change in op.changes where given.insert(change.paragraphId).inserted {
+                created.append(change.paragraphId)
+            }
+            guard let order = op.sequence else { return op.markedStepTwo(created: created) }
+            let keep = Set(order), changed = Set(op.changes.map(\.paragraphId))
+            var removed: [Op.Removal] = derivedSequenceBeforeRecovery.compactMap { id in
+                guard !keep.contains(id) else { return nil }
+                if changed.contains(id) { return .init(paragraphId: id, witness: op.opId) }
+                return derivedBeforeRecovery.latestChange[id].map { .init(paragraphId: id, witness: $0) }
+            }
+            // Made and taken out again in the crashed session: its words reach
+            // the history, never the text (`Document.removals`).
+            let held = Set(derivedSequenceBeforeRecovery)
+            for id in created where !keep.contains(id) && !held.contains(id) {
+                removed.append(.init(paragraphId: id, witness: op.opId))
+            }
+            return op.markedStepTwo(removed: removed, created: created)
+        }
 
         // Issue 2b — basis-aware staleness. The pending file's `sequence` was
         // stamped against a known-newest op (`basis`). If ops it never saw have
@@ -679,12 +712,12 @@ extension Document {
             // indistinguishable on disk from a person typing. Provenance only:
             // `PermitPartition.writtenOp` decodes a KIND and nothing else, so
             // the field cannot reach the permission table from either side.
-            let recovered = Op(
+            let recovered = stepTwo(Op(
                 opId: ULID.generate(), docId: docId, at: Date(),
                 device: emissionDevice, session: session, kind: .typingBurst,
                 changes: recoveredChanges,
                 sequence: recoveredSequence,
-                provenance: Op.Provenance(synthesisSource: .pendingRecovery))
+                provenance: Op.Provenance(synthesisSource: .pendingRecovery)))
             opsBeforeFold = ops
             try await opStore.append(recovered)
             try await pending.clear()
@@ -702,12 +735,12 @@ extension Document {
             // its text did not. One `SynthesisSource` for both arms — what a
             // reader needs to know is *the load wrote this*, and which half
             // survived is already legible from `changes` being empty.
-            let recovered = Op(
+            let recovered = stepTwo(Op(
                 opId: ULID.generate(), docId: docId, at: Date(),
                 device: emissionDevice, session: session, kind: .typingBurst,
                 changes: [],
                 sequence: pending.sequence,
-                provenance: Op.Provenance(synthesisSource: .pendingRecovery))
+                provenance: Op.Provenance(synthesisSource: .pendingRecovery)))
             opsBeforeFold = ops
             try await opStore.append(recovered)
             try await pending.clear()
@@ -811,6 +844,7 @@ extension Document {
         }
         doc.recomputeDisplayText()
         doc._opLogMirror = ops
+        doc.takeIn(initial, ops: ops)
         // The first burst anchors an order only in a log that holds none
         // (Task 1d; see `_orderingDirty`).
         doc._orderingDirty = !Document.logHoldsAnOrder(ops)

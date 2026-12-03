@@ -167,6 +167,32 @@ final class MergeTypingTests: XCTestCase {
         try await assertAll("Alpha.\n\nLast.")
     }
 
+    /// RULING-68 in the merge's suspension: the writer typed Beta away
+    /// before the peer's words in it reached the screen. The deletion never
+    /// saw them, so Beta stays, with the peer's words, where it was.
+    func test_load_typingAwayAParagraphTheMergeChangedKeepsIt() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = doc.sequence[1]
+        try await peer([(beta, "Beta PEER.")])
+        try await merge { self.type("\n\nBeta.", "") }
+        try await assertAll("Alpha.\n\nBeta PEER.\n\nLast.")
+    }
+
+    /// Control: the writer typed Beta away after the peer's words reached the
+    /// screen. The deletion saw them, so it stands.
+    func test_load_typingAwayAParagraphAfterTheMergeChangedItDeletesIt() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = doc.sequence[1]
+        try await peer([(beta, "Beta PEER.")])
+        try await doc.handleExternalLogChange()
+        type("\n\nBeta PEER.", "")
+        try await doc.flushBurstNow()
+        try await assertAll("Alpha.\n\nLast.")
+        XCTAssertEqual(
+            doc.opLogSnapshot.last { $0.removed != nil }?.removed?.map(\.paragraphId), [beta],
+            "the deletion is written, with its witness")
+    }
+
     func test_load_reordering() async throws {
         try await open("Alpha.\n\nBeta.")
         let s = doc.sequence

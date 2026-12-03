@@ -132,7 +132,8 @@ extension Document {
                 sequence: targetState.sequence,
                 provenance: .init(
                     sourceCheckpoint: targetOpId,
-                    synthesisSource: synthesisSource))
+                    synthesisSource: synthesisSource)
+            ).markedStepTwo()
             try await opStore.append(markerOp)
             appendToMirror(markerOp)
             self.paragraphs = targetState.paragraphs
@@ -217,7 +218,8 @@ extension Document {
                 provenance: Op.Provenance(
                     sessionId: session,
                     synthesisSource: .rewind,
-                    sourceAnnotationId: src))
+                    sourceAnnotationId: src)
+            ).markedStepTwo()
             try await opStore.append(resolutionOp)
             appendToMirror(resolutionOp)
             strandedAcceptResolved = true
@@ -257,7 +259,8 @@ extension Document {
                         sessionId: session,
                         synthesisSource: .rewind,
                         sourceAnnotationId: returning.annotationId,
-                        userResponse: returning.userResponse))
+                        userResponse: returning.userResponse)
+                ).markedStepTwo()
                 try await opStore.append(reaccept)
                 appendToMirror(reaccept)
                 strandedAcceptResolved = true
@@ -503,16 +506,16 @@ extension Document {
 
         // Stamp the post-restore sequence on the op so cross-Mac merge sees the
         // ordering change. (Deriver folds `op.sequence` whenever it's non-nil.)
-        let stampedOp = Op(
-            opId: baseOp.opId,
-            docId: baseOp.docId,
-            at: baseOp.at,
-            device: baseOp.device,
-            session: baseOp.session,
-            kind: baseOp.kind,
-            changes: baseOp.changes,
-            sequence: target.sequence,
-            provenance: baseOp.provenance)
+        // Every field of the built line is kept (its `restored` marks among
+        // them), and each paragraph the target lacks is removed, witnessed by
+        // the change the log held as its latest (#162, spec rule 1): a peer's
+        // paragraph the rewind took out comes back only for words it never saw.
+        let inTarget = Set(target.sequence)
+        let removed: [Op.Removal] = currentState.sequence.compactMap { id in
+            guard !inTarget.contains(id), let witness = currentState.latestChange[id] else { return nil }
+            return .init(paragraphId: id, witness: witness)
+        }
+        let stampedOp = baseOp.withSequence(target.sequence).markedStepTwo(removed: removed)
         try await opStore.append(stampedOp)
         appendToMirror(stampedOp)
 

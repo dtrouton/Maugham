@@ -11067,6 +11067,10 @@ final class TripwireGrepTests: XCTestCase {
         // Asks, to tell a re-mint the writer wrote in from one nobody did
         // (`Document.anythingWrittenAfterTheBootstrap`, Task 1d fix round C1).
         "Document+ExternalChange.swift",
+        // Asks, so the step-2 marker (`Op.markedStepTwo`, #162) lands on the
+        // lines that move the prose and on no other: an annotation line
+        // carrying it would turn an old log's derive into a step-2 one.
+        "Op.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of

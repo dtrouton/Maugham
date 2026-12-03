@@ -190,6 +190,9 @@ extension Document {
         let derived = Deriver.deriveWithSequenceFallback(ops: ops)
         let state = Document.reconcile(derived: derived)
         let priorSequence = self.sequence
+        // A paragraph the writer took out and has not written keeps the
+        // witness it had before these lines arrived (#162, RULING-68).
+        holdRemovalWitnesses()
         // **What the writer has not written yet** (typed before the merge, or
         // while it was suspended: the load, whose trust table resolves off the
         // main actor when the registry moved). Those changes are in the buffer,
@@ -202,7 +205,11 @@ extension Document {
         var paragraphs: [String: String]
         let sequence: [String]
         let underneath: [String: String]
-        if Document.aReMintWentQuiet(
+        var copyStands = false
+        // In a step-2 log the deriver aliases a re-mint's copy onto the
+        // original ids itself (`ReMintPlan`), so the copy never goes quiet.
+        if !ops.contains(where: { $0.orderRule != nil }),
+           Document.aReMintWentQuiet(
             mirror: _opLogMirror, merged: ops, mergedOrder: state.sequence),
            !typed.isEmpty || Document.anythingWrittenAfterTheBootstrap(_opLogMirror) {
             // **The writer's own re-minted copy stands** (Task 1d fix round,
@@ -215,6 +222,7 @@ extension Document {
             // degradation, content kept under new ids). A re-mint nobody wrote
             // in goes quiet, as F3 intends.
             sequence = priorSequence
+            copyStands = true
             let mine = Set(priorSequence)
             underneath = derived.paragraphs.filter { mine.contains($0.key) }
             paragraphs = underneath
@@ -262,6 +270,13 @@ extension Document {
         }
         self._opLogMirror = ops
         self.invalidateRestoreStandingMemo()
+        // What the log now holds is the basis the writer's next line is
+        // measured from: their deletions since are what it leaves out.
+        takeIn(state, ops: newOps)
+        // The copy standing is no deletion of the original's paragraphs: the
+        // writer's next line (the first step-2 line here) leaves them to the
+        // deriver's re-mint fold, which lands the copy on them.
+        if copyStands { orderTakenIn = sequence }
         // P3a Task 6 fix round 1: and the permits those ops' amendments were
         // written under, re-collected by the load above. A merge is how another
         // device's edit or withdrawal arrives, and the rule that judges it has
@@ -360,6 +375,7 @@ extension Document {
         // order. `emitBurst`, not `flushBurstNow`, which waits for this merge.
         if !pending.isEmpty() || _orderingChangedSinceLoad {
             try await emitBurst()
+            adoptTheLogIfSettled()
         }
     }
 
