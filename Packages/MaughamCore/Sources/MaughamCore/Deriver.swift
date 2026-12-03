@@ -39,7 +39,51 @@ public enum Deriver {
     /// `MarkdownDisplayFilter.stripAnchors` the `.md` render goes through,
     /// so a removal's coverage compares exactly what the writer saw.
     public static func visibleText(_ raw: String) -> String {
-        MarkdownDisplayFilter.stripAnchors(raw)
+        plainVisibleText(raw) ?? MarkdownDisplayFilter.stripAnchors(raw)
+    }
+
+    /// `stripAnchors` without its line split and join, for text it would not
+    /// change but trim: no `<` (so no anchor of either kind) and no line
+    /// break but `\n` (so splitting on line breaks and joining with `\n` is
+    /// the identity). Then the answer is the text trimmed, as `stripAnchors`
+    /// trims it. Derive asks this for nearly every change on the load path.
+    /// `nil` means "ask `stripAnchors`". Pinned against it in
+    /// `ReMintAliasTests.test_visibleTextsFastPathAgreesWithStripAnchors`.
+    static func plainVisibleText(_ raw: String) -> String? {
+        // `memchr` does the scans (vectorised): derive runs this per change,
+        // debug builds too. A string without contiguous UTF-8 asks the slow way.
+        let edges: (first: UInt8, last: UInt8)?? = raw.utf8.withContiguousStorageIfAvailable { buf in
+            guard let p = buf.baseAddress, buf.count > 0 else { return (0x41, 0x41) }   // "" is plain
+            let n = buf.count
+            if memchr(p, 0x3C, n) != nil || memchr(p, 0x0D, n) != nil   // `<` (anchors), CR
+                || memchr(p, 0x0B, n) != nil || memchr(p, 0x0C, n) != nil { return nil }   // VT, FF
+            // U+0085 is C2 85; U+2028/2029 are E2 80 A8/A9. Prose's other C2
+            // and E2 characters (« » ’ “ ” — …) are stepped over.
+            if Self.holds(p, n, lead: 0xC2, { $1 >= 2 && $0[1] == 0x85 })
+                || Self.holds(p, n, lead: 0xE2, { $1 >= 3 && $0[1] == 0x80 && ($0[2] == 0xA8 || $0[2] == 0xA9) }) {
+                return nil
+            }
+            return (p[0], p[n - 1])
+        }
+        guard let scanned = edges, let edges = scanned else { return nil }
+        func inner(_ b: UInt8) -> Bool { b > 0x20 && b < 0x80 }   // ASCII, not whitespace
+        return inner(edges.first) && inner(edges.last)
+            ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether some `lead` byte in `p[0..<n]` starts a sequence `match`
+    /// accepts (given the pointer at the lead byte and the bytes left).
+    private static func holds(
+        _ p: UnsafePointer<UInt8>, _ n: Int, lead: Int32, _ match: (UnsafePointer<UInt8>, Int) -> Bool
+    ) -> Bool {
+        var at = 0
+        while at < n, let hit = memchr(p + at, lead, n - at) {
+            let q = hit.assumingMemoryBound(to: UInt8.self)
+            let i = UnsafePointer(q) - p
+            if match(UnsafePointer(q), n - i) { return true }
+            at = i + 1
+        }
+        return false
     }
 
     /// A total order over ops `(opId, canonicalContentEncoding)` — the SAME order
@@ -112,38 +156,49 @@ public enum Deriver {
 
     private static func fold(ops: [Op], synthesizeOrder: Bool) -> DerivedState {
         let sorted = ops.sorted(by: opOrder)
-        var membership = ParagraphMembership(sortedOps: sorted)
+        var applies = [Bool](repeating: false, count: sorted.count)
+        var reMints = [Bool](repeating: false, count: sorted.count)
         var sawBootstrap = false
-        for op in sorted {
-            // F3 — first-bootstrap-wins. A doc bootstraps exactly once; any
-            // LATER `.bootstrap` op is a partial-sync re-mint (iCloud delivered
-            // the clean `.md` before `.maugham/ops/`, so device B re-minted every
-            // ¶id). Skip its SEQUENCE — the re-mint must not win ordering — but
-            // KEEP its changes (paragraph text), so a subsequent burst carrying an
-            // explicit sequence of the re-minted ids renders full content instead
-            // of a near-empty doc (Minor 4). Ordered by opId (ULID), so the FIRST
-            // bootstrap is the original; the original sequence therefore still
-            // orders the doc. Residual risk: with no post-re-mint edit the kept
-            // re-mint texts are orphan paragraphs (ids not in the surviving
-            // sequence) that `Document.reconcile` drops; WITH a post-re-mint edit
-            // the doc degrades to content-preserved-under-new-ids (an annotation
-            // archive) rather than the near-empty render the old drop-changes
-            // behavior produced (ADR 0019 addendum).
-            var isReMint = false
-            if op.kind == .bootstrap {
-                if sawBootstrap {
-                    deriverLog.error(
-                        "ignoring re-mint bootstrap op \(op.opId, privacy: .public) for doc \(op.docId, privacy: .public) — first-bootstrap-wins (keeping its changes as orphan text, dropping its ordering)")
-                    isReMint = true
-                } else {
-                    sawBootstrap = true
+        var step2Log = false
+        // Ops are read in place (borrowed, not copied out of the array one by
+        // one): derive is on the load path and an op is a large value.
+        sorted.withUnsafeBufferPointer { ops in
+            for i in ops.indices {
+                if ops[i].orderRule != nil { step2Log = true }
+                // F3 — first-bootstrap-wins. A doc bootstraps exactly once; any
+                // LATER `.bootstrap` op is a partial-sync re-mint (iCloud delivered
+                // the clean `.md` before `.maugham/ops/`, so device B re-minted every
+                // ¶id). Skip its SEQUENCE — the re-mint must not win ordering — but
+                // KEEP its changes (paragraph text), so a subsequent burst carrying an
+                // explicit sequence of the re-minted ids renders full content instead
+                // of a near-empty doc (Minor 4). Ordered by opId (ULID), so the FIRST
+                // bootstrap is the original; the original sequence therefore still
+                // orders the doc. Residual risk: with no post-re-mint edit the kept
+                // re-mint texts are orphan paragraphs (ids not in the surviving
+                // sequence) that `Document.reconcile` drops; WITH a post-re-mint edit
+                // the doc degrades to content-preserved-under-new-ids (an annotation
+                // archive) rather than the near-empty render the old drop-changes
+                // behavior produced (ADR 0019 addendum). Once the log holds a step-2
+                // line, `ParagraphMembership` aliases a re-mint's copied paragraphs
+                // onto the originals instead, so nothing shows twice.
+                if ops[i].kind == .bootstrap {
+                    if sawBootstrap {
+                        deriverLog.error(
+                            "ignoring re-mint bootstrap op \(ops[i].opId, privacy: .public) for doc \(ops[i].docId, privacy: .public) — first-bootstrap-wins (keeping its changes as orphan text, dropping its ordering)")
+                        reMints[i] = true
+                    } else {
+                        sawBootstrap = true
+                    }
                 }
+                applies[i] = Deriver.appliesToManuscript(ops[i].kind)
             }
-            membership.fold(
-                op, appliesToManuscript: Deriver.appliesToManuscript(op.kind),
-                isReMint: isReMint)
         }
-        return membership.result(synthesizeOrder: synthesizeOrder)
+        // The membership fold may read the log twice (a re-mint aligned
+        // against texts written after it), so the classifier is asked once
+        // per op, here.
+        return ParagraphMembership.derive(
+            sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints,
+            step2Log: step2Log, synthesizeOrder: synthesizeOrder)
     }
 
     /// Whether an op of this kind mutates the derived manuscript text.

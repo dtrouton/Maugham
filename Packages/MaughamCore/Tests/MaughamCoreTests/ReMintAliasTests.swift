@@ -1,0 +1,442 @@
+import XCTest
+@testable import MaughamCore
+
+/// Step 2 of issue #162, the re-mint alias fold (plan Task 3; spec "The rule"
+/// and "Calls made after the builder check", call 3). A re-mint is a later
+/// `.bootstrap`: a Mac opened the chapter from a copy of the `.md` before the
+/// history arrived and minted fresh ids for text that already exists under
+/// the original ids. Once the log holds a step-2 line, each re-minted
+/// paragraph whose visible text equals any visible text an original id ever
+/// had is an alias of that id: its bootstrap text is not applied, and later
+/// changes, removals and order names under it mean the original. A paragraph
+/// the original never had stays a member under its own id. No chapter twice.
+final class ReMintAliasTests: XCTestCase {
+
+    // MARK: - Builders
+
+    private func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
+
+    private func line(
+        _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
+        changes: [(String, String)] = [], seq: [String]? = nil,
+        removed: [(String, Int)]? = nil, created: [String]? = nil,
+        restored: [String]? = nil, step2: Bool = true
+    ) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: device, session: "s", kind: kind,
+           changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: nil, next: $0.1) },
+           sequence: seq,
+           removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: u($0.1)) } },
+           orderRule: step2 ? Op.currentOrderRule : nil,
+           created: created, restored: restored)
+    }
+
+    private func old(
+        _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
+        changes: [(String, String)] = [], seq: [String]? = nil
+    ) -> Op {
+        line(n, kind, device: device, changes: changes, seq: seq, step2: false)
+    }
+
+    /// A's step-2 bootstrap: Alpha | Bravo | Charlie under aaaa, bbbb, cccc.
+    private func original(_ n: Int = 1) -> Op {
+        line(n, .bootstrap, changes: [("aaaa", "Alpha."), ("bbbb", "Bravo."), ("cccc", "Charlie.")],
+             seq: ["aaaa", "bbbb", "cccc"], created: ["aaaa", "bbbb", "cccc"])
+    }
+
+    /// B's step-2 re-mint of `texts` under fresh ids.
+    private func reMint(_ n: Int, _ pairs: [(String, String)]) -> Op {
+        line(n, .bootstrap, device: "mac-b", changes: pairs, seq: pairs.map(\.0),
+             created: pairs.map(\.0))
+    }
+
+    private func render(_ s: Deriver.DerivedState) -> [String] {
+        s.sequence.map { s.paragraphs[$0] ?? "<missing \($0)>" }
+    }
+
+    private let both: [([Op]) -> Deriver.DerivedState] = [Deriver.derive, Deriver.deriveWithSequenceFallback]
+
+    // MARK: - No chapter twice
+
+    /// B's re-mint copies A's three paragraphs; a step-2 line from B moves
+    /// Charlie up, naming B's ids. Three paragraphs, in B's arrangement, under
+    /// the original ids.
+    func test_aQuietReMintShowsNothingTwice() {
+        let ops = [original(),
+                   reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")]),
+                   line(3, device: "mac-b", seq: ["wwww", "yyyy", "xxxx"])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "cccc", "bbbb"])
+            XCTAssertEqual(render(s), ["Alpha.", "Charlie.", "Bravo."])
+            XCTAssertEqual(s.paragraphs.count, 3, "\(s.paragraphs)")
+            XCTAssertEqual(Set(s.latestChange.keys), ["aaaa", "bbbb", "cccc"])
+        }
+        // Without the order line too: nothing twice, the original's order.
+        for derive in both {
+            let s = derive(Array(ops.prefix(2)))
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
+            XCTAssertEqual(s.paragraphs.count, 3)
+        }
+    }
+
+    // MARK: - Writing under an alias
+
+    func test_typingUnderAnAliasLandsOnTheOriginal() {
+        let ops = [original(),
+                   reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")]),
+                   line(3, device: "mac-b", changes: [("xxxx", "Bravo, typed on B.")]),
+                   // A, meanwhile, presses Return after Charlie (T-1).
+                   line(4, changes: [("dddd", "A new para.")], seq: ["aaaa", "bbbb", "cccc", "dddd"],
+                        created: ["dddd"])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc", "dddd"])
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo, typed on B.", "Charlie.", "A new para."])
+            XCTAssertNil(s.paragraphs["xxxx"])
+            XCTAssertEqual(s.latestChange["bbbb"], u(3))
+        }
+    }
+
+    /// A removal B writes under its alias, witnessing the re-mint's text,
+    /// removes the original; typing A did that B never saw keeps it (T-2).
+    func test_aRemovalUnderAnAliasMeansTheOriginal() {
+        let base = [original(),
+                    reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")]),
+                    line(4, device: "mac-b", seq: ["wwww", "yyyy"], removed: [("xxxx", 2)])]
+        for derive in both {
+            let s = derive(base)
+            XCTAssertEqual(s.sequence, ["aaaa", "cccc"])
+            XCTAssertNil(s.paragraphs["bbbb"])
+        }
+        let unseen = base + [line(3, changes: [("bbbb", "Bravo, typed on A.")])]
+        for derive in both {
+            let s = derive(unseen)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
+            XCTAssertEqual(s.paragraphs["bbbb"], "Bravo, typed on A.")
+        }
+    }
+
+    // MARK: - Alignment
+
+    /// B's copy was taken before A revised Bravo: the copy's Bravo is text
+    /// bbbb once had, so it still aligns, and A's revision stands.
+    func test_aCopyOfAnOlderVersionStillAligns() {
+        for revisedAt in [2, 4] {   // A's revision before and after the re-mint's opId
+            let ops = [original(),
+                       line(revisedAt, changes: [("bbbb", "Bravo, revised.")]),
+                       reMint(3, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")]),
+                       line(5, device: "mac-b", changes: [("wwww", "Alpha, typed on B.")])]
+            for derive in both {
+                let s = derive(ops)
+                XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"], "revised at \(revisedAt)")
+                XCTAssertEqual(render(s), ["Alpha, typed on B.", "Bravo, revised.", "Charlie."],
+                               "revised at \(revisedAt)")
+            }
+        }
+    }
+
+    /// Clock skew: the copy holds words the original first had on a line
+    /// whose opId sorts AFTER the re-mint. "Ever had" is the whole log's, so
+    /// it still aligns (the fold catches this and reads the log once more).
+    func test_aCopyOfWordsWrittenLaterByOpIdStillAligns() {
+        let ops = [original(),
+                   reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo, revised."), ("yyyy", "Charlie.")]),
+                   line(3, changes: [("bbbb", "Bravo, revised.")]),
+                   line(4, device: "mac-b", changes: [("xxxx", "Bravo, revised on B.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo, revised on B.", "Charlie."])
+        }
+    }
+
+    /// I-1's shape: B's copy holds a paragraph no original id ever had
+    /// (Interlude) and lacks one the original has (Bravo). Interlude stays a
+    /// member under its own id, between its aliased neighbours; Bravo stays.
+    /// Quiet, no counted line names Interlude: it goes after its predecessor
+    /// in its re-mint's order (Alpha). Once B's order names it, that order
+    /// arranges and Bravo goes after Alpha, its predecessor in A's.
+    func test_aCopyParagraphTheOriginalNeverHadStays() {
+        let copy = reMint(2, [("wwww", "Alpha."), ("xxxx", "Interlude."), ("yyyy", "Charlie.")])
+        let typed = line(3, device: "mac-b", changes: [("xxxx", "Interlude, typed on B for an hour.")])
+        let cases: [(String, [Op], [String])] = [
+            ("quiet", [original(), copy], ["aaaa", "xxxx", "bbbb", "cccc"]),
+            ("typed in", [original(), copy, typed], ["aaaa", "xxxx", "bbbb", "cccc"]),
+            ("typed and ordered", [original(), copy, typed,
+                                   line(4, device: "mac-b", seq: ["wwww", "xxxx", "yyyy"])],
+             ["aaaa", "bbbb", "xxxx", "cccc"]),
+        ]
+        for (name, ops, want) in cases {
+            for derive in both {
+                let s = derive(ops)
+                XCTAssertEqual(s.sequence, want, name)
+                XCTAssertEqual(s.paragraphs.count, 4, name)
+                XCTAssertEqual(s.paragraphs["bbbb"], "Bravo.", name)
+            }
+        }
+        XCTAssertEqual(Deriver.derive(ops: cases[1].1).paragraphs["xxxx"],
+                       "Interlude, typed on B for an hour.")
+    }
+
+    /// The copy reuses an original id (its anchor survived) and holds that
+    /// id's older words: they never overwrite the newer ones.
+    func test_aReMintsBootstrapTextNeverOverwritesNewerWords() {
+        let ops = [original(),
+                   line(2, changes: [("bbbb", "Bravo, newer.")]),
+                   line(3, .bootstrap, device: "mac-b",
+                        changes: [("aaaa", "Alpha."), ("bbbb", "Bravo."), ("yyyy", "Charlie.")],
+                        seq: ["aaaa", "bbbb", "yyyy"], created: ["yyyy"])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo, newer.", "Charlie."])
+            XCTAssertEqual(s.latestChange["bbbb"], u(2))
+        }
+        // Fresh ids for the same older words: also never applied.
+        let fresh = [original(), line(2, changes: [("bbbb", "Bravo, newer.")]),
+                     reMint(3, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")])]
+        XCTAssertEqual(render(Deriver.derive(ops: fresh)), ["Alpha.", "Bravo, newer.", "Charlie."])
+    }
+
+    /// Two original paragraphs with the same words: the copy's two align to
+    /// them in order (ties break by position).
+    func test_duplicateTextAlignsByPosition() {
+        let ops = [line(1, .bootstrap, changes: [("aaaa", "Same."), ("bbbb", "Same."), ("cccc", "End.")],
+                        seq: ["aaaa", "bbbb", "cccc"], created: ["aaaa", "bbbb", "cccc"]),
+                   reMint(2, [("wwww", "Same."), ("xxxx", "Same."), ("yyyy", "End.")]),
+                   line(3, device: "mac-b", changes: [("xxxx", "Second, typed.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
+            XCTAssertEqual(render(s), ["Same.", "Second, typed.", "End."])
+        }
+    }
+
+    /// The alias holds through the shuffles derive must be immune to.
+    func test_theAliasFoldIsIndependentOfInputOrder() {
+        let cases: [[Op]] = [
+            [original(), reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")]),
+             line(3, device: "mac-b", changes: [("xxxx", "Bravo, typed on B.")], seq: ["yyyy", "xxxx", "wwww"])],
+            [original(), reMint(2, [("wwww", "Alpha."), ("xxxx", "Interlude."), ("yyyy", "Charlie.")]),
+             line(3, device: "mac-b", changes: [("xxxx", "Interlude, typed.")])],
+            [original(), line(2, changes: [("bbbb", "Bravo, newer.")]),
+             line(3, .bootstrap, device: "mac-b", changes: [("aaaa", "Alpha."), ("bbbb", "Bravo.")],
+                  seq: ["aaaa", "bbbb"])],
+            [original(), reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo.")]),
+             reMint(3, [("pppp", "Alpha."), ("qqqq", "Bravo."), ("rrrr", "Charlie.")]),
+             line(4, device: "mac-b", seq: ["wwww"], removed: [("xxxx", 2)])],
+        ]
+        var rng = MembershipRNG(seed: 0x0162_0003)
+        for (i, ops) in cases.enumerated() {
+            let want = Deriver.derive(ops: ops)
+            let wantF = Deriver.deriveWithSequenceFallback(ops: ops)
+            for _ in 0..<20 {
+                let shuffled = ops.shuffled(using: &rng)
+                XCTAssertEqual(Deriver.derive(ops: shuffled), want, "case \(i)")
+                XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: shuffled), wantF, "case \(i)")
+            }
+        }
+    }
+
+    // MARK: - A log with no step-2 line
+
+    func test_anAllOldLogWithAQuietReMintDerivesAsToday() {
+        let start = old(1, .bootstrap, changes: [("aaaa", "Alpha."), ("bbbb", "Bravo."), ("cccc", "Charlie.")],
+                        seq: ["aaaa", "bbbb", "cccc"])
+        let copy = old(2, .bootstrap, device: "mac-b",
+                       changes: [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")],
+                       seq: ["wwww", "xxxx", "yyyy"])
+        let reused = old(3, .bootstrap, device: "mac-b",
+                         changes: [("aaaa", "Alpha."), ("bbbb", "Bravo."), ("yyyy", "Interlude.")],
+                         seq: ["aaaa", "bbbb", "yyyy"])
+        let logs: [[Op]] = [
+            [start, copy],
+            [start, copy, old(3, device: "mac-b", changes: [("xxxx", "Bravo, typed on B.")],
+                              seq: ["wwww", "xxxx", "yyyy"])],
+            [start, old(2, changes: [("bbbb", "Bravo, newer.")]), reused],
+            [start, old(2, changes: [("bbbb", "Bravo, newer.")]), reused,
+             old(4, device: "mac-b", changes: [("yyyy", "Interlude, typed.")], seq: ["aaaa", "yyyy", "bbbb"])],
+            [start, copy, old(3, device: "mac-b", seq: [])],
+            [old(1, .bootstrap, seq: []), copy],
+        ]
+        for (i, log) in logs.enumerated() {
+            let want = LegacyDeriver.derive(ops: log)
+            let got = Deriver.derive(ops: log)
+            XCTAssertEqual(got.paragraphs, want.paragraphs, "derive paragraphs, log \(i)")
+            XCTAssertEqual(got.sequence, want.sequence, "derive sequence, log \(i)")
+            let wantF = LegacyDeriver.deriveWithSequenceFallback(ops: log)
+            let gotF = Deriver.deriveWithSequenceFallback(ops: log)
+            XCTAssertEqual(gotF.paragraphs, wantF.paragraphs, "fallback paragraphs, log \(i)")
+            XCTAssertEqual(gotF.sequence, wantF.sequence, "fallback sequence, log \(i)")
+        }
+    }
+
+    /// The cost test rests on `visibleText`'s shortcut; it must answer what
+    /// `stripAnchors` answers, for every text.
+    func test_visibleTextsFastPathAgreesWithStripAnchors() {
+        let pieces = ["Alpha", " ", "\t", "\n", "\r\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}",
+                      "\u{2029}", "\u{A0}", "\u{3000}", "\u{2003}", "’", "—", "é", "e\u{301}", "\u{301}",
+                      "<!--t-abcdef-->", "<!-- ¶abcd -->", "<", "<b>", "\n\n", "🙂", "Ω", ""]
+        var rng = MembershipRNG(seed: 0x0162_f457)
+        var texts = pieces
+        for _ in 0..<3000 {
+            texts.append((0..<Int.random(in: 1...6, using: &rng)).map { _ in pieces.randomElement(using: &rng)! }.joined())
+        }
+        var fast = 0
+        for t in texts {
+            XCTAssertEqual(Deriver.visibleText(t), MarkdownDisplayFilter.stripAnchors(t), "\(t.unicodeScalars.map { $0.value })")
+            if Deriver.plainVisibleText(t) != nil { fast += 1 }
+        }
+        XCTAssertGreaterThan(fast, 300, "premise: the shortcut is taken")
+    }
+
+    // MARK: - Cost (plan Review Focus 5)
+
+    /// Derive is on the load path. Over a long log it takes no more than
+    /// twice today's (`LegacyDeriver`), for an all-old log in which every
+    /// burst carries the whole order (as old builds wrote it) and for a
+    /// step-2 log with 50 re-mint paragraphs and 500 removals. A ratio of
+    /// medians over nine interleaved runs, so a busy machine slows both
+    /// sides; measured near 1.2× and 1.5× in a debug build, so 2× is margin,
+    /// not a coin toss.
+    func test_aLongLogDerivesWithinTwiceTodaysTime() {
+        let step2 = longStep2Log()
+        let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops)]
+        for (name, log) in logs {
+            XCTAssertEqual(log.count, 20_000, name)
+            let got = Deriver.deriveWithSequenceFallback(ops: log)
+            if name == "all-old" {
+                XCTAssertEqual(got, LegacyDeriver.deriveWithSequenceFallback(ops: log).withLatestChange(got.latestChange))
+            } else {
+                // Premise: what both synced Macs show, the re-mint once.
+                XCTAssertEqual(got.sequence, step2.order)
+                XCTAssertEqual(got.paragraphs, step2.text.filter { Set(step2.order).contains($0.key) })
+            }
+            var legacy: [Double] = [], current: [Double] = []
+            let clock = ContinuousClock()
+            func seconds(_ d: Duration) -> Double {
+                Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
+            }
+            for _ in 0..<9 {
+                legacy.append(seconds(clock.measure { _ = LegacyDeriver.deriveWithSequenceFallback(ops: log) }))
+                current.append(seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: log) }))
+            }
+            let l = legacy.sorted()[4], c = current.sorted()[4]
+            XCTAssertLessThanOrEqual(c / l, 2.0,
+                "\(name): derive took \(c) s against today's \(l) s (median of 9)")
+        }
+    }
+
+    private static let alphabet = Array("0123456789abcdefghjkmnpqrstvwxyz")
+    private func pid(_ n: Int) -> String {
+        var v = n, out: [Character] = []
+        for _ in 0..<4 { out.append(Self.alphabet[v & 31]); v >>= 5 }
+        return String(out)
+    }
+
+    private static let words = ["the", "rain", "kept", "on", "falling", "as", "she", "walked", "home",
+                                "through", "quiet", "streets", "and", "thought", "about", "what", "he", "said"]
+
+    /// A paragraph of 8 to 120 words: the lengths real prose has.
+    private func prose(_ rng: inout MembershipRNG) -> String {
+        (0..<Int.random(in: 8...120, using: &rng)).map { _ in Self.words.randomElement(using: &rng)! }
+            .joined(separator: " ") + "."
+    }
+
+    /// The paragraph with a word typed at its end.
+    private func typed(_ text: String, _ n: Int, _ rng: inout MembershipRNG) -> String {
+        String(text.dropLast()) + " " + Self.words.randomElement(using: &rng)! + " \(n)."
+    }
+
+    /// 20,000 old lines: a 500-paragraph bootstrap, typing bursts that each
+    /// carry the whole order, Returns, deletions, and a quiet re-mint.
+    private func longOldLog() -> [Op] {
+        var rng = MembershipRNG(seed: 0x0162_c057)
+        var order = (0..<500).map(pid)
+        var next = 500
+        var text: [String: String] = [:]
+        for id in order { text[id] = prose(&rng) }
+        var ops = [old(1, .bootstrap, changes: order.map { ($0, text[$0]!) }, seq: order)]
+        for n in 2...20_000 {
+            if n == 10_000 {
+                let copy = order.prefix(50).enumerated().map { (pid(5000 + $0.offset), text[$0.element]!) }
+                ops.append(old(n, .bootstrap, device: "mac-b", changes: copy, seq: copy.map(\.0)))
+                continue
+            }
+            switch Int.random(in: 0..<20, using: &rng) {
+            case 0:
+                let id = pid(next); next += 1
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                text[id] = prose(&rng)
+                ops.append(old(n, changes: [(id, text[id]!)], seq: order))
+            case 1 where order.count > 100:
+                order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                ops.append(old(n, seq: order))
+            default:
+                let id = order.randomElement(using: &rng)!
+                text[id] = typed(text[id]!, n, &rng)
+                ops.append(old(n, changes: [(id, text[id]!)], seq: order))
+            }
+        }
+        return ops
+    }
+
+    /// 20,000 step-2 lines: a 500-paragraph bootstrap, text-only typing,
+    /// Returns that write an order, 500 witnessed removals, a 50-paragraph
+    /// re-mint (45 copied, 5 new) and typing under its aliases.
+    private func longStep2Log() -> (ops: [Op], order: [String], text: [String: String]) {
+        var rng = MembershipRNG(seed: 0x0162_57e2)
+        var order = (0..<500).map(pid)
+        var latest: [String: Int] = [:]
+        var text: [String: String] = [:]
+        for id in order { latest[id] = 1; text[id] = prose(&rng) }
+        var next = 500
+        var ops = [line(1, .bootstrap, changes: order.map { ($0, text[$0]!) }, seq: order, created: order)]
+        var removals = 0
+        var aliases: [(alias: String, original: String)] = []
+        for n in 2...20_000 {
+            if n == 10_000 {
+                var copy = order.prefix(45).enumerated().map { (pid(5000 + $0.offset), text[$0.element]!) }
+                aliases = zip(copy.map(\.0), order.prefix(45)).map { ($0, $1) }
+                let copyOnly = (0..<5).map { pid(5100 + $0) }
+                for id in copyOnly {
+                    text[id] = "Copy only. " + prose(&rng); latest[id] = n
+                    copy.append((id, text[id]!))
+                }
+                ops.append(reMint(n, copy))
+                // Both Macs, synced, now show the copy's own paragraphs after
+                // Alpha's aliased neighbours; later orders name them.
+                order.insert(contentsOf: copyOnly, at: 45)
+                continue
+            }
+            let roll = Int.random(in: 0..<40, using: &rng)
+            if n % 39 == 0 && removals < 500 {
+                let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                ops.append(line(n, seq: order, removed: [(id, latest[id]!)]))
+                latest[id] = nil
+                removals += 1
+            } else if roll == 1 {
+                let id = pid(next); next += 1
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                text[id] = prose(&rng); latest[id] = n
+                ops.append(line(n, changes: [(id, text[id]!)], seq: order, created: [id]))
+            } else if n > 10_000, roll == 2, let a = aliases.randomElement(using: &rng), latest[a.original] != nil {
+                text[a.original] = typed(text[a.original]!, n, &rng); latest[a.original] = n
+                ops.append(line(n, device: "mac-b", changes: [(a.alias, text[a.original]!)]))
+            } else {
+                let id = order.randomElement(using: &rng)!
+                text[id] = typed(text[id]!, n, &rng); latest[id] = n
+                ops.append(line(n, changes: [(id, text[id]!)]))
+            }
+        }
+        precondition(removals == 500)
+        return (ops, order, text)
+    }
+}
+
+private extension Deriver.DerivedState {
+    func withLatestChange(_ l: [String: String]) -> Deriver.DerivedState {
+        Deriver.DerivedState(paragraphs: paragraphs, sequence: sequence, latestChange: l)
+    }
+}

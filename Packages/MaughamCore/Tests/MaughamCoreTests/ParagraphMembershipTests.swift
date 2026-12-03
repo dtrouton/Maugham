@@ -157,6 +157,113 @@ final class ParagraphMembershipTests: XCTestCase {
         }
     }
 
+    // MARK: - Rule 4 placement
+
+    /// "Applied repeatedly": y's predecessor in the newest line naming it is
+    /// x, and x's is aaaa; neither is named by the newest line. y appears
+    /// first, so placing it places x first.
+    func test_placementIsAppliedRepeatedlyThroughOlderLines() {
+        let ops = [step2Bootstrap(),
+                   line(2, device: "mac-b", changes: [("yyyy", "Yankee.")], seq: ["aaaa", "yyyy", "bbbb"],
+                        created: ["yyyy"]),
+                   line(3, device: "mac-b", changes: [("xxxx", "X-ray.")], seq: ["aaaa", "xxxx", "yyyy", "bbbb"],
+                        created: ["xxxx"]),
+                   line(4, seq: ["bbbb", "aaaa"])]
+        for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+            XCTAssertEqual(derive(ops).sequence, ["bbbb", "aaaa", "xxxx", "yyyy"])
+        }
+    }
+
+    /// x's predecessor in the line naming it (bbbb) was removed since: it is
+    /// skipped, and x goes after the member before it.
+    func test_aPredecessorThatIsNotAMemberIsSkipped() {
+        let ops = [line(1, .bootstrap, changes: [("aaaa", "Alpha."), ("bbbb", "Bravo."), ("cccc", "Charlie.")],
+                        seq: ["aaaa", "bbbb", "cccc"], created: ["aaaa", "bbbb", "cccc"]),
+                   line(2, device: "mac-b", changes: [("xxxx", "X-ray.")], seq: ["aaaa", "bbbb", "xxxx", "cccc"],
+                        created: ["xxxx"]),
+                   line(3, seq: ["cccc", "aaaa"], removed: [("bbbb", 1)])]
+        for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+            XCTAssertEqual(derive(ops).sequence, ["cccc", "aaaa", "xxxx"])
+        }
+    }
+
+    func test_aMemberWithNoPredecessorGoesFirst() {
+        let ops = [step2Bootstrap(),
+                   line(2, device: "mac-b", changes: [("xxxx", "X-ray.")], seq: ["xxxx", "aaaa", "bbbb"],
+                        created: ["xxxx"]),
+                   line(3, seq: ["bbbb", "aaaa"])]
+        for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+            XCTAssertEqual(derive(ops).sequence, ["xxxx", "bbbb", "aaaa"])
+        }
+    }
+
+    /// No predecessor cycle can form: a predecessor is either named by the
+    /// same line further left or only by a strictly newer line, so the walk
+    /// ends. The nearest shape, older lines that disagree about x and y and
+    /// name them twice over, still places each once, deterministically.
+    func test_disagreeingOlderLinesPlaceEachMemberOnce() {
+        let ops = [step2Bootstrap(),
+                   line(2, device: "mac-b", changes: [("xxxx", "X-ray."), ("yyyy", "Yankee.")],
+                        seq: ["aaaa", "xxxx", "yyyy", "xxxx", "bbbb"], created: ["xxxx", "yyyy"]),
+                   line(3, device: "mac-c", seq: ["aaaa", "yyyy", "xxxx", "yyyy", "bbbb"]),
+                   line(4, seq: ["bbbb", "aaaa"])]
+        var rng = MembershipRNG(seed: 0x0162_0004)
+        for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["bbbb", "aaaa", "yyyy", "xxxx"])
+            for _ in 0..<10 { XCTAssertEqual(derive(ops.shuffled(using: &rng)), s) }
+        }
+    }
+
+    /// Two members the newest line omits, each anchored after aaaa by a
+    /// different line: the one placed later sits nearer aaaa, whatever order
+    /// the lines are handed in.
+    func test_twoMembersAnchoredToOnePredecessorAreDeterministic() {
+        let ops = [step2Bootstrap(),
+                   line(2, device: "mac-b", changes: [("xxxx", "X-ray.")], seq: ["aaaa", "xxxx", "bbbb"],
+                        created: ["xxxx"]),
+                   line(3, device: "mac-c", changes: [("yyyy", "Yankee.")], seq: ["aaaa", "yyyy", "bbbb"],
+                        created: ["yyyy"]),
+                   line(4, seq: ["bbbb", "aaaa"])]
+        var rng = MembershipRNG(seed: 0x0162_0005)
+        for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["bbbb", "aaaa", "yyyy", "xxxx"])
+            for _ in 0..<20 { XCTAssertEqual(derive(ops.shuffled(using: &rng)).sequence, s.sequence) }
+        }
+    }
+
+    // MARK: - latestChange on an all-old log
+
+    /// Each shown id's latestChange is the newest manuscript change that
+    /// altered its visible text (the first change counts).
+    func test_latestChangeOnAnAllOldLogIsTheNewestVisibleChange() {
+        var rng = MembershipRNG(seed: 0x0162_1a7e)
+        var logs = (0..<200).map { _ in randomOldLog(&rng) }
+        logs.append([old(1, .bootstrap, changes: [("aaaa", "Alpha.")], seq: ["aaaa"]),
+                     old(2, changes: [("aaaa", "Alpha. <!--t-abcdef-->")]),
+                     old(3, changes: [("aaaa", "  Alpha.  ")]),
+                     old(4, .claudeComment, changes: [("aaaa", "")])])
+        for (i, log) in logs.enumerated() {
+            var want: [String: String] = [:], seen: [String: String] = [:]
+            for op in log.sorted(by: LegacyDeriver.opOrder) where Deriver.appliesToManuscript(op.kind) {
+                for c in op.changes {
+                    let v = Deriver.visibleText(c.next)
+                    if want[c.paragraphId] == nil || seen[c.paragraphId] != v {
+                        want[c.paragraphId] = op.opId
+                        seen[c.paragraphId] = v
+                    }
+                }
+            }
+            for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+                let s = derive(log)
+                let shown = Set(s.sequence)
+                XCTAssertEqual(s.latestChange, want.filter { shown.contains($0.key) }, "log \(i)")
+            }
+        }
+        XCTAssertEqual(Deriver.derive(ops: logs.last!).latestChange, ["aaaa": u(1)])
+    }
+
     // MARK: - Removals
 
     func test_aWitnessedRemovalTakesTheParagraph() {
@@ -376,7 +483,7 @@ final class ParagraphMembershipTests: XCTestCase {
 }
 
 /// SplitMix64: a seeded generator so the random cases replay exactly.
-private struct MembershipRNG: RandomNumberGenerator {
+struct MembershipRNG: RandomNumberGenerator {
     private var state: UInt64
     init(seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {
