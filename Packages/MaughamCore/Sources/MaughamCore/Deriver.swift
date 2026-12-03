@@ -178,10 +178,11 @@ public enum Deriver {
             step2Log: step2Log, synthesizeOrder: synthesizeOrder, cost: cost)
     }
 
-    /// Why each paragraph with text in a step-2 log is not a member
-    /// (`ParagraphMembership.Absence`); empty for an all-old log. The same
-    /// fold as `derive`, read for its non-members (`RecoveredHistory`).
-    static func absences(ops: [Op]) -> [String: ParagraphMembership.Absence] {
+    /// Each paragraph with text in a step-2 log that is not a member, why
+    /// (`ParagraphMembership.Absence`) and its text, in first-appearance
+    /// order; empty for an all-old log. The same fold as `derive`, read for
+    /// its non-members (`RecoveredHistory`).
+    static func absences(ops: [Op]) -> [ParagraphMembership.NonMember] {
         let (sorted, applies, reMints, step2Log) = prepare(ops)
         return ParagraphMembership.absences(
             sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints, step2Log: step2Log)

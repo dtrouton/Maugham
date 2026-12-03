@@ -830,6 +830,39 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(crashed, "Alpha.\n\nMine new.\n\nBeta typed.", "after a crash inside the merge")
     }
 
+    /// Task 5 fix round 1, I1: a new paragraph typed in twice before a crash
+    /// is buffered with a non-nil `prior` (`recordChange` lets a mint's nil
+    /// fall through to the second keystroke's). With a stale basis and a
+    /// second, untouched new paragraph beside it, the recovery must still
+    /// place it: what the writer made is what no logged line gave text, not
+    /// what has no `prior` (spec rule 2a). Otherwise the burst wrote it as
+    /// removed, witnessed by itself, and its words left the text.
+    func test_aCrashKeepsANewParagraphTypedInTwiceWithAStaleBasis() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        a.type("Alpha.", "Alpha.\n\nMine new.")
+        a.type("Mine new.", "Mine new, typed again.")
+        let typedTwice = try XCTUnwrap(a.doc.sequence.first { a.doc.paragraphs[$0] == "Mine new, typed again." })
+        XCTAssertNotNil(a.doc.pending.snapshot().first { $0.paragraphId == typedTwice }?.prior,
+                        "premise: the buffered mint carries a prior")
+        let beta = try XCTUnwrap(a.doc.sequence.first { a.doc.paragraphs[$0] == "Beta." })
+        _ = a.doc.insertParagraph(after: beta, text: "Untouched new.")
+        a.doc.pending.setSequence(a.doc.sequence, basis: a.doc.currentFoldBasis)
+        try await a.doc.pending.flushToDisk()
+        // The crash: the folder as it is now; B's line reaches it before the relaunch.
+        let dir = TestTemp.root.appendingPathComponent("ParagraphOrderCrash-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: a.dir, to: dir)
+        let next = Mac(device: "mac-a", dir: dir)
+        b.type("Beta.", "Beta typed.")
+        try await b.flush()
+        try b.send(to: next)
+        try await next.open()
+        macs.append(next)
+        let expected = "Alpha.\n\nMine new, typed again.\n\nBeta typed.\n\nUntouched new."
+        XCTAssertEqual(next.doc.displayText, expected, "the screen after the recovery")
+        let logged = try await next.logged()
+        XCTAssertEqual(logged, expected, "and the log")
+    }
+
     // MARK: - A merge that never finishes (fix round, I3)
 
     /// Completes when `body` does or when `bound` passes, whichever is first;

@@ -115,17 +115,29 @@ extension Document {
     /// order, so attaching it whenever the basis was current restated an order
     /// the writer had not changed and took out a peer's paragraph written
     /// before the recovery and delivered after it. With a stale basis the
-    /// merged order is the frame and only what the writer MADE (a change with
-    /// no `prior`: a Return, a paste) is placed into it after its predecessor;
-    /// their deletions and moves are not asserted over lines they never saw.
+    /// merged order is the frame and only what the writer MADE (a Return, a
+    /// paste) is placed into it after its predecessor; their deletions and
+    /// moves are not asserted over lines they never saw.
+    ///
+    /// What they made includes what no logged line gave text (`givenText`),
+    /// the same test the recovery burst's `created` marks use (spec rule 2a),
+    /// not only a change with no `prior`: `PendingBuffer.recordChange` lets a new
+    /// paragraph's nil `prior` fall through to the next keystroke's, so a
+    /// paragraph typed in twice read as an old one, was left out of the order
+    /// and written as removed (Task 5 fix round 1, I1).
     internal nonisolated static func recoveredOrder(
         pending: [String], derived: [String], changes: [Op.ParagraphChange],
-        basisStale: Bool
+        givenText: Set<String>, basisStale: Bool
     ) -> [String]? {
         guard !pending.isEmpty else { return nil }
         var order = pending
         if basisStale {
-            let made = Set(changes.filter { $0.prior == nil }.map(\.paragraphId))
+            // A change with no `prior` stays placed too: a merge's rebase
+            // gives one to a paragraph the peer took out while the writer
+            // typed in it (RULING-68), and an older reader keeps it only by
+            // its name in this order.
+            let made = Set(changes.filter { $0.prior == nil || !givenText.contains($0.paragraphId) }
+                .map(\.paragraphId))
             order = rebasedOrder(
                 base: pending.filter { !made.contains($0) }, live: pending,
                 merged: derived, edited: made)
@@ -612,9 +624,10 @@ extension Document {
         // held as its latest (the basis was current, so the writer saw it; a
         // paragraph the burst also carries words for is witnessed by the burst
         // itself), and marks the ids no line had given text before.
-        let stepTwo: (Op) -> Op = { op in
-            var given: Set<String> = []
-            for line in ops { for change in line.changes { given.insert(change.paragraphId) } }
+        var givenText: Set<String> = []
+        for line in ops { for change in line.changes { givenText.insert(change.paragraphId) } }
+        let stepTwo: (Op) -> Op = { [givenText] op in
+            var given = givenText
             var created: [String] = []
             for change in op.changes where given.insert(change.paragraphId).inserted {
                 created.append(change.paragraphId)
@@ -711,7 +724,7 @@ extension Document {
             // pending file did not see.
             let recoveredSequence = Document.recoveredOrder(
                 pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
-                changes: recoveredChanges, basisStale: basisStale)
+                changes: recoveredChanges, givenText: givenText, basisStale: basisStale)
             // **It says what it is** (P3b Task 3, handoff ruling 3). This burst
             // is the LOAD's own — a crashed session's buffer, folded in before
             // the writer has touched anything — and until this label it was

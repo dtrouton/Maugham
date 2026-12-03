@@ -340,20 +340,35 @@ final class RecoveredHistoryTests: XCTestCase {
             [.init(paragraphId: "bbbb", text: "Bravo, unseen.")])
     }
 
-    /// `cccc`'s creating line departed by trust (RULING-67): the trusted log
-    /// still holds this Mac's typing in it, but not its creation, so the
-    /// draft has left it. The returned file carries the creating line; with
-    /// nothing moved, the paragraph is a departure, not lost words.
-    func test_aParagraphThatDepartedByTrustIsNotLostWords() {
+    /// Fix round 1, I2: a paragraph the draft lacks because its creation is
+    /// not among its lines IS reported. The report cannot tell a departure by
+    /// trust (RULING-67) from a creating line that sits in a file still set
+    /// aside or overwritten by an older generation, and saying nothing about
+    /// words that live only in the archive is the worse error.
+    func test_aParagraphWhoseCreationTheDraftLacksIsReported() {
         let creating = step2("01J0000002", device: "x", changes: [change("cccc", "Charlie.")],
                              sequence: ["aaaa", "bbbb", "cccc"], created: ["cccc"])
         let typed = step2("01J0000003", changes: [change("cccc", "Charlie, typed here.")])
         let current = [step2Bootstrap, typed]
         XCTAssertFalse(Deriver.deriveWithSequenceFallback(ops: current).sequence.contains("cccc"),
-                       "premise: it left the draft")
+                       "premise: it is not in the draft")
         let report = RecoveredHistory.report(
             currentOps: current, returnedOps: [creating], mergeHappened: false)
-        XCTAssertEqual(report.orphans, [])
+        XCTAssertEqual(report.orphans, [.init(paragraphId: "cccc", text: "Charlie.")])
+    }
+
+    /// Fix round 1, I2 (the reviewer's scenario B): two files of one document
+    /// are set aside. File 1 holds `cccc`'s creation and stays unreadable;
+    /// file 2, typing in `cccc`, comes back. Whether or not file 2 moved, its
+    /// words are in no draft the writer can see, so they are reported.
+    func test_typingReturnedWhileTheCreatingFileIsStillSetAsideIsReported() {
+        let file2 = [step2("01J0000003", device: "y", changes: [change("cccc", "Charlie, typed on Y.")])]
+        for merged in [true, false] {
+            let report = RecoveredHistory.report(
+                currentOps: [step2Bootstrap], returnedOps: file2, mergeHappened: merged)
+            XCTAssertEqual(report.orphans, [.init(paragraphId: "cccc", text: "Charlie, typed on Y.")],
+                           "mergeHappened: \(merged)")
+        }
     }
 
     /// Control: an all-old log keeps today's accounting. An old order that

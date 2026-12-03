@@ -103,13 +103,21 @@ struct ParagraphMembership {
         case outOfPlay
     }
 
-    /// Each non-member with text, and why — for a step-2 log only (an
-    /// all-old log answers empty: its membership is the newest order alone).
-    /// The same fold `derive` runs; `members()` is the one rule.
+    /// A paragraph with text that is not a member: why, and its latest text.
+    struct NonMember: Equatable {
+        let id: String
+        let absence: Absence
+        let text: String
+    }
+
+    /// Each non-member with text, why, and its text, in first-appearance
+    /// order — for a step-2 log only (an all-old log answers empty: its
+    /// membership is the newest order alone). The same fold `derive` runs;
+    /// `members()` is the one rule.
     static func absences(
         sortedOps: [Op], appliesToManuscript applies: [Bool], isReMint: [Bool], step2Log: Bool
-    ) -> [String: Absence] {
-        guard step2Log else { return [:] }
+    ) -> [NonMember] {
+        guard step2Log else { return [] }
         let plan = isReMint.contains(true)
             ? ReMintPlan(sortedOps: sortedOps, applies: applies, isReMint: isReMint, cost: nil) : nil
         var membership = ParagraphMembership(
@@ -121,7 +129,11 @@ struct ParagraphMembership {
         }
         var absences: [String: Absence] = [:]
         _ = membership.members(absences: &absences)
-        return absences
+        return membership.ids.indices.compactMap { k in
+            absences[membership.ids[k]].map {
+                NonMember(id: membership.ids[k], absence: $0, text: membership.texts[k])
+            }
+        }
     }
 
     // MARK: - State

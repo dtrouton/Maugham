@@ -77,15 +77,22 @@ public enum RecoveredHistory {
         let returnedState = Deriver.deriveWithSequenceFallback(ops: returnedOps)
 
         let survivingIds = Set(survivingState.sequence)
-        let explained = Self.explainedAbsences(
-            currentOps: currentOps, returnedOps: returnedOps, survivingOps: survivingOps,
-            mergeHappened: mergeHappened)
-        let orphans = returnedState.sequence
-            .filter { !survivingIds.contains($0) && !explained.contains($0) }
-            .map {
-                RecoveredHistoryReport.Orphan(
-                    paragraphId: $0, text: returnedState.paragraphs[$0] ?? "")
+        let step2 = currentOps.contains(where: { $0.orderRule != nil })
+            || returnedOps.contains(where: { $0.orderRule != nil })
+        let removed = step2
+            ? Self.removedOverBoth(currentOps, returnedOps, mergeHappened ? survivingOps : nil) : []
+        var candidates = returnedState.sequence.map { ($0, returnedState.paragraphs[$0] ?? "") }
+        if step2 {
+            // A returned file is one device's lines: the paragraphs it types
+            // in were mostly created in another file. Its words for one the
+            // draft lacks are no less lost for that (fix round 1, I2).
+            for absent in Deriver.absences(ops: returnedOps) where absent.absence == .departed {
+                candidates.append((absent.id, absent.text))
             }
+        }
+        let orphans = candidates
+            .filter { !survivingIds.contains($0.0) && !removed.contains($0.0) }
+            .map { RecoveredHistoryReport.Orphan(paragraphId: $0.0, text: $0.1) }
 
         // Unchanged by `mergeHappened`: this asks whether the CURRENT log
         // already holds every op the archive does, which is a fact about the
@@ -96,31 +103,20 @@ public enum RecoveredHistory {
         return RecoveredHistoryReport(orphans: orphans, redundant: redundant)
     }
 
-    /// **Returned paragraphs the draft lacks for a reason, not a loss**
-    /// (step 2 of #162). In a log holding a step-2 line a paragraph leaves
-    /// the text only by a witnessed removal or by trust; neither is words
-    /// the writer lost, so neither is an orphan. An all-old log answers
-    /// empty: today's accounting, unchanged.
+    /// **Returned paragraphs someone deleted having seen their words**
+    /// (step 2 of #162): not lost words, so not orphans. Judged over BOTH op
+    /// sets: a removal covers a paragraph only when its witness saw the
+    /// paragraph's newest words, so words in the returned file the deleter
+    /// never saw uncover it (RULING-68). With the file moved they bring it
+    /// back; left where it is, they live in no readable log and are reported.
     ///
-    /// - **Removed:** judged over BOTH op sets. A removal covers a paragraph
-    ///   only when its witness saw the paragraph's newest words, so words in
-    ///   the returned file the deleter never saw uncover it (RULING-68): with
-    ///   the file moved they bring it back, and with it left where it is
-    ///   they live in no readable log, and are reported.
-    /// - **Departed:** judged over the ops the draft derives from. The draft
-    ///   holds lines that give the paragraph text but not a trusted creation
-    ///   (rule 2a, RULING-67). The report cannot read the trust table, so a
-    ///   returned creating line is not proof it would be trusted.
-    private static func explainedAbsences(
-        currentOps: [Op], returnedOps: [Op], survivingOps: [Op], mergeHappened: Bool
-    ) -> Set<String> {
-        guard currentOps.contains(where: { $0.orderRule != nil })
-                || returnedOps.contains(where: { $0.orderRule != nil }) else { return [] }
-        let both = mergeHappened ? survivingOps : union(currentOps, returnedOps)
-        var explained: Set<String> = []
-        for (id, why) in Deriver.absences(ops: both) where why == .removed { explained.insert(id) }
-        for (id, why) in Deriver.absences(ops: survivingOps) where why == .departed { explained.insert(id) }
-        return explained
+    /// Nothing else is excused. A paragraph whose creation the draft lacks
+    /// may have departed by trust (RULING-67) or may be in a file that is
+    /// still set aside; the report cannot read the trust table to tell, and
+    /// over-reporting words is the safe side (fix round 1, I2).
+    private static func removedOverBoth(_ current: [Op], _ returned: [Op], _ both: [Op]?) -> Set<String> {
+        Set(Deriver.absences(ops: both ?? union(current, returned))
+            .filter { $0.absence == .removed }.map(\.id))
     }
 
     /// Local opId-keyed union of the two op sets, deduped first-occurrence-
