@@ -1,5 +1,19 @@
 import Foundation
 
+/// What a derive cost, in steps that do not depend on the machine: the
+/// cost test's primary measure (wall-clock ratios only back it up).
+final class DeriveCost {
+    var passes = 0
+    /// Manuscript changes folded, summed over passes.
+    var changes = 0
+    /// Changes whose visible text was hashed against the re-mints' texts.
+    var indexProbes = 0
+    var copyParagraphs = 0
+    /// Match pairs the alignments considered, and their Fenwick steps.
+    var alignPairs = 0
+    var alignSteps = 0
+}
+
 /// **Which paragraphs are in the manuscript, and in what order** — the fold
 /// both `Deriver.derive(ops:)` and `deriveWithSequenceFallback(ops:)` run
 /// (step 2 of issue #162; spec 2026-12-03-paragraph-order-step2-design.md,
@@ -39,32 +53,47 @@ import Foundation
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
 ///
-/// Cost (derive is on the load path; `ReMintAliasTests` pins it at most twice
-/// the pre-step-2 deriver's): one pass, reading ops in place; per change one
+/// Cost (derive is on the load path; `ReMintAliasTests` bounds its steps
+/// through `DeriveCost`): one pass, reading ops in place; per change one
 /// dictionary probe and `Deriver.visibleText` (a libc scan on plain text);
-/// per order line O(1). Names are
-/// read through the aliases only where the result consults them. "Any text
-/// an id ever had" is gathered by that same pass; an alignment that a text
-/// written later (by opId) would change is caught after the pass and the log
-/// folded once more with the whole index (clock skew only). The worst case
-/// is a member no order line names: proving it reads every distinct order
-/// line once (`resolveOrder`).
+/// per order line O(1). Names and marks are read through the aliases only
+/// where the result consults them. "Any text an id ever had" is gathered by
+/// that same pass. Under clock skew (a text an original first had after a
+/// re-mint by opId, or a line under an alias sorting before its re-mint)
+/// the log is folded again, at most twice more. An alignment is O(P log m)
+/// in its match pairs, and a run of identical paragraphs makes O(copy)
+/// pairs, not O(k²). The worst case is a member no order line names:
+/// proving it reads every distinct order line once (`resolveOrder`).
 struct ParagraphMembership {
 
     // MARK: - Entry
 
     static func derive(
         sortedOps: [Op], appliesToManuscript applies: [Bool], isReMint: [Bool],
-        step2Log: Bool, synthesizeOrder: Bool
+        step2Log: Bool, synthesizeOrder: Bool, cost: DeriveCost? = nil
     ) -> Deriver.DerivedState {
-        var first = ParagraphMembership(sortedOps: sortedOps, applies: applies, isReMint: isReMint,
-                                        step2Log: step2Log, wholeIndex: nil)
-        foldAll(&first, sortedOps: sortedOps, applies: applies, isReMint: isReMint)
-        if first.alignmentsHoldOverTheWholeLog() { return first.result(synthesizeOrder: synthesizeOrder) }
-        var again = ParagraphMembership(sortedOps: sortedOps, applies: applies, isReMint: isReMint,
-                                        step2Log: step2Log, wholeIndex: first.index)
-        foldAll(&again, sortedOps: sortedOps, applies: applies, isReMint: isReMint)
-        return again.result(synthesizeOrder: synthesizeOrder)
+        // One fold, almost always. A second (and, at most, a third) only
+        // under clock skew: a text an original first had after a re-mint by
+        // opId (fold again with the whole index), or a line under an alias
+        // that sorts before its re-mint (fold again with the aliases known
+        // from the start, so that line lands on the original).
+        var wholeIndex: [String: Set<String>]?
+        var knownAliases: [String: String] = [:]
+        var membership: ParagraphMembership
+        var passes = 0
+        repeat {
+            membership = ParagraphMembership(
+                sortedOps: sortedOps, applies: applies, isReMint: isReMint, step2Log: step2Log,
+                wholeIndex: wholeIndex, knownAliases: knownAliases, cost: cost)
+            foldAll(&membership, sortedOps: sortedOps, applies: applies, isReMint: isReMint)
+            passes += 1
+            cost?.passes = passes
+            let indexWasPartial = wholeIndex == nil && membership.indexGrewAfterAReMint
+            guard indexWasPartial || membership.aliasedAnIdWithItsOwnSlot, passes < 3 else { break }
+            if wholeIndex == nil { wholeIndex = membership.index }
+            knownAliases = membership.alias
+        } while true
+        return membership.result(synthesizeOrder: synthesizeOrder)
     }
 
     // MARK: - State
@@ -86,10 +115,18 @@ struct ParagraphMembership {
     private var index: [String: Set<String>] = [:]
     /// An unmatched re-minted paragraph → its copy's visible text.
     private var reMintIndex: [String: Set<String>] = [:]
-    private var reMintRecords: [(copy: [String], copyVisible: [String], originals: [String],
-                                 matched: [String: String])] = []
     /// The index took a text after a re-mint had been aligned without it.
     private var indexGrewAfterAReMint = false
+    /// Id as written → the ordinal of the re-mint that minted it: a step-2
+    /// re-mint's `created`, or every id an old re-mint gives text. Such an
+    /// id is fresh at its re-mint even if a line sorted before it (clock
+    /// skew) already wrote under it.
+    private let mintedBy: [String: Int]
+    private var reMintsFolded = 0
+    /// An alias was made for an id a line sorted before its re-mint had
+    /// already given a slot of its own: fold again with the aliases known.
+    private var aliasedAnIdWithItsOwnSlot = false
+    private let cost: DeriveCost?
 
     // Paragraphs, by slot. A slot's order is first-appearance order.
     private var slot: [String: Int] = [:]
@@ -114,10 +151,11 @@ struct ParagraphMembership {
     /// order line would cost an all-old log's load O(ops × paragraphs).
     private var latestOldOrder: [String]?
     private var latestOldOrderAt = -1
+    // The step-2 marks, by id as written: `members()` reads them through
+    // the final aliases (a mark under an alias may sort before its re-mint).
     private var markedCreated: Set<String> = []
-    /// Each removal, its paragraph read through the aliases known then.
     private var removals: [(opId: String, paragraphId: String, witness: String)] = []
-    /// Each paragraph's latest `restored` mark (an opId; folded in order).
+    /// Each id's latest `restored` mark (an opId; folded in order).
     private var latestRestore: [String: String] = [:]
     /// Every order line that counts, oldest first, as written.
     private var arrangements: [[String]] = []
@@ -129,17 +167,26 @@ struct ParagraphMembership {
     private var placements: [(at: Int, line: [String], places: Set<String>)] = []
 
     private init(sortedOps: [Op], applies: [Bool], isReMint: [Bool], step2Log: Bool,
-                 wholeIndex: [String: Set<String>]?) {
+                 wholeIndex: [String: Set<String>]?, knownAliases: [String: String], cost: DeriveCost?) {
         self.sortedOps = sortedOps
         self.applies = applies
         self.step2Log = step2Log
         self.wholeIndex = wholeIndex
+        self.alias = knownAliases
+        self.cost = cost
         var targets: Set<String> = []
+        var mintedBy: [String: Int] = [:]
         if step2Log {
+            var ordinal = 0
             for i in sortedOps.indices where isReMint[i] && applies[i] {
-                for c in sortedOps[i].changes { targets.insert(Deriver.visibleText(c.next)) }
+                let op = sortedOps[i]
+                for c in op.changes { targets.insert(Deriver.visibleText(c.next)) }
+                let minted = op.orderRule != nil ? (op.created ?? []) : op.changes.map(\.paragraphId)
+                for id in minted where mintedBy[id] == nil { mintedBy[id] = ordinal }
+                ordinal += 1
             }
         }
+        self.mintedBy = mintedBy
         self.targets = targets
         var targetLength = [Bool](repeating: false, count: (targets.map(\.utf8.count).max() ?? -1) + 1)
         for t in targets { targetLength[t.utf8.count] = true }
@@ -170,6 +217,7 @@ struct ParagraphMembership {
 
         if appliesToManuscript {
             for change in op.changes {
+                cost?.changes += 1
                 // An alias's slot is its original's: the change lands there.
                 let k = foldText(change.next, of: change.paragraphId, at: op.opId)
                 if aliasing && wholeIndex == nil { gather(visibles[k], of: change.paragraphId) }
@@ -183,13 +231,11 @@ struct ParagraphMembership {
         }
 
         if step2 {
-            if let created = op.created { for pid in created { markedCreated.insert(Self.original(pid, alias)) } }
+            if let created = op.created { markedCreated.formUnion(created) }
             if let removed = op.removed {
-                for r in removed { removals.append((op.opId, Self.original(r.paragraphId, alias), r.witness)) }
+                for r in removed { removals.append((op.opId, r.paragraphId, r.witness)) }
             }
-            if let restored = op.restored {
-                for pid in restored { latestRestore[Self.original(pid, alias)] = op.opId }
-            }
+            if let restored = op.restored { for pid in restored { latestRestore[pid] = op.opId } }
         }
 
         guard let s = op.sequence else { return }
@@ -211,7 +257,10 @@ struct ParagraphMembership {
     /// keeps its text and loses its order), plus `latestChange`.
     private mutating func foldOld(_ op: Op, appliesToManuscript: Bool, isReMint: Bool) {
         if appliesToManuscript {
-            for change in op.changes { _ = foldText(change.next, of: change.paragraphId, at: op.opId) }
+            for change in op.changes {
+                cost?.changes += 1
+                _ = foldText(change.next, of: change.paragraphId, at: op.opId)
+            }
         }
         guard let s = op.sequence, !isReMint else { return }
         if op.kind == .bootstrap && s.isEmpty { return }
@@ -222,6 +271,14 @@ struct ParagraphMembership {
     /// Applies one text change; answers the paragraph's slot.
     private mutating func foldText(_ next: String, of pid: String, at opId: String) -> Int {
         guard let k = slot[pid] else {
+            // An alias known from the start (a later fold, clock skew): the
+            // line under it, though it sorts before the re-mint, lands on
+            // the original's slot.
+            if let o = alias[pid], o != pid {
+                let k = foldText(next, of: o, at: opId)
+                slot[pid] = k
+                return k
+            }
             let k = ids.count
             slot[pid] = k
             ids.append(pid)
@@ -250,8 +307,10 @@ struct ParagraphMembership {
     /// whole fold to call a non-mutating method from a mutating one.
     private mutating func gather(_ v: String, of id: String) {
         let n = v.utf8.count
-        guard n < targetLength.count, targetLength[n], targets.contains(v) else { return }
-        if index[id, default: []].insert(v).inserted && !reMintRecords.isEmpty {
+        guard n < targetLength.count, targetLength[n] else { return }
+        cost?.indexProbes += 1
+        guard targets.contains(v) else { return }
+        if index[id, default: []].insert(v).inserted && reMintsFolded > 0 {
             indexGrewAfterAReMint = true
         }
     }
@@ -279,6 +338,8 @@ struct ParagraphMembership {
     private mutating func foldReMint(_ op: Op, appliesToManuscript: Bool) {
         guard appliesToManuscript else { return }
         let step2 = op.orderRule != nil
+        let ordinal = reMintsFolded
+        reMintsFolded += 1
 
         // The copy's paragraphs, in its own order, read through earlier aliases.
         var copyText: [String: String] = [:]
@@ -293,36 +354,68 @@ struct ParagraphMembership {
             copy.append(id)
         }
         for id in byChanges where inCopy.insert(id).inserted { copy.append(id) }
+        let copyVisible = copy.map { Deriver.visibleText(copyText[$0]!) }
+        cost?.copyParagraphs += copy.count
 
-        // The originals: every id with text so far, in the current order,
-        // then by first appearance.
+        // Ids this re-mint minted (not yet read as aliases): fresh here, even
+        // when a line sorted before it already wrote under one (skew).
+        var mintedHere: Set<String> = []
+        for id in copy where mintedBy[id] == ordinal { mintedHere.insert(id) }
+
+        // A copy paragraph under an original's own id (reused, not minted
+        // here) is that original when the original ever had its words.
+        var matched: [String: String] = [:]
+        let rawIndex = wholeIndex ?? index
+        var aliasesOf: [String: [String]] = [:]
+        for (p, o) in alias { aliasesOf[o, default: []].append(p) }
+        for (n, id) in copy.enumerated() where slot[id] != nil && !mintedHere.contains(id) {
+            if Self.everHad(id, copyVisible[n], rawIndex, reMintIndex, aliasesOf) { matched[id] = id }
+        }
+
+        // The rest align against the originals: every id with text so far,
+        // in the current order, then by first appearance, but not the ids
+        // minted here nor those just matched to themselves.
         var originals: [String] = []
-        var inOriginals: Set<String> = []
+        var inOriginals: Set<String> = mintedHere.union(matched.keys)
         for id in self.originals(sequence) where slot[id] != nil && inOriginals.insert(id).inserted {
             originals.append(id)
         }
         for id in ids where inOriginals.insert(id).inserted { originals.append(id) }
-
-        let copyVisible = copy.map { Deriver.visibleText(copyText[$0]!) }
-        let matched = Self.align(copy: copy, copyVisible: copyVisible, originals: originals,
-                                 index: wholeIndex ?? index, reMintIndex: reMintIndex, alias: alias)
-        reMintRecords.append((copy, copyVisible, originals, matched))
-        for (p, o) in matched where p != o {
+        var rest: [Int] = []
+        for (n, id) in copy.enumerated() where matched[id] == nil && (slot[id] == nil || mintedHere.contains(id)) {
+            rest.append(n)
+        }
+        let aligned = Self.align(
+            copy: rest.map { copy[$0] }, copyVisible: rest.map { copyVisible[$0] }, originals: originals,
+            index: rawIndex, reMintIndex: reMintIndex, alias: alias, cost: cost)
+        for (p, o) in aligned {
+            matched[p] = o
             alias[p] = o
-            slot[p] = slot[o]
+            if slot[p] != nil {
+                // A line under p sorted before this re-mint: its words sit
+                // in p's own slot. Fold again, with p known as o's alias.
+                aliasedAnIdWithItsOwnSlot = true
+            } else {
+                slot[p] = slot[o]
+            }
         }
 
-        var createdHere: Set<String> = []
-        for id in op.created ?? [] { createdHere.insert(original(id)) }
         var places: Set<String> = []
         for (n, id) in copy.enumerated() where matched[id] == nil {
             // A matched paragraph's bootstrap text is never applied: the
-            // original's own words, older or newer, stand. The rest stay.
+            // original's own words, older or newer, stand. The rest stay;
+            // but a minted id a skewed line already wrote under keeps that
+            // line's words (the re-mint is not a writer's act).
             let isNew = slot[id] == nil
-            let k = foldText(copyText[id]!, of: id, at: op.opId)
+            let k: Int
+            if !isNew, mintedHere.contains(id), let existing = slot[id] {
+                k = existing
+            } else {
+                k = foldText(copyText[id]!, of: id, at: op.opId)
+            }
             reMintIndex[id, default: []].insert(copyVisible[n])
             if step2 {
-                if createdHere.contains(id) { markedCreated.insert(id) }
+                if mintedHere.contains(id) { markedCreated.insert(id) }
                 step2TextAt[k] = position
             } else {
                 oldGaveText[k] = true
@@ -333,76 +426,101 @@ struct ParagraphMembership {
         if !places.isEmpty { placements.append((arrangements.count, copy, places)) }
     }
 
-    /// Was every re-mint aligned as the whole log's texts would align it?
-    /// The fold gathered the index as it went, so a text an original first
-    /// had AFTER a re-mint (by opId: clock skew) was not yet in it. Replays
-    /// each alignment, in order, against the whole index.
-    private func alignmentsHoldOverTheWholeLog() -> Bool {
-        guard aliasing, wholeIndex == nil, indexGrewAfterAReMint else { return true }
-        var alias: [String: String] = [:]
-        var reMintIndex: [String: Set<String>] = [:]
-        for record in reMintRecords {
-            let matched = Self.align(copy: record.copy, copyVisible: record.copyVisible,
-                                     originals: record.originals, index: index,
-                                     reMintIndex: reMintIndex, alias: alias)
-            guard matched == record.matched else { return false }
-            for (p, o) in matched where p != o { alias[p] = o }
-            for (n, id) in record.copy.enumerated() where matched[id] == nil {
-                reMintIndex[id, default: []].insert(record.copyVisible[n])
-            }
+    /// Whether `id` (or an alias of it) ever had visible text `v`.
+    private static func everHad(
+        _ id: String, _ v: String, _ index: [String: Set<String>],
+        _ reMintIndex: [String: Set<String>], _ aliasesOf: [String: [String]]
+    ) -> Bool {
+        if index[id]?.contains(v) == true || reMintIndex[id]?.contains(v) == true { return true }
+        for p in aliasesOf[id] ?? [] {
+            if index[p]?.contains(v) == true || reMintIndex[p]?.contains(v) == true { return true }
         }
-        return true
+        return false
     }
+
+    /// How far a repeated text's k-th copy may reach among that text's
+    /// originals past rank-for-rank: bounds the pairs a run of identical
+    /// paragraphs (`CUT TO:`, `* * *`) makes to O(copy) instead of O(k²).
+    /// More than this many such paragraphs added or removed on one side and
+    /// the surplus stays unaliased: shown twice, never lost.
+    static let repeatedTextReach = 8
 
     /// The longest common subsequence of the copy and the originals, where a
     /// copy paragraph matches an original that ever had its visible text:
     /// under its own id or an alias of it (`index`: non-re-mint lines, keyed
     /// by the id as written; `reMintIndex`: unmatched re-minted paragraphs).
-    /// A copy paragraph that reuses an original's id can match only that id.
     /// Ties break by position: of the longest alignments, the one whose
     /// pairs come earliest (by copy position, then original position);
     /// original ids are distinct, so position decides before id.
-    /// Answers copy id → original id.
+    /// O(P log m) in the P match pairs, and P is O(copy) (see
+    /// `repeatedTextReach`). Answers copy id → original id.
     private static func align(
         copy: [String], copyVisible: [String], originals: [String],
-        index: [String: Set<String>], reMintIndex: [String: Set<String>], alias: [String: String]
+        index: [String: Set<String>], reMintIndex: [String: Set<String>], alias: [String: String],
+        cost: DeriveCost?
     ) -> [String: String] {
         let n = copy.count, m = originals.count
         guard n > 0, m > 0 else { return [:] }
         var position: [String: Int] = [:]
         for (j, o) in originals.enumerated() { position[o] = j }
-        // Visible text → the originals that ever had it. Both indexes hold
-        // only the texts some re-mint holds, so this is small.
-        var had: [String: Set<Int>] = [:]
+        // Visible text → the originals that ever had it, in order. Both
+        // indexes hold only the texts some re-mint holds, so this is small.
+        var hadSet: [String: Set<Int>] = [:]
         for source in [index, reMintIndex] {
             for (id, texts) in source {
                 guard let j = position[alias[id] ?? id] else { continue }
-                for v in texts { had[v, default: []].insert(j) }
+                for v in texts { hadSet[v, default: []].insert(j) }
             }
         }
-        // Candidate originals per copy paragraph (sparse: usually one).
-        var candidates: [[Int]] = Array(repeating: [], count: n)
-        for (i, id) in copy.enumerated() {
-            guard let js = had[copyVisible[i]] else { continue }
-            if let j = position[id] {   // a reused id
-                if js.contains(j) { candidates[i] = [j] }
-            } else {
-                candidates[i] = js.sorted()
-            }
-        }
-        guard candidates.contains(where: { !$0.isEmpty }) else { return [:] }
+        var had: [String: [Int]] = [:]
+        for (v, js) in hadSet { had[v] = js.sorted() }
 
-        // The matches are sparse, so the alignment is the longest chain of
-        // match pairs increasing in both positions. `chain[p]`: the longest
-        // chain starting at pair p (pairs in copy-then-original order).
+        // Candidates: the r-th copy paragraph with a text reaches that
+        // text's originals from rank r, as far as the counts differ (bounded).
+        var copiesOf: [String: Int] = [:]
+        for v in copyVisible where had[v] != nil { copiesOf[v, default: 0] += 1 }
+        var rank: [String: Int] = [:]
         var pairs: [(i: Int, j: Int)] = []
-        for (i, js) in candidates.enumerated() { for j in js { pairs.append((i, j)) } }
-        var chain = [Int](repeating: 1, count: pairs.count)
-        for p in pairs.indices.reversed() {
-            for q in (p + 1)..<pairs.count
-            where pairs[q].i > pairs[p].i && pairs[q].j > pairs[p].j && chain[q] + 1 > chain[p] {
-                chain[p] = chain[q] + 1
+        for (i, v) in copyVisible.enumerated() {
+            guard let js = had[v], let k = copiesOf[v] else { continue }
+            let r = rank[v, default: 0]
+            rank[v] = r + 1
+            let l = js.count
+            let lo: Int, hi: Int
+            if l >= k {
+                lo = r; hi = min(r + min(l - k, repeatedTextReach), l - 1)
+            } else {
+                hi = min(r, l - 1); lo = max(0, r - min(k - l, repeatedTextReach))
             }
+            guard lo <= hi else { continue }
+            for s in lo...hi { pairs.append((i, js[s])) }
+        }
+        guard !pairs.isEmpty else { return [:] }
+        pairs.sort { $0.i != $1.i ? $0.i < $1.i : $0.j < $1.j }
+        cost?.alignPairs += pairs.count
+
+        // `chain[p]`: the longest chain of pairs increasing in both
+        // positions that starts at pair p. Rows from the last copy paragraph
+        // up; a Fenwick tree over original positions answers "longest chain
+        // starting right of j" in O(log m).
+        var tree = [Int](repeating: 0, count: m + 1)   // over reversed j: index m - j
+        func best(rightOf j: Int) -> Int {
+            var x = m - j - 1, b = 0
+            while x > 0 { b = max(b, tree[x]); x -= x & -x; cost?.alignSteps += 1 }
+            return b
+        }
+        func record(_ value: Int, at j: Int) {
+            var x = m - j
+            while x <= m { tree[x] = max(tree[x], value); x += x & -x; cost?.alignSteps += 1 }
+        }
+        var chain = [Int](repeating: 1, count: pairs.count)
+        var end = pairs.count
+        while end > 0 {
+            var start = end - 1
+            while start > 0 && pairs[start - 1].i == pairs[end - 1].i { start -= 1 }
+            for p in start..<end { chain[p] = 1 + best(rightOf: pairs[p].j) }
+            for p in start..<end { record(chain[p], at: pairs[p].j) }
+            end = start
         }
         // Walk the longest, taking at each step the earliest pair (by copy
         // position, then original position) that still completes it.
@@ -442,10 +560,18 @@ struct ParagraphMembership {
 
     private func members() -> Set<String> {
         let oldOrder = latestOldOrder.map { Set(originals($0)) }
+        var created: Set<String> = []
+        for id in markedCreated { created.insert(original(id)) }
+        var restoredAt: [String: String] = [:]
+        for (id, opId) in latestRestore {
+            let o = original(id)
+            if let have = restoredAt[o], have >= opId { continue }
+            restoredAt[o] = opId
+        }
         var covered: Set<String> = []
         for r in removals {
             let pid = original(r.paragraphId)
-            if let restore = latestRestore[pid], r.opId <= restore { continue }
+            if let restore = restoredAt[pid], r.opId <= restore { continue }
             if let k = slot[pid],
                let seen = Self.witnessVisible(r.witness, pid, sortedOps, applies, alias), seen == visibles[k] {
                 covered.insert(pid)
@@ -458,7 +584,7 @@ struct ParagraphMembership {
             if !inPlay {
                 if let oldOrder { inPlay = oldOrder.contains(pid) } else { inPlay = oldTextBeforeAnyOrder[k] }
             }
-            if inPlay && (oldGaveText[k] || markedCreated.contains(pid)) && !covered.contains(pid) {
+            if inPlay && (oldGaveText[k] || created.contains(pid)) && !covered.contains(pid) {
                 out.insert(pid)
             }
         }
@@ -532,7 +658,10 @@ struct ParagraphMembership {
         }
 
         var front: [String] = []          // no member before it: goes first
-        var tail: [String] = []           // its predecessor could not be placed
+        // Its predecessor could not be placed: a predecessor cycle, which is
+        // unreachable without clock skew (a placement line's predecessor
+        // named by an older counted line that names the member before it).
+        var tail: [String] = []
         var after: [String: [String]] = [:]
         var visiting: Set<String> = []
         func place(_ m: String) {

@@ -151,6 +151,52 @@ final class ReMintAliasTests: XCTestCase {
         }
     }
 
+    /// Clock skew on an id: C, whose clock is behind B's, takes in B's
+    /// re-mint and types in Bravo under B's id; C's line sorts BEFORE the
+    /// re-mint. It still aliases: one Bravo, carrying C's words.
+    func test_aLineUnderAnAliasThatSortsBeforeItsReMintStillAliases() {
+        let ops = [original(),
+                   line(2, device: "mac-c", changes: [("xxxx", "Bravo, typed on C.")]),
+                   reMint(3, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo, typed on C.", "Charlie."])
+            XCTAssertNil(s.paragraphs["xxxx"])
+        }
+        XCTAssertEqual(Deriver.deriveWithSequenceFallbackCounting(ops: ops).1.passes, 2,
+                       "premise: the skew is caught by a second fold")
+    }
+
+    /// The same skew for a removal: C deletes Bravo under B's id, witnessing
+    /// the re-mint, on a line that sorts before it. Bravo leaves.
+    func test_aRemovalUnderAnAliasThatSortsBeforeItsReMintRemovesTheOriginal() {
+        let ops = [original(),
+                   line(2, device: "mac-c", seq: ["wwww", "yyyy"], removed: [("xxxx", 3)]),
+                   reMint(3, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "cccc"])
+            XCTAssertNil(s.paragraphs["bbbb"])
+        }
+    }
+
+    /// And for a restore: A deleted Bravo; C, skewed, restores it under B's
+    /// id after the deletion but before the re-mint. Bravo is back.
+    func test_aRestoreUnderAnAliasThatSortsBeforeItsReMintRestoresTheOriginal() {
+        let ops = [original(),
+                   line(2, seq: ["aaaa", "cccc"], removed: [("bbbb", 1)]),
+                   line(3, device: "mac-c", changes: [("xxxx", "Bravo.")], seq: ["wwww", "xxxx", "yyyy"],
+                        restored: ["xxxx"]),
+                   reMint(4, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"])
+            XCTAssertEqual(s.paragraphs.count, 3)
+            XCTAssertEqual(s.paragraphs["bbbb"], "Bravo.")
+        }
+    }
+
     /// I-1's shape: B's copy holds a paragraph no original id ever had
     /// (Interlude) and lacks one the original has (Bravo). Interlude stays a
     /// member under its own id, between its aliased neighbours; Bravo stays.
@@ -293,39 +339,83 @@ final class ReMintAliasTests: XCTestCase {
 
     // MARK: - Cost (plan Review Focus 5)
 
-    /// Derive is on the load path. Over a long log it takes no more than
-    /// twice today's (`LegacyDeriver`), for an all-old log in which every
-    /// burst carries the whole order (as old builds wrote it) and for a
-    /// step-2 log with 50 re-mint paragraphs and 500 removals. A ratio of
-    /// medians over nine interleaved runs, so a busy machine slows both
-    /// sides; measured near 1.2× and 1.5× in a debug build, so 2× is margin,
-    /// not a coin toss.
-    func test_aLongLogDerivesWithinTwiceTodaysTime() {
+    /// Derive is on the load path. The primary measure is machine-free: the
+    /// fold's steps (`DeriveCost`) stay linear in the log (one pass; at most
+    /// one index probe per change) and an alignment's pairs stay linear in
+    /// the copy, with O(log) Fenwick steps per pair. Logs: an all-old 20,000
+    /// lines (every burst carrying the whole order, as old builds wrote it),
+    /// a step-2 20,000 lines with a 50-paragraph re-mint and 500 removals,
+    /// and a screenplay re-minted whole with 300 `CUT TO:` and 30 `* * *`.
+    /// A wall-clock backstop compares the two long logs with today's deriver
+    /// (`LegacyDeriver`): the minimum of 11 interleaved runs (the estimator
+    /// least moved by neighbours' load), at most 3×. Measured near 1.1× and
+    /// 1.5× in a debug build.
+    func test_aLongLogDerivesInBoundedSteps() {
         let step2 = longStep2Log()
-        let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops)]
+        let screenplay = repeatedTextLog()
+        let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops),
+                                      ("repeated", screenplay.ops)]
         for (name, log) in logs {
-            XCTAssertEqual(log.count, 20_000, name)
-            let got = Deriver.deriveWithSequenceFallback(ops: log)
-            if name == "all-old" {
+            let (got, cost) = Deriver.deriveWithSequenceFallbackCounting(ops: log)
+            let changes = log.reduce(0) { $0 + $1.changes.count }
+            switch name {
+            case "all-old":
+                XCTAssertEqual(log.count, 20_000)
                 XCTAssertEqual(got, LegacyDeriver.deriveWithSequenceFallback(ops: log).withLatestChange(got.latestChange))
-            } else {
+            case "step-2":
+                XCTAssertEqual(log.count, 20_000)
                 // Premise: what both synced Macs show, the re-mint once.
                 XCTAssertEqual(got.sequence, step2.order)
                 XCTAssertEqual(got.paragraphs, step2.text.filter { Set(step2.order).contains($0.key) })
+            default:
+                // Every repeated paragraph aliased: the screenplay once, in order.
+                XCTAssertEqual(got.sequence, screenplay.order)
+                XCTAssertEqual(got.paragraphs.count, screenplay.order.count)
             }
-            var legacy: [Double] = [], current: [Double] = []
-            let clock = ContinuousClock()
-            func seconds(_ d: Duration) -> Double {
-                Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
-            }
-            for _ in 0..<9 {
-                legacy.append(seconds(clock.measure { _ = LegacyDeriver.deriveWithSequenceFallback(ops: log) }))
-                current.append(seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: log) }))
-            }
-            let l = legacy.sorted()[4], c = current.sorted()[4]
-            XCTAssertLessThanOrEqual(c / l, 2.0,
-                "\(name): derive took \(c) s against today's \(l) s (median of 9)")
+            XCTAssertEqual(cost.passes, 1, name)
+            XCTAssertLessThanOrEqual(cost.changes, changes, name)
+            XCTAssertLessThanOrEqual(cost.indexProbes, changes, name)
+            let reach = ParagraphMembership.repeatedTextReach + 1
+            XCTAssertLessThanOrEqual(cost.alignPairs, reach * cost.copyParagraphs, name)
+            let logM = Int(log2(Double(max(got.sequence.count, 2)))) + 2
+            XCTAssertLessThanOrEqual(cost.alignSteps, 2 * logM * cost.alignPairs, name)
         }
+        XCTAssertEqual(Deriver.deriveWithSequenceFallbackCounting(ops: screenplay.ops).1.copyParagraphs,
+                       screenplay.order.count, "premise: the screenplay was re-minted whole")
+
+        // The backstop.
+        let clock = ContinuousClock()
+        func seconds(_ d: Duration) -> Double {
+            Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
+        }
+        for (name, log) in logs.prefix(2) {
+            var legacy = Double.infinity, current = Double.infinity
+            for _ in 0..<11 {
+                legacy = min(legacy, seconds(clock.measure { _ = LegacyDeriver.deriveWithSequenceFallback(ops: log) }))
+                current = min(current, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: log) }))
+            }
+            XCTAssertLessThanOrEqual(current / legacy, 3.0,
+                "\(name): derive took \(current) s against today's \(legacy) s (best of 11)")
+        }
+    }
+
+    /// A screenplay of 330 scenes: a slugline, action, `CUT TO:` on all but
+    /// the last 30, a `* * *` every eleventh; then a whole re-mint of it.
+    private func repeatedTextLog() -> (ops: [Op], order: [String]) {
+        var pairs: [(String, String)] = []
+        var n = 0
+        func add(_ text: String) { pairs.append((pid(n), text)); n += 1 }
+        for scene in 0..<330 {
+            add("INT. KITCHEN - DAY")
+            add("Scene \(scene) happens.")
+            if scene < 300 { add("CUT TO:") }
+            if scene % 11 == 10 { add("* * *") }
+        }
+        let order = pairs.map(\.0)
+        let copy = pairs.enumerated().map { (pid(20_000 + $0.offset), $0.element.1) }
+        return ([line(1, .bootstrap, changes: pairs, seq: order, created: order),
+                 reMint(2, copy),
+                 line(3, device: "mac-b", seq: copy.map(\.0))], order)
     }
 
     private static let alphabet = Array("0123456789abcdefghjkmnpqrstvwxyz")

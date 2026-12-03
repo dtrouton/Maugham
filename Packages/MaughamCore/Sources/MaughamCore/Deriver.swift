@@ -154,7 +154,14 @@ public enum Deriver {
         fold(ops: ops, synthesizeOrder: true)
     }
 
-    private static func fold(ops: [Op], synthesizeOrder: Bool) -> DerivedState {
+    /// `deriveWithSequenceFallback`, reporting what the fold cost in
+    /// machine-independent steps (`ReMintAliasTests` bounds them).
+    static func deriveWithSequenceFallbackCounting(ops: [Op]) -> (DerivedState, DeriveCost) {
+        let cost = DeriveCost()
+        return (fold(ops: ops, synthesizeOrder: true, cost: cost), cost)
+    }
+
+    private static func fold(ops: [Op], synthesizeOrder: Bool, cost: DeriveCost? = nil) -> DerivedState {
         let sorted = ops.sorted(by: opOrder)
         var applies = [Bool](repeating: false, count: sorted.count)
         var reMints = [Bool](repeating: false, count: sorted.count)
@@ -198,7 +205,7 @@ public enum Deriver {
         // per op, here.
         return ParagraphMembership.derive(
             sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints,
-            step2Log: step2Log, synthesizeOrder: synthesizeOrder)
+            step2Log: step2Log, synthesizeOrder: synthesizeOrder, cost: cost)
     }
 
     /// Whether an op of this kind mutates the derived manuscript text.
