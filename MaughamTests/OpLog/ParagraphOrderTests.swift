@@ -303,6 +303,32 @@ final class ParagraphOrderTests: XCTestCase {
             "Alpha 0.\n\nMine new.\n\nBeta.\n\nPeer new.\n\nGamma.", a, b)
     }
 
+    /// Control (the review's m1): the second callback brings a line the first
+    /// merge had not read when it suspended. The first does not take the
+    /// second's paragraph back out as a deletion. Green with merges serialised
+    /// and without (the load reads the files after the trust hop), so this pins
+    /// the outcome, not the serialisation.
+    func test_control_aSecondMergeBringingMoreDuringTheFirstKeepsBoth() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        b.type("Alpha.", "Alpha.\n\nFirst new.")
+        try await b.flush()
+        try b.send(to: a)
+        try await merge(a) {
+            b.type("Beta.", "Beta.\n\nSecond new.")
+            try await b.flush()
+            try b.send(to: a)
+            try await a.merge()
+        }
+        XCTAssertEqual(
+            a.doc.displayText, "Alpha.\n\nFirst new.\n\nBeta.\n\nSecond new.\n\nGamma.",
+            "A's screen")
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await assertEverywhere(
+            "Alpha.\n\nFirst new.\n\nBeta.\n\nSecond new.\n\nGamma.", a, b)
+    }
+
     // MARK: - What the writer does still reaches every Mac (controls)
 
     private func assertReachesB(

@@ -217,21 +217,42 @@
   "clause_that_reaches_it": "THE WORK — the prose, the screenplay, the thing being created — is protected AT ALL COSTS and is version-controlled: every change to it is retained.",
   "why_in_scope": "A keystroke, a Return, a delete or a reorder in a manuscript is a change to THE WORK. Before the fix a merge threw away the ones made while it was suspended. The claim is that every such change stays in the live text and reaches the op log.",
   "intent_expressed_when": "earlier — RULING-24, ratified before this code changed; the fix keeps an existing promise",
-  "call_path": "another device's line and registry record sync in → NSFilePresenter → Document.handleExternalLogChange → OpLogStore.trust() suspends → the writer types → the merge assigns the state it loaded",
+  "call_path": "another device's line (and registry record) sync in → NSFilePresenter → Document.handleExternalLogChange → OpLogStore.trust() suspends → the writer types → the merge assigns the merged state with the buffer over it, rebased",
+  "violation_or_enhancement": "neither"
+ },
+ {
+  "claim_id": "M9-OL-029",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-24",
+  "clause_that_reaches_it": "THE WORK — the prose, the screenplay, the thing being created — is protected AT ALL COSTS and is version-controlled: every change to it is retained.",
+  "why_in_scope": "Another Mac's paragraph is THE WORK. A line from this Mac that took it out of the text on every Mac, with nobody deleting it, lost it from the manuscript; its words survived only in the log. The claim is that typing never removes, restores or reorders a paragraph the writer did not.",
+  "intent_expressed_when": "earlier — RULING-24, ratified before this code changed; the fix keeps an existing promise",
+  "call_path": "a peer's line syncs in → this Mac's open Document types → BurstScheduler / ⌘S / close → flushBurstNow (waits for a merge in flight) → a burst carrying sequence only for the writer's own order change",
+  "violation_or_enhancement": "neither"
+ },
+ {
+  "claim_id": "M9-OL-030",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-67",
+  "clause_that_reaches_it": "A paragraph that leaves an open chapter because its lines are no longer trusted ... leaves even where this writer typed in it during or just before that change, and the answer is the same whichever came first.",
+  "why_in_scope": "The claim is the ruling's own case, run through the revocation verb with the typing on each side of the merge's suspension.",
+  "intent_expressed_when": "contemporaneous — RULING-67 was ruled for this fix",
+  "call_path": "DocumentStore.revoke → settle → Document.handleExternalLogChange → the load comes back without the revoked ops → rebasedOrder excludes the departed paragraph from 'edited'",
   "violation_or_enhancement": "neither"
  },
  {
   "_summary": {
-   "reached": 20,
-   "complies": 20,
+   "reached": 22,
+   "complies": 22,
    "violates": 0,
    "no_ruling": 4,
-   "total": 24,
-   "coverage": "83%",
+   "total": 26,
+   "coverage": "85%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
-     "M9-OL-028"
+     "M9-OL-028",
+     "M9-OL-029"
     ],
     "RULING-52": [
      "M9-OL-004",
@@ -252,6 +273,9 @@
     ],
     "RULING-64": [
      "M9-OL-018"
+    ],
+    "RULING-67": [
+     "M9-OL-030"
     ],
     "RULING-7": [
      "M9-OL-002",

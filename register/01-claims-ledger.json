@@ -1400,6 +1400,15 @@
         },
         "mechanism_note": "Posture.Verb.editResearch (probed as .typingBurst in the piece, the same line as .restructure). DocumentStore.researchTextRefusal (drawn, for the editor's mounts, which lock the note under one line naming the chapter) and settledResearchTextRefusal (acting: ResearchNoteDoor.write before its read, and update_note before the door). A timer's text stays pending, a flush's is kept as a conflict backup, any other write is not made; each is said once. Callers counted by tripwire 52 (TripwireGrepTests.researchTextRefusalCallers); behaviour pinned by ResearchPostureTests. Issue #156 N3. Since 2026-11-30: deleteResearchItems asks settledResearchRemovalRefusal (the item and every note it holds) before anything moves; a binder row offers no Delete or Move where researchRemovalRefusal answers (over what the act takes from a chapter, ResearchHomes.take's taken and staying, never a note the held Delete or Move lifts out first, homes kept), and a fold row offers no Rename where researchTextRefusal answers; move_research_item asks settledResearchTextRefusal(losing:) over the plan's losing chapters; Versions' Restore is off with the lock line; an inbox promotion and Keep this letter ask settledResearchTextRefusal(forANewNoteIn: scope) before creating; Replace All names a refused chapter once.",
         "amended": "2026-11-30, Denver, in conversation: delete and move-out are covered too (the whole-branch review's I3: a reviewer's Mac could delete a chapter's note, and the assistant's move_research_item could take it out of the chapter). Before the amendment the statement read: 'Rewriting a chapter's Research note text asks the owning chapter's posture. In a narrowed book a reviewer, or their assistant, can read another author's chapter research but not rewrite it, on every route: the editor, update_note, a promotion Rewrite, and every other write through the note door. This is the rule moves and links of research already follow.'"
+      },
+      "RULING-67": {
+        "family": "a departure takes its paragraph (RULING-24's and RULING-20's family)",
+        "verdict": "RULED",
+        "statement": "A paragraph that leaves an open chapter because its lines are no longer trusted (a revocation, a retirement, a registry Restore) leaves even where this writer typed in it during or just before that change, and the answer is the same whichever came first. The writer's typing stays in the chapter's history. Typing in a paragraph another device merely deleted is still kept (RULING-20).",
+        "basis": "Denver, 2026-12-02, in conversation: asked whether a paragraph a revocation removes should stay because the writer typed in it while the change arrived, he answered \"It leaves\".",
+        "ruled_by": "Denver, in conversation",
+        "date": "2026-12-02",
+        "mechanism_note": "Document.handleExternalLogChange: a paragraph the merged order drops that the departed ops would have kept (`leftWithTheirLines`, derived from the loaded ops plus the departed ones) is not kept as 'edited' by rebasedOrder; the pending change is still flushed. Pinned by DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves and test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves; claim M9-OL-030. Hardening batch 3 Task 1d."
       }
     },
     "schema_note": "`warrant` = how well evidenced a claim is. `verdict` = whether the behaviour is WANTED. They are independent: a HIGH-warrant claim can be a DEFECT (well-proven wrong behaviour), and a LOW-warrant claim can be RATIFIED. The Phase 10 regeneration reproduced a defect faithfully because this field did not exist.",
@@ -2290,6 +2299,10 @@
       "RULING-65": {
         "mechanism": "tripwire+test",
         "note": "TripwireGrepTests.test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces (+ planted control) + ResearchPostureTests + PostureTests.test_editResearchAnswersAsRestructureUnderEveryPosture (core)"
+      },
+      "RULING-67": {
+        "mechanism": "test",
+        "note": "DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves"
       }
     }
   },

@@ -2,6 +2,7 @@
 
 - **Date:** 2026-06-09
 - **Status:** Design approved; pre-implementation
+- **Status note (2026-12-02, hardening batch 3 Task 1d):** §4.1 rules 2 (the keyframe floor) and 3 (the first burst after load) are retired. Each restated an order the writer had not changed, and a newer order line takes out every paragraph it omits, so a Mac that had not yet read another's new paragraph dropped it everywhere. A burst now carries `sequence` only for the writer's own ordering change, or on the first burst of a log with no order at all. §4.3 still holds: the bootstrap and every ordering change carry one. T1 now expects nil on the first burst; T6 is re-argued as "no floor" (`SequenceKeyframingTests`). ADR 0016's "lost middle segment" rationale for the floor is given up: a reader missing a segment already gets a quarantine record, and the floor's restatement lost paragraphs in normal sync.
 - **Decision record:** [ADR 0016](../../adr/0016-op-log-growth-without-compaction.md) — compaction/truncation rejected; this spec is the implementation contract for its three mechanisms.
 - **Supersedes:** the roadmap's withdrawn "Op-log compaction" item.
 

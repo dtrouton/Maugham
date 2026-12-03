@@ -3,7 +3,7 @@
 **GENERATED from `register/01-claims-ledger.json` (`_meta.rulings`). Do not hand-edit.**
 Regenerate with `python3 register/scripts/23-generate-rulings.py` after any ruling change.
 
-65 rulings, 4 principles.
+66 rulings, 4 principles.
 
 Every ruling carries its **BASIS** — the reason it was made. The basis is load-bearing:
 applying a ruling to a new case means re-checking the basis, not pattern-matching the
@@ -698,6 +698,14 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *amended:* 2026-11-30, Denver, in conversation: delete and move-out are covered too (the whole-branch review's I3: a reviewer's Mac could delete a chapter's note, and the assistant's move_research_item could take it out of the chapter). Before the amendment the statement read: 'Rewriting a chapter's Research note text asks the owning chapter's posture. In a narrowed book a reviewer, or their assistant, can read another author's chapter research but not rewrite it, on every route: the editor, update_note, a promotion Rewrite, and every other write through the note door. This is the rule moves and links of research already follow.'
 
+### RULING-67 — a departure takes its paragraph (RULING-24's and RULING-20's family)  `RULED`
+
+> A paragraph that leaves an open chapter because its lines are no longer trusted (a revocation, a retirement, a registry Restore) leaves even where this writer typed in it during or just before that change, and the answer is the same whichever came first. The writer's typing stays in the chapter's history. Typing in a paragraph another device merely deleted is still kept (RULING-20).
+
+*basis:* Denver, 2026-12-02, in conversation: asked whether a paragraph a revocation removes should stay because the writer typed in it while the change arrived, he answered "It leaves".
+
+*mechanism note:* Document.handleExternalLogChange: a paragraph the merged order drops that the departed ops would have kept (`leftWithTheirLines`, derived from the loaded ops plus the departed ones) is not kept as 'edited' by rebasedOrder; the pending change is still flushed. Pinned by DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves and test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves; claim M9-OL-030. Hardening batch 3 Task 1d.
+
 ## The enforcement gradient — how each ruling is held
 
 prose → test → tripwire → type → model. A prose-only ruling with LIVE reach is a
@@ -757,6 +765,7 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-63** `test` — ResearchMoverOutsideResearchTests missing-row, partway-failure and restore-refusal pins + TrashCharacterization moveToTrash no-folder pins
 - **RULING-64** `test` — AutosaveOffMainTests.test_anAutosaveCutBetweenTheMirrorAndTheWriteLeavesNoDivergedBackup + LoadDivergenceSnapshotTests.test_anOutsideEditBesideAPendingFileIsStillBackedUpOnce
 - **RULING-65** `tripwire+test` — TripwireGrepTests.test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces (+ planted control) + ResearchPostureTests + PostureTests.test_editResearchAnswersAsRestructureUnderEveryPosture (core)
+- **RULING-67** `test` — DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves
 
 ## Principles — how to judge, not what to decide
 

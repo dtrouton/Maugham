@@ -1834,9 +1834,10 @@ public final class Document {
         // is read, verified and signed; the assistant's and the
         // translator's are not opened at all.
         //
-        // Asked even when there was nothing to emit: an accept's line is not
-        // re-emitted, and it is sealed at this pause all the same. With no
-        // line unsealed it asks the counters and stops.
+        // Asked even when there was nothing to emit: any line written since
+        // the last seal by another verb (an accept, which is no longer
+        // re-emitted; a note or its status) is sealed at this pause all the
+        // same. With no line unsealed it asks the counters and stops.
         do {
             _ = try await opStore.sealChain(docId: docId)
         } catch {
