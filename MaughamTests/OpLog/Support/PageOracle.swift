@@ -83,7 +83,7 @@ struct PageOracle {
     ) rethrows {
         let before = snapshot(mac)
         try act()
-        record(mac, before, file: file, line: line)
+        record(mac, before, restoring: false, file: file, line: line)
     }
 
     /// Wrap ONE asynchronous writer act (a rewind, an accept). Its own name,
@@ -92,9 +92,23 @@ struct PageOracle {
         on mac: SyncMac, file: StaticString = #filePath, line: UInt = #line,
         _ act: () async throws -> Void
     ) async rethrows {
+        try await asyncWriterAct(on: mac, restoring: false, file: file, line: line, act)
+    }
+
+    /// `restoring: true` is ONLY for an act that puts earlier text back (a
+    /// rewind, a restore). A text it brings back that equals an opening text
+    /// or an earlier typed text is not a uniqueness failure: it is recorded
+    /// again as typed by this Mac at this act (earlier records of it are
+    /// dropped), so a later loss of it is reported and attributed here. A
+    /// brand-new text is handled as usual.
+    mutating func asyncWriterAct(
+        on mac: SyncMac, restoring: Bool,
+        file: StaticString = #filePath, line: UInt = #line,
+        _ act: () async throws -> Void
+    ) async rethrows {
         let before = snapshot(mac)
         try await act()
-        record(mac, before, file: file, line: line)
+        record(mac, before, restoring: restoring, file: file, line: line)
     }
 
     private mutating func snapshot(_ mac: SyncMac) -> Before {
@@ -104,7 +118,7 @@ struct PageOracle {
     }
 
     private mutating func record(
-        _ mac: SyncMac, _ before: Before, file: StaticString, line: UInt
+        _ mac: SyncMac, _ before: Before, restoring: Bool, file: StaticString, line: UInt
     ) {
         let after = mac.page()
         let index = acts
@@ -138,15 +152,27 @@ struct PageOracle {
         seenAndReplaced.formUnion(seen)
         // Typed: on the page after, new or changed since before.
         var known = Set(baseline ?? []).union(typed.map(\.text))
+        var put: Set<String> = []
         for p in after where beforeById[p.id] != p.text {
             if known.contains(p.text), !seen.contains(p.text) {
-                XCTFail(
-                    "typed texts must be unique: act \(index) on \(mac.device) typed \(p.text.debugDescription) again",
-                    file: file, line: line)
+                if restoring {
+                    typed.removeAll { $0.text == p.text }
+                } else {
+                    XCTFail(
+                        "typed texts must be unique: act \(index) on \(mac.device) typed \(p.text.debugDescription) again",
+                        file: file, line: line)
+                }
             }
             known.insert(p.text)
+            put.insert(p.text)
             typed.append(Typed(mac: mac.device, text: p.text, act: index))
         }
+        // What this act PUT on the page (a restored text, or one whose id
+        // changed) is on a writer's screen again by a writer's act: its old
+        // excuse is withdrawn, so a later silent loss of it is reported. Only
+        // what the act put there: a text merely still showing on an unsynced
+        // screen keeps the excuse another writer earned by replacing it.
+        seenAndReplaced.subtract(put)
     }
 
     /// A test seam: a typed version no screen ever showed, so a check that

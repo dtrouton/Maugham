@@ -5,7 +5,7 @@ import XCTest
 /// The page oracle (`Support/PageOracle.swift`) on hand-written scripts: what
 /// it calls clean, what it calls a loss, and two pins of today's behaviour
 /// (RULING-68's resurrection is clean; two edits to one paragraph lose one).
-/// Measured 2026-12-04 (fix round 1): 1.6 s for the thirteen tests alone;
+/// Measured 2026-12-04 (fix round 2): 1.8 s for the sixteen tests alone;
 /// 1.1 s of it is the first `XCTExpectFailure`'s one-off cost, the rest
 /// 0.02-0.07 s each.
 @MainActor
@@ -205,6 +205,71 @@ final class PageOracleTests: XCTestCase {
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
         XCTAssertEqual(report.shownTwice, 1)
+    }
+
+    /// A rewind puts the opening text back: not refused as a repeat.
+    func test_aRewindRestoringAnEarlierTextIsNotRefused() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        let early = try await tip(a)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        try await a.flush()
+        try await oracle.asyncWriterAct(on: a, restoring: true) {
+            _ = try await a.doc.restoreToOp(opId: early)
+        }
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta."])
+        try await rig.settle()
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(report.shownTwice, 0)
+    }
+
+    /// After the rewind, "Alpha." no longer stands excused by the act that
+    /// once replaced it: an unwatched hand taking it off is reported, and
+    /// attributed to the rewind.
+    func test_aLossAfterARewindIsReported() async throws {
+        let rig = try await book()
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        let early = try await tip(a)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        try await a.flush()
+        try await oracle.asyncWriterAct(on: a, restoring: true) {
+            _ = try await a.doc.restoreToOp(opId: early)
+        }
+        try await rig.settle()
+        b.type("Alpha.", "Alpha gone.")   // unwatched: no writer saw it go
+        try await rig.settle()
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [
+            PageOracle.Violation(kind: .leftThePage, mac: "mac-a", text: "Alpha.", act: 1),
+        ])
+    }
+
+    /// An unsynced screen still showing a replaced text does not withdraw the
+    /// excuse: only what an act puts on the page does.
+    func test_aStaleScreenKeepsAnotherWritersExcuse() async throws {
+        let rig = try await book()
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        try await rig.exchange(a, b)
+        oracle.type(on: b, "Alpha one.", "Alpha two.")
+        oracle.type(on: a, "Beta.", "Beta one.")   // A still shows "Alpha one."
+        try await rig.settle()
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(a.page().map(\.text), ["Alpha two.", "Beta one."])
+    }
+
+    private func tip(_ mac: SyncMac) async throws -> String {
+        try await mac.flush()
+        let last = try await mac.doc.opLog().last?.opId
+        return try XCTUnwrap(last)
     }
 
     private static func matching(_ phrase: String) -> XCTExpectedFailure.Options {
