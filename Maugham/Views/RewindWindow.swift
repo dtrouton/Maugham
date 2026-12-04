@@ -322,8 +322,7 @@ struct RewindWindow: View {
 
     /// What the window says when the restore door refused a press the sheet
     /// offered before a demotion reached it.
-    static let refusedRestoreSentence =
-        "This Mac may not change this text, so it was left as it was."
+    static let refusedRestoreSentence = Document.PostureRefusal.textNotPermittedSentence
 
     // MARK: - Logic
 

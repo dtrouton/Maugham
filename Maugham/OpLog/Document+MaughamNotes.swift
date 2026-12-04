@@ -31,7 +31,6 @@ extension Document {
     }
 
     static let keptResponse = "Kept the version on the page."
-    static let usedTheOtherResponse = "Used the other version."
 
     /// Maugham's notes on this document, newest first. Memoised; the memo is
     /// cleared with `restoreStandingMemo`, at every site that assigns or
@@ -84,20 +83,32 @@ extension Document {
     /// ordinary change typed over what stands (`setParagraph`, flushed: a
     /// told-rule `typingBurst` whose `prior` is the standing text, so it
     /// replaces nothing unseen). The note then ceases: its words stand again,
-    /// so the log works out no record and no note (ruling R5), and no stet is
-    /// written — there is nothing left for one to name. One ⌘Z types the
-    /// standing text back the same way, which brings the same note back open.
+    /// so the log works out no record and no note (ruling R5), and a later
+    /// change to them leaves none either (ruling R6). No stet is written:
+    /// there is nothing left for one to name. One ⌘Z types the standing text
+    /// back the same way, which brings the same note back open.
     ///
     /// Refused with `.pageMovedOn` unless the page — the log's
     /// (`canUseTheOther`) and the live paragraph's, unsaved typing included —
     /// still shows the version that replaced it. Behind the disposition door
-    /// and the text door (`mayWriteItsText`, the stamp `setParagraph` asks).
-    public func useTheOther(noteId id: String, undoManager: UndoManager?) async throws {
+    /// and the text's two doors: the stamp (`mayWriteItsText`, what
+    /// `setParagraph` asks) and the window's yield-aware `mayWrite` (#79),
+    /// asked again by ⌘Z and ⇧⌘Z. A refused text write says the restore
+    /// door's sentence (`PostureRefusal.Cause.textNotPermitted`).
+    ///
+    /// The ⌘Z is registered before the flush: if the flush throws, the words
+    /// are on the page and in the pending buffer (the next burst writes
+    /// them), and ⌘Z still puts the standing text back.
+    public func useTheOther(
+        noteId id: String, undoManager: UndoManager?,
+        mayWrite: (@MainActor () -> Bool)? = nil
+    ) async throws {
         try requireWritable("useTheOther")
         try requireDispositionPermitted(.annotationStet)
         guard mayWriteItsText else {
-            throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text")
+            throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
         }
+        try Self.requireYieldAwareWrite(mayWrite, kind: .typingBurst, cause: .textNotPermitted)
         let memo = maughamNoteMemo()
         guard let note = memo.notes.first(where: { $0.id == id }),
               let replaced = memo.replacedRaw[id]
@@ -114,7 +125,6 @@ extension Document {
         if let um = undoManager, !um.isUndoing, !um.isRedoing { um.removeAllActions() }
         _undoCoherentApplyPending = true
         setParagraph(id: pid, text: replaced)
-        try await flushBurstNow()
 
         OpUndoRegistrar.register(
             undoManager, actionName: "Use The Other", target: self,
@@ -126,14 +136,15 @@ extension Document {
                     return
                 }
                 // Registered while this Mac could answer and write here; a
-                // demotion may have landed since. Said, not swallowed.
+                // demotion or the window's yield may have landed since. Said,
+                // not swallowed.
                 do {
                     try doc.requireDispositionPermitted(.annotationStet)
                 } catch {
                     doc.declineUndo(.notPermitted)
                     return
                 }
-                guard doc.mayWriteItsText else {
+                guard doc.mayWriteItsText, mayWrite?() ?? true else {
                     doc.declineUndo(.notPermitted)
                     return
                 }
@@ -142,8 +153,11 @@ extension Document {
                 await doc.refusingLoudly { try await doc.flushBurstNow() }
             },
             redo: { [weak undoManager] doc in
-                await doc.refusingLoudly { try await doc.useTheOther(noteId: id, undoManager: undoManager) }
+                await doc.refusingLoudly {
+                    try await doc.useTheOther(noteId: id, undoManager: undoManager, mayWrite: mayWrite)
+                }
             })
+        try await flushBurstNow()
     }
 
     // MARK: - Reopen

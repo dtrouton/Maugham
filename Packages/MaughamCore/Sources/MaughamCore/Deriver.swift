@@ -17,6 +17,9 @@ private let deriverLog = Logger(
 /// not what stood. Recorded by the fold on lines at `Op.toldOrderRule` or
 /// above, for typing and accepts only; the change itself is applied as
 /// always. A later change that starts from the replaced words lapses it.
+/// Owed only while the replaced words are off the page (ruling R5); once
+/// they stand again, a change that replaces them drops the record for good,
+/// unless it puts the replacing version back (ruling R6).
 public struct ReplacedVersion: Equatable, Sendable {
     /// The paragraph on the page: an original's id, never a re-mint copy's.
     public let paragraphId: String

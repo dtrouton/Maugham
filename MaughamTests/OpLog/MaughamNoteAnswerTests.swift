@@ -195,6 +195,115 @@ final class MaughamNoteAnswerTests: XCTestCase {
         XCTAssertEqual(a.doc.maughamNotes(), [])
     }
 
+    /// Fix round 1, Critical 1 (ruling R6): after Use The Other, an ordinary
+    /// edit of the paragraph — on either Mac — raises no note, open or
+    /// settled.
+    func test_anEditAfterUseTheOtherRaisesNoNoteOnEitherMac() async throws {
+        let (rig, a, b, n) = try await collision()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: nil)
+        try await rig.settle()
+        for (writer, words) in [(a, " Revised by A."), (b, " And by B.")] {
+            let now = try XCTUnwrap(writer.page().first?.text)
+            writer.type(now, now + words)
+            try await writer.flush()
+            try await rig.settle()
+            for mac in [a, b] {
+                XCTAssertEqual(mac.page().first?.id, n.paragraphId, "premise: the same paragraph")
+                XCTAssertEqual(mac.doc.maughamNotes(), [], "\(mac.device) after \(writer.device)'s edit")
+            }
+        }
+        XCTAssertEqual(a.page().map(\.text), [n.replacedText + " Revised by A. And by B.", "Beta."])
+    }
+
+    /// Fix round 1, Important 1: a Mac whose window has yielded the hand is
+    /// refused, says the text door's sentence, and writes nothing.
+    func test_aWindowThatHasYieldedIsRefusedAndWritesNothing() async throws {
+        let (_, a, _, n) = try await collision()
+        let count = a.doc._opLogMirror.count
+        let text = a.doc.displayText
+        do {
+            try await a.doc.useTheOther(noteId: n.id, undoManager: nil, mayWrite: { false })
+            XCTFail("not refused")
+        } catch let refusal as Document.PostureRefusal {
+            XCTAssertEqual(refusal.errorDescription, "This Mac may not change this text, so it was left as it was.")
+            XCTAssertEqual(refusal.errorDescription, RewindWindow.refusedRestoreSentence, "the restore door's words")
+        }
+        try await a.flush()
+        XCTAssertEqual(a.doc._opLogMirror.count, count)
+        XCTAssertEqual(a.doc.displayText, text)
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+    }
+
+    /// ⌘Z and ⇧⌘Z ask the window again: a yield that began after the press
+    /// declines the undo, and the page keeps the other version.
+    func test_theUndoAsksTheWindowAgain() async throws {
+        let (_, a, _, n) = try await collision()
+        var mayWrite = true
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um, mayWrite: { mayWrite })
+        mayWrite = false
+        let count = a.doc._opLogMirror.count
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        try await a.flush()
+        XCTAssertEqual(a.page().map(\.text), [n.replacedText, "Beta."])
+        XCTAssertEqual(a.doc._opLogMirror.count, count)
+        XCTAssertEqual(a.doc.maughamNotes(), [])
+    }
+
+    /// Minor: a flush that throws leaves the other version on the page and
+    /// in the pending buffer, with its ⌘Z registered.
+    func test_aFlushThatThrowsStillLeavesItsUndo() async throws {
+        struct InjectedDiskError: Error {}
+        let (_, a, _, n) = try await collision()
+        let um = UndoManager()
+        a.doc.opStore.appendFailureForTesting = InjectedDiskError()
+        do {
+            try await a.doc.useTheOther(noteId: n.id, undoManager: um)
+            XCTFail("the flush did not throw")
+        } catch is InjectedDiskError {}
+        a.doc.opStore.appendFailureForTesting = nil
+        XCTAssertEqual(a.page().map(\.text), [n.replacedText, "Beta."], "the words are on the page")
+        XCTAssertEqual(um.undoActionName, "Use The Other")
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        try await a.flush()
+        XCTAssertEqual(a.page().map(\.text), [n.standingText, "Beta."])
+        XCTAssertEqual(a.doc.maughamNotes(), [n], "the same note, open")
+    }
+
+    /// Fix round 1 (c): the collision through an Edit Anyway copy (a re-mint
+    /// on a third Mac). The note names the paragraph on the page, and its id
+    /// is the same on both Macs.
+    func test_aCollisionThroughAReMintedCopyIsOneNoteOnBothMacs() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "MaughamNoteCopy")
+        self.rig = rig
+        let a = rig.macs[0]
+        try await a.doc.performAutosave()   // the clean render: no anchors to keep
+        let c = try rig.reMintedCopy(of: a, device: "mac-c")
+        try await c.open()
+        XCTAssertNotEqual(c.page().first?.id, a.page().first?.id, "premise: the copy re-minted its ids")
+        a.type("Alpha.", "Alpha from A.")
+        try await a.flush()
+        c.type("Alpha.", "Alpha from C.")
+        try await c.flush()
+        for _ in 0..<3 {
+            try a.send(to: c); try c.send(to: a)
+            try await a.merge(); try await c.merge()
+            try await a.flush(); try await c.flush()
+        }
+        let onA = a.doc.maughamNotes()
+        let onC = c.doc.maughamNotes()
+        let cPage = c.page()
+        await c.doc.close()
+        XCTAssertEqual(onA.count, 1, "\(a.page())")
+        XCTAssertEqual(onA, onC)
+        let note = try XCTUnwrap(onA.first)
+        XCTAssertEqual(Set([note.replacedText, note.standingText]), ["Alpha from A.", "Alpha from C."])
+        XCTAssertEqual(a.page().first?.id, note.paragraphId, "A's page")
+        XCTAssertEqual(cPage.first?.id, note.paragraphId, "C's page: \(cPage)")
+    }
+
     // MARK: - Reopen
 
     func test_reopenAfterKeepThisOpensItAndUndoSettlesItAgain() async throws {

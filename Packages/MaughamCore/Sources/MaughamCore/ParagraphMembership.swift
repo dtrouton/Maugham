@@ -64,8 +64,11 @@ final class DeriveCost {
 ///   (`ReplacedVersion`) and lapses an open record whose words are its
 ///   `prior`. If the standing words were typed on top of the change's own
 ///   (their writer's `prior` is its `next`, RULING-70 amended), the change
-///   is not applied and records nothing. At the end, records for
-///   non-members, or whose words stand again (ruling R5), are dropped.
+///   is not applied and records nothing. A change applied over replaced
+///   words that stand again drops their record, unless it puts the
+///   replacing version back (ruling R6: a later act replaced them; any line
+///   kind or rule). At the end, records for non-members, or whose words
+///   stand again (ruling R5), are dropped.
 ///
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
@@ -180,7 +183,8 @@ struct ParagraphMembership {
     /// otherwise): what the standing version was typed on top of.
     private var writerPrior: [String?] = []
     /// Versions replaced unseen and not lapsed, by slot (`ReplacedVersion`).
-    private var open: [Int: [(record: ReplacedVersion, visible: String)]] = [:]
+    /// `visible` is the replaced words', `replacing` the replacing change's.
+    private var open: [Int: [(record: ReplacedVersion, visible: String, replacing: String)]] = [:]
 
     /// The newest counted order line, as written (aliases unread).
     private var sequence: [String] = []
@@ -321,7 +325,7 @@ struct ParagraphMembership {
         let record = ReplacedVersion(
             paragraphId: ids[k], replacedText: texts[k], replaced: latest[k],
             replacedBy: opId, replacingText: change.next)
-        open[k, default: []].append((record, standing))
+        open[k, default: []].append((record, standing, next))
         return (next, nil)
     }
 
@@ -361,6 +365,13 @@ struct ParagraphMembership {
         texts[k] = next
         let v = visible ?? Deriver.visibleText(next)
         if visibles[k] != v {
+            // Ruling R6: replaced words that stand again and are now changed
+            // were replaced by a later act; their record goes, unless this
+            // change puts the replacing version back (the collision stands).
+            if open[k] != nil {
+                let standing = visibles[k]
+                open[k]!.removeAll { $0.visible == standing && $0.replacing != v }
+            }
             visibles[k] = v
             latest[k] = opId
             writerPrior[k] = prior

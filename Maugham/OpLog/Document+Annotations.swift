@@ -1537,7 +1537,16 @@ extension Document {
             /// later-sorting withdrawals, so it is never said about a note
             /// that was not hers to restore.
             case deletedAgainElsewhere
+            /// **This Mac may not change this text** (told-not-silent plan 2,
+            /// Use The Other): a text write refused by the stamp or the
+            /// window's yield, said in the restore door's words
+            /// (`RewindWindow.refusedRestoreSentence`), never an op kind's.
+            case textNotPermitted
         }
+
+        /// A refused text write's sentence, verbatim — the restore door's.
+        static let textNotPermittedSentence =
+            "This Mac may not change this text, so it was left as it was."
 
         /// The skew case's sentence (P3 plan 3 Task 5), verbatim.
         static let deletedAgainElsewhereSentence =
@@ -1548,6 +1557,8 @@ extension Document {
             switch cause {
             case .deletedAgainElsewhere:
                 return Self.deletedAgainElsewhereSentence
+            case .textNotPermitted:
+                return Self.textNotPermittedSentence
             case .notPermitted:
                 return "this Mac may not write \(kind.rawValue) here, "
                     + "so \(leftAsItWas) was left as it was"
@@ -1558,12 +1569,15 @@ extension Document {
     /// **The host's half of a text-writing disposition** (#79): `mayWrite` is
     /// the window's yield-aware posture (`.writeText`), handed in because this
     /// file may not ask the posture (tripwire 51). `nil` asks nothing.
+    /// `cause` is what the refusal says: the default keeps a suggestion's
+    /// sentence as it was; Use The Other passes `.textNotPermitted`.
     internal static func requireYieldAwareWrite(
-        _ mayWrite: (@MainActor () -> Bool)?, kind: OpKind
+        _ mayWrite: (@MainActor () -> Bool)?, kind: OpKind,
+        cause: PostureRefusal.Cause = .notPermitted
     ) throws {
         if let mayWrite, !mayWrite() {
             throw PostureRefusal(
-                kind: kind, leftAsItWas: "the text",
+                kind: kind, leftAsItWas: "the text", cause: cause,
                 undoDecline: .suggestionNotPermitted)
         }
     }

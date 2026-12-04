@@ -233,6 +233,69 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
+    // MARK: - Ruling R6: replaced words put back and then changed
+
+    /// The record the collision makes: A's words, replaced by B's.
+    private var collisionRecord: ReplacedVersion {
+        ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                        replacedBy: u(3), replacingText: "One B.")
+    }
+
+    private func assertEveryOrder(_ ops: [Op], _ want: [ReplacedVersion],
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        for derive in both {
+            XCTAssertEqual(derive(ops).replaced, want, file: file, line: line)
+            for rotation in 1..<ops.count {
+                let shuffled = Array(ops[rotation...] + ops[..<rotation]).reversed()
+                XCTAssertEqual(derive(Array(shuffled)), derive(ops), "rotation \(rotation)", file: file, line: line)
+            }
+        }
+    }
+
+    /// Use The Other (a told change from B's words to A's), then an ordinary
+    /// edit of A's words: they were on the page and a later act replaced
+    /// them, so the collision is owed nothing.
+    func test_R6_theOtherVersionChosenThenEditedLeavesNoRecord() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, changes: [("pppp", "One A.", "One A, revised.")])]
+        assertEveryOrder(ops, [])
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One A, revised."])
+    }
+
+    /// The same, from another device that had seen A's words: the same.
+    func test_R6_anEditFromAnotherDeviceThatSawTheChoiceLeavesNoRecord() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, device: "mac-b", changes: [("pppp", "One A.", "One A, by B.")])]
+        assertEveryOrder(ops, [])
+    }
+
+    /// ⌘Z of Use The Other puts B's words back: the collision stands as it
+    /// was, and its record returns unchanged.
+    func test_R6_puttingTheReplacingVersionBackKeepsTheRecord() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, changes: [("pppp", "One A.", "One B.")])]
+        assertEveryOrder(ops, [collisionRecord])
+    }
+
+    /// A checkpoint restore puts A's words back; a told edit of them then
+    /// leaves no record.
+    func test_R6_aRestoreOfTheReplacedWordsThenAnEditLeavesNoRecord() {
+        let ops = collision() + [line(4, .checkpointRestore, changes: [("pppp", "One B.", "One A.")], rule: nil),
+                                 line(5, changes: [("pppp", "One A.", "One A2.")])]
+        assertEveryOrder(ops, [])
+    }
+
+    /// A peer that never saw the choice types from B's words over A's: A's
+    /// words are replaced unseen again, by C's — one record, about that.
+    func test_R6_anUnseenChangeOverTheChoiceRecordsOnlyItself() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, device: "mac-c", changes: [("pppp", "One B.", "One C.")])]
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(4),
+                            replacedBy: u(5), replacingText: "One C.")
+        ])
+    }
+
     func test_theRecordsAreIndependentOfInputOrder() {
         let ops = collision()
         let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
