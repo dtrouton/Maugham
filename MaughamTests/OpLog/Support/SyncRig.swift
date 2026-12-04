@@ -2,11 +2,11 @@ import XCTest
 @testable import MaughamCore
 @testable import Maugham
 
-/// The sync rig: several Macs on one book, each a project folder with its own
-/// `Document` on its own device stream. Sync is a copy of one Mac's own op-log
-/// files into another's folder, then the presenter's call
-/// (`handleExternalLogChange`). Lifted out of `ParagraphOrderTests` so the
-/// page oracle's suites share it.
+// The sync rig: several Macs on one book, each a project folder with its own
+// `Document` on its own device stream. Sync is a copy of one Mac's own op-log
+// files into another's folder, then the presenter's call
+// (`handleExternalLogChange`). Lifted out of `ParagraphOrderTests` so the
+// page oracle's suites share it.
 
 enum SyncRigError: Error { case didNotSettle }
 
@@ -67,6 +67,17 @@ final class SyncMac {
             .joined(separator: "\n\n")
     }
 
+    /// This Mac's `.maugham/ops` files, by name, with their sizes.
+    func opLogFiles() -> [(name: String, size: Int)] {
+        let ops = dir.appendingPathComponent(".maugham/ops")
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: ops.path)) ?? []).sorted()
+        return names.map { name in
+            let size = (try? FileManager.default.attributesOfItem(
+                atPath: ops.appendingPathComponent(name).path)[.size] as? Int) ?? -1
+            return (name: name, size: size ?? -1)
+        }
+    }
+
     /// The screen's paragraphs, in order, as the writer reads them.
     func page() -> [(id: String, text: String)] {
         doc.sequence.map { (id: $0, text: Deriver.visibleText(doc.paragraphs[$0] ?? "")) }
@@ -115,18 +126,27 @@ final class SyncRig {
         try await b.merge()
     }
 
-    /// Every Mac flushes, sends to every other and merges, until a pass
-    /// changes no Mac's page.
+    /// Every Mac flushes, sends to every other and merges, until two passes in
+    /// a row change no Mac's page and no Mac's op-log files (names and sizes).
+    /// The logs count as well as the pages: a merge can write lines that
+    /// change no screen, and those lines wait for the next flush and send. Two
+    /// quiet passes, because the last pass's merges can emit lines only the
+    /// next flush sends. Macs that still disagree on the page are not an
+    /// error here: that is the oracle's finding to report.
     func settle() async throws {
-        func snapshot() -> [[String]] {
-            macs.map { $0.page().flatMap { [$0.id, $0.text] } }
+        func state() -> [[String]] {
+            macs.map { mac in
+                mac.page().flatMap { [$0.id, $0.text] } + mac.opLogFiles().map { "\($0.name):\($0.size)" }
+            }
         }
-        for _ in 0..<6 {
-            let before = snapshot()
+        var quiet = 0
+        for _ in 0..<10 {
+            let before = state()
             for mac in macs { try await mac.flush() }
             for mac in macs { for other in macs where other !== mac { try mac.send(to: other) } }
             for mac in macs { try await mac.merge() }
-            if snapshot() == before { return }
+            quiet = state() == before ? quiet + 1 : 0
+            if quiet == 2 { return }
         }
         throw SyncRigError.didNotSettle
     }
