@@ -140,10 +140,13 @@ extension Document {
         let roots = pending.map { aliases[$0] ?? $0 }.filter { seen.insert($0).inserted }
         var order = roots
         if basisStale {
-            // A change with no `prior` stays placed too: a merge's rebase
-            // gives one to a paragraph the peer took out while the writer
-            // typed in it (RULING-68), and an older reader keeps it only by
-            // its name in this order.
+            // A change with no `prior` is a paragraph the writer made (a
+            // Return, a paste), placed like one no line gave text. A merge's
+            // rebase keeps the `prior` the writer typed over (told-not-silent
+            // Part 2), so a paragraph the peer took out while the writer typed
+            // in it (RULING-68) is not "made": the recovery burst's text
+            // brings it back in play, placed by membership
+            // (`MergeTypingTests.test_crash…KeepsTheWords`).
             let made = Set(changes.filter { $0.prior == nil || !givenText.contains($0.paragraphId) }
                 .map { aliases[$0.paragraphId] ?? $0.paragraphId })
             order = rebasedOrder(

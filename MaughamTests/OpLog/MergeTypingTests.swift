@@ -295,6 +295,74 @@ final class MergeTypingTests: XCTestCase {
         XCTAssertEqual(derived.replaced, [])
     }
 
+    /// The peer takes Beta out by a step-2 line witnessing the text the writer
+    /// is typing over.
+    private func peerRemovesBeta() async throws -> String {
+        let s = doc.sequence
+        let logged = try await OpLogStore(projectURL: dir).load(docId: doc.docId)
+        let witness = try XCTUnwrap(Deriver.deriveWithSequenceFallback(ops: logged).latestChange[s[1]])
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: doc.docId, at: Date(),
+            device: "peer-mac", session: "peer", kind: .typingBurst,
+            changes: [], sequence: [s[0], s[2]], provenance: nil
+        ).markedStepTwo(removed: [.init(paragraphId: s[1], witness: witness)]))
+        return s[1]
+    }
+
+    /// The crash in the window between the merge's rebase and its closing
+    /// burst. Typing is pending in Beta, which the peer took out; the merge
+    /// has rebased (the entry keeps `prior: "Beta."`) and the autosave's mirror
+    /// is written with the merged basis, then the app dies before the burst.
+    /// The folder is copied as it stands at the burst's append, and the mirror
+    /// written into the copy exactly as `Document`'s autosave writes it. The
+    /// reload recovers the words, in Beta's place.
+    func test_crashBetweenTheMergesRebaseAndItsBurstKeepsTheWords() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = try await peerRemovesBeta()
+        type("Beta.", "Beta typed.")
+        let crash = TestTemp.root.appendingPathComponent("MergeTypingCrash-\(UUID().uuidString)")
+        let doc = doc!, dir = dir!
+        var captured: (changes: [Op.ParagraphChange], sequence: [String], basis: String?)?
+        doc.opStore.beforeChainedAppendForTesting = {
+            guard captured == nil else { return }
+            MainActor.assumeIsolated {
+                captured = (doc.pending.snapshot(), doc.sequence, doc.currentFoldBasis)
+            }
+            try? FileManager.default.copyItem(at: dir, to: crash)
+        }
+        try await doc.handleExternalLogChange()
+        let window = try XCTUnwrap(captured, "premise: the merge's burst appended")
+        XCTAssertEqual(window.changes, [.init(paragraphId: beta, prior: "Beta.", next: "Beta typed.")],
+                       "premise: the rebase kept the prior")
+        XCTAssertTrue(window.sequence.contains(beta), "premise: the live order keeps Beta")
+        let mirror = PendingBuffer(projectURL: crash, docId: doc.docId, device: "m")
+        for c in window.changes { mirror.recordChange(paragraphId: c.paragraphId, prior: c.prior, next: c.next) }
+        mirror.setSequence(window.sequence, basis: window.basis)
+        try await mirror.flushToDisk()
+
+        let reloaded = try await Document.load(
+            url: crash.appendingPathComponent("manuscript/c1.md"), device: "m", session: "crash", presenter: nil)
+        XCTAssertEqual(reloaded.displayText, "Alpha.\n\nBeta typed.\n\nLast.")
+        XCTAssertEqual(reloaded.sequence[1], beta, "Beta in its place")
+        await reloaded.close()
+    }
+
+    /// The nearer shape, with a stale basis: the mirror was written before the
+    /// merge (so its entry holds `prior: "Beta."`, as before this change), the
+    /// peer's removal synced in, and the app died before any merge ran.
+    func test_crashWithTypingThePeersRemovalNeverReachedKeepsTheWords() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let url = doc.url
+        type("Beta.", "Beta typed.")
+        doc.pending.setSequence(doc.sequence, basis: doc.currentFoldBasis)
+        try await doc.pending.flushToDisk()
+        let beta = try await peerRemovesBeta()
+        let reloaded = try await Document.load(url: url, device: "m", session: "crash", presenter: nil)
+        XCTAssertEqual(reloaded.displayText, "Alpha.\n\nBeta typed.\n\nLast.")
+        XCTAssertEqual(reloaded.sequence[1], beta, "Beta in its place")
+        await reloaded.close()
+    }
+
     /// Control: a paragraph nobody typed in goes as the peer says.
     func test_load_aPeersDeletionStandsBesideTyping() async throws {
         try await open("Alpha.\n\nBeta.")
