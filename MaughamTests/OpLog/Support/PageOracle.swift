@@ -14,7 +14,13 @@ import XCTest
 ///   typed text would let one copy excuse the other's loss. An act that types
 ///   such a text fails, unless the same act also replaced that text (a move
 ///   whose ids change stays legal; through `SyncMac.type` an unchanged
-///   paragraph keeps its id, so today that exemption is belt and braces). Generators stamp each version with a token.
+///   paragraph keeps its id, so today that exemption is belt and braces).
+///   Generators stamp each version with a token. A restoring act
+///   (`asyncWriterAct(on:restoring:_:)`) may bring an earlier text back, but
+///   fails if that text then shows twice on its page.
+/// - `shownTwice` counts the settled page's texts that show more often than
+///   allowed: as often as the book began with them, and a typed text once,
+///   however many records it has.
 /// - **Only a writer's own act is wrapped**: typing (`type(on:_:_:)`, the form
 ///   to use), a rewind, an accept. A crash, flush, send or merge inside the
 ///   closure would excuse whatever it takes off the page as "seen and
@@ -156,6 +162,13 @@ struct PageOracle {
         for p in after where beforeById[p.id] != p.text {
             if known.contains(p.text), !seen.contains(p.text) {
                 if restoring {
+                    // Restored, not repeated: but one copy on the page only,
+                    // or one copy would cover the other's loss.
+                    if after.filter({ $0.text == p.text }).count > 1, !put.contains(p.text) {
+                        XCTFail(
+                            "a restore may not leave its text on the page twice: act \(index) on \(mac.device) restored \(p.text.debugDescription)",
+                            file: file, line: line)
+                    }
                     typed.removeAll { $0.text == p.text }
                 } else {
                     XCTFail(
@@ -211,11 +224,14 @@ struct PageOracle {
             violations.append(Violation(kind: .leftThePage, mac: t.mac, text: t.text, act: t.act))
         }
 
-        // Shown twice: texts on the page more often than the book began with
-        // them plus the times writers typed them.
+        // Shown twice: texts on the page more often than allowed. A text may
+        // show as often as the book began with it, and a typed text once,
+        // however many records it has (an id-only change or a restore adds
+        // a record, never a second copy): uniqueness makes once the most any
+        // writer can legitimately type a text.
         var allowed: [String: Int] = [:]
         for text in baseline ?? [] { allowed[text, default: 0] += 1 }
-        for t in typed { allowed[t.text, default: 0] += 1 }
+        for t in typed { allowed[t.text] = max(allowed[t.text] ?? 0, 1) }
         var shown: [String: Int] = [:]
         for text in page { shown[text, default: 0] += 1 }
         let shownTwice = shown.filter { $0.value > allowed[$0.key, default: 0] }.count

@@ -5,7 +5,7 @@ import XCTest
 /// The page oracle (`Support/PageOracle.swift`) on hand-written scripts: what
 /// it calls clean, what it calls a loss, and two pins of today's behaviour
 /// (RULING-68's resurrection is clean; two edits to one paragraph lose one).
-/// Measured 2026-12-04 (fix round 2): 1.8 s for the sixteen tests alone;
+/// Measured 2026-12-04 (fix round 3): 1.9 s for the nineteen tests alone;
 /// 1.1 s of it is the first `XCTExpectFailure`'s one-off cost, the rest
 /// 0.02-0.07 s each.
 @MainActor
@@ -264,6 +264,57 @@ final class PageOracleTests: XCTestCase {
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
         XCTAssertEqual(a.page().map(\.text), ["Alpha two.", "Beta one."])
+    }
+
+    /// A "restore" that leaves its text beside an untouched copy is refused.
+    func test_aRestoreThatLeavesItsTextTwiceIsRefused() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        XCTExpectFailure("two Alpha. paragraphs", options: Self.matching("a restore may not leave its text on the page twice"))
+        await oracle.asyncWriterAct(on: a, restoring: true) { a.type("Beta.", "Alpha.") }
+    }
+
+    /// A rewind of an opening text, and nothing after it: the text is on the
+    /// page once, and allowed once.
+    func test_aRestoredOpeningTextIsNotShownTwice() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        let early = try await tip(a)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        try await a.flush()
+        try await oracle.asyncWriterAct(on: a, restoring: true) {
+            _ = try await a.doc.restoreToOp(opId: early)
+        }
+        try await rig.settle()
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(report.shownTwice, 0)
+    }
+
+    /// After that rewind, an unwatched hand copies the opening text into a
+    /// second paragraph: the duplicate is counted (the restore's record does
+    /// not raise what the opening text is allowed).
+    func test_aDuplicateOfARestoredOpeningTextIsShownTwice() async throws {
+        let rig = try await book()
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        let early = try await tip(a)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        try await a.flush()
+        try await oracle.asyncWriterAct(on: a, restoring: true) {
+            _ = try await a.doc.restoreToOp(opId: early)
+        }
+        try await rig.settle()
+        b.type("Beta.", "Alpha.")   // unwatched, on purpose
+        try await rig.settle()
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Alpha."])
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.shownTwice, 1)
     }
 
     private func tip(_ mac: SyncMac) async throws -> String {
