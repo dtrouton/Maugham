@@ -3,11 +3,13 @@ import XCTest
 @testable import Maugham
 
 /// The page oracle (`Support/PageOracle.swift`) on hand-written scripts: what
-/// it calls clean, what it calls a loss, and two pins of today's behaviour
-/// (RULING-68's resurrection is clean; two edits to one paragraph lose one).
-/// Measured 2026-12-04 (fix round 4): 0.8-1.9 s for the twenty tests alone;
-/// the first `XCTExpectFailure` sometimes costs a one-off 1.1 s, the rest
-/// 0.02-0.07 s each.
+/// it calls clean, what it calls a loss (a typed version, or an opening
+/// paragraph nobody typed in), and two pins of today's behaviour (RULING-68's
+/// resurrection is clean; two edits to one paragraph lose one).
+/// Measured 2026-12-04 (final fix wave): 2.9 s for the twenty-three tests
+/// (per-test sum, run beside the property suite); the first
+/// `XCTExpectFailure` sometimes costs a one-off 1.1-1.3 s, the rest
+/// 0.02-0.15 s each.
 @MainActor
 final class PageOracleTests: XCTestCase {
 
@@ -197,7 +199,7 @@ final class PageOracleTests: XCTestCase {
     }
 
     /// A text on the page that no watched writer typed is shown more often
-    /// than it was typed.
+    /// than it was typed; the opening text it replaced, unseen, left the page.
     func test_aTextNoWatchedWriterTypedCountsAsShownTwice() async throws {
         let rig = try await book()
         let b = rig.macs[1]
@@ -206,8 +208,56 @@ final class PageOracleTests: XCTestCase {
         b.type("Beta.", "Beta stray.")   // unwatched, on purpose
         try await rig.settle()
         let report = try await oracle.check(rig)
-        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(report.violations, [
+            PageOracle.Violation(kind: .leftThePage, mac: "opening", text: "Beta.", act: -1),
+        ])
         XCTAssertEqual(report.shownTwice, 1)
+    }
+
+    /// An opening paragraph nobody typed in is the writer's words too: an
+    /// unwatched hand deleting it is a loss.
+    func test_anOpeningParagraphThatVanishesUnseenIsReported() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        a.type("\n\nBeta.", "")   // unwatched, on purpose
+        try await rig.settle()
+        XCTAssertEqual(a.page().map(\.text), ["Alpha."])
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [
+            PageOracle.Violation(kind: .leftThePage, mac: "opening", text: "Beta.", act: -1),
+        ])
+    }
+
+    /// The same delete, by a watched writer who saw it: not a loss.
+    func test_aWatchedDeleteOfAnOpeningParagraphIsNotALoss() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "\n\nBeta.", "")
+        try await rig.settle()
+        XCTAssertEqual(a.page().map(\.text), ["Alpha."])
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [])
+    }
+
+    /// An opening text the book holds twice must stand twice: one copy gone
+    /// unseen is one loss.
+    func test_aMissingCopyOfARepeatedOpeningTextIsReported() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nRefrain.\n\nBeta.\n\nRefrain.", prefix: "PageOracle")
+        self.rig = rig
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        a.type("Beta.\n\nRefrain.", "Beta.")   // unwatched, on purpose
+        try await rig.settle()
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Refrain.", "Beta."])
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [
+            PageOracle.Violation(kind: .leftThePage, mac: "opening", text: "Refrain.", act: -1),
+        ])
     }
 
     /// A rewind puts the opening text back: not refused as a repeat.

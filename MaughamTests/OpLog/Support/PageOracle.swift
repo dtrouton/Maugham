@@ -5,8 +5,9 @@ import XCTest
 /// The page oracle (RULING-69 as a check): no typed words silently leave the
 /// page. It watches what each writer saw and typed, by paragraph TEXT read off
 /// the screens, never off op-log lines (that independence is the point), and
-/// after `rig.settle()` names every typed version that is neither on the page,
-/// nor was seen by a writer who replaced it, nor is shown by a note.
+/// after `rig.settle()` names every typed version, and every opening paragraph,
+/// that is neither on the page, nor was seen by a writer who replaced it, nor
+/// is shown by a note.
 ///
 /// Two contracts the caller keeps, each guarded by an `XCTFail`:
 /// - **Typed texts are unique.** Every accounting is by text against global
@@ -37,7 +38,7 @@ struct PageOracle {
     struct Violation: Equatable, CustomStringConvertible {
         enum Kind { case leftThePage, screensDisagree, folderDisagrees }
         let kind: Kind
-        let mac: String        // the device that typed it (or whose screen differs)
+        let mac: String        // the device that typed it, "opening" for the book's own text, or whose screen differs
         let text: String       // the typed version, or "" for a disagreement
         let act: Int           // the index of the act that typed it (-1: planted or a disagreement)
 
@@ -66,7 +67,8 @@ struct PageOracle {
     private var typed: [Typed] = []
     private var acts = 0
     /// The texts the book began with: `shownTwice` allows each once without
-    /// anyone having typed it, and no writer may type one again. Set by
+    /// anyone having typed it, no writer may type one again, and `check`
+    /// reports one that left the page unseen (mac "opening", act -1). Set by
     /// `begin(_:)`; otherwise taken from the page before the first act.
     private var baseline: [String]?
 
@@ -233,6 +235,24 @@ struct PageOracle {
         where !onPage.contains(t.text) && !seenAndReplaced.contains(t.text) && !byNote.contains(t.text) {
             violations.append(Violation(kind: .leftThePage, mac: t.mac, text: t.text, act: t.act))
         }
+        // An opening paragraph is the writer's words too, typed before act 0.
+        // One with no typed record (a restore makes one, checked above) must
+        // stand as often as the book began with it, unless a writer saw and
+        // replaced it or a note shows it: each missing copy is a loss.
+        var opening: [String: Int] = [:]
+        for text in baseline ?? [] { opening[text, default: 0] += 1 }
+        let typedTexts = Set(typed.map(\.text))
+        var onPageCount: [String: Int] = [:]
+        for text in page { onPageCount[text, default: 0] += 1 }
+        var asked: Set<String> = []
+        for text in baseline ?? []
+        where asked.insert(text).inserted
+            && !typedTexts.contains(text) && !seenAndReplaced.contains(text) && !byNote.contains(text) {
+            let missing = opening[text, default: 0] - onPageCount[text, default: 0]
+            for _ in 0..<max(missing, 0) {
+                violations.append(Violation(kind: .leftThePage, mac: "opening", text: text, act: -1))
+            }
+        }
 
         // Shown twice: texts on the page more often than allowed. A text may
         // show as often as the book began with it, and a typed text once,
@@ -242,9 +262,7 @@ struct PageOracle {
         var allowed: [String: Int] = [:]
         for text in baseline ?? [] { allowed[text, default: 0] += 1 }
         for t in typed { allowed[t.text] = max(allowed[t.text] ?? 0, 1) }
-        var shown: [String: Int] = [:]
-        for text in page { shown[text, default: 0] += 1 }
-        let shownTwice = shown.filter { $0.value > allowed[$0.key, default: 0] }.count
+        let shownTwice = onPageCount.filter { $0.value > allowed[$0.key, default: 0] }.count
 
         // Stale shown: what a writer replaced, back on the page with no
         // writer's act to put it there (such an act withdraws the excuse).
