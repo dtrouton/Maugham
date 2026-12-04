@@ -21,6 +21,9 @@ import XCTest
 /// - `shownTwice` counts the settled page's texts that show more often than
 ///   allowed: as often as the book began with them, and a typed text once,
 ///   however many records it has.
+/// - `staleShown` counts the settled page's paragraphs showing a version some
+///   writer replaced and no writer's act put back: a superseded version shown
+///   beside its successor. A measure, not a violation; callers decide.
 /// - **Only a writer's own act is wrapped**: typing (`type(on:_:_:)`, the form
 ///   to use), a rewind, an accept. A crash, flush, send or merge inside the
 ///   closure would excuse whatever it takes off the page as "seen and
@@ -42,7 +45,14 @@ struct PageOracle {
             "\(kind) on \(mac) at act \(act): \(text.debugDescription)"
         }
     }
-    struct Report { var violations: [Violation]; var shownTwice: Int }
+    struct Report {
+        var violations: [Violation]
+        var shownTwice: Int
+        /// Settled-page paragraphs whose text a writer replaced and no
+        /// writer's act put back (see the type's comment), and their texts.
+        var staleShown: Int = 0
+        var staleTexts: [String] = []
+    }
 
     private struct Typed { let mac: String; let text: String; let act: Int }
     private struct Before {
@@ -236,6 +246,12 @@ struct PageOracle {
         for text in page { shown[text, default: 0] += 1 }
         let shownTwice = shown.filter { $0.value > allowed[$0.key, default: 0] }.count
 
-        return Report(violations: violations, shownTwice: shownTwice)
+        // Stale shown: what a writer replaced, back on the page with no
+        // writer's act to put it there (such an act withdraws the excuse).
+        let staleTexts = page.filter { seenAndReplaced.contains($0) }
+
+        return Report(
+            violations: violations, shownTwice: shownTwice,
+            staleShown: staleTexts.count, staleTexts: staleTexts)
     }
 }

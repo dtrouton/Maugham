@@ -5,8 +5,8 @@ import XCTest
 /// The page oracle (`Support/PageOracle.swift`) on hand-written scripts: what
 /// it calls clean, what it calls a loss, and two pins of today's behaviour
 /// (RULING-68's resurrection is clean; two edits to one paragraph lose one).
-/// Measured 2026-12-04 (fix round 3): 1.9 s for the nineteen tests alone;
-/// 1.1 s of it is the first `XCTExpectFailure`'s one-off cost, the rest
+/// Measured 2026-12-04 (fix round 4): 0.8-1.9 s for the twenty tests alone;
+/// the first `XCTExpectFailure` sometimes costs a one-off 1.1 s, the rest
 /// 0.02-0.07 s each.
 @MainActor
 final class PageOracleTests: XCTestCase {
@@ -34,6 +34,7 @@ final class PageOracleTests: XCTestCase {
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
         XCTAssertEqual(report.shownTwice, 0)
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
         XCTAssertEqual(a.page().map(\.text), ["Alpha one.", "Beta two."])
     }
 
@@ -48,6 +49,7 @@ final class PageOracleTests: XCTestCase {
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
         XCTAssertEqual(report.shownTwice, 0)
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
         XCTAssertEqual(a.page().map(\.text), ["Alpha two.", "Beta."])
     }
 
@@ -62,6 +64,7 @@ final class PageOracleTests: XCTestCase {
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
         XCTAssertEqual(report.shownTwice, 0)
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
         XCTAssertEqual(a.page().map(\.text), ["Alpha."])
     }
 
@@ -315,6 +318,24 @@ final class PageOracleTests: XCTestCase {
         XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Alpha."])
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.shownTwice, 1)
+    }
+
+    /// A replaced version back on the page beside its successor, put there
+    /// by no watched act: counted as stale, not as shown twice.
+    func test_aReplacedVersionBackOnThePageIsStale() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        a.type("Alpha one.", "Alpha one.\n\nAlpha.")   // unwatched, on purpose
+        try await rig.settle()
+        XCTAssertEqual(a.page().map(\.text), ["Alpha one.", "Alpha.", "Beta."])
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(report.shownTwice, 0)
+        XCTAssertEqual(report.staleShown, 1)
+        XCTAssertEqual(report.staleTexts, ["Alpha."])
     }
 
     private func tip(_ mac: SyncMac) async throws -> String {
