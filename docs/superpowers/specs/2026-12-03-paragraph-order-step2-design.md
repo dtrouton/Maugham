@@ -40,7 +40,7 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
   - Delete
   - rewind (each paragraph the target lacks)
   - recovery that drops a paragraph
-  - suggestion accept or revert where it removes one
+  - suggestion revert where it removes one (an accept never removes: it writes into the paragraph in the text its note means, through the re-mint aliases, and is refused where that paragraph has left, final review F1)
 - Checkpoint revert (the History sheet's partial restore) is not among them: it brings back each paragraph the target holds and the present lacks (`restored`, rule 3) and takes nothing out. Restoring the order is #163.
 - The builder enumerates these from the code, not from this list. Every writer of `sequence` today is in the grep the plan must start from: `sequence:` in `Maugham/OpLog`.
 
@@ -84,8 +84,10 @@ A paragraph is in the text unless someone deleted it **having seen its latest wo
 
 A re-mint is a later bootstrap: a Mac opened the chapter from a copy of the `.md` before the history arrived and minted fresh ids for text that already exists. Under rule 2 the copy would show the chapter twice. Once the log holds a step-2 line, `Deriver` folds each copy onto the original ids (`ReMintPlan`, MaughamCore), as built in Task 3:
 - **One alignment per re-mint, decided before the fold**, in opId order, against the whole log's text sets of the candidate roots (every text of every id that resolves to that root through the aliases decided so far). Arrival order, a later delete and undo, or a rebase cannot re-align anything.
-- **Removed originals count as candidates**, so a stale copy of a deleted paragraph aliases onto it and stays deleted.
-- **The alignment** anchors on texts unique on both sides, then aligns the gaps between anchors, then pairs unique leftovers wherever they sit, then extends a matched pair to neighbours whose texts agree.
+- **Removed originals count as candidates**, placed where they stood in first-appearance order, so a stale copy of a deleted paragraph aliases onto it and stays deleted.
+- **A reused anchor is the original's own** (final review F2): an id the re-mint marks `created` that was named before it (the first bootstrap, an earlier step-2 `created`, an earlier old order, an earlier re-mint's copy) never aliases and never applies the snapshot's text.
+- **The alignment**, in order: anchors on texts unique on both sides; unique leftovers wherever they sit; the extension of a matched pair to neighbours whose texts agree; the gaps between matched neighbours; leftovers and the extension again.
+- **Unflushed text** (last): a copy paragraph whose words no line holds aliases by position where that is unambiguous (a hole of at most 3 between matched neighbours, or a gap of k ≤ 3 facing exactly k paragraphs of the order standing at the re-mint, interior or at either end). Its own Mac flushes the words under the original's id. Residual: an unflushed new paragraph whose text changes again before its first flush stays near-twice; nothing is lost.
 - **An alias's bootstrap text is never applied**, so a stale copy never overwrites newer words.
 - **Lines under a copy id resolve through the final alias map**: typing, removals, restores and order names mean the original.
 - **A copy paragraph that matches nothing stays a member** under its own id, placed after its aliased neighbour by the re-mint's own order: words may show twice, never go missing.

@@ -259,12 +259,24 @@ twice. So `Deriver` (MaughamCore, `ReMintPlan`) aliases each re-mint's
 paragraphs onto the original ids, once the log holds a step-2 line:
 
 - One alignment per re-mint, decided before the fold, in opId order, against
-  the whole log's texts of the candidate roots. Removed paragraphs are
-  candidates too, so a stale copy of a deleted scene stays deleted.
-- The alignment anchors on texts unique on both sides, aligns the gaps between
-  anchors, then pairs unique leftovers wherever they sit, then extends a
-  matched pair to neighbours whose texts agree. It is not a strict longest
-  common subsequence.
+  the whole log's texts of the candidate roots: the order standing at the
+  re-mint, with removed paragraphs placed where they stood, so a stale copy of
+  a deleted scene stays deleted.
+- An anchor the re-mint reused (an id named before it, which Bootstrap still
+  marks `created`) is the original's own: never aliased, its snapshot text
+  never applied (final review F2).
+- The alignment, in order: anchors on texts unique on both sides; unique
+  leftovers wherever they sit; the extension of a matched pair to neighbours
+  whose texts agree; the gaps between matched neighbours; leftovers and the
+  extension again. Adjacency evidence comes before a gap's earliest-pair
+  choice. It is not a strict longest common subsequence.
+- Last, unflushed text: the copied `.md` is rendered ahead of the log, so a
+  paragraph being typed holds words no line holds yet. Where position is
+  unambiguous (a hole of at most 3 between matched neighbours, or a gap of k
+  ≤ 3 facing exactly k paragraphs of the standing order) it aliases by
+  position; its own Mac flushes the words under the original's id. Residual:
+  an unflushed new paragraph whose text changes again before its first flush
+  stays near-twice; nothing is lost.
 - An alias's bootstrap text is never applied, so a stale copy never overwrites
   newer words. Lines under a copy id (typing, removals, restores, orders)
   resolve through the final alias map to the original.
