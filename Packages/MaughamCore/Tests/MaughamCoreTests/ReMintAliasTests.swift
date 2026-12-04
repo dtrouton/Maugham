@@ -361,14 +361,19 @@ final class ReMintAliasTests: XCTestCase {
     /// Quiet, no counted line names Interlude: it goes after its predecessor
     /// in its re-mint's order (Alpha). Once B's order names it, that order
     /// arranges and Bravo goes after Alpha, its predecessor in A's.
+    ///
+    /// Final review F2(c): the copy keeps Bravo too, so Interlude's gap faces
+    /// no candidate. (A copy that holds Interlude IN PLACE of Bravo is the
+    /// unflushed shape, and aliases: `test_unflushedText…`.)
     func test_aCopyParagraphTheOriginalNeverHadStays() {
-        let copy = reMint(2, [("wwww", "Alpha."), ("xxxx", "Interlude."), ("yyyy", "Charlie.")])
+        let copy = reMint(2, [("wwww", "Alpha."), ("xxxx", "Interlude."), ("zzzz", "Bravo."),
+                              ("yyyy", "Charlie.")])
         let typed = line(3, device: "mac-b", changes: [("xxxx", "Interlude, typed on B for an hour.")])
         let cases: [(String, [Op], [String])] = [
             ("quiet", [original(), copy], ["aaaa", "xxxx", "bbbb", "cccc"]),
             ("typed in", [original(), copy, typed], ["aaaa", "xxxx", "bbbb", "cccc"]),
             ("typed and ordered", [original(), copy, typed,
-                                   line(4, device: "mac-b", seq: ["wwww", "xxxx", "yyyy"])],
+                                   line(4, device: "mac-b", seq: ["wwww", "zzzz", "xxxx", "yyyy"])],
              ["aaaa", "bbbb", "xxxx", "cccc"]),
         ]
         for (name, ops, want) in cases {
@@ -381,6 +386,75 @@ final class ReMintAliasTests: XCTestCase {
         }
         XCTAssertEqual(Deriver.derive(ops: cases[1].1).paragraphs["xxxx"],
                        "Interlude, typed on B for an hour.")
+    }
+
+    // MARK: - Reused anchors and unflushed text (final review F2(a), (c))
+
+    /// A step-2 re-mint marks a reused anchor `created` (Bootstrap). The id
+    /// was the first bootstrap's, so it is the original's own, not a copy:
+    /// it never aliases onto the other `* * *`, and the two scene breaks
+    /// stay two paragraphs.
+    func test_aReusedSceneBreakBesideAnotherStaysTwoParagraphs() {
+        let a = line(1, .bootstrap,
+                     changes: [("aaaa", "Alpha."), ("bbbb", "* * *"), ("cccc", "Beta."), ("dddd", "* * *")],
+                     seq: ["aaaa", "bbbb", "cccc", "dddd"], created: ["aaaa", "bbbb", "cccc", "dddd"])
+        let b = line(2, .bootstrap, device: "mac-b",
+                     changes: [("wwww", "Alpha."), ("bbbb", "* * *"), ("xxxx", "Beta.")],
+                     seq: ["wwww", "bbbb", "xxxx"], created: ["wwww", "bbbb", "xxxx"])
+        for derive in both {
+            let s = derive([a, b])
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc", "dddd"])
+            XCTAssertNil(s.aliases["bbbb"], "a reused anchor is never a copy")
+            XCTAssertEqual(s.aliases["wwww"], "aaaa")
+            XCTAssertEqual(s.aliases["xxxx"], "cccc")
+        }
+    }
+
+    /// A reused anchor whose words the original never had (item 12): the
+    /// snapshot's text is never applied over the original's newer words.
+    func test_aReusedAnchorNeverAppliesTheSnapshotsWords() {
+        let ops = [original(),
+                   line(2, changes: [("bbbb", "Bravo, newer.")]),
+                   line(3, .bootstrap, device: "mac-b",
+                        changes: [("aaaa", "Alpha."), ("bbbb", "Bravo, other."), ("yyyy", "Charlie.")],
+                        seq: ["aaaa", "bbbb", "yyyy"], created: ["aaaa", "bbbb", "yyyy"])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo, newer.", "Charlie."])
+            XCTAssertEqual(s.latestChange["bbbb"], u(2))
+        }
+    }
+
+    /// The `.md` B copied was rendered ahead of A's log: one paragraph holds
+    /// words no line holds yet. A 1:1 interior gap aliases by position, and
+    /// so does the paragraph being typed at the end; A's later flush under
+    /// the original lands where it belongs.
+    func test_unflushedTextInA1To1GapOrAtTheEndAliases() {
+        let interior = reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo, being typ"), ("yyyy", "Charlie.")])
+        let end = reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie, being typ")])
+        for (name, copy, flushed) in [("interior", interior, ("bbbb", "Bravo, being typed on.")),
+                                      ("end", end, ("cccc", "Charlie, being typed on."))] {
+            for derive in both {
+                let s = derive([original(), copy, line(3, changes: [flushed])])
+                XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "cccc"], name)
+                XCTAssertEqual(s.paragraphs.count, 3, "\(name): nothing shown twice")
+                XCTAssertEqual(s.paragraphs[flushed.0], flushed.1, name)
+            }
+        }
+    }
+
+    /// Two unmatched copy paragraphs facing one candidate: position is
+    /// ambiguous, so nothing aliases (shown near-twice, nothing lost).
+    func test_unflushedTextInA2To1GapDoesNotAlias() {
+        let copy = reMint(2, [("wwww", "Alpha."), ("xxxx", "New one."), ("zzzz", "New two."),
+                              ("yyyy", "Charlie.")])
+        for derive in both {
+            let s = derive([original(), copy])
+            XCTAssertNil(s.aliases["xxxx"])
+            XCTAssertNil(s.aliases["zzzz"])
+            XCTAssertEqual(s.paragraphs["bbbb"], "Bravo.")
+            XCTAssertTrue(s.sequence.contains("bbbb"))
+        }
     }
 
     /// The copy reuses an original id (its anchor survived) and holds that
@@ -511,8 +585,9 @@ final class ReMintAliasTests: XCTestCase {
     func test_aLongLogDerivesInBoundedSteps() {
         let step2 = longStep2Log()
         let screenplay = repeatedTextLog()
+        let chapter = thirtySixRepeatsLog()
         let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops),
-                                      ("repeated", screenplay.ops)]
+                                      ("repeated", screenplay.ops), ("repeat-36", chapter.ops)]
         for (name, log) in logs {
             let (got, cost) = Deriver.deriveWithSequenceFallbackCounting(ops: log)
             let changes = log.reduce(0) { $0 + $1.changes.count }
@@ -525,6 +600,12 @@ final class ReMintAliasTests: XCTestCase {
                 // Premise: what both synced Macs show, the re-mint once.
                 XCTAssertEqual(got.sequence, step2.order)
                 XCTAssertEqual(got.paragraphs, step2.text.filter { Set(step2.order).contains($0.key) })
+            case "repeat-36":
+                // A real chapter's worst repeat (the census's 36): the copy,
+                // taken after moves and with its last paragraph unflushed,
+                // shows the chapter once, in A's words.
+                XCTAssertEqual(render(got), chapter.texts)
+                XCTAssertEqual(got.paragraphs.count, chapter.texts.count)
             default:
                 // Every repeated paragraph aliased: the screenplay once, in order.
                 XCTAssertEqual(got.sequence, screenplay.order)
@@ -577,6 +658,65 @@ final class ReMintAliasTests: XCTestCase {
         return ([line(1, .bootstrap, changes: pairs, seq: order, created: order),
                  reMint(2, copy),
                  line(3, device: "mac-b", seq: copy.map(\.0))], order)
+    }
+
+    /// A 400-paragraph chapter whose `* * *` repeats 36 times, 2,000 step-2
+    /// lines of typing, moves and removals, then B's whole re-mint of it
+    /// sorted after A moved two scenes, its last paragraph unflushed, and
+    /// A's flush of that paragraph.
+    private func thirtySixRepeatsLog() -> (ops: [Op], texts: [String]) {
+        var rng = MembershipRNG(seed: 0x0162_0036)
+        var order = (0..<400).map(pid)
+        var text: [String: String] = [:]
+        var latest: [String: Int] = [:]
+        for (k, id) in order.enumerated() {
+            text[id] = k % 11 == 10 && k / 11 < 36 ? "* * *" : prose(&rng)
+            latest[id] = 1
+        }
+        var ops = [line(1, .bootstrap, changes: order.map { ($0, text[$0]!) }, seq: order, created: order)]
+        var n = 1
+        for _ in 0..<2_000 {
+            n += 1
+            switch Int.random(in: 0..<20, using: &rng) {
+            case 0:
+                let from = Int.random(in: 0..<(order.count - 8), using: &rng)
+                let block = Array(order[from..<(from + 8)])
+                order.removeSubrange(from..<(from + 8))
+                order.insert(contentsOf: block, at: Int.random(in: 0...order.count, using: &rng))
+                ops.append(line(n, seq: order))
+            case 1 where order.count > 300:
+                let at = Int.random(in: 0..<order.count, using: &rng)
+                guard text[order[at]] != "* * *" else { continue }
+                let id = order.remove(at: at)
+                ops.append(line(n, seq: order, removed: [(id, latest[id]!)]))
+            default:
+                let id = order.randomElement(using: &rng)!
+                guard text[id] != "* * *" else { continue }
+                text[id] = typed(text[id]!, n, &rng); latest[id] = n
+                ops.append(line(n, changes: [(id, text[id]!)]))
+            }
+        }
+        // B copies the `.md` now; A types on in its last paragraph, unflushed.
+        let last = order.last!
+        var copyText = text
+        copyText[last] = String(text[last]!.dropLast()) + " and on"
+        let copy = order.enumerated().map { (pid(30_000 + $0.offset), copyText[$0.element]!) }
+        // A moves two scenes before B opens the copy.
+        for _ in 0..<2 {
+            n += 1
+            let from = Int.random(in: 0..<(order.count - 12), using: &rng)
+            let block = Array(order[from..<(from + 12)])
+            order.removeSubrange(from..<(from + 12))
+            order.insert(contentsOf: block, at: Int.random(in: 0...order.count, using: &rng))
+            ops.append(line(n, seq: order))
+        }
+        n += 1
+        ops.append(reMint(n, copy))
+        n += 1
+        text[last] = String(text[last]!.dropLast()) + " and on, flushed."
+        ops.append(line(n, changes: [(last, text[last]!)]))
+        precondition(order.filter { text[$0] == "* * *" }.count == 36)
+        return (ops, order.map { text[$0]! })
     }
 
     private static let alphabet = Array("0123456789abcdefghjkmnpqrstvwxyz")
