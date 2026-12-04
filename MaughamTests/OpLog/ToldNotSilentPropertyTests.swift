@@ -19,7 +19,7 @@ import XCTest
 ///   structure         20 /   0 / 0
 ///   crash             20 /   0 / 0
 /// Suite time: 8.4 s alone on an idle machine. 20, not the plan's 40, for the
-/// suite's 15 s budget: at 40 the suite took 16.8 s alone and about 30 s inside a
+/// suite's time budget (17 s now): at 40 the suite took 16.8 s alone and about 30 s inside a
 /// loaded fast loop. At 40, structure found one loss (seed 3034: 40 / 1 / 0),
 /// a paste of a lookalike paragraph taking the original's id; that finding is
 /// pinned, reduced, in `test_structure_aPastedLookalikeTakesTheOriginalsId`.
@@ -30,8 +30,8 @@ import XCTest
 ///                                     B's typing flushed or pending at random)
 ///   rewind            20 /   0 / 0   (26 rewinds over the 20)
 ///   accept            20 /   0 / 0   (63 accepts over the 20)
-/// Suite time with them: 13.1 s and 14.3 s alone (two runs), inside the 15 s
-/// ruling for this suite.
+/// Suite time with them: 13.1 s and 14.3 s alone (two runs), inside the
+/// suite's 17 s budget.
 ///
 /// Coverage (`Situation`, asserted > 0 per shape; no history ended early),
 /// counted over the 20 at the same date: structure added 24, deleted 25,
@@ -40,12 +40,14 @@ import XCTest
 /// rewind rewindChangedText 26; accept acceptApplied 63; editAnyway
 /// historyAfterTyping 20, historyAfterPendingTyping 12.
 ///
-/// `editAnywayAhead` (N1's harder form, 10 histories): 10 / 0 / 0, with the
-/// `.md` ahead of A's log at the copy in all 10 (mdAheadAtCopy 10, A's
-/// structural changes 16, B's delete-or-move 5). A one-off probe at 60
-/// histories also found 0 / 0 (mdAheadAtCopy 60, structural 120: deleted 54,
-/// moved 44, added 42; B reshaped 20). Suite time with it:
-/// 15.0 s alone (per-test sum), inside the 17 s now allowed.
+/// `editAnywayAhead` (N1's harder form, 12 histories, two variants by seed
+/// parity): 12 / 0 / 0. Effects counted: mdAheadAtCopy 12 (asserted in each
+/// history), orderAheadAtCopy 6 (the copy's order differed from A's logged
+/// order), lateReMint 6 (B's re-mint line newer than A's later lines), A's
+/// structural changes 20, B's delete-or-move 6. A one-off probe at 100
+/// histories also found 0 / 0 (orderAheadAtCopy 50, lateReMint 50, A's
+/// structural changes 189, B reshaped 35). Suite time with it: 15.3 s
+/// alone (per-test sum), inside the 17 s budget.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -100,8 +102,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// when B copies the folder (A typed and autosaved without flushing), and
     /// structure changes on both sides before the history lands.
     func test_editAnywayAhead_nothingLeavesThePage() async throws {
-        let r = try await run(.editAnywayAhead, histories: 10)
-        assertCovered(r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped])
+        let r = try await run(.editAnywayAhead, histories: 12)
+        assertCovered(r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs agree with each other\n\(firstFailure)")
@@ -183,7 +185,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         case typed, added, deleted, moved, split, joined
         case crashWithTypingPending, sameParagraphExchanged, mergeWithTypingUnflushed
         case rewindChangedText, acceptApplied, historyAfterTyping, historyAfterPendingTyping
-        case mdAheadAtCopy, aheadStructureChanged, bReshaped
+        case mdAheadAtCopy, aheadStructureChanged, bReshaped, orderAheadAtCopy, lateReMint
     }
 
     struct RunResult {
@@ -523,9 +525,10 @@ private struct History {
         script.append("\(rig.macs[a].device) sends; \(rig.macs[b].device) merges with typing pending")
     }
 
-    /// `m` rewinds to an earlier op of its own, then types. Only a rewind
-    /// that changes some text, and only paragraphs `m` holds the latest
-    /// version of (as `apart` types), so no other Mac's unseen version of a
+    /// `m` rewinds to an earlier op of its own, then types. A rewind is drawn
+    /// only where the paragraph order is unchanged (target sequence = today's),
+    /// where it changes some text, and where it changes only paragraphs `m`
+    /// holds the latest version of (as `apart` types), so no other Mac's unseen version of a
     /// paragraph meets it: that would be `sameParagraph`'s loss, not this one.
     private mutating func rewind(_ m: Int) async throws {
         let mac = rig.macs[m]
@@ -636,13 +639,22 @@ private struct History {
 
     /// Edit Anyway with the page AHEAD of the history (N1, design Part 4).
     /// A types in 1 or 2 paragraphs and autosaves without flushing, so its
-    /// `.md` holds text its log does not. B is the re-minted copy of A's
-    /// folder at that moment. A types on in the ahead paragraphs, flushes,
-    /// and makes 1 to 3 structural changes (delete, move, add), flushing each.
-    /// B types in 1 to 3 paragraphs A does not touch after the copy, and
-    /// sometimes deletes or moves one more. A's history reaches B; B merges.
+    /// `.md` holds text its log does not, and B's folder becomes the re-minted
+    /// copy of A's at that moment. Two variants, by the seed's parity:
+    /// - even, order ahead too: before the autosave A also deletes a
+    ///   neighbour of, moves, or adds a paragraph beside an ahead paragraph,
+    ///   unflushed, so the copy's ORDER differs from A's logged order around
+    ///   text no line holds. B opens at once.
+    /// - odd, a late open: B opens the copy only after A has gone on, so B's
+    ///   re-mint line is newer than A's later lines while B's page is the
+    ///   old copy's.
+    /// Then A types on in the ahead paragraphs, flushes, and makes 1 to 3
+    /// structural changes (delete, move, add), flushing each. B types in 1 to
+    /// 3 paragraphs A does not touch after the copy, and sometimes deletes or
+    /// moves one more. A's history reaches B; B merges.
     private mutating func editAnywayAhead() async throws {
         let (a, b) = (rig.macs[0], rig.macs[1])
+        let lateOpen = seed % 2 == 1
         await b.doc.close()
         let start = a.page().map(\.text)
         let ahead = Array(start.indices.shuffled(using: &rng).prefix(Int.random(in: 1...2, using: &rng)))
@@ -650,18 +662,37 @@ private struct History {
             let t = token
             act(0, "types in paragraph \(i) \(t)") { $0[i] += " \(t)" }
         }
+        let aheadTexts = ahead.map { a.page()[$0].text }
+        var touched = Set(aheadTexts)
+        if !lateOpen {
+            let page = a.page()
+            let h = page.firstIndex { $0.text == aheadTexts[0] }!
+            let neighbour = [h - 1, h + 1].first { page.indices.contains($0) && !touched.contains(page[$0].text) }
+            switch Int.random(in: 0..<3, using: &rng) {
+            case 0 where neighbour != nil:
+                touched.insert(page[neighbour!].text)
+                deleteText(0, page[neighbour!].text)
+            case 1:
+                moveText(0, aheadTexts[0])
+            default:
+                let t = token
+                act(0, "adds a paragraph after \(h) \(t)") { $0.insert("Added \(t).", at: h + 1) }
+                happened(.added)
+            }
+        }
         try await a.doc.performAutosave()
         let md = try String(contentsOf: a.url, encoding: .utf8)
         let logged = try await a.logged()
-        let aheadTexts = ahead.map { a.page()[$0].text }
-        if aheadTexts.allSatisfy({ md.contains($0) && !logged.contains($0) }) { happened(.mdAheadAtCopy) }
+        let mdAhead = aheadTexts.allSatisfy { md.contains($0) && !logged.contains($0) }
+        XCTAssertTrue(mdAhead, "premise: the .md is ahead of A's log at the copy (seed \(seed))")
+        if mdAhead { happened(.mdAheadAtCopy) }
+        if !lateOpen, try await loggedSequence(a) != a.doc.sequence { happened(.orderAheadAtCopy) }
+        let atCopy = a.page().map(\.text)
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
-        try await b.open()
-        script.append("\(a.device) autosaves unflushed; \(b.device) opens the copied .md (re-mint)")
-        let copied = b.page().map(\.text)
-        XCTAssertEqual(copied, a.page().map(\.text), "premise: B's re-mint shows A's page (seed \(seed))")
+        script.append("\(a.device) autosaves unflushed; \(b.device)'s folder gets the copied .md")
+        if !lateOpen { try await openReMinted(b, expecting: atCopy) }
 
         // A, unsynced: on in the ahead paragraphs, then structure.
         for text in aheadTexts {
@@ -670,20 +701,25 @@ private struct History {
             act(0, "types on in paragraph \(i) \(t)") { $0[i] += " \(t)" }
         }
         try await a.flush()
-        var free = copied.filter { !aheadTexts.contains($0) }.shuffled(using: &rng)
+        var free = atCopy.filter { !touched.contains($0) }.shuffled(using: &rng)
         for _ in 0..<Int.random(in: 1...3, using: &rng) {
+            var changed = true
             switch Int.random(in: 0..<3, using: &rng) {
             case 0 where free.count > 2:
-                let text = free.removeLast()
-                deleteText(0, text)
+                changed = deleteText(0, free.removeLast())
             case 1 where free.count > 2:
-                let text = free.removeLast()
-                moveText(0, text)
+                changed = moveText(0, free.removeLast())
             default:
                 add(0)
             }
             try await a.flush()
-            happened(.aheadStructureChanged)
+            if changed { happened(.aheadStructureChanged) }
+        }
+        if lateOpen {
+            try await openReMinted(b, expecting: atCopy)
+            let aLast = try await a.doc.opLog().filter { $0.device == a.device }.map(\.at).max()
+            let bLast = try await b.doc.opLog().filter { $0.device == b.device }.map(\.at).max()
+            if let aLast, let bLast, bLast > aLast { happened(.lateReMint) }
         }
 
         // B, on paragraphs A does not touch after the copy.
@@ -695,8 +731,8 @@ private struct History {
             act(1, "types in paragraph \(i) \(t)") { $0[i] += " \(t)" }
         }
         if Bool.random(using: &rng), let text = free.first {
-            if Bool.random(using: &rng) { deleteText(1, text) } else { moveText(1, text) }
-            happened(.bReshaped)
+            let changed = Bool.random(using: &rng) ? deleteText(1, text) : moveText(1, text)
+            if changed { happened(.bReshaped) }
         }
         if Bool.random(using: &rng) {
             try await b.flush()
@@ -707,15 +743,33 @@ private struct History {
         script.append("\(a.device)'s history arrives; \(b.device) merges")
     }
 
-    private mutating func deleteText(_ m: Int, _ text: String) {
-        guard let i = rig.macs[m].page().firstIndex(where: { $0.text == text }) else { return }
-        act(m, "deletes paragraph \(i)") { $0.remove(at: i) }
-        happened(.deleted)
+    private func openReMinted(_ b: SyncMac, expecting atCopy: [String]) async throws {
+        try await b.open()
+        XCTAssertEqual(b.page().map(\.text), atCopy, "premise: B's re-mint shows the copied page (seed \(seed))")
     }
 
-    private mutating func moveText(_ m: Int, _ text: String) {
+    /// The paragraph order A's log holds, read cold from its folder.
+    private func loggedSequence(_ mac: SyncMac) async throws -> [String] {
+        Document.reconcile(derived: Deriver.deriveWithSequenceFallback(
+            ops: try await OpLogStore(projectURL: mac.dir).load(docId: mac.doc.docId))).sequence
+    }
+
+    /// Whether the page changed.
+    @discardableResult
+    private mutating func deleteText(_ m: Int, _ text: String) -> Bool {
+        guard let i = rig.macs[m].page().firstIndex(where: { $0.text == text }) else { return false }
+        let before = rig.macs[m].page().count
+        act(m, "deletes paragraph \(i)") { $0.remove(at: i) }
+        guard rig.macs[m].page().count < before else { return false }
+        happened(.deleted)
+        return true
+    }
+
+    /// Whether the order changed.
+    @discardableResult
+    private mutating func moveText(_ m: Int, _ text: String) -> Bool {
         let mac = rig.macs[m]
-        guard let id = mac.page().first(where: { $0.text == text })?.id else { return }
+        guard let id = mac.page().first(where: { $0.text == text })?.id else { return false }
         let before = mac.page()
         var s = mac.doc.sequence
         let from = s.firstIndex(of: id)!
@@ -727,6 +781,8 @@ private struct History {
         claim(m, before: before)
         script.append("\(mac.device) moves paragraph \(from) to \(to)")
         acts += 1
+        guard mac.doc.sequence != before.map(\.id) else { return false }
         happened(.moved)
+        return true
     }
 }
