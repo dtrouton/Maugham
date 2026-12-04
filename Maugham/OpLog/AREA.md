@@ -72,9 +72,10 @@ Every file in `Maugham/OpLog/` appears once.
 - **`Deriver.derive` and `deriveWithSequenceFallback` sort by the same order themselves**. `derive(ops:upTo:)` is the exception and must NOT re-sort: a cursor state is a timeline prefix.
 - **A merge flushes nothing first; bursts wait for it.** Pending text stands over it, rebased (`rebasedOrder`).
 - **A same-opId pair with divergent payloads is a corruption signal.** The merge picks a deterministic survivor.
-- **A pipe table is one paragraph, so two devices' edits to it merge whole-table (last writer wins)** (ADR 0033 §4). A table figure keeps its cells in a cell-keyed log and merges per cell; Convert to Table Figure is the writer's route.
+- **A pipe table is one paragraph, so two devices' edits to it merge whole-table (last writer wins)** (ADR 0033 §4). A table figure merges per cell.
 - **`Op.at` is display-only.** Resolution is by opId; never put a wall-clock comparison in merge or derive.
 - **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`order_rule` 2); witnesses come from `Document.removals`, the one door. Bursts carry `sequence` only after an ordering change.
+- **`ToldNotSilentPropertyTests` checks RULING-69**: generated multi-Mac histories, judged by `PageOracle`; two strict pins await RULING-70.
 - **First bootstrap wins** the order; later ones' changes are kept, aliased onto the originals in a step-2 log (`ReMintPlan`, ADR 0019).
 
 ### Typing, the pending file and close

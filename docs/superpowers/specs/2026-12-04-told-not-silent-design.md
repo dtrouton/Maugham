@@ -1,6 +1,6 @@
 # Told, not silent: sync that never quietly takes words off the page
 
-Status: every decision in it is Denver's, taken one at a time on 2026-12-04; the document as a whole awaits his read. Nothing here is built. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
+Status: every decision in it is Denver's, taken one at a time on 2026-12-04; the document as a whole awaits his read. Only Part 6 (the test) is built. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
 
 ## Why
 
@@ -102,6 +102,33 @@ Before any of Parts 1 to 5, a property test over generated multi-device historie
 - **Second invariant:** every device with the same lines derives the same page and the same notes.
 
 It is expected to fail on today's `main` (two edits to one paragraph). That failure is the first pin.
+
+### What was built, and what it found (2026-12-04)
+
+Built as test code only, in `MaughamTests/OpLog`: a rig of simulated Macs (`SyncRig`), the oracle that judges a settled page (`PageOracle`), and the generated histories (`ToldNotSilentPropertyTests`). The counts below are the header of that file, 20 histories per shape unless noted.
+
+The rule the oracle judges: every version a writer typed is on the settled page, or was on the screen of the writer whose own act replaced or removed it, or is shown by a note. A rewind that puts earlier words back takes that excuse away for those words.
+
+| Shape | Words lost |
+|---|---|
+| typing apart | 0 |
+| structure (add, delete, move, split, join) | 0 |
+| crash with typing pending | 0 |
+| rewind | 0 |
+| accept and revert | 0 |
+| Edit Anyway with late history | 0, none shown twice |
+| Edit Anyway with the `.md` ahead of the history (10 histories) | 0, none shown twice |
+| two edits to one paragraph | 97 |
+| typing under a sync | 77 |
+
+- **The two failing shapes are pinned** as strict expected failures. They are the two cases RULING-70 names, and they flip to passing when Part 2 lands.
+- **N1 did not reproduce.** Pairing by position alone in `ReMintPlan` lost nothing in 10 histories, nor in a one-off run of 60. The risk stays on the list; the generator has not found a way to reach it.
+- **In no shape did two Macs with the same lines disagree** about the page.
+- **Suite time** is 15.0 s alone. The plan allowed 10 s; Denver's ruling raised it to 17 s, and structure stays at 20 histories.
+
+**A new finding.** A pasted paragraph that looks like one further down takes that paragraph's id, and the untouched original gets a new one. If another Mac has an unsynced edit to the original, that edit lands on the paste and the pasted words are gone with no note. It is pinned as `test_structure_aPastedLookalikeTakesTheOriginalsId` (seed 3034 at 40 histories). It is a "two edits to one paragraph" loss decided by which paragraph keeps the id, so Part 2 must cover it. This design does not choose the fix.
+
+**Clock skew: no seam; not covered.** `ULID.generate()` reads the system clock directly and every writer calls it, so a test cannot set one Mac's clock. Adding a way to do so changes production code, which the plan forbade. Skew stays an open case.
 
 ## How often this happens in real books
 
