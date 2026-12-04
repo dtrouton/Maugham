@@ -387,12 +387,18 @@ public final class Document {
     /// answering from its memo.
     @ObservationIgnored internal var restoreStandingWalksForTesting = 0
 
+    /// `maughamNotes()`'s memo (told-not-silent plan 2, Task 4): its inputs
+    /// are the mirror and the amendment table, `restoreStandingMemo`'s own.
+    @ObservationIgnored internal var maughamNotesMemo: MaughamNoteMemo?
+
     /// **Clear `restoreStanding`'s memo** — called at every site that assigns
     /// or appends to `_opLogMirror` or assigns `annotationAmendments` (P3 plan
     /// 3 Task 5). A site that changes either without calling this leaves a
-    /// stale Restore drawn on the Deleted row.
+    /// stale Restore drawn on the Deleted row. Maugham's notes are worked out
+    /// from the same two inputs, so their memo is cleared here too.
     internal func invalidateRestoreStandingMemo() {
         restoreStandingMemo.removeAll()
+        maughamNotesMemo = nil
     }
 
     /// The ONE mirror-append (RULING-36: the timeline is the writer's own,
@@ -742,6 +748,9 @@ public final class Document {
         /// (#79) — a yield (Edit Anyway lifts it) or a demotion, so it names
         /// neither "no longer" nor a restore.
         case suggestionNotPermitted
+        /// Maugham's notes (told-not-silent plan 2): Keep This's ⌘Z on a note
+        /// no longer settled; Use The Other's on a paragraph changed since.
+        case keepThis, useTheOther
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -774,6 +783,10 @@ public final class Document {
                 "Couldn't undo \(count) restores — this Mac can no longer change this text."
             case .suggestionNotPermitted:
                 "Couldn't undo \(count) suggestions — this Mac can't change this text right now."
+            case .keepThis:
+                "Couldn't undo Keep This on \(count) notes — they changed on another device."
+            case .useTheOther:
+                "Couldn't undo Use The Other in \(count) paragraphs — they have changed since."
             }
         }
 
@@ -803,6 +816,10 @@ public final class Document {
                 "Couldn't undo the restore — this Mac can no longer change this text."
             case .suggestionNotPermitted:
                 "Couldn't undo the suggestion — this Mac can't change this text right now."
+            case .keepThis:
+                "Couldn't undo Keep This — the note changed on another device."
+            case .useTheOther:
+                "Couldn't undo Use The Other — the paragraph has changed since."
             }
         }
     }

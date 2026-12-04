@@ -1,0 +1,204 @@
+import Foundation
+import MaughamCore
+
+/// Why an answer to one of Maugham's notes was refused. Nothing is written.
+public enum MaughamNoteError: Error, Equatable {
+    /// No note with this id is worked out from this document's log.
+    case unknownNote
+    /// The note is already answered.
+    case alreadySettled
+    /// Use The Other: the page no longer shows the version that replaced the
+    /// other (a later change, or the writer's unsaved typing).
+    case pageMovedOn
+    /// Reopen: the note is open.
+    case notSettled
+}
+
+// MARK: - Maugham's notes (told-not-silent plan 2, Task 4)
+//
+// Worked out from the log (`_opLogMirror`), never from unsaved typing, and
+// never written: the only lines are the writer's answers. Not annotations —
+// nothing here enters `annotations()`, so the orphan sweep, Accept and the
+// stet undo cannot reach a note (facts, contradictions 5–7).
+extension Document {
+
+    /// What `maughamNotes()` remembers per log: the notes, and the raw text
+    /// of each one's replaced version (Use The Other writes it back with its
+    /// anchors; the note carries only the visible text).
+    struct MaughamNoteMemo {
+        let notes: [MaughamNote]
+        let replacedRaw: [String: String]
+    }
+
+    static let keptResponse = "Kept the version on the page."
+    static let usedTheOtherResponse = "Used the other version."
+
+    /// Maugham's notes on this document, newest first. Memoised; the memo is
+    /// cleared with `restoreStandingMemo`, at every site that assigns or
+    /// appends `_opLogMirror` or assigns `annotationAmendments` — the notes'
+    /// only inputs (`invalidateRestoreStandingMemo`).
+    public func maughamNotes() -> [MaughamNote] {
+        maughamNoteMemo().notes
+    }
+
+    private func maughamNoteMemo() -> MaughamNoteMemo {
+        if let memo = maughamNotesMemo { return memo }
+        let state = Deriver.deriveWithSequenceFallback(ops: _opLogMirror)
+        let notes = MaughamNotes.derive(
+            ops: _opLogMirror, state: state, docId: docId, amendments: annotationAmendments)
+        var raw: [String: String] = [:]
+        for record in state.replaced {
+            raw[MaughamNotes.id(docId: docId, paragraphId: record.paragraphId,
+                                replaced: record.replaced, replacedBy: record.replacedBy)] = record.replacedText
+        }
+        let memo = MaughamNoteMemo(notes: notes, replacedRaw: raw)
+        maughamNotesMemo = memo
+        return memo
+    }
+
+    private func maughamNote(_ id: String) -> MaughamNote? {
+        maughamNotes().first { $0.id == id }
+    }
+
+    // MARK: - Keep This
+
+    /// **Keep This**: the version on the page stands. One `annotationStet`
+    /// naming the note, "Kept the version on the page."; ⌘Z writes the
+    /// `annotationReopen` that undoes it (ADR 0023: a compensating line).
+    /// Behind a stet's doors: a closed or recovery document, and the
+    /// disposition door (`requireDispositionPermitted`).
+    public func keepThis(noteId id: String, undoManager: UndoManager?) async throws {
+        try requireWritable("keepThis")
+        try requireDispositionPermitted(.annotationStet)
+        guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
+        guard note.status == .open else { throw MaughamNoteError.alreadySettled }
+        try await appendLifecycleOp(
+            kind: .annotationStet, sourceAnnotationId: id, userResponse: Self.keptResponse)
+        registerSettlingUndo(undoManager, actionName: "Keep This", id: id, drifted: .keepThis,
+                             redo: { doc, um in try await doc.keepThis(noteId: id, undoManager: um) })
+    }
+
+    // MARK: - Use The Other
+
+    /// **Use The Other**: the replaced version goes back on the page, as an
+    /// ordinary change typed over what stands (`setParagraph`, flushed: a
+    /// told-rule `typingBurst` whose `prior` is the standing text, so it
+    /// replaces nothing unseen). The note then ceases: its words stand again,
+    /// so the log works out no record and no note (ruling R5), and no stet is
+    /// written — there is nothing left for one to name. One ⌘Z types the
+    /// standing text back the same way, which brings the same note back open.
+    ///
+    /// Refused with `.pageMovedOn` unless the page — the log's
+    /// (`canUseTheOther`) and the live paragraph's, unsaved typing included —
+    /// still shows the version that replaced it. Behind the disposition door
+    /// and the text door (`mayWriteItsText`, the stamp `setParagraph` asks).
+    public func useTheOther(noteId id: String, undoManager: UndoManager?) async throws {
+        try requireWritable("useTheOther")
+        try requireDispositionPermitted(.annotationStet)
+        guard mayWriteItsText else {
+            throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text")
+        }
+        let memo = maughamNoteMemo()
+        guard let note = memo.notes.first(where: { $0.id == id }),
+              let replaced = memo.replacedRaw[id]
+        else { throw MaughamNoteError.unknownNote }
+        guard note.status == .open else { throw MaughamNoteError.alreadySettled }
+        let pid = note.paragraphId
+        guard note.canUseTheOther, let standing = paragraphs[pid],
+              Deriver.visibleText(standing) == note.standingText
+        else { throw MaughamNoteError.pageMovedOn }
+
+        // InlineToggleUndo's choreography: the text reaches the editor as an
+        // external replace, so native typing undo is dropped first and the
+        // apply is flagged undo-coherent before the write.
+        if let um = undoManager, !um.isUndoing, !um.isRedoing { um.removeAllActions() }
+        _undoCoherentApplyPending = true
+        setParagraph(id: pid, text: replaced)
+        try await flushBurstNow()
+
+        OpUndoRegistrar.register(
+            undoManager, actionName: "Use The Other", target: self,
+            workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
+            undo: { doc in
+                guard doc.paragraphs[pid].map(Deriver.visibleText) == Deriver.visibleText(replaced) else {
+                    documentLog.error("Use The Other undo: \(pid, privacy: .public) changed since — ignoring")
+                    doc.declineUndo(.useTheOther)
+                    return
+                }
+                // Registered while this Mac could answer and write here; a
+                // demotion may have landed since. Said, not swallowed.
+                do {
+                    try doc.requireDispositionPermitted(.annotationStet)
+                } catch {
+                    doc.declineUndo(.notPermitted)
+                    return
+                }
+                guard doc.mayWriteItsText else {
+                    doc.declineUndo(.notPermitted)
+                    return
+                }
+                doc._undoCoherentApplyPending = true
+                doc.setParagraph(id: pid, text: standing)
+                await doc.refusingLoudly { try await doc.flushBurstNow() }
+            },
+            redo: { [weak undoManager] doc in
+                await doc.refusingLoudly { try await doc.useTheOther(noteId: id, undoManager: undoManager) }
+            })
+    }
+
+    // MARK: - Reopen
+
+    /// **Reopen** a settled note: one `annotationReopen` naming it, no text.
+    /// ⌘Z settles it again with the answer it had (a stet carrying the same
+    /// `userResponse`).
+    public func reopenMaughamNote(noteId id: String, undoManager: UndoManager?) async throws {
+        try requireWritable("reopenMaughamNote")
+        try requireDispositionPermitted(.annotationReopen)
+        guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
+        guard note.status == .settled else { throw MaughamNoteError.notSettled }
+        let response = _opLogMirror
+            .filter { $0.kind == .annotationStet && $0.provenance?.sourceAnnotationId == id }
+            .max { $0.opId < $1.opId }?.provenance?.userResponse
+        try await appendLifecycleOp(kind: .annotationReopen, sourceAnnotationId: id, userResponse: nil)
+        OpUndoRegistrar.register(
+            undoManager, actionName: "Reopen Note", target: self,
+            workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
+            undo: { doc in
+                guard doc.maughamNote(id)?.status == .open else {
+                    doc.declineUndo(.reopen)
+                    return
+                }
+                await doc.refusingLoudly {
+                    try await doc.appendLifecycleOp(
+                        kind: .annotationStet, sourceAnnotationId: id, userResponse: response)
+                }
+            },
+            redo: { [weak undoManager] doc in
+                await doc.refusingLoudly { try await doc.reopenMaughamNote(noteId: id, undoManager: undoManager) }
+            })
+    }
+
+    /// A settling answer's ⌘Z: while the note still shows settled, the
+    /// compensating `annotationReopen`; ⇧⌘Z answers again through `redo`.
+    private func registerSettlingUndo(
+        _ undoManager: UndoManager?, actionName: String, id: String, drifted: UndoDecline,
+        redo: @escaping @MainActor (Document, UndoManager?) async throws -> Void
+    ) {
+        OpUndoRegistrar.register(
+            undoManager, actionName: actionName, target: self,
+            workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
+            undo: { doc in
+                guard doc.maughamNote(id)?.status == .settled else {
+                    doc.declineUndo(drifted)
+                    return
+                }
+                await doc.refusingLoudly {
+                    try await doc.appendLifecycleOp(
+                        kind: .annotationReopen, sourceAnnotationId: id, userResponse: nil)
+                }
+            },
+            redo: { [weak undoManager] doc in
+                await doc.refusingLoudly { try await redo(doc, undoManager) }
+            })
+    }
+}

@@ -1,0 +1,256 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// Told-not-silent plan 2, Task 4: Maugham's notes on two Macs, and the two
+/// answers to one — Keep This and Use The Other — with their ⌘Z and Reopen.
+/// A note is worked out from each Mac's log, never written; the only lines
+/// are the writer's: a stet (or a reopen), and Use The Other's ordinary text
+/// change.
+@MainActor
+final class MaughamNoteAnswerTests: XCTestCase {
+
+    private var rig: SyncRig?
+
+    override func tearDown() async throws {
+        await rig?.closeAll()
+        rig = nil
+    }
+
+    /// Two Macs each edit "Alpha." unsynced, then settle: one version stands
+    /// and the other is what the note is about (PageOracleTests' collision).
+    private func collision() async throws -> (SyncRig, SyncMac, SyncMac, MaughamNote) {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "MaughamNote")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        a.type("Alpha.", "Alpha from A.")
+        b.type("Alpha.", "Alpha from B.")
+        try await a.flush()
+        try await b.flush()
+        try await rig.settle()
+        let notes = a.doc.maughamNotes()
+        XCTAssertEqual(notes.count, 1, "premise: one collision, one note")
+        let note = try XCTUnwrap(notes.first)
+        XCTAssertEqual(Set([note.replacedText, note.standingText]), ["Alpha from A.", "Alpha from B."])
+        XCTAssertEqual(a.page().map(\.text), [note.standingText, "Beta."], "premise")
+        return (rig, a, b, note)
+    }
+
+    private func note(_ mac: SyncMac, _ id: String) -> MaughamNote? {
+        mac.doc.maughamNotes().first { $0.id == id }
+    }
+
+    private func assertThrows(
+        _ expected: MaughamNoteError, _ act: () async throws -> Void,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        do {
+            try await act()
+            XCTFail("not refused", file: file, line: line)
+        } catch let error as MaughamNoteError {
+            XCTAssertEqual(error, expected, file: file, line: line)
+        } catch {
+            XCTFail("threw \(error), not \(expected)", file: file, line: line)
+        }
+    }
+
+    // MARK: - Worked out
+
+    func test_bothMacsShowTheSameNote() async throws {
+        let (_, a, b, note) = try await collision()
+        XCTAssertEqual(a.doc.maughamNotes(), b.doc.maughamNotes())
+        XCTAssertEqual(note.status, .open)
+        XCTAssertTrue(note.canUseTheOther)
+        XCTAssertEqual(a.doc.annotations(filter: AnnotationFilter(statuses: nil)), [],
+                       "a Maugham note is not an annotation")
+    }
+
+    func test_aSyncWritesNoLineForANote() async throws {
+        let (rig, a, b, _) = try await collision()
+        let before = (a.opLogFiles().map(\.size), b.opLogFiles().map(\.size))
+        _ = a.doc.maughamNotes()
+        _ = b.doc.maughamNotes()
+        try await rig.settle()
+        _ = a.doc.maughamNotes()
+        XCTAssertEqual(a.opLogFiles().map(\.size), before.0)
+        XCTAssertEqual(b.opLogFiles().map(\.size), before.1)
+    }
+
+    // MARK: - Keep This
+
+    func test_keepThisSettlesItEverywhere() async throws {
+        let (rig, a, b, n) = try await collision()
+        let page = a.page().map(\.text)
+        try await a.doc.keepThis(noteId: n.id, undoManager: nil)
+        let stet = try XCTUnwrap(a.doc._opLogMirror.last)
+        XCTAssertEqual(stet.kind, .annotationStet)
+        XCTAssertEqual(stet.provenance?.sourceAnnotationId, n.id)
+        XCTAssertEqual(stet.provenance?.userResponse, "Kept the version on the page.")
+        XCTAssertEqual(stet.changes, [])
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(note(mac, n.id)?.status, .settled, mac.device)
+            XCTAssertNotNil(note(mac, n.id)?.answeredAt, mac.device)
+            XCTAssertEqual(mac.page().map(\.text), page, mac.device)
+        }
+        await assertThrows(.alreadySettled) { try await a.doc.keepThis(noteId: n.id, undoManager: nil) }
+        await assertThrows(.alreadySettled) { try await a.doc.useTheOther(noteId: n.id, undoManager: nil) }
+    }
+
+    func test_anUnknownIdIsRefused() async throws {
+        let (_, a, _, _) = try await collision()
+        let count = a.doc._opLogMirror.count
+        await assertThrows(.unknownNote) { try await a.doc.keepThis(noteId: "mn-nope", undoManager: nil) }
+        await assertThrows(.unknownNote) { try await a.doc.useTheOther(noteId: "mn-nope", undoManager: nil) }
+        await assertThrows(.unknownNote) { try await a.doc.reopenMaughamNote(noteId: "mn-nope", undoManager: nil) }
+        XCTAssertEqual(a.doc._opLogMirror.count, count)
+    }
+
+    func test_undoOfKeepThisReopensIt() async throws {
+        let (_, a, _, n) = try await collision()
+        let um = UndoManager()
+        try await a.doc.keepThis(noteId: n.id, undoManager: um)
+        XCTAssertEqual(um.undoActionName, "Keep This")
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+        XCTAssertEqual(a.doc._opLogMirror.last?.kind, .annotationReopen, "a compensating line (ADR 0023)")
+        XCTAssertEqual(a.doc._opLogMirror.last?.provenance?.sourceAnnotationId, n.id)
+        um.redo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(note(a, n.id)?.status, .settled)
+        XCTAssertEqual(a.doc._opLogMirror.last?.provenance?.userResponse, "Kept the version on the page.")
+    }
+
+    // MARK: - Use The Other
+
+    func test_useTheOtherPutsTheReplacedVersionOnThePageEverywhere() async throws {
+        let (rig, a, b, n) = try await collision()
+        let count = a.doc._opLogMirror.count
+        try await a.doc.useTheOther(noteId: n.id, undoManager: nil)
+        // One line: an ordinary told-rule typing change over what stood.
+        XCTAssertEqual(a.doc._opLogMirror.count, count + 1)
+        let typed = try XCTUnwrap(a.doc._opLogMirror.last)
+        XCTAssertEqual(typed.kind, .typingBurst)
+        XCTAssertEqual(typed.orderRule, Op.toldOrderRule)
+        let change = try XCTUnwrap(typed.changes.first { $0.paragraphId == n.paragraphId })
+        XCTAssertEqual(change.prior.map(Deriver.visibleText), n.standingText)
+        XCTAssertEqual(Deriver.visibleText(change.next), n.replacedText)
+        XCTAssertFalse(a.doc._opLogMirror.contains { $0.kind == .annotationStet },
+                       "the note ceases with the choice: no stet names it")
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.text), [n.replacedText, "Beta."], mac.device)
+            // The replaced words stand again, so the record is gone (R5); the
+            // version that stood was replaced by a writer who saw it, so it
+            // raises no note of its own.
+            XCTAssertEqual(mac.doc.maughamNotes(), [], mac.device)
+        }
+    }
+
+    func test_useTheOtherRefusesWhenThePageMovedOn() async throws {
+        let (rig, a, b, n) = try await collision()
+        // Typed into the paragraph (it keeps its id), on the version B saw.
+        b.type(n.standingText, n.standingText + " Moved on.")
+        try await b.flush()
+        try await rig.settle()
+        let moved = try XCTUnwrap(note(a, n.id), "the note stays: its words are still off the page")
+        XCTAssertEqual(moved.status, .open)
+        XCTAssertFalse(moved.canUseTheOther)
+        let count = a.doc._opLogMirror.count
+        await assertThrows(.pageMovedOn) { try await a.doc.useTheOther(noteId: n.id, undoManager: nil) }
+        XCTAssertEqual(a.doc._opLogMirror.count, count)
+        XCTAssertEqual(a.page().map(\.text), [n.standingText + " Moved on.", "Beta."])
+        XCTAssertEqual(a.page().first?.id, n.paragraphId, "premise: the same paragraph")
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+    }
+
+    func test_useTheOtherRefusesOverUnsavedTyping() async throws {
+        let (_, a, _, n) = try await collision()
+        a.type(n.standingText, n.standingText + " Typed, not yet saved.")
+        let count = a.doc._opLogMirror.count
+        XCTAssertTrue(try XCTUnwrap(note(a, n.id)).canUseTheOther, "the log has not moved on")
+        await assertThrows(.pageMovedOn) { try await a.doc.useTheOther(noteId: n.id, undoManager: nil) }
+        XCTAssertEqual(a.doc._opLogMirror.count, count)
+        XCTAssertEqual(a.page().map(\.text), [n.standingText + " Typed, not yet saved.", "Beta."])
+        XCTAssertEqual(a.page().first?.id, n.paragraphId, "premise: the same paragraph")
+    }
+
+    func test_undoOfUseTheOtherRestoresThePageAndTheNote() async throws {
+        let (rig, a, b, n) = try await collision()
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um)
+        XCTAssertEqual(um.undoActionName, "Use The Other")
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.page().map(\.text), [n.standingText, "Beta."])
+        XCTAssertEqual(a.doc._opLogMirror.last?.kind, .typingBurst, "flushed: an ordinary change back")
+        XCTAssertEqual(a.doc.maughamNotes(), [n], "the same note, open again")
+        try await rig.settle()
+        XCTAssertEqual(b.page().map(\.text), [n.standingText, "Beta."])
+        XCTAssertEqual(b.doc.maughamNotes(), [n])
+        um.redo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.page().map(\.text), [n.replacedText, "Beta."])
+        XCTAssertEqual(a.doc.maughamNotes(), [])
+    }
+
+    // MARK: - Reopen
+
+    func test_reopenAfterKeepThisOpensItAndUndoSettlesItAgain() async throws {
+        let (rig, a, b, n) = try await collision()
+        try await a.doc.keepThis(noteId: n.id, undoManager: nil)
+        let um = UndoManager()
+        let text = a.doc.displayText
+        try await a.doc.reopenMaughamNote(noteId: n.id, undoManager: um)
+        XCTAssertEqual(a.doc._opLogMirror.last?.kind, .annotationReopen)
+        XCTAssertEqual(a.doc._opLogMirror.last?.changes, [])
+        XCTAssertEqual(a.doc.displayText, text, "a reopen never touches text")
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+        try await rig.settle()
+        XCTAssertEqual(note(b, n.id)?.status, .open)
+        await assertThrows(.notSettled) { try await a.doc.reopenMaughamNote(noteId: n.id, undoManager: nil) }
+
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(note(a, n.id)?.status, .settled)
+        let stet = try XCTUnwrap(a.doc._opLogMirror.last)
+        XCTAssertEqual(stet.kind, .annotationStet)
+        XCTAssertEqual(stet.provenance?.userResponse, "Kept the version on the page.", "the answer it had")
+    }
+
+    func test_reopenAfterUseTheOtherFindsNoNoteAndLeavesTheOtherVersion() async throws {
+        let (_, a, _, n) = try await collision()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: nil)
+        let count = a.doc._opLogMirror.count
+        await assertThrows(.unknownNote) { try await a.doc.reopenMaughamNote(noteId: n.id, undoManager: nil) }
+        XCTAssertEqual(a.doc._opLogMirror.count, count)
+        XCTAssertEqual(a.page().map(\.text), [n.replacedText, "Beta."])
+    }
+
+    // MARK: - Posture
+
+    func test_aReaderWhoMayNotAuthorIsRefused() async throws {
+        let (_, a, _, n) = try await collision()
+        a.doc.stamp(localWritePermit: LocalWritePermit(
+            permit: .reviewer, actor: .author, documentClass: .piece(a.doc.docId)))
+        let count = a.doc._opLogMirror.count
+        let text = a.doc.displayText
+        for (label, act) in [
+            ("keepThis", { try await a.doc.keepThis(noteId: n.id, undoManager: nil) }),
+            ("useTheOther", { try await a.doc.useTheOther(noteId: n.id, undoManager: nil) }),
+        ] as [(String, () async throws -> Void)] {
+            do {
+                try await act()
+                XCTFail("\(label) was not refused")
+            } catch is Document.PostureRefusal {
+            } catch {
+                XCTFail("\(label) threw \(error), not PostureRefusal")
+            }
+        }
+        try await a.flush()
+        XCTAssertEqual(a.doc._opLogMirror.count, count, "nothing written, not even a pending burst")
+        XCTAssertEqual(a.doc.displayText, text)
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+    }
+}

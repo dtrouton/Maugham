@@ -13363,6 +13363,10 @@ final class TripwireGrepTests: XCTestCase {
         "Document+RewindUndo.swift": ["restoreToOp(": 3, "restoreToOpUndoable(": 1],
         "Document+Tasks.swift": ["applyRestore(": 1, "deleteParagraph(": 1, "setParagraph(": 1],
         "OpUndoRegistrar.swift": ["setParagraph(": 2],
+        // Use The Other and its ⌘Z (told-not-silent plan 2, Task 4): each
+        // types one version back over the other, behind the disposition door
+        // and `mayWriteItsText`, asked before the write.
+        "Document+MaughamNotes.swift": ["setParagraph(": 2],
         "RecoveredHistorySheet.swift": ["insertParagraph(": 1],
         // History's undoable Rewind, inside the window's `RewindModifier`.
         "type:RewindModifier": ["restoreToOpUndoable(": 1],
@@ -13583,6 +13587,11 @@ final class TripwireGrepTests: XCTestCase {
         "acceptNote": "a figure note's status-only accept — a comment's Got it, a craft note's Accept, a query's Reply (plan 9c-1 Task 7, from the queue) — requireNoteDisposition (.acceptOrReject); refuses a suggestion, so no cell moves",
         "unacceptNote": "acceptNote's ⌘Z, a status-only revert — requireNoteDisposition (.acceptOrReject); refuses a suggestion, so no cell moves",
         "reopenAcceptedTextlessAnnotation": "a disposition — requireDispositionPermitted",
+        // Maugham's notes (told-not-silent plan 2, Task 4): answers to a note
+        // worked out from the log, never an annotation's verbs.
+        "keepThis": "a disposition — requireDispositionPermitted; one annotationStet, no text",
+        "useTheOther": "a disposition — requireDispositionPermitted, and its text asks mayWriteItsText before setParagraph (counted in manuscriptWriterCallSites)",
+        "reopenMaughamNote": "undoing Keep This is a disposition — requireDispositionPermitted; one annotationReopen, no text",
         "appendTaskOpInternal": "a task op — the task door",
         "appendTaskRewindCloser": "reached only after the doored restoreToOp",
         "applyMintedAnchors": "the load's own emission, the author's (tripwire 38), gated on mayAnchor",
