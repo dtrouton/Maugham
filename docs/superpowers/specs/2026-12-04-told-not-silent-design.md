@@ -117,14 +117,14 @@ The rule the oracle judges: every version a writer typed is on the settled page,
 | rewind | 0 |
 | accept and revert | 0 |
 | Edit Anyway with late history | 0, none shown twice |
-| Edit Anyway with the `.md` ahead of the history (10 histories) | 0, none shown twice |
+| Edit Anyway with the page and the order ahead of the history, and a late re-mint (12 histories) | 0, none shown twice |
 | two edits to one paragraph | 97 |
 | typing under a sync | 77 |
 
 - **The two failing shapes are pinned** as strict expected failures. They are the two cases RULING-70 names, and they flip to passing when Part 2 lands.
-- **N1 did not reproduce.** Pairing by position alone in `ReMintPlan` lost nothing in 10 histories, nor in a one-off run of 60. The risk stays on the list; the generator has not found a way to reach it.
+- **N1 has not reproduced.** The Edit Anyway shapes include the copy's page and order being ahead of the history, structure changes on both sides, and the second Mac's re-mint landing later than the first Mac's lines. They lost nothing in 12 histories, nor in a one-off run of 100. That is the absence of a find, not a proof; the risk stays on the list for Part 4.
 - **In no shape did two Macs with the same lines disagree** about the page.
-- **Suite time** is 15.0 s alone. The plan allowed 10 s; Denver's ruling raised it to 17 s, and structure stays at 20 histories.
+- **Suite time** is 15.3 s alone. The plan allowed 10 s; Denver's ruling raised it to 17 s, and structure stays at 20 histories.
 
 **A new finding.** A pasted paragraph that looks like one further down takes that paragraph's id, and the untouched original gets a new one. If another Mac has an unsynced edit to the original, that edit lands on the paste and the pasted words are gone with no note. It is pinned as `test_structure_aPastedLookalikeTakesTheOriginalsId` (seed 3034 at 40 histories). It is a "two edits to one paragraph" loss decided by which paragraph keeps the id, so Part 2 must cover it. This design does not choose the fix.
 
