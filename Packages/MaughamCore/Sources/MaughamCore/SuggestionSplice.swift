@@ -127,6 +127,39 @@ public enum SuggestionSplice {
         case changedSinceApplied
     }
 
+    /// **Where an Accept writes** (final review F1, C2). A note is anchored on
+    /// the paragraph id it was left on, which may be a re-minted copy the log
+    /// has since folded onto its original (`DerivedState.aliases`), or the
+    /// original while the screen still shows the copy. The accept writes into
+    /// the paragraph in the text that means the same root — the note's own
+    /// id first — with that paragraph's live words. Nil when no paragraph in
+    /// `sequence` means it: the paragraph has left the text, and the accept
+    /// is refused (RULING-5), never spliced into the note's stale `prior`.
+    /// An accept never removes a paragraph.
+    ///
+    /// Asked by the Mac (`Document.acceptAnnotation`, over its screen) and
+    /// the phone (`AnnotationWriter.makeAccept`, over its judged read), so
+    /// both land the same way (tripwire 19).
+    public static func acceptTarget(
+        paragraphId: String, sequence: [String], paragraphs: [String: String],
+        aliases: [String: String]
+    ) -> (id: String, text: String)? {
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        let wanted = root(paragraphId)
+        let id = sequence.contains(paragraphId)
+            ? paragraphId : sequence.first { root($0) == wanted }
+        guard let id else { return nil }
+        return (id, paragraphs[id] ?? "")
+    }
+
+    /// `acceptTarget` over a derived state.
+    public static func acceptTarget(
+        paragraphId: String, in state: Deriver.DerivedState
+    ) -> (id: String, text: String)? {
+        acceptTarget(paragraphId: paragraphId, sequence: state.sequence,
+                     paragraphs: state.paragraphs, aliases: state.aliases)
+    }
+
     /// What both apps say for `.changedSinceApplied`. Archive, not reject: an
     /// older Mac still runs the retired repair of a rejected note, which can
     /// undo a change made by hand, and its line syncs.

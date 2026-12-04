@@ -125,21 +125,29 @@ extension Document {
     /// paragraph's nil `prior` fall through to the next keystroke's, so a
     /// paragraph typed in twice read as an old one, was left out of the order
     /// and written as removed (Task 5 fix round 1, I1).
+    ///
+    /// **Through the aliases** (final review F1, C1). A pending order kept
+    /// on a re-minted copy names copy ids, which mean their originals in the
+    /// log (`aliases`). Each is read as its root, the first occurrence kept,
+    /// before anything is compared: a copy-keyed order equal to the derived
+    /// roots changed nothing, and answers nil.
     internal nonisolated static func recoveredOrder(
         pending: [String], derived: [String], changes: [Op.ParagraphChange],
-        givenText: Set<String>, basisStale: Bool
+        givenText: Set<String>, basisStale: Bool, aliases: [String: String] = [:]
     ) -> [String]? {
         guard !pending.isEmpty else { return nil }
-        var order = pending
+        var seen: Set<String> = []
+        let roots = pending.map { aliases[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        var order = roots
         if basisStale {
             // A change with no `prior` stays placed too: a merge's rebase
             // gives one to a paragraph the peer took out while the writer
             // typed in it (RULING-68), and an older reader keeps it only by
             // its name in this order.
             let made = Set(changes.filter { $0.prior == nil || !givenText.contains($0.paragraphId) }
-                .map(\.paragraphId))
+                .map { aliases[$0.paragraphId] ?? $0.paragraphId })
             order = rebasedOrder(
-                base: pending.filter { !made.contains($0) }, live: pending,
+                base: roots.filter { !made.contains($0) }, live: roots,
                 merged: derived, edited: made)
         }
         return order == derived ? nil : order
@@ -633,18 +641,16 @@ extension Document {
                 created.append(change.paragraphId)
             }
             guard let order = op.sequence else { return op.markedStepTwo(created: created) }
-            let keep = Set(order), changed = Set(op.changes.map(\.paragraphId))
-            var removed: [Op.Removal] = derivedSequenceBeforeRecovery.compactMap { id in
-                guard !keep.contains(id) else { return nil }
-                if changed.contains(id) { return .init(paragraphId: id, witness: op.opId) }
-                return derivedBeforeRecovery.latestChange[id].map { .init(paragraphId: id, witness: $0) }
-            }
-            // Made and taken out again in the crashed session: its words reach
-            // the history, never the text (`Document.removals`).
-            let held = Set(derivedSequenceBeforeRecovery)
-            for id in created where !keep.contains(id) && !held.contains(id) {
-                removed.append(.init(paragraphId: id, witness: op.opId))
-            }
+            // Through the one removal door (final review F1, C1): a copy id
+            // in the pending order or changes means its original, so a root
+            // still named (as a copy) is never taken out. Made and taken out
+            // again in the crashed session: its words reach the history,
+            // never the text.
+            let removed = Document.removals(
+                leavingOut: order, changes: op.changes, opId: op.opId,
+                basis: derivedSequenceBeforeRecovery,
+                latestChange: derivedBeforeRecovery.latestChange,
+                aliases: derivedBeforeRecovery.aliases, heldWitnesses: [:])
             return op.markedStepTwo(removed: removed, created: created)
         }
 
@@ -724,7 +730,8 @@ extension Document {
             // pending file did not see.
             let recoveredSequence = Document.recoveredOrder(
                 pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
-                changes: recoveredChanges, givenText: givenText, basisStale: basisStale)
+                changes: recoveredChanges, givenText: givenText, basisStale: basisStale,
+                aliases: derivedBeforeRecovery.aliases)
             // **It says what it is** (P3b Task 3, handoff ruling 3). This burst
             // is the LOAD's own — a crashed session's buffer, folded in before
             // the writer has touched anything — and until this label it was
@@ -741,9 +748,11 @@ extension Document {
             try await opStore.append(recovered)
             try await pending.clear()
             ops.append(recovered)
-        } else if basisCurrent
-            && !pending.sequence.isEmpty
-            && pending.sequence != derivedSequenceBeforeRecovery {
+        } else if basisCurrent,
+            let orderOnly = Document.recoveredOrder(
+                pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
+                changes: [], givenText: givenText, basisStale: false,
+                aliases: derivedBeforeRecovery.aliases) {
             // Empty-changes ordering-only fold: only when the basis is CURRENT
             // (present AND == the newest opId) and the pending order genuinely
             // diverges from the derived order. A stale or missing basis means the
@@ -758,7 +767,7 @@ extension Document {
                 opId: ULID.generate(), docId: docId, at: Date(),
                 device: emissionDevice, session: session, kind: .typingBurst,
                 changes: [],
-                sequence: pending.sequence,
+                sequence: orderOnly,
                 provenance: Op.Provenance(synthesisSource: .pendingRecovery)))
             opsBeforeFold = ops
             try await opStore.append(recovered)

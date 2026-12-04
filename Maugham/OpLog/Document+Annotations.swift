@@ -572,8 +572,17 @@ extension Document {
             // no words, and `.writeText` is not its question. `nil` where no window stands behind the call — the
             // stamp is then the whole answer.
             guard let orig = creation.changes.first else { changes = []; break }
-            let pid = orig.paragraphId
-            let current = paragraphs[pid] ?? orig.prior ?? ""
+            // The paragraph in the text the note means (final review F1, C2):
+            // its own id, or the one its re-minted copy folds onto. Gone from
+            // the text: refused (RULING-5), never spliced into `orig.prior`.
+            guard let target = SuggestionSplice.acceptTarget(
+                paragraphId: orig.paragraphId, sequence: sequence,
+                paragraphs: paragraphs, aliases: aliases) else {
+                try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
+                throw AnnotationAcceptError.suggestionAnchorLost
+            }
+            let pid = target.id
+            let current = target.text
             // R-B (hardening 11-11 Task 5): Accept is guarded at the root.
             // A note reopened over its own splice (another device's newer
             // archive or stet won, then a Reopen) is accepted STATUS-ONLY:
@@ -603,12 +612,10 @@ extension Document {
             changes = []
         }
 
-        // A step-2 line (#162). An accept writes words into a paragraph and
-        // never brings one back: where the paragraph is no longer in the text,
-        // the line takes its own words out again, witnessed by itself.
-        let acceptOpId = ULID.generate()
+        // A step-2 line (#162). An accept writes words into a paragraph in
+        // the text (`acceptTarget`) and never removes one (final review F1).
         let acceptOp = Op(
-            opId: acceptOpId,
+            opId: ULID.generate(),
             docId: docId, at: Date(),
             device: device, session: session,
             kind: .claudeAccept,
@@ -619,10 +626,6 @@ extension Document {
                 sourceAnnotationId: id,
                 userResponse: userResponse)
         ).markedStepTwo(
-            removed: changes.compactMap {
-                sequence.contains($0.paragraphId)
-                    ? nil : Op.Removal(paragraphId: $0.paragraphId, witness: acceptOpId)
-            },
             // A paragraph typed and not yet written: this line is the first
             // to give it text, so it mints it.
             created: mints(in: changes))

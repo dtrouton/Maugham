@@ -15099,6 +15099,67 @@ extension TripwireGrepTests {
         XCTAssertEqual(allowed, [], "inside ProjectKindName every spelling passes:\n"
                        + allowed.joined(separator: "\n"))
     }
+
+    // MARK: - A manuscript removal is built through one door (final review F1)
+
+    /// The spellings that build a manuscript `Op.Removal`: the type's name or
+    /// a bare `.init(` beside a `witness:` label. A comment may name either.
+    static func isRemovalBuildLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return false }
+        return trimmed.contains("Removal(paragraphId:")
+            || (trimmed.contains("witness:") && trimmed.contains(".init(paragraphId:"))
+    }
+
+    /// Where a removal may be built: the door, `Document.removals(leavingOut:
+    /// …basis:latestChange:aliases:heldWitnesses:)`, and nowhere else. Two
+    /// writers once built their removals by hand (the load's crash recovery,
+    /// the accept), named a re-minted copy's ORIGINAL out of the text, and
+    /// lost a chapter (C1, C2). Keyed by file, the value the lines it holds.
+    static let removalBuildAllowed: [String: Int] = ["Document.swift": 2]
+
+    func test_manuscriptRemovalsAreBuiltThroughOneDoor() throws {
+        let hits = try grepSwift(
+            in: deviceIdentityRoots, patterns: [], allowed: [],
+            excludeLine: nil, extraOffender: Self.isRemovalBuildLine)
+        var byFile: [String: Int] = [:]
+        for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
+        XCTAssertEqual(byFile, Self.removalBuildAllowed,
+            "A manuscript `Op.Removal` is built in production only inside "
+            + "`Document.removals(leavingOut:changes:opId:basis:latestChange:aliases:heldWitnesses:)`, "
+            + "which resolves every id through the re-mint aliases. Hand it your "
+            + "state instead of building one. Hits:\n" + hits.joined(separator: "\n"))
+        let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let start = try XCTUnwrap(door.range(of: "internal nonisolated static func removals("))
+        let end = try XCTUnwrap(door.range(of: "\n    }\n", range: start.upperBound..<door.endIndex))
+        let body = door[start.lowerBound..<end.upperBound]
+        XCTAssertEqual(
+            body.split(separator: "\n").filter { Self.isRemovalBuildLine(String($0)) }.count, 2,
+            "Document.swift's two removal lines are the door's own")
+    }
+
+    /// CONTROL for the census above: a planted file's three spellings are
+    /// caught, and a comment naming one is not.
+    func test_theRemovalDoorCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-removal-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // Op.Removal(paragraphId: id, witness: w) in prose is fine.
+        let a = Op.Removal(paragraphId: id, witness: w)
+        let b: Op.Removal = .init(paragraphId: id, witness: w)
+        let c = [Removal(paragraphId: id, witness: w)]
+        let d = Document.removals(leavingOut: o, changes: [], opId: x, basis: b,
+                                  latestChange: l, aliases: [:], heldWitnesses: [:])
+        """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
+        let hits = try grepSwift(
+            in: [tmp], patterns: [], allowed: [], excludeLine: nil,
+            extraOffender: Self.isRemovalBuildLine)
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4],
+                       "the three spellings, not the comment or the door's call:\n"
+                       + hits.joined(separator: "\n"))
+    }
 }
 
 // MARK: - Every spawned process is a named one; every `claude` spawn is sealed

@@ -1107,6 +1107,154 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(logged, "Alpha.\n\nGamma.\n\nBeta.")
     }
 
+    // MARK: - One removal door (final review F1: C1, C2, R2-1)
+
+    /// A wrote "Alpha. / Beta. A typed. / Gamma." and closed it.
+    private func threeParagraphsWrittenOnA() async throws -> Mac {
+        let (dirA, _) = try makeTestProject(
+            prefix: "ParagraphOrderReMint3", initialMd: "Alpha.\n\nBeta.\n\nGamma.")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        a.type("Beta.", "Beta. A typed.")
+        try await a.flush()
+        await a.doc.close()
+        return a
+    }
+
+    /// The folder as it is now, opened by the next launch (a crash).
+    private func crashed(_ m: Mac) throws -> Mac {
+        let dir = TestTemp.root.appendingPathComponent("ParagraphOrderCrash-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: m.dir, to: dir)
+        return Mac(device: m.device, dir: dir)
+    }
+
+    /// C1: B types in its re-minted copy and crashes with the words pending
+    /// against a current basis; A's log arrives before the relaunch. The
+    /// recovery's pending order names the copy ids, which mean the
+    /// originals: no original is taken out.
+    func test_aCrashOnAReMintedCopyKeepsTheChapter() async throws {
+        let a = try await threeParagraphsWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        b.doc.pending.setSequence(b.doc.sequence, basis: b.doc.currentFoldBasis)
+        try await b.doc.pending.flushToDisk()
+        let next = try crashed(b)
+        try a.send(to: next)
+        try await next.open()
+        macs.append(next)
+        let expected = "Alpha typed on B.\n\nBeta. A typed.\n\nGamma."
+        XCTAssertEqual(next.doc.displayText, expected, "the screen after the recovery")
+        let logged = try await next.logged()
+        XCTAssertEqual(logged, expected, "and the log")
+        let recovery = try XCTUnwrap(next.doc.opLogSnapshot.last { $0.kind == .typingBurst })
+        XCTAssertEqual(recovery.removed ?? [], [], "the recovery takes nothing out")
+    }
+
+    /// The same with a stale basis: B wrote a burst after the pending
+    /// file's basis was stamped, so the recovery rebases.
+    func test_aCrashOnAReMintedCopyWithAStaleBasisKeepsTheChapter() async throws {
+        let a = try await threeParagraphsWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Gamma.", "Gamma.\n\nB new.")
+        let basis = b.doc.currentFoldBasis
+        try await b.flush()
+        b.type("B new.", "B new, more.")
+        b.doc.pending.setSequence(b.doc.sequence, basis: basis)
+        try await b.doc.pending.flushToDisk()
+        let next = try crashed(b)
+        try a.send(to: next)
+        try await next.open()
+        macs.append(next)
+        let expected = "Alpha.\n\nBeta. A typed.\n\nGamma.\n\nB new, more."
+        XCTAssertEqual(next.doc.displayText, expected, "the screen after the recovery")
+        let logged = try await next.logged()
+        XCTAssertEqual(logged, expected, "and the log")
+    }
+
+    /// C2: a suggestion left on B's re-minted copy, then A's log arrives
+    /// and the screen adopts the originals. Accepting it writes into the
+    /// original, and takes nothing out of the text.
+    func test_acceptOnACopyAnchoredNoteKeepsTheOriginal() async throws {
+        let a = try await threeParagraphsWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        let copy = b.doc.sequence[2]
+        let note = try await b.doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: copy, body: "b",
+            suggestedText: "Gamma SUGGESTED.")
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertFalse(b.doc.sequence.contains(copy), "premise: the screen holds the originals")
+        try await b.doc.acceptAnnotation(id: note)
+        try await b.flush()
+        let accept = try XCTUnwrap(b.doc.opLogSnapshot.last { $0.kind == .claudeAccept })
+        XCTAssertEqual(accept.removed ?? [], [], "an accept never removes")
+        let expected = "Alpha.\n\nBeta. A typed.\n\nGamma SUGGESTED."
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen")
+        let logged = try await b.logged()
+        XCTAssertEqual(logged, expected, "B's folder")
+    }
+
+    /// An accept whose paragraph has left the text is refused (RULING-5):
+    /// it never splices into the note's stale `prior` and writes nothing.
+    func test_acceptOnAParagraphThatLeftIsRefused() async throws {
+        let (dirA, _) = try makeTestProject(
+            prefix: "ParagraphOrderAcceptGone", initialMd: "Alpha.\n\nBeta.\n\nGamma.")
+        let m = Mac(device: "mac-a", dir: dirA)
+        try await m.open()
+        macs = [m]
+        let gamma = m.doc.sequence[2]
+        let note = try await m.doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: gamma, body: "b", suggestedText: "Gamma SUGGESTED.")
+        m.type("\n\nGamma.", "")
+        try await m.flush()
+        let before = m.doc.opLogSnapshot.count
+        do {
+            try await m.doc.acceptAnnotation(id: note)
+            XCTFail("expected the accept to be refused")
+        } catch AnnotationAcceptError.suggestionAnchorLost {
+        }
+        XCTAssertEqual(m.doc.opLogSnapshot.count, before, "nothing written")
+        XCTAssertEqual(m.doc.displayText, "Alpha.\n\nBeta.")
+    }
+
+    /// R2-1: in the window before the owed adoption, B writes more words in
+    /// its copy, then deletes both the copy and the original. The removal's
+    /// witness is the copy's newest line (kept under the original's id), so
+    /// the deletion holds.
+    func test_reMint_deletingBothCopyAndOriginalInTheWindowSticks() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try a.send(to: b)
+        b.doc.burstAppendDidLandForTesting = { @MainActor in
+            b.type("Alpha typed on B.", "Alpha typed on B, more.")
+        }
+        try await b.merge()
+        XCTAssertEqual(b.doc.displayText, "Alpha typed on B, more.\n\nAlpha.\n\nBeta. A typed.",
+                       "premise: the window, copy beside original")
+        // The copy's newest words are written; a key elsewhere keeps the window open.
+        b.doc.burstAppendDidLandForTesting = { @MainActor in
+            b.type("Beta. A typed.", "Beta. A typed, B too.")
+        }
+        try await b.flush()
+        b.doc.burstAppendDidLandForTesting = nil
+        XCTAssertTrue(b.doc._adoptionOwed, "premise: still in the window")
+        b.type("Alpha typed on B, more.\n\nAlpha.\n\n", "")
+        try await b.flush()
+        let expected = "Beta. A typed, B too."
+        XCTAssertEqual(b.doc.displayText, expected)
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, expected, "the deletion holds in the log")
+    }
+
     // MARK: - Every line this build writes is a step-2 line
 
     /// The census (spec "Old lines", rule 2a): a script of typing, Return,

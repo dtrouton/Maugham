@@ -204,9 +204,29 @@ struct AnnotationWriter: Sendable {
             // Mac's `Document.acceptAnnotation` does; the caller's snapshot
             // is used only where no read is given, so a Mac edit that synced
             // in while the view sat open is never spliced over.
-            let current = loaded.map {
-                Deriver.derive(ops: $0.ops).paragraphs[pid] ?? annotation.priorText ?? ""
-            } ?? currentParagraph ?? annotation.priorText ?? ""
+            //
+            // Final review F1, C2: the read's paragraph is the one in its
+            // text that means the note's (Core's `acceptTarget`, the Mac's
+            // own answer): a note left on a re-minted copy splices into the
+            // original's live words, under the original's id. A paragraph
+            // that has left the text is refused (RULING-5), never spliced
+            // into the note's stale `priorText`. A read holding no manuscript
+            // at all has nothing to judge by, and falls back as before.
+            var writeId = pid
+            let current: String
+            if let loaded {
+                let state = Deriver.deriveWithSequenceFallback(ops: loaded.ops)
+                if state.sequence.isEmpty && state.paragraphs.isEmpty {
+                    current = annotation.priorText ?? ""
+                } else if let target = SuggestionSplice.acceptTarget(paragraphId: pid, in: state) {
+                    writeId = target.id
+                    current = target.text
+                } else {
+                    throw WriteError.suggestionAnchorLost(annotationId: annotation.id)
+                }
+            } else {
+                current = currentParagraph ?? annotation.priorText ?? ""
+            }
             // R-B (hardening 11-11 Task 5): the Mac's guard, from the same
             // Core plan — a suggestion whose splice is already in the text
             // (reopened over it after another device's archive or stet) is
@@ -217,14 +237,14 @@ struct AnnotationWriter: Sendable {
             // `.nothingLoaded` (no ops) leaves only the hand-typed arm.
             let history = loaded ?? .nothingLoaded
             switch SuggestionSplice.planAccept(
-                annotationId: annotation.id, paragraphId: pid, suggestion: bare,
+                annotationId: annotation.id, paragraphId: writeId, suggestion: bare,
                 span: annotation.span,
                 paragraph: current, ops: history.ops,
                 amendments: history.amendments) {
             case .statusOnly:
                 changes = []
             case .splice(let next):
-                changes = [Op.ParagraphChange(paragraphId: pid, prior: current, next: next)]
+                changes = [Op.ParagraphChange(paragraphId: writeId, prior: current, next: next)]
             case .anchorLost:
                 // RULING-5: a span whose quoted phrase is gone is refused, not
                 // guessed at — same decision, same shared splice, as the Mac.

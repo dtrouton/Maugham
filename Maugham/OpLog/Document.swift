@@ -454,14 +454,19 @@ public final class Document {
 
     /// A step-2 line this Document wrote: its words are the latest it knows,
     /// its removals are spent, and its order is what the log now holds.
+    /// Keyed by the root a copy id means (`aliases`), as the log keys it:
+    /// a later removal of the original is witnessed by the copy's newest
+    /// line, not the original's older one (final review R2-1).
     private func noteWritten(_ op: Op) {
         guard op.orderRule != nil else { return }
         for change in op.changes {
-            latestChange[change.paragraphId] = op.opId
+            latestChange[aliases[change.paragraphId] ?? change.paragraphId] = op.opId
             idsGivenText.insert(change.paragraphId)
         }
         for removal in op.removed ?? [] {
-            latestChange[removal.paragraphId] = nil
+            let root = aliases[removal.paragraphId] ?? removal.paragraphId
+            latestChange[root] = nil
+            removalWitnesses[root] = nil
             removalWitnesses[removal.paragraphId] = nil
         }
         if let order = op.sequence { orderTakenIn = order }
@@ -500,15 +505,36 @@ public final class Document {
     /// resolved to its root first: where the root is still in `order`, the
     /// writer took out a duplicate and the line removes nothing; otherwise the
     /// removal names the root, once, so deleting a lone copy still sticks.
-    /// The one function every writer's removals come from.
+    /// The removals for this Document's next line: `removals(leavingOut:…)`
+    /// over the order it last took in, its latest changes, its aliases and
+    /// the witnesses it holds.
     internal func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String
+    ) -> [Op.Removal] {
+        Document.removals(
+            leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
+            latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses)
+    }
+
+    /// **The one door a manuscript `Op.Removal` is built through** (final
+    /// review F1). Every writer that takes a paragraph out of the text — a
+    /// burst, the load's crash recovery, a rewind — hands its own state here:
+    /// `basis` is the order the line is measured from (the ids the log holds),
+    /// `latestChange` each paragraph's latest change as the writer knows it,
+    /// `aliases` the log's re-mint aliases, `heldWitnesses` the witnesses a
+    /// merge held (`holdRemovalWitnesses`). A writer that built its removals
+    /// by hand once named a copy id's ORIGINAL out of the text (C1, C2).
+    /// Census: `TripwireGrepTests.test_manuscriptRemovalsAreBuiltThroughOneDoor`.
+    internal nonisolated static func removals(
+        leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
+        basis: [String], latestChange: [String: String], aliases: [String: String],
+        heldWitnesses: [String: String]
     ) -> [Op.Removal] {
         func root(_ id: String) -> String { aliases[id] ?? id }
         let kept = Set(order.map(root))
         let changedHere = Set(changes.map { root($0.paragraphId) })
-        let held = Set(orderTakenIn)
-        var candidates = orderTakenIn
+        let held = Set(basis)
+        var candidates = basis
         for change in changes where !held.contains(change.paragraphId) {
             candidates.append(change.paragraphId)
         }
@@ -519,7 +545,7 @@ public final class Document {
             guard !kept.contains(r), named.insert(r).inserted else { continue }
             if changedHere.contains(r) {
                 out.append(.init(paragraphId: r, witness: opId))
-            } else if let witness = removalWitnesses[r] ?? removalWitnesses[id]
+            } else if let witness = heldWitnesses[r] ?? heldWitnesses[id]
                         ?? latestChange[r] ?? latestChange[id] {
                 out.append(.init(paragraphId: r, witness: witness))
             }

@@ -510,11 +510,12 @@ extension Document {
         // them), and each paragraph the target lacks is removed, witnessed by
         // the change the log held as its latest (#162, spec rule 1): a peer's
         // paragraph the rewind took out comes back only for words it never saw.
-        let inTarget = Set(target.sequence)
-        let removed: [Op.Removal] = currentState.sequence.compactMap { id in
-            guard !inTarget.contains(id), let witness = currentState.latestChange[id] else { return nil }
-            return .init(paragraphId: id, witness: witness)
-        }
+        // Through the one removal door (final review F1): a target naming a
+        // re-minted copy keeps the original it means.
+        let removed = Document.removals(
+            leavingOut: target.sequence, changes: baseOp.changes, opId: baseOp.opId,
+            basis: currentState.sequence, latestChange: currentState.latestChange,
+            aliases: currentState.aliases, heldWitnesses: [:])
         let stampedOp = baseOp.withSequence(target.sequence).markedStepTwo(removed: removed)
         try await opStore.append(stampedOp)
         appendToMirror(stampedOp)

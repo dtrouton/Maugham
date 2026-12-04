@@ -244,6 +244,81 @@ final class AnnotationWriterTests: XCTestCase {
         }
     }
 
+    /// Final review C2 (phone): a note left on a re-minted copy (`ck3c`),
+    /// whose log has since folded the copy onto its original (`kr3r`), and
+    /// the original has newer words. The accept splices into the original's
+    /// live text under the original's id: the newer words stand.
+    func test_makeAccept_onACopyAnchoredNote_keepsTheOriginalsNewerWords() throws {
+        let at = Date(timeIntervalSince1970: 1_699_000_000)
+        func line(_ opId: String, _ kind: OpKind, _ changes: [(String, String?, String)],
+                  seq: [String]? = nil, created: [String]? = nil, step2: Bool = true,
+                  provenance: Op.Provenance = Op.Provenance(sessionId: "s")) -> Op {
+            Op(opId: opId, docId: docId, at: at, device: "mac", session: "s", kind: kind,
+               changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
+               sequence: seq, provenance: provenance,
+               orderRule: step2 ? Op.currentOrderRule : nil, created: created)
+        }
+        let span = SpanAnchorResolver.capture(in: "Gamma.", range: 0..<5)
+        let creationId = "01C2PHONE3SUGGESTION"
+        let ops = [
+            line("01C2PHONE1BOOTA", .bootstrap,
+                 [("ka1a", nil, "Alpha."), ("kr3r", nil, "Gamma.")],
+                 seq: ["ka1a", "kr3r"], step2: false),
+            line("01C2PHONE2BOOTB", .bootstrap,
+                 [("kc1c", nil, "Alpha."), ("ck3c", nil, "Gamma.")],
+                 seq: ["kc1c", "ck3c"], created: ["kc1c", "ck3c"]),
+            line(creationId, .claudeSuggestion, [("ck3c", "Gamma.", "Delta")], step2: false,
+                 provenance: Op.Provenance(
+                    sessionId: "s", annotationBody: "b",
+                    spanQuote: span.quote, spanPrefix: span.prefix,
+                    spanSuffix: span.suffix, spanPosHint: span.posHint)),
+            line("01C2PHONE4ATYPES", .typingBurst, [("kr3r", "Gamma.", "Gamma, newer words.")]),
+        ]
+        let state = Deriver.deriveWithSequenceFallback(ops: ops)
+        XCTAssertEqual(state.aliases["ck3c"], "kr3r", "premise: the copy folds onto the original")
+        XCTAssertEqual(state.paragraphs["kr3r"], "Gamma, newer words.", "premise")
+        let ann = try XCTUnwrap(AnnotationDeriver.derive(ops: ops, paragraphs: ["ck3c": "Gamma."])
+            .first { $0.id == creationId })
+
+        let accept = try makeWriter().makeAccept(
+            for: ann, verifyingAgainst: .init(ops: ops, amendments: .honourEverything))
+
+        XCTAssertEqual(accept.changes, [Op.ParagraphChange(
+            paragraphId: "kr3r", prior: "Gamma, newer words.", next: "Delta, newer words.")])
+    }
+
+    /// The same note where the paragraph has left the text: refused, never
+    /// spliced into the note's stale `prior`.
+    func test_makeAccept_onAParagraphThatLeft_isRefused() throws {
+        let at = Date(timeIntervalSince1970: 1_699_000_000)
+        let creationId = "01C2PHONE3GONESUG"
+        let ops = [
+            Op(opId: "01C2PHONE1BOOT", docId: docId, at: at, device: "mac", session: "s",
+               kind: .bootstrap,
+               changes: [Op.ParagraphChange(paragraphId: "ka1a", prior: nil, next: "Alpha."),
+                         Op.ParagraphChange(paragraphId: "kr3r", prior: nil, next: "Gamma.")],
+               sequence: ["ka1a", "kr3r"], provenance: Op.Provenance(sessionId: "s")),
+            Op(opId: creationId, docId: docId, at: at, device: "mac", session: "s",
+               kind: .claudeSuggestion,
+               changes: [Op.ParagraphChange(paragraphId: "kr3r", prior: "Gamma.", next: "Delta.")],
+               provenance: Op.Provenance(sessionId: "s", annotationBody: "b")),
+            Op(opId: "01C2PHONE4DELETE", docId: docId, at: at, device: "mac", session: "s",
+               kind: .typingBurst, changes: [], sequence: ["ka1a"],
+               provenance: Op.Provenance(sessionId: "s"),
+               removed: [.init(paragraphId: "kr3r", witness: "01C2PHONE1BOOT")],
+               orderRule: Op.currentOrderRule),
+        ]
+        XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: ops).sequence, ["ka1a"], "premise")
+        let ann = try XCTUnwrap(AnnotationDeriver.derive(ops: ops, paragraphs: [:])
+            .first { $0.id == creationId })
+        XCTAssertThrowsError(try makeWriter().makeAccept(
+            for: ann, verifyingAgainst: .init(ops: ops, amendments: .honourEverything))) { error in
+            guard case AnnotationWriter.WriteError.suggestionAnchorLost = error else {
+                return XCTFail("expected suggestionAnchorLost, got \(error)")
+            }
+        }
+    }
+
     // MARK: - R-B: Accept over applied text (hardening 11-11 Task 5)
 
     /// The race, as the phone reads it: the Mac accepted (splice in the text),
