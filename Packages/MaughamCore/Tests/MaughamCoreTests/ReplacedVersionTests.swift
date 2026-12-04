@@ -245,6 +245,84 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
+    // MARK: - A version typed on top of the other stands (RULING-70 amended)
+
+    /// B typed on top of A's "Aitch one. [a1]" but B's line has the earlier
+    /// opId. `bRule`/`aRule` nil is an old line.
+    private func typedOnTop(aNext: String = "Aitch one. [a1]",
+                            bRule: Int? = Op.toldOrderRule, aRule: Int? = Op.toldOrderRule,
+                            mintRule: Int? = Op.toldOrderRule) -> [Op] {
+        [line(1, .bootstrap, changes: [("pppp", nil, "Aitch one.")], seq: ["pppp"],
+              created: mintRule == nil ? nil : ["pppp"], rule: mintRule),
+         line(2, device: "mac-b", changes: [("pppp", "Aitch one. [a1]", "Aitch one. [a1] [b1]")], rule: bRule),
+         line(3, changes: [("pppp", "Aitch one.", aNext)], rule: aRule)]
+    }
+
+    func test_theVersionTypedOnTopStandsThoughSavedFirst() {
+        for derive in both {
+            let s = derive(typedOnTop())
+            XCTAssertEqual(s.paragraphs, ["pppp": "Aitch one. [a1] [b1]"])
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.latestChange, ["pppp": u(2)])
+            XCTAssertEqual(s.sequence, ["pppp"])
+        }
+    }
+
+    func test_typedOnBeforeSavingIsARealCollision() {
+        for derive in both {
+            let s = derive(typedOnTop(aNext: "Aitch one. [a1] [a2]"))
+            XCTAssertEqual(s.paragraphs, ["pppp": "Aitch one. [a1] [a2]"])
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "Aitch one. [a1] [b1]", replaced: u(2),
+                                replacedBy: u(3), replacingText: "Aitch one. [a1] [a2]")
+            ])
+        }
+    }
+
+    func test_theExceptionNeedsAToldRuleLineUnderneath() {
+        for derive in both {
+            let s = derive(typedOnTop(bRule: 2))
+            XCTAssertEqual(s.paragraphs, ["pppp": "Aitch one. [a1]"], "B's prior is not trusted")
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "Aitch one. [a1] [b1]", replaced: u(2),
+                                replacedBy: u(3), replacingText: "Aitch one. [a1]")
+            ])
+        }
+    }
+
+    func test_theExceptionIsIndependentOfInputOrder() {
+        let ops = typedOnTop()
+        let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+        for derive in both {
+            let want = derive(ops)
+            XCTAssertEqual(want.paragraphs, ["pppp": "Aitch one. [a1] [b1]"], "premise")
+            for o in orders {
+                XCTAssertEqual(derive(o.map { ops[$0] }), want, "\(o)")
+            }
+        }
+    }
+
+    func test_anOldLogStillTakesTheLatest() {
+        for derive in both {
+            let s = derive(typedOnTop(bRule: nil, aRule: nil, mintRule: nil))
+            XCTAssertEqual(s.paragraphs, ["pppp": "Aitch one. [a1]"])
+            XCTAssertEqual(s.replaced, [])
+        }
+    }
+
+    /// The change not applied still counts for what else its line carries.
+    func test_aChangeNotAppliedStillCarriesItsLinesOrderAndCreation() {
+        var ops = typedOnTop()
+        ops[2] = line(3, changes: [("pppp", "Aitch one.", "Aitch one. [a1]"), ("qqqq", nil, "New.")],
+                      seq: ["qqqq", "pppp"], created: ["qqqq"])
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.sequence, ["qqqq", "pppp"])
+            XCTAssertEqual(s.paragraphs, ["pppp": "Aitch one. [a1] [b1]", "qqqq": "New."])
+            XCTAssertEqual(s.replaced, [])
+        }
+    }
+
     func test_recordsSortByReplacingOpThenParagraph() {
         let ops = [line(1, .bootstrap, changes: [("pppp", nil, "One."), ("qqqq", nil, "Two.")],
                         seq: ["pppp", "qqqq"], created: ["pppp", "qqqq"]),

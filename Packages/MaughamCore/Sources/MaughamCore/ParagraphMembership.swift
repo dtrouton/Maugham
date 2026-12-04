@@ -166,6 +166,10 @@ struct ParagraphMembership {
     private var oldGaveText: [Bool] = []
     /// An old line gave it text before any old order line.
     private var oldTextBeforeAnyOrder: [Bool] = []
+    /// The visible `prior` of the change that wrote the standing visible
+    /// text, when that change was on a told-rule typing or accept line (nil
+    /// otherwise): what the standing version was typed on top of.
+    private var writerPrior: [String?] = []
     /// Versions replaced unseen and not lapsed, by slot (`ReplacedVersion`).
     private var open: [Int: [(record: ReplacedVersion, visible: String)]] = [:]
 
@@ -224,9 +228,21 @@ struct ParagraphMembership {
                     known = knownVisible[visibleCursor]
                     visibleCursor += 1
                 }
-                if told { known = noteReplaced(by: change, in: op.opId, visible: known) }
+                var priorVisible: String?
+                if told, let prior = change.prior {
+                    priorVisible = Deriver.visibleText(prior)
+                    let told = noteReplaced(by: change, prior: priorVisible!, in: op.opId, visible: known)
+                    known = told.visible
+                    if let k = told.typedOnTop {
+                        // The standing version was typed on top of this one:
+                        // it stands; the line counts for all else it carries.
+                        if step2 { step2TextAt[k] = position }
+                        continue
+                    }
+                }
                 // An alias's slot is its root's: the change lands there.
-                let k = foldText(change.next, of: change.paragraphId, at: op.opId, visible: known)
+                let k = foldText(change.next, of: change.paragraphId, at: op.opId, visible: known,
+                                 writerPrior: priorVisible)
                 if step2 {
                     step2TextAt[k] = position
                 } else {
@@ -274,26 +290,30 @@ struct ParagraphMembership {
         sequenceWasExplicit = true
     }
 
-    /// The told rule, before a told-rule change is applied: when the
-    /// paragraph's slot exists and the change's `prior` is not the words that
-    /// stand, an open record whose words are its `prior` lapses (its writer
-    /// had them), and the standing words are recorded as replaced unless the
-    /// change removes the words or restates them. Answers the change's
-    /// visible text when it computed it (for `foldText`), else `visible`.
-    private mutating func noteReplaced(by change: Op.ParagraphChange, in opId: String, visible: String?) -> String? {
-        guard let prior = change.prior, let k = existingSlot(change.paragraphId) else { return visible }
-        let priorVisible = Deriver.visibleText(prior)
+    /// The told rule, before a told-rule change with a `prior` is applied:
+    /// when the paragraph's slot exists and the change's `prior` is not the
+    /// words that stand, an open record whose words are its `prior` lapses
+    /// (its writer had them). Then, unless the change removes the words or
+    /// restates them: if the standing version was typed on top of this
+    /// change's words (its writer's visible `prior` is them, RULING-70
+    /// amended) the answer names the slot and the change is not applied;
+    /// otherwise the standing words are recorded as replaced. Also answers
+    /// the change's visible text when it computed it, else `visible`.
+    private mutating func noteReplaced(
+        by change: Op.ParagraphChange, prior priorVisible: String, in opId: String, visible: String?
+    ) -> (visible: String?, typedOnTop: Int?) {
+        guard let k = existingSlot(change.paragraphId) else { return (visible, nil) }
         let standing = visibles[k]
-        guard priorVisible != standing else { return visible }
+        guard priorVisible != standing else { return (visible, nil) }
         open[k]?.removeAll { $0.visible == priorVisible }
         let next = visible ?? Deriver.visibleText(change.next)
-        if !next.isEmpty && next != standing {
-            let record = ReplacedVersion(
-                paragraphId: ids[k], replacedText: texts[k], replaced: latest[k],
-                replacedBy: opId, replacingText: change.next)
-            open[k, default: []].append((record, standing))
-        }
-        return next
+        guard !next.isEmpty && next != standing else { return (next, nil) }
+        if writerPrior[k] == next { return (next, k) }
+        let record = ReplacedVersion(
+            paragraphId: ids[k], replacedText: texts[k], replaced: latest[k],
+            replacedBy: opId, replacingText: change.next)
+        open[k, default: []].append((record, standing))
+        return (next, nil)
     }
 
     /// A paragraph's slot, read through the aliases, without making one.
@@ -304,11 +324,15 @@ struct ParagraphMembership {
 
     /// Applies one text change; answers the paragraph's slot. `visible`,
     /// when the pre-pass already computed it, saves computing it again.
-    private mutating func foldText(_ next: String, of pid: String, at opId: String, visible: String?) -> Int {
+    /// `writerPrior` is the change's visible `prior` on a told-rule typing or
+    /// accept line, kept beside `latest`.
+    private mutating func foldText(
+        _ next: String, of pid: String, at opId: String, visible: String?, writerPrior prior: String? = nil
+    ) -> Int {
         guard let k = slot[pid] else {
             // An alias: whenever its line sorts, it lands on the root's slot.
             if let o = alias[pid] {
-                let k = foldText(next, of: o, at: opId, visible: visible)
+                let k = foldText(next, of: o, at: opId, visible: visible, writerPrior: prior)
                 slot[pid] = k
                 return k
             }
@@ -318,6 +342,7 @@ struct ParagraphMembership {
             texts.append(next)
             visibles.append(visible ?? Deriver.visibleText(next))
             latest.append(opId)
+            writerPrior.append(prior)
             step2TextAt.append(-1)
             oldGaveText.append(false)
             oldTextBeforeAnyOrder.append(false)
@@ -329,6 +354,7 @@ struct ParagraphMembership {
         if visibles[k] != v {
             visibles[k] = v
             latest[k] = opId
+            writerPrior[k] = prior
         }
         return k
     }
