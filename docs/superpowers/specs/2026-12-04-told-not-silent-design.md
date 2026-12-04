@@ -116,15 +116,20 @@ The rule the oracle judges: every version a writer typed is on the settled page,
 | crash with typing pending | 0 |
 | rewind | 0 |
 | accept and revert | 0 |
-| Edit Anyway with late history | 0, none shown twice |
-| Edit Anyway with the page and the order ahead of the history, and a late re-mint (12 histories) | 0, none shown twice |
+| Edit Anyway, the plain shape (the second Mac's typing saved or not) | 0, none shown twice |
+| Edit Anyway with the page and the order ahead of the history (12 generated histories, plus scripted cases) | 2 where the second writer typed in an ahead paragraph; one scripted case loses words too; see N1 below |
 | two edits to one paragraph | 97 |
 | typing under a sync | 77 |
 
 - **The two failing shapes are pinned** as strict expected failures. They are the two cases RULING-70 names, and they flip to passing when Part 2 lands.
-- **N1 has not reproduced.** The Edit Anyway shapes include the copy's page and order being ahead of the history, structure changes on both sides, and the second Mac's re-mint landing later than the first Mac's lines. They lost nothing in 12 histories, nor in a one-off run of 100. That is the absence of a find, not a proof; the risk stays on the list for Part 4.
+- **N1 is confirmed, in four forms.** N1 was the risk that pairing a copy's paragraphs with the original's by position alone could go wrong. The Edit Anyway shapes where the first Mac's page and order are ahead of its history found it. They are findings for Part 4 (identical-words matching only) to remove. Each is pinned as a strict expected failure, so Part 4's plan starts from failing tests. No fix is designed here.
+  - **A paragraph jumps to the top.** The second writer typed in a paragraph. When the first Mac's history arrives, that paragraph moves to the top of the chapter. No words are lost. Example: the first writer swapped "Aitch one." and "Aitch two." without saving to history; the second writer typed in "Aitch one."; after the history arrives their paragraph stands above "Ex.". Two scripted cases do this (an adjacent swap, and a late open).
+  - **Their words leave, with no note.** The same swap, but the second writer's typing was already saved to history. Their version "Aitch one. [a1] [b1]" is gone, and the copied "Aitch one. [a1]" stands in its place.
+  - **An older copy stands beside the newer one.** The second writer typed nothing. The first writer typed "Three.", moved it to the top, and typed on. After the history arrives, both "Three. [a1]" and "Three. [a1] [a2]" are on the page. No words are lost, but the older version is back with nobody having put it there.
+  - **Typing in a paragraph that was ahead** (generated, recorded and not asserted, because it is also two edits to one paragraph, RULING-70). Of 12 histories, 7 had the second writer typing in such a paragraph: 2 lost words and 1 older copy came back. The other 5 lost nothing but showed 2 older copies, both in one seed.
 - **In no shape did two Macs with the same lines disagree** about the page.
-- **Suite time** is 15.3 s alone. The plan allowed 10 s; Denver's ruling raised it to 17 s, and structure stays at 20 histories.
+- **The checker also counts** older versions that come back onto the page without any writer putting them back.
+- **Suite time** is 15.9 s alone. The plan allowed 10 s; Denver's ruling raised it to 17 s, and structure stays at 20 histories.
 
 **A new finding.** A pasted paragraph that looks like one further down takes that paragraph's id, and the untouched original gets a new one. If another Mac has an unsynced edit to the original, that edit lands on the paste and the pasted words are gone with no note. It is pinned as `test_structure_aPastedLookalikeTakesTheOriginalsId` (seed 3034 at 40 histories). It is a "two edits to one paragraph" loss decided by which paragraph keeps the id, so Part 2 must cover it. This design does not choose the fix.
 
