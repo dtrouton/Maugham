@@ -4,7 +4,7 @@ import XCTest
 
 /// Generated histories (RULING-69): a seeded generator drives the sync rig
 /// through shapes of writing sessions and the page oracle names every typed
-/// version that silently left the page.
+/// version, and every opening paragraph, that silently left the page.
 ///
 /// Each history: a book of 6 paragraphs ("Paragraph k of seed s."), 2 Macs
 /// (3 for every fifth seed), 6 to 12 writer acts, then `settle()` and `check`.
@@ -45,11 +45,14 @@ import XCTest
 /// lateReMint 6 (B's re-mint line newer than A's later lines), A's
 /// structural changes 20, B's delete-or-move 6, aheadTypedByB 7.
 ///   B did not type in an ahead paragraph (5): 0 lost, 0 shown twice, but
-///     2 stale versions with no note, both in seed 8002 (pinned RULING-69,
-///     design Parts 1 and 4: both versions may stand, only with a note;
-///     reduced in `test_editAnywayAhead_aMovedAheadParagraphStandsTwice`).
-///   B typed in an ahead paragraph (7, RULING-70's two edits, recorded not
-///     asserted): 2 lost, 0 shown twice, staleShown 1.
+///     2 stale versions with no note, one in seed 8002 (A moved the ahead
+///     paragraph) and one in seed 8010 (A added a paragraph after it); the
+///     seeds are asserted (pinned RULING-69, design Parts 1 and 4: both
+///     versions may stand, only with a note; 8002 reduced in
+///     `test_editAnywayAhead_aMovedAheadParagraphStandsTwice`).
+///   B typed in an ahead paragraph (7, RULING-70's two edits, kept apart):
+///     2 lost (A's versions, seeds 8007 and 8011), 0 shown twice, staleShown
+///     1; asserted exactly, outside any expected failure.
 /// The reviewer's two wrong-pairing cases, scripted, found no wrong pairing:
 /// every copy id aliased to its own original. Their findings, pinned by true
 /// cause: typing still unsaved at the merge lands at the top of the chapter
@@ -58,6 +61,13 @@ import XCTest
 /// Part 2; the control with A first keeps them); late open with B flushed is
 /// right. Suite time with all of it: 16.1 s alone (per-test sum), inside the
 /// 17 s budget.
+///
+/// Final fix wave, 2026-12-04: the oracle now also reports an opening
+/// paragraph (one nobody typed in) that left the page unseen. Every shape
+/// re-run at the counts above: no opening paragraph left the page in any
+/// history, and every count above is unchanged. (The earlier "both in seed
+/// 8002" was a misreading; the per-seed run shows 8002 and 8010.)
+/// Suite time: 16.0 s alone (per-test sum), inside the 17 s budget.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -124,15 +134,32 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.violations.filter { $0.kind == .leftThePage }, [],
             "N1 (design Part 4): first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
-        XCTExpectFailure("RULING-69 (design Parts 1 and 4): an ahead paragraph moved unflushed before the copy "
-            + "stands twice after the merge, its copied version beside A's successor, with no note (seed 8002; "
-            + "reduced in test_editAnywayAhead_aMovedAheadParagraphStandsTwice).", strict: true)
+        // The pin's premise: today one stale version stands in each of seeds
+        // 8002 and 8010, and nowhere else. Stale, noted or not, so this holds
+        // after the note lands too.
+        XCTAssertEqual(r.staleSeeds, [8002, 8010], "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
+        XCTAssertEqual(r.staleShown, 2, "one stale version in each\n\(r.firstStale)")
+        // Where B typed in an ahead paragraph (RULING-70's two edits, kept
+        // apart): today's counts, recorded exactly so a change is noticed.
+        // When design Part 2 lands, the losses become notes: update them.
+        XCTAssertEqual(r.aheadTypedByB.histories, 7, "histories where B typed in an ahead paragraph")
+        XCTAssertEqual(r.aheadTypedByB.lost.count, 2, "their losses today: \(r.aheadTypedByB.lost)")
+        XCTAssertEqual(r.aheadTypedByB.lost.filter { $0.mac == "opening" }, [], "none is an opening paragraph")
+        XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice today")
+        XCTAssertEqual(r.aheadTypedByB.staleShown, 1, "their stale versions today")
+        XCTExpectFailure("RULING-69 (design Parts 1 and 4): an ahead paragraph whose place changed unflushed "
+            + "before the copy (moved, seed 8002; a paragraph added after it, seed 8010) stands twice after the "
+            + "merge, its copied version beside A's successor, with no note (8002 reduced in "
+            + "test_editAnywayAhead_aMovedAheadParagraphStandsTwice).", strict: true)
         XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")
     }
 
-    /// The texts the notes on `mac` show (the oracle's `shownByNote`), for
-    /// Part 4's "may appear twice" note. No such note exists yet, so none:
-    /// when it lands, read it here, and the stands-twice pins start passing.
+    /// The texts the notes on `mac` show (the oracle's `shownByNote`): Part
+    /// 2's "a later edit replaced this version" note and Part 4's "may appear
+    /// twice" note. No such note exists yet, so none: when each lands, read
+    /// it here, and its pins start passing (Part 2: the two-edits pins, in
+    /// `sameParagraph`, `typingUnderASync`, the swap with B flushed first and
+    /// the lookalike paste; Part 4: the stands-twice pins).
     nonisolated static func notedTexts(_ mac: SyncMac) -> [String] { [] }
 
     /// The generated shape's stale finding (seed 8002), reduced: A types in
@@ -193,19 +220,25 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// paragraph (its copy id aliases to H1), but A's burst is stamped after
     /// it and replaces "[a1] [b1]" with A's "[a1]": the two-edits loss by
     /// stamp order, reached through Edit Anyway.
+    /// Today's page is A's version; under Part 2 the later edit stands too,
+    /// so the page is asserted outside the pin, and only the note is pinned.
     func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs_bFlushed() async throws {
         let (report, pages) = try await adjacentSwap(.bFlushedFirst)
-        let expected = ["Ex.", "Aitch two. [a2]", "Aitch one. [a1] [b1]", "Why."]
+        let lost = "Aitch one. [a1] [b1]"
         XCTAssertEqual(
-            report.violations.filter { $0.text != "Aitch one. [a1] [b1]" }, [], "the Macs agree, no other loss")
+            report.violations.filter { $0.text != lost }, [], "the Macs agree, no other loss")
+        XCTAssertEqual(
+            report.violations.filter { $0.text == lost }.map(\.kind), [.leftThePage],
+            "today: B's version left the page, once")
         for (_, page) in pages {
-            XCTAssertEqual(page.filter { !$0.hasPrefix("Aitch one.") }, expected.filter { !$0.hasPrefix("Aitch one.") })
+            XCTAssertEqual(page, ["Ex.", "Aitch two. [a2]", "Aitch one. [a1]", "Why."], "today's page: A's version stands")
+            XCTAssertEqual(page.filter { $0 == "Aitch one. [a1]" }.count, 1, "A's version stands exactly once")
         }
         XCTExpectFailure("RULING-70 (design Part 2): B's \"Aitch one. [a1] [b1]\" is replaced by A's later-stamped "
-            + "\"Aitch one. [a1]\" for the same paragraph: the two-edits loss by stamp order, through Edit Anyway.",
+            + "\"Aitch one. [a1]\" for the same paragraph with no note: the two-edits loss by stamp order, "
+            + "through Edit Anyway. Passes when Part 2's note shows the replaced version (`notedTexts`).",
             strict: true)
         XCTAssertEqual(report.violations, [])
-        for (_, page) in pages { XCTAssertEqual(page, expected) }
     }
 
     /// Control: the same script with A's burst stamped first. B's version,
@@ -244,9 +277,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         + "merged order to place it after. No words are lost."
 
     /// Outside a jump-to-the-top pin: the Macs agree, nothing is lost or
-    /// stale, the page holds exactly the expected texts, and every paragraph
-    /// but `moved` stands in the expected order. Only `moved`'s place is left
-    /// to the pin.
+    /// stale, the page holds exactly the expected texts, every paragraph but
+    /// `moved` stands in the expected order, and `moved` stands first (the
+    /// pin's stated cause: when the fix lands, drop that line with the pin).
     private func assertOnlyMisplaced(
         _ moved: String, _ report: PageOracle.Report, _ pages: [String: [String]], _ expected: [String],
         file: StaticString = #filePath, line: UInt = #line
@@ -256,6 +289,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         for (_, page) in pages {
             XCTAssertEqual(page.sorted(), expected.sorted(), file: file, line: line)
             XCTAssertEqual(page.filter { $0 != moved }, expected.filter { $0 != moved }, file: file, line: line)
+            XCTAssertEqual(page.first, moved, "today: the unsaved paragraph is placed at the top", file: file, line: line)
         }
     }
 
@@ -264,7 +298,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     private func adjacentSwap(_ timing: SwapTiming) async throws -> (PageOracle.Report, [String: [String]]) {
         let rig = try await SyncRig.book("Ex.\n\nAitch one.\n\nAitch two.\n\nWhy.", prefix: "ToldNotSilentN1Swap")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle()
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Aitch one.", "Aitch one. [a1]")
@@ -312,7 +346,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     private func lateOpen(bFlushes: Bool) async throws -> (PageOracle.Report, [String: [String]]) {
         let rig = try await SyncRig.book("Ex.\n\nAitch.\n\nWhy.", prefix: "ToldNotSilentN1Late")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle()
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Aitch.", "Aitch. [a1]")
@@ -369,7 +403,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs still agree with each other")
-        XCTExpectFailure("RULING-70: two edits to one paragraph replace one silently until design Part 2 lands. "
+        XCTExpectFailure("RULING-70: two edits to one paragraph replace one silently until design Part 2 lands "
+            + "and its note shows the replaced version (`notedTexts`). "
             + "When this starts passing, delete this pin and assert == [].", strict: true)
         XCTAssertEqual(r.violations.filter { $0.kind == .leftThePage }, [])
     }
@@ -381,7 +416,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs still agree with each other")
         XCTExpectFailure("RULING-70: typing pending under a merge of the same paragraph is replaced silently "
-            + "until design Part 2's PendingBuffer.rebase lands. "
+            + "until design Part 2's PendingBuffer.rebase lands and its note shows the replaced version (`notedTexts`). "
             + "When this starts passing, delete this pin and assert == [].", strict: true)
         XCTAssertEqual(r.violations.filter { $0.kind == .leftThePage }, [])
     }
@@ -394,7 +429,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_structure_aPastedLookalikeTakesTheOriginalsId() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nAdded [2].\n\nThree.", prefix: "ToldNotSilentReduced")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle()
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         let original = try XCTUnwrap(a.page().first { $0.text == "Added [2]." }?.id)
         oracle.begin(rig)
         oracle.type(on: a, "One.", "One.\n\nAdded [8].")
@@ -412,10 +447,18 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             throw error
         }
         await rig.closeAll()
+        XCTAssertEqual(
+            report.violations.filter { $0.kind != .leftThePage || $0.text != "Added [8]." }, [],
+            "the Macs agree, and nothing but the paste is lost")
         XCTExpectFailure("UNEXPECTED: structure's finding (seed 3034): a pasted lookalike paragraph takes the "
-            + "original's id in setFullText, so the peer's edit to the original replaces the paste.", strict: true)
-        XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
-        XCTAssertEqual(report.violations, [])
+            + "original's id in setFullText, and the original moves to a new id.", strict: true) {
+            XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
+        }
+        XCTExpectFailure("RULING-69 through the lookalike paste (seed 3034): the peer's edit to the original, "
+            + "under the id the paste took, replaces the pasted words with no note. Passes when the id is kept "
+            + "or a note shows the paste (`notedTexts`).", strict: true) {
+            XCTAssertEqual(report.violations, [], "the pasted words stay on the page, or a note shows them")
+        }
     }
 
     // MARK: - The generator
@@ -457,7 +500,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// one is RULING-70's two-edits loss, not N1. Their losses, shown-twice
         /// and stale counts are kept here, apart; their disagreements still go
         /// to `violations`.
-        var aheadTypedByB = (histories: 0, lost: 0, shownTwice: 0, staleShown: 0)
+        var aheadTypedByB = (histories: 0, lost: [PageOracle.Violation](), shownTwice: 0, staleShown: 0)
+        /// Seeds (outside `aheadTypedByB`) whose settled page shows a stale version.
+        var staleSeeds: [UInt64] = []
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -483,13 +528,14 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             if history.bTypedAhead {
                 counted = report.violations.filter { $0.kind != .leftThePage }
                 r.aheadTypedByB.histories += 1
-                r.aheadTypedByB.lost += report.violations.count - counted.count
+                r.aheadTypedByB.lost += report.violations.filter { $0.kind == .leftThePage }
                 r.aheadTypedByB.shownTwice += report.shownTwice
                 r.aheadTypedByB.staleShown += report.staleShown
             } else {
                 r.shownTwice += report.shownTwice
                 r.staleShown += report.staleShown
                 r.unnotedStale += history.unnotedStale
+                if report.staleShown > 0 { r.staleSeeds.append(seed) }
                 if report.staleShown > 0, r.firstStale.isEmpty {
                     r.firstStale = history.describe(report) + "\n  stale: \(report.staleTexts)"
                 }
