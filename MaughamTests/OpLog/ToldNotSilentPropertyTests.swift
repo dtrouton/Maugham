@@ -19,7 +19,7 @@ import XCTest
 ///   structure         20 /   0 / 0
 ///   crash             20 /   0 / 0
 /// Suite time: 8.4 s alone on an idle machine. 20, not the plan's 40, for the
-/// 10 s budget: at 40 the suite took 16.8 s alone and about 30 s inside a
+/// suite's 15 s budget: at 40 the suite took 16.8 s alone and about 30 s inside a
 /// loaded fast loop. At 40, structure found one loss (seed 3034: 40 / 1 / 0),
 /// a paste of a lookalike paragraph taking the original's id; that finding is
 /// pinned, reduced, in `test_structure_aPastedLookalikeTakesTheOriginalsId`.
@@ -32,6 +32,13 @@ import XCTest
 ///   accept            20 /   0 / 0   (63 accepts over the 20)
 /// Suite time with them: 13.1 s and 14.3 s alone (two runs), inside the 15 s
 /// ruling for this suite.
+///
+/// Coverage (`Situation`, asserted > 0 per shape; no history ended early),
+/// counted over the 20 at the same date: structure added 24, deleted 25,
+/// moved 16, split 17, joined 22; crash crashWithTypingPending 27;
+/// sameParagraph exchanged 97; typingUnderASync mergeWithTypingUnflushed 93;
+/// rewind rewindChangedText 26; accept acceptApplied 63; editAnyway
+/// historyAfterTyping 20, historyAfterPendingTyping 12.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -39,26 +46,31 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     func test_apart_nothingLeavesThePage() async throws {
         let r = try await run(.apart, histories: Self.histories)
+        assertCovered(r, [.typed])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
     }
 
     func test_structure_nothingLeavesThePage() async throws {
         let r = try await run(.structure, histories: Self.histories)
+        assertCovered(r, [.typed, .added, .deleted, .moved, .split, .joined])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
     }
 
     func test_crash_nothingLeavesThePage() async throws {
         let r = try await run(.crash, histories: Self.histories)
+        assertCovered(r, [.typed, .crashWithTypingPending])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
     }
 
     func test_rewind_nothingLeavesThePage() async throws {
         let r = try await run(.rewind, histories: Self.histories)
+        assertCovered(r, [.rewindChangedText])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
     }
 
     func test_accept_nothingLeavesThePage() async throws {
         let r = try await run(.accept, histories: Self.histories)
+        assertCovered(r, [.acceptApplied])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
     }
 
@@ -67,6 +79,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// flushed or pending at random: no loss today, so a loss is a finding.
     func test_editAnyway_nothingLeavesThePage() async throws {
         let r = try await run(.editAnyway, histories: Self.histories)
+        assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs agree with each other\n\(firstFailure)")
@@ -78,6 +91,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     func test_sameParagraph_isSilentToday() async throws {
         let r = try await run(.sameParagraph, histories: Self.histories)
+        assertCovered(r, [.sameParagraphExchanged])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs still agree with each other")
@@ -88,6 +102,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     func test_typingUnderASync_isSilentToday() async throws {
         let r = try await run(.typingUnderASync, histories: Self.histories)
+        assertCovered(r, [.mergeWithTypingUnflushed])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs still agree with each other")
@@ -109,10 +124,19 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let original = try XCTUnwrap(a.page().first { $0.text == "Added [2]." }?.id)
         oracle.begin(rig)
         oracle.type(on: a, "One.", "One.\n\nAdded [8].")
-        let originalAfterPaste = a.page().first { $0.text == "Added [2]." }?.id
+        // Outside the expected failure: a paste that lost the original
+        // altogether is a broken premise, not the pinned finding.
+        let originalAfterPaste = try XCTUnwrap(
+            a.page().first { $0.text == "Added [2]." }?.id, "premise: the original is still on A's page")
         oracle.type(on: b, "Added [2].", "Added [2]. [5]")
-        try await rig.settle()
-        let report = try await oracle.check(rig)
+        let report: PageOracle.Report
+        do {
+            try await rig.settle()
+            report = try await oracle.check(rig)
+        } catch {
+            await rig.closeAll()
+            throw error
+        }
         await rig.closeAll()
         XCTExpectFailure("UNEXPECTED: structure's finding (seed 3034): a pasted lookalike paragraph takes the "
             + "original's id in setFullText, so the peer's edit to the original replaces the paste.", strict: true)
@@ -131,26 +155,52 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         case apart, sameParagraph, typingUnderASync, structure, crash, editAnyway, rewind, accept
     }
 
-    func run(_ shape: Shape, histories: Int) async throws
-        -> (violations: [PageOracle.Violation], shownTwice: Int, firstFailingSeed: UInt64?)
-    {
-        let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
-        var all: [PageOracle.Violation] = []
+    /// What a shape is meant to produce, counted as it happens, so no shape
+    /// can pass without having produced it (`assertCovered`).
+    enum Situation: CaseIterable {
+        case typed, added, deleted, moved, split, joined
+        case crashWithTypingPending, sameParagraphExchanged, mergeWithTypingUnflushed
+        case rewindChangedText, acceptApplied, historyAfterTyping, historyAfterPendingTyping
+    }
+
+    struct RunResult {
+        var violations: [PageOracle.Violation] = []
         var shownTwice = 0
-        var firstFailing: UInt64?
+        var firstFailingSeed: UInt64?
+        var coverage: [Situation: Int] = [:]
+        /// Seeds whose history the 200-step guard ended before its target.
+        var endedEarly: [UInt64] = []
+    }
+
+    /// Every history reached its target, and each of `situations` happened.
+    private func assertCovered(
+        _ r: RunResult, _ situations: [Situation], file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(r.endedEarly, [], "histories the 200-step guard ended early", file: file, line: line)
+        for s in situations {
+            XCTAssertGreaterThan(
+                r.coverage[s, default: 0], 0, "\(s) never happened: \(r.coverage)", file: file, line: line)
+        }
+    }
+
+    func run(_ shape: Shape, histories: Int) async throws -> RunResult {
+        let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
+        var r = RunResult()
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
             let macs = shape == .editAnyway ? 2 : i % 5 == 4 ? 3 : 2
             var history = try await History(seed: seed, macs: macs, shape: shape)
             let report = try await history.play()
-            if !report.violations.isEmpty, firstFailing == nil {
-                firstFailing = seed
+            if !report.violations.isEmpty, r.firstFailingSeed == nil {
+                r.firstFailingSeed = seed
                 firstFailure = history.describe(report)
             }
-            all += report.violations
-            shownTwice += report.shownTwice
+            r.violations += report.violations
+            r.shownTwice += report.shownTwice
+            r.coverage.merge(history.coverage, uniquingKeysWith: +)
+            if history.endedEarly { r.endedEarly.append(seed) }
         }
-        return (all, shownTwice, firstFailing)
+        return r
     }
 }
 
@@ -189,6 +239,12 @@ private struct History {
     var script: [String] = []
     /// Each screen at the end, for a failing seed's report.
     var pages: [String] = []
+    /// The situations this history produced (`RunResult.coverage`).
+    var coverage: [ToldNotSilentPropertyTests.Situation: Int] = [:]
+    /// The 200-step guard ended this history before its target.
+    var endedEarly = false
+
+    private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
 
     func describe(_ report: PageOracle.Report) -> String {
         "seed \(seed) \(shape): \(report.violations)\n  acts:\n    "
@@ -217,6 +273,7 @@ private struct History {
                     guardSteps += 1
                     try await step()
                 }
+                endedEarly = acts < target
             }
             try await rig.settle()
             report = try await oracle.check(rig)
@@ -310,6 +367,7 @@ private struct History {
         guard let i = held(m).randomElement(using: &rng) else { return }
         let t = token
         act(m, "types in paragraph \(i) \(t)") { $0[i] += " \(t)" }
+        happened(.typed)
     }
 
     private mutating func add(_ m: Int) {
@@ -317,6 +375,7 @@ private struct History {
         let i = Int.random(in: 0..<n, using: &rng)
         let t = token
         act(m, "adds a paragraph after \(i) \(t)") { $0.insert("Added \(t).", at: i + 1) }
+        happened(.added)
     }
 
     private mutating func delete(_ m: Int) {
@@ -324,6 +383,7 @@ private struct History {
         guard n > 2 else { return }
         let i = Int.random(in: 0..<n, using: &rng)
         act(m, "deletes paragraph \(i)") { $0.remove(at: i) }
+        happened(.deleted)
     }
 
     private mutating func move(_ m: Int) {
@@ -339,6 +399,7 @@ private struct History {
         claim(m, before: before)
         script.append("\(mac.device) moves paragraph \(from) to \(to)")
         acts += 1
+        if from != to { happened(.moved) }
     }
 
     private mutating func split(_ m: Int) {
@@ -352,6 +413,7 @@ private struct History {
             $0[i] = words[..<k].joined(separator: " ") + " \(t)"
             $0.insert(words[k...].joined(separator: " ") + " \(t)b", at: i + 1)
         }
+        happened(.split)
     }
 
     private mutating func join(_ m: Int) {
@@ -363,11 +425,13 @@ private struct History {
             $0[i] = $0[i] + " " + $0[i + 1] + " \(t)"
             $0.remove(at: i + 1)
         }
+        happened(.joined)
     }
 
     private mutating func crash(_ m: Int) async throws {
         let mac = rig.macs[m]
         try await mac.doc.performAutosave()
+        if !mac.doc.pending.isEmpty() { happened(.crashWithTypingPending) }
         try await mac.crash()
         script.append("\(mac.device) autosaves and crashes")
     }
@@ -408,6 +472,7 @@ private struct History {
         let tb = token
         act(b, "types in paragraph \(j) \(tb)") { $0[j] += " \(tb)" }
         try await exchange(a, b)
+        happened(.sameParagraphExchanged)
     }
 
     private mutating func exchange(_ a: Int, _ b: Int) async throws {
@@ -428,6 +493,7 @@ private struct History {
         let tb = token
         act(b, "types in paragraph \(j) \(tb), unflushed") { $0[j] += " \(tb)" }
         try rig.macs[a].send(to: rig.macs[b])
+        if !rig.macs[b].doc.pending.isEmpty() { happened(.mergeWithTypingUnflushed) }
         try await rig.macs[b].merge()
         script.append("\(rig.macs[a].device) sends; \(rig.macs[b].device) merges with typing pending")
     }
@@ -455,6 +521,7 @@ private struct History {
         try await oracle.asyncWriterAct(on: mac, restoring: true) {
             _ = try await mac.doc.restoreToOp(opId: op.opId)
         }
+        if mac.page().map(\.text) != before.map(\.text) { happened(.rewindChangedText) }
         claim(m, before: before)
         script.append("\(mac.device) rewinds to its op \(op.opId)")
         acts += 1
@@ -486,9 +553,9 @@ private struct History {
         try await macB.merge()
         let before = macB.page()
         try await oracle.asyncWriterAct(on: macB) { try await macB.doc.acceptAnnotation(id: note) }
-        XCTAssertEqual(
-            macB.page().first { $0.id == page[i].id }?.text, suggestion,
-            "premise: the accept spliced the suggestion (seed \(seed))")
+        let applied = macB.page().first { $0.id == page[i].id }?.text == suggestion
+        XCTAssertTrue(applied, "premise: the accept spliced the suggestion (seed \(seed))")
+        if applied { happened(.acceptApplied) }
         claim(b, before: before)
         script.append("\(macA.device) suggests on paragraph \(i) \(t); \(macB.device) receives it and accepts")
         acts += 1
@@ -524,6 +591,8 @@ private struct History {
             script.append("\(b.device) flushes")
         }
         try a.send(to: b)
+        happened(.historyAfterTyping)
+        if !b.doc.pending.isEmpty() { happened(.historyAfterPendingTyping) }
         try await b.merge()
         script.append("\(a.device)'s history arrives; \(b.device) merges")
 
