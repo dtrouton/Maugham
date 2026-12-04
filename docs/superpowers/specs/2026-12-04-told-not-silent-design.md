@@ -1,6 +1,6 @@
 # Told, not silent: sync that never quietly takes words off the page
 
-Status: DRAFT for Denver, 2026-12-04. Nothing here is built. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
+Status: every decision in it is Denver's, taken one at a time on 2026-12-04; the document as a whole awaits his read. Nothing here is built. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
 
 ## Why
 
@@ -56,6 +56,8 @@ A note from Maugham on a paragraph, in To resolve, on every device.
 - **Answers.** Keep This (settles the note). Use The Other (writes the replaced text as an ordinary new change, then settles).
 - **One fix this needs.** `PendingBuffer` rewrites a pending change's `prior` to the merged text when a sync lands under the writer's typing (`PendingBuffer.swift:107-113`). That erases the evidence. A pending change in a paragraph the sync changed keeps the `prior` the writer actually typed over.
 - **Lines with no `prior`.** Restores, reverts and rebases write `prior` nil (step 2's Task 2 check). They are the writer's explicit acts or housekeeping and raise no note.
+- **`prior` is what the writing device held.** Read at every production writer (2026-12-04): typing, delete, restore and rewind, accept and its revert, the task splice and the phone's accept all record the paragraph's text on that device as `prior`. The two exceptions are the rewrite named below and a mint's first burst.
+- **A change that takes the paragraph out raises no note.** A delete writes an empty text beside a witnessed removal; RULING-68 already says what happens when it had not seen the latest words (the paragraph comes back).
 - **A paragraph's first change raises no note.** A mint can carry a non-nil `prior` (several keystrokes folded into one burst); with no earlier text for that id there is nothing to have replaced.
 - **A note lapses when someone builds on the replaced version.** If a later change to the paragraph starts from the replaced text (its `prior` equals it), the writer of that change had the replaced version in front of them. Example: the laptop's version is replaced by the desktop's, then the laptop, still unsynced, keeps typing from its own. The first note would point at an ancestor of what is on the page.
 - **No reaching back.** Notes are worked out only where the replacing change is a line written under this rule (a new `order_rule` value). Old collisions in a book's history raise nothing.
@@ -122,13 +124,13 @@ Notes from Part 2 should therefore be rare, and a book's To resolve will not fil
    - **How.** The project's schema number rises to 11 when a new build opens the book, re-raised at every open. Not at the first new-style line: every line a new build writes is new-style, so that would be the first keystroke, on a path whose pauses are a pinned contract.
    - **It binds at an old build's next open, not at once.** An old Mac that already has the book open keeps writing until it is relaunched, and its next structural save can lower the number until a new build opens the book again. So the handling of an old order line arriving after new-style lines, which step 2 already built and tested, stays. The gate makes that case rare; it does not let the code be deleted.
    - **The phone.** A new schema number forces a paired phone release. On an un-updated phone the book disappears from the list with no message until the phone updates.
+   - Denver confirmed on these terms, 2026-12-04 ("yes").
 2. **What ships first.** Task 1b alone as 0.49.3, since it is the only released bug that removes words without a press. It is paired with a phone release: the cut (`a3d333c0`) carries the phone's Accept working from a fresh read (#153 S4). Then this design. Step 2's membership merges with Part 4, not before, so `ReMintPlan` never ships in its current form.
 3. **Twins in Part 4:** the same-count rule above is confirmed.
 4. **The phone** shows every note from Maugham and offers the answers that change no text (Keep This, Keep Both). A text-changing answer says to open it on a Mac. Use The Other may follow in a later phone release, behind the same fresh-read guard as Accept. Remove This One stays on the Mac.
 
 ## Unverified, to settle before the plan
 
-- Whether every non-nil `prior` on a typing line is the text the writer saw. Step 2's Task 2 check found bursts that fold several keystrokes; the detection in Part 2 depends on this.
 - The cost of Part 2's check on a long log. It is one comparison per change, in a fold that already compares visible text.
 
 ## Order of work
