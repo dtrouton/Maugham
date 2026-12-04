@@ -39,6 +39,13 @@ import XCTest
 /// sameParagraph exchanged 97; typingUnderASync mergeWithTypingUnflushed 93;
 /// rewind rewindChangedText 26; accept acceptApplied 63; editAnyway
 /// historyAfterTyping 20, historyAfterPendingTyping 12.
+///
+/// `editAnywayAhead` (N1's harder form, 10 histories): 10 / 0 / 0, with the
+/// `.md` ahead of A's log at the copy in all 10 (mdAheadAtCopy 10, A's
+/// structural changes 16, B's delete-or-move 5). A one-off probe at 60
+/// histories also found 0 / 0 (mdAheadAtCopy 60, structural 120: deleted 54,
+/// moved 44, added 42; B reshaped 20). Suite time with it:
+/// 15.0 s alone (per-test sum), inside the 17 s now allowed.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -80,6 +87,21 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_editAnyway_nothingLeavesThePage() async throws {
         let r = try await run(.editAnyway, histories: Self.histories)
         assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping])
+        XCTAssertEqual(
+            r.violations.filter { $0.kind != .leftThePage }, [],
+            "the Macs agree with each other\n\(firstFailure)")
+        XCTAssertEqual(
+            r.violations.filter { $0.kind == .leftThePage }, [],
+            "N1 (design Part 4): first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+        XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
+    }
+
+    /// N1 (design Part 4), the harder form: A's `.md` is AHEAD of its log
+    /// when B copies the folder (A typed and autosaved without flushing), and
+    /// structure changes on both sides before the history lands.
+    func test_editAnywayAhead_nothingLeavesThePage() async throws {
+        let r = try await run(.editAnywayAhead, histories: 10)
+        assertCovered(r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs agree with each other\n\(firstFailure)")
@@ -152,7 +174,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     private var firstFailure = ""
 
     enum Shape: CaseIterable {
-        case apart, sameParagraph, typingUnderASync, structure, crash, editAnyway, rewind, accept
+        case apart, sameParagraph, typingUnderASync, structure, crash, editAnyway, rewind, accept, editAnywayAhead
     }
 
     /// What a shape is meant to produce, counted as it happens, so no shape
@@ -161,6 +183,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         case typed, added, deleted, moved, split, joined
         case crashWithTypingPending, sameParagraphExchanged, mergeWithTypingUnflushed
         case rewindChangedText, acceptApplied, historyAfterTyping, historyAfterPendingTyping
+        case mdAheadAtCopy, aheadStructureChanged, bReshaped
     }
 
     struct RunResult {
@@ -188,7 +211,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         var r = RunResult()
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
-            let macs = shape == .editAnyway ? 2 : i % 5 == 4 ? 3 : 2
+            let macs = shape == .editAnyway || shape == .editAnywayAhead ? 2 : i % 5 == 4 ? 3 : 2
             var history = try await History(seed: seed, macs: macs, shape: shape)
             let report = try await history.play()
             if !report.violations.isEmpty, r.firstFailingSeed == nil {
@@ -266,6 +289,8 @@ private struct History {
         do {
             if shape == .editAnyway {
                 try await editAnyway()
+            } else if shape == .editAnywayAhead {
+                try await editAnywayAhead()
             } else {
                 let target = Int.random(in: 6...12, using: &rng)
                 var guardSteps = 0
@@ -327,8 +352,8 @@ private struct History {
             case 1: try await suggestAndAccept()
             default: typeApart(m)
             }
-        case .editAnyway:
-            preconditionFailure("editAnyway plays its own script")
+        case .editAnyway, .editAnywayAhead:
+            preconditionFailure("\(shape) plays its own script")
         }
     }
 
@@ -607,5 +632,101 @@ private struct History {
 
         try await a.open()
         script.append("\(a.device) opens again")
+    }
+
+    /// Edit Anyway with the page AHEAD of the history (N1, design Part 4).
+    /// A types in 1 or 2 paragraphs and autosaves without flushing, so its
+    /// `.md` holds text its log does not. B is the re-minted copy of A's
+    /// folder at that moment. A types on in the ahead paragraphs, flushes,
+    /// and makes 1 to 3 structural changes (delete, move, add), flushing each.
+    /// B types in 1 to 3 paragraphs A does not touch after the copy, and
+    /// sometimes deletes or moves one more. A's history reaches B; B merges.
+    private mutating func editAnywayAhead() async throws {
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        await b.doc.close()
+        let start = a.page().map(\.text)
+        let ahead = Array(start.indices.shuffled(using: &rng).prefix(Int.random(in: 1...2, using: &rng)))
+        for i in ahead {
+            let t = token
+            act(0, "types in paragraph \(i) \(t)") { $0[i] += " \(t)" }
+        }
+        try await a.doc.performAutosave()
+        let md = try String(contentsOf: a.url, encoding: .utf8)
+        let logged = try await a.logged()
+        let aheadTexts = ahead.map { a.page()[$0].text }
+        if aheadTexts.allSatisfy({ md.contains($0) && !logged.contains($0) }) { happened(.mdAheadAtCopy) }
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        try await b.open()
+        script.append("\(a.device) autosaves unflushed; \(b.device) opens the copied .md (re-mint)")
+        let copied = b.page().map(\.text)
+        XCTAssertEqual(copied, a.page().map(\.text), "premise: B's re-mint shows A's page (seed \(seed))")
+
+        // A, unsynced: on in the ahead paragraphs, then structure.
+        for text in aheadTexts {
+            guard let i = a.page().firstIndex(where: { $0.text == text }) else { continue }
+            let t = token
+            act(0, "types on in paragraph \(i) \(t)") { $0[i] += " \(t)" }
+        }
+        try await a.flush()
+        var free = copied.filter { !aheadTexts.contains($0) }.shuffled(using: &rng)
+        for _ in 0..<Int.random(in: 1...3, using: &rng) {
+            switch Int.random(in: 0..<3, using: &rng) {
+            case 0 where free.count > 2:
+                let text = free.removeLast()
+                deleteText(0, text)
+            case 1 where free.count > 2:
+                let text = free.removeLast()
+                moveText(0, text)
+            default:
+                add(0)
+            }
+            try await a.flush()
+            happened(.aheadStructureChanged)
+        }
+
+        // B, on paragraphs A does not touch after the copy.
+        let typing = Array(free.prefix(Int.random(in: 1...3, using: &rng)))
+        free.removeFirst(typing.count)
+        for text in typing {
+            guard let i = b.page().firstIndex(where: { $0.text == text }) else { continue }
+            let t = token
+            act(1, "types in paragraph \(i) \(t)") { $0[i] += " \(t)" }
+        }
+        if Bool.random(using: &rng), let text = free.first {
+            if Bool.random(using: &rng) { deleteText(1, text) } else { moveText(1, text) }
+            happened(.bReshaped)
+        }
+        if Bool.random(using: &rng) {
+            try await b.flush()
+            script.append("\(b.device) flushes")
+        }
+        try a.send(to: b)
+        try await b.merge()
+        script.append("\(a.device)'s history arrives; \(b.device) merges")
+    }
+
+    private mutating func deleteText(_ m: Int, _ text: String) {
+        guard let i = rig.macs[m].page().firstIndex(where: { $0.text == text }) else { return }
+        act(m, "deletes paragraph \(i)") { $0.remove(at: i) }
+        happened(.deleted)
+    }
+
+    private mutating func moveText(_ m: Int, _ text: String) {
+        let mac = rig.macs[m]
+        guard let id = mac.page().first(where: { $0.text == text })?.id else { return }
+        let before = mac.page()
+        var s = mac.doc.sequence
+        let from = s.firstIndex(of: id)!
+        s.remove(at: from)
+        var to = Int.random(in: 0...s.count, using: &rng)
+        if to == from { to = (to + 1) % (s.count + 1) }
+        s.insert(id, at: to)
+        oracle.writerAct(on: mac) { mac.doc.reorder(sequence: s) }
+        claim(m, before: before)
+        script.append("\(mac.device) moves paragraph \(from) to \(to)")
+        acts += 1
+        happened(.moved)
     }
 }
