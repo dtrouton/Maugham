@@ -57,9 +57,9 @@ import XCTest
 /// every copy id aliased to its own original. Their findings, pinned by true
 /// cause: typing still unsaved at the merge lands at the top of the chapter
 /// (UNEXPECTED, the merge's `rebasedOrder`, both cases); with B's burst
-/// stamped before A's, A's later line replaces B's words (RULING-70, design
-/// Part 2; the control with A first keeps them); late open with B flushed is
-/// right. Suite time with all of it: 16.1 s alone (per-test sum), inside the
+/// stamped before A's, B's version, typed on top of A's, stands (RULING-70
+/// amended, design Part 2; the control with A first keeps it too); late open
+/// with B flushed is right. Suite time with all of it: 16.1 s alone (per-test sum), inside the
 /// 17 s budget.
 ///
 /// Final fix wave, 2026-12-04: the oracle now also reports an opening
@@ -217,30 +217,16 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     }
 
     /// Case 1 with B's typing flushed BEFORE A's: B's line goes to the right
-    /// paragraph (its copy id aliases to H1), but A's burst is stamped after
-    /// it and replaces "[a1] [b1]" with A's "[a1]": the two-edits loss by
-    /// stamp order, reached through Edit Anyway.
-    /// B typed on top of A's version, so by RULING-70 as amended B's version
-    /// stands with no note. Today's page (A's version) is asserted outside the
-    /// pin: when Part 2 lands, change it to "Aitch one. [a1] [b1]" and drop the
-    /// "today" loss assertion together with the pin.
+    /// paragraph (its copy id aliases to H1), and A's burst is stamped after
+    /// it. B typed on top of A's version, so by RULING-70 as amended B's
+    /// version stands with no note, though A's line sorts later (design Part 2).
     func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs_bFlushed() async throws {
         let (report, pages) = try await adjacentSwap(.bFlushedFirst)
-        let lost = "Aitch one. [a1] [b1]"
-        XCTAssertEqual(
-            report.violations.filter { $0.text != lost }, [], "the Macs agree, no other loss")
-        XCTAssertEqual(
-            report.violations.filter { $0.text == lost }.map(\.kind), [.leftThePage],
-            "today: B's version left the page, once")
+        XCTAssertEqual(report.violations, [], "RULING-70 amended: B's version, typed on top of A's, stands")
         for (_, page) in pages {
-            XCTAssertEqual(page, ["Ex.", "Aitch two. [a2]", "Aitch one. [a1]", "Why."], "today's page: A's version stands")
-            XCTAssertEqual(page.filter { $0 == "Aitch one. [a1]" }.count, 1, "A's version stands exactly once")
+            XCTAssertEqual(page, ["Ex.", "Aitch two. [a2]", "Aitch one. [a1] [b1]", "Why."])
+            XCTAssertEqual(page.filter { $0 == "Aitch one. [a1] [b1]" }.count, 1, "B's version stands exactly once")
         }
-        XCTExpectFailure("RULING-70 (design Part 2): B's \"Aitch one. [a1] [b1]\" is replaced by A's later-stamped "
-            + "\"Aitch one. [a1]\" for the same paragraph with no note: the two-edits loss by stamp order, "
-            + "through Edit Anyway. B's version was typed on top of A's, so it should stand (RULING-70, amended); passes when Part 2 lets it.",
-            strict: true)
-        XCTAssertEqual(report.violations, [])
     }
 
     /// Control: the same script with A's burst stamped first. B's version,

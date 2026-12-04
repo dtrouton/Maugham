@@ -310,6 +310,38 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
+    /// The chain: B typed on A1's words and A1 is skipped; A2, typed on A1
+    /// without B's words, is a real collision and records B's version.
+    func test_aLaterEditOnTheSkippedVersionIsARealCollision() {
+        let ops = [mint(),
+                   line(2, device: "mac-b", changes: [("pppp", "One A1.", "One A1 B.")]),
+                   line(3, changes: [("pppp", "One.", "One A1.")]),
+                   line(4, changes: [("pppp", "One A1.", "One A1 A2.")])]
+        for derive in both {
+            XCTAssertEqual(derive(Array(ops.prefix(3))).paragraphs, ["pppp": "One A1 B."], "premise: A1 skipped")
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "One A1 A2."])
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "One A1 B.", replaced: u(2),
+                                replacedBy: u(4), replacingText: "One A1 A2.")
+            ])
+        }
+    }
+
+    /// A removal that saw the version typed on top covers the paragraph,
+    /// the skipped change notwithstanding; one witnessing the skipped
+    /// change's words covers nothing (keep, never lose).
+    func test_aRemovalThatSawTheVersionTypedOnTopCovers() {
+        let sawB = typedOnTop() + [line(4, seq: [], removed: [("pppp", 2)])]
+        let sawA = typedOnTop() + [line(4, seq: [], removed: [("pppp", 3)])]
+        for derive in both {
+            let s = derive(sawB)
+            XCTAssertNil(s.paragraphs["pppp"])
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(derive(sawA).paragraphs, ["pppp": "Aitch one. [a1] [b1]"])
+        }
+    }
+
     /// The change not applied still counts for what else its line carries.
     func test_aChangeNotAppliedStillCarriesItsLinesOrderAndCreation() {
         var ops = typedOnTop()

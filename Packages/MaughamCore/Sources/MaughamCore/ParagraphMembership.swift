@@ -31,10 +31,11 @@ final class DeriveCost {
 ///   its creation is trusted, it is in play, and no removal covers it.
 ///   - Trusted creation: a handed step-2 line marks it in `created`, or (an id
 ///     created before step 2) a handed OLD line gave it text. `prior` is
-///     never read: it is not a reliable mint marker.
+///     never read as a mint marker: it is not a reliable one.
 ///   - In play: an OLD order line resets play to the ids it names (today's
 ///     meaning; an old Mac still writes them). A step-2 text change puts its
-///     paragraph back in play (T-2, RULING-68). A step-2 order never does:
+///     paragraph back in play (T-2, RULING-68), applied or not (the told
+///     rule's typed-on-top skip). A step-2 order never does:
 ///     naming a paragraph never brings it back.
 ///   - Covered (rule 3): some step-2 removal of it, newer by opId than its
 ///     latest `restored` mark, whose witness change's visible text equals the
@@ -57,6 +58,14 @@ final class DeriveCost {
 ///   unmatched one stays a member under its own id; its re-mint's order, at
 ///   the re-mint's place among the order lines, names it for placement only.
 ///   No chapter twice; the result is a function of the sorted log alone.
+/// - **The told rule (`Op.toldOrderRule`; told-not-silent plan 2).** On a
+///   told-rule typing or accept line, a change whose visible `prior` is not
+///   the standing visible text records the standing words as replaced
+///   (`ReplacedVersion`) and lapses an open record whose words are its
+///   `prior`. If the standing words were typed on top of the change's own
+///   (their writer's `prior` is its `next`, RULING-70 amended), the change
+///   is not applied and records nothing. At the end, records for
+///   non-members, or whose words stand again (ruling R5), are dropped.
 ///
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
@@ -231,9 +240,9 @@ struct ParagraphMembership {
                 var priorVisible: String?
                 if told, let prior = change.prior {
                     priorVisible = Deriver.visibleText(prior)
-                    let told = noteReplaced(by: change, prior: priorVisible!, in: op.opId, visible: known)
-                    known = told.visible
-                    if let k = told.typedOnTop {
+                    let note = noteReplaced(by: change, prior: priorVisible!, in: op.opId, visible: known)
+                    known = note.visible
+                    if let k = note.typedOnTop {
                         // The standing version was typed on top of this one:
                         // it stands; the line counts for all else it carries.
                         if step2 { step2TextAt[k] = position }
