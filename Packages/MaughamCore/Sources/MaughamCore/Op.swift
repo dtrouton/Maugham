@@ -32,8 +32,16 @@ public struct Op: Codable, Equatable, Sendable {
     /// then absent from the line.
     public let restored: [String]?
 
-    /// The value `orderRule` carries on a line written under the step-2 rule.
-    public static let currentOrderRule = 2
+    /// The value `orderRule` carries on a line this build writes. Every
+    /// non-nil value is a step-2 line to the fold; 3 adds that its changes'
+    /// `prior` is the text the writer saw (`toldOrderRule`).
+    public static let currentOrderRule = 3
+
+    /// The first `orderRule` whose lines may raise a note: on such a line a
+    /// typing or accept change whose `prior` is not what stood replaced
+    /// words its writer never saw (`Deriver.DerivedState.replaced`). Older
+    /// step-2 lines (2) raise none.
+    public static let toldOrderRule = 3
 
     public struct Removal: Codable, Equatable, Sendable {
         public let paragraphId: String

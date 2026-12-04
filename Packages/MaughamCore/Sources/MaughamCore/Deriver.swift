@@ -12,6 +12,33 @@ private let deriverLog = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "com.maugham.core",
     category: "Deriver")
 
+/// A version of a paragraph that a change replaced without its writer
+/// having seen it: the change's `prior` (what its writer started from) was
+/// not what stood. Recorded by the fold on lines at `Op.toldOrderRule` or
+/// above, for typing and accepts only; the change itself is applied as
+/// always. A later change that starts from the replaced words lapses it.
+public struct ReplacedVersion: Equatable, Sendable {
+    /// The paragraph on the page: an original's id, never a re-mint copy's.
+    public let paragraphId: String
+    /// The raw text that stood.
+    public let replacedText: String
+    /// The opId of the change that wrote the replaced words.
+    public let replaced: String
+    /// The opId of the change that replaced them.
+    public let replacedBy: String
+    /// The raw `next` of the replacing change.
+    public let replacingText: String
+
+    public init(paragraphId: String, replacedText: String, replaced: String,
+                replacedBy: String, replacingText: String) {
+        self.paragraphId = paragraphId
+        self.replacedText = replacedText
+        self.replaced = replaced
+        self.replacedBy = replacedBy
+        self.replacingText = replacingText
+    }
+}
+
 /// Folds an op log into the current manuscript state (`paragraphs` + `sequence`)
 /// — the single shared op-replay. The Mac editor (`Document.load`) and the iOS
 /// reader (`AnnotationsListView`) both derive paragraph state through it; the
@@ -31,13 +58,20 @@ public enum Deriver {
         /// takes out through it: taking out a copy whose original stays in the
         /// text removes nothing (Task 4 fix round 2).
         public let aliases: [String: String]
+        /// Versions a told-rule change replaced without its writer having
+        /// seen them (`ReplacedVersion`), for members only; sorted by
+        /// `replacedBy`, then `paragraphId`. Empty for a log with no line at
+        /// `Op.toldOrderRule` or above.
+        public let replaced: [ReplacedVersion]
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
-                    aliases: [String: String] = [:]) {
+                    aliases: [String: String] = [:],
+                    replaced: [ReplacedVersion] = []) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
             self.aliases = aliases
+            self.replaced = replaced
         }
     }
 

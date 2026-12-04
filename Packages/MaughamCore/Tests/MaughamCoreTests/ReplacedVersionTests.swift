@@ -1,0 +1,228 @@
+import XCTest
+@testable import MaughamCore
+
+/// Told-not-silent plan 2, Task 1: the fold records the version of a
+/// paragraph that a change replaced. A change on a told-rule line
+/// (`Op.toldOrderRule`) whose `prior` is not what stood replaced someone's
+/// words without seeing them; the words that stood are recorded in
+/// `DerivedState.replaced`, the change is applied as always.
+final class ReplacedVersionTests: XCTestCase {
+
+    // MARK: - Builders
+
+    /// A ULID-shaped op id; `n` fixes the fold order.
+    private func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
+
+    /// One line. `changes` are (paragraph, prior, next); `rule` nil is an old line.
+    private func line(
+        _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
+        changes: [(String, String?, String)] = [], seq: [String]? = nil,
+        removed: [(String, Int)]? = nil, created: [String]? = nil,
+        rule: Int? = Op.toldOrderRule
+    ) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: device, session: "s", kind: kind,
+           changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
+           sequence: seq,
+           removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: u($0.1)) } },
+           orderRule: rule, created: created)
+    }
+
+    /// Mints `pppp` "One." at line 1.
+    private func mint(rule: Int? = Op.toldOrderRule) -> Op {
+        line(1, .bootstrap, changes: [("pppp", nil, "One.")], seq: ["pppp"],
+             created: rule == nil ? nil : ["pppp"], rule: rule)
+    }
+
+    /// The collision: A and B both start from "One."; A's line sorts first.
+    private func collision(rule: Int? = Op.toldOrderRule, bKind: OpKind = .typingBurst) -> [Op] {
+        [mint(rule: rule),
+         line(2, changes: [("pppp", "One.", "One A.")], rule: rule),
+         line(3, bKind, device: "mac-b", changes: [("pppp", "One.", "One B.")], rule: rule)]
+    }
+
+    private let both: [([Op]) -> Deriver.DerivedState] = [Deriver.derive, Deriver.deriveWithSequenceFallback]
+
+    // MARK: - The marker
+
+    func test_theToldRuleIsTheCurrentRule() {
+        XCTAssertEqual(Op.toldOrderRule, 3)
+        XCTAssertEqual(Op.currentOrderRule, 3)
+    }
+
+    // MARK: - Lines that record nothing
+
+    func test_anOldLogRecordsNothing() {
+        for derive in both {
+            let s = derive(collision(rule: nil))
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.paragraphs, ["pppp": "One B."])
+            XCTAssertEqual(s.sequence, ["pppp"])
+            XCTAssertEqual(s.latestChange, ["pppp": u(3)])
+            XCTAssertEqual(s.aliases, [:])
+        }
+    }
+
+    func test_aStepTwoLogBelowTheToldRuleRecordsNothing() {
+        for derive in both {
+            let s = derive(collision(rule: 2))
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.paragraphs, ["pppp": "One B."])
+            XCTAssertEqual(s.sequence, ["pppp"])
+        }
+    }
+
+    func test_typingOnWhatStandsRecordsNothing() {
+        let ops = [mint(),
+                   line(2, changes: [("pppp", "One.", "One A.")]),
+                   line(3, device: "mac-b", changes: [("pppp", "One A.", "One B.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.paragraphs, ["pppp": "One B."])
+        }
+    }
+
+    func test_aRestatementOfTheSameWordsRecordsNothing() {
+        // B's words are the slot's visible words; only an anchor differs.
+        let ops = [mint(),
+                   line(2, changes: [("pppp", "One.", "One A.")]),
+                   line(3, device: "mac-b", changes: [("pppp", "One.", "One A. <!--t-abcdef-->")])]
+        XCTAssertEqual(Deriver.visibleText("One A. <!--t-abcdef-->"), "One A.", "premise: an anchor is invisible")
+        for derive in both {
+            XCTAssertEqual(derive(ops).replaced, [])
+        }
+    }
+
+    func test_aRemovingChangeRecordsNothing() {
+        let ops = [mint(),
+                   line(2, changes: [("pppp", "One.", "One A.")]),
+                   line(3, device: "mac-b", changes: [("pppp", "One.", "")], removed: [("pppp", 1)])]
+        for derive in both {
+            XCTAssertEqual(derive(ops).replaced, [])
+        }
+    }
+
+    func test_aRestoreOrRevertRecordsNothing() {
+        for kind in [OpKind.checkpointRestore, .claudeAcceptRevert] {
+            for derive in both {
+                let s = derive(collision(bKind: kind))
+                XCTAssertEqual(s.replaced, [], "\(kind)")
+                XCTAssertEqual(s.paragraphs, ["pppp": "One B."], "\(kind): applied as always")
+            }
+        }
+    }
+
+    func test_aChangeWithNoPriorRecordsNothing() {
+        let ops = [mint(),
+                   line(2, changes: [("pppp", "One.", "One A.")]),
+                   line(3, device: "mac-b", changes: [("pppp", nil, "One B.")])]
+        for derive in both {
+            XCTAssertEqual(derive(ops).replaced, [])
+        }
+    }
+
+    func test_aFirstChangeWithAPriorRecordsNothing() {
+        let ops = [line(1, changes: [("pppp", "Something else.", "One.")], seq: ["pppp"], created: ["pppp"])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.paragraphs, ["pppp": "One."])
+        }
+    }
+
+    // MARK: - Lines that record
+
+    func test_twoEditsFromOneStartRecordTheEarlier() {
+        for kind in [OpKind.typingBurst, .claudeAccept] {
+            for derive in both {
+                let s = derive(collision(bKind: kind))
+                XCTAssertEqual(s.replaced, [
+                    ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                                    replacedBy: u(3), replacingText: "One B.")
+                ], "\(kind)")
+                XCTAssertEqual(s.paragraphs, ["pppp": "One B."], "\(kind): the page shows B's")
+                XCTAssertEqual(s.sequence, ["pppp"])
+            }
+        }
+    }
+
+    func test_buildingOnTheReplacedVersionLapsesItsRecord() {
+        let ops = collision() + [line(4, changes: [("pppp", "One A.", "One A2.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "One B.", replaced: u(3),
+                                replacedBy: u(4), replacingText: "One A2.")
+            ])
+            XCTAssertEqual(s.paragraphs, ["pppp": "One A2."])
+        }
+    }
+
+    func test_aCopysChangeIsRecordedUnderTheOriginalsId() {
+        // A edits p; B re-mints the older "One." as wwww (an alias of p) and
+        // types on it from "One.", never having seen A's words.
+        let ops = [mint(),
+                   line(2, changes: [("pppp", "One.", "One A.")]),
+                   line(3, .bootstrap, device: "mac-b", changes: [("wwww", nil, "One.")], seq: ["wwww"],
+                        created: ["wwww"]),
+                   line(4, device: "mac-b", changes: [("wwww", "One.", "One B.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.aliases["wwww"], "pppp", "premise: the copy aliases the original")
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                                replacedBy: u(4), replacingText: "One B.")
+            ])
+            XCTAssertEqual(s.paragraphs, ["pppp": "One B."])
+        }
+    }
+
+    /// Controller ruling R1: a change whose start has not arrived. B typed on
+    /// top of A's "Aitch one. [a1]", but A's line is not in this partial log,
+    /// so B's `prior` never stood here; the record names the text this log
+    /// had ("Aitch one."). A known limit of reading `prior` from a partial
+    /// log (Task 2 handles the case where A's line is present).
+    func test_aChangeWhoseStartHasNotArrivedRecordsTheTextItFound() {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "Aitch one.")], seq: ["pppp"], created: ["pppp"]),
+                   line(3, device: "mac-b", changes: [("pppp", "Aitch one. [a1]", "Aitch one. [a1] [b1]")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "Aitch one.", replaced: u(1),
+                                replacedBy: u(3), replacingText: "Aitch one. [a1] [b1]")
+            ])
+        }
+    }
+
+    func test_aRecordForAParagraphThatLeftIsDropped() {
+        let ops = collision() + [line(4, seq: [], removed: [("pppp", 3)])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertNil(s.paragraphs["pppp"], "premise: p left the page")
+            XCTAssertEqual(s.replaced, [])
+        }
+    }
+
+    func test_theRecordsAreIndependentOfInputOrder() {
+        let ops = collision()
+        let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+        for derive in both {
+            let want = derive(ops)
+            XCTAssertEqual(want.replaced.count, 1, "premise: the collision records")
+            for o in orders {
+                XCTAssertEqual(derive(o.map { ops[$0] }), want, "\(o)")
+            }
+        }
+    }
+
+    func test_recordsSortByReplacingOpThenParagraph() {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "One."), ("qqqq", nil, "Two.")],
+                        seq: ["pppp", "qqqq"], created: ["pppp", "qqqq"]),
+                   line(2, changes: [("qqqq", "Two.", "Two A."), ("pppp", "One.", "One A.")]),
+                   line(3, device: "mac-b", changes: [("qqqq", "Two.", "Two B."), ("pppp", "One.", "One B.")])]
+        for derive in both {
+            XCTAssertEqual(derive(ops).replaced.map(\.paragraphId), ["pppp", "qqqq"])
+        }
+    }
+}

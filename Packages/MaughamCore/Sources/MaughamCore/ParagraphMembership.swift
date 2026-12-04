@@ -166,6 +166,8 @@ struct ParagraphMembership {
     private var oldGaveText: [Bool] = []
     /// An old line gave it text before any old order line.
     private var oldTextBeforeAnyOrder: [Bool] = []
+    /// Versions replaced unseen and not lapsed, by slot (`ReplacedVersion`).
+    private var open: [Int: [(record: ReplacedVersion, visible: String)]] = [:]
 
     /// The newest counted order line, as written (aliases unread).
     private var sequence: [String] = []
@@ -211,6 +213,8 @@ struct ParagraphMembership {
         position += 1
         if isReMint { return foldReMint(op, appliesToManuscript: appliesToManuscript) }
         let step2 = op.orderRule != nil
+        let told = appliesToManuscript && (op.orderRule ?? 0) >= Op.toldOrderRule
+            && (op.kind == .typingBurst || op.kind == .claudeAccept)
 
         if appliesToManuscript {
             for change in op.changes {
@@ -220,6 +224,7 @@ struct ParagraphMembership {
                     known = knownVisible[visibleCursor]
                     visibleCursor += 1
                 }
+                if told { known = noteReplaced(by: change, in: op.opId, visible: known) }
                 // An alias's slot is its root's: the change lands there.
                 let k = foldText(change.next, of: change.paragraphId, at: op.opId, visible: known)
                 if step2 {
@@ -267,6 +272,34 @@ struct ParagraphMembership {
         if op.kind == .bootstrap && s.isEmpty { return }
         sequence = s
         sequenceWasExplicit = true
+    }
+
+    /// The told rule, before a told-rule change is applied: when the
+    /// paragraph's slot exists and the change's `prior` is not the words that
+    /// stand, an open record whose words are its `prior` lapses (its writer
+    /// had them), and the standing words are recorded as replaced unless the
+    /// change removes the words or restates them. Answers the change's
+    /// visible text when it computed it (for `foldText`), else `visible`.
+    private mutating func noteReplaced(by change: Op.ParagraphChange, in opId: String, visible: String?) -> String? {
+        guard let prior = change.prior, let k = existingSlot(change.paragraphId) else { return visible }
+        let priorVisible = Deriver.visibleText(prior)
+        let standing = visibles[k]
+        guard priorVisible != standing else { return visible }
+        open[k]?.removeAll { $0.visible == priorVisible }
+        let next = visible ?? Deriver.visibleText(change.next)
+        if !next.isEmpty && next != standing {
+            let record = ReplacedVersion(
+                paragraphId: ids[k], replacedText: texts[k], replaced: latest[k],
+                replacedBy: opId, replacingText: change.next)
+            open[k, default: []].append((record, standing))
+        }
+        return next
+    }
+
+    /// A paragraph's slot, read through the aliases, without making one.
+    private func existingSlot(_ pid: String) -> Int? {
+        if let k = slot[pid] { return k }
+        return alias[pid].flatMap(existingSlot)
     }
 
     /// Applies one text change; answers the paragraph's slot. `visible`,
@@ -371,9 +404,13 @@ struct ParagraphMembership {
             paragraphs[ids[k]] = texts[k]
             latestChange[ids[k]] = latest[k]
         }
+        // Slots in first-appearance order, so the sort's input is fixed.
+        let replaced = open.keys.sorted().filter { members.contains(ids[$0]) }
+            .flatMap { open[$0]!.map(\.record) }
+            .sorted { ($0.replacedBy, $0.paragraphId) < ($1.replacedBy, $1.paragraphId) }
         return Deriver.DerivedState(
             paragraphs: paragraphs, sequence: resolveOrder(of: members), latestChange: latestChange,
-            aliases: alias)
+            aliases: alias, replaced: replaced)
     }
 
     private func members() -> Set<String> {

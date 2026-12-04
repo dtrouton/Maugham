@@ -1271,7 +1271,7 @@ final class ParagraphOrderTests: XCTestCase {
     /// The census (spec "Old lines", rule 2a): a script of typing, Return,
     /// delete, join, paste, undo, rewind, checkpoint revert, accept, revert
     /// and reject. Every manuscript-applying line in the log carries
-    /// `order_rule: 2`; every id a line first gives text is in that line's
+    /// `order_rule` at `Op.currentOrderRule`; every id a line first gives text is in that line's
     /// `created` or `restored`; a line that takes a paragraph out names it.
     func test_everyLineThisBuildWritesIsMarked() async throws {
         let (dir, url) = try makeTestProject(prefix: "ParagraphOrderCensus", initialMd: "Alpha.\n\nBeta.\n\nGamma.")
