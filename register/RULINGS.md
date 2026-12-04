@@ -3,7 +3,7 @@
 **GENERATED from `register/01-claims-ledger.json` (`_meta.rulings`). Do not hand-edit.**
 Regenerate with `python3 register/scripts/23-generate-rulings.py` after any ruling change.
 
-67 rulings, 4 principles.
+72 rulings, 4 principles.
 
 Every ruling carries its **BASIS** — the reason it was made. The basis is load-bearing:
 applying a ruling to a new case means re-checking the basis, not pattern-matching the
@@ -714,6 +714,78 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *mechanism note:* Step 2 of #162. A step-2 line (`order_rule` 2) records each paragraph it takes out as `removed: [{paragraph_id, witness}]`, the witness being the change this device held as that paragraph's latest. MaughamCore's `Deriver` (`ParagraphMembership`) keeps a paragraph unless a handed removal, newer than the paragraph's latest `restored` mark, has a witness whose visible text (as rendered to the `.md`) equals the paragraph's latest visible text. So words the deleter never saw bring it back, and a write that adds no visible words does not. The Mac picks witnesses in `Document.removals(leavingOut:changes:opId:)`. Pinned by ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core), ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack and MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt; claim M9-OL-031. Until it updates, a Mac on an older build can still bring a deleted paragraph back with its stale order.
 
+### RULING-69 — words leave the page only with a note and a way back (RULING-4's, RULING-20's, RULING-22's and RULING-24's family)  `RATIFIED_FROM_OPTIONS`
+
+> Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words. That the words are still in History is not enough on its own. Where Maugham has to guess, it shows something twice before it drops anything. Severity follows: a silent loss from the page on a common path is fixed now; a silent loss on a rare path is a defect ranked by how reachable it is (PRINCIPLE-4); a loss that is told, with a way back, is not a defect.
+
+*basis:* Denver, 2026-12-04, in conversation, reviewing why hardening batch 3 went in circles. Offered 'never', 'never silently' and 'History is enough', with the example of two Macs editing one paragraph while apart, he answered: "yes this works. And I do think it's a real problem and this solves it for me. Option 2".
+
+*provenance note:* Ruled in conversation from options the agent wrote, with a recommendation, which Denver accepted. The option text and examples are the agent's: RULING-25's weaker basis, not a verbatim ruling. Where this basis is decisive for a new case, ask.
+
+*scopes RULING 24:* RULING-24 protects the work 'at all costs' and says deleting state is not deleting history. This ruling says what is owed for the STATE: the page. History retention alone was being read two ways, as enough and as nothing; reviews on batch 3 treated every constructible loss from the page as top severity whatever its reach.
+
+*scope:* The manuscript's visible text under sync, merge, recovery and load. Not the writer's own delete, rewind or revert (their intent, RULING-23's shape), and not a departure for trust (RULING-67), which still leaves.
+
+*status:* Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.
+
+### RULING-70 — two edits to one paragraph: the later stands, the other waits (RULING-69's family)  `RATIFIED_FROM_OPTIONS`
+
+> When two devices change the same paragraph without having seen each other's change, the page shows the later edit, and the replaced version waits for the writer on that paragraph, where they can see it and choose to use it instead. Maugham does not merge the two into a paragraph nobody wrote, and does not show the paragraph twice.
+
+*basis:* Denver, 2026-12-04, in conversation. Offered 'later wins, and you're told', 'both stay on the page' and 'merge when the edits don't touch', with the examples of a typo fix against a rewritten sentence, two rewrites of one sentence, and a phone accept against an unsynced Mac edit, he answered: "agree with your recommendation" (the first).
+
+*provenance note:* Ruled in conversation from options the agent wrote, with a recommendation, which Denver accepted. The option text and examples are the agent's: RULING-25's weaker basis, not a verbatim ruling. Where this basis is decisive for a new case, ask.
+
+*mechanism note:* Each change line already carries the text the paragraph held before it (`Op.ParagraphChange.prior`), so a change made without seeing another is detectable from the log, not guessed from wording. Verify against the fold before relying on it: step 2's Task 2 check found `prior` nil on some non-mints and non-nil on some mints.
+
+*revisit when:* the notes turn out to be frequent; merging edits that do not touch was the option kept for later.
+
+*status:* Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.
+
+### RULING-71 — a chapter whose history has not arrived is read, not written (RULING-20's family)  `RATIFIED_FROM_OPTIONS`
+
+> A chapter another of the writer's devices started, whose history has not reached this Mac, opens locked for reading and says its history has not arrived. It unlocks by itself when the history comes. The writer may choose Edit Anyway. If the history then turns up, nothing is dropped: RULING-72 and RULING-69 apply.
+
+*basis:* Denver, 2026-12-04, in conversation. Offered 'open as today', 'wait' and 'read, don't write', with the examples of a laptop lid closed before the history uploaded, a new Mac still filling in, a backup restored without its history, and a real import, he answered: "option 3 is the best one here I think. Agree with recomendation".
+
+*provenance note:* Ruled in conversation from options the agent wrote, with a recommendation, which Denver accepted. The option text and examples are the agent's: RULING-25's weaker basis, not a verbatim ruling. Where this basis is decisive for a new case, ask.
+
+*amends:* The area rule 'nothing here refuses to open a manuscript' (Maugham/OpLog/AREA.md). `DocumentLoadError.waitingForPiece` was its one exception, for a narrowed book; this extends the wait, as a readable state, to every book.
+
+*unverified:* That `StructureItem.startedBy` is recorded in every un-narrowed book; how a chapter with no starter recorded is told from one in transit; how much of the read-only recovery door the locked view can reuse. The design settles these before anything is built.
+
+*status:* Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.
+
+### RULING-72 — the same paragraph only when its words are the same (RULING-20's and RULING-13's family)  `RATIFIED_FROM_OPTIONS`
+
+> Where a chapter exists twice underneath (a copy made before its history arrived, and the original), Maugham treats a copy's paragraph and an original as the same one for the writer's typing only when their words are identical, never on position alone. A paragraph it cannot match that way shows twice and says so, and the writer removes one. Notes follow RULING-13: they move with the text and are marked stale where the match is uncertain.
+
+*basis:* Denver, 2026-12-04, in conversation. Offered 'match by words and position (as built)', 'match only identical words' and 'never match', with the examples of an unchanged paragraph, eleven `CUT TO:` lines, a paragraph whose words no history holds, and a note on the original, he answered: "I think 2 is fine".
+
+*provenance note:* Ruled in conversation from options the agent wrote, with a recommendation, which Denver accepted. The option text and examples are the agent's: RULING-25's weaker basis, not a verbatim ruling. Where this basis is decisive for a new case, ask.
+
+*applied:*
+  - **twins** — Confirmed by Denver, 2026-12-04 ("1 to 3 I agree", the design's decision 3): paragraphs with identical words on both sides (a repeated slugline or scene break) pair in order only when both sides hold the same number of them; otherwise they show twice.
+  - **the_branch** — `ReMintPlan`'s position-only pairing of unflushed text (final re-review N1, on claude/hardening-2026-11-30c) is outside this ruling and comes out.
+
+*status:* Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.
+
+### RULING-73 — Maugham's notes: worked out from the history, answered by the writer (RULING-69's surface; RULING-5's family)  `RULED`
+
+> What RULING-69, RULING-70 and RULING-72 owe the writer arrives as a note from Maugham on the paragraph, in To resolve, on every device. The note is worked out from the history and is never written during a sync; only the writer's answer to it is written.
+
+*basis:* Denver, 2026-12-04, in conversation, his own proposal: "I wodner reading these if what we actually want is a mechanism where in these cases you get annotated paragraphs to resolve - with the comment coming from Maugham?" The agent added the condition that the note is worked out and not written (two Macs would otherwise each write one, and a sync writing on the writer's behalf is the shape of the withdrawn RULING-33 repair); asked whether he agreed, he answered "yes".
+
+*open for the design:*
+  - These notes get their own answers (Keep This, Use The Other, Keep Both, Remove This One), not the suggestion Accept, which carries the two meanings of 'accepted'.
+  - To resolve groups or filters Maugham's notes apart from editorial ones.
+  - Whether the writer's answer needs a new line kind, and so a paired phone release, is unverified.
+  - The locked chapter of RULING-71 is a state of the chapter, not a note.
+
+*status:* Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.
+
+*the phone:* Denver, 2026-12-04 ("yeah this is fine" to the agent's split): the phone shows every note from Maugham and offers the answers that change no text (Keep This, Keep Both). An answer that changes text says to open it on a Mac. Use The Other may come to the phone in a later release, behind the same fresh-read guard as Accept. Remove This One stays on the Mac.
+
 ## The enforcement gradient — how each ruling is held
 
 prose → test → tripwire → type → model. A prose-only ruling with LIVE reach is a
@@ -775,6 +847,11 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-65** `tripwire+test` — TripwireGrepTests.test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces (+ planted control) + ResearchPostureTests + PostureTests.test_editResearchAnswersAsRestructureUnderEveryPosture (core)
 - **RULING-67** `test` — DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves + ParagraphMembershipTests.test_aMarkedCreationNotHandedLeavesThoughTypedIn + test_anOldCreationNotHandedLeavesThoughTypedIn (core, step 2's trusted creation)
 - **RULING-68** `test` — ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core) + ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack + MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt
+- **RULING-69** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
+- **RULING-70** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
+- **RULING-71** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
+- **RULING-72** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
+- **RULING-73** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
 
 ## Principles — how to judge, not what to decide
 
