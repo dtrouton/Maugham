@@ -23,6 +23,15 @@ import XCTest
 /// loaded fast loop. At 40, structure found one loss (seed 3034: 40 / 1 / 0),
 /// a paste of a lookalike paragraph taking the original's id; that finding is
 /// pinned, reduced, in `test_structure_aPastedLookalikeTakesTheOriginalsId`.
+///
+/// Task 4's shapes, recorded 2026-12-04 the same way (`editAnyway` is always
+/// 2 Macs and plays its own script rather than 6 to 12 acts):
+///   editAnyway        20 /   0 / 0   (A's ids adopted at the merge in all 20;
+///                                     B's typing flushed or pending at random)
+///   rewind            20 /   0 / 0   (26 rewinds over the 20)
+///   accept            20 /   0 / 0   (63 accepts over the 20)
+/// Suite time with them: 13.1 s and 14.3 s alone (two runs), inside the 15 s
+/// ruling for this suite.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -41,6 +50,30 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_crash_nothingLeavesThePage() async throws {
         let r = try await run(.crash, histories: Self.histories)
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+    }
+
+    func test_rewind_nothingLeavesThePage() async throws {
+        let r = try await run(.rewind, histories: Self.histories)
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+    }
+
+    func test_accept_nothingLeavesThePage() async throws {
+        let r = try await run(.accept, histories: Self.histories)
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+    }
+
+    /// Edit Anyway with late history: final re-review N1 (design Part 4),
+    /// measured. 20 histories, every one's merge adopting A's ids, B's typing
+    /// flushed or pending at random: no loss today, so a loss is a finding.
+    func test_editAnyway_nothingLeavesThePage() async throws {
+        let r = try await run(.editAnyway, histories: Self.histories)
+        XCTAssertEqual(
+            r.violations.filter { $0.kind != .leftThePage }, [],
+            "the Macs agree with each other\n\(firstFailure)")
+        XCTAssertEqual(
+            r.violations.filter { $0.kind == .leftThePage }, [],
+            "N1 (design Part 4): first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+        XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
     }
 
     func test_sameParagraph_isSilentToday() async throws {
@@ -94,7 +127,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// The first failing history's acts and pages, for the assertion message.
     private var firstFailure = ""
 
-    enum Shape: CaseIterable { case apart, sameParagraph, typingUnderASync, structure, crash }
+    enum Shape: CaseIterable {
+        case apart, sameParagraph, typingUnderASync, structure, crash, editAnyway, rewind, accept
+    }
 
     func run(_ shape: Shape, histories: Int) async throws
         -> (violations: [PageOracle.Violation], shownTwice: Int, firstFailingSeed: UInt64?)
@@ -105,7 +140,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         var firstFailing: UInt64?
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
-            let macs = i % 5 == 4 ? 3 : 2
+            let macs = shape == .editAnyway ? 2 : i % 5 == 4 ? 3 : 2
             var history = try await History(seed: seed, macs: macs, shape: shape)
             let report = try await history.play()
             if !report.violations.isEmpty, firstFailing == nil {
@@ -173,11 +208,15 @@ private struct History {
     mutating func play() async throws -> PageOracle.Report {
         let report: PageOracle.Report
         do {
-            let target = Int.random(in: 6...12, using: &rng)
-            var guardSteps = 0
-            while acts < target, guardSteps < 200 {
-                guardSteps += 1
-                try await step()
+            if shape == .editAnyway {
+                try await editAnyway()
+            } else {
+                let target = Int.random(in: 6...12, using: &rng)
+                var guardSteps = 0
+                while acts < target, guardSteps < 200 {
+                    guardSteps += 1
+                    try await step()
+                }
             }
             try await rig.settle()
             report = try await oracle.check(rig)
@@ -219,6 +258,20 @@ private struct History {
             try await sameParagraph()
         case .typingUnderASync:
             try await typingUnderASync()
+        case .rewind:
+            switch Int.random(in: 0..<4, using: &rng) {
+            case 0: try await exchange()
+            case 1: try await rewind(m)
+            default: typeApart(m)
+            }
+        case .accept:
+            switch Int.random(in: 0..<4, using: &rng) {
+            case 0: try await exchange()
+            case 1: try await suggestAndAccept()
+            default: typeApart(m)
+            }
+        case .editAnyway:
+            preconditionFailure("editAnyway plays its own script")
         }
     }
 
@@ -377,5 +430,113 @@ private struct History {
         try rig.macs[a].send(to: rig.macs[b])
         try await rig.macs[b].merge()
         script.append("\(rig.macs[a].device) sends; \(rig.macs[b].device) merges with typing pending")
+    }
+
+    /// `m` rewinds to an earlier op of its own, then types. Only a rewind
+    /// that changes some text, and only paragraphs `m` holds the latest
+    /// version of (as `apart` types), so no other Mac's unseen version of a
+    /// paragraph meets it: that would be `sameParagraph`'s loss, not this one.
+    private mutating func rewind(_ m: Int) async throws {
+        let mac = rig.macs[m]
+        try await mac.flush()
+        let log = try await mac.doc.opLog()
+        let page = mac.page()
+        let mine = Set(held(m))
+        let candidates = log.dropLast().filter { $0.device == mac.device }.filter { op in
+            let target = Deriver.derive(ops: log, upTo: .atOp(opId: op.opId, at: Date()))
+            let changed = page.indices.filter {
+                Deriver.visibleText(target.paragraphs[page[$0].id] ?? "") != page[$0].text
+            }
+            return target.sequence == mac.doc.sequence && !changed.isEmpty
+                && changed.allSatisfy { mine.contains($0) }
+        }
+        guard let op = candidates.randomElement(using: &rng) else { return }
+        let before = mac.page()
+        try await oracle.asyncWriterAct(on: mac, restoring: true) {
+            _ = try await mac.doc.restoreToOp(opId: op.opId)
+        }
+        claim(m, before: before)
+        script.append("\(mac.device) rewinds to its op \(op.opId)")
+        acts += 1
+        typeApart(m)
+    }
+
+    /// A suggests a whole-paragraph change to a paragraph B holds the latest
+    /// version of; after an exchange its note reaches B, and B accepts it.
+    /// The accept is B's writer act, wrapped.
+    private mutating func suggestAndAccept() async throws {
+        let (a, b) = pair()
+        let (macA, macB) = (rig.macs[a], rig.macs[b])
+        try await macA.flush()
+        try await macB.flush()
+        try await rig.exchange(macA, macB)
+        heard[a][b] = acts
+        heard[b][a] = acts
+        script.append("exchange \(macA.device) <-> \(macB.device)")
+        let page = macB.page()
+        let onA = Set(macA.page().map(\.id))
+        guard let i = held(b).filter({ onA.contains(page[$0].id) }).randomElement(using: &rng) else { return }
+        let t = token
+        let suggestion = "\(page[i].text) \(t)"
+        let note = try await macA.doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: page[i].id, body: "suggestion \(t)",
+            suggestedText: suggestion)
+        try await macA.flush()
+        try macA.send(to: macB)
+        try await macB.merge()
+        let before = macB.page()
+        try await oracle.asyncWriterAct(on: macB) { try await macB.doc.acceptAnnotation(id: note) }
+        XCTAssertEqual(
+            macB.page().first { $0.id == page[i].id }?.text, suggestion,
+            "premise: the accept spliced the suggestion (seed \(seed))")
+        claim(b, before: before)
+        script.append("\(macA.device) suggests on paragraph \(i) \(t); \(macB.device) receives it and accepts")
+        acts += 1
+    }
+
+    /// Edit Anyway with late history (design Part 4; final re-review N1). A
+    /// writes the book and closes. B has the `.md` without the history
+    /// (`reMintedCopy`), opens it and types in 1 to 3 paragraphs, flushed or
+    /// not. A's history arrives and B merges; B types in a paragraph it had
+    /// not touched. A opens again, so `settle` and `check` see both Macs.
+    private mutating func editAnyway() async throws {
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        await b.doc.close()
+        for _ in 0..<Int.random(in: 1...3, using: &rng) { typeApart(0) }
+        try await a.flush()
+        let aTexts = Set(a.page().map(\.text))
+        await a.doc.close()
+        // B's folder becomes the re-minted copy of A's, at B's own path.
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        try await b.open()
+        script.append("\(a.device) closes; \(b.device) opens the .md without its history (re-mint)")
+
+        let n = b.page().count
+        let touched = (0..<n).shuffled(using: &rng).prefix(Int.random(in: 1...3, using: &rng))
+        for i in touched {
+            let t = token
+            act(1, "types in paragraph \(i) \(t)") { $0[i] += " \(t)" }
+        }
+        if Bool.random(using: &rng) {
+            try await b.flush()
+            script.append("\(b.device) flushes")
+        }
+        try a.send(to: b)
+        try await b.merge()
+        script.append("\(a.device)'s history arrives; \(b.device) merges")
+
+        let page = b.page()
+        let untouched = page.indices.filter { aTexts.contains(page[$0].text) }
+        guard let i = untouched.randomElement(using: &rng) else {
+            XCTFail("premise: B still shows a paragraph it had not touched (seed \(seed)): \(page.map(\.text))")
+            return
+        }
+        let t = token
+        act(1, "types in untouched paragraph \(i) \(t)") { $0[i] += " \(t)" }
+
+        try await a.open()
+        script.append("\(a.device) opens again")
     }
 }
