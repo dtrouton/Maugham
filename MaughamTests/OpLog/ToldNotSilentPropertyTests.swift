@@ -74,9 +74,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let (a, b) = (rig.macs[0], rig.macs[1])
         var oracle = PageOracle()
         let original = try XCTUnwrap(a.page().first { $0.text == "Added [2]." }?.id)
-        oracle.writerAct(on: a) { a.type("One.", "One.\n\nAdded [8].") }
+        oracle.begin(rig)
+        oracle.type(on: a, "One.", "One.\n\nAdded [8].")
         let originalAfterPaste = a.page().first { $0.text == "Added [2]." }?.id
-        oracle.writerAct(on: b) { b.type("Added [2].", "Added [2]. [5]") }
+        oracle.type(on: b, "Added [2].", "Added [2]. [5]")
         try await rig.settle()
         let report = try await oracle.check(rig)
         await rig.closeAll()
@@ -166,6 +167,7 @@ private struct History {
         let md = (1...6).map { "Paragraph \($0) of seed \(seed)." }.joined(separator: "\n\n")
         rig = try await SyncRig.book(md, macs: macs, prefix: "ToldNotSilent")
         heard = Array(repeating: Array(repeating: -1, count: macs), count: macs)
+        oracle.begin(rig)
     }
 
     mutating func play() async throws -> PageOracle.Report {
