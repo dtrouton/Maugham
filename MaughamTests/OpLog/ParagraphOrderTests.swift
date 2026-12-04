@@ -21,80 +21,22 @@ final class ParagraphOrderTests: XCTestCase {
     override func tearDown() async throws {
         for mac in macs { await mac.doc?.close() }
         macs = []
+        for rig in rigs { await rig.closeAll() }
+        rigs = []
     }
 
-    /// One Mac: its folder, its device, its open document.
-    @MainActor
-    final class Mac {
-        let device: String
-        let dir: URL
-        var doc: Document!
+    /// The shared rig (`Support/SyncRig.swift`); these tests keep their short names.
+    typealias Mac = SyncMac
 
-        init(device: String, dir: URL) {
-            self.device = device
-            self.dir = dir
-        }
-
-        var url: URL { dir.appendingPathComponent("manuscript/c1.md") }
-
-        func open() async throws {
-            doc = try await Document.load(
-                url: url, device: device, session: UUID().uuidString, presenter: nil,
-                burstIdle: .seconds(3600), burstMax: .seconds(3600))
-        }
-
-        /// The writer types: one replacement in the text, as the editor sends it.
-        func type(
-            _ old: String, _ new: String, file: StaticString = #filePath, line: UInt = #line
-        ) {
-            XCTAssertTrue(
-                doc.displayText.contains(old), "premise: \(doc.displayText)",
-                file: file, line: line)
-            doc.setFullText(doc.displayText.replacingOccurrences(of: old, with: new))
-        }
-
-        func flush() async throws { try await doc.flushBurstNow() }
-
-        func merge() async throws { try await doc.handleExternalLogChange() }
-
-        /// iCloud delivers this Mac's own op-log files to `other` (none yet
-        /// when this Mac has written nothing).
-        func send(to other: Mac) throws {
-            let slug = DeviceSlug.make(from: device).raw
-            let ops = dir.appendingPathComponent(".maugham/ops")
-            let theirs = other.dir.appendingPathComponent(".maugham/ops")
-            try FileManager.default.createDirectory(at: theirs, withIntermediateDirectories: true)
-            let mine = try FileManager.default.contentsOfDirectory(atPath: ops.path)
-                .filter { $0.contains(".\(slug).") }
-            for name in mine {
-                try Data(contentsOf: ops.appendingPathComponent(name))
-                    .write(to: theirs.appendingPathComponent(name), options: .atomic)
-            }
-        }
-
-        /// What this Mac's folder derives, read cold: a third Mac's first open.
-        func logged() async throws -> String {
-            let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(
-                ops: try await OpLogStore(projectURL: dir).load(docId: doc.docId)))
-            return state.sequence.compactMap { state.paragraphs[$0] }
-                .joined(separator: "\n\n")
-        }
-    }
+    /// Rigs this suite made; `tearDown` closes them with `macs`.
+    private var rigs: [SyncRig] = []
 
     /// Two Macs on one book: A made it and closed it, iCloud copied the folder
     /// to B, and both have the chapter open again.
     private func twoMacs(_ md: String) async throws -> (Mac, Mac) {
-        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrder", initialMd: md)
-        let a = Mac(device: "mac-a", dir: dirA)
-        try await a.open()
-        await a.doc.close()
-        let dirB = TestTemp.root.appendingPathComponent("ParagraphOrder-B-\(UUID().uuidString)")
-        try FileManager.default.copyItem(at: dirA, to: dirB)
-        let b = Mac(device: "mac-b", dir: dirB)
-        try await a.open()
-        try await b.open()
-        macs = [a, b]
-        return (a, b)
+        let rig = try await SyncRig.book(md, prefix: "ParagraphOrder")
+        rigs.append(rig)
+        return (rig.macs[0], rig.macs[1])
     }
 
     /// Both Macs' screens and both folders say `expected`.
@@ -111,11 +53,7 @@ final class ParagraphOrderTests: XCTestCase {
 
     /// A's lines to B, B's to A, each merged.
     private func exchange(_ a: Mac, _ b: Mac) async throws {
-        try b.send(to: a)
-        try await a.merge()
-        try await a.flush()
-        try a.send(to: b)
-        try await b.merge()
+        try await SyncRig().exchange(a, b)
     }
 
     // MARK: - The first burst after an open
@@ -412,11 +350,7 @@ final class ParagraphOrderTests: XCTestCase {
     /// `.maugham/ops/`, so B's open re-minted every id. A's real log arrives
     /// later. A's own Mac is not open: only its folder syncs.
     private func reMint(device: String = "mac-b", from a: Mac) throws -> Mac {
-        let dir = TestTemp.root.appendingPathComponent("ParagraphOrder-\(device)-\(UUID().uuidString)")
-        try FileManager.default.copyItem(at: a.dir, to: dir)
-        try? FileManager.default.removeItem(at: dir.appendingPathComponent(".maugham/ops"))
-        try? FileManager.default.removeItem(at: dir.appendingPathComponent(".maugham/pending"))
-        return Mac(device: device, dir: dir)
+        try SyncRig().reMintedCopy(of: a, device: device)
     }
 
     private func bookWrittenOnA() async throws -> Mac {
