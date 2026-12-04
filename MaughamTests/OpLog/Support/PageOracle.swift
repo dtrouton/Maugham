@@ -239,6 +239,10 @@ struct PageOracle {
         // One with no typed record (a restore makes one, checked above) must
         // stand as often as the book began with it, unless a writer saw and
         // replaced it or a note shows it: each missing copy is a loss.
+        // Keyed by text: an opening text the book holds twice, one copy
+        // watched as a writer changed it and the other vanishing unseen, is
+        // excused whole by the watched one and not reported. No generated
+        // shape reaches it (every book's paragraphs are distinct).
         var opening: [String: Int] = [:]
         for text in baseline ?? [] { opening[text, default: 0] += 1 }
         let typedTexts = Set(typed.map(\.text))
