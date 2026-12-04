@@ -18,10 +18,9 @@ import XCTest
 ///   typingUnderASync  20 /  77 / 0   (all leftThePage; pinned, PendingBuffer.rebase)
 ///   structure         20 /   0 / 0
 ///   crash             20 /   0 / 0
-/// Suite time: 8.4 s alone on an idle machine. 20, not the plan's 40, for the
-/// suite's time budget (17 s now): at 40 the suite took 16.8 s alone and about 30 s inside a
-/// loaded fast loop. At 40, structure found one loss (seed 3034: 40 / 1 / 0),
-/// a paste of a lookalike paragraph taking the original's id; that finding is
+/// Suite time: 8.4 s alone on an idle machine. 20, not the plan's 40: at 40
+/// the suite took about 30 s inside a loaded fast loop (16.8 s alone). At
+/// 40, structure found one loss (seed 3034: 40 / 1 / 0), a paste of a lookalike paragraph taking the original's id; that finding is
 /// pinned, reduced, in `test_structure_aPastedLookalikeTakesTheOriginalsId`.
 ///
 /// Task 4's shapes, recorded 2026-12-04 the same way (`editAnyway` is always
@@ -41,12 +40,17 @@ import XCTest
 /// historyAfterTyping 20, historyAfterPendingTyping 12.
 ///
 /// `editAnywayAhead` (N1's harder form, 12 histories, two variants by seed
-/// parity): 12 / 0 / 0. Effects counted: mdAheadAtCopy 12 (asserted in each
-/// history), orderAheadAtCopy 6 (the copy's order differed from A's logged
-/// order), lateReMint 6 (B's re-mint line newer than A's later lines), A's
-/// structural changes 20, B's delete-or-move 6. A one-off probe at 100
-/// histories also found 0 / 0 (orderAheadAtCopy 50, lateReMint 50, A's
-/// structural changes 189, B reshaped 35). Suite time with it: 15.3 s
+/// parity). Effects counted: mdAheadAtCopy 12 (asserted in each history),
+/// orderAheadAtCopy 6 (the copy's order differed from A's logged order),
+/// lateReMint 6 (B's re-mint line newer than A's later lines), A's
+/// structural changes 20, B's delete-or-move 6, aheadTypedByB 7.
+///   B did not type in an ahead paragraph (5): 0 lost, 0 shown twice, but
+///     staleShown 2, both in seed 8002 (pinned, N1; reduced in
+///     `test_editAnywayAhead_aMovedAheadParagraphStandsTwice`).
+///   B typed in an ahead paragraph (7, RULING-70's two edits, recorded not
+///     asserted): 2 lost, 0 shown twice, staleShown 1.
+/// The reviewer's two wrong-pairing cases, scripted, are reduced tests; each
+/// is also run with B's typing flushed. Suite time with all of it: 15.9 s
 /// alone (per-test sum), inside the 17 s budget.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
@@ -96,6 +100,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.violations.filter { $0.kind == .leftThePage }, [],
             "N1 (design Part 4): first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
+        XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
     }
 
     /// N1 (design Part 4), the harder form: A's `.md` is AHEAD of its log
@@ -103,14 +108,175 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// structure changes on both sides before the history lands.
     func test_editAnywayAhead_nothingLeavesThePage() async throws {
         let r = try await run(.editAnywayAhead, histories: 12)
-        assertCovered(r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint])
+        assertCovered(
+            r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint, .aheadTypedByB])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
-            "the Macs agree with each other\n\(firstFailure)")
+            "the Macs agree with each other, in every history\n\(firstFailure)")
+        // Where B did not type in an ahead paragraph:
         XCTAssertEqual(
             r.violations.filter { $0.kind == .leftThePage }, [],
             "N1 (design Part 4): first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
+        XCTExpectFailure("N1 (design Part 4): an ahead paragraph moved unflushed before the copy stands twice "
+            + "after the merge, its copied version beside A's successor (seed 8002; reduced in "
+            + "test_editAnywayAhead_aMovedAheadParagraphStandsTwice).", strict: true)
+        XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
+    }
+
+    /// The generated shape's stale finding (seed 8002), reduced: A types in
+    /// Three and moves it to the top, both unflushed; B re-mints the copy
+    /// [Three*, One, Two]; A types on in Three and flushes; A's history
+    /// arrives. B types nothing. The copied version stays on the page beside
+    /// A's successor.
+    func test_editAnywayAhead_aMovedAheadParagraphStandsTwice() async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", prefix: "ToldNotSilentN1Twice")
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        await b.doc.close()
+        oracle.type(on: a, "Three.", "Three. [a1]")
+        let s = a.doc.sequence
+        oracle.writerAct(on: a) { a.doc.reorder(sequence: [s[2], s[0], s[1]]) }
+        try await a.doc.performAutosave()
+        try replaceFolder(of: b, withReMintOf: a, in: rig)
+        try await b.open()
+        XCTAssertEqual(b.page().map(\.text), ["Three. [a1]", "One.", "Two."], "premise: B's copy")
+        oracle.type(on: a, "Three. [a1]", "Three. [a1] [a2]")
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        let (report, pages) = try await settleAndCheck(rig, oracle)
+        XCTAssertEqual(report.violations, [], "the Macs agree, and no typed words left the page")
+        XCTExpectFailure("N1 (design Part 4): the copied \"Three. [a1]\" stands at the top beside A's "
+            + "\"Three. [a1] [a2]\": [Three. [a1], Three. [a1] [a2], One., Two.].", strict: true)
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
+        for (_, page) in pages { XCTAssertEqual(page, ["Three. [a1] [a2]", "One.", "Two."]) }
+    }
+
+    /// N1 reduced, case 1 (fix round 2 review), as scripted: two adjacent
+    /// ahead paragraphs, and A moves the first just after the second,
+    /// unflushed, so the copy reads [X, H2*, H1*, Y] where A's log stands at
+    /// [X, H1, H2, Y]. B types in H1* after the re-mint (still pending when
+    /// A's history arrives); B merges.
+    func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs() async throws {
+        let (report, pages) = try await adjacentSwap(bFlushes: false)
+        XCTAssertEqual(report.violations.filter { $0.kind != .leftThePage }, [], "the Macs agree")
+        XCTAssertEqual(report.violations, [], "no typed words left the page")
+        XCTExpectFailure("N1 (design Part 4): after the merge the paragraph B typed in moves to the top of the "
+            + "chapter, above Ex.; no words are lost.", strict: true)
+        for (_, page) in pages { XCTAssertEqual(page, ["Ex.", "Aitch two. [a2]", "Aitch one. [a1] [b1]", "Why."]) }
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
+    }
+
+    /// Case 1 with B's typing flushed before A's history arrives (the other
+    /// half of the same script: B typed, and the burst was written).
+    func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs_bFlushed() async throws {
+        let (report, pages) = try await adjacentSwap(bFlushes: true)
+        XCTAssertEqual(report.violations.filter { $0.kind != .leftThePage }, [], "the Macs agree")
+        XCTExpectFailure("N1 (design Part 4): B's words in the swapped ahead paragraph leave the page; "
+            + "the page keeps A's version \"Aitch one. [a1]\" and drops \"Aitch one. [a1] [b1]\".", strict: true)
+        XCTAssertEqual(report.violations, [], "no typed words left the page")
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
+        for (_, page) in pages { XCTAssertEqual(page, ["Ex.", "Aitch two. [a2]", "Aitch one. [a1] [b1]", "Why."]) }
+    }
+
+    /// N1 reduced, case 2, as scripted: a late open. A types in H
+    /// (unflushed), the folder is copied, then A moves Y in front of H and
+    /// adds New between X and Y ([X, New, Y, H]) and flushes; only then does
+    /// B open the copy [X, H*, Y] and type in H* (pending at the merge).
+    func test_editAnywayAhead_aLateOpenWithAMoveAndAnAdd() async throws {
+        let (report, pages) = try await lateOpen(bFlushes: false)
+        XCTAssertEqual(report.violations.filter { $0.kind != .leftThePage }, [], "the Macs agree")
+        XCTAssertEqual(report.violations, [], "no typed words left the page")
+        XCTExpectFailure("N1 (design Part 4): after the merge the paragraph B typed in moves to the top of the "
+            + "chapter, above Ex.; no words are lost.", strict: true)
+        for (_, page) in pages { XCTAssertEqual(page, ["Ex.", "New [a2].", "Why.", "Aitch. [a1] [b1]"]) }
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
+    }
+
+    /// Case 2 with B's typing flushed before A's history arrives: the page
+    /// is right.
+    func test_editAnywayAhead_aLateOpenWithAMoveAndAnAdd_bFlushed() async throws {
+        let (report, pages) = try await lateOpen(bFlushes: true)
+        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(report.staleShown, 0, "\(report.staleTexts)")
+        for (_, page) in pages { XCTAssertEqual(page, ["Ex.", "New [a2].", "Why.", "Aitch. [a1] [b1]"]) }
+    }
+
+    private func adjacentSwap(bFlushes: Bool) async throws -> (PageOracle.Report, [String: [String]]) {
+        let rig = try await SyncRig.book("Ex.\n\nAitch one.\n\nAitch two.\n\nWhy.", prefix: "ToldNotSilentN1Swap")
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        await b.doc.close()
+        oracle.type(on: a, "Aitch one.", "Aitch one. [a1]")
+        oracle.type(on: a, "Aitch two.", "Aitch two. [a2]")
+        let s = a.doc.sequence
+        oracle.writerAct(on: a) { a.doc.reorder(sequence: [s[0], s[2], s[1], s[3]]) }
+        try await a.doc.performAutosave()
+        let md = try String(contentsOf: a.url, encoding: .utf8)
+        XCTAssertTrue(md.contains("Ex.\n\nAitch two. [a2]\n\nAitch one. [a1]\n\nWhy."), "premise: the .md carries the swap: \(md)")
+        let logged = try await a.logged()
+        XCTAssertEqual(logged, "Ex.\n\nAitch one.\n\nAitch two.\n\nWhy.", "premise: A's log holds neither")
+        try replaceFolder(of: b, withReMintOf: a, in: rig)
+        try await b.open()
+        XCTAssertEqual(b.page().map(\.text), ["Ex.", "Aitch two. [a2]", "Aitch one. [a1]", "Why."], "premise: B's copy")
+        oracle.type(on: b, "Aitch one. [a1]", "Aitch one. [a1] [b1]")
+        if bFlushes { try await b.flush() }
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        return try await settleAndCheck(rig, oracle)
+    }
+
+    private func lateOpen(bFlushes: Bool) async throws -> (PageOracle.Report, [String: [String]]) {
+        let rig = try await SyncRig.book("Ex.\n\nAitch.\n\nWhy.", prefix: "ToldNotSilentN1Late")
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        await b.doc.close()
+        oracle.type(on: a, "Aitch.", "Aitch. [a1]")
+        try await a.doc.performAutosave()
+        let logged = try await a.logged()
+        XCTAssertEqual(logged, "Ex.\n\nAitch.\n\nWhy.", "premise: A's log does not hold [a1]")
+        try replaceFolder(of: b, withReMintOf: a, in: rig)
+        let s = a.doc.sequence
+        oracle.writerAct(on: a) { a.doc.reorder(sequence: [s[0], s[2], s[1]]) }
+        oracle.type(on: a, "Ex.", "Ex.\n\nNew [a2].")
+        XCTAssertEqual(a.page().map(\.text), ["Ex.", "New [a2].", "Why.", "Aitch. [a1]"], "premise: A's page")
+        try await a.flush()
+        try await b.open()
+        XCTAssertEqual(b.page().map(\.text), ["Ex.", "Aitch. [a1]", "Why."], "premise: B's copy")
+        oracle.type(on: b, "Aitch. [a1]", "Aitch. [a1] [b1]")
+        if bFlushes { try await b.flush() }
+        try a.send(to: b)
+        try await b.merge()
+        return try await settleAndCheck(rig, oracle)
+    }
+
+
+
+    private func replaceFolder(of b: SyncMac, withReMintOf a: SyncMac, in rig: SyncRig) throws {
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+    }
+
+    private func settleAndCheck(_ rig: SyncRig, _ oracle: PageOracle) async throws
+        -> (PageOracle.Report, [String: [String]])
+    {
+        do {
+            try await rig.settle()
+            let report = try await oracle.check(rig)
+            var pages: [String: [String]] = [:]
+            for mac in rig.macs { pages[mac.device] = mac.page().map(\.text) }
+            await rig.closeAll()
+            return (report, pages)
+        } catch {
+            await rig.closeAll()
+            throw error
+        }
     }
 
     func test_sameParagraph_isSilentToday() async throws {
@@ -185,7 +351,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         case typed, added, deleted, moved, split, joined
         case crashWithTypingPending, sameParagraphExchanged, mergeWithTypingUnflushed
         case rewindChangedText, acceptApplied, historyAfterTyping, historyAfterPendingTyping
-        case mdAheadAtCopy, aheadStructureChanged, bReshaped, orderAheadAtCopy, lateReMint
+        case mdAheadAtCopy, aheadStructureChanged, bReshaped, orderAheadAtCopy, lateReMint, aheadTypedByB
     }
 
     struct RunResult {
@@ -195,6 +361,17 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         var coverage: [Situation: Int] = [:]
         /// Seeds whose history the 200-step guard ended before its target.
         var endedEarly: [UInt64] = []
+        /// Settled-page paragraphs showing a replaced version (the oracle's
+        /// `staleShown`), over the histories `violations` covers.
+        var staleShown = 0
+        /// The first such history's acts, pages and stale texts.
+        var firstStale = ""
+        /// `editAnywayAhead` histories where B typed in a paragraph that was
+        /// ahead: A and B each hold a version the other never saw, so keeping
+        /// one is RULING-70's two-edits loss, not N1. Their losses, shown-twice
+        /// and stale counts are kept here, apart; their disagreements still go
+        /// to `violations`.
+        var aheadTypedByB = (histories: 0, lost: 0, shownTwice: 0, staleShown: 0)
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -216,12 +393,25 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             let macs = shape == .editAnyway || shape == .editAnywayAhead ? 2 : i % 5 == 4 ? 3 : 2
             var history = try await History(seed: seed, macs: macs, shape: shape)
             let report = try await history.play()
-            if !report.violations.isEmpty, r.firstFailingSeed == nil {
+            var counted = report.violations
+            if history.bTypedAhead {
+                counted = report.violations.filter { $0.kind != .leftThePage }
+                r.aheadTypedByB.histories += 1
+                r.aheadTypedByB.lost += report.violations.count - counted.count
+                r.aheadTypedByB.shownTwice += report.shownTwice
+                r.aheadTypedByB.staleShown += report.staleShown
+            } else {
+                r.shownTwice += report.shownTwice
+                r.staleShown += report.staleShown
+                if report.staleShown > 0, r.firstStale.isEmpty {
+                    r.firstStale = history.describe(report) + "\n  stale: \(report.staleTexts)"
+                }
+            }
+            if !counted.isEmpty, r.firstFailingSeed == nil {
                 r.firstFailingSeed = seed
                 firstFailure = history.describe(report)
             }
-            r.violations += report.violations
-            r.shownTwice += report.shownTwice
+            r.violations += counted
             r.coverage.merge(history.coverage, uniquingKeysWith: +)
             if history.endedEarly { r.endedEarly.append(seed) }
         }
@@ -268,6 +458,9 @@ private struct History {
     var coverage: [ToldNotSilentPropertyTests.Situation: Int] = [:]
     /// The 200-step guard ended this history before its target.
     var endedEarly = false
+    /// `editAnywayAhead`: B typed in a paragraph that was ahead (see
+    /// `RunResult.aheadTypedByB`).
+    var bTypedAhead = false
 
     private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
 
@@ -733,6 +926,16 @@ private struct History {
         if Bool.random(using: &rng), let text = free.first {
             let changed = Bool.random(using: &rng) ? deleteText(1, text) : moveText(1, text)
             if changed { happened(.bReshaped) }
+        }
+        // About half: B also types in the ahead paragraph(s), as it shows them.
+        if Bool.random(using: &rng) {
+            for text in aheadTexts {
+                guard let i = b.page().firstIndex(where: { $0.text == text }) else { continue }
+                let t = token
+                act(1, "types in ahead paragraph \(i) \(t)") { $0[i] += " \(t)" }
+                bTypedAhead = true
+            }
+            if bTypedAhead { happened(.aheadTypedByB) }
         }
         if Bool.random(using: &rng) {
             try await b.flush()
