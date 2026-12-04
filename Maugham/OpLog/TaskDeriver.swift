@@ -488,8 +488,15 @@ public enum TaskDeriver {
 
         // Group by parentTaskId. We use the optional directly as key via a
         // sentinel for nil.
+        //
+        // **An archived to-do is not in the order, so it is never rebalanced.**
+        // An archived inline one is rebuilt at a fixed priority from its
+        // `taskArchive` op (step 2c) and reads no override back, so a
+        // `taskPriorityChange` cannot move it: two of them read as converged
+        // on EVERY derive, and the rebalance they asked for was appended again
+        // on every read of the document's tasks.
         var groups: [String: [WriterTask]] = [:]
-        for t in tasks {
+        for t in tasks where t.status != .archived {
             let key = t.parentTaskId ?? "__root__"
             groups[key, default: []].append(t)
         }

@@ -359,6 +359,71 @@ final class TaskDeriverTests: XCTestCase {
         XCTAssertEqual(reading.tasks.map(\.priority), [1.0, 2.0])
     }
 
+    /// Archived inline to-dos are rebuilt from their `taskArchive` ops at one
+    /// fixed priority, and no `taskPriorityChange` can move them: their text
+    /// is gone, so no override is read back. Two of them used to read as
+    /// "converged", and every derive emitted a rebalance that the next derive
+    /// could not see — a document with archived inline to-dos wrote its
+    /// rebalance again on every read of its tasks, for as long as it was open
+    /// (found 2026-12-04: 5,227 such lines on one piece).
+    func test_archivedInlineTasksNeverAskForARebalance() {
+        let archives = ["aaaaa1", "aaaaa2", "aaaaa3"].map { anchor in
+            makeOp(
+                opId: "op_arch_\(anchor)", kind: .taskArchive,
+                provenance: Op.Provenance(
+                    taskId: "inline:doc_test:\(anchor)",
+                    taskBody: "archived \(anchor)",
+                    taskKind: "fountain_boneyard"))
+        }
+        let derived = TaskDeriver.derive(
+            ops: archives, paragraphs: [:],
+            docId: "doc_test", maughamDeviceId: "maugham-test")
+        XCTAssertEqual(derived.tasks.count, 3, "precondition: three archived inline to-dos")
+        XCTAssertTrue(derived.tasks.allSatisfy { $0.status == .archived })
+        XCTAssertTrue(derived.rebalanceOps.isEmpty,
+            "an archived to-do has no place in the order to keep apart from its neighbour's")
+    }
+
+    /// The rebalance's own promise (`Document.rebuildTasksCache` appends what
+    /// it is handed and relies on it): once a derive's rebalance ops are in
+    /// the log, the next derive asks for none. Live to-dos that have drifted
+    /// together sit beside archived inline ones here, so the live group does
+    /// rebalance — once.
+    func test_aRebalanceSettlesOnTheNextDerive() {
+        var ops: [Op] = [
+            makeOp(opId: "op_p1", kind: .taskCreate,
+                   provenance: Op.Provenance(
+                       taskId: "op_p1", taskBody: "task one",
+                       taskPriority: 1.0, taskKind: "pane_created")),
+            makeOp(opId: "op_p2", kind: .taskCreate,
+                   provenance: Op.Provenance(
+                       taskId: "op_p2", taskBody: "task two",
+                       taskPriority: 1.0 + 1e-12, taskKind: "pane_created")),
+        ]
+        ops += ["aaaaa1", "aaaaa2"].map { anchor in
+            makeOp(
+                opId: "op_arch_\(anchor)", kind: .taskArchive,
+                provenance: Op.Provenance(
+                    taskId: "inline:doc_test:\(anchor)",
+                    taskBody: "archived \(anchor)",
+                    taskKind: "inline_markdown"))
+        }
+        let first = TaskDeriver.derive(
+            ops: ops, paragraphs: [:],
+            docId: "doc_test", maughamDeviceId: "maugham-test")
+        XCTAssertEqual(first.rebalanceOps.count, 1,
+            "precondition: the two live to-dos have drifted together, and one moves")
+        XCTAssertTrue(first.rebalanceOps.allSatisfy { $0.provenance?.taskId == "op_p2" },
+            "only a live to-do is given a new place")
+
+        let second = TaskDeriver.derive(
+            ops: ops + first.rebalanceOps, paragraphs: [:],
+            docId: "doc_test", maughamDeviceId: "maugham-test")
+        XCTAssertTrue(second.rebalanceOps.isEmpty,
+            "a rebalance that is in the log is not asked for again")
+        XCTAssertEqual(second.tasks.map(\.id), first.tasks.map(\.id))
+    }
+
     // MARK: - 12. Unknown parent → parent-less
 
     func test_derive_unknownParent_isParentLess() {
