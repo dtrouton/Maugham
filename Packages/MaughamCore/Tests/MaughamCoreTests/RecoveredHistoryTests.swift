@@ -325,6 +325,18 @@ final class RecoveredHistoryTests: XCTestCase {
         }
     }
 
+    /// Final review F5 (Task 5 M1): the returned file is B's re-mint, its
+    /// copy ids folded onto the draft's originals once the file moves back.
+    /// A copy aliased to a paragraph the draft holds is no missing words.
+    func test_aReturnedReMintMatchedToTheDraftReportsNoOrphans() {
+        let reMint = step2("01J0000005", device: "q", kind: .bootstrap,
+                           changes: [change("cccc", "Alpha."), change("dddd", "Bravo.")],
+                           sequence: ["cccc", "dddd"], created: ["cccc", "dddd"])
+        let report = RecoveredHistory.report(
+            currentOps: [step2Bootstrap], returnedOps: [reMint], mergeHappened: true)
+        XCTAssertEqual(report.orphans, [])
+    }
+
     /// Control (RULING-68): the returned file carries words in `bbbb` the
     /// deleter never saw. Returned, they bring it back (no orphan); left
     /// where it is, they live in no readable log, so they ARE lost words.

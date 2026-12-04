@@ -90,8 +90,13 @@ public enum RecoveredHistory {
                 candidates.append((absent.id, absent.text))
             }
         }
+        // A returned re-mint's copy id means the original the draft's log
+        // folds it onto (final review F5): judged as that root.
         let orphans = candidates
-            .filter { !survivingIds.contains($0.0) && !removed.contains($0.0) }
+            .filter {
+                let root = survivingState.aliases[$0.0] ?? $0.0
+                return !survivingIds.contains(root) && !removed.contains(root) && !removed.contains($0.0)
+            }
             .map { RecoveredHistoryReport.Orphan(paragraphId: $0.0, text: $0.1) }
 
         // Unchanged by `mergeHappened`: this asks whether the CURRENT log
