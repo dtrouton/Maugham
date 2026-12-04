@@ -567,6 +567,44 @@ final class ParagraphOrderTests: XCTestCase {
         macs = [a, b]
     }
 
+    /// Final review F3 (I1): a merge with typing pending, in a step-2 log,
+    /// runs at most one full derive of the log on the main actor (the
+    /// burst's adoption); the merge's own derive runs off it, and its base
+    /// is the order this Document already holds.
+    func test_aMergeWithTypingPendingDerivesOnTheMainActorAtMostOnce() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
+        b.type("Beta.", "Beta.\n\nPeer new.")
+        try await b.flush()
+        a.type("Alpha.", "Alpha typed.")
+        try await a.flush()
+        XCTAssertTrue(a.doc.opLogSnapshot.contains { $0.orderRule != nil }, "premise: a step-2 log")
+        a.type("Gamma.", "Gamma typed.")
+        try b.send(to: a)
+        let before = a.doc.mainActorDerivesForTesting
+        try await a.merge()
+        XCTAssertLessThanOrEqual(a.doc.mainActorDerivesForTesting - before, 1)
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await assertEverywhere("Alpha typed.\n\nBeta.\n\nPeer new.\n\nGamma typed.", a, b)
+    }
+
+    /// Final review item 39: a merge with nothing unwritten puts the merged
+    /// derive on the screen itself, so an adoption owed from before is done,
+    /// and no later burst derives for it again.
+    func test_aMergeWithNothingPendingSettlesAnOwedAdoption() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        b.type("Beta.", "Beta typed.")
+        try await b.flush()
+        a.doc._adoptionOwed = true
+        try b.send(to: a)
+        let before = a.doc.adoptionDerivesForTesting
+        try await a.merge()
+        XCTAssertFalse(a.doc._adoptionOwed)
+        XCTAssertEqual(a.doc.adoptionDerivesForTesting, before, "no derive for it")
+        XCTAssertEqual(a.doc.displayText, "Alpha.\n\nBeta typed.")
+    }
+
     /// The rule itself: a removal is worked out through the aliases.
     func test_removalsResolveThroughTheAliases() async throws {
         let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderAlias", initialMd: "Alpha.\n\nBeta.")
@@ -741,6 +779,45 @@ final class ParagraphOrderTests: XCTestCase {
                       "B's screen keeps its words: \(b.doc.displayText)")
         let lb = try await b.logged()
         XCTAssertTrue(lb.contains("Alpha typed on B, old build."), "B's folder keeps them: \(lb)")
+    }
+
+    /// Final review m1: B re-minted on an old build, then upgraded, and has
+    /// typing pending when A's old log arrives. The copy stands; the merge's
+    /// burst writes the first step-2 line, which folds the copy onto A's
+    /// ids, so the screen adopts them. A's next line then merges like any
+    /// other: the screen never blanks.
+    func test_reMint_anUpgradedOldReMintAdoptsTheOriginalsAfterTheFirstStepTwoLine() async throws {
+        let (dir, url) = try makeTestProject(prefix: "ParagraphOrderUpgradedReMint", initialMd: "Alpha.\n\nBeta.")
+        let docId = try resolveDocId(for: url)
+        func old(_ id: String, _ device: String, _ kind: OpKind,
+                 _ changes: [(String, String)], _ seq: [String]?) -> Op {
+            Op(opId: id, docId: docId, at: Date(), device: device, session: "old", kind: kind,
+               changes: changes.map { .init(paragraphId: $0.0, prior: nil, next: $0.1) },
+               sequence: seq, provenance: nil)
+        }
+        let (a1, a2, b1) = (ULID.generate(), ULID.generate(), ULID.generate())
+        let store = OpLogStore(projectURL: dir)
+        try await store.append(old(b1, "mac-b", .bootstrap,
+                                   [("cccc", "Alpha."), ("dddd", "Beta. A typed.")], ["cccc", "dddd"]))
+        let b = Mac(device: "mac-b", dir: dir)
+        try await b.open()
+        macs = [b]
+        b.type("Alpha.", "Alpha typed on B.")
+        try await store.append(old(a1, "mac-a", .bootstrap,
+                                   [("aaaa", "Alpha."), ("bbbb", "Beta.")], ["aaaa", "bbbb"]))
+        try await store.append(old(a2, "mac-a", .typingBurst, [("bbbb", "Beta. A typed.")], nil))
+        try await b.merge()
+        XCTAssertEqual(b.doc.displayText, "Alpha typed on B.\n\nBeta. A typed.")
+        XCTAssertTrue(b.doc.opLogSnapshot.contains { $0.orderRule != nil }, "premise: a step-2 line now")
+        XCTAssertFalse(b.doc._adoptionOwed, "the adoption ran")
+        XCTAssertEqual(b.doc.sequence, ["aaaa", "bbbb"], "the screen holds the originals")
+        try await store.append(old(ULID.generate(), "mac-a", .typingBurst,
+                                   [("bbbb", "Beta. A typed again.")], nil))
+        try await b.merge()
+        let expected = "Alpha typed on B.\n\nBeta. A typed again."
+        XCTAssertEqual(b.doc.displayText, expected, "the screen")
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, expected, "the folder")
     }
 
     /// Control: a re-mint nobody typed in goes quiet when the real log
@@ -1364,6 +1441,140 @@ final class ParagraphOrderTests: XCTestCase {
         let state = Deriver.deriveWithSequenceFallback(ops: ops)
         XCTAssertEqual(state.sequence.compactMap { state.paragraphs[$0] }.joined(separator: "\n\n"),
                        doc.displayText)
+    }
+
+    /// The census's rule, over a Mac's folder: every manuscript line is a
+    /// step-2 line, every id a line first gives text is marked `created` or
+    /// `restored` there, and the log derives what the screen shows.
+    private func assertCensus(
+        _ m: Mac, _ leg: String, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let ops = try await OpLogStore(projectURL: m.dir).load(docId: m.doc.docId)
+            .sorted { $0.opId < $1.opId }
+        var given: Set<String> = []
+        for op in ops where Deriver.appliesToManuscript(op.kind) {
+            XCTAssertEqual(op.orderRule, Op.currentOrderRule, "\(leg): \(op.kind) \(op.opId) is marked",
+                           file: file, line: line)
+            let marks = Set(op.created ?? []).union(op.restored ?? [])
+            for change in op.changes where !given.contains(change.paragraphId) {
+                XCTAssertTrue(marks.contains(change.paragraphId),
+                              "\(leg): \(op.kind) \(op.opId) first gives \(change.paragraphId) text unmarked",
+                              file: file, line: line)
+            }
+            given.formUnion(op.changes.map(\.paragraphId))
+        }
+        let logged = try await m.logged()
+        XCTAssertEqual(logged, m.doc.displayText, "\(leg): the log derives the screen", file: file, line: line)
+    }
+
+    /// Final review F4 (item 29): the census's missing legs — a crash
+    /// recovery with a current and a stale basis, a recovery on a re-minted
+    /// copy, a merge's own burst, a task-archive undo, a rewind's ⌘Z, and an
+    /// accept on a copy-anchored note.
+    func test_everyLineThisBuildWritesIsMarked_inTheLoadMergeUndoAndReMintLegs() async throws {
+        // A crash with typing and a Return pending, the basis current.
+        do {
+            let (a, _) = try await twoMacs("Alpha.\n\nBeta.")
+            a.type("Alpha.", "Alpha typed.\n\nNew after a crash.")
+            a.doc.pending.setSequence(a.doc.sequence, basis: a.doc.currentFoldBasis)
+            try await a.doc.pending.flushToDisk()
+            let next = try crashed(a)
+            try await next.open()
+            macs.append(next)
+            XCTAssertTrue(next.doc.opLogSnapshot.contains {
+                $0.provenance?.synthesisSource == .pendingRecovery }, "premise: a recovery")
+            try await assertCensus(next, "recovery, current basis")
+        }
+        // The same with a stale basis.
+        do {
+            let (a, _) = try await twoMacs("Alpha.\n\nBeta.")
+            a.type("Beta.", "Beta.\n\nMine new.")
+            let basis = a.doc.currentFoldBasis
+            try await a.flush()
+            a.type("Mine new.", "Mine new, typed on.\n\nAnother.")
+            a.doc.pending.setSequence(a.doc.sequence, basis: basis)
+            try await a.doc.pending.flushToDisk()
+            let next = try crashed(a)
+            try await next.open()
+            macs.append(next)
+            XCTAssertTrue(next.doc.opLogSnapshot.contains {
+                $0.provenance?.synthesisSource == .pendingRecovery }, "premise: a recovery")
+            try await assertCensus(next, "recovery, stale basis")
+        }
+        // A recovery on a re-minted copy (C1's shape).
+        do {
+            let a = try await threeParagraphsWrittenOnA()
+            let b = try reMint(from: a)
+            try await b.open()
+            macs.append(b)
+            b.type("Alpha.", "Alpha typed on B.")
+            b.doc.pending.setSequence(b.doc.sequence, basis: b.doc.currentFoldBasis)
+            try await b.doc.pending.flushToDisk()
+            let next = try crashed(b)
+            try a.send(to: next)
+            try await next.open()
+            macs.append(next)
+            try await assertCensus(next, "recovery on a re-minted copy")
+        }
+        // A merge's own burst, typing pending.
+        do {
+            let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+            b.type("Beta.", "Beta.\n\nPeer new.")
+            try await b.flush()
+            a.type("Alpha.", "Alpha typed.\n\nMine new.")
+            try b.send(to: a)
+            try await a.merge()
+            XCTAssertTrue(a.doc.pending.isEmpty(), "premise: the merge wrote its burst")
+            try await assertCensus(a, "merge burst")
+        }
+        // A task-archive undo (the inline anchor spliced back by `applyRestore`).
+        do {
+            let (a, _) = try await twoMacs("Alpha.\n\nBeta.")
+            a.type("Beta.", "- [ ] tidy Beta")
+            try await a.flush()
+            _ = a.doc.tasks(filter: TaskFilter(scope: .document(docId: a.doc.docId),
+                                               statuses: Set(TaskStatus.allCases)))
+            let task = try XCTUnwrap(a.doc.tasks(filter: TaskFilter(
+                scope: .document(docId: a.doc.docId), statuses: [.open])).first)
+            let um = UndoManager()
+            a.doc.archiveTask(id: task.id, undoManager: um)
+            await a.doc.awaitPendingUndoWork()
+            try await a.flush()
+            um.undo(); await a.doc.awaitPendingUndoWork()
+            try await a.flush()
+            XCTAssertTrue(a.doc.opLogSnapshot.contains { $0.kind == .checkpointRestore },
+                          "premise: the undo wrote a restore")
+            try await assertCensus(a, "task-archive undo")
+        }
+        // A rewind's ⌘Z.
+        do {
+            let (a, _) = try await twoMacs("Alpha.\n\nBeta.")
+            let target = try XCTUnwrap(a.doc.opLogSnapshot.last).opId
+            a.type("Beta.", "Beta.\n\nAfter the target.")
+            try await a.flush()
+            let um = UndoManager()
+            _ = try await a.doc.restoreToOpUndoable(opId: target, undoManager: um)
+            XCTAssertEqual(a.doc.displayText, "Alpha.\n\nBeta.", "premise: rewound")
+            um.undo(); await a.doc.awaitPendingUndoWork()
+            try await a.flush()
+            XCTAssertEqual(a.doc.displayText, "Alpha.\n\nBeta.\n\nAfter the target.", "premise: undone")
+            try await assertCensus(a, "rewind undo")
+        }
+        // An accept on a copy-anchored note (C2's shape).
+        do {
+            let a = try await threeParagraphsWrittenOnA()
+            let b = try reMint(from: a)
+            try await b.open()
+            macs.append(b)
+            let note = try await b.doc.addAnnotation(
+                kind: .suggestedChange, paragraphId: b.doc.sequence[2], body: "b",
+                suggestedText: "Gamma SUGGESTED.")
+            try a.send(to: b)
+            try await b.merge()
+            try await b.doc.acceptAnnotation(id: note)
+            try await b.flush()
+            try await assertCensus(b, "accept on a copy-anchored note")
+        }
     }
 
     // MARK: - Random edits on both Macs, to quiescence

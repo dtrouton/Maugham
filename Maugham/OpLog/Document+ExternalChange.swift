@@ -187,7 +187,24 @@ extension Document {
         //      no longer references but the deriver's accumulator still carries).
         //      Without it a live merge left orphans the load path trims, so the
         //      inline-task deriver surfaced phantom task rows until reopen.
-        let derived = Deriver.deriveWithSequenceFallback(ops: ops)
+        //
+        // **Off the main actor** (final review F3, I1). A full derive of a
+        // long step-2 log costs hundreds of milliseconds, so the merge's own
+        // derives (the merged log; with lines departed, the log as it was with
+        // them) run in ONE await here, over value copies, BEFORE the witnesses
+        // are held and the pending buffer is read: nothing after that snapshot
+        // awaits. The merge's base is the order this Document already holds
+        // (`orderTakenIn`), not a third derive; the only full derive left on
+        // the main actor is the burst's adoption, which must share a turn
+        // with its forget (`adoptTheLogIfSettled`).
+        let mirrorCount = _opLogMirror.count, mirrorLast = _opLogMirror.last?.opId
+        let departedOps = _opLogMirror.filter { departed.contains($0.opId) }
+        let (derived, orderWithDeparted) = await Document.deriveForMerge(
+            ops: ops, departedOps: departedOps)
+        if rejectMutationIfNotWritable("handleExternalLogChange") { return }
+        // A line written here during the await (an accept, a sweep's archive)
+        // is in the mirror and not in what the departure derive saw.
+        let mirrorMoved = _opLogMirror.count != mirrorCount || _opLogMirror.last?.opId != mirrorLast
         let state = Document.reconcile(derived: derived)
         let priorSequence = self.sequence
         // A paragraph the writer took out and has not written keeps the
@@ -231,17 +248,29 @@ extension Document {
             // Their order changes are the live order's against the order the
             // log held as this Document last read or wrote it (its mirror): no
             // burst ran during the merge, so the mirror is the merge's base.
-            let base = Document.derivedOrder(_opLogMirror)
+            // In a step-2 log that is the order this Document holds as the
+            // log's (`orderTakenIn`: the load's or last merge's derive, moved
+            // by every line it has written since), read through the aliases;
+            // the same basis its removals are measured from. In a log with no
+            // step-2 line, the order lines alone answer it cheaply.
+            let base = _opLogMirror.contains(where: { $0.orderRule != nil })
+                ? Document.throughAliases(orderTakenIn, aliases)
+                : Document.derivedOrder(_opLogMirror)
             // RULING-67 (Denver, 2026-12-02, "It leaves"): a paragraph that
             // left because its lines departed (a revocation, a retirement, a
             // registry Restore) leaves even where the writer typed in it,
             // however their typing and the departure interleaved. Their typing
             // is still flushed below, so it stays in the log. A paragraph a
             // peer merely DELETED and the writer typed in stays (RULING-20).
-            let departedOps = _opLogMirror.filter { departed.contains($0.opId) }
-            let leftWithTheirLines = departedOps.isEmpty ? [] : Set(
-                Document.derivedOrder(ops + departedOps)
-            ).subtracting(state.sequence)
+            var withDeparted = orderWithDeparted
+            if !departedOps.isEmpty, mirrorMoved {
+                // Rare: a departure and a line of this Mac's during the await.
+                mainActorDerivesForTesting += 1
+                withDeparted = Document.derivedOrder(
+                    ops + _opLogMirror.filter { departed.contains($0.opId) })
+            }
+            let leftWithTheirLines = departedOps.isEmpty ? [] : Set(withDeparted)
+                .subtracting(state.sequence)
             sequence = Document.rebasedOrder(
                 base: base, live: priorSequence, merged: state.sequence,
                 edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
@@ -376,8 +405,40 @@ extension Document {
         if !pending.isEmpty() || _orderingChangedSinceLoad {
             // The adoption is owed from here: the burst runs it once it
             // settles (or leaves it owed), so one merge derives for it once.
-            if ops.contains(where: { $0.orderRule != nil }) { _adoptionOwed = true }
+            // Owed even where the merged log holds no step-2 line yet (final
+            // review m1): this burst may write the first, and a re-minted
+            // copy that stood must then land on its originals.
+            // `adoptTheLogIfSettled` clears it where the log has none.
+            _adoptionOwed = true
             try await emitBurst()
+        } else {
+            // Nothing unwritten: the screen IS the merged derive, so an
+            // adoption owed from before is done (final review item 39).
+            _adoptionOwed = false
+        }
+    }
+
+    /// The merge's full derives, off the main actor (final review F3): the
+    /// merged log, and with lines departed, the order of the log as it was
+    /// with them (`leftWithTheirLines`).
+    nonisolated static func deriveForMerge(
+        ops: [Op], departedOps: [Op]
+    ) async -> (Deriver.DerivedState, [String]) {
+        await Task.detached(priority: .userInitiated) {
+            let derived = Deriver.deriveWithSequenceFallback(ops: ops)
+            let withDeparted = departedOps.isEmpty ? [] : Document.derivedOrder(ops + departedOps)
+            return (derived, withDeparted)
+        }.value
+    }
+
+    /// An order read through the re-mint aliases, a name repeated by the
+    /// reading keeping its first place.
+    nonisolated static func throughAliases(_ order: [String], _ aliases: [String: String]) -> [String] {
+        guard !aliases.isEmpty else { return order }
+        var seen: Set<String> = []
+        return order.compactMap { id in
+            let root = aliases[id] ?? id
+            return seen.insert(root).inserted ? root : nil
         }
     }
 

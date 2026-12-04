@@ -430,6 +430,9 @@ public final class Document {
     @ObservationIgnored internal var _adoptionOwed = false
     /// Test-observable: how many times the adoption derived the log.
     @ObservationIgnored internal var adoptionDerivesForTesting = 0
+    /// Test-observable: full derives of the log run ON THE MAIN ACTOR by a
+    /// merge, its burst's adoption included (final review F3, I1).
+    @ObservationIgnored internal var mainActorDerivesForTesting = 0
 
     /// Each paragraph's latest change as this Document knows it: the log's
     /// `DerivedState.latestChange` when it last took the log in, advanced by
@@ -586,6 +589,7 @@ public final class Document {
         }
         _adoptionOwed = false
         adoptionDerivesForTesting += 1
+        mainActorDerivesForTesting += 1
         let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: _opLogMirror))
         takeIn(state, ops: [])
         guard state.sequence != sequence || state.paragraphs != paragraphs else { return }
