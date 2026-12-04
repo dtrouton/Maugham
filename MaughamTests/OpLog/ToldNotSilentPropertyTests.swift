@@ -1,0 +1,379 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// Generated histories (RULING-69): a seeded generator drives the sync rig
+/// through shapes of writing sessions and the page oracle names every typed
+/// version that silently left the page.
+///
+/// Each history: a book of 6 paragraphs ("Paragraph k of seed s."), 2 Macs
+/// (3 for every fifth seed), 6 to 12 writer acts, then `settle()` and `check`.
+/// Every typed version carries a unique token "[s.act]".
+///
+/// Recorded 2026-12-04 (histories per shape / violations / shown-twice); the
+/// suite passed five runs in a row at 20, and at 40 the counts were identical
+/// over five runs (sameParagraph 192, typingUnderASync 147, structure 1):
+///   apart             20 /   0 / 0
+///   sameParagraph     20 /  97 / 0   (all leftThePage; pinned, RULING-70)
+///   typingUnderASync  20 /  77 / 0   (all leftThePage; pinned, PendingBuffer.rebase)
+///   structure         20 /   0 / 0
+///   crash             20 /   0 / 0
+/// Suite time: 8.4 s alone on an idle machine. 20, not the plan's 40, for the
+/// 10 s budget: at 40 the suite took 16.8 s alone and about 30 s inside a
+/// loaded fast loop. At 40, structure found one loss (seed 3034: 40 / 1 / 0),
+/// a paste of a lookalike paragraph taking the original's id; that finding is
+/// pinned, reduced, in `test_structure_aPastedLookalikeTakesTheOriginalsId`.
+@MainActor
+final class ToldNotSilentPropertyTests: XCTestCase {
+
+    // MARK: - The shapes
+
+    func test_apart_nothingLeavesThePage() async throws {
+        let r = try await run(.apart, histories: Self.histories)
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+    }
+
+    func test_structure_nothingLeavesThePage() async throws {
+        let r = try await run(.structure, histories: Self.histories)
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+    }
+
+    func test_crash_nothingLeavesThePage() async throws {
+        let r = try await run(.crash, histories: Self.histories)
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+    }
+
+    func test_sameParagraph_isSilentToday() async throws {
+        let r = try await run(.sameParagraph, histories: Self.histories)
+        XCTAssertEqual(
+            r.violations.filter { $0.kind != .leftThePage }, [],
+            "the Macs still agree with each other")
+        XCTExpectFailure("RULING-70: two edits to one paragraph replace one silently until design Part 2 lands. "
+            + "When this starts passing, delete this pin and assert == [].", strict: true)
+        XCTAssertEqual(r.violations.filter { $0.kind == .leftThePage }, [])
+    }
+
+    func test_typingUnderASync_isSilentToday() async throws {
+        let r = try await run(.typingUnderASync, histories: Self.histories)
+        XCTAssertEqual(
+            r.violations.filter { $0.kind != .leftThePage }, [],
+            "the Macs still agree with each other")
+        XCTExpectFailure("RULING-70: typing pending under a merge of the same paragraph is replaced silently "
+            + "until design Part 2's PendingBuffer.rebase lands. "
+            + "When this starts passing, delete this pin and assert == [].", strict: true)
+        XCTAssertEqual(r.violations.filter { $0.kind == .leftThePage }, [])
+    }
+
+    /// Structure's one finding, reduced (seed 3034, act 8). A paste of a
+    /// paragraph that looks like one below it takes that paragraph's id, and
+    /// the original moves to a new one: `setFullText` matched the lookalike
+    /// before the exact text. A peer that edits the original, unsynced, then
+    /// writes its version over the paste, and the pasted words leave the page.
+    func test_structure_aPastedLookalikeTakesTheOriginalsId() async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.\n\nAdded [2].\n\nThree.", prefix: "ToldNotSilentReduced")
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        let original = try XCTUnwrap(a.page().first { $0.text == "Added [2]." }?.id)
+        oracle.writerAct(on: a) { a.type("One.", "One.\n\nAdded [8].") }
+        let originalAfterPaste = a.page().first { $0.text == "Added [2]." }?.id
+        oracle.writerAct(on: b) { b.type("Added [2].", "Added [2]. [5]") }
+        try await rig.settle()
+        let report = try await oracle.check(rig)
+        await rig.closeAll()
+        XCTExpectFailure("UNEXPECTED: structure's finding (seed 3034): a pasted lookalike paragraph takes the "
+            + "original's id in setFullText, so the peer's edit to the original replaces the paste.", strict: true)
+        XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
+        XCTAssertEqual(report.violations, [])
+    }
+
+    // MARK: - The generator
+
+    static let histories = 20
+
+    /// The first failing history's acts and pages, for the assertion message.
+    private var firstFailure = ""
+
+    enum Shape: CaseIterable { case apart, sameParagraph, typingUnderASync, structure, crash }
+
+    func run(_ shape: Shape, histories: Int) async throws
+        -> (violations: [PageOracle.Violation], shownTwice: Int, firstFailingSeed: UInt64?)
+    {
+        let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
+        var all: [PageOracle.Violation] = []
+        var shownTwice = 0
+        var firstFailing: UInt64?
+        for i in 0..<histories {
+            let seed = base + UInt64(i) + 1
+            let macs = i % 5 == 4 ? 3 : 2
+            var history = try await History(seed: seed, macs: macs, shape: shape)
+            let report = try await history.play()
+            if !report.violations.isEmpty, firstFailing == nil {
+                firstFailing = seed
+                firstFailure = history.describe(report)
+            }
+            all += report.violations
+            shownTwice += report.shownTwice
+        }
+        return (all, shownTwice, firstFailing)
+    }
+}
+
+/// SplitMix64, the body of Core's `MembershipRNG` (not visible here; the name
+/// `SplitMix` is taken in this target by `ResearchHomesTests`, which is no RNG).
+private struct HistoryRNG: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// One generated history.
+@MainActor
+private struct History {
+    let seed: UInt64
+    let shape: ToldNotSilentPropertyTests.Shape
+    let rig: SyncRig
+    var rng: HistoryRNG
+    var oracle = PageOracle()
+    var acts = 0
+    /// Per paragraph id, its latest version's writer and the act that wrote
+    /// it (absent: the book's own text, which every Mac holds).
+    var lastWrite: [String: (mac: Int, act: Int)] = [:]
+    /// `heard[m][w]`: the act counter at the last exchange between `m` and
+    /// `w`. A Mac's sends carry only its OWN lines (`SyncMac.send`), so a
+    /// version reaches `m` only by an exchange with its writer, never relayed
+    /// through a third Mac.
+    var heard: [[Int]]
+    /// The acts in order, for a failing seed's report.
+    var script: [String] = []
+    /// Each screen at the end, for a failing seed's report.
+    var pages: [String] = []
+
+    func describe(_ report: PageOracle.Report) -> String {
+        "seed \(seed) \(shape): \(report.violations)\n  acts:\n    "
+            + script.joined(separator: "\n    ") + "\n  pages:\n    " + pages.joined(separator: "\n    ")
+    }
+
+    init(seed: UInt64, macs: Int, shape: ToldNotSilentPropertyTests.Shape) async throws {
+        self.seed = seed
+        self.shape = shape
+        rng = HistoryRNG(seed: seed)
+        let md = (1...6).map { "Paragraph \($0) of seed \(seed)." }.joined(separator: "\n\n")
+        rig = try await SyncRig.book(md, macs: macs, prefix: "ToldNotSilent")
+        heard = Array(repeating: Array(repeating: -1, count: macs), count: macs)
+    }
+
+    mutating func play() async throws -> PageOracle.Report {
+        let report: PageOracle.Report
+        do {
+            let target = Int.random(in: 6...12, using: &rng)
+            var guardSteps = 0
+            while acts < target, guardSteps < 200 {
+                guardSteps += 1
+                try await step()
+            }
+            try await rig.settle()
+            report = try await oracle.check(rig)
+        } catch {
+            await rig.closeAll()
+            throw error
+        }
+        pages = rig.macs.map { "\($0.device): \($0.page().map(\.text))" }
+        await rig.closeAll()
+        return report
+    }
+
+    // MARK: Acts
+
+    private var token: String { "[\(seed).\(acts)]" }
+
+    private mutating func step() async throws {
+        let m = Int.random(in: rig.macs.indices, using: &rng)
+        switch shape {
+        case .apart:
+            if Int.random(in: 0..<3, using: &rng) == 0 { try await exchange() } else { typeApart(m) }
+        case .structure:
+            switch Int.random(in: 0..<8, using: &rng) {
+            case 0: try await exchange()
+            case 1: add(m)
+            case 2: delete(m)
+            case 3: move(m)
+            case 4: split(m)
+            case 5: join(m)
+            default: typeApart(m)
+            }
+        case .crash:
+            switch Int.random(in: 0..<4, using: &rng) {
+            case 0: try await exchange()
+            case 1: try await crash(m)
+            default: typeApart(m)
+            }
+        case .sameParagraph:
+            try await sameParagraph()
+        case .typingUnderASync:
+            try await typingUnderASync()
+        }
+    }
+
+    /// One writer act on `mac`: the screen's paragraphs rewritten by `edit`,
+    /// sent as the editor sends it (one whole-text replacement).
+    private mutating func act(_ m: Int, _ what: String, _ edit: (inout [String]) -> Void) {
+        let mac = rig.macs[m]
+        let before = mac.page()
+        var paras = mac.doc.displayText.components(separatedBy: "\n\n")
+        XCTAssertEqual(paras, before.map(\.text), "premise: the screen is its paragraphs")
+        edit(&paras)
+        oracle.writerAct(on: mac) { mac.doc.setFullText(paras.joined(separator: "\n\n")) }
+        claim(m, before: before)
+        script.append("\(mac.device) \(what)")
+        acts += 1
+    }
+
+    /// After an act on `m`: every paragraph it changed or made is held by `m` alone.
+    private mutating func claim(_ m: Int, before: [(id: String, text: String)]) {
+        var old: [String: String] = [:]
+        for p in before { old[p.id] = p.text }
+        for p in rig.macs[m].page() where old[p.id] != p.text { lastWrite[p.id] = (m, acts) }
+    }
+
+    /// The screen indices of paragraphs `m` holds the latest version of: no
+    /// other Mac has written one `m` has not received. `apart` types only there.
+    private func held(_ m: Int) -> [Int] {
+        let page = rig.macs[m].page()
+        return page.indices.filter { i in
+            guard let w = lastWrite[page[i].id] else { return true }
+            return w.mac == m || heard[m][w.mac] > w.act
+        }
+    }
+
+    private mutating func typeApart(_ m: Int) {
+        guard let i = held(m).randomElement(using: &rng) else { return }
+        let t = token
+        act(m, "types in paragraph \(i) \(t)") { $0[i] += " \(t)" }
+    }
+
+    private mutating func add(_ m: Int) {
+        let n = rig.macs[m].page().count
+        let i = Int.random(in: 0..<n, using: &rng)
+        let t = token
+        act(m, "adds a paragraph after \(i) \(t)") { $0.insert("Added \(t).", at: i + 1) }
+    }
+
+    private mutating func delete(_ m: Int) {
+        let n = rig.macs[m].page().count
+        guard n > 2 else { return }
+        let i = Int.random(in: 0..<n, using: &rng)
+        act(m, "deletes paragraph \(i)") { $0.remove(at: i) }
+    }
+
+    private mutating func move(_ m: Int) {
+        let mac = rig.macs[m]
+        let before = mac.page()
+        var s = mac.doc.sequence
+        guard s.count > 1 else { return }
+        let from = Int.random(in: s.indices, using: &rng)
+        let id = s.remove(at: from)
+        let to = Int.random(in: 0...s.count, using: &rng)
+        s.insert(id, at: to)
+        oracle.writerAct(on: mac) { mac.doc.reorder(sequence: s) }
+        claim(m, before: before)
+        script.append("\(mac.device) moves paragraph \(from) to \(to)")
+        acts += 1
+    }
+
+    private mutating func split(_ m: Int) {
+        let page = rig.macs[m].page()
+        let splittable = held(m).filter { page[$0].text.split(separator: " ").count >= 2 }
+        guard let i = splittable.randomElement(using: &rng) else { return }
+        let words = page[i].text.split(separator: " ")
+        let k = Int.random(in: 1..<words.count, using: &rng)
+        let t = token
+        act(m, "splits paragraph \(i) at word \(k) \(t)") {
+            $0[i] = words[..<k].joined(separator: " ") + " \(t)"
+            $0.insert(words[k...].joined(separator: " ") + " \(t)b", at: i + 1)
+        }
+    }
+
+    private mutating func join(_ m: Int) {
+        let mine = Set(held(m))
+        let pairs = mine.filter { mine.contains($0 + 1) }.sorted()
+        guard let i = pairs.randomElement(using: &rng) else { return }
+        let t = token
+        act(m, "joins paragraphs \(i) and \(i + 1) \(t)") {
+            $0[i] = $0[i] + " " + $0[i + 1] + " \(t)"
+            $0.remove(at: i + 1)
+        }
+    }
+
+    private mutating func crash(_ m: Int) async throws {
+        let mac = rig.macs[m]
+        try await mac.doc.performAutosave()
+        try await mac.crash()
+        script.append("\(mac.device) autosaves and crashes")
+    }
+
+    /// Two Macs, each flushed, then `rig.exchange`. Both are flushed first so
+    /// the exchange merges no pending typing (that is `typingUnderASync`).
+    private mutating func exchange() async throws {
+        let (a, b) = pair()
+        try await rig.macs[a].flush()
+        try await rig.macs[b].flush()
+        try await rig.exchange(rig.macs[a], rig.macs[b])
+        heard[a][b] = acts
+        heard[b][a] = acts
+        script.append("exchange \(rig.macs[a].device) <-> \(rig.macs[b].device)")
+    }
+
+    private mutating func pair() -> (Int, Int) {
+        var idx = Array(rig.macs.indices)
+        idx.shuffle(using: &rng)
+        return (idx[0], idx[1])
+    }
+
+    /// A paragraph id both Macs' screens show, by index on each.
+    private mutating func shared(_ a: Int, _ b: Int) -> (Int, Int)? {
+        let pa = rig.macs[a].page(), pb = rig.macs[b].page()
+        let common = pa.indices.filter { i in pb.contains { $0.id == pa[i].id } }
+        guard let i = common.randomElement(using: &rng),
+              let j = pb.firstIndex(where: { $0.id == pa[i].id }) else { return nil }
+        return (i, j)
+    }
+
+    /// Both Macs type in one paragraph, flush, then exchange.
+    private mutating func sameParagraph() async throws {
+        let (a, b) = pair()
+        guard let (i, j) = shared(a, b) else { return }
+        let ta = token
+        act(a, "types in paragraph \(i) \(ta)") { $0[i] += " \(ta)" }
+        let tb = token
+        act(b, "types in paragraph \(j) \(tb)") { $0[j] += " \(tb)" }
+        try await exchange(a, b)
+    }
+
+    private mutating func exchange(_ a: Int, _ b: Int) async throws {
+        try await rig.macs[a].flush()
+        try await rig.macs[b].flush()
+        try await rig.exchange(rig.macs[a], rig.macs[b])
+        script.append("exchange \(rig.macs[a].device) <-> \(rig.macs[b].device)")
+    }
+
+    /// A types and flushes; B types in the same paragraph and does NOT flush;
+    /// A's lines are sent and B merges with its typing pending.
+    private mutating func typingUnderASync() async throws {
+        let (a, b) = pair()
+        guard let (i, j) = shared(a, b) else { return }
+        let ta = token
+        act(a, "types in paragraph \(i) \(ta)") { $0[i] += " \(ta)" }
+        try await rig.macs[a].flush()
+        let tb = token
+        act(b, "types in paragraph \(j) \(tb), unflushed") { $0[j] += " \(tb)" }
+        try rig.macs[a].send(to: rig.macs[b])
+        try await rig.macs[b].merge()
+        script.append("\(rig.macs[a].device) sends; \(rig.macs[b].device) merges with typing pending")
+    }
+}
