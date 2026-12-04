@@ -1,0 +1,164 @@
+import XCTest
+@testable import MaughamCore
+
+/// Told-not-silent plan 2, Task 4: Maugham's notes are worked out from the
+/// history (`DerivedState.replaced`) and never written; the writer's answer
+/// is the only line, a stet (or a reopen) naming the note's id.
+final class MaughamNotesTests: XCTestCase {
+
+    // MARK: - Builders (the Task 1 collision, by hand)
+
+    private func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
+
+    private func line(
+        _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
+        changes: [(String, String?, String)] = [], seq: [String]? = nil,
+        created: [String]? = nil, provenance: Op.Provenance? = nil
+    ) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: device, session: "s", kind: kind,
+           changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
+           sequence: seq, provenance: provenance,
+           orderRule: kind == .typingBurst || kind == .bootstrap ? Op.toldOrderRule : nil,
+           created: created)
+    }
+
+    private func collision() -> [Op] {
+        [line(1, .bootstrap, changes: [("pppp", nil, "One.")], seq: ["pppp"], created: ["pppp"]),
+         line(2, changes: [("pppp", "One.", "One A.")]),
+         line(3, device: "mac-b", changes: [("pppp", "One.", "One B.")])]
+    }
+
+    private func answer(_ n: Int, _ kind: OpKind, naming id: String, _ response: String? = nil) -> Op {
+        line(n, kind, provenance: Op.Provenance(sessionId: "s", sourceAnnotationId: id, userResponse: response))
+    }
+
+    private func notes(_ ops: [Op]) -> [MaughamNote] {
+        MaughamNotes.derive(ops: ops, state: Deriver.deriveWithSequenceFallback(ops: ops), docId: "d_test")
+    }
+
+    // MARK: - Worked out
+
+    func test_aReplacedVersionBecomesOneOpenNote() throws {
+        let found = notes(collision())
+        XCTAssertEqual(found.count, 1)
+        let note = try XCTUnwrap(found.first)
+        XCTAssertEqual(note.kind, .replacedVersion)
+        XCTAssertEqual(note.paragraphId, "pppp")
+        XCTAssertEqual(note.replacedText, "One A.")
+        XCTAssertEqual(note.standingText, "One B.")
+        XCTAssertEqual(note.replacedBy, u(3))
+        XCTAssertEqual(note.createdAt, Date(timeIntervalSince1970: 3), "B's `at`")
+        XCTAssertEqual(note.status, .open)
+        XCTAssertNil(note.answeredAt)
+        XCTAssertTrue(note.canUseTheOther, "B's version is what stands")
+        XCTAssertEqual(note.id, MaughamNotes.id(docId: "d_test", paragraphId: "pppp", replaced: u(2), replacedBy: u(3)))
+    }
+
+    func test_theTextsAreVisibleText() throws {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "One.")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, changes: [("pppp", "One.", "One A. <!--t-abcdef-->")]),
+                   line(3, device: "mac-b", changes: [("pppp", "One.", "One B. <!--t-bcdefg-->")])]
+        let note = try XCTUnwrap(notes(ops).first)
+        XCTAssertEqual(note.replacedText, "One A.")
+        XCTAssertEqual(note.standingText, "One B.")
+        XCTAssertTrue(note.canUseTheOther)
+    }
+
+    func test_theIdIsTheSameOnEveryDevice() throws {
+        let ops = collision()
+        let unrelated = line(4, device: "mac-c", changes: [("qqqq", nil, "Two.")])
+        let here = try XCTUnwrap(notes(ops).first)
+        let there = try XCTUnwrap(notes([unrelated] + ops.reversed()).first)
+        XCTAssertEqual(here.id, there.id)
+        let id = MaughamNotes.id(docId: "d_test", paragraphId: "pppp", replaced: u(2), replacedBy: u(3))
+        XCTAssertNotNil(id.range(of: "^mn-[0-9a-f]{26}$", options: .regularExpression), id)
+        XCTAssertNotEqual(id, MaughamNotes.id(docId: "d_other", paragraphId: "pppp", replaced: u(2), replacedBy: u(3)))
+    }
+
+    func test_whenThePageMovesOnTheNoteStaysAndCannotUseTheOther() throws {
+        // B types on top of its own version after the collision.
+        let ops = collision() + [line(4, device: "mac-b", changes: [("pppp", "One B.", "One B, again.")])]
+        let note = try XCTUnwrap(notes(ops).first)
+        XCTAssertEqual(note.standingText, "One B.", "the version that replaced it (R2)")
+        XCTAssertFalse(note.canUseTheOther)
+        XCTAssertEqual(note.status, .open)
+    }
+
+    // MARK: - Answered
+
+    func test_aStetNamingTheIdSettlesIt() throws {
+        let id = try XCTUnwrap(notes(collision()).first?.id)
+        let note = try XCTUnwrap(notes(collision() + [answer(5, .annotationStet, naming: id, "Kept the version on the page.")]).first)
+        XCTAssertEqual(note.status, .settled)
+        XCTAssertEqual(note.answeredAt, Date(timeIntervalSince1970: 5))
+    }
+
+    func test_aReopenAfterTheStetOpensItAgain() throws {
+        let id = try XCTUnwrap(notes(collision()).first?.id)
+        let ops = collision() + [answer(5, .annotationStet, naming: id), answer(6, .annotationReopen, naming: id)]
+        let note = try XCTUnwrap(notes(ops).first)
+        XCTAssertEqual(note.status, .open)
+        XCTAssertNil(note.answeredAt)
+        // And a stet after the reopen settles it again: the latest decides,
+        // whatever order the lines arrive in.
+        let again = try XCTUnwrap(notes((ops + [answer(7, .annotationStet, naming: id)]).reversed()).first)
+        XCTAssertEqual(again.status, .settled)
+    }
+
+    func test_aStetNamingAnotherIdDoesNothing() throws {
+        let note = try XCTUnwrap(notes(collision() + [answer(5, .annotationStet, naming: "mn-00000000000000000000000000")]).first)
+        XCTAssertEqual(note.status, .open)
+    }
+
+    func test_aReopenTheAmendmentsDoNotHonourDoesNotOpenIt() throws {
+        let id = try XCTUnwrap(notes(collision()).first?.id)
+        let ops = collision() + [answer(5, .annotationStet, naming: id), answer(6, .annotationReopen, naming: id)]
+        let refusing = AnnotationAmendments(
+            honours: { _, _ in true }, disposing: { _ in false })
+        let note = try XCTUnwrap(MaughamNotes.derive(
+            ops: ops, state: Deriver.deriveWithSequenceFallback(ops: ops), docId: "d_test",
+            amendments: refusing).first)
+        XCTAssertEqual(note.status, .settled)
+    }
+
+    func test_aLogWithNoCollisionHasNoNotes() {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "One.")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, changes: [("pppp", "One.", "One A.")]),
+                   line(3, device: "mac-b", changes: [("pppp", "One A.", "One B.")])]
+        XCTAssertEqual(notes(ops), [])
+    }
+
+    func test_choosingTheOtherVersionLeavesNoNote() {
+        // The writer's explicit choice: typed over what stood, so it replaces
+        // nothing unseen, and the replaced words stand again (ruling R5).
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")])]
+        XCTAssertEqual(notes(ops), [])
+    }
+
+    func test_newestFirst() throws {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "One."), ("qqqq", nil, "Two.")],
+                        seq: ["pppp", "qqqq"], created: ["pppp", "qqqq"]),
+                   line(2, changes: [("pppp", "One.", "One A.")]),
+                   line(3, device: "mac-b", changes: [("pppp", "One.", "One B.")]),
+                   line(4, changes: [("qqqq", "Two.", "Two A.")]),
+                   line(5, device: "mac-b", changes: [("qqqq", "Two.", "Two B.")])]
+        XCTAssertEqual(notes(ops).map(\.paragraphId), ["qqqq", "pppp"])
+    }
+
+    // MARK: - Never written
+
+    func test_derivingWritesNothing() throws {
+        let ops = collision()
+        _ = notes(ops)
+        XCTAssertEqual(ops, collision(), "the input is a value; derive hands back notes and nothing else")
+        let source = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Sources/MaughamCore/MaughamNotes.swift"),
+            encoding: .utf8)
+        for word in ["opStore", "append", "OpLogStore", "write("] {
+            XCTAssertFalse(source.contains(word), "MaughamNotes.swift spells `\(word)`: a note is worked out, never written")
+        }
+    }
+}
