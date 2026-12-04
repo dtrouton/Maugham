@@ -18,14 +18,14 @@ final class ReplacedVersionTests: XCTestCase {
         _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
         changes: [(String, String?, String)] = [], seq: [String]? = nil,
         removed: [(String, Int)]? = nil, created: [String]? = nil,
-        rule: Int? = Op.toldOrderRule
+        restored: [String]? = nil, rule: Int? = Op.toldOrderRule
     ) -> Op {
         Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
            device: device, session: "s", kind: kind,
            changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
            sequence: seq,
            removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: u($0.1)) } },
-           orderRule: rule, created: created)
+           orderRule: rule, created: created, restored: restored)
     }
 
     /// Mints `pppp` "One." at line 1.
@@ -201,6 +201,35 @@ final class ReplacedVersionTests: XCTestCase {
             let s = derive(ops)
             XCTAssertNil(s.paragraphs["pppp"], "premise: p left the page")
             XCTAssertEqual(s.replaced, [])
+        }
+    }
+
+    /// Ruling R5: a replaced version back on the page is owed no note. A
+    /// checkpoint restore puts A's words back over B's.
+    func test_aReplacedVersionPutBackOnThePageRecordsNothing() {
+        let ops = collision() + [line(4, .checkpointRestore, changes: [("pppp", "One B.", "One A.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "One A."], "premise: the restore put A's words back")
+            XCTAssertEqual(s.replaced, [])
+        }
+    }
+
+    /// A record made before its paragraph left returns when the paragraph
+    /// is brought back with the standing words: the replaced words are again
+    /// absent from a page that shows their paragraph.
+    func test_aRecordReturnsWithItsParagraph() {
+        let ops = collision() + [line(4, seq: [], removed: [("pppp", 3)]),
+                                 line(5, .checkpointRestore, changes: [("pppp", "One B.", "One B.")],
+                                      seq: ["pppp"], restored: ["pppp"])]
+        for derive in both {
+            XCTAssertEqual(derive(Array(ops.prefix(4))).replaced, [], "premise: gone while p is")
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "One B."], "premise: p is back")
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                                replacedBy: u(3), replacingText: "One B.")
+            ])
         }
     }
 

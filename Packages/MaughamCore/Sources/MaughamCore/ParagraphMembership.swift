@@ -404,9 +404,12 @@ struct ParagraphMembership {
             paragraphs[ids[k]] = texts[k]
             latestChange[ids[k]] = latest[k]
         }
-        // Slots in first-appearance order, so the sort's input is fixed.
+        // Slots in first-appearance order, so the sort's input is fixed. A
+        // record is owed only while its paragraph is on the page and its
+        // words are not (ruling R5); one made before a removal returns with
+        // a restore.
         let replaced = open.keys.sorted().filter { members.contains(ids[$0]) }
-            .flatMap { open[$0]!.map(\.record) }
+            .flatMap { k in open[k]!.filter { $0.visible != visibles[k] }.map(\.record) }
             .sorted { ($0.replacedBy, $0.paragraphId) < ($1.replacedBy, $1.paragraphId) }
         return Deriver.DerivedState(
             paragraphs: paragraphs, sequence: resolveOrder(of: members), latestChange: latestChange,
