@@ -7,6 +7,22 @@ import XCTest
 /// the screens, never off op-log lines (that independence is the point), and
 /// after `rig.settle()` names every typed version that is neither on the page,
 /// nor was seen by a writer who replaced it, nor is shown by a note.
+///
+/// Two contracts the caller keeps, each guarded by an `XCTFail`:
+/// - **Typed texts are unique.** Every accounting is by text against global
+///   sets, so a typed text equal to the book's opening text or to any earlier
+///   typed text would let one copy excuse the other's loss. An act that types
+///   such a text fails, unless the same act also replaced that text (a move
+///   whose ids change stays legal; through `SyncMac.type` an unchanged
+///   paragraph keeps its id, so today that exemption is belt and braces). Generators stamp each version with a token.
+/// - **Only a writer's own act is wrapped**: typing (`type(on:_:_:)`, the form
+///   to use), a rewind, an accept. A crash, flush, send or merge inside the
+///   closure would excuse whatever it takes off the page as "seen and
+///   replaced". The guard: the act fails when the Mac's `Document` applied
+///   another hand's change during it (`externalChangesApplied` moved, which a
+///   merge of files delivered before the act also moves, where a file-size
+///   snapshot would miss it) or was replaced (a crash's reopen). Delivery
+///   alone (`send`) changes no page, so it is not guarded.
 @MainActor
 struct PageOracle {
     struct Violation: Equatable, CustomStringConvertible {
@@ -23,13 +39,19 @@ struct PageOracle {
     struct Report { var violations: [Violation]; var shownTwice: Int }
 
     private struct Typed { let mac: String; let text: String; let act: Int }
+    private struct Before {
+        let page: [(id: String, text: String)]
+        let doc: Document?
+        let applied: Int
+    }
 
     private let shownByNote: (SyncMac) -> [String]
     private var seenAndReplaced: Set<String> = []
     private var typed: [Typed] = []
     private var acts = 0
-    /// The first page any writer act saw: the texts the book began with,
-    /// which `shownTwice` allows once each without anyone having typed them.
+    /// The texts the book began with: `shownTwice` allows each once without
+    /// anyone having typed it, and no writer may type one again. Set by
+    /// `begin(_:)`; otherwise taken from the page before the first act.
     private var baseline: [String]?
 
     /// `shownByNote`: the texts a Mac's notes show (RULING-73). Empty until plan 2.
@@ -37,26 +59,92 @@ struct PageOracle {
         self.shownByNote = shownByNote
     }
 
+    /// Takes the book's opening texts from Mac 0, before any act.
+    mutating func begin(_ rig: SyncRig) {
+        baseline = rig.macs.first?.page().map(\.text) ?? []
+    }
+
+    /// The writer types on `mac`: `mac.type(old, new)`, wrapped. The form
+    /// callers use for typing.
+    mutating func type(
+        on mac: SyncMac, _ old: String, _ new: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        writerAct(on: mac, file: file, line: line) {
+            mac.type(old, new, file: file, line: line)
+        }
+    }
+
     /// Wrap ONE writer act. Reads the Mac's page before and after `act`.
-    mutating func writerAct(on mac: SyncMac, _ act: () throws -> Void) rethrows {
-        let before = mac.page()
-        if baseline == nil { baseline = before.map(\.text) }
+    /// Only a writer's own act may be wrapped (see the type's comment).
+    mutating func writerAct(
+        on mac: SyncMac, file: StaticString = #filePath, line: UInt = #line,
+        _ act: () throws -> Void
+    ) rethrows {
+        let before = snapshot(mac)
         try act()
+        record(mac, before, file: file, line: line)
+    }
+
+    /// Wrap ONE asynchronous writer act (a rewind, an accept). Its own name,
+    /// so a synchronous `writerAct` in an async test never resolves to it.
+    mutating func asyncWriterAct(
+        on mac: SyncMac, file: StaticString = #filePath, line: UInt = #line,
+        _ act: () async throws -> Void
+    ) async rethrows {
+        let before = snapshot(mac)
+        try await act()
+        record(mac, before, file: file, line: line)
+    }
+
+    private mutating func snapshot(_ mac: SyncMac) -> Before {
+        let page = mac.page()
+        if baseline == nil { baseline = page.map(\.text) }
+        return Before(page: page, doc: mac.doc, applied: mac.doc?.externalChangesApplied ?? 0)
+    }
+
+    private mutating func record(
+        _ mac: SyncMac, _ before: Before, file: StaticString, line: UInt
+    ) {
         let after = mac.page()
         let index = acts
         acts += 1
 
+        // A refused act teaches the oracle nothing: what it changed is
+        // neither seen-and-replaced nor typed.
+        if mac.doc !== before.doc {
+            XCTFail(
+                "not a writer's act: act \(index) on \(mac.device) replaced its Document (a crash or reopen)",
+                file: file, line: line)
+            return
+        }
+        if (mac.doc?.externalChangesApplied ?? 0) != before.applied {
+            XCTFail(
+                "not a writer's act: act \(index) on \(mac.device) applied another hand's change (a merge)",
+                file: file, line: line)
+            return
+        }
+
         var afterById: [String: String] = [:]
         for p in after { afterById[p.id] = p.text }
         var beforeById: [String: String] = [:]
-        for p in before { beforeById[p.id] = p.text }
+        for p in before.page { beforeById[p.id] = p.text }
 
         // Seen and replaced: on the page before, changed or gone after.
-        for p in before where afterById[p.id] != p.text {
-            seenAndReplaced.insert(p.text)
+        var seen: Set<String> = []
+        for p in before.page where afterById[p.id] != p.text {
+            seen.insert(p.text)
         }
+        seenAndReplaced.formUnion(seen)
         // Typed: on the page after, new or changed since before.
+        var known = Set(baseline ?? []).union(typed.map(\.text))
         for p in after where beforeById[p.id] != p.text {
+            if known.contains(p.text), !seen.contains(p.text) {
+                XCTFail(
+                    "typed texts must be unique: act \(index) on \(mac.device) typed \(p.text.debugDescription) again",
+                    file: file, line: line)
+            }
+            known.insert(p.text)
             typed.append(Typed(mac: mac.device, text: p.text, act: index))
         }
     }
@@ -79,6 +167,9 @@ struct PageOracle {
             if screen != page {
                 violations.append(Violation(kind: .screensDisagree, mac: mac.device, text: "", act: -1))
             }
+            // `logged()` is the raw derived text, the screen `visibleText`:
+            // equal while the book holds no markup `visibleText` strips (these
+            // books hold none), so a difference here means the folder differs.
             let logged = try await mac.logged()
             if logged != screen.joined(separator: "\n\n") {
                 violations.append(Violation(kind: .folderDisagrees, mac: mac.device, text: "", act: -1))

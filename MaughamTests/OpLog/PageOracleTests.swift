@@ -5,8 +5,9 @@ import XCTest
 /// The page oracle (`Support/PageOracle.swift`) on hand-written scripts: what
 /// it calls clean, what it calls a loss, and two pins of today's behaviour
 /// (RULING-68's resurrection is clean; two edits to one paragraph lose one).
-/// Measured 2026-12-04: 0.3 s for the seven tests alone, about 1.0 s
-/// inside the parallel fast loop (each 0.06-0.19 s).
+/// Measured 2026-12-04 (fix round 1): 1.6 s for the thirteen tests alone;
+/// 1.1 s of it is the first `XCTExpectFailure`'s one-off cost, the rest
+/// 0.02-0.07 s each.
 @MainActor
 final class PageOracleTests: XCTestCase {
 
@@ -27,8 +28,8 @@ final class PageOracleTests: XCTestCase {
         let rig = try await book()
         let (a, b) = (rig.macs[0], rig.macs[1])
         var oracle = PageOracle()
-        oracle.writerAct(on: a) { a.type("Alpha.", "Alpha one.") }
-        oracle.writerAct(on: b) { b.type("Beta.", "Beta two.") }
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        oracle.type(on: b, "Beta.", "Beta two.")
         try await rig.settle()
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
@@ -40,9 +41,9 @@ final class PageOracleTests: XCTestCase {
         let rig = try await book()
         let (a, b) = (rig.macs[0], rig.macs[1])
         var oracle = PageOracle()
-        oracle.writerAct(on: a) { a.type("Alpha.", "Alpha one.") }
+        oracle.type(on: a, "Alpha.", "Alpha one.")
         try await rig.exchange(a, b)
-        oracle.writerAct(on: b) { b.type("Alpha one.", "Alpha two.") }
+        oracle.type(on: b, "Alpha one.", "Alpha two.")
         try await rig.settle()
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
@@ -54,9 +55,9 @@ final class PageOracleTests: XCTestCase {
         let rig = try await book()
         let (a, b) = (rig.macs[0], rig.macs[1])
         var oracle = PageOracle()
-        oracle.writerAct(on: a) { a.type("Beta.", "Beta one.") }
+        oracle.type(on: a, "Beta.", "Beta one.")
         try await rig.exchange(a, b)
-        oracle.writerAct(on: b) { b.type("\n\nBeta one.", "") }
+        oracle.type(on: b, "\n\nBeta one.", "")
         try await rig.settle()
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
@@ -69,9 +70,9 @@ final class PageOracleTests: XCTestCase {
         let rig = try await book()
         let (a, b) = (rig.macs[0], rig.macs[1])
         var oracle = PageOracle()
-        oracle.writerAct(on: a) { a.type("Beta.", "Beta one.") }
+        oracle.type(on: a, "Beta.", "Beta one.")
         try await a.flush()
-        oracle.writerAct(on: b) { b.type("\n\nBeta.", "") }
+        oracle.type(on: b, "\n\nBeta.", "")
         try await rig.settle()
         let report = try await oracle.check(rig)
         XCTAssertEqual(report.violations, [])
@@ -100,7 +101,7 @@ final class PageOracleTests: XCTestCase {
         let rig = try await book()
         let a = rig.macs[0]
         var oracle = PageOracle()
-        oracle.writerAct(on: a) { a.type("Alpha.", "Alpha kept.") }
+        oracle.type(on: a, "Alpha.", "Alpha kept.")
         oracle.plantTyped("Never on any page.", mac: "mac-a")
         try await rig.settle()
         let report = try await oracle.check(rig)
@@ -121,11 +122,103 @@ final class PageOracleTests: XCTestCase {
         XCTAssertEqual(report.violations, [])
     }
 
+    func test_aRepeatedTypedTextIsRefused() async throws {
+        let rig = try await book()
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Gamma.")
+        XCTExpectFailure("a second Gamma. would excuse the first's loss", options: Self.matching("typed texts must be unique")) {
+            oracle.type(on: b, "Beta.", "Gamma.")
+        }
+        XCTExpectFailure("the book's opening text, typed again", options: Self.matching("typed texts must be unique")) {
+            oracle.type(on: b, "Gamma.", "Alpha.")
+        }
+    }
+
+    /// A move puts the moved paragraph's text on the page again; it is not a
+    /// repeated typed text. (Through `SyncMac.type` an unchanged paragraph
+    /// keeps its id, so nothing is typed at all; the oracle's exemption for a
+    /// move whose ids change covers a product that re-mints instead.)
+    func test_aMoveIsNotRefused() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.\n\nBeta.", "Beta.\n\nAlpha.")
+        XCTAssertEqual(a.page().map(\.text), ["Beta.", "Alpha."])
+        try await rig.settle()
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(report.shownTwice, 0)
+    }
+
+    func test_wrappingAMergeIsRefused() async throws {
+        let rig = try await book()
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        try await a.flush()
+        try a.send(to: b)
+        XCTExpectFailure("a merge is not a writer's act", options: Self.matching("not a writer's act"))
+        try await oracle.asyncWriterAct(on: b) { try await b.merge() }
+        XCTAssertEqual(b.page().map(\.text), ["Alpha one.", "Beta."])
+    }
+
+    func test_screensThatHaveNotSyncedDisagree() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        try await a.flush()
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [
+            PageOracle.Violation(kind: .screensDisagree, mac: "mac-b", text: "", act: -1),
+        ])
+    }
+
+    /// Typing not yet flushed is on the screen and not in the folder.
+    func test_unflushedTypingIsAFolderDisagreement() async throws {
+        let rig = try await book()
+        let a = rig.macs[0]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Alpha one.")
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [
+            PageOracle.Violation(kind: .folderDisagrees, mac: "mac-a", text: "", act: -1),
+            PageOracle.Violation(kind: .screensDisagree, mac: "mac-b", text: "", act: -1),
+        ])
+    }
+
+    /// A text on the page that no watched writer typed is shown more often
+    /// than it was typed.
+    func test_aTextNoWatchedWriterTypedCountsAsShownTwice() async throws {
+        let rig = try await book()
+        let b = rig.macs[1]
+        var oracle = PageOracle()
+        oracle.begin(rig)
+        b.type("Beta.", "Beta stray.")   // unwatched, on purpose
+        try await rig.settle()
+        let report = try await oracle.check(rig)
+        XCTAssertEqual(report.violations, [])
+        XCTAssertEqual(report.shownTwice, 1)
+    }
+
+    private static func matching(_ phrase: String) -> XCTExpectedFailure.Options {
+        let options = XCTExpectedFailure.Options()
+        options.issueMatcher = { $0.compactDescription.contains(phrase) }
+        return options
+    }
+
     /// A and B each edit Alpha unsynced, both flush, the rig settles.
     private func twoEdits(_ rig: SyncRig, _ oracle: inout PageOracle) async throws {
         let (a, b) = (rig.macs[0], rig.macs[1])
-        oracle.writerAct(on: a) { a.type("Alpha.", "Alpha from A.") }
-        oracle.writerAct(on: b) { b.type("Alpha.", "Alpha from B.") }
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Alpha from A.")
+        oracle.type(on: b, "Alpha.", "Alpha from B.")
         try await a.flush()
         try await b.flush()
         try await rig.settle()
