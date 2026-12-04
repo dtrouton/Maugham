@@ -397,4 +397,67 @@ final class ProjectAnnotationAggregationTests: XCTestCase {
             second.annotations.contains { $0.annotation.body == "from the phone" },
             "a peer device's notes must reach the project-wide walk")
     }
+
+    // MARK: - Closed pieces are read once, not once per walk
+
+    #if DEBUG
+    /// Flipping between pieces moves both walks' keys. Neither walk may read
+    /// a closed piece whose files have not moved: at a book's size that was
+    /// the whole book re-read, twice, on the main actor, on every flip.
+    func test_aWalkAfterAnOpenPiecesNoteReadsNoClosedPieceAgain() async throws {
+        let f = try await makeFixture()
+        let doc = try await openC1(f)
+        let pid = try firstParagraphId(of: doc)
+        _ = f.store.listAnnotationsAcrossProject()
+        let walks = f.store._debugAnnotationsRebuildCount
+        let reads = f.store._debugClosedPieceReadCount
+        XCTAssertEqual(reads, 2, "premise: the first walk read the two closed pieces")
+
+        _ = try await doc.addAnnotation(kind: .comment, paragraphId: pid, body: "new")
+        let second = f.store.listAnnotationsAcrossProject()
+
+        XCTAssertGreaterThan(f.store._debugAnnotationsRebuildCount, walks, "premise: it walked again")
+        XCTAssertEqual(f.store._debugClosedPieceReadCount, reads, "and read no closed piece")
+        XCTAssertEqual(second.annotations.filter { $0.docId == "doc-c2" }.count, 4,
+                       "the closed piece's notes are still all there")
+        XCTAssertEqual(second.sequences["doc-c2"], ["aa11", "bb22"])
+    }
+
+    func test_theToDoWalkReadsNoPieceTheNoteWalkJustRead() async throws {
+        let f = try await makeFixture()
+        _ = f.store.listAnnotationsAcrossProject()
+        let reads = f.store._debugClosedPieceReadCount
+        let walks = f.store._debugTasksRebuildCount
+
+        _ = f.store.listTasksAcrossProject(filter: .init(scope: .project))
+
+        XCTAssertGreaterThan(f.store._debugTasksRebuildCount, walks, "premise: the to-do walk ran")
+        XCTAssertEqual(f.store._debugClosedPieceReadCount, reads)
+    }
+
+    func test_aClosedPieceWhoseLogMovedIsTheOnlyOneReadAgain() async throws {
+        let f = try await makeFixture()
+        _ = f.store.listAnnotationsAcrossProject()
+        let reads = f.store._debugClosedPieceReadCount
+        XCTAssertEqual(reads, 3, "premise: three closed pieces, each read once")
+
+        let peer = f.url.appendingPathComponent(".maugham/ops/doc-c2.peerdevice.jsonl")
+        let op = Op(
+            opId: "01DDD1", docId: "doc-c2",
+            at: Date(timeIntervalSince1970: 1_700_000_000),
+            device: "peer", session: "p", kind: .claudeComment,
+            changes: [.init(paragraphId: "aa11", prior: "Two opens.", next: "")],
+            provenance: Op.Provenance(sessionId: "p", annotationBody: "from the phone"))
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = JSONLAppendStore<Op>.dateEncoding
+        var line = try enc.encode(op)
+        line.append(0x0A)
+        try line.write(to: peer)
+
+        let second = f.store.listAnnotationsAcrossProject()
+
+        XCTAssertEqual(f.store._debugClosedPieceReadCount, reads + 1, "the piece that moved, and no other")
+        XCTAssertTrue(second.annotations.contains { $0.annotation.body == "from the phone" })
+    }
+    #endif
 }

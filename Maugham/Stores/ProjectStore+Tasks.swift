@@ -329,20 +329,24 @@ extension ProjectStore {
         let trust = (try? TrustResolution.resolve(projectURL: url, identities: .current))
             ?? TrustResolution.rememberedOrKeyless(
                 projectURL: url, identities: .current)
-        for item in Self.collectDocuments(in: manifest.structure) {
+        let facts = DocumentClass.Facts(manifest)
+        let documents = Self.collectDocuments(in: manifest.structure)
+        let tokens = closedPieceTokens(
+            documents.filter { !openDocIds.contains($0.id) && $0.path != nil }.map(\.id),
+            among: documents, trust: trust, facts: facts)
+        for item in documents {
             if openDocIds.contains(item.id) { continue }
             guard item.path != nil else { continue }
-            // Derive paragraphs from the op log (ADR 0018: the .md is derived,
-            // never authoritative). Sync read is deliberate — see the function
-            // header note on avoiding async actor init per doc.
+            // Derived from the op log (ADR 0018: the .md is derived, never
+            // authoritative). Sync read is deliberate — see the function
+            // header note on avoiding async actor init per doc — and it is
+            // the read the annotation walk holds per piece (`closedPiece`),
+            // so a piece whose files have not moved is read by neither walk.
             // RULING-54 lenient, reason recorded: the task pane skips an
             // unreadable closed doc; opening it refuses loudly.
-            guard let ops = try? OpLogStore.loadSyncMerged(
-                forDocId: item.id, in: url, trust: trust,
-                facts: DocumentClass.Facts(manifest))
+            guard let read = closedPiece(item.id, token: tokens[item.id], trust: trust, facts: facts)
             else { continue }
-            let paragraphs = Deriver.deriveWithSequenceFallback(ops: ops).paragraphs
-            all.append(contentsOf: Self.closedDocumentTasks(ops: ops, paragraphs: paragraphs, docId: item.id))
+            all.append(contentsOf: read.tasks)
         }
 
         // 2. Project-scope pane-created tasks.
