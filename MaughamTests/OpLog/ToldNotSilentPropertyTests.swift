@@ -220,8 +220,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// paragraph (its copy id aliases to H1), but A's burst is stamped after
     /// it and replaces "[a1] [b1]" with A's "[a1]": the two-edits loss by
     /// stamp order, reached through Edit Anyway.
-    /// Today's page is A's version; under Part 2 the later edit stands too,
-    /// so the page is asserted outside the pin, and only the note is pinned.
+    /// B typed on top of A's version, so by RULING-70 as amended B's version
+    /// stands with no note. Today's page (A's version) is asserted outside the
+    /// pin: when Part 2 lands, change it to "Aitch one. [a1] [b1]" and drop the
+    /// "today" loss assertion together with the pin.
     func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs_bFlushed() async throws {
         let (report, pages) = try await adjacentSwap(.bFlushedFirst)
         let lost = "Aitch one. [a1] [b1]"
@@ -236,7 +238,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         }
         XCTExpectFailure("RULING-70 (design Part 2): B's \"Aitch one. [a1] [b1]\" is replaced by A's later-stamped "
             + "\"Aitch one. [a1]\" for the same paragraph with no note: the two-edits loss by stamp order, "
-            + "through Edit Anyway. Passes when Part 2's note shows the replaced version (`notedTexts`).",
+            + "through Edit Anyway. B's version was typed on top of A's, so it should stand (RULING-70, amended); passes when Part 2 lets it.",
             strict: true)
         XCTAssertEqual(report.violations, [])
     }
