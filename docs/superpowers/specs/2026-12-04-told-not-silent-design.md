@@ -107,7 +107,7 @@ It is expected to fail on today's `main` (two edits to one paragraph). That fail
 
 Built as test code only, in `MaughamTests/OpLog`: a rig of simulated Macs (`SyncRig`), the oracle that judges a settled page (`PageOracle`), and the generated histories (`ToldNotSilentPropertyTests`). The counts below are the header of that file, 20 histories per shape unless noted.
 
-The rule the oracle judges: every version a writer typed is on the settled page, or was on the screen of the writer whose own act replaced or removed it, or is shown by a note. A rewind that puts earlier words back takes that excuse away for those words.
+The rule the oracle judges: every version a writer typed is on the settled page, or was on the screen of the writer whose own act replaced or removed it, or is shown by a note. The book's opening paragraphs count as typed before the first act: one that leaves the page unseen is a loss too. A rewind that puts earlier words back takes that excuse away for those words.
 
 | Shape | Words lost |
 |---|---|
@@ -115,23 +115,32 @@ The rule the oracle judges: every version a writer typed is on the settled page,
 | structure (add, delete, move, split, join) | 0 |
 | crash with typing pending | 0 |
 | rewind | 0 |
-| accept and revert | 0 |
+| accept (taking a suggestion) | 0 |
 | Edit Anyway, the plain shape (the second Mac's typing saved or not) | 0, none shown twice |
 | Edit Anyway with the page and the order ahead of the history (12 generated histories, plus scripted cases) | 2 where the second writer typed in an ahead paragraph, plus one scripted case; see the four findings below |
 | two edits to one paragraph | 97 |
 | typing under a sync | 77 |
 
-- **The two failing shapes are pinned** as strict expected failures. They are the two cases RULING-70 names, and they flip to passing when Part 2 lands.
-- **Edit Anyway with the page and order ahead of the history found four things, none of them proven to be N1.** N1 was the risk that pairing a copy's paragraphs with the original's by position alone goes wrong. The cases built to reach it failed for other reasons: every copied paragraph was paired with its own original. So N1 itself is neither shown nor ruled out. Each finding below is pinned as a strict expected failure.
-  - **Words lost after a swap.** The first writer swapped two paragraphs without saving to history, and typed in one. The second writer, on a copy of the folder, typed in the same paragraph and saved. When the history arrives, the second writer's "Aitch one. [a1] [b1]" is replaced by the first writer's later-stamped "Aitch one. [a1]", with no note. This is the known two-edits loss, decided by which Mac saved later (RULING-70, Part 2), reached here through Edit Anyway. With the saves the other way round, the page is right.
+In every shape, no opening paragraph left the page. That was checked after the review found the checker could not see it; every count above stayed the same.
+
+**What the clean rows do not cover.**
+- A restore from history, and undoing an accepted suggestion (revert), are not generated. Rewind is. The accept row is accepts only; adding a revert was not done.
+- Clock skew is not covered (see below).
+- Nothing arrives at a Mac while it is crashed. The crash shape reopens the Mac before any other Mac's changes reach it.
+- An accept happens only straight after a sync, on a paragraph the accepting writer has the latest version of. An accept over text that changed since the suggestion is never made.
+
+- **The two failing shapes are pinned** as strict expected failures. They are the two cases RULING-70 names. They flip to passing when Part 2 lands and its note shows the replaced version.
+- **Edit Anyway with the page and order ahead of the history found four things, none of them proven to be N1.** N1 was the risk that pairing a copy's paragraphs with the original's by position alone goes wrong. The two scripted cases built to reach it each check the paragraph they are about, and there no copy was paired with the wrong original. So N1 itself is neither shown nor ruled out. The first three findings are pinned as strict expected failures; the fourth is generated, and its counts are asserted exactly, so any change is noticed.
+  - **Words lost after a swap.** The first writer swapped two paragraphs without saving to history, and typed in one. The second writer, on a copy of the folder, typed in the same paragraph and saved. When the history arrives, the second writer's "Aitch one. [a1] [b1]" is replaced by the first writer's later-stamped "Aitch one. [a1]", with no note. This is the known two-edits loss, decided by which Mac saved later (RULING-70, Part 2), reached here through Edit Anyway. With the saves the other way round, the page is right. The test asserts today's page, and pins only the missing note.
+    - **Open question for Denver.** Here the version that lost was typed on top of the version that won: the second writer saw "Aitch one. [a1]" and added "[b1]" to it. Part 2's "the later edit stands" would keep the older "Aitch one. [a1]" on the page and put the newer "Aitch one. [a1] [b1]" in the note. Is that the right default page in this case?
   - **Unsaved typing jumps to the top of the chapter.** The second writer's typing is still unsaved when the history arrives, and that paragraph moves above the chapter's first paragraph. No words are lost. The cause is in the merge, not the matcher: it finds nothing to place the unsaved paragraph after. By analysis this needs Edit Anyway. It has no design part yet, so it must be given one before Part 4's plan. Two scripted cases show it (an adjacent swap, and a late open); a late open with the typing saved is right.
-  - **An older copy stands beside the newer version, with no note.** The second writer typed nothing. The first writer typed "Three.", moved it to the top, and typed on, all unsaved. After the history arrives, "Three. [a1]" and "Three. [a1] [a2]" are both on the page. Part 4 intends both to stand when it is unsure, so the defect is the missing note (RULING-69, Parts 1 and 4).
-  - **Typing in a paragraph that was ahead**, generated, recorded and not asserted because it is the two-edits case (RULING-70). Of 12 histories, 7 had the second writer typing in such a paragraph: 2 lost words and 1 older copy came back. The other 5 lost nothing but showed 2 older copies with no note, both in one seed.
+  - **An older copy stands beside the newer version, with no note.** The second writer typed nothing. The first writer typed in a paragraph and, still unsaved, changed its place: moved it (scripted: "Three.", moved to the top), or added a paragraph after it. Then it typed on. After the history arrives, the older and newer versions are both on the page; here the copy pairs with nothing. Part 4 intends both to stand when it is unsure, so the defect is the missing note (RULING-69, Parts 1 and 4). In the generated histories it happened in two seeds, one of each kind.
+  - **Typing in a paragraph that was ahead.** This is the two-edits case (RULING-70). Of 12 histories, 7 had the second writer typing in such a paragraph: 2 of the first writer's versions were lost and 1 older copy came back. The other 5 lost nothing but showed 2 older copies with no note, one in each of two seeds (the finding above).
 - **In no shape did two Macs with the same lines disagree** about the page.
 - **The checker also counts** older versions that come back onto the page without any writer putting them back.
-- **Suite time** is 16.1 s alone. The plan allowed 10 s; Denver's ruling raised it to 17 s, and structure stays at 20 histories.
+- **Suite time** is 16.0 s alone. The plan allowed 10 s. Raising it to 17 s, and keeping structure at 20 histories, were the build controller's provisional calls, not Denver's. Denver should confirm both, or cut the counts.
 
-**A new finding.** A pasted paragraph that looks like one further down takes that paragraph's id, and the untouched original gets a new one. If another Mac has an unsynced edit to the original, that edit lands on the paste and the pasted words are gone with no note. It is pinned as `test_structure_aPastedLookalikeTakesTheOriginalsId` (seed 3034 at 40 histories). It is a "two edits to one paragraph" loss decided by which paragraph keeps the id, so Part 2 must cover it. This design does not choose the fix.
+**A new finding.** A pasted paragraph that looks like one further down takes that paragraph's id, and the untouched original gets a new one. If another Mac has an unsynced edit to the original, that edit lands on the paste and the pasted words are gone with no note. It is pinned as `test_structure_aPastedLookalikeTakesTheOriginalsId` (seed 3034 at 40 histories), with one pin for the id and one for the lost words. It is a "two edits to one paragraph" loss decided by which paragraph keeps the id, so Part 2 must cover it. This design does not choose the fix.
 
 **Clock skew: no seam; not covered.** `ULID.generate()` reads the system clock directly and every writer calls it, so a test cannot set one Mac's clock. Adding a way to do so changes production code, which the plan forbade. Skew stays an open case.
 
