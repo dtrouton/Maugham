@@ -104,13 +104,16 @@ public final class PendingBuffer {
         buffer[paragraphId] = nil
     }
 
-    /// The text underneath moved (a merge): each entry's `prior` becomes what
-    /// the merged log says, and an entry it already says is forgotten.
+    /// The text underneath moved (a merge): an entry the merged log already
+    /// says is forgotten. Every other entry keeps its `prior`, the text the
+    /// writer typed over (told-not-silent Part 2): rewriting it to the merged
+    /// text hid the collision, and the fold records the version the writer
+    /// never saw only when the line's `prior` says what they did see. A
+    /// paragraph the merge took out keeps it too; the step-2 text change
+    /// brings it back in play either way (RULING-68).
     public func rebase(onto merged: [String: String]) {
-        for (id, change) in buffer {
-            let prior = merged[id]
-            buffer[id] = prior == change.next
-                ? nil : .init(paragraphId: id, prior: prior, next: change.next)
+        for (id, change) in buffer where merged[id] == change.next {
+            buffer[id] = nil
         }
     }
 

@@ -108,7 +108,9 @@ final class MergeTypingTests: XCTestCase {
         try await assertAll("Alpha typed.\n\nBeta PEER.\n\nLast.")
     }
 
-    /// Latest wins, and the line says what it replaced.
+    /// The writer's words stand, and their line keeps the text they typed
+    /// over (told-not-silent Part 2): the peer's version, which they never
+    /// saw, is recorded as replaced, not hidden under a rewritten `prior`.
     func test_load_typingInAParagraphTheMergeChanged() async throws {
         try await open("Alpha.\n\nBeta.")
         let beta = doc.sequence[1]
@@ -116,7 +118,66 @@ final class MergeTypingTests: XCTestCase {
         try await merge { self.type("Beta.", "Beta typed.") }
         try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
         let line = try XCTUnwrap(doc.opLogSnapshot.last { $0.changes.contains { $0.paragraphId == beta } })
-        XCTAssertEqual(line.changes, [.init(paragraphId: beta, prior: "Beta PEER.", next: "Beta typed.")])
+        XCTAssertEqual(line.changes, [.init(paragraphId: beta, prior: "Beta.", next: "Beta typed.")])
+        let derived = Deriver.deriveWithSequenceFallback(
+            ops: try await OpLogStore(projectURL: dir).load(docId: doc.docId))
+        XCTAssertEqual(derived.replaced.map(\.replacedText), ["Beta PEER."])
+        XCTAssertEqual(derived.replaced.map(\.paragraphId), [beta])
+    }
+
+    /// A merge under unsaved typing writes no line of its own: the one line it
+    /// ends with is the writer's typing, exactly as it was pending, and the
+    /// collision lives in that line's `prior`, nowhere else.
+    func test_aMergeUnderTypingWritesNothing() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = doc.sequence[1]
+        try await peer([(beta, "Beta PEER.")])
+        type("Beta.", "Beta typed.")
+        let pendingBefore = doc.pending.snapshot()
+        XCTAssertEqual(pendingBefore, [.init(paragraphId: beta, prior: "Beta.", next: "Beta typed.")], "premise")
+        func own() async throws -> [Op] {
+            try await OpLogStore(projectURL: dir).load(docId: doc.docId)
+                .filter { $0.device != "peer-mac" }
+        }
+        let before = try await own()
+        try await doc.handleExternalLogChange()
+        let after = try await own()
+        let new = after.filter { line in !before.contains { $0.opId == line.opId } }
+        XCTAssertEqual(new.count, 1, "only the writer's own typing: \(new.map(\.kind))")
+        XCTAssertEqual(new.first?.kind, .typingBurst)
+        XCTAssertEqual(new.first?.changes, pendingBefore, "the typing as it was pending")
+        try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
+    }
+
+    /// The merge already says what the writer typed: the entry is forgotten
+    /// and no line of the writer's carries it; nothing is recorded.
+    func test_typingTheMergeAlreadySaysIsForgotten() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = doc.sequence[1]
+        try await peer([(beta, "Beta typed.")])
+        try await merge { self.type("Beta.", "Beta typed.") }
+        XCTAssertTrue(doc.pending.isEmpty(), "\(doc.pending.snapshot())")
+        try await doc.flushBurstNow()
+        try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
+        let mine = try await OpLogStore(projectURL: dir).load(docId: doc.docId)
+            .filter { $0.device != "peer-mac" }
+        XCTAssertFalse(mine.contains { $0.kind == .typingBurst && $0.changes.contains { $0.paragraphId == beta } })
+        let derived = Deriver.deriveWithSequenceFallback(
+            ops: try await OpLogStore(projectURL: dir).load(docId: doc.docId))
+        XCTAssertEqual(derived.replaced, [])
+    }
+
+    /// The merge brings back the text the writer began from (the peer's line
+    /// restates it): no collision, and nothing is recorded.
+    func test_aMergeRestatingTheTextTypedOverRecordsNothing() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let beta = doc.sequence[1]
+        try await peer([(beta, "Beta.")])
+        try await merge { self.type("Beta.", "Beta typed.") }
+        try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
+        let derived = Deriver.deriveWithSequenceFallback(
+            ops: try await OpLogStore(projectURL: dir).load(docId: doc.docId))
+        XCTAssertEqual(derived.replaced, [])
     }
 
     /// The peer's new paragraph and the writer's both stay: the writer's line
@@ -209,6 +270,29 @@ final class MergeTypingTests: XCTestCase {
         try await peer([], sequence: [s[0], s[2]])
         try await merge { self.type("Beta.", "Beta typed.") }
         try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
+    }
+
+    /// RULING-68 with the peer's removal a step-2 line (witnessed) and the
+    /// writer's typing kept with its own `prior`: the paragraph comes back
+    /// with the writer's words, after a crash too, and nothing is recorded
+    /// as replaced (the removed words are the ones the writer typed over).
+    func test_load_typingInAParagraphAWitnessedRemovalTookOut() async throws {
+        try await open("Alpha.\n\nBeta.")
+        let s = doc.sequence
+        let logged = try await OpLogStore(projectURL: dir).load(docId: doc.docId)
+        let witness = try XCTUnwrap(Deriver.deriveWithSequenceFallback(ops: logged).latestChange[s[1]])
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: doc.docId, at: Date(),
+            device: "peer-mac", session: "peer", kind: .typingBurst,
+            changes: [], sequence: [s[0], s[2]], provenance: nil
+        ).markedStepTwo(removed: [.init(paragraphId: s[1], witness: witness)]))
+        try await merge { self.type("Beta.", "Beta typed.") }
+        try await assertAll("Alpha.\n\nBeta typed.\n\nLast.")
+        let line = try XCTUnwrap(doc.opLogSnapshot.last { $0.changes.contains { $0.paragraphId == s[1] } })
+        XCTAssertEqual(line.changes, [.init(paragraphId: s[1], prior: "Beta.", next: "Beta typed.")])
+        let derived = Deriver.deriveWithSequenceFallback(
+            ops: try await OpLogStore(projectURL: dir).load(docId: doc.docId))
+        XCTAssertEqual(derived.replaced, [])
     }
 
     /// Control: a paragraph nobody typed in goes as the peer says.
