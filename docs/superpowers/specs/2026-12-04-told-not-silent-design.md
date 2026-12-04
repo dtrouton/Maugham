@@ -95,10 +95,10 @@ Parts 2 to 4 cover the known shapes. The net is for the ones nobody has found.
 
 ### Part 6. The test that comes first
 
-Before any of Parts 1 to 5, a property test in Core over generated multi-device histories:
+Before any of Parts 1 to 5, a property test over generated multi-device histories. It drives real `Document`s on simulated Macs in the Mac test target, not a model of the writers in Core: the existing Core fuzz builds lines by hand, and a model can agree with itself while the real writers differ. Plan: `docs/superpowers/plans/2026-12-04-told-not-silent-p1-the-page-oracle.md`.
 
 - **Acts generated:** typing, delete, join, split, reorder, rewind, restore, accept and revert, a sync landing mid-typing, a crash and recovery, Edit Anyway with late history, clock skew.
-- **The invariant (RULING-69 in one line):** every visible text a device wrote is on the page, or was removed by a removal that witnessed it, or left for trust, or is shown by a worked-out note.
+- **The invariant (RULING-69 in one line):** every version a writer typed is on the page, or was on the screen of the writer whose act replaced or removed it, or is shown by a worked-out note. It is judged from the screens, not from what the lines claim.
 - **Second invariant:** every device with the same lines derives the same page and the same notes.
 
 It is expected to fail on today's `main` (two edits to one paragraph). That failure is the first pin.
