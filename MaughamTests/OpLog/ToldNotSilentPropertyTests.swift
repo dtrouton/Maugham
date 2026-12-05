@@ -173,6 +173,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.aheadTypedByB.lost.count, 0, "their losses: \(r.aheadTypedByB.lost)")
         XCTAssertEqual(r.aheadTypedByB.lost.filter { $0.mac == "opening" }, [], "none is an opening paragraph")
         XCTAssertEqual(r.aheadTypedByB.notes, 2, "the replaced versions Maugham's notes show")
+        XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page, in any history")
         XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
         XCTAssertEqual(r.aheadTypedByB.staleShown, 1, "their stale versions")
         XCTExpectFailure("RULING-69 (design Parts 1 and 4): an ahead paragraph whose place changed unflushed "
@@ -427,7 +428,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let r = try await run(.sameParagraph, histories: Self.histories)
         assertCovered(r, [.sameParagraphExchanged])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
-        XCTAssertGreaterThan(r.notes, 0, "the replaced versions are shown by Maugham's notes")
+        XCTAssertEqual(r.notes, 97, "the replaced versions Maugham's notes show (plan 1's 97 losses)")
+        XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page")
         XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
     }
 
@@ -438,7 +440,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let r = try await run(.typingUnderASync, histories: Self.histories)
         assertCovered(r, [.mergeWithTypingUnflushed])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
-        XCTAssertGreaterThan(r.notes, 0, "the replaced versions are shown by Maugham's notes")
+        XCTAssertEqual(r.notes, 77, "the replaced versions Maugham's notes show (plan 1's 77 losses)")
+        XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page")
         XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
     }
 
@@ -469,26 +472,27 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         oracle.type(on: b, "Added [2].", "Added [2]. [5]")
         let report: PageOracle.Report
         let noted: [String]
+        let notesByMac: [[MaughamNote]]
         do {
             try await rig.settle()
             report = try await oracle.check(rig)
             noted = rig.macs.flatMap(Self.notedTexts)
+            notesByMac = rig.macs.map { $0.doc.maughamNotes() }
         } catch {
             await rig.closeAll()
             throw error
         }
         await rig.closeAll()
         XCTAssertEqual(
-            report.violations.filter { $0.kind != .leftThePage || $0.text != "Added [8]." }, [],
-            "the Macs agree, and nothing but the paste is lost")
+            report.violations, [], "the Macs agree, and the pasted words stay on the page or a note shows them")
         XCTExpectFailure("UNEXPECTED: structure's finding (seed 3034): a pasted lookalike paragraph takes the "
             + "original's id in setFullText, and the original moves to a new id. Cause: restorePairs matches "
             + "top to bottom, exact then likeness per paragraph; the paste, met first, takes the original's "
             + "id by bigrams before the original's exact match is tried (plan 2, Task 6).", strict: true) {
             XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
         }
-        XCTAssertEqual(report.violations, [], "the pasted words stay on the page, or a note shows them")
         XCTAssertTrue(noted.contains("Added [8]."), "the note shows the pasted words: \(noted)")
+        XCTAssertEqual(notesByMac.first, notesByMac.last, "both Macs hold the same notes")
     }
 
     // MARK: - The generator
@@ -539,6 +543,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         var notes = 0
         /// Histories whose Macs, holding the same lines, work out different notes.
         var notesDisagree: [UInt64] = []
+        /// Noted texts that are also on the settled page, over every history
+        /// (`aheadTypedByB`'s included): a note should show what LEFT it.
+        var notedOnPage = 0
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -586,6 +593,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.coverage.merge(history.coverage, uniquingKeysWith: +)
             if history.endedEarly { r.endedEarly.append(seed) }
             if !history.notesAgree { r.notesDisagree.append(seed) }
+            r.notedOnPage += history.notedOnPage
         }
         return r
     }
@@ -639,6 +647,8 @@ private struct History {
     var notes = 0
     /// Every Mac worked out the same notes.
     var notesAgree = true
+    /// Distinct noted texts that are also on Mac 0's settled page.
+    var notedOnPage = 0
 
     private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
 
@@ -680,6 +690,7 @@ private struct History {
             let noteIds = rig.macs.map { Set($0.doc.maughamNotes().map(\.id)) }
             notes = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
             notesAgree = Set(noteIds).count <= 1
+            notedOnPage = noted.intersection(rig.macs[0].page().map(\.text)).count
         } catch {
             await rig.closeAll()
             throw error
