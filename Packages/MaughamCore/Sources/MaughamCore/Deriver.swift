@@ -18,8 +18,10 @@ private let deriverLog = Logger(
 /// above, for typing and accepts only; the change itself is applied as
 /// always. A later change that starts from the replaced words lapses it.
 /// Owed only while the replaced words are off the page (ruling R5); once
-/// they stand again, a change that replaces them drops the record for good,
-/// unless it puts the replacing version back (ruling R6).
+/// they stand again, a told-rule change that replaces them drops the record
+/// for good, unless it puts the replacing version back (rulings R6, R9; an
+/// untold line leaves it to show again). The writer's version typed on top
+/// of another, at any depth, is no replacement (ruling R7).
 public struct ReplacedVersion: Equatable, Sendable {
     /// The paragraph on the page: an original's id, never a re-mint copy's.
     public let paragraphId: String

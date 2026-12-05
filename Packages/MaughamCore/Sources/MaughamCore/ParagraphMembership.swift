@@ -68,9 +68,10 @@ final class DeriveCost {
 ///   but the first starting from the then-standing text; RULING-70 amended,
 ///   ruling R7), the change is not applied and records nothing. A change applied over replaced
 ///   words that stand again drops their record, unless it puts the
-///   replacing version back (ruling R6: a later act replaced them; any line
-///   kind or rule). At the end, records for non-members, or whose words
-///   stand again (ruling R5), are dropped.
+///   replacing version back (ruling R6: a later act replaced them; any
+///   manuscript kind, on a told-rule line only, ruling R9). At the end,
+///   records for non-members, or whose words stand again (ruling R5), are
+///   dropped.
 ///
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
@@ -379,7 +380,10 @@ struct ParagraphMembership {
             // Ruling R6: replaced words that stand again and are now changed
             // were replaced by a later act; their record goes, unless this
             // change puts the replacing version back (the collision stands).
-            if open[k] != nil {
+            // Ruling R9: only on a told-rule line, which would have made its
+            // own record had it not seen them; an untold line (an old build,
+            // the phone) leaves the record to show again.
+            if toldRule, open[k] != nil {
                 let standing = visibles[k]
                 open[k]!.removeAll { $0.visible == standing && $0.replacing != v }
             }

@@ -285,6 +285,26 @@ final class ReplacedVersionTests: XCTestCase {
         assertEveryOrder(ops, [])
     }
 
+    /// Ruling R9: R6 is a told-rule line's act, of any manuscript kind. A
+    /// told restore over the chosen words drops the record like a told edit.
+    func test_R9_aToldRestoreOverTheChoiceLeavesNoRecord() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, .checkpointRestore, changes: [("pppp", "One A.", "One A2.")])]
+        assertEveryOrder(ops, [])
+    }
+
+    /// Ruling R9: an untold line (an old build, the phone) cannot say what
+    /// it saw, so its change over the chosen words leaves the record, which
+    /// shows again once the page differs from them.
+    func test_R9_anUntoldAcceptOverTheChoiceLeavesTheRecordToShow() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, .claudeAccept, device: "phone",
+                                      changes: [("pppp", "One A.", "One A, accepted.")], rule: nil)]
+        assertEveryOrder(Array(ops.prefix(4)), [])
+        assertEveryOrder(ops, [collisionRecord])
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One A, accepted."])
+    }
+
     /// A peer that never saw the choice types from B's words over A's: A's
     /// words are replaced unseen again, by C's — one record, about that.
     func test_R6_anUnseenChangeOverTheChoiceRecordsOnlyItself() {
