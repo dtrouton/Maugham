@@ -64,6 +64,14 @@ A row on the chapter open in the centre offers its verbs: on a suggestion or a c
 
 **Where an answer goes is said.** When an answer files something into a Brief — **Answer**, **Add to intent**, **Keep as lesson**, **This is a choice**, **Make it a rule** — a line under the head says where — *Filed in Brief*, *Filed under What I've Learned* — and clicking it shows it there.
 
+### Notes from Maugham
+
+When the same paragraph is changed on two devices before they sync, the page shows one version: the later one, or, if one was typed on top of the other, that one. Nothing is lost. The version that was replaced waits in a group at the top called **From Maugham**, as a note reading *A later edit replaced this version.*, with the replaced words.
+
+**Keep This** leaves the page as it is; the note moves to Settled, where you can reopen it. **Use The Other** puts the replaced version on the page in place of the current one, and the note goes, since there is nothing left to decide. ⌘Z undoes either answer; after Use The Other, the page goes back and the note returns.
+
+If the paragraph has been edited again since, the note reads *This paragraph has changed since.* and offers only **Keep This**. Click a note to go to its paragraph. Maugham writes nothing on its own: these notes are worked out from your history, and only your answer is recorded.
+
 ### The binder's dots
 
 The last of a binder row's [marks](structure-and-binder.md#the-marks-on-a-row) is a small dot, there when To resolve would list anything for the row: a chapter with an open note, to-do or finding; a Part when a chapter inside it does; the Book for anything in the book. Never a number: the numbers are in the Book's [Status](structure-and-binder.md#the-book-and-its-views). A hollow ring means a chapter Maugham couldn't read.
