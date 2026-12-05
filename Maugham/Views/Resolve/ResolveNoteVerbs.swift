@@ -477,6 +477,7 @@ struct ResolveNoteVerbs {
         case .alreadySettled: return alreadyAnsweredLine
         case .unknownNote: return noLongerThereLine
         case .notSettled: return alreadyOpenLine
+        case .otherVersionDidNotStand: return clockBehindLine
         }
     }
 
@@ -484,6 +485,8 @@ struct ResolveNoteVerbs {
     static let notAnsweredLine = "This note couldn't be answered just now."
     static let noLongerThereLine = "This note is no longer there."
     static let alreadyOpenLine = "This note is already open."
+    static let clockBehindLine =
+        "The other version couldn't be used just now — this Mac's clock is behind another device's."
 
     // MARK: - A note on a figure (report plan 9c-1 Task 7)
     //

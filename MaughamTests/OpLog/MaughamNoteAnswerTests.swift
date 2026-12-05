@@ -65,15 +65,32 @@ final class MaughamNoteAnswerTests: XCTestCase {
                        "a Maugham note is not an annotation")
     }
 
+    /// The sizes are taken before the sync that delivers the colliding line
+    /// (final review M3): the sync that produces the note, and the reads
+    /// that work it out, write nothing to either Mac's own file. (Typing
+    /// still held at a merge is the writer's own line, `MergeTypingTests`;
+    /// here both Macs flushed first.)
     func test_aSyncWritesNoLineForANote() async throws {
-        let (rig, a, b, _) = try await collision()
-        let before = (a.opLogFiles().map(\.size), b.opLogFiles().map(\.size))
-        _ = a.doc.maughamNotes()
-        _ = b.doc.maughamNotes()
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "MaughamNoteSync")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        a.type("Alpha.", "Alpha from A.")
+        b.type("Alpha.", "Alpha from B.")
+        try await a.flush()
+        try await b.flush()
+        func own(_ mac: SyncMac) -> [String: Int] {
+            Dictionary(uniqueKeysWithValues: mac.opLogFiles().filter { $0.name.contains(mac.device) }
+                .map { ($0.name, $0.size) })
+        }
+        let before = (own(a), own(b))
+        XCTAssertFalse(before.0.isEmpty || before.1.isEmpty, "premise: each Mac's own file is found: \(before)")
+        XCTAssertEqual(a.doc.maughamNotes(), [], "premise: no note before the sync")
         try await rig.settle()
-        _ = a.doc.maughamNotes()
-        XCTAssertEqual(a.opLogFiles().map(\.size), before.0)
-        XCTAssertEqual(b.opLogFiles().map(\.size), before.1)
+        XCTAssertEqual(a.doc.maughamNotes().count, 1, "premise: the sync produced the note")
+        XCTAssertEqual(a.doc.maughamNotes(), b.doc.maughamNotes())
+        try await rig.settle()
+        XCTAssertEqual(own(a), before.0, "A's own file")
+        XCTAssertEqual(own(b), before.1, "B's own file")
     }
 
     // MARK: - Keep This
@@ -146,6 +163,41 @@ final class MaughamNoteAnswerTests: XCTestCase {
             // raises no note of its own.
             XCTAssertEqual(mac.doc.maughamNotes(), [], mac.device)
         }
+    }
+
+    /// Final review M2: another device's clock runs ahead, so its line —
+    /// the one that replaced this Mac's version — sorts after anything this
+    /// Mac writes now. Use The Other's line sorts before it and the log still
+    /// shows the other device's words: the writer is told, in the refusal
+    /// channel, and the note stays open.
+    func test_useTheOtherUnderAClockBehindSaysSoAndLeavesTheNoteOpen() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "MaughamNoteSkew")
+        self.rig = rig
+        let a = rig.macs[0]
+        let pid = try XCTUnwrap(a.page().first { $0.text == "Alpha." }?.id)
+        a.type("Alpha.", "Alpha from A.")
+        try await a.flush()
+        let ahead = Op(opId: "7ZZZZZZZZZ" + ULID.generate().suffix(16), docId: a.doc.docId, at: Date(),
+                       device: "peer-mac", session: "peer", kind: .typingBurst,
+                       changes: [.init(paragraphId: pid, prior: "Alpha.", next: "Alpha from B.")],
+                       orderRule: Op.currentOrderRule)
+        try await OpLogStore(projectURL: a.dir).append(ahead)
+        try await a.merge()
+        let n = try XCTUnwrap(a.doc.maughamNotes().first, "premise: the ahead line replaced A's version")
+        XCTAssertEqual(n.replacedText, "Alpha from A.")
+        XCTAssertTrue(n.canUseTheOther, "premise")
+        XCTAssertEqual(a.page().first?.text, "Alpha from B.", "premise")
+
+        let sentence = await ResolveNoteVerbs.answering {
+            try await a.doc.useTheOther(noteId: n.id, undoManager: nil)
+        }
+        XCTAssertEqual(sentence,
+                       "The other version couldn't be used just now — this Mac's clock is behind another device's.")
+        XCTAssertLessThan(try XCTUnwrap(a.doc._opLogMirror.last { $0.device == a.device }).opId, ahead.opId,
+                          "premise: the line Use The Other wrote sorts before the ahead line")
+        XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: a.doc._opLogMirror).paragraphs[pid], "Alpha from B.",
+                       "the log still shows the other device's words")
+        XCTAssertEqual(note(a, n.id)?.status, .open, "the note stays open")
     }
 
     func test_useTheOtherRefusesWhenThePageMovedOn() async throws {

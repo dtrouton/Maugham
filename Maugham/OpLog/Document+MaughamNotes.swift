@@ -12,6 +12,11 @@ public enum MaughamNoteError: Error, Equatable {
     case pageMovedOn
     /// Reopen: the note is open.
     case notSettled
+    /// Use The Other: its line was written and flushed, but the log still
+    /// does not show the other version — the line sorts before the change
+    /// that replaced it, so this Mac's clock is behind that device's (final
+    /// review M2). The note stays open.
+    case otherVersionDidNotStand
 }
 
 // MARK: - Maugham's notes (told-not-silent plan 2, Task 4)
@@ -260,6 +265,13 @@ extension Document {
         // thrown or not (the words are on the page either way).
         defer { noteMaughamNotesMoved() }
         try await flushBurstNow()
+        // The log decides, not the editor: the note ceases exactly when the
+        // worked-out page shows the replaced words (ruling R5). Still open
+        // means the line sorted before the change that replaced them — this
+        // Mac's clock is behind that device's (final review M2) — so say so.
+        if maughamNoteMemo().notes.contains(where: { $0.id == id && $0.status == .open }) {
+            throw MaughamNoteError.otherVersionDidNotStand
+        }
     }
 
     // MARK: - Reopen
@@ -351,6 +363,7 @@ extension Document {
             switch error {
             case .alreadySettled: return .redoUseTheOtherAnswered
             case .pageMovedOn, .unknownNote, .notSettled: return .redoUseTheOtherMoved
+            case .otherVersionDidNotStand: return .redoUseTheOtherClock
             }
         }
     }

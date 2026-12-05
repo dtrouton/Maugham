@@ -149,9 +149,7 @@ final class MaughamNotesTests: XCTestCase {
     // MARK: - Never written
 
     func test_derivingWritesNothing() throws {
-        let ops = collision()
-        _ = notes(ops)
-        XCTAssertEqual(ops, collision(), "the input is a value; derive hands back notes and nothing else")
+        // The input is a value (a `let` array): only the source can write.
         let source = try String(
             contentsOf: URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

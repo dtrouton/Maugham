@@ -776,6 +776,9 @@ public final class Document {
         /// record gone (`redoUseTheOtherMoved`), the note answered elsewhere
         /// (`redoUseTheOtherAnswered`), Keep This's and Reopen's drift.
         case redoUseTheOtherText, redoUseTheOtherMoved, redoUseTheOtherAnswered
+        /// ⇧⌘Z of Use The Other whose line sorted before the change it meant
+        /// to undo: this Mac's clock is behind (final review M2).
+        case redoUseTheOtherClock
         case redoKeepThis, redoReopenMaughamNote
 
         /// One sentence for however many notes of this verb declined. A batch
@@ -821,6 +824,8 @@ public final class Document {
                 "Couldn't redo Use The Other in \(count) paragraphs — they have changed since."
             case .redoUseTheOtherAnswered:
                 "Couldn't redo Use The Other on \(count) notes — they were answered on another device."
+            case .redoUseTheOtherClock:
+                "Couldn't redo Use The Other in \(count) paragraphs — this Mac's clock is behind another device's."
             case .redoKeepThis:
                 "Couldn't redo Keep This on \(count) notes — they changed on another device."
             case .redoReopenMaughamNote:
@@ -866,6 +871,8 @@ public final class Document {
                 "Couldn't redo Use The Other — the paragraph has changed since."
             case .redoUseTheOtherAnswered:
                 "Couldn't redo Use The Other — the note was answered on another device."
+            case .redoUseTheOtherClock:
+                "Couldn't redo Use The Other — this Mac's clock is behind another device's."
             case .redoKeepThis:
                 "Couldn't redo Keep This — the note changed on another device."
             case .redoReopenMaughamNote:
