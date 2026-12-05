@@ -415,6 +415,9 @@ public final class Document {
     /// last and cannot make one (`MaughamNoteMemo.advanced`, Task 7 fix round
     /// 1): a flush in a log with no collision costs no derive.
     internal func appendToMirror(_ op: Op) {
+        #if DEBUG
+        warmNoteMemoForCheck()
+        #endif
         let sortsLast = _opLogMirror.last.map { $0.opId < op.opId } ?? true
         let notes = sortsLast ? maughamNotesMemo?.advanced(by: op) : nil
         if let last = _opLogMirror.last, op.opId < last.opId {
@@ -424,7 +427,12 @@ public final class Document {
             _opLogMirror.append(op)
         }
         invalidateRestoreStandingMemo()
-        if let notes { maughamNotesMemo = notes }
+        if let notes {
+            maughamNotesMemo = notes
+            #if DEBUG
+            checkKeptNoteMemo(notes, after: op)
+            #endif
+        }
         noteWritten(op)
     }
 

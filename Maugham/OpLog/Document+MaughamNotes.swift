@@ -79,6 +79,14 @@ extension Document {
         if let memo = maughamNotesMemo { return memo }
         // Counted with the other main-actor derives (Task 7 fix round 1).
         mainActorDerivesForTesting += 1
+        let memo = coldNoteMemo()
+        maughamNotesMemo = memo
+        return memo
+    }
+
+    /// The notes worked out from the log as it stands, uncounted and
+    /// unstored: the memo's one recipe, and the keep check's yardstick.
+    func coldNoteMemo() -> MaughamNoteMemo {
         let state = Deriver.deriveWithSequenceFallback(ops: _opLogMirror)
         let notes = MaughamNotes.derive(
             ops: _opLogMirror, state: state, docId: docId, amendments: annotationAmendments)
@@ -90,11 +98,37 @@ extension Document {
         let holdsText = !state.holdsReplacedVersions && notes.isEmpty
             && _opLogMirror.contains { $0.orderRule != nil }
             && _opLogMirror.lazy.filter { $0.kind == .bootstrap }.dropFirst().isEmpty
-        let memo = MaughamNoteMemo(notes: notes, replacedRaw: raw,
-                                   held: holdsText ? state.paragraphs : nil)
-        maughamNotesMemo = memo
-        return memo
+        return MaughamNoteMemo(notes: notes, replacedRaw: raw,
+                               held: holdsText ? state.paragraphs : nil)
     }
+
+    #if DEBUG
+    /// **The kept memo checked against a cold derive** (Task 7 follow-up): a
+    /// wrong keep is a silently missing note, so a test may turn this on and
+    /// every append the memo outlives is compared with the log worked out
+    /// cold. DEBUG only; uncounted in `mainActorDerivesForTesting`. With the
+    /// check on, an append also warms a cold memo first, so the keep path is
+    /// exercised whether or not anything read the notes between flushes.
+    static var checksKeptNoteMemoForTesting = false
+    static var keptNoteMemoChecksForTesting = 0
+    static var keptNoteMemoMismatchesForTesting: [String] = []
+
+    func warmNoteMemoForCheck() {
+        guard Self.checksKeptNoteMemoForTesting, maughamNotesMemo == nil else { return }
+        maughamNotesMemo = coldNoteMemo()
+    }
+
+    func checkKeptNoteMemo(_ kept: MaughamNoteMemo, after op: Op) {
+        guard Self.checksKeptNoteMemoForTesting else { return }
+        Self.keptNoteMemoChecksForTesting += 1
+        let cold = coldNoteMemo()
+        if cold.notes != kept.notes || cold.held != kept.held {
+            Self.keptNoteMemoMismatchesForTesting.append(
+                "\(docId) after \(op.opId): kept \(kept.notes.count) notes, cold \(cold.notes.count); "
+                + "held agrees: \(cold.held == kept.held)")
+        }
+    }
+    #endif
 
     private func maughamNote(_ id: String) -> MaughamNote? {
         maughamNotes().first { $0.id == id }

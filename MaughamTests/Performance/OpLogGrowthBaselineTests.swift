@@ -81,7 +81,9 @@ final class OpLogGrowthBaselineTests: XCTestCase {
 
         // -- Metric 5: Maugham's notes worked out cold on the open largest
         //    doc (told-not-silent Task 7 fix round 1): the cost a flush pays
-        //    where its log can hold a note (min of 5).
+        //    where its log can hold a note (min of 5). The fixture's largest
+        //    doc is 241 ops; a long-lived chapter costs more — linear in its
+        //    changes, roughly 10 ms at a few thousand ops (review estimate).
         let notesDoc = try await Document.load(
             url: heaviestURL, device: OpLogGrowthFixture.deviceName, session: "notes", presenter: nil)
         var notesTimes: [Duration] = []

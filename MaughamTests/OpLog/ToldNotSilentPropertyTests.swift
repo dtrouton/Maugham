@@ -90,6 +90,22 @@ import XCTest
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
+    /// The notes memo kept across an append must equal the log worked out
+    /// cold (Task 7 follow-up): a wrong keep is a silently missing note.
+    /// Every test here runs with the DEBUG check on; none may record a
+    /// mismatch, and each generated shape must keep the memo at least once.
+    override func setUp() async throws {
+        Document.checksKeptNoteMemoForTesting = true
+        Document.keptNoteMemoChecksForTesting = 0
+        Document.keptNoteMemoMismatchesForTesting = []
+    }
+
+    override func tearDown() async throws {
+        XCTAssertEqual(Document.keptNoteMemoMismatchesForTesting, [],
+                       "a kept notes memo disagreed with a cold derive")
+        Document.checksKeptNoteMemoForTesting = false
+    }
+
     // MARK: - The shapes
 
     func test_apart_nothingLeavesThePage() async throws {
@@ -527,6 +543,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         var staleShown = 0
         /// Of those, the ones no note shows (`notedTexts`).
         var unnotedStale = 0
+        /// Appends the notes memo was kept across, each checked against a
+        /// cold derive (`Document.checkKeptNoteMemo`).
+        var keptMemoChecks = 0
         /// The first such history's acts, pages and stale texts.
         var firstStale = ""
         /// `editAnywayAhead` histories where B typed in a paragraph that was
@@ -553,6 +572,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         _ r: RunResult, _ situations: [Situation], file: StaticString = #filePath, line: UInt = #line
     ) {
         XCTAssertEqual(r.endedEarly, [], "histories the 200-step guard ended early", file: file, line: line)
+        XCTAssertGreaterThan(r.keptMemoChecks, 0, "the kept-memo check never ran: it would pass vacuously",
+                             file: file, line: line)
         for s in situations {
             XCTAssertGreaterThan(
                 r.coverage[s, default: 0], 0, "\(s) never happened: \(r.coverage)", file: file, line: line)
@@ -562,6 +583,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func run(_ shape: Shape, histories: Int) async throws -> RunResult {
         let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
         var r = RunResult()
+        let checksBefore = Document.keptNoteMemoChecksForTesting
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
             let macs = shape == .editAnyway || shape == .editAnywayAhead ? 2 : i % 5 == 4 ? 3 : 2
@@ -595,6 +617,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             if !history.notesAgree { r.notesDisagree.append(seed) }
             r.notedOnPage += history.notedOnPage
         }
+        r.keptMemoChecks = Document.keptNoteMemoChecksForTesting - checksBefore
         return r
     }
 }
