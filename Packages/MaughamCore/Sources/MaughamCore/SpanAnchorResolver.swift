@@ -46,8 +46,20 @@ public enum SpanAnchorResolver {
         let qBigrams = ShingleMatcher.bigrams(of: String(quote))
         let qLen = quote.count
         let lengths = Set([qLen, max(1, qLen - 1), qLen + 1, max(1, qLen - 2), qLen + 2]).sorted()
+        // Every window of every length is scored, in this order. The scores
+        // come from one pass per length (`RollingBigrams`) where the text
+        // allows it: building each window's bigram set from scratch made a
+        // note whose quote had been edited away cost the paragraph's length
+        // times the quote's, on every derive of the document.
+        let rolling = RollingBigrams(hay: hay, quoteBigrams: qBigrams)
         var scored: [(range: Range<Int>, score: Double)] = []
         for len in lengths where len <= hay.count {
+            if let rolling, len >= 2 {
+                rolling.eachScore(length: len) { start, score in
+                    scored.append((start..<start+len, score))
+                }
+                continue
+            }
             for start in 0...(hay.count - len) {
                 let window = String(hay[start..<start+len])
                 let score = ShingleMatcher.bigramOverlap(ShingleMatcher.bigrams(of: window), qBigrams)
@@ -64,11 +76,84 @@ public enum SpanAnchorResolver {
         return best.range
     }
 
+    /// **Every window's bigram overlap with the quote, in one pass per window
+    /// length.** The same number `ShingleMatcher.bigramOverlap(bigrams(of:
+    /// window), quoteBigrams)` answers for each window, computed by sliding:
+    /// the window's bigrams are counted as one enters and one leaves.
+    ///
+    /// Nil where a window's lowercased text is not simply its characters
+    /// lowercased one by one (a character whose lowercase is not one
+    /// character, or a capital sigma, whose lowercase can depend on what
+    /// follows it): the caller scores those windows the long way.
+    struct RollingBigrams {
+        /// The bigram starting at each position of the text, as an index into
+        /// the text's distinct bigrams.
+        private let ids: [Int]
+        private let inQuote: [Bool]
+        private let quoteCount: Int
+
+        init?(hay: [Character], quoteBigrams: Set<String>) {
+            var lowered: [Character] = []
+            lowered.reserveCapacity(hay.count)
+            for character in hay {
+                if character.unicodeScalars.contains(where: { $0.value == 0x03A3 }) { return nil }
+                let lower = String(character).lowercased()
+                guard lower.count == 1, let only = lower.first else { return nil }
+                lowered.append(only)
+            }
+            guard lowered.count >= 2, Array(String(hay).lowercased()) == lowered else { return nil }
+            var index: [String: Int] = [:]
+            var ids: [Int] = []
+            var inQuote: [Bool] = []
+            ids.reserveCapacity(lowered.count - 1)
+            for i in 0..<(lowered.count - 1) {
+                let bigram = String(lowered[i...i+1])
+                if let known = index[bigram] {
+                    ids.append(known)
+                } else {
+                    index[bigram] = inQuote.count
+                    ids.append(inQuote.count)
+                    inQuote.append(quoteBigrams.contains(bigram))
+                }
+            }
+            self.ids = ids
+            self.inQuote = inQuote
+            self.quoteCount = quoteBigrams.count
+        }
+
+        /// `body(start, score)` for each window of `length` characters, by
+        /// ascending start. `length` is at least 2 and at most the text's.
+        func eachScore(length: Int, _ body: (Int, Double) -> Void) {
+            let width = length - 1          // bigrams in a window
+            guard width >= 1, width <= ids.count else { return }
+            var counts = [Int](repeating: 0, count: inQuote.count)
+            var distinct = 0, shared = 0
+            for i in 0..<width {
+                let id = ids[i]
+                if counts[id] == 0 { distinct += 1; if inQuote[id] { shared += 1 } }
+                counts[id] += 1
+            }
+            // `bigramOverlap`'s arithmetic; a window is never empty.
+            body(0, quoteCount == 0 ? 0.0 : Double(shared) / Double(min(distinct, quoteCount)))
+            var start = 1
+            while start + width <= ids.count {
+                let leaving = ids[start - 1]
+                counts[leaving] -= 1
+                if counts[leaving] == 0 { distinct -= 1; if inQuote[leaving] { shared -= 1 } }
+                let entering = ids[start + width - 1]
+                if counts[entering] == 0 { distinct += 1; if inQuote[entering] { shared += 1 } }
+                counts[entering] += 1
+                body(start, quoteCount == 0 ? 0.0 : Double(shared) / Double(min(distinct, quoteCount)))
+                start += 1
+            }
+        }
+    }
+
     static func occurrences(of needle: [Character], in hay: [Character]) -> [Range<Int>] {
         guard needle.count <= hay.count, !needle.isEmpty else { return [] }
         var result: [Range<Int>] = []
         for start in 0...(hay.count - needle.count) {
-            if Array(hay[start..<start+needle.count]) == needle {
+            if hay[start..<start+needle.count].elementsEqual(needle) {
                 result.append(start..<start+needle.count)
             }
         }

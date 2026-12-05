@@ -607,7 +607,39 @@ public final class ProjectStore {
         let documentCount: Int
     }
 
+    // MARK: - Closed pieces' reads, held per piece
+    //
+    // Both project-wide walks (notes and to-dos) read every closed piece off
+    // its op log, and both walks' keys move whenever a piece opens or closes:
+    // flipping from one piece to another re-read the whole book twice, on the
+    // main actor. A closed piece's read is held here against the fingerprint
+    // of its op-log files, so a walk re-reads only a piece whose files moved.
+    // Behaviour is in `ProjectStore+Annotations.swift` (`closedPiece`).
+
+    /// One closed piece as the walks read it: its paragraph order, its notes
+    /// in every status and its to-dos in every status, from one read of its
+    /// log, and the fingerprint of the files that read was taken from.
+    struct ClosedPieceRead {
+        let token: DerivedManuscriptCache.Token
+        let sequence: [String]
+        let notes: [Annotation]
+        let tasks: [WriterTask]
+    }
+
+    @ObservationIgnored
+    internal var _closedPieceReads: [String: ClosedPieceRead] = [:]
+    /// The trust table and manifest facts the held reads were judged under. A
+    /// walk under any other drops them all: who may write what decides which
+    /// lines a read counts.
+    @ObservationIgnored
+    internal var _closedPieceReadsJudgedBy: (trust: TrustTable, facts: DocumentClass.Facts)?
+
     #if DEBUG
+    /// How many closed pieces have actually been read off their logs: what
+    /// tells a held read from a fresh one that gives the same answer.
+    @ObservationIgnored
+    internal var _debugClosedPieceReadCount: Int = 0
+
     /// Debug counter for the annotation-cache tests, mirroring
     /// `_debugTasksRebuildCount`. A hit on the cache key leaves it unchanged —
     /// the only observable difference between a cache hit and a re-derive that

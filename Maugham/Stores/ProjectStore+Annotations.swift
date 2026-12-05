@@ -316,7 +316,11 @@ extension ProjectStore {
         // Bound out of the manifest once, for the amendment rule's class
         // closure: it is `@Sendable`, so it may not reach back through `self`.
         let facts = DocumentClass.Facts(manifest)
-        for item in Self.collectDocuments(in: manifest.structure) {
+        let documents = Self.collectDocuments(in: manifest.structure)
+        let tokens = closedPieceTokens(
+            documents.filter { openDocs[$0.id] == nil && $0.path != nil }.map(\.id),
+            among: documents, trust: trust, facts: facts)
+        for item in documents {
             if let doc = openDocs[item.id] {
                 sequences[item.id] = doc.sequence
                 annotations.append(contentsOf: doc.annotations(filter: allStatuses)
@@ -329,10 +333,11 @@ extension ProjectStore {
             // Sync disk reads are deliberate here for the reason the task walk
             // gives: a pane refresh must not block on async actor init per
             // document, and per-doc op logs are small. The cache key folds each
-            // closed doc's op-log mtimes, so this runs only when something moved.
-            // An unreadable log is named, never counted as empty (RULING-54;
-            // `readClosedDocument`).
-            guard let read = Self.readClosedDocument(item.id, in: url, trust: trust, facts: facts) else {
+            // closed doc's op-log mtimes, so this runs only when something
+            // moved, and then reads only the pieces whose own files moved
+            // (`closedPiece`). An unreadable log is named, never counted as
+            // empty (RULING-54; `readClosedDocument`).
+            guard let read = closedPiece(item.id, token: tokens[item.id], trust: trust, facts: facts) else {
                 unreadable.append(item.id)
                 continue
             }
@@ -369,6 +374,55 @@ extension ProjectStore {
         _projectAnnotationsCache = snapshot
         _projectAnnotationsCacheKey = key
         return snapshot
+    }
+
+    /// **Each closed piece's fingerprint, taken before any of them is read**,
+    /// from one listing of the ops directory: a write that lands after it
+    /// moves the piece's files, so a held read is never trusted past it.
+    ///
+    /// Also where the held reads are dropped: all of them when this walk
+    /// judges under another trust table or other manifest facts than they
+    /// were read under, and any whose piece the manifest no longer has.
+    func closedPieceTokens(
+        _ docIds: [String], among documents: [StructureItem],
+        trust: TrustTable, facts: DocumentClass.Facts
+    ) -> [String: DerivedManuscriptCache.Token] {
+        if let judged = _closedPieceReadsJudgedBy, judged.trust == trust, judged.facts == facts {
+            let known = Set(documents.map(\.id))
+            _closedPieceReads = _closedPieceReads.filter { known.contains($0.key) }
+        } else {
+            _closedPieceReads = [:]
+            _closedPieceReadsJudgedBy = (trust, facts)
+        }
+        return DerivedManuscriptCache.tokens(forDocIds: docIds, in: url)
+    }
+
+    /// **One closed piece for a project-wide walk**: the read held for it
+    /// where its op-log files are the ones that read was taken from, else a
+    /// fresh read (`readClosedDocument`, and its to-dos from the same ops),
+    /// which is then held. Nil when its log will not read; nothing is held
+    /// for such a piece, so the next walk tries it again.
+    ///
+    /// `token` is the piece's entry from `closedPieceTokens`, called first by
+    /// the same walk with the same `trust` and `facts`.
+    func closedPiece(
+        _ docId: String, token: DerivedManuscriptCache.Token?,
+        trust: TrustTable, facts: DocumentClass.Facts
+    ) -> ClosedPieceRead? {
+        let token = token ?? DerivedManuscriptCache.token(forDocId: docId, in: url)
+        if let held = _closedPieceReads[docId], held.token == token { return held }
+        #if DEBUG
+        _debugClosedPieceReadCount &+= 1
+        #endif
+        guard let read = Self.readClosedDocument(docId, in: url, trust: trust, facts: facts) else {
+            _closedPieceReads[docId] = nil
+            return nil
+        }
+        let fresh = ClosedPieceRead(
+            token: token, sequence: read.sequence, notes: read.notes,
+            tasks: Self.closedDocumentTasks(ops: read.ops, paragraphs: read.paragraphs, docId: docId))
+        _closedPieceReads[docId] = fresh
+        return fresh
     }
 
     /// **One closed document, read as the walk reads it** — its merged ops
