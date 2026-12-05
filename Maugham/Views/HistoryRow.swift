@@ -236,7 +236,7 @@ struct HistoryRow: View {
                 Text("Note withdrawn")
                     .font(.caption).foregroundStyle(.secondary)
             case .annotationReopen:
-                Text("Note reopened")
+                Text(Self.answersAMaughamNote(op) ? Self.maughamNoteReopenedLabel : "Note reopened")
                     .font(.caption).foregroundStyle(.secondary)
             case .annotationStet:
                 // Same shape as the reject arm: the writer's own words about
@@ -388,11 +388,15 @@ struct HistoryRow: View {
             case .taskArchive: return "To-do archived"
             case .annotationEdit: return "Note edited"
             case .annotationWithdraw: return "Note withdrawn"
-            case .annotationReopen: return "Note reopened"
+            // An answer to one of Maugham's notes names it by its `mn-` id
+            // (told-not-silent plan 2): its own words, never a stet's.
+            case .annotationReopen:
+                return Self.answersAMaughamNote(op) ? Self.maughamNoteReopenedLabel : "Note reopened"
             // "Stet" is the one user-facing word for the verb (M3 P2) — the
             // pane's button, the margin card's tooltip, the Edit menu's undo
             // and this row all say it.
-            case .annotationStet: return "Note stetted"
+            case .annotationStet:
+                return Self.answersAMaughamNote(op) ? Self.maughamNoteKeptLabel : "Note stetted"
             case .annotationTriage: return "Note triaged"
             case .figureCreate: return "Figure created"
             case .figureCellSet: return "Cell edited"
@@ -476,4 +480,17 @@ struct HistoryRow: View {
         case .checkpoint: return .green
         }
     }
+}
+
+// MARK: - An answer to one of Maugham's notes (told-not-silent plan 2, Task 7)
+
+extension HistoryRow {
+    /// Whether a stet or reopen line answers one of Maugham's notes (its
+    /// `sourceAnnotationId` is a note's `mn-` id) rather than an annotation.
+    static func answersAMaughamNote(_ op: Op) -> Bool {
+        op.provenance?.sourceAnnotationId.map(MaughamNotes.isNoteId) ?? false
+    }
+
+    static let maughamNoteKeptLabel = "Kept this version"
+    static let maughamNoteReopenedLabel = "Reopened a note from Maugham"
 }

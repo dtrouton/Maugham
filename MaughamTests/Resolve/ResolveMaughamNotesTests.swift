@@ -1,0 +1,361 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// Told-not-silent plan 2, Task 7: **To resolve shows Maugham's notes** — a
+/// From Maugham group, first, with Keep This and Use The Other. Pure
+/// functions and plain values (tripwire 33: no mounted press waits for its
+/// effect), plus the project walk over a real two-Mac collision.
+///
+/// Paragraph ids are 4-char from `ParagraphID`'s alphabet (tripwire 8).
+@MainActor
+final class ResolveMaughamNotesTests: XCTestCase {
+
+    private var rig: SyncRig?
+
+    override func tearDown() async throws {
+        await rig?.closeAll()
+        rig = nil
+    }
+
+    // MARK: - Builders
+
+    private let t = Date(timeIntervalSince1970: 1_700_000_000)
+
+    private func maugham(_ id: String, on docId: String = "doc-a", pid: String = "aa11",
+                         age: TimeInterval = 0, status: MaughamNote.Status = .open,
+                         canUseTheOther: Bool = true) -> ProjectMaughamNote {
+        ProjectMaughamNote(docId: docId, note: MaughamNote(
+            id: id, kind: .replacedVersion, paragraphId: pid,
+            replacedText: "The other version.", standingText: "The version on the page.",
+            replacedBy: "01OP\(id)", createdAt: t.addingTimeInterval(-age),
+            status: status, answeredAt: status == .settled ? t : nil,
+            canUseTheOther: canUseTheOther))
+    }
+
+    private func note(_ id: String, on docId: String = "doc-a", pid: String? = "aa11") -> ProjectAnnotation {
+        ProjectAnnotation(docId: docId, annotation: Annotation(
+            id: id, kind: .comment, paragraphId: pid, body: id, suggestedText: nil, priorText: nil,
+            createdAt: t, createdBySession: nil, status: .open,
+            userResponse: nil, resolvedAt: nil, isStale: false))
+    }
+
+    private let structure: [StructureItem] = [
+        StructureItem(id: "doc-a", title: "Arrival", type: .document, path: "manuscript/a.md"),
+        StructureItem(id: "doc-b", title: "Breakfast", type: .document, path: "manuscript/b.md"),
+    ]
+
+    private func groups(_ items: [ResolveItem], scope: ResolveScope) -> [ResolveGroup] {
+        ResolveGrouping.groups(
+            ResolveSnapshot(items: items, sequences: ["doc-a": ["aa11", "bb22"], "doc-b": ["aa11"]],
+                            paragraphText: ["aa11": "One.", "bb22": "Two."], unreadableDocIds: []),
+            scope: scope, structure: structure, sceneIndex: nil, sceneTitles: [],
+            figureNames: [:], book: PieceNoun.Book(type: .novel))
+    }
+
+    private let piece = ResolveScope.piece(docId: "doc-a", includesBookLevel: false)
+    private let book = ResolveScope.pieces(docIds: ["doc-a", "doc-b"], includesBookLevel: true)
+
+    // MARK: - The group
+
+    func test_fromMaughamIsTheFirstGroupHoldingItsNotesNewestFirst() {
+        let older = maugham("mn-old", age: 60), newer = maugham("mn-new", on: "doc-b")
+        let items: [ResolveItem] = [
+            .note(note("n-1", pid: "aa11")), .maughamNote(older), .note(note("n-2", pid: "bb22")),
+            .maughamNote(newer),
+        ]
+        let result = groups(items, scope: book)
+        let first = try? XCTUnwrap(result.first)
+        XCTAssertEqual(first?.key, .fromMaugham)
+        XCTAssertEqual(first?.title, "From Maugham")
+        XCTAssertEqual(first?.items, [.maughamNote(newer), .maughamNote(older)], "newest first, across pieces")
+        XCTAssertFalse(result.dropFirst().contains { $0.items.contains { if case .maughamNote = $0 { true } else { false } } },
+                       "listed once, in From Maugham only")
+    }
+
+    func test_onAPieceTheGroupLeadsItsParagraphs() {
+        let one = maugham("mn-one")
+        let result = groups([.note(note("n-1", pid: "aa11")), .maughamNote(one),
+                             .note(note("n-2", pid: "bb22"))], scope: piece)
+        XCTAssertEqual(result.map(\.key), [.fromMaugham, .paragraph(docId: "doc-a", paragraphId: "aa11"),
+                                           .paragraph(docId: "doc-a", paragraphId: "bb22")])
+        XCTAssertEqual(result.first?.items.count, 1, "the count beside the title is its items'")
+    }
+
+    func test_noMaughamNoteNoGroup() {
+        let result = groups([.note(note("n-1", pid: "aa11")), .note(note("n-2", pid: "bb22"))], scope: piece)
+        XCTAssertFalse(result.contains { $0.key == .fromMaugham })
+    }
+
+    // MARK: - The item and its source
+
+    func test_theItemIsKeyedPlacedAndSourcedAsMaughams() {
+        let entry = maugham("mn-abc", pid: "bb22")
+        let item = ResolveItem.maughamNote(entry)
+        XCTAssertEqual(item.id, "maugham:doc-a/mn-abc")
+        XCTAssertEqual(item.docId, "doc-a")
+        XCTAssertEqual(item.paragraphId, "bb22")
+        XCTAssertFalse(item.isReplacedByTheNextCheck)
+        XCTAssertEqual(ResolveFilter.source(of: item, localName: "Denver"), .maugham)
+        XCTAssertEqual(ResolveFilter.chips([.note(note("n-1")), item], passes: [], localName: "Denver").first,
+                       .maugham, "its chip leads, as its group does")
+        XCTAssertEqual(ResolveFilterBar.label(.maugham, passes: []), "From Maugham")
+    }
+
+    /// Its click goes to the paragraph the way a note row's does: the
+    /// paragraph event, on its piece.
+    func test_itsClickGoesToItsParagraph() {
+        let item = ResolveItem.maughamNote(maugham("mn-abc", pid: "bb22"))
+        XCTAssertEqual(ResolveNavigation.payload(for: item, firstParagraph: "aa11"),
+                       [ManuscriptNavigation.docIdKey: "doc-a", ResolveNavigation.paragraphIdKey: "bb22"])
+    }
+
+    // MARK: - The reader
+
+    func test_theReaderListsOpenNotesOnTheScopesPiecesOnly() {
+        let walk = ProjectAnnotationsSnapshot(
+            annotations: [note("n-1")], unreadableDocIds: [], sequences: ["doc-a": ["aa11"]],
+            maughamNotes: [maugham("mn-open"), maugham("mn-kept", status: .settled),
+                           maugham("mn-b", on: "doc-b")])
+        func read(_ scope: ResolveScope) -> [String] {
+            ResolveReader.snapshot(scope: scope, annotations: walk, tasks: [], findings: [:],
+                                   paragraphText: [:], figureOwners: [:])
+                .items.compactMap { if case .maughamNote(let e) = $0 { e.note.id } else { nil } }
+        }
+        XCTAssertEqual(read(piece), ["mn-open"], "the piece's open note; a kept one is Settled's")
+        XCTAssertEqual(Set(read(book)), ["mn-open", "mn-b"])
+        XCTAssertEqual(read(.edition(language: "es", isSource: false, docIds: ["doc-a"])), [],
+                       "an edition lists none: they are about the source's text")
+    }
+
+    func test_anOpenPieceAnswersForItsOwnNotes() {
+        let walk = ProjectAnnotationsSnapshot(
+            annotations: [], unreadableDocIds: [], sequences: [:],
+            maughamNotes: [maugham("mn-stale"), maugham("mn-b", on: "doc-b")])
+        let live = ["doc-a": ResolveLivePiece(notes: [], todos: [], sequence: ["aa11"], paragraphs: [:],
+                                              maughamNotes: [maugham("mn-live").note])]
+        let overlaid = ResolveReader.overlaying(walk, live: live)
+        XCTAssertEqual(Set(overlaid.maughamNotes.map(\.note.id)), ["mn-live", "mn-b"])
+
+        let held = ResolveSnapshot(items: [.maughamNote(maugham("mn-stale"))], sequences: [:],
+                                   paragraphText: [:], unreadableDocIds: [])
+        let spliced = ResolvePane.splicing(held, scope: piece, live: live)
+        XCTAssertEqual(spliced.items, [.maughamNote(maugham("mn-live"))], "the live splice replaces it")
+    }
+
+    // MARK: - Counts
+
+    /// An open note counts in To resolve's own totals; nothing that counts
+    /// annotations for a pass, a round or the board's column sees it.
+    func test_itCountsInToResolveAndNotOnTheBoard() async throws {
+        let item = ResolveItem.maughamNote(maugham("mn-abc", on: "doc-b"))
+        XCTAssertEqual(ResolveHead.bookCount([item], scope: book, figureOwners: [:]).pieces, 1)
+        XCTAssertTrue(ResolveHead.hasItemsToAnswer([item], docId: "doc-b"), "answered on the open piece")
+
+        let (rig, a, _, n) = try await collision()
+        await rig.closeAll()
+        self.rig = nil
+        let store = try await ProjectStore.load(from: a.dir)
+        let walk = store.listAnnotationsAcrossProject()
+        XCTAssertEqual(walk.maughamNotes.map(\.note), [n], "premise")
+        XCTAssertEqual(walk.annotations, [], "not an annotation")
+        XCTAssertEqual(store.openNotesSummaries(in: walk), [:], "the board's column counts none")
+    }
+
+    // MARK: - The walk over a real collision
+
+    private func collision() async throws -> (SyncRig, SyncMac, SyncMac, MaughamNote) {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "ResolveMaugham")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        a.type("Alpha.", "Alpha from A.")
+        b.type("Alpha.", "Alpha from B.")
+        try await a.flush()
+        try await b.flush()
+        try await rig.settle()
+        let note = try XCTUnwrap(a.doc.maughamNotes().first, "premise: one collision, one note")
+        return (rig, a, b, note)
+    }
+
+    func test_theWalkCarriesAClosedAndAnOpenDocumentsNoteAlike() async throws {
+        let (rig, a, _, n) = try await collision()
+        let docId = a.doc.docId
+        await rig.closeAll()
+        self.rig = nil
+
+        let store = try await ProjectStore.load(from: a.dir)
+        let ds = try await DocumentStore.open(url: a.dir)
+        store.documentStore = ds
+        XCTAssertEqual(store.listAnnotationsAcrossProject().maughamNotes,
+                       [ProjectMaughamNote(docId: docId, note: n)], "closed: worked out from its log")
+
+        try await a.open()
+        ds.register(document: a.doc, for: "manuscript/c1.md")
+        defer { Task { await a.doc.close() } }
+        XCTAssertEqual(store.listAnnotationsAcrossProject().maughamNotes,
+                       [ProjectMaughamNote(docId: docId, note: n)], "open: the same note, off the Document")
+    }
+
+    // MARK: - The row's verbs, as a value
+
+    private func posture(_ permit: Permit) -> Posture {
+        Posture(LocalWritePermit(permit: permit, actor: .author, documentClass: .piece("doc-a")))
+    }
+
+    func test_anAuthoringPostureOffersBothAnswersAndAReadOnlyOneNeither() {
+        let author = MaughamNoteRowVerbs.decide(posture: .author, mayAct: true)
+        XCTAssertEqual(author, MaughamNoteRowVerbs(keepThis: true, useTheOther: true, reopen: true))
+        XCTAssertEqual(author.otherVersion(for: maugham("mn-a").note), .offered)
+
+        let reviewer = MaughamNoteRowVerbs.decide(posture: posture(.reviewer), mayAct: true)
+        XCTAssertEqual(reviewer, .none)
+        XCTAssertEqual(reviewer.otherVersion(for: maugham("mn-a").note), .hidden)
+
+        let yielding = MaughamNoteRowVerbs.decide(posture: Posture(.unrestricted, yieldingTo: "Sam"), mayAct: true)
+        XCTAssertEqual(yielding, .none, "the root's cooperative yield hides both")
+
+        XCTAssertEqual(MaughamNoteRowVerbs.decide(posture: .author, mayAct: false), .none,
+                       "off the open piece the row reads and offers nothing (ResolveVerbGate)")
+    }
+
+    /// Ruling R4: where the page no longer shows the version that replaced
+    /// it, the row says so in place of Use The Other, beside Keep This.
+    func test_aChangedParagraphSaysSoInPlaceOfUseTheOther() {
+        let verbs = MaughamNoteRowVerbs.decide(posture: .author, mayAct: true)
+        let moved = maugham("mn-a", canUseTheOther: false).note
+        XCTAssertEqual(verbs.otherVersion(for: moved), .changedSince)
+        XCTAssertTrue(verbs.keepThis)
+        XCTAssertEqual(MaughamNoteRow.changedSinceLine, "This paragraph has changed since.")
+        XCTAssertEqual(verbs.otherVersion(for: maugham("mn-k", status: .settled).note), .hidden,
+                       "a kept note offers Reopen, not the other version")
+    }
+
+    func test_theRowsWordsAreExact() {
+        XCTAssertEqual(MaughamNoteRow.bodyLine, "A later edit replaced this version.")
+        XCTAssertEqual(MaughamNoteRow.keepThisTitle, "Keep This")
+        XCTAssertEqual(MaughamNoteRow.useTheOtherTitle, "Use The Other")
+        XCTAssertEqual(MaughamNoteRow.keptLine, "Kept the version on the page.")
+        XCTAssertFalse(MaughamNoteRow.needsShowAll("One.\nTwo.\nThree.\nFour."))
+        XCTAssertTrue(MaughamNoteRow.needsShowAll("One.\nTwo.\nThree.\nFour.\nFive."))
+    }
+
+    func test_aRefusedAnswerIsSaidInItsOwnWords() {
+        XCTAssertEqual(ResolveNoteVerbs.maughamNoteRefusal(MaughamNoteError.pageMovedOn),
+                       "This paragraph has changed since.")
+        let door = Document.PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
+        XCTAssertEqual(ResolveNoteVerbs.maughamNoteRefusal(door),
+                       "This Mac may not change this text, so it was left as it was.")
+    }
+
+    // MARK: - The Settled section
+
+    func test_settledHoldsTheKeptNotesNewestAnswerFirst() {
+        let early = MaughamNote(id: "mn-1", kind: .replacedVersion, paragraphId: "aa11", replacedText: "x",
+                                standingText: "y", replacedBy: "op", createdAt: t, status: .settled,
+                                answeredAt: t, canUseTheOther: true)
+        let late = MaughamNote(id: "mn-2", kind: .replacedVersion, paragraphId: "aa11", replacedText: "x",
+                               standingText: "y", replacedBy: "op", createdAt: t, status: .settled,
+                               answeredAt: t.addingTimeInterval(5), canUseTheOther: true)
+        XCTAssertEqual(ResolveSettled.kept([early, maugham("mn-open").note, late]).map(\.id), ["mn-2", "mn-1"])
+    }
+
+    // MARK: - History
+
+    func test_historyNamesAnAnswerToAMaughamNote() {
+        func op(_ kind: OpKind, _ source: String) -> Op {
+            Op(opId: "01AA", docId: "doc-a", at: t, device: "mac", session: "s", kind: kind, changes: [],
+               provenance: Op.Provenance(sessionId: "s", sourceAnnotationId: source))
+        }
+        XCTAssertTrue(HistoryRow.answersAMaughamNote(op(.annotationStet, "mn-0123")))
+        XCTAssertFalse(HistoryRow.answersAMaughamNote(op(.annotationStet, "01HZZZZZZZ")))
+        XCTAssertEqual(HistoryRow.maughamNoteKeptLabel, "Kept this version")
+        XCTAssertEqual(HistoryRow.maughamNoteReopenedLabel, "Reopened a note from Maugham")
+    }
+
+    // MARK: - The answers' ⌘Z and ⇧⌘Z, said (carried from Task 4's review)
+
+    private func notices(during body: () async throws -> Void) async rethrows -> [String] {
+        var seen: [String] = []
+        let token = NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
+            forName: .maughamDocumentNotice, object: nil, queue: nil
+        ) { note in
+            if let m = note.userInfo?[MaughamEvent.noticeMessageKey] as? String { seen.append(m) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        try await body()
+        return seen
+    }
+
+    func test_useTheOthersUndoRefusedByTheYieldSaysTheTextsSentence() async throws {
+        let (_, a, _, n) = try await collision()
+        var mayWrite = true
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um, mayWrite: { mayWrite })
+        mayWrite = false
+        let said = await notices {
+            um.undo()
+            await a.doc.awaitPendingUndoWork()
+        }
+        XCTAssertEqual(said, ["Couldn't undo Use The Other — this Mac can't change this text right now."])
+    }
+
+    func test_useTheOthersRedoRefusedByTheYieldSaysItIsARedo() async throws {
+        let (_, a, _, n) = try await collision()
+        var mayWrite = true
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um, mayWrite: { mayWrite })
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        mayWrite = false
+        let said = await notices {
+            um.redo()
+            await a.doc.awaitPendingUndoWork()
+        }
+        XCTAssertEqual(said, ["Couldn't redo Use The Other — this Mac can't change this text right now."])
+    }
+
+    func test_useTheOthersRedoOverAMovedParagraphIsSaid() async throws {
+        let (_, a, _, n) = try await collision()
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um)
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        // The writer types into the paragraph between the ⌘Z and the ⇧⌘Z.
+        a.type(n.standingText, n.standingText + " More.")
+        let said = await notices {
+            um.redo()
+            await a.doc.awaitPendingUndoWork()
+        }
+        XCTAssertEqual(said, ["Couldn't redo Use The Other — the paragraph has changed since."])
+    }
+
+    func test_keepThissRedoOverANoteAnsweredElsewhereIsSaid() async throws {
+        let (_, a, _, n) = try await collision()
+        let um = UndoManager()
+        try await a.doc.keepThis(noteId: n.id, undoManager: um)
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        // Another hand keeps it before the ⇧⌘Z.
+        try await a.doc.keepThis(noteId: n.id, undoManager: nil)
+        let said = await notices {
+            um.redo()
+            await a.doc.awaitPendingUndoWork()
+        }
+        XCTAssertEqual(said, ["Couldn't redo Keep This — the note changed on another device."])
+    }
+
+    /// To resolve's live splice is keyed on `annotationsVersion`: Use The
+    /// Other and its ⌘Z move the notes by a typing line alone, so they move it.
+    func test_useTheOtherAndItsUndoMoveTheSignalToResolveSplicesOn() async throws {
+        let (_, a, _, n) = try await collision()
+        let um = UndoManager()
+        let before = a.doc.annotationsVersion
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um)
+        XCTAssertNotEqual(a.doc.annotationsVersion, before)
+        let after = a.doc.annotationsVersion
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertNotEqual(a.doc.annotationsVersion, after)
+        XCTAssertEqual(a.doc.maughamNotes(), [n])
+    }
+}

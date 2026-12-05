@@ -28,6 +28,21 @@ public struct ProjectAnnotation: Equatable {
     }
 }
 
+/// **One of Maugham's notes plus the document it is about** (told-not-silent
+/// plan 2, Task 7) — `ProjectAnnotation`'s shape for a `MaughamNote`, which is
+/// worked out from the log and is not an `Annotation`: it rides beside the
+/// annotations in the walk, never among them, so nothing that counts notes
+/// for a pass, a round or the board's column can count one.
+public struct ProjectMaughamNote: Equatable, Sendable {
+    public let docId: String
+    public let note: MaughamNote
+
+    public init(docId: String, note: MaughamNote) {
+        self.docId = docId
+        self.note = note
+    }
+}
+
 /// One piece's open-note count, split by the review pass each note was
 /// written under. `total` counts every open note; `byPass` counts only those
 /// carrying a `reviewPassId`, so an unstamped note (every note written before
@@ -64,17 +79,25 @@ public struct ProjectAnnotationsSnapshot: Equatable {
     /// walk that already derived it, in the book's language, so a queue row
     /// looks it up and computes nothing (tripwire 4).
     public let figureCells: [String: SuggestionDisplay.FigureCells]
+    /// **Maugham's notes, every status** (told-not-silent plan 2, Task 7):
+    /// an open document's `Document.maughamNotes()`, a closed one's worked
+    /// out from its log in the same read as its annotations. Beside
+    /// `annotations`, never in it: `openNotesSummaries` (the board's
+    /// column) and every pass count read `annotations` alone.
+    public let maughamNotes: [ProjectMaughamNote]
 
     public init(
         annotations: [ProjectAnnotation],
         unreadableDocIds: [String],
         sequences: [String: [String]],
-        figureCells: [String: SuggestionDisplay.FigureCells] = [:]
+        figureCells: [String: SuggestionDisplay.FigureCells] = [:],
+        maughamNotes: [ProjectMaughamNote] = []
     ) {
         self.annotations = annotations
         self.unreadableDocIds = unreadableDocIds
         self.sequences = sequences
         self.figureCells = figureCells
+        self.maughamNotes = maughamNotes
     }
 }
 
@@ -246,6 +269,7 @@ extension ProjectStore {
         let allStatuses = AnnotationFilter(kinds: nil, statuses: nil)
 
         var annotations: [ProjectAnnotation] = []
+        var maughamNotes: [ProjectMaughamNote] = []
         var unreadable: [String] = []
         var sequences: [String: [String]] = [:]
 
@@ -297,6 +321,8 @@ extension ProjectStore {
                 sequences[item.id] = doc.sequence
                 annotations.append(contentsOf: doc.annotations(filter: allStatuses)
                     .map { ProjectAnnotation(docId: item.id, annotation: $0) })
+                maughamNotes.append(contentsOf: doc.maughamNotes()
+                    .map { ProjectMaughamNote(docId: item.id, note: $0) })
                 continue
             }
             guard item.path != nil else { continue }
@@ -312,6 +338,7 @@ extension ProjectStore {
             }
             sequences[item.id] = read.sequence
             annotations.append(contentsOf: read.notes.map { ProjectAnnotation(docId: item.id, annotation: $0) })
+            maughamNotes.append(contentsOf: read.maughamNotes.map { ProjectMaughamNote(docId: item.id, note: $0) })
         }
 
         // **The figures' notes** (report plan 6a): a figure is its own
@@ -337,7 +364,8 @@ extension ProjectStore {
             annotations: annotations,
             unreadableDocIds: unreadable,
             sequences: sequences,
-            figureCells: figureCells(figureSuggestions, tables: figureTables))
+            figureCells: figureCells(figureSuggestions, tables: figureTables),
+            maughamNotes: maughamNotes)
         _projectAnnotationsCache = snapshot
         _projectAnnotationsCacheKey = key
         return snapshot
@@ -354,6 +382,9 @@ extension ProjectStore {
         let sequence: [String]
         let paragraphs: [String: String]
         let notes: [Annotation]
+        /// Maugham's notes, every status, judged by the same amendments as
+        /// `notes` (told-not-silent plan 2, Task 7).
+        var maughamNotes: [MaughamNote] = []
     }
 
     nonisolated static func readClosedDocument(
@@ -383,17 +414,22 @@ extension ProjectStore {
         // the manifest it already holds. The queue counts notes in pieces
         // nobody has opened, so a rule only the editor applied would have
         // two surfaces disagreeing about whether a note is still there.
+        let amendments = AnnotationAmendments.judged(
+            by: trust, permits: amendmentPermits.resolved,
+            insideTheUnsignedSnapshot:
+                amendmentPermits.resolvedInsideTheUnsignedSnapshot,
+            class: {
+                DocumentClass.resolve(docId: docId, facts: facts)
+            })
         let notes = AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: derived.paragraphs,
-            amendments: .judged(
-                by: trust, permits: amendmentPermits.resolved,
-                insideTheUnsignedSnapshot:
-                    amendmentPermits.resolvedInsideTheUnsignedSnapshot,
-                class: {
-                    DocumentClass.resolve(docId: docId, facts: facts)
-                }))
+            ops: ops, paragraphs: derived.paragraphs, amendments: amendments)
+        // Maugham's notes off the same derive and the same amendments — a
+        // Keep This the open document would set aside is set aside here too.
         return ClosedDocumentRead(ops: ops, sequence: derived.sequence,
-                                  paragraphs: derived.paragraphs, notes: notes)
+                                  paragraphs: derived.paragraphs, notes: notes,
+                                  maughamNotes: MaughamNotes.derive(
+                                      ops: ops, state: derived, docId: docId,
+                                      amendments: amendments))
     }
 
     /// **One figure's notes** — its stream judged as the walk judges it,

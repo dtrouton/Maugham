@@ -92,6 +92,11 @@ enum ResolveReader {
                 .filter { $0.kind == .conformanceStrain }
                 .map { ResolveItem.finding(docId: docId, $0) }
         }
+        // Maugham's open notes on the scope's pieces (told-not-silent plan 2,
+        // Task 7): a figure has none, and an edition none of its own.
+        let fromMaugham = annotations.maughamNotes
+            .filter { $0.note.status == .open && inScope.contains($0.docId) }
+            .map(ResolveItem.maughamNote)
         let todos = tasks
             .filter { $0.status == .open }
             .map(ResolveItem.todo)
@@ -101,7 +106,7 @@ enum ResolveReader {
         if case .piece = scope { paragraphs = paragraphText }
 
         return ResolveSnapshot(
-            items: notes + strains + todos,
+            items: fromMaugham + notes + strains + todos,
             sequences: annotations.sequences.filter { inScope.contains($0.key) },
             paragraphText: paragraphs,
             unreadableDocIds: annotations.unreadableDocIds.filter(holds))
@@ -200,21 +205,24 @@ enum ResolveReader {
             })
     }
 
-    /// The walk with each open piece's notes (every status) and order
-    /// replaced by its live `Document`'s. A live piece is never unreadable.
+    /// The walk with each open piece's notes (every status), Maugham's notes
+    /// and order replaced by its live `Document`'s. A live piece is never unreadable.
     static func overlaying(_ walk: ProjectAnnotationsSnapshot,
                            live: [String: ResolveLivePiece]) -> ProjectAnnotationsSnapshot {
         guard !live.isEmpty else { return walk }
         var sequences = walk.sequences
         var fresh: [ProjectAnnotation] = []
+        var freshMaugham: [ProjectMaughamNote] = []
         for (docId, piece) in live.sorted(by: { $0.key < $1.key }) {
             sequences[docId] = piece.sequence
             fresh += piece.notes.map { ProjectAnnotation(docId: docId, annotation: $0) }
+            freshMaugham += piece.maughamNotes.map { ProjectMaughamNote(docId: docId, note: $0) }
         }
         return ProjectAnnotationsSnapshot(
             annotations: walk.annotations.filter { live[$0.docId] == nil } + fresh,
             unreadableDocIds: walk.unreadableDocIds.filter { live[$0] == nil },
-            sequences: sequences, figureCells: walk.figureCells)
+            sequences: sequences, figureCells: walk.figureCells,
+            maughamNotes: walk.maughamNotes.filter { live[$0.docId] == nil } + freshMaugham)
     }
 
     /// The task walk with each open piece's to-dos replaced by its live ones.

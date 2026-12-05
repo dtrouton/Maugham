@@ -74,7 +74,11 @@ extension Document {
         try await appendLifecycleOp(
             kind: .annotationStet, sourceAnnotationId: id, userResponse: Self.keptResponse)
         registerSettlingUndo(undoManager, actionName: "Keep This", id: id, drifted: .keepThis,
-                             redo: { doc, um in try await doc.keepThis(noteId: id, undoManager: um) })
+                             redo: { doc, um in
+                                 await doc.redoingLoudly(.keepThis) {
+                                     try await doc.keepThis(noteId: id, undoManager: um)
+                                 }
+                             })
     }
 
     // MARK: - Use The Other
@@ -144,19 +148,25 @@ extension Document {
                     doc.declineUndo(.notPermitted)
                     return
                 }
+                // The text's doors — the stamp, or the window's yield — are
+                // about the page's words, not answering notes (Task 7).
                 guard doc.mayWriteItsText, mayWrite?() ?? true else {
-                    doc.declineUndo(.notPermitted)
+                    doc.declineUndo(.useTheOtherText)
                     return
                 }
                 doc._undoCoherentApplyPending = true
                 doc.setParagraph(id: pid, text: standing)
                 await doc.refusingLoudly { try await doc.flushBurstNow() }
+                doc.noteMaughamNotesMoved()
             },
             redo: { [weak undoManager] doc in
-                await doc.refusingLoudly {
+                await doc.redoingLoudly(.useTheOther) {
                     try await doc.useTheOther(noteId: id, undoManager: undoManager, mayWrite: mayWrite)
                 }
             })
+        // The note ceases with the flush; tell the surfaces that read it,
+        // thrown or not (the words are on the page either way).
+        defer { noteMaughamNotesMoved() }
         try await flushBurstNow()
     }
 
@@ -188,7 +198,9 @@ extension Document {
                 }
             },
             redo: { [weak undoManager] doc in
-                await doc.refusingLoudly { try await doc.reopenMaughamNote(noteId: id, undoManager: undoManager) }
+                await doc.redoingLoudly(.reopen) {
+                    try await doc.reopenMaughamNote(noteId: id, undoManager: undoManager)
+                }
             })
     }
 
@@ -212,7 +224,51 @@ extension Document {
                 }
             },
             redo: { [weak undoManager] doc in
-                await doc.refusingLoudly { try await redo(doc, undoManager) }
+                try? await redo(doc, undoManager)
             })
+    }
+
+    // MARK: - Said, never swallowed (Task 7)
+
+    /// Which answer a ⇧⌘Z repeats, for what its refusal says.
+    enum MaughamNoteRedo { case keepThis, useTheOther, reopen }
+
+    /// **A refused ⇧⌘Z of an answer is said** (Task 7, carried from Task 4's
+    /// review). `refusingLoudly` says a door's refusal in the disposition's
+    /// words and only logs anything else; here a refusal of the TEXT (the
+    /// stamp's or the yield's, `textNotPermitted`) says Use The Other's own
+    /// sentence, and a note that moved on — the paragraph changed, the note
+    /// answered or gone elsewhere — says so too, the way a drifted ⌘Z does.
+    func redoingLoudly(_ verb: MaughamNoteRedo, _ work: @MainActor () async throws -> Void) async {
+        do {
+            try await work()
+        } catch let refusal as PostureRefusal {
+            declineUndo(refusal.cause == .textNotPermitted ? .redoUseTheOtherText : refusal.undoDecline)
+        } catch let error as MaughamNoteError {
+            declineUndo(Self.redoDecline(verb, error))
+        } catch {
+            documentLog.error("Maugham note redo failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    static func redoDecline(_ verb: MaughamNoteRedo, _ error: MaughamNoteError) -> UndoDecline {
+        switch verb {
+        case .keepThis: return .redoKeepThis
+        case .reopen: return .redoReopenMaughamNote
+        case .useTheOther:
+            switch error {
+            case .alreadySettled: return .redoUseTheOtherAnswered
+            case .pageMovedOn, .unknownNote, .notSettled: return .redoUseTheOtherMoved
+            }
+        }
+    }
+
+    /// **Maugham's notes moved under a text write** (Task 7): Use The Other
+    /// and its ⌘Z change them by a typing line alone, which moves
+    /// `annotationsVersion` only where the piece already holds an annotation
+    /// line — so To resolve's live splice (keyed on it) would keep showing
+    /// a note that ceased, or miss one that came back. Moved here, once.
+    func noteMaughamNotesMoved() {
+        annotationsVersion &+= 1
     }
 }

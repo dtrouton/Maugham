@@ -105,7 +105,9 @@ struct MarginMarks: Equatable {
             if case .note(let note) = item, personIds.contains(note.annotation.id) { continue }
             switch ResolveFilter.source(of: item, localName: localName) {
             case .checks, .pass: ticks.insert(paragraphId)
-            case .mine, .questions, .others, .changes, .design, .compile: break
+            // A Maugham note draws nothing in the margin yet (told-not-silent
+            // plan 2, Task 7: its inline marker is not this task's).
+            case .mine, .questions, .others, .changes, .design, .compile, .maugham: break
             }
         }
         return MarginMarks(dots: dots, ticks: ticks)

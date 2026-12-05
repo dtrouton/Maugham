@@ -866,6 +866,7 @@ struct ResolvePane: View {
                                 ledgerText: ledgerText, wiring: wiring,
                                 noteVerbs: noteVerbs, taskVerbs: rowTaskVerbs,
                                 onJumpToTask: { go(.todo($0)) },
+                                onJumpToMaughamNote: { go(.maughamNote($0)) },
                                 isExpanded: $settledExpanded)
                         }
                         if !figureSettled.isEmpty {
@@ -1114,6 +1115,8 @@ struct ResolvePane: View {
                 todoRow(task, acting: acting, reorders: reorders)
             case .figureSourceChanged(let figureId, let docId, _):
                 figureSourceRow(item, figureId: figureId, docId: docId)
+            case .maughamNote(let entry):
+                maughamNoteRow(entry, acting: entry.docId == acting?.docId ? acting : nil)
             case .translationChange, .glossaryProposal, .designProposal, .compileProblem:
                 ResolveEditionRow(item: item, read: editionRead, verbs: editionVerbs ?? ResolveEditionVerbs(),
                                   authorVerbs: editionAuthorVerbs[ResolveEditionItems.authorKey(item)] ?? .none)
@@ -1160,6 +1163,39 @@ struct ResolvePane: View {
     }
 
     static let notThisTitle = "Not this"
+
+    /// **One of Maugham's notes** (told-not-silent plan 2, Task 7): its
+    /// answers through the open piece's `Document` only (`acting`, non-nil
+    /// exactly where this window may act on it), offered by that piece's
+    /// posture through the one door; its click goes to the paragraph as a
+    /// note row's does (`go`).
+    private func maughamNoteRow(_ entry: ProjectMaughamNote, acting: Document?) -> some View {
+        Self.maughamNoteRow(entry, acting: acting,
+                            posture: documentStore.posture(forDocId: entry.docId),
+                            verbs: noteVerbs, onJump: { go(.maughamNote(entry)) })
+    }
+
+    /// The row, built from its inputs — the Settled section mounts a kept
+    /// note through the same builder.
+    static func maughamNoteRow(_ entry: ProjectMaughamNote, acting: Document?, posture: Posture,
+                               verbs: ResolveNoteVerbs, onJump: @escaping () -> Void) -> MaughamNoteRow {
+        MaughamNoteRow(
+            note: entry.note,
+            verbs: MaughamNoteRowVerbs.decide(posture: posture, mayAct: acting != nil),
+            onJump: onJump,
+            onKeepThis: {
+                guard let acting else { return nil }
+                return await verbs.keepThis(acting, entry.note)
+            },
+            onUseTheOther: {
+                guard let acting else { return nil }
+                return await verbs.useTheOther(acting, entry.note)
+            },
+            onReopen: {
+                guard let acting else { return nil }
+                return await verbs.reopenMaughamNote(acting, entry.note)
+            })
+    }
 
     private func findingRow(_ item: ResolveItem, docId: String, finding: Diagnostic,
                             acting: Document?) -> some View {

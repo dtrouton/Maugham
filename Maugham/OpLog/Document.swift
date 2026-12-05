@@ -751,6 +751,16 @@ public final class Document {
         /// Maugham's notes (told-not-silent plan 2): Keep This's ⌘Z on a note
         /// no longer settled; Use The Other's on a paragraph changed since.
         case keepThis, useTheOther
+        /// Use The Other's ⌘Z refused by the text's doors — the stamp, or the
+        /// window's yield (Edit Anyway lifts it) — so it says neither "no
+        /// longer" nor "answer notes": it is the page's words it may not move.
+        case useTheOtherText
+        /// ⇧⌘Z of an answer to one of Maugham's notes, refused (Task 7): the
+        /// text's doors (`redoUseTheOtherText`), the paragraph moved on or its
+        /// record gone (`redoUseTheOtherMoved`), the note answered elsewhere
+        /// (`redoUseTheOtherAnswered`), Keep This's and Reopen's drift.
+        case redoUseTheOtherText, redoUseTheOtherMoved, redoUseTheOtherAnswered
+        case redoKeepThis, redoReopenMaughamNote
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -787,6 +797,18 @@ public final class Document {
                 "Couldn't undo Keep This on \(count) notes — they changed on another device."
             case .useTheOther:
                 "Couldn't undo Use The Other in \(count) paragraphs — they have changed since."
+            case .useTheOtherText:
+                "Couldn't undo Use The Other in \(count) paragraphs — this Mac can't change this text right now."
+            case .redoUseTheOtherText:
+                "Couldn't redo Use The Other in \(count) paragraphs — this Mac can't change this text right now."
+            case .redoUseTheOtherMoved:
+                "Couldn't redo Use The Other in \(count) paragraphs — they have changed since."
+            case .redoUseTheOtherAnswered:
+                "Couldn't redo Use The Other on \(count) notes — they were answered on another device."
+            case .redoKeepThis:
+                "Couldn't redo Keep This on \(count) notes — they changed on another device."
+            case .redoReopenMaughamNote:
+                "Couldn't redo reopening \(count) notes — they changed on another device."
             }
         }
 
@@ -820,6 +842,18 @@ public final class Document {
                 "Couldn't undo Keep This — the note changed on another device."
             case .useTheOther:
                 "Couldn't undo Use The Other — the paragraph has changed since."
+            case .useTheOtherText:
+                "Couldn't undo Use The Other — this Mac can't change this text right now."
+            case .redoUseTheOtherText:
+                "Couldn't redo Use The Other — this Mac can't change this text right now."
+            case .redoUseTheOtherMoved:
+                "Couldn't redo Use The Other — the paragraph has changed since."
+            case .redoUseTheOtherAnswered:
+                "Couldn't redo Use The Other — the note was answered on another device."
+            case .redoKeepThis:
+                "Couldn't redo Keep This — the note changed on another device."
+            case .redoReopenMaughamNote:
+                "Couldn't redo reopening the note — it changed on another device."
             }
         }
     }

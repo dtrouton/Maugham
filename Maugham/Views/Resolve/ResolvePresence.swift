@@ -440,6 +440,7 @@ final class ResolvePresenceReader {
 
     // What is held, per piece — replaced, never added to.
     private var notes: [String: [ProjectAnnotation]] = [:]
+    private var maughamNotes: [String: [ProjectMaughamNote]] = [:]
     private var tasks: [String: [WriterTask]] = [:]
     private var sequences: [String: [String]] = [:]
     private var paragraphs: [String: [String: String]] = [:]
@@ -571,8 +572,10 @@ final class ResolvePresenceReader {
                 // Open during this walk: its live or folded state stands.
                 guard !touched.contains(read.docId) else { continue }
                 switch read {
-                case .read(let docId, let docNotes, let docTasks, let sequence, let text, let token):
+                case .read(let docId, let docNotes, let docTasks, let sequence, let text, let token,
+                           let docMaughamNotes):
                     notes[docId] = docNotes.map { ProjectAnnotation(docId: docId, annotation: $0) }
+                    maughamNotes[docId] = docMaughamNotes.map { ProjectMaughamNote(docId: docId, note: $0) }
                     tasks[docId] = docTasks
                     sequences[docId] = sequence
                     paragraphs[docId] = text
@@ -682,6 +685,7 @@ final class ResolvePresenceReader {
 
     private func fold(_ docId: String, _ piece: ResolveLivePiece) {
         notes[docId] = piece.notes.map { ProjectAnnotation(docId: docId, annotation: $0) }
+        maughamNotes[docId] = piece.maughamNotes.map { ProjectMaughamNote(docId: docId, note: $0) }
         tasks[docId] = piece.todos
         sequences[docId] = piece.sequence
         paragraphs[docId] = piece.paragraphs
@@ -692,6 +696,7 @@ final class ResolvePresenceReader {
 
     private func forget(_ docId: String) {
         notes[docId] = nil
+        maughamNotes[docId] = nil
         tasks[docId] = nil
         sequences[docId] = nil
         paragraphs[docId] = nil
@@ -709,10 +714,12 @@ final class ResolvePresenceReader {
         guard !scope.docIds.isEmpty || scope.includesBookLevel else { return .empty }
         gathers += 1
         var annotations: [ProjectAnnotation] = []
+        var heldMaugham: [ProjectMaughamNote] = []
         var unreadableIds: [String] = []
         var heldTasks: [WriterTask] = []
         for docId in scope.docIds {
             annotations += notes[docId] ?? []
+            heldMaugham += maughamNotes[docId] ?? []
             heldTasks += tasks[docId] ?? []
             if unreadable.contains(docId) { unreadableIds.append(docId) }
         }
@@ -723,7 +730,8 @@ final class ResolvePresenceReader {
         let figureIds = Set((store.manifest.figures ?? []).map(\.id))
         unreadableIds += figureUnreadable.filter(figureIds.contains)
         let walk = ProjectAnnotationsSnapshot(annotations: annotations, unreadableDocIds: unreadableIds,
-                                              sequences: sequences, figureCells: figureCells)
+                                              sequences: sequences, figureCells: figureCells,
+                                              maughamNotes: heldMaugham)
         let liveFindings: ((String, (String) -> String?) -> [Diagnostic])? = diagnostics.map { diagnostics in
             { docId, currentText in diagnostics.live(docId: docId, currentText: currentText) }
         }

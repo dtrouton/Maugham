@@ -714,7 +714,7 @@ final class ResolvePresenceTests: XCTestCase {
         let late = try XCTUnwrap(walker.next())          // c002, c003
         let last = try XCTUnwrap(walker.next())          // c004, c005
         guard case .pieces(let reads) = last,
-              case .read(_, let c005Notes, _, _, _, let c005Token)? = reads.first(where: { $0.docId == book.ids[5] })
+              case .read(_, let c005Notes, _, _, _, let c005Token, _)? = reads.first(where: { $0.docId == book.ids[5] })
         else { return XCTFail("c005 is read in the last chunk") }
         XCTAssertEqual(c005Notes.count, 2, "premise: the read came after the write")
         XCTAssertNotEqual(c005Token, DerivedManuscriptCache.token(forDocId: book.ids[5], in: book.url),

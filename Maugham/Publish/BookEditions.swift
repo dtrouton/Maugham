@@ -36,7 +36,7 @@ enum BookEditions {
         return ProjectAnnotationsSnapshot(
             annotations: walk.annotations.filter { lists($0.annotation.language, removed: removed) },
             unreadableDocIds: walk.unreadableDocIds, sequences: walk.sequences,
-            figureCells: walk.figureCells)
+            figureCells: walk.figureCells, maughamNotes: walk.maughamNotes)
     }
 
     /// What a door into a removed edition says in the app.

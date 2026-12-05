@@ -20,6 +20,9 @@ enum ResolveSource: Hashable {
     case design
     /// The last compile's problems.
     case compile
+    /// Maugham's own notes (told-not-silent plan 2, Task 7): worked out from
+    /// the log, nobody's pass and nobody's hand.
+    case maugham
 }
 
 /// **What a key asks To resolve to show** (the old panes' shortcuts, now
@@ -53,6 +56,7 @@ enum ResolveFilter {
         // A figure's source moving on is no model's flag and nobody's note:
         // Others, so the margin never ticks it (`MarginMarks`).
         case .figureSourceChanged: return .others
+        case .maughamNote: return .maugham
         case .note(let note):
             let annotation = note.annotation
             if annotation.language != nil { return .questions }
@@ -64,6 +68,7 @@ enum ResolveFilter {
     }
 
     /// The chips: only sources with items in scope, in the column's order —
+    /// From Maugham (its group leads the list, so its chip leads the row),
     /// each pass in `passes` (`effectiveReviewPasses`) order, Mine, Checks,
     /// Questions, then an edition's Changes, Design and Compile, then Others. A pass id the manifest no longer lists still gets a
     /// chip, after the listed passes in first-appearance order, so its notes
@@ -78,7 +83,7 @@ enum ResolveFilter {
                 unlisted.append(source)
             }
         }
-        let order = passes.map { ResolveSource.pass($0.id) } + unlisted
+        let order = [ResolveSource.maugham] + passes.map { ResolveSource.pass($0.id) } + unlisted
             + [.mine, .checks, .questions, .changes, .design, .compile, .others]
         return order.filter { present.contains($0) }
     }

@@ -26,6 +26,9 @@ struct ResolveGroup: Identifiable, Equatable {
         case piece(docId: String)
         /// One figure's notes, titled by the figure.
         case figure(id: String)
+        /// **Maugham's open notes in scope** (told-not-silent plan 2, Task 7),
+        /// titled "From Maugham" — one group, always first, newest first.
+        case fromMaugham
     }
 
     let key: Key
@@ -39,6 +42,10 @@ struct ResolveGroup: Identifiable, Equatable {
 /// Book or Part. Pure; called once per refresh, never from a row (tripwire 4).
 ///
 /// Order, outermost first:
+/// - Every scope but an edition: From Maugham first, holding every open
+///   Maugham note the snapshot carries, newest first (`createdAt`, then id).
+///   It is a group by SOURCE, the one exception to grouping by place: what
+///   Maugham tells the writer is read as one list, before anything else.
 /// - `.piece`: the Book's to-dos (a screenplay's Book only), Whole chapter,
 ///   one group per paragraph in `sequence` order — or, for a screenplay
 ///   (`sceneIndex != nil`), Before the first scene then one group per scene —
@@ -57,6 +64,9 @@ struct ResolveGroup: Identifiable, Equatable {
 /// scope does not name (none should reach here) gets a piece group of its own
 /// after the scope's pieces.
 enum ResolveGrouping {
+
+    /// The From Maugham group's title.
+    static let fromMaughamTitle = "From Maugham"
 
     /// - Parameters:
     ///   - structure: the manifest's tree, for piece titles.
@@ -83,13 +93,17 @@ enum ResolveGrouping {
             return editionGroups(snapshot, scope: scope, structure: structure)
         }
 
-        // One pass: the Book's to-dos, each figure's notes, each piece's items.
+        // One pass: Maugham's notes, the Book's to-dos, each figure's notes,
+        // each piece's items.
+        var fromMaugham: [ProjectMaughamNote] = []
         var bookItems: [ResolveItem] = []
         var figureOrder: [String] = [], byFigure: [String: [ResolveItem]] = [:]
         var docOrder: [String] = [], byDoc: [String: [ResolveItem]] = [:]
         for item in snapshot.items {
             let docId = item.docId
-            if docId == ProjectStore.projectTasksDocId {
+            if case .maughamNote(let note) = item {
+                fromMaugham.append(note)
+            } else if docId == ProjectStore.projectTasksDocId {
                 bookItems.append(item)
             } else if DocumentClass.isFigureDocId(docId) {
                 if byFigure[docId] == nil { figureOrder.append(docId) }
@@ -101,6 +115,10 @@ enum ResolveGrouping {
         }
 
         var groups: [ResolveGroup] = []
+        if !fromMaugham.isEmpty {
+            groups.append(ResolveGroup(key: .fromMaugham, title: fromMaughamTitle,
+                                       items: newestFirst(fromMaugham).map(ResolveItem.maughamNote)))
+        }
         if !bookItems.isEmpty {
             groups.append(ResolveGroup(key: .bookLevel, title: "The book",
                                        items: ordered(bookItems, sequence: [])))
@@ -280,8 +298,10 @@ enum ResolveGrouping {
             case .todo(let task): todos.append(task)
             // An edition's own kinds are placed by `editionGroups`; any that
             // reach here keep the reader's order, after the notes.
+            // A Maugham note is placed by `groups` (From Maugham); any that
+            // reaches here keeps the reader's order too.
             case .translationChange, .glossaryProposal, .designProposal, .compileProblem,
-                 .figureSourceChanged:
+                 .figureSourceChanged, .maughamNote:
                 others.append(item)
             }
         }
@@ -301,6 +321,12 @@ enum ResolveGrouping {
             .sorted { ($0.element.priority, $0.offset) < ($1.element.priority, $1.offset) }
             .map { ResolveItem.todo($0.element) }
         return sortedNotes + others + findings + sortedTodos
+    }
+
+    /// Maugham's notes newest first: `createdAt`, then id (`MaughamNotes.derive`'s
+    /// own order, held across documents).
+    private static func newestFirst(_ notes: [ProjectMaughamNote]) -> [ProjectMaughamNote] {
+        notes.sorted { ($0.note.createdAt, $0.note.id, $0.docId) > ($1.note.createdAt, $1.note.id, $1.docId) }
     }
 
     /// The paragraph's text as the editor shows it; a placeholder when there

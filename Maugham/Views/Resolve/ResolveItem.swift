@@ -28,6 +28,12 @@ import MaughamCore
 /// its line's paragraph where the read holds the piece's text), the Book's
 /// when no piece does, the figure's own at its scope — until the pin is
 /// current again.
+///
+/// And one more (told-not-silent plan 2, Task 7): **one of Maugham's notes**
+/// — a version of a paragraph another device's change replaced without
+/// seeing it, worked out from the log (`MaughamNotes`), never written. It
+/// lasts until the writer answers it (Keep This settles it; Use The Other
+/// makes it cease), and lists only while open, in the From Maugham group.
 enum ResolveItem: Identifiable, Equatable {
     case note(ProjectAnnotation)
     case finding(docId: String, Diagnostic)
@@ -43,6 +49,8 @@ enum ResolveItem: Identifiable, Equatable {
     /// `docId`: the piece placing the figure; nil for an unused one (the
     /// Book's); the figure's own id at its own scope.
     case figureSourceChanged(figureId: String, docId: String?, paragraphId: String?)
+    /// An OPEN Maugham note on a piece (`ProjectAnnotationsSnapshot.maughamNotes`).
+    case maughamNote(ProjectMaughamNote)
 
     /// Kind-prefixed and document-qualified, so a note, a finding and a to-do
     /// never collide, nor two kinds' ids minted in two documents.
@@ -64,6 +72,7 @@ enum ResolveItem: Identifiable, Equatable {
                 + "\(problem.line.map(String.init) ?? "")/\(problem.message)"
         case .figureSourceChanged(let figureId, _, _):
             return "figure-source:\(docId)/\(figureId)"
+        case .maughamNote(let note): return "maugham:\(note.docId)/\(note.note.id)"
         }
     }
 
@@ -78,6 +87,7 @@ enum ResolveItem: Identifiable, Equatable {
         case .translationChange(let docId, _, _, _), .glossaryProposal(let docId, _, _, _):
             return docId
         case .figureSourceChanged(_, let docId?, _): return docId
+        case .maughamNote(let note): return note.docId
         case .designProposal, .compileProblem, .figureSourceChanged(_, nil, _):
             return ProjectStore.projectTasksDocId
         }
@@ -91,6 +101,7 @@ enum ResolveItem: Identifiable, Equatable {
         case .todo(let task): return task.anchor?.paragraphId
         case .translationChange(_, _, _, let departure): return departure.paragraphId
         case .figureSourceChanged(_, _, let paragraphId): return paragraphId
+        case .maughamNote(let note): return note.note.paragraphId
         case .glossaryProposal, .designProposal, .compileProblem: return nil
         }
     }
@@ -101,7 +112,7 @@ enum ResolveItem: Identifiable, Equatable {
         switch self {
         case .finding: return true
         case .note, .todo, .translationChange, .glossaryProposal, .designProposal,
-             .compileProblem, .figureSourceChanged: return false
+             .compileProblem, .figureSourceChanged, .maughamNote: return false
         }
     }
 }

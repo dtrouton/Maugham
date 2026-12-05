@@ -248,7 +248,8 @@ enum ResolveHead {
         items.contains { item in
             guard item.docId == docId else { return false }
             switch item {
-            case .note, .todo: return true
+            // A Maugham note's answers act through the open piece too.
+            case .note, .todo, .maughamNote: return true
             // A finding's Answer files a ruling; an edition's kinds act
             // through the round's record, the gate or the centre — none
             // needs the piece open.

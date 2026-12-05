@@ -22,6 +22,10 @@ enum ResolveSettled {
         /// The piece's archived to-dos — their one surface (shell plan 2
         /// Task 7 fix): an archived inline to-do's line is gone from the text.
         var archived: [WriterTask] = []
+        /// Maugham's notes the writer kept (told-not-silent plan 2, Task 7),
+        /// newest answer first — a settled one is always a kept one: Use The
+        /// Other leaves no note behind.
+        var kept: [MaughamNote] = []
     }
 
     /// Drawn only on the open piece, at a `.piece` scope.
@@ -92,6 +96,12 @@ enum ResolveSettled {
         ResolveTaskVerbs.bookTasks(store: store).filter { $0.status == .done }
     }
 
+    /// The kept ones of Maugham's notes, newest answer first.
+    static func kept(_ notes: [MaughamNote]) -> [MaughamNote] {
+        notes.filter { $0.status == .settled }
+            .sorted { ($0.answeredAt ?? $0.createdAt, $0.id) > ($1.answeredAt ?? $1.createdAt, $1.id) }
+    }
+
     /// The open piece's settled notes and done to-dos. Called only while the
     /// section is open; `withdrawnAnnotations()` walks the op log.
     @MainActor
@@ -104,7 +114,7 @@ enum ResolveSettled {
         let archived = document.tasks(filter: TaskFilter(
             scope: .document(docId: document.docId), statuses: [.archived]))
         return Contents(resolved: resolved, deleted: document.withdrawnAnnotations(), done: done,
-                        archived: archived)
+                        archived: archived, kept: kept(document.maughamNotes()))
     }
 }
 
@@ -121,6 +131,8 @@ struct ResolveSettledSection: View {
     let noteVerbs: ResolveNoteVerbs
     let taskVerbs: ResolveTaskVerbs
     let onJumpToTask: (WriterTask) -> Void
+    /// A kept Maugham note's click: its paragraph, as the list's row goes.
+    let onJumpToMaughamNote: (ProjectMaughamNote) -> Void
     @Binding var isExpanded: Bool
 
     var body: some View {
@@ -151,7 +163,7 @@ struct ResolveSettledSection: View {
     private var expanded: some View {
         let contents = ResolveSettled.contents(of: document)
         if contents.resolved.isEmpty && contents.deleted.isEmpty && contents.done.isEmpty
-            && contents.archived.isEmpty {
+            && contents.archived.isEmpty && contents.kept.isEmpty {
             Text("Nothing settled yet.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -166,6 +178,14 @@ struct ResolveSettledSection: View {
                     livePids: livePids, ledgerText: ledgerText, wiring: wiring)
                 Divider()
             }
+        }
+        // Maugham's notes the writer kept (Task 7): what was chosen, and
+        // Reopen where this piece's posture may settle notes.
+        ForEach(contents.kept) { note in
+            let entry = ProjectMaughamNote(docId: document.docId, note: note)
+            ResolvePane.maughamNoteRow(entry, acting: document, posture: posture,
+                                       verbs: noteVerbs, onJump: { onJumpToMaughamNote(entry) })
+            Divider()
         }
         if !contents.deleted.isEmpty {
             // RULING-34: the writer's withdrawn notes are findable here and

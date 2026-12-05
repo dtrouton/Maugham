@@ -63,8 +63,16 @@ public enum MaughamNotes {
         let digest = SHA256.hash(data: Data([docId, paragraphId, replaced, replacedBy]
             .joined(separator: "\n").utf8))
         let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return "mn-" + hex.prefix(26)
+        return idPrefix + hex.prefix(26)
     }
+
+    /// What every note's id begins with. An annotation's id is an op id (a
+    /// ULID, upper-case), so it never does.
+    public static let idPrefix = "mn-"
+
+    /// Whether `id` — a stet's or a reopen's `sourceAnnotationId` — names one
+    /// of Maugham's notes rather than an annotation.
+    public static func isNoteId(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
 
     /// One note per record in `state.replaced`. A note is settled when the
     /// latest honoured stet-or-reopen line naming its id

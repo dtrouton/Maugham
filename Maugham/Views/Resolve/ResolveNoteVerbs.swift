@@ -421,6 +421,65 @@ struct ResolveNoteVerbs {
         }
     }
 
+    // MARK: - One of Maugham's notes (told-not-silent plan 2, Task 7)
+    //
+    // Each answer acts through the open piece's `Document` (the row offers it
+    // only there, `MaughamNoteRowVerbs.decide`) and hands back what a refusal
+    // says, for the row to show under its answers — never a `try?`. None
+    // bumps `projectRefreshToken`: the `Document` moves `annotationsVersion`,
+    // which To resolve splices live.
+
+    /// **Keep This**: the version on the page stands; the note settles.
+    func keepThis(_ document: Document, _ note: MaughamNote) async -> String? {
+        await Self.answering { try await document.keepThis(noteId: note.id, undoManager: undoManager) }
+    }
+
+    /// **Use The Other**: the replaced version goes back on the page and the
+    /// note ceases. Asks the window's yield-aware door, as a suggestion's
+    /// Accept does (#79).
+    func useTheOther(_ document: Document, _ note: MaughamNote) async -> String? {
+        let mayWrite = mayWriteText(document)
+        return await Self.answering {
+            try await document.useTheOther(noteId: note.id, undoManager: undoManager, mayWrite: mayWrite)
+        }
+    }
+
+    /// **Reopen** a kept note: one reopen line, no text.
+    func reopenMaughamNote(_ document: Document, _ note: MaughamNote) async -> String? {
+        await Self.answering {
+            try await document.reopenMaughamNote(noteId: note.id, undoManager: undoManager)
+        }
+    }
+
+    /// Run one answer; nil when it landed, else the sentence its refusal says.
+    static func answering(_ act: () async throws -> Void) async -> String? {
+        do {
+            try await act()
+            return nil
+        } catch {
+            let sentence = maughamNoteRefusal(error)
+            documentLog.warning("Maugham note answer refused: \(sentence, privacy: .public)")
+            return sentence
+        }
+    }
+
+    /// **What a refused answer to one of Maugham's notes says.** A door's
+    /// refusal says its own sentence; the note's own refusals say what
+    /// moved. `.pageMovedOn` is ruling R4's line, word for word.
+    static func maughamNoteRefusal(_ error: Error) -> String {
+        guard let error = error as? MaughamNoteError else { return error.localizedDescription }
+        switch error {
+        case .pageMovedOn: return MaughamNoteRow.changedSinceLine
+        case .alreadySettled: return alreadyAnsweredLine
+        case .unknownNote: return noLongerThereLine
+        case .notSettled: return alreadyOpenLine
+        }
+    }
+
+    static let alreadyAnsweredLine = "This note has already been answered."
+    static let noLongerThereLine = "This note is no longer there."
+    static let alreadyOpenLine = "This note is already open."
+
     // MARK: - A note on a figure (report plan 9c-1 Task 7)
     //
     // A figure's notes have no `Document`: each answer goes to the figure's

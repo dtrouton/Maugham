@@ -44,8 +44,11 @@ enum ResolveChunkedWalk {
 
     /// One piece's read.
     enum PieceRead: Sendable {
+        /// `maughamNotes`: Maugham's notes on it, every status (told-not-silent
+        /// plan 2, Task 7) — the tree's mark counts an open one.
         case read(docId: String, notes: [Annotation], tasks: [WriterTask], sequence: [String],
-                  paragraphs: [String: String], token: DerivedManuscriptCache.Token)
+                  paragraphs: [String: String], token: DerivedManuscriptCache.Token,
+                  maughamNotes: [MaughamNote] = [])
         /// Its log would not read (RULING-54: named, never empty).
         case unreadable(docId: String)
         /// Held already, and nothing it was read from has moved.
@@ -53,7 +56,7 @@ enum ResolveChunkedWalk {
 
         var docId: String {
             switch self {
-            case .read(let docId, _, _, _, _, _), .unreadable(let docId), .unchanged(let docId): return docId
+            case .read(let docId, _, _, _, _, _, _), .unreadable(let docId), .unchanged(let docId): return docId
             }
         }
     }
@@ -174,7 +177,8 @@ enum ResolveChunkedWalk {
                         docId: docId, notes: read.notes,
                         tasks: ProjectStore.closedDocumentTasks(ops: read.ops, paragraphs: read.paragraphs,
                                                                 docId: docId),
-                        sequence: read.sequence, paragraphs: read.paragraphs, token: token))
+                        sequence: read.sequence, paragraphs: read.paragraphs, token: token,
+                        maughamNotes: read.maughamNotes))
                 }
                 position = end
                 return .pieces(reads)

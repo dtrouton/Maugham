@@ -261,6 +261,7 @@ struct ResolveFilterBar: View {
         case .changes: return TranslationVocabulary.toLookAt
         case .design: return "Design"
         case .compile: return "Compile"
+        case .maugham: return ResolveGrouping.fromMaughamTitle
         }
     }
 }

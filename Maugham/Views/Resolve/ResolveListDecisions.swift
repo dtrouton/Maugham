@@ -221,7 +221,8 @@ extension ResolvePane {
             live[docId] = ResolveLivePiece(
                 notes: doc.annotations(filter: AnnotationFilter(kinds: nil, statuses: nil)),
                 todos: doc.tasks(filter: TaskFilter(scope: .document(docId: docId), statuses: [.open])),
-                sequence: doc.sequence, paragraphs: doc.paragraphs)
+                sequence: doc.sequence, paragraphs: doc.paragraphs,
+                maughamNotes: doc.maughamNotes())
         }
         return live
     }
@@ -236,7 +237,7 @@ extension ResolvePane {
         guard !live.isEmpty else { return held }
         func isLive(_ item: ResolveItem) -> Bool {
             switch item {
-            case .note, .todo: return live[item.docId] != nil
+            case .note, .todo, .maughamNote: return live[item.docId] != nil
             case .finding, .translationChange, .glossaryProposal, .designProposal, .compileProblem,
                  .figureSourceChanged:
                 return false
@@ -247,9 +248,15 @@ extension ResolvePane {
                 .map { ResolveItem.note(ProjectAnnotation(docId: docId, annotation: $0)) }
         }
         var freshTodos = scope.docIds.flatMap { live[$0]?.todos ?? [] }.map(ResolveItem.todo)
+        var freshMaugham = scope.docIds.flatMap { docId in
+            (live[docId]?.maughamNotes ?? []).filter { $0.status == .open }
+                .map { ResolveItem.maughamNote(ProjectMaughamNote(docId: docId, note: $0)) }
+        }
         // An edition holds its language's questions and no to-do — the one
-        // predicate (`ResolveEditionItems.isQuestion`, review M13).
+        // predicate (`ResolveEditionItems.isQuestion`, review M13) — and none
+        // of Maugham's notes, which are about the source's text.
         if let language = scope.translationLanguage {
+            freshMaugham = []
             let isSource = scope.isSourceEdition
             freshNotes = isSource ? [] : freshNotes.filter { item in
                 guard case .note(let note) = item else { return false }
@@ -266,7 +273,7 @@ extension ResolvePane {
             if let piece = live[docId] { text = piece.paragraphs }
         case .pieces, .figure, .edition, .elsewhere, .outside: break
         }
-        return ResolveSnapshot(items: freshNotes + kept + freshTodos, sequences: sequences,
+        return ResolveSnapshot(items: freshMaugham + freshNotes + kept + freshTodos, sequences: sequences,
                                paragraphText: text,
                                unreadableDocIds: held.unreadableDocIds.filter { live[$0] == nil })
     }
@@ -538,7 +545,8 @@ extension ResolvePane {
         case .note:
             return ResolveFilter.source(of: item, localName: localName) == .checks
                 ? fromTheCheckCaption : nil
-        case .todo, .figureSourceChanged: return nil
+        // A Maugham note's row says what it is itself (`MaughamNoteRow`).
+        case .todo, .figureSourceChanged, .maughamNote: return nil
         }
     }
 
@@ -661,4 +669,7 @@ struct ResolveLivePiece: Equatable {
     let todos: [WriterTask]
     let sequence: [String]
     let paragraphs: [String: String]
+    /// Maugham's notes on the piece, every status (`Document.maughamNotes()`,
+    /// memoised on the log): the open ones list in From Maugham.
+    var maughamNotes: [MaughamNote] = []
 }
