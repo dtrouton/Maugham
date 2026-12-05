@@ -391,6 +391,106 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
+    // MARK: - Ruling R7: typed on top through the whole lineage (final review I1)
+
+    /// RULING-70's example with pauses: the desktop (Edit Anyway, it saw the
+    /// laptop's "XA") saves `bursts` bursts on top of "XA", each starting
+    /// from the one before; the laptop's line ("X" → "XA") saves after them.
+    private func burstsOnTop(_ bursts: Int) -> [Op] {
+        var ops = [line(1, .bootstrap, changes: [("pppp", nil, "X")], seq: ["pppp"], created: ["pppp"])]
+        var standing = "XA"
+        for b in 0..<bursts {
+            let next = standing + "B"
+            ops.append(line(2 + b, device: "mac-b", changes: [("pppp", standing, next)]))
+            standing = next
+        }
+        ops.append(line(2 + bursts, changes: [("pppp", "X", "XA")]))
+        return ops
+    }
+
+    private func assertEveryOrderDerives(_ ops: [Op], file: StaticString = #filePath, line: UInt = #line) {
+        for derive in both {
+            let want = derive(ops)
+            for rotation in 1..<ops.count {
+                let shuffled = Array(Array(ops[rotation...] + ops[..<rotation]).reversed())
+                XCTAssertEqual(derive(shuffled), want, "rotation \(rotation)", file: file, line: line)
+                XCTAssertEqual(derive(Array(ops[rotation...] + ops[..<rotation])), want,
+                               "rotation \(rotation), forward", file: file, line: line)
+            }
+        }
+    }
+
+    func test_R7_twoBurstsOnTopStandThoughTheOtherSavedLater() {
+        let ops = burstsOnTop(2)
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "XABB"])
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.latestChange, ["pppp": u(3)], "the laptop's line changed nothing")
+        }
+        assertEveryOrderDerives(ops)
+    }
+
+    func test_R7_threeBurstsOnTopStandThoughTheOtherSavedLater() {
+        let ops = burstsOnTop(3)
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "XABBB"])
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.latestChange, ["pppp": u(4)])
+        }
+        assertEveryOrderDerives(ops)
+    }
+
+    /// The laptop's line sorts between the two bursts: skipped, then the
+    /// second burst builds on the first as always.
+    func test_R7_theOtherSavedBetweenTheBurstsIsSkippedToo() {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "X")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, device: "mac-b", changes: [("pppp", "XA", "XAB")]),
+                   line(3, changes: [("pppp", "X", "XA")]),
+                   line(4, device: "mac-b", changes: [("pppp", "XAB", "XABB")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "XABB"])
+            XCTAssertEqual(s.replaced, [])
+        }
+        assertEveryOrderDerives(ops)
+    }
+
+    /// A restore in the middle breaks the chain: what stands after it was not
+    /// typed on top of "XA", so the laptop's line is a real collision.
+    func test_R7_aRestoreBreaksTheChain() {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "X")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, device: "mac-b", changes: [("pppp", "XA", "XAB")]),
+                   line(3, .checkpointRestore, device: "mac-b", changes: [("pppp", "XAB", "Y")]),
+                   line(4, device: "mac-b", changes: [("pppp", "Y", "YB")]),
+                   line(5, changes: [("pppp", "X", "XA")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "XA"])
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "YB", replaced: u(4),
+                                replacedBy: u(5), replacingText: "XA")
+            ])
+        }
+        assertEveryOrderDerives(ops)
+    }
+
+    /// An untold line in the middle breaks it the same way.
+    func test_R7_anUntoldLineBreaksTheChain() {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "X")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, device: "mac-b", changes: [("pppp", "XA", "XAB")]),
+                   line(3, device: "phone", changes: [("pppp", "XAB", "XABP")], rule: 2),
+                   line(4, device: "mac-b", changes: [("pppp", "XABP", "XABPB")]),
+                   line(5, changes: [("pppp", "X", "XA")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.paragraphs, ["pppp": "XA"])
+            XCTAssertEqual(s.replaced.map(\.replacedText), ["XABPB"])
+        }
+        assertEveryOrderDerives(ops)
+    }
+
     /// A removal that saw the version typed on top covers the paragraph,
     /// the skipped change notwithstanding; one witnessing the skipped
     /// change's words covers nothing (keep, never lose).

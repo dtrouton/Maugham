@@ -63,8 +63,10 @@ final class DeriveCost {
 ///   the standing visible text records the standing words as replaced
 ///   (`ReplacedVersion`) and lapses an open record whose words are its
 ///   `prior`. If the standing words were typed on top of the change's own
-///   (their writer's `prior` is its `next`, RULING-70 amended), the change
-///   is not applied and records nothing. A change applied over replaced
+///   (its `next` is in the standing text's lineage: the texts it descends
+///   from through an unbroken chain of told typing or accept changes, each
+///   but the first starting from the then-standing text; RULING-70 amended,
+///   ruling R7), the change is not applied and records nothing. A change applied over replaced
 ///   words that stand again drops their record, unless it puts the
 ///   replacing version back (ruling R6: a later act replaced them; any line
 ///   kind or rule). At the end, records for non-members, or whose words
@@ -178,10 +180,16 @@ struct ParagraphMembership {
     private var oldGaveText: [Bool] = []
     /// An old line gave it text before any old order line.
     private var oldTextBeforeAnyOrder: [Bool] = []
-    /// The visible `prior` of the change that wrote the standing visible
-    /// text, when that change was on a told-rule typing or accept line (nil
-    /// otherwise): what the standing version was typed on top of.
-    private var writerPrior: [String?] = []
+    /// **What the standing visible text was typed on top of** (ruling R7):
+    /// the visible texts it descends from through an unbroken chain of
+    /// told-rule typing or accept changes, oldest first. A told change whose
+    /// `prior` is the standing text extends the chain with it; one whose
+    /// `prior` is not (it was typed on top of words that never stood here
+    /// yet, or applied over a collision) starts it with that `prior`; any
+    /// other write that changes the visible text (an untold line, a restore,
+    /// a revert, a change with no `prior`) empties it. The strings are the
+    /// changes' own visible `prior`s (shared with the op's text where plain).
+    private var lineage: [[String]] = []
     /// Versions replaced unseen and not lapsed, by slot (`ReplacedVersion`).
     /// `visible` is the replaced words', `replacing` the replacing change's.
     private var open: [Int: [(record: ReplacedVersion, visible: String, replacing: String)]] = [:]
@@ -230,7 +238,8 @@ struct ParagraphMembership {
         position += 1
         if isReMint { return foldReMint(op, appliesToManuscript: appliesToManuscript) }
         let step2 = op.orderRule != nil
-        let told = appliesToManuscript && (op.orderRule ?? 0) >= Op.toldOrderRule
+        let toldRule = (op.orderRule ?? 0) >= Op.toldOrderRule
+        let told = appliesToManuscript && toldRule
             && (op.kind == .typingBurst || op.kind == .claudeAccept)
 
         if appliesToManuscript {
@@ -255,7 +264,7 @@ struct ParagraphMembership {
                 }
                 // An alias's slot is its root's: the change lands there.
                 let k = foldText(change.next, of: change.paragraphId, at: op.opId, visible: known,
-                                 writerPrior: priorVisible)
+                                 writerPrior: priorVisible, toldRule: toldRule)
                 if step2 {
                     step2TextAt[k] = position
                 } else {
@@ -308,10 +317,10 @@ struct ParagraphMembership {
     /// words that stand, an open record whose words are its `prior` lapses
     /// (its writer had them). Then, unless the change removes the words or
     /// restates them: if the standing version was typed on top of this
-    /// change's words (its writer's visible `prior` is them, RULING-70
-    /// amended) the answer names the slot and the change is not applied;
-    /// otherwise the standing words are recorded as replaced. Also answers
-    /// the change's visible text when it computed it, else `visible`.
+    /// change's words (they are in its `lineage`: RULING-70 amended, ruling
+    /// R7, any depth) the answer names the slot and the change is not
+    /// applied; otherwise the standing words are recorded as replaced. Also
+    /// answers the change's visible text when it computed it, else `visible`.
     private mutating func noteReplaced(
         by change: Op.ParagraphChange, prior priorVisible: String, in opId: String, visible: String?
     ) -> (visible: String?, typedOnTop: Int?) {
@@ -321,7 +330,7 @@ struct ParagraphMembership {
         open[k]?.removeAll { $0.visible == priorVisible }
         let next = visible ?? Deriver.visibleText(change.next)
         guard !next.isEmpty && next != standing else { return (next, nil) }
-        if writerPrior[k] == next { return (next, k) }
+        if lineage[k].contains(next) { return (next, k) }
         let record = ReplacedVersion(
             paragraphId: ids[k], replacedText: texts[k], replaced: latest[k],
             replacedBy: opId, replacingText: change.next)
@@ -338,14 +347,16 @@ struct ParagraphMembership {
     /// Applies one text change; answers the paragraph's slot. `visible`,
     /// when the pre-pass already computed it, saves computing it again.
     /// `writerPrior` is the change's visible `prior` on a told-rule typing or
-    /// accept line, kept beside `latest`.
+    /// accept line (it extends or starts `lineage`); `toldRule` is the line's
+    /// order rule at `Op.toldOrderRule` or above (ruling R9).
     private mutating func foldText(
-        _ next: String, of pid: String, at opId: String, visible: String?, writerPrior prior: String? = nil
+        _ next: String, of pid: String, at opId: String, visible: String?, writerPrior prior: String? = nil,
+        toldRule: Bool = false
     ) -> Int {
         guard let k = slot[pid] else {
             // An alias: whenever its line sorts, it lands on the root's slot.
             if let o = alias[pid] {
-                let k = foldText(next, of: o, at: opId, visible: visible, writerPrior: prior)
+                let k = foldText(next, of: o, at: opId, visible: visible, writerPrior: prior, toldRule: toldRule)
                 slot[pid] = k
                 return k
             }
@@ -355,7 +366,7 @@ struct ParagraphMembership {
             texts.append(next)
             visibles.append(visible ?? Deriver.visibleText(next))
             latest.append(opId)
-            writerPrior.append(prior)
+            lineage.append(prior.map { [$0] } ?? [])
             step2TextAt.append(-1)
             oldGaveText.append(false)
             oldTextBeforeAnyOrder.append(false)
@@ -372,9 +383,13 @@ struct ParagraphMembership {
                 let standing = visibles[k]
                 open[k]!.removeAll { $0.visible == standing && $0.replacing != v }
             }
+            if let prior {
+                if prior == visibles[k] { lineage[k].append(prior) } else { lineage[k] = [prior] }
+            } else {
+                lineage[k].removeAll()
+            }
             visibles[k] = v
             latest[k] = opId
-            writerPrior[k] = prior
         }
         return k
     }
@@ -418,7 +433,8 @@ struct ParagraphMembership {
                 // (clock skew): that line's words stand.
                 k = existing
             } else {
-                k = foldText(text, of: id, at: op.opId, visible: nil)
+                k = foldText(text, of: id, at: op.opId, visible: nil,
+                             toldRule: (op.orderRule ?? 0) >= Op.toldOrderRule)
             }
             if step2 {
                 if mintedHere.contains(id) { markedCreated.insert(id) }

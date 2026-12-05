@@ -277,6 +277,20 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                        "built on, not replaced: no note on any Mac \(settledNotes)")
     }
 
+    /// Case 1 with B's typing flushed in TWO bursts before A's: B typed on top
+    /// of A's version and then on top of its own first burst; B's latest
+    /// stands with no note (ruling R7: typed on top through the whole chain,
+    /// final review I1).
+    func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs_bFlushedTwice() async throws {
+        let (report, pages) = try await adjacentSwap(.bFlushedTwiceFirst)
+        XCTAssertEqual(report.violations, [], "ruling R7: B's two bursts, typed on top of A's version, stand")
+        for (_, page) in pages {
+            XCTAssertEqual(page, ["Ex.", "Aitch two. [a2]", "Aitch one. [a1] [b1] [b2]", "Why."])
+        }
+        XCTAssertEqual(settledNotes.mapValues(\.count), pages.mapValues { _ in 0 },
+                       "built on, not replaced: no note on any Mac \(settledNotes)")
+    }
+
     /// Control: the same script with A's burst stamped first. B's version,
     /// written last over A's, stands.
     func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs_aFlushedFirst() async throws {
@@ -329,7 +343,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         }
     }
 
-    private enum SwapTiming { case bPending, bFlushedFirst, aFlushedFirst }
+    private enum SwapTiming { case bPending, bFlushedFirst, bFlushedTwiceFirst, aFlushedFirst }
 
     private func adjacentSwap(_ timing: SwapTiming) async throws -> (PageOracle.Report, [String: [String]]) {
         let rig = try await SyncRig.book("Ex.\n\nAitch one.\n\nAitch two.\n\nWhy.", prefix: "ToldNotSilentN1Swap")
@@ -358,6 +372,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         case .bFlushedFirst:
             try await b.flush()
             try await a.flush()
+        case .bFlushedTwiceFirst:
+            try await b.flush()
+            oracle.type(on: b, "Aitch one. [a1] [b1]", "Aitch one. [a1] [b1] [b2]")
+            try await b.flush()
+            try await a.flush()
         case .aFlushedFirst:
             try await a.flush()
             try await b.flush()
@@ -371,7 +390,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             let bLine = ops.last { $0.device == b.device && $0.kind == .typingBurst }
             let aLine = ops.last { $0.device == a.device && $0.kind == .typingBurst }
             XCTAssertEqual(bLine?.changes.map(\.paragraphId), [copyId], "premise: B's line is under its copy id")
-            XCTAssertEqual((bLine?.opId ?? "") < (aLine?.opId ?? ""), timing == .bFlushedFirst,
+            XCTAssertEqual((bLine?.opId ?? "") < (aLine?.opId ?? ""), timing != .aFlushedFirst,
                            "premise: which burst is stamped first")
         }
         try await b.merge()
