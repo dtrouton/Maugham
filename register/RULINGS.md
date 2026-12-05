@@ -742,7 +742,7 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *revisit when:* the notes turn out to be frequent; merging edits that do not touch was the option kept for later.
 
-*status:* Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.
+*status:* Built on the Mac as of 2026-12-05; the phone and MCP are not.
 
 ### RULING-71 — a chapter whose history has not arrived is read, not written (RULING-20's family)  `RATIFIED_FROM_OPTIONS`
 
@@ -784,7 +784,7 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
   - Whether the writer's answer needs a new line kind, and so a paired phone release, is unverified.
   - The locked chapter of RULING-71 is a state of the chapter, not a note.
 
-*status:* Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.
+*status:* Built on the Mac as of 2026-12-05; the phone and MCP are not.
 
 *the phone:* Denver, 2026-12-04 ("yeah this is fine" to the agent's split): the phone shows every note from Maugham and offers the answers that change no text (Keep This, Keep Both). An answer that changes text says to open it on a Mac. Use The Other may come to the phone in a later release, behind the same fresh-read guard as Accept. Remove This One stays on the Mac.
 
@@ -850,10 +850,10 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-67** `test` — DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves + ParagraphMembershipTests.test_aMarkedCreationNotHandedLeavesThoughTypedIn + test_anOldCreationNotHandedLeavesThoughTypedIn (core, step 2's trusted creation)
 - **RULING-68** `test` — ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core) + ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack + MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt
 - **RULING-69** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
-- **RULING-70** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
+- **RULING-70** `test` — ReplacedVersionTests (core: the fold records the version a told-rule change replaced unseen; lapse, R5, R6, the typed-on-top exception, old logs record nothing) + MergeTypingTests.test_load_typingInAParagraphTheMergeChanged + test_aMergeUnderTypingWritesNothing (the merge keeps the `prior` the writer typed over and writes no line of its own) + ToldNotSilentPropertyTests.test_sameParagraph_isTold (97 notes) + test_typingUnderASync_isTold (77) + test_editAnywayAhead_nothingLeavesThePage (2). Mac only: the phone's lines carry no order rule, so a phone Accept over an unsynced Mac edit is still silent (M9-OL-032).
 - **RULING-71** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
 - **RULING-72** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
-- **RULING-73** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
+- **RULING-73** `test` — MaughamNotesTests (core: worked out, id the same on every device, a stet settles and a reopen opens, deriving writes nothing) + MaughamNoteAnswerTests (a sync writes no line; Keep This, Use The Other, their ⌘Z, the refusals) + ResolveMaughamNotesTests (the From Maugham group, its counts and answers' offers). Mac only: the phone shows no note and MCP reads none (M9-OL-033).
 
 ## Principles — how to judge, not what to decide
 

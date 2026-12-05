@@ -1442,7 +1442,7 @@
         "provenance_note": "Ruled in conversation from options the agent wrote, with a recommendation, which Denver accepted. The option text and examples are the agent's: RULING-25's weaker basis, not a verbatim ruling. Where this basis is decisive for a new case, ask.",
         "mechanism_note": "Each change line already carries the text the paragraph held before it (`Op.ParagraphChange.prior`), so a change made without seeing another is detectable from the log, not guessed from wording. Verify against the fold before relying on it: step 2's Task 2 check found `prior` nil on some non-mints and non-nil on some mints. The built-on test is the same comparison in the other direction: one change's `prior` equals the other change's `next`. It is exact: if the first writer typed on before saving, neither version holds the other and the statement applies.",
         "revisit_when": "the notes turn out to be frequent; merging edits that do not touch was the option kept for later.",
-        "status": "Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/."
+        "status": "Built on the Mac as of 2026-12-05; the phone and MCP are not."
       },
       "RULING-71": {
         "family": "a chapter whose history has not arrived is read, not written (RULING-20's family)",
@@ -1483,7 +1483,7 @@
           "Whether the writer's answer needs a new line kind, and so a paired phone release, is unverified.",
           "The locked chapter of RULING-71 is a state of the chapter, not a note."
         ],
-        "status": "Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/.",
+        "status": "Built on the Mac as of 2026-12-05; the phone and MCP are not.",
         "the_phone": "Denver, 2026-12-04 (\"yeah this is fine\" to the agent's split): the phone shows every note from Maugham and offers the answers that change no text (Keep This, Keep Both). An answer that changes text says to open it on a Mac. Use The Other may come to the phone in a later release, behind the same fresh-read guard as Accept. Remove This One stays on the Mac."
       }
     },
@@ -2389,8 +2389,8 @@
         "note": "Ruled 2026-12-04, not built. No pin yet; the design names them."
       },
       "RULING-70": {
-        "mechanism": "prose",
-        "note": "Ruled 2026-12-04, not built. No pin yet; the design names them."
+        "mechanism": "test",
+        "note": "ReplacedVersionTests (core: the fold records the version a told-rule change replaced unseen; lapse, R5, R6, the typed-on-top exception, old logs record nothing) + MergeTypingTests.test_load_typingInAParagraphTheMergeChanged + test_aMergeUnderTypingWritesNothing (the merge keeps the `prior` the writer typed over and writes no line of its own) + ToldNotSilentPropertyTests.test_sameParagraph_isTold (97 notes) + test_typingUnderASync_isTold (77) + test_editAnywayAhead_nothingLeavesThePage (2). Mac only: the phone's lines carry no order rule, so a phone Accept over an unsynced Mac edit is still silent (M9-OL-032)."
       },
       "RULING-71": {
         "mechanism": "prose",
@@ -2401,8 +2401,8 @@
         "note": "Ruled 2026-12-04, not built. No pin yet; the design names them."
       },
       "RULING-73": {
-        "mechanism": "prose",
-        "note": "Ruled 2026-12-04, not built. No pin yet; the design names them."
+        "mechanism": "test",
+        "note": "MaughamNotesTests (core: worked out, id the same on every device, a stet settles and a reopen opens, deriving writes nothing) + MaughamNoteAnswerTests (a sync writes no line; Keep This, Use The Other, their ⌘Z, the refusals) + ResolveMaughamNotesTests (the From Maugham group, its counts and answers' offers). Mac only: the phone shows no note and MCP reads none (M9-OL-033)."
       }
     }
   },

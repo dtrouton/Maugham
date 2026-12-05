@@ -251,13 +251,33 @@
   "violation_or_enhancement": "neither — born with the fix"
  },
  {
+  "claim_id": "M9-OL-032",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-70",
+  "clause_that_reaches_it": "When two devices change the same paragraph without having seen each other's change, the page shows the later edit, and the replaced version waits for the writer on that paragraph ... When one version was typed on top of the other (the text its writer was looking at is exactly the other version), its writer had seen the other: it stands, whichever was saved later, and no note is raised",
+  "why_in_scope": "The claim is the rule that decides, for two changes to one paragraph, which stands and whether the other is kept for the writer; the statement and its amendment are exactly that case, and 'without having seen' is read from each change's `prior`, the text its writer saw.",
+  "intent_expressed_when": "contemporaneous — RULING-70 was ruled, and amended, for this design",
+  "call_path": "two Macs change one paragraph apart → each burst carries its `prior` (a merge keeps it, M9-OL-028) → the lines sync → Deriver.derive (ParagraphMembership's told rule) applies the later and records the earlier → MaughamNotes → To resolve",
+  "violation_or_enhancement": "neither — born with the fix; the phone's half is not built (see the claim's Not claimed)"
+ },
+ {
+  "claim_id": "M9-OL-033",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-73",
+  "clause_that_reaches_it": "What RULING-69, RULING-70 and RULING-72 owe the writer arrives as a note from Maugham on the paragraph, in To resolve, on every device. The note is worked out from the history and is never written during a sync; only the writer's answer to it is written.",
+  "why_in_scope": "The claim is the note's whole lifecycle for RULING-70's case: worked out, never written by a sync, shown in To resolve, answered only by the writer. 'On every device' is met on the Mac only; the phone shows nothing yet, which the claim says it does not claim.",
+  "intent_expressed_when": "contemporaneous — RULING-73 was ruled for this design",
+  "call_path": "a collision M9-OL-032 records → Document.maughamNotes() (closed pieces: ProjectStore.readClosedDocument) → To resolve's From Maugham group → Keep This / Use The Other / Reopen",
+  "violation_or_enhancement": "neither — born with the fix; the phone's surface is owed (RULING-73's 'on every device')"
+ },
+ {
   "_summary": {
-   "reached": 23,
-   "complies": 23,
+   "reached": 25,
+   "complies": 25,
    "violates": 0,
    "no_ruling": 4,
-   "total": 27,
-   "coverage": "85%",
+   "total": 29,
+   "coverage": "86%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -294,6 +314,12 @@
      "M9-OL-002",
      "M9-OL-008",
      "M9-OL-014"
+    ],
+    "RULING-70": [
+     "M9-OL-032"
+    ],
+    "RULING-73": [
+     "M9-OL-033"
     ],
     "RULING-8": [
      "M9-OL-005"
