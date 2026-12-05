@@ -69,14 +69,14 @@ Every file in `Maugham/OpLog/` appears once.
 - **Paragraph ids are four characters from `0123456789abcdefghjkmnpqrstvwxyz`**; task anchors six, as `<!--t-XXXXXX-->` only. In-memory APIs accept any string, so a test that crosses the `.md` boundary (Bootstrap, `RenderFilter` against parsed comments) must use alphabet ids or `ParagraphID.mint()`/`TaskAnchorID.mint()` (tripwire 8). Production mints with `mintUnique(excluding:)` (tripwire 23).
 
 ### Merge / derive resolution contract
-- **Two devices with identical logs derive identical text, whatever the load order.** `OpLogStore.mergeSortedDedup` sorts on the total order `(opId, canonicalEncoding)` and keeps the first per opId; `load` and `loadSyncMerged` both use it.
+- **Two devices with identical logs derive identical text, whatever the load order.** `OpLogStore.mergeSortedDedup` sorts on the total order `(opId, canonicalEncoding)` and keeps the first per opId, for `load` and `loadSyncMerged`.
 - **`Deriver.derive` and `deriveWithSequenceFallback` sort by the same order themselves**. `derive(ops:upTo:)` is the exception and must NOT re-sort: a cursor state is a timeline prefix.
-- **A merge flushes nothing first; bursts wait for it.** Pending text stands over it, rebased (`rebasedOrder`).
+- **A merge flushes nothing first; bursts wait for it.** Pending text stands over it, rebased (`rebasedOrder`), its `prior` kept.
 - **A same-opId pair with divergent payloads is a corruption signal.** The merge picks a deterministic survivor.
-- **A pipe table is one paragraph, so two devices' edits to it merge whole-table (last writer wins)** (ADR 0033 §4). A table figure merges per cell.
-- **`Op.at` is display-only.** Resolution is by opId; never put a wall-clock comparison in merge or derive.
-- **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`order_rule` 3, `Op.currentOrderRule`); witnesses come from `Document.removals`, the one door. Bursts carry `sequence` only after an ordering change.
-- **`ToldNotSilentPropertyTests` checks RULING-69**: generated multi-Mac histories, judged by `PageOracle`; two strict pins await RULING-70.
+- **A pipe table is one paragraph, so two devices' edits to it collide whole-table** (ADR 0033 §4). A table figure merges per cell.
+- **`Op.at` is display-only**: resolve by opId, never by a wall-clock comparison in merge or derive.
+- **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`Op.currentOrderRule`); witnesses come from `Document.removals`, the one door. Bursts carry `sequence` only after an ordering change.
+- **Of two edits to one paragraph one stands; the other is a Maugham note, not an `Annotation`** (RULING-70, the told rule): never add one to `annotations()`. `ToldNotSilentPropertyTests` checks RULING-69.
 - **First bootstrap wins** the order; later ones' changes are kept, aliased onto the originals in a step-2 log (`ReMintPlan`, ADR 0019).
 
 ### Typing, the pending file and close
@@ -143,7 +143,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **The sentence is acknowledged per device per record**: both panes ask `SetAsideAcknowledgement.unacknowledged` and neither restates the filter (census in `SetAsideAcknowledgementTests`). Nothing under `.maugham/conflicts/` is touched; `SetAsideRecordsDisclosure` lists every record, declares its own ideal width and truncates rows in the middle.
 - **History's held line has the pane's one control**: `HistoryPane.pendingNotice`'s **Admit…** posts a forced `.maughamAdmissionRequested` (the sheet is the window's, not the column's); `joinedChainNotice` states the chain this Mac is on, absent when it is its own root.
 - **Held counts that carry a noun read `OpLogProvenance.pendingOpLines`** (`pendingByDevice`'s total), so History and the admission sheet show one number; line tallies (`pendingLines`) count seals and are not for sentences. A held span that is only a seal draws nothing.
-- **The production load door names an actor**: `Document.load(url:actor:session:presenter:)` takes a `DeviceActor` — `.author` for the editor and the writer's automations, `.assistant` for MCP, `.translator` for the pipeline and `write_translation`, `.maugham` for the task rebalance. If a sentinel returns, the list is a grep and never a sentence. The `device: String` overloads are internal and test-only (tripwire 38, `TripwireGrepTests.test_noDeviceStringAtAProductionDocumentLoad`).
+- **The production load door names an actor**: `Document.load(url:actor:session:presenter:)` takes a `DeviceActor` — `.author` for the editor and the writer's automations, `.assistant` for MCP, `.translator` for the pipeline and `write_translation`, `.maugham` for the task rebalance. The `device: String` overloads are internal and test-only (tripwire 38, `TripwireGrepTests.test_noDeviceStringAtAProductionDocumentLoad`).
 
 ### The register and trust
 - **Nothing here refuses to open a manuscript, and the writer's own words are never what is held.** A device record names its own author actor (`actors["author"] == device`); under labels-only a person is a device's author key.
@@ -191,9 +191,9 @@ Every file in `Maugham/OpLog/` appears once.
   - **the pending file** — not folded and not read (`PendingBuffer.fileNameIfOnDisk`). `Document.mayWriteThePendingFile` is ONE expression at four sites (autosave mirror, burst clear, failed-flush re-persist, the clean clear after `isClosed`; prose rule, uncounted by census); the burst only `forgetEmitted`. The writer hears through `PendingRecoveryFailure`.
   - **task anchors** — no mint, no `taskCreate`; the rebalance is guarded on the `.maugham` key's own row.
 - **The writer's-hand automation**, `sweepOrphanedAnnotations`, signs as the author through `appendLifecycleOp(automation:)`, skipped where not permitted (`AutomationNotPermitted`).
-- **Every disposition mutator asks the stamp first** (`requireDispositionPermitted`) and throws `Document.PostureRefusal` before writing; a refused undo or redo says so (`refusingLoudly` → `UndoDecline.notPermitted`). **A suggestion's accept and revert also ask the host's `mayWrite` closure**, forwarded into every text-writing re-entry; refusal is `UndoDecline.suggestionNotPermitted`. A textless accept never asks it; a windowless caller passes nil. A refused press is said through the notice channel, never swallowed by `try?`.
+- **Every disposition mutator asks the stamp first** (`requireDispositionPermitted`) and throws `Document.PostureRefusal` before writing; a refused undo or redo says so (`refusingLoudly` → `UndoDecline.notPermitted`). **A suggestion's accept and revert, and Use The Other, also ask the host's `mayWrite` closure**, forwarded into every text-writing re-entry; a suggestion's refusal is `UndoDecline.suggestionNotPermitted`. A textless accept never asks it; a windowless caller passes nil. A refused press is said through the notice channel, never swallowed by `try?`.
 - **A reopen is judged by what it undoes**: against the withdrawal it undoes by ownership (`AnnotationOwnership.mayAmend`), otherwise as a disposition (`mayDispose`), through `AnnotationAmendments`; the Mac door uses `requireRestoreHonoured` or `requireDispositionPermitted` with `dispositionProbe`. Restore follows who deleted the note, by key (`Document.restoreStanding`), never by the display name (`WithdrawnAnnotation.withdrawnBy`).
-- **A Restore beaten only by order refuses with `PostureRefusal.Cause.deletedAgainElsewhere`**, decided by re-deriving over the whole mirror plus a probe reopen sorting last. Do NOT go back to dropping later-sorting withdrawals. The probe is never appended. `restoreStandingMemo` is cleared by `invalidateRestoreStandingMemo()` at every site that assigns or appends `_opLogMirror` or assigns `annotationAmendments` (census in `DocumentAmendmentOwnershipTests`).
+- **A Restore beaten only by order refuses with `PostureRefusal.Cause.deletedAgainElsewhere`**, decided by re-deriving over the whole mirror plus a probe reopen sorting last. Do NOT go back to dropping later-sorting withdrawals. The probe is never appended. `restoreStandingMemo` is cleared by `invalidateRestoreStandingMemo()` at every site that assigns or appends `_opLogMirror` or assigns `annotationAmendments` (census in `DocumentAmendmentOwnershipTests`); the notes memo too, unless `MaughamNoteMemo.advanced` keeps it.
 - **Every reader of the raw mirror asks the deriver's judgement** (`isWithdrawn`, `AnnotationDeriver.isHonouredLifecycleOp`), including both rewind walks, `RewindImpact.preview`. A closed piece's rewind preview is judged as a load would (`Document.closedPieceHistory`, `Document.judgedAmendments`).
 - **Don't add a suspension point to `Document.load`**: its awaits are part of its contract (a pane can bind mid-load, `ProjectStore.withStatementDocument`). Resolve on the store's actor (`trustOnThisActor`).
 - **The stamp is live**: `Document.localWritePermit`'s one setter is `stamp(localWritePermit:)`, called by the load and by the posture refresh in `DocumentStore+Posture.swift` for every open document, statement editors included, in the same main-actor turn as the drawing publication. **A re-stamp keeps the author actor** (tripwire 38).
@@ -258,12 +258,12 @@ Every file in `Maugham/OpLog/` appears once.
 
 ### RenderFilter's three matching tiers
 - **An unanchored paragraph is reattached in three tiers**: exact text; word-shingle overlap ≥ 0.6 (`ShingleMatcher.bestMatch`, k = 4); character bigram ≥ 0.6 with a margin over the second-best (`RenderFilter.bigramReuseThreshold` 0.6, `bigramReuseMargin` 0.1). The bigram tier lives in `RenderFilter`, not `ShingleMatcher`.
-- **On a tier-2-vs-tier-3 disagreement, tier 2 wins whenever it clears 0.6**: the bigram tier is a fallback, and a tier-3 score never steals an id from a tier-2 pairing (`RenderFilterTests.test_restoreComments_tier2WordShingleWins_overTier3BigramFalsePositive`).
+- **On a tier-2-vs-tier-3 disagreement, tier 2 wins whenever it clears 0.6**: the bigram tier is a fallback and never steals a tier-2 pairing's id (`RenderFilterTests.test_restoreComments_tier2WordShingleWins_overTier3BigramFalsePositive`).
 - **An ambiguous bigram tie mints fresh**; a single high-overlap candidate keeps its id (`CrossDeviceIntegrationTests.test_case3a_singleCandidateMinorEdit_keepsItsId`, `test_case3b_nearDuplicateTie_reusesIdWithNoMargin`).
 - **The task-anchor round trip `restoreTaskAnchors(prior, stripComments(prior)) == prior` holds** (`RenderFilterTaskAnchorTests`).
 
 ### Behavioural claims
-- **`Document+Rewind`, `Document+RewindUndo` and `Deriver+Rewind` are claim-covered** (`register/reconciliation/Rewind.claims.json`, `register/reconciliation/Rewind.filings.json`). Read the filings before changing rewind behaviour; changing pinned behaviour updates the claim and filing in the same commit.
+- **Rewind and the op log are claim-covered** (`register/reconciliation/Rewind.filings.json`, `register/reconciliation/OpLog.filings.json`). Read the filings first; changing pinned behaviour updates claim and filing in the same commit.
 
 ## Recipes
 
@@ -304,7 +304,7 @@ Checks: `TripwireGrepTests.test_everyGuardedDocumentMutatorIsClassified`, `test_
 Checks: `BootstrapWiringTests`, `TripwireGrepTests.test_noDeviceStringAtAProductionDocumentLoad`, `DocumentWaitingTests`.
 
 ## Pointers
-- `docs/history/oplog.md` — the old guide: every rule's why, the measurements, and the defects behind them.
+- `docs/history/oplog.md` — the old guide: each rule's why, measurements and defects.
 - ADR 0032 (`docs/adr/0032-the-signed-op-log.md`): §1–§8 for the chain, identity, head, seals, segments and verification states; its addenda for actors through the person key.
 - ADRs 0010 (typed seams), 0011 (task anchors), 0012 (per-device JSONL), 0016 (segments), 0018–0019 (reads derive from the op log; clean `.md`), 0023 (undo).
 - `docs/tripwires.md` rows 17, 20, 23, 24, 35–53, 56.

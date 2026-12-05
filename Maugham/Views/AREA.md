@@ -126,7 +126,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `Maugham/Views/Review/RunWhenDocumentOpens.swift` — wait for a piece to open, then run its round.
 - `ReviewPassEditorLogic.swift` — pure array transforms behind Project Settings' Review Passes editor.
 - `Maugham/Views/Resolve/ResolveScope.swift`, `ResolveItem.swift`, `ResolveReader.swift`, `ResolveFigureSource.swift`, `ResolvePresence.swift`, `ResolveChunkedWalk.swift` — To resolve's scope, items, loadless reader, changed figures; the tree's marks, walked off-main.
-- `Maugham/Views/Resolve/ResolveGrouping.swift`, `ParagraphOffsets.swift` — grouping by paragraph, scene or piece; display-text offsets placing a closed screenplay's paragraphs among scenes.
+- `Maugham/Views/Resolve/ResolveGrouping.swift`, `ParagraphOffsets.swift` — grouping by paragraph, scene or piece, after From Maugham; display-text offsets placing a closed screenplay's paragraphs among scenes.
 - `Maugham/Views/Resolve/ResolveFilter.swift`, `ResolveTriage.swift`, `ResolveRefresh.swift` — To resolve's sources and chips, the triage choice (offered while a note carries a mark; ANDs with the chips), density past twelve, the caret's and open groups; its refresh key and its may-be-incomplete notice.
 - `Maugham/Views/Resolve/ResolveVerbGate.swift`, `ResolveNavigation.swift` — act only on the open piece; a row's click goes to its piece and paragraph.
 - `Maugham/Views/Resolve/ResolveNoteVerbs.swift`, `ResolveNoteStatics.swift`, `ResolveDialogs.swift`, `AnnotationRowHost.swift`, `MaughamNoteRow.swift`, `ResolveTaskVerbs.swift`, `NewTaskSheet.swift` — note verbs and sheets, note rows, to-do verbs and sheet.
@@ -387,14 +387,14 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **`refreshOpenNotes` is the one writer of the open-notes counts**, from the board's `.task` and `.maughamAnnotationsChanged`, never a body, reading the aggregation once.
 - **The per-piece pass-state writers are the files in `PassStateWriterCensusTests.passStateWritingFiles`** (`type:CentreColumn`, `type:RightColumn`); the nudge's buttons thread to an existing site. `setReviewPasses` writes the list and is deliberately not a member.
 - **`StatusSwatch` is the one place a status becomes a colour.** `StructureItem.status` is a legacy read fallback, never written.
-- **Reorder rows with `.draggable`/`.dropDestination`, never `.onMove`**, which misfires in a macOS `List(.sidebar)`.
+- **Reorder rows with `.draggable`/`.dropDestination`, never `.onMove`**, which misfires in `List(.sidebar)`.
 - **An open-notes cell draws nothing for zero, and an em dash that is not a button for an unreadable piece**; reference rows get no chip verbs and no count.
 - **A bulk verb reaches exactly where the row's own verb reaches**: a stale suggestion and a `.query` are out of accept. The executor opens no undo group (ADR 0023) and collects refusals into one alert.
 - **Bulk acts on the open piece only.** To resolve holds the walks (`ResolveWalkHold`); open pieces splice live.
 - **A row's click in a Book or Part list keeps the faces** (`ClickRule.openInsideTheFaces`).
-- **Inside a group, notes take `AnnotationQueueOrder.sorted` (Do first)**; it does not change the deriver's projection.
+- **Inside a group, notes take `AnnotationQueueOrder.sorted` (Do first)**; the deriver's projection is unchanged.
 - **To resolve filters by source chip (`ResolveFilter`), view-side**; `AnnotationFilter`'s shape reaches MCP and never widens.
-- **A note has one source** (`ResolveFilter.source`): unstamped is Mine or Others, a coach-lane note its own pass; never another pass.
+- **A note has one source** (`ResolveFilter.source`): unstamped is Mine or Others, a coach-lane note its own pass, Maugham's `.maugham`; never another pass.
 - **The nudge keys on the RECORDED active pass and takes no filter argument**, document scope only.
 - **A held triage mark is checked and disabled**; re-applying appends an op whose ⌘Z undoes nothing visible.
 - **Four resolutions — Accept / Reject… / Stet / Archive — with Stet offered wherever Archive is; triage is a mark, not a resolution.** `AnnotationRow.showsReopen` is an exhaustive switch, so a new status must decide.
