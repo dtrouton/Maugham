@@ -389,6 +389,7 @@ public final class Document {
 
     /// `maughamNotes()`'s memo (told-not-silent plan 2, Task 4): its inputs
     /// are the mirror and the amendment table, `restoreStandingMemo`'s own.
+    /// Kept across a local typing line that cannot make a note (`appendToMirror`).
     @ObservationIgnored internal var maughamNotesMemo: MaughamNoteMemo?
 
     /// **Clear `restoreStanding`'s memo** — called at every site that assigns
@@ -409,7 +410,13 @@ public final class Document {
     /// rewind prefix rendering the peer's text (M5-AN-046/047). Normal appends
     /// (monotonic local ULIDs) stay O(1); the re-sort runs only in the skew
     /// case the invariant exists to survive.
+    ///
+    /// Maugham's notes keep their memo across a local typing line that sorts
+    /// last and cannot make one (`MaughamNoteMemo.advanced`, Task 7 fix round
+    /// 1): a flush in a log with no collision costs no derive.
     internal func appendToMirror(_ op: Op) {
+        let sortsLast = _opLogMirror.last.map { $0.opId < op.opId } ?? true
+        let notes = sortsLast ? maughamNotesMemo?.advanced(by: op) : nil
         if let last = _opLogMirror.last, op.opId < last.opId {
             _opLogMirror.append(op)
             _opLogMirror.sort { $0.opId < $1.opId }
@@ -417,6 +424,7 @@ public final class Document {
             _opLogMirror.append(op)
         }
         invalidateRestoreStandingMemo()
+        if let notes { maughamNotesMemo = notes }
         noteWritten(op)
     }
 

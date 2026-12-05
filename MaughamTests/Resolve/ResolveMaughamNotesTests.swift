@@ -82,6 +82,12 @@ final class ResolveMaughamNotesTests: XCTestCase {
         XCTAssertEqual(result.first?.items.count, 1, "the count beside the title is its items'")
     }
 
+    /// Review M3: placed first to be read first, so open in a dense list too.
+    func test_inADenseListFromMaughamStartsOpen() {
+        let result = groups([.note(note("n-1", pid: "aa11")), .maughamNote(maugham("mn-one"))], scope: piece)
+        XCTAssertEqual(ResolveFilter.expanded(result, cursor: nil, dense: true), [.fromMaugham])
+    }
+
     func test_noMaughamNoteNoGroup() {
         let result = groups([.note(note("n-1", pid: "aa11")), .note(note("n-2", pid: "bb22"))], scope: piece)
         XCTAssertFalse(result.contains { $0.key == .fromMaugham })
@@ -196,6 +202,60 @@ final class ResolveMaughamNotesTests: XCTestCase {
                        [ProjectMaughamNote(docId: docId, note: n)], "open: the same note, off the Document")
     }
 
+    // MARK: - What a flush costs (Task 7 fix round 1, review I1)
+
+    /// The presence watch reads every open piece at every flush (its key
+    /// carries `tasksVersion`). In a log no line could make a note in, that
+    /// read derives nothing: the notes memo survives a local typing line
+    /// whose every `prior` is the words standing.
+    func test_aFlushInALogWithNoCollisionCostsThePresenceReadNoDerive() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "ResolveMaughamCost")
+        self.rig = rig
+        let a = rig.macs[0]
+        let ds = try await DocumentStore.open(url: a.dir)
+        ds.register(document: a.doc, for: "manuscript/c1.md")
+        let scope = ResolveScope.piece(docId: a.doc.docId, includesBookLevel: false)
+        a.type("Alpha.", "Alpha, typed.")
+        try await a.flush()
+        XCTAssertEqual(ResolvePane.livePieces(scope: scope, documentStore: ds)[a.doc.docId]?.maughamNotes, [],
+                       "premise: the first read works the notes out")
+        for round in 1...3 {
+            a.type(round == 1 ? "Alpha, typed." : "Alpha, typed \(round - 1).", "Alpha, typed \(round).")
+            try await a.flush()
+            let before = a.doc.mainActorDerivesForTesting
+            XCTAssertEqual(ResolvePane.livePieces(scope: scope, documentStore: ds)[a.doc.docId]?.maughamNotes, [])
+            XCTAssertEqual(a.doc.mainActorDerivesForTesting, before, "flush \(round): no derive for the notes")
+        }
+    }
+
+    /// The rule's other half, as a value: a typing line carries the memo
+    /// only where every `prior` is the words standing (or it makes the
+    /// paragraph); any other line — a stale `prior`, a line naming a
+    /// paragraph the memo does not hold, an answer, a restore, an old
+    /// line — re-derives.
+    func test_onlyALineThatStartsFromTheWordsStandingCarriesTheMemo() {
+        let memo = Document.MaughamNoteMemo(notes: [], replacedRaw: [:], held: ["aa11": "Alpha.", "bb22": "Beta."])
+        func line(_ changes: [Op.ParagraphChange], kind: OpKind = .typingBurst, orderRule: Int? = Op.currentOrderRule,
+                  created: [String]? = nil, restored: [String]? = nil) -> Op {
+            Op(opId: "01Z", docId: "doc-a", at: Date(), device: "mac-a", session: "s", kind: kind,
+               changes: changes, orderRule: orderRule, created: created, restored: restored)
+        }
+        let seen = line([.init(paragraphId: "aa11", prior: "Alpha.", next: "Alpha, typed.")])
+        XCTAssertEqual(memo.advanced(by: seen)?.held?["aa11"], "Alpha, typed.")
+        XCTAssertEqual(memo.advanced(by: line([.init(paragraphId: "cc33", prior: nil, next: "New.")],
+                                              created: ["cc33"]))?.held?["cc33"], "New.")
+
+        XCTAssertNil(memo.advanced(by: line([.init(paragraphId: "aa11", prior: "Alpha from B.", next: "A.")])),
+                     "a stale prior can replace words unseen")
+        XCTAssertNil(memo.advanced(by: line([.init(paragraphId: "zz99", prior: "Gone.", next: "Back.")])),
+                     "a paragraph the memo does not hold (out of the text)")
+        XCTAssertNil(memo.advanced(by: line([], restored: ["zz99"])), "a restore can bring a record back")
+        XCTAssertNil(memo.advanced(by: line([], kind: .annotationStet)), "an answer moves the notes")
+        XCTAssertNil(memo.advanced(by: line([], orderRule: nil)), "an old line")
+        XCTAssertNil(Document.MaughamNoteMemo(notes: [], replacedRaw: [:], held: nil).advanced(by: seen),
+                     "a memo that holds no text — a collision, a re-mint — always re-derives")
+    }
+
     // MARK: - The row's verbs, as a value
 
     private func posture(_ permit: Permit) -> Posture {
@@ -228,6 +288,8 @@ final class ResolveMaughamNotesTests: XCTestCase {
         XCTAssertEqual(MaughamNoteRow.changedSinceLine, "This paragraph has changed since.")
         XCTAssertEqual(verbs.otherVersion(for: maugham("mn-k", status: .settled).note), .hidden,
                        "a kept note offers Reopen, not the other version")
+        XCTAssertEqual(MaughamNoteRowVerbs.none.otherVersion(for: moved), .hidden,
+                       "the line stands beside Keep This, so not where Keep This is not offered")
     }
 
     func test_theRowsWordsAreExact() {

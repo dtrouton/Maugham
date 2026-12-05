@@ -459,7 +459,8 @@ struct ParagraphMembership {
             .sorted { ($0.replacedBy, $0.paragraphId) < ($1.replacedBy, $1.paragraphId) }
         return Deriver.DerivedState(
             paragraphs: paragraphs, sequence: resolveOrder(of: members), latestChange: latestChange,
-            aliases: alias, replaced: replaced)
+            aliases: alias, replaced: replaced,
+            holdsReplacedVersions: open.values.contains { !$0.isEmpty })
     }
 
     private func members() -> Set<String> {

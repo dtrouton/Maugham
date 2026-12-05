@@ -669,7 +669,9 @@ struct ResolveLivePiece: Equatable {
     let todos: [WriterTask]
     let sequence: [String]
     let paragraphs: [String: String]
-    /// Maugham's notes on the piece, every status (`Document.maughamNotes()`,
-    /// memoised on the log): the open ones list in From Maugham.
+    /// Maugham's notes on the piece, every status (`Document.maughamNotes()`):
+    /// the open ones list in From Maugham. Read at every flush (the presence
+    /// key carries `tasksVersion`); free there unless the log could hold a
+    /// note — the memo outlives a local line that cannot make one.
     var maughamNotes: [MaughamNote] = []
 }

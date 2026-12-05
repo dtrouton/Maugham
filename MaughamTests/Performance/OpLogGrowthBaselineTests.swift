@@ -79,6 +79,21 @@ final class OpLogGrowthBaselineTests: XCTestCase {
             deriveTimes.append(clock.now - start)
         }
 
+        // -- Metric 5: Maugham's notes worked out cold on the open largest
+        //    doc (told-not-silent Task 7 fix round 1): the cost a flush pays
+        //    where its log can hold a note (min of 5).
+        let notesDoc = try await Document.load(
+            url: heaviestURL, device: OpLogGrowthFixture.deviceName, session: "notes", presenter: nil)
+        var notesTimes: [Duration] = []
+        for _ in 0..<5 {
+            notesDoc.invalidateRestoreStandingMemo()
+            let clock = ContinuousClock()
+            let start = clock.now
+            _ = notesDoc.maughamNotes()
+            notesTimes.append(clock.now - start)
+        }
+        await notesDoc.close()
+
         // -- Metric 6 (spec §9.3 decision input): LZFSE vs LZMA on real tail bytes.
         let biggestTail = opFiles.max {
             ((((try? fm.attributesOfItem(atPath: $0.path))?[.size]) as? Int) ?? 0)
@@ -115,6 +130,7 @@ final class OpLogGrowthBaselineTests: XCTestCase {
         lines.append("tail bytes rewritten (sync churn proxy): \(result.tailBytesRewritten)")
         lines.append("Document.load (largest doc, min of 3):   \(loadTimes.min()!)")
         lines.append("Deriver.derive (full log, min of 5):     \(deriveTimes.min()!)")
+        lines.append("Document.maughamNotes (cold, min of 5): \(notesTimes.min()!) over \(heaviestOps.count) ops")
         lines.append("compression probe (largest tail):")
         lines.append(compressionTable)
         lines.append("=======================================")

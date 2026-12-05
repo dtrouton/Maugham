@@ -66,15 +66,23 @@ public enum Deriver {
         /// `replacedBy`, then `paragraphId`. Empty for a log with no line at
         /// `Op.toldOrderRule` or above.
         public let replaced: [ReplacedVersion]
+        /// Whether the fold holds ANY replaced version open — owed now
+        /// (`replaced`) or held back: its words on the page again (ruling
+        /// R5), or its paragraph out of the text. False means no later line
+        /// can bring a record back; only a line whose `prior` is not the
+        /// words standing can make one (`Document`'s note memo leans on it).
+        public let holdsReplacedVersions: Bool
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
-                    replaced: [ReplacedVersion] = []) {
+                    replaced: [ReplacedVersion] = [],
+                    holdsReplacedVersions: Bool? = nil) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
             self.aliases = aliases
             self.replaced = replaced
+            self.holdsReplacedVersions = holdsReplacedVersions ?? !replaced.isEmpty
         }
     }
 

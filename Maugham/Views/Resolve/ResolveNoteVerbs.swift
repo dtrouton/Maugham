@@ -467,7 +467,11 @@ struct ResolveNoteVerbs {
     /// refusal says its own sentence; the note's own refusals say what
     /// moved. `.pageMovedOn` is ruling R4's line, word for word.
     static func maughamNoteRefusal(_ error: Error) -> String {
-        guard let error = error as? MaughamNoteError else { return error.localizedDescription }
+        guard let error = error as? MaughamNoteError else {
+            // A door's refusal (`PostureRefusal`) says its own sentence; a
+            // closed document or an I/O error is not the writer's to read.
+            return (error as? LocalizedError)?.errorDescription ?? notAnsweredLine
+        }
         switch error {
         case .pageMovedOn: return MaughamNoteRow.changedSinceLine
         case .alreadySettled: return alreadyAnsweredLine
@@ -477,6 +481,7 @@ struct ResolveNoteVerbs {
     }
 
     static let alreadyAnsweredLine = "This note has already been answered."
+    static let notAnsweredLine = "This note couldn't be answered just now."
     static let noLongerThereLine = "This note is no longer there."
     static let alreadyOpenLine = "This note is already open."
 

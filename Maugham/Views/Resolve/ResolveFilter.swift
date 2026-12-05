@@ -219,8 +219,7 @@ enum ResolveFilter {
     }
 
     /// The groups open by default. Small: every group. Dense: the caret's
-    /// group only, or none when there is no caret group (the writer opens what
-    /// she wants).
+    /// group and From Maugham only (the writer opens what she wants).
     static func expanded(_ groups: [ResolveGroup], cursor: ResolveGroup.Key?,
                          dense: Bool) -> Set<ResolveGroup.Key> {
         expanded(groups, cursor: cursor, dense: dense, choices: [:])
@@ -233,7 +232,8 @@ enum ResolveFilter {
                          choices: [ResolveGroup.Key: Bool]) -> Set<ResolveGroup.Key> {
         var open = Set<ResolveGroup.Key>()
         for group in groups {
-            let byDefault = !dense || group.key == cursor
+            // From Maugham leads the list to be read first: open even when dense.
+            let byDefault = !dense || group.key == cursor || group.key == .fromMaugham
             if choices[group.key] ?? byDefault { open.insert(group.key) }
         }
         return open

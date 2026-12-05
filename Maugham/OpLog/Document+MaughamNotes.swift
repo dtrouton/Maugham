@@ -28,6 +28,39 @@ extension Document {
     struct MaughamNoteMemo {
         let notes: [MaughamNote]
         let replacedRaw: [String: String]
+        /// **The log's text, held while no line could make a note** (Task 7
+        /// fix round 1): each member paragraph's raw text, kept only when
+        /// the derive held no replaced version at all (owed or held back),
+        /// the log is a step-2 log, and no re-mint is in it. Nil otherwise,
+        /// and then every append re-derives.
+        var held: [String: String]?
+
+        /// **The rule, in one sentence:** a local typing line that sorts
+        /// last, restores nothing, and whose every change either starts from
+        /// the words standing (visible `prior` equals the held text's) or
+        /// makes a paragraph the line itself created, cannot make a replaced
+        /// version — the fold records one only where a `prior` is not the
+        /// words standing — and with none held it can bring none back; so
+        /// the notes stay none and the held text advances by the line. Any
+        /// other append answers nil: re-derive.
+        func advanced(by op: Op) -> MaughamNoteMemo? {
+            guard var text = held, notes.isEmpty, op.kind == .typingBurst, op.orderRule != nil,
+                  op.restored?.isEmpty ?? true
+            else { return nil }
+            let created = Set(op.created ?? [])
+            for change in op.changes {
+                if let prior = change.prior {
+                    guard let standing = text[change.paragraphId],
+                          Deriver.visibleText(prior) == Deriver.visibleText(standing)
+                    else { return nil }
+                } else if text[change.paragraphId] == nil, !created.contains(change.paragraphId) {
+                    return nil
+                }
+                text[change.paragraphId] = change.next
+            }
+            for removal in op.removed ?? [] { text[removal.paragraphId] = nil }
+            return MaughamNoteMemo(notes: notes, replacedRaw: replacedRaw, held: text)
+        }
     }
 
     static let keptResponse = "Kept the version on the page."
@@ -35,13 +68,17 @@ extension Document {
     /// Maugham's notes on this document, newest first. Memoised; the memo is
     /// cleared with `restoreStandingMemo`, at every site that assigns or
     /// appends `_opLogMirror` or assigns `annotationAmendments` — the notes'
-    /// only inputs (`invalidateRestoreStandingMemo`).
+    /// only inputs (`invalidateRestoreStandingMemo`) — except a local typing
+    /// line `MaughamNoteMemo.advanced` proves cannot make one (`appendToMirror`):
+    /// a flush in a log with no collision costs no derive.
     public func maughamNotes() -> [MaughamNote] {
         maughamNoteMemo().notes
     }
 
     private func maughamNoteMemo() -> MaughamNoteMemo {
         if let memo = maughamNotesMemo { return memo }
+        // Counted with the other main-actor derives (Task 7 fix round 1).
+        mainActorDerivesForTesting += 1
         let state = Deriver.deriveWithSequenceFallback(ops: _opLogMirror)
         let notes = MaughamNotes.derive(
             ops: _opLogMirror, state: state, docId: docId, amendments: annotationAmendments)
@@ -50,7 +87,11 @@ extension Document {
             raw[MaughamNotes.id(docId: docId, paragraphId: record.paragraphId,
                                 replaced: record.replaced, replacedBy: record.replacedBy)] = record.replacedText
         }
-        let memo = MaughamNoteMemo(notes: notes, replacedRaw: raw)
+        let holdsText = !state.holdsReplacedVersions && notes.isEmpty
+            && _opLogMirror.contains { $0.orderRule != nil }
+            && _opLogMirror.lazy.filter { $0.kind == .bootstrap }.dropFirst().isEmpty
+        let memo = MaughamNoteMemo(notes: notes, replacedRaw: raw,
+                                   held: holdsText ? state.paragraphs : nil)
         maughamNotesMemo = memo
         return memo
     }
@@ -208,7 +249,7 @@ extension Document {
     /// compensating `annotationReopen`; ⇧⌘Z answers again through `redo`.
     private func registerSettlingUndo(
         _ undoManager: UndoManager?, actionName: String, id: String, drifted: UndoDecline,
-        redo: @escaping @MainActor (Document, UndoManager?) async throws -> Void
+        redo: @escaping @MainActor (Document, UndoManager?) async -> Void
     ) {
         OpUndoRegistrar.register(
             undoManager, actionName: actionName, target: self,
@@ -224,7 +265,7 @@ extension Document {
                 }
             },
             redo: { [weak undoManager] doc in
-                try? await redo(doc, undoManager)
+                await redo(doc, undoManager)
             })
     }
 
@@ -264,10 +305,10 @@ extension Document {
     }
 
     /// **Maugham's notes moved under a text write** (Task 7): Use The Other
-    /// and its ⌘Z change them by a typing line alone, which moves
-    /// `annotationsVersion` only where the piece already holds an annotation
-    /// line — so To resolve's live splice (keyed on it) would keep showing
-    /// a note that ceased, or miss one that came back. Moved here, once.
+    /// and its ⌘Z change them by a typing line alone, whose flush moves
+    /// `tasksVersion` always but `annotationsVersion` only where the piece
+    /// already holds an annotation line — so the note's own signal is moved
+    /// here, once, and the live splice does not lean on the task count.
     func noteMaughamNotesMoved() {
         annotationsVersion &+= 1
     }

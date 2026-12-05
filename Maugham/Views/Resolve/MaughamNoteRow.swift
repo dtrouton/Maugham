@@ -44,7 +44,8 @@ struct MaughamNoteRowVerbs: Equatable {
 
     func otherVersion(for note: MaughamNote) -> OtherVersion {
         guard note.status == .open else { return .hidden }
-        guard note.canUseTheOther else { return .changedSince }
+        // Ruling R4: the line stands beside Keep This, so only where it does.
+        guard note.canUseTheOther else { return keepThis ? .changedSince : .hidden }
         return useTheOther ? .offered : .hidden
     }
 }
