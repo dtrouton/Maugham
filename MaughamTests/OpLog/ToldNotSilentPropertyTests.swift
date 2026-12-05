@@ -535,6 +535,43 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(notesByMac.first, notesByMac.last, "both Macs hold the same notes")
     }
 
+    /// Final review I4, reduced: two Macs edit "Alpha." apart, A's line
+    /// stamped first; B, which never saw A's version, then deletes the
+    /// paragraph (its removal witnesses B's own version, the latest text it
+    /// knew). When A's line arrives the fold records A's version as replaced
+    /// by B's, and drops the record because its paragraph left the page
+    /// (`ReplacedVersionTests.test_aRecordForAParagraphThatLeftIsDropped`).
+    /// A's words are on no page and in no note on either Mac.
+    func test_sameParagraph_aReplacedVersionWhoseParagraphTheOtherMacRemoves() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", prefix: "ToldNotSilentI4")
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
+        let alpha = try XCTUnwrap(a.page().first { $0.text == "Alpha." }?.id)
+        oracle.begin(rig)
+        oracle.type(on: a, "Alpha.", "Alpha. [a1]")
+        try await a.flush()
+        oracle.type(on: b, "Alpha.", "Alpha. [b1]")
+        try await b.flush()
+        oracle.writerAct(on: b) { b.doc.setFullText("Beta.\n\nGamma.") }
+        try await b.flush()
+        let bOps = try await OpLogStore(projectURL: b.dir).load(docId: b.doc.docId)
+        let bEdit = try XCTUnwrap(bOps.last { $0.changes.contains { $0.paragraphId == alpha && $0.next == "Alpha. [b1]" } })
+        let removal = try XCTUnwrap(bOps.last { $0.removed?.contains { $0.paragraphId == alpha } ?? false })
+        XCTAssertEqual(removal.removed?.first { $0.paragraphId == alpha }?.witness, bEdit.opId,
+                       "premise: B's deletion saw B's version only")
+        let aOps = try await OpLogStore(projectURL: a.dir).load(docId: a.doc.docId)
+        let aEdit = try XCTUnwrap(aOps.last { $0.changes.contains { $0.paragraphId == alpha && $0.next == "Alpha. [a1]" } })
+        XCTAssertLessThan(aEdit.opId, bEdit.opId, "premise: A's version is stamped first")
+        let (report, pages) = try await settleAndCheck(rig, oracle)
+        for (device, page) in pages { XCTAssertEqual(page, ["Beta.", "Gamma."], "premise: the Macs agree: \(device)") }
+        XCTAssertEqual(report.violations.filter { $0.kind != .leftThePage }, [], "premise: the Macs agree")
+        XCTAssertEqual(settledNotes.mapValues(\.count), pages.mapValues { _ in 0 }, "premise: no note on either Mac")
+        XCTExpectFailure("RULING-69: a replaced version whose paragraph the other Mac then removes is on no page "
+            + "and in no note (the record is dropped when its paragraph leaves the page; plan 2 final review "
+            + "I4). Passes when a note can stand without its paragraph.", strict: true)
+        XCTAssertEqual(report.violations.map(\.text), [], "today: A's \"Alpha. [a1]\" left the page unnoted")
+    }
+
     // MARK: - The generator
 
     static let histories = 20
