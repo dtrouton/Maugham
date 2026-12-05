@@ -66,7 +66,7 @@ A row on the chapter open in the centre offers its verbs: on a suggestion or a c
 
 ### Notes from Maugham
 
-When the same paragraph is changed on two devices before they sync, the page shows one version: the later one, or, if one was typed on top of the other, that one. Nothing is lost. The version that was replaced waits in a group at the top called **From Maugham**, as a note reading *A later edit replaced this version.*, with the replaced words.
+When the same paragraph is changed on two Macs before they sync, the page shows one version: the later one, or, if one was typed on top of the other, that one. The other is kept for you. The version that was replaced waits in a group at the top called **From Maugham**, as a note reading *A later edit replaced this version.*, with the replaced words.
 
 **Keep This** leaves the page as it is; the note moves to Settled, where you can reopen it. **Use The Other** puts the replaced version on the page in place of the current one, and the note goes, since there is nothing left to decide. ⌘Z undoes either answer; after Use The Other, the page goes back and the note returns.
 
