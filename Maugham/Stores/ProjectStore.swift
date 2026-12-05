@@ -617,12 +617,15 @@ public final class ProjectStore {
     // Behaviour is in `ProjectStore+Annotations.swift` (`closedPiece`).
 
     /// One closed piece as the walks read it: its paragraph order, its notes
-    /// in every status and its to-dos in every status, from one read of its
+    /// in every status, Maugham's notes and its to-dos in every status, from one read of its
     /// log, and the fingerprint of the files that read was taken from.
     struct ClosedPieceRead {
         let token: DerivedManuscriptCache.Token
         let sequence: [String]
         let notes: [Annotation]
+        /// Maugham's notes in every status, from the same read (they derive
+        /// from the same ops, so the same fingerprint holds them).
+        let maughamNotes: [MaughamNote]
         let tasks: [WriterTask]
     }
 

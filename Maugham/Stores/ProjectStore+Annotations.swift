@@ -420,6 +420,7 @@ extension ProjectStore {
         }
         let fresh = ClosedPieceRead(
             token: token, sequence: read.sequence, notes: read.notes,
+            maughamNotes: read.maughamNotes,
             tasks: Self.closedDocumentTasks(ops: read.ops, paragraphs: read.paragraphs, docId: docId))
         _closedPieceReads[docId] = fresh
         return fresh
