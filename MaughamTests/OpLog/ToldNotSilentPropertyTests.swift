@@ -444,10 +444,17 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     /// Structure's one finding, reduced (seed 3034, act 8). A paste of a
     /// paragraph that looks like one below it takes that paragraph's id, and
-    /// the original moves to a new one: `setFullText` matched the lookalike
-    /// before the exact text. A peer that edits the original, unsynced, then
+    /// the original moves to a new one. Cause (plan 2, Task 6, by evidence):
+    /// `RenderFilter.restorePairs` walks the page top to bottom and tries
+    /// exact, then likeness, per paragraph; the paste, met first, has no exact
+    /// match and wins the original's id by character bigrams (0.778, the only
+    /// candidate over 0.6), so the original, reached later, finds its id taken
+    /// and is minted a new one. A peer that edits the original, unsynced, then
     /// writes its version over the paste: the pasted words leave the page,
-    /// and a note shows them (design Part 2). The id question stays pinned.
+    /// and a note shows them (design Part 2). The id question stays pinned:
+    /// claiming every exact match first fixes this case but also changes which
+    /// ids edited and new paragraphs get elsewhere (fewer rivals in the
+    /// bigram margin), breaking `AdversarialPerfReviewTests`' parity pin.
     func test_structure_aPastedLookalikeTakesTheOriginalsId() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nAdded [2].\n\nThree.", prefix: "ToldNotSilentReduced")
         let (a, b) = (rig.macs[0], rig.macs[1])
@@ -475,7 +482,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             report.violations.filter { $0.kind != .leftThePage || $0.text != "Added [8]." }, [],
             "the Macs agree, and nothing but the paste is lost")
         XCTExpectFailure("UNEXPECTED: structure's finding (seed 3034): a pasted lookalike paragraph takes the "
-            + "original's id in setFullText, and the original moves to a new id.", strict: true) {
+            + "original's id in setFullText, and the original moves to a new id. Cause: restorePairs matches "
+            + "top to bottom, exact then likeness per paragraph; the paste, met first, takes the original's "
+            + "id by bigrams before the original's exact match is tried (plan 2, Task 6).", strict: true) {
             XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
         }
         XCTAssertEqual(report.violations, [], "the pasted words stay on the page, or a note shows them")
