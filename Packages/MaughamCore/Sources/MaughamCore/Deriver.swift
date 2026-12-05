@@ -68,23 +68,28 @@ public enum Deriver {
         /// `replacedBy`, then `paragraphId`. Empty for a log with no line at
         /// `Op.toldOrderRule` or above.
         public let replaced: [ReplacedVersion]
-        /// Whether the fold holds ANY replaced version open — owed now
-        /// (`replaced`) or held back: its words on the page again (ruling
-        /// R5), or its paragraph out of the text. False means no later line
-        /// can bring a record back; only a line whose `prior` is not the
-        /// words standing can make one (`Document`'s note memo leans on it).
-        public let holdsReplacedVersions: Bool
+        /// Every paragraph (an original's id) for which the fold holds a
+        /// replaced version open — owed now (`replaced`) or held back: its
+        /// words on the page again (ruling R5), or its paragraph out of the
+        /// text. Only a change, removal or restore of one of these can move
+        /// a record already held; elsewhere only a line whose `prior` is not
+        /// the words standing can make one (`Document`'s note memo leans on
+        /// both, ruling R8). Empty for a log with no told-rule line.
+        public let paragraphsHoldingReplacedVersions: Set<String>
+        /// Whether the fold holds ANY replaced version open.
+        public var holdsReplacedVersions: Bool { !paragraphsHoldingReplacedVersions.isEmpty }
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
                     replaced: [ReplacedVersion] = [],
-                    holdsReplacedVersions: Bool? = nil) {
+                    paragraphsHoldingReplacedVersions: Set<String>? = nil) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
             self.aliases = aliases
             self.replaced = replaced
-            self.holdsReplacedVersions = holdsReplacedVersions ?? !replaced.isEmpty
+            self.paragraphsHoldingReplacedVersions = paragraphsHoldingReplacedVersions
+                ?? Set(replaced.map(\.paragraphId))
         }
     }
 

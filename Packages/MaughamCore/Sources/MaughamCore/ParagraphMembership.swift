@@ -480,7 +480,7 @@ struct ParagraphMembership {
         return Deriver.DerivedState(
             paragraphs: paragraphs, sequence: resolveOrder(of: members), latestChange: latestChange,
             aliases: alias, replaced: replaced,
-            holdsReplacedVersions: open.values.contains { !$0.isEmpty })
+            paragraphsHoldingReplacedVersions: Set(open.compactMap { $0.value.isEmpty ? nil : ids[$0.key] }))
     }
 
     private func members() -> Set<String> {

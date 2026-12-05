@@ -28,26 +28,40 @@ extension Document {
     struct MaughamNoteMemo {
         let notes: [MaughamNote]
         let replacedRaw: [String: String]
-        /// **The log's text, held while no line could make a note** (Task 7
-        /// fix round 1): each member paragraph's raw text, kept only when
-        /// the derive held no replaced version at all (owed or held back),
-        /// the log is a step-2 log, and no re-mint is in it. Nil otherwise,
-        /// and then every append re-derives.
+        /// **The log's text, held so a typing line can be read against it**
+        /// (Task 7 fix round 1; ruling R8): each member paragraph's raw text,
+        /// kept when the log is a step-2 log and no later bootstrap carries a
+        /// paragraph (a re-mint aligns its copy against every text the log
+        /// ever held, so a new line can re-pair it and move paragraphs the
+        /// line never named; a junk bootstrap carrying none aligns nothing).
+        /// Nil otherwise, and then every append re-derives.
         var held: [String: String]?
+        /// Every paragraph holding a replaced version (`DerivedState
+        /// .paragraphsHoldingReplacedVersions`): a line naming one re-derives.
+        var noted: Set<String> = []
 
         /// **The rule, in one sentence:** a local typing line that sorts
-        /// last, restores nothing, and whose every change either starts from
-        /// the words standing (visible `prior` equals the held text's) or
-        /// makes a paragraph the line itself created, cannot make a replaced
-        /// version — the fold records one only where a `prior` is not the
-        /// words standing — and with none held it can bring none back; so
-        /// the notes stay none and the held text advances by the line. Any
-        /// other append answers nil: re-derive.
+        /// last, restores nothing, names no paragraph holding a replaced
+        /// version (`noted`: no change, removal or creation of one), and
+        /// whose every change either starts from the words standing (visible
+        /// `prior` equals the held text's) or makes a paragraph the line
+        /// itself created, cannot make a replaced version — the fold records
+        /// one only where a `prior` is not the words standing — nor move one
+        /// it holds (a record is moved only through its own paragraph's
+        /// changes, removals and restores: ruling R8); so the notes stay as
+        /// they are and the held text advances by the line. Any other append
+        /// answers nil: re-derive.
         func advanced(by op: Op) -> MaughamNoteMemo? {
-            guard var text = held, notes.isEmpty, op.kind == .typingBurst, op.orderRule != nil,
+            guard var text = held, op.kind == .typingBurst, op.orderRule != nil,
                   op.restored?.isEmpty ?? true
             else { return nil }
             let created = Set(op.created ?? [])
+            if !noted.isEmpty {
+                guard noted.isDisjoint(with: created),
+                      !op.changes.contains(where: { noted.contains($0.paragraphId) }),
+                      !(op.removed ?? []).contains(where: { noted.contains($0.paragraphId) })
+                else { return nil }
+            }
             for change in op.changes {
                 if let prior = change.prior {
                     guard let standing = text[change.paragraphId],
@@ -59,7 +73,7 @@ extension Document {
                 text[change.paragraphId] = change.next
             }
             for removal in op.removed ?? [] { text[removal.paragraphId] = nil }
-            return MaughamNoteMemo(notes: notes, replacedRaw: replacedRaw, held: text)
+            return MaughamNoteMemo(notes: notes, replacedRaw: replacedRaw, held: text, noted: noted)
         }
     }
 
@@ -70,7 +84,7 @@ extension Document {
     /// appends `_opLogMirror` or assigns `annotationAmendments` — the notes'
     /// only inputs (`invalidateRestoreStandingMemo`) — except a local typing
     /// line `MaughamNoteMemo.advanced` proves cannot make one (`appendToMirror`):
-    /// a flush in a log with no collision costs no derive.
+    /// a flush that names no paragraph holding a note costs no derive (R8).
     public func maughamNotes() -> [MaughamNote] {
         maughamNoteMemo().notes
     }
@@ -95,11 +109,11 @@ extension Document {
             raw[MaughamNotes.id(docId: docId, paragraphId: record.paragraphId,
                                 replaced: record.replaced, replacedBy: record.replacedBy)] = record.replacedText
         }
-        let holdsText = !state.holdsReplacedVersions && notes.isEmpty
-            && _opLogMirror.contains { $0.orderRule != nil }
-            && _opLogMirror.lazy.filter { $0.kind == .bootstrap }.dropFirst().isEmpty
+        let holdsText = _opLogMirror.contains { $0.orderRule != nil }
+            && _opLogMirror.lazy.filter { $0.kind == .bootstrap }.dropFirst().allSatisfy(\.changes.isEmpty)
         return MaughamNoteMemo(notes: notes, replacedRaw: raw,
-                               held: holdsText ? state.paragraphs : nil)
+                               held: holdsText ? state.paragraphs : nil,
+                               noted: state.paragraphsHoldingReplacedVersions)
     }
 
     #if DEBUG
@@ -111,6 +125,8 @@ extension Document {
     /// exercised whether or not anything read the notes between flushes.
     static var checksKeptNoteMemoForTesting = false
     static var keptNoteMemoChecksForTesting = 0
+    /// Of those, the checks of a memo whose log holds a replaced version.
+    static var keptNoteMemoChecksHoldingRecordsForTesting = 0
     static var keptNoteMemoMismatchesForTesting: [String] = []
 
     func warmNoteMemoForCheck() {
@@ -121,8 +137,9 @@ extension Document {
     func checkKeptNoteMemo(_ kept: MaughamNoteMemo, after op: Op) {
         guard Self.checksKeptNoteMemoForTesting else { return }
         Self.keptNoteMemoChecksForTesting += 1
+        if !kept.noted.isEmpty { Self.keptNoteMemoChecksHoldingRecordsForTesting += 1 }
         let cold = coldNoteMemo()
-        if cold.notes != kept.notes || cold.held != kept.held {
+        if cold.notes != kept.notes || cold.held != kept.held || cold.noted != kept.noted {
             Self.keptNoteMemoMismatchesForTesting.append(
                 "\(docId) after \(op.opId): kept \(kept.notes.count) notes, cold \(cold.notes.count); "
                 + "held agrees: \(cold.held == kept.held)")

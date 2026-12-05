@@ -97,6 +97,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     override func setUp() async throws {
         Document.checksKeptNoteMemoForTesting = true
         Document.keptNoteMemoChecksForTesting = 0
+        Document.keptNoteMemoChecksHoldingRecordsForTesting = 0
         Document.keptNoteMemoMismatchesForTesting = []
     }
 
@@ -464,6 +465,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         assertCovered(r, [.sameParagraphExchanged])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.notes, 97, "the replaced versions Maugham's notes show (plan 1's 97 losses)")
+        XCTAssertGreaterThan(r.keptMemoChecksHoldingRecords, 0,
+                             "ruling R8: the memo kept in a log holding records was never checked")
         XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page")
         XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
     }
@@ -476,6 +479,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         assertCovered(r, [.mergeWithTypingUnflushed])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.notes, 77, "the replaced versions Maugham's notes show (plan 1's 77 losses)")
+        XCTAssertGreaterThan(r.keptMemoChecksHoldingRecords, 0,
+                             "ruling R8: the memo kept in a log holding records was never checked")
         XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page")
         XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
     }
@@ -565,6 +570,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Appends the notes memo was kept across, each checked against a
         /// cold derive (`Document.checkKeptNoteMemo`).
         var keptMemoChecks = 0
+        /// Of those, the ones in a log holding a replaced version (ruling R8).
+        var keptMemoChecksHoldingRecords = 0
         /// The first such history's acts, pages and stale texts.
         var firstStale = ""
         /// `editAnywayAhead` histories where B typed in a paragraph that was
@@ -603,6 +610,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
         var r = RunResult()
         let checksBefore = Document.keptNoteMemoChecksForTesting
+        let holdingBefore = Document.keptNoteMemoChecksHoldingRecordsForTesting
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
             let macs = shape == .editAnyway || shape == .editAnywayAhead ? 2 : i % 5 == 4 ? 3 : 2
@@ -637,6 +645,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.notedOnPage += history.notedOnPage
         }
         r.keptMemoChecks = Document.keptNoteMemoChecksForTesting - checksBefore
+        r.keptMemoChecksHoldingRecords = Document.keptNoteMemoChecksHoldingRecordsForTesting - holdingBefore
         return r
     }
 }

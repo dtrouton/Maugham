@@ -228,6 +228,100 @@ final class ResolveMaughamNotesTests: XCTestCase {
         }
     }
 
+    /// Ruling R8 (final review I3): in a chapter holding a note — here kept,
+    /// so it stays settled for the life of its paragraph — typing in ANOTHER
+    /// paragraph costs the presence read no derive.
+    func test_aFlushBesideAKeptNoteCostsThePresenceReadNoDerive() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "ResolveMaughamCostNoted")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        a.type("Alpha.", "Alpha from A.")
+        b.type("Alpha.", "Alpha from B.")
+        try await a.flush()
+        try await b.flush()
+        try await rig.settle()
+        let n = try XCTUnwrap(a.doc.maughamNotes().first, "premise: the collision is one note")
+        try await a.doc.keepThis(noteId: n.id, undoManager: nil)
+        let ds = try await DocumentStore.open(url: a.dir)
+        ds.register(document: a.doc, for: "manuscript/c1.md")
+        let scope = ResolveScope.piece(docId: a.doc.docId, includesBookLevel: false)
+        let kept = ResolvePane.livePieces(scope: scope, documentStore: ds)[a.doc.docId]?.maughamNotes
+        XCTAssertEqual(kept?.map(\.status), [.settled], "premise: the first read works the kept note out")
+        for round in 1...3 {
+            a.type(round == 1 ? "Beta." : "Beta \(round - 1).", "Beta \(round).")
+            try await a.flush()
+            let before = a.doc.mainActorDerivesForTesting
+            for _ in 1...3 {
+                XCTAssertEqual(ResolvePane.livePieces(scope: scope, documentStore: ds)[a.doc.docId]?.maughamNotes, kept)
+            }
+            XCTAssertEqual(a.doc.mainActorDerivesForTesting, before, "flush \(round): no derive for the notes")
+        }
+    }
+
+    /// Ruling R8's bootstrap clause: a junk bootstrap (older builds wrote
+    /// one, `changes: []`, when a doc opened against an empty `.md`) aligns
+    /// nothing, so it does not cost the memo; the kept memo still equals a
+    /// cold derive. A later bootstrap carrying paragraphs (a re-mint) does.
+    func test_aJunkBootstrapKeepsTheMemoAndARealReMintDoesNot() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "ResolveMaughamCostJunk")
+        self.rig = rig
+        let a = rig.macs[0]
+        let first = try XCTUnwrap(a.doc._opLogMirror.first { $0.kind == .bootstrap })
+        let junk = Op(opId: first.opId + "0", docId: a.doc.docId, at: first.at, device: "mac-old",
+                      session: "s", kind: .bootstrap, changes: [], sequence: [])
+        a.doc._opLogMirror.append(junk)
+        a.doc._opLogMirror.sort { $0.opId < $1.opId }
+        a.doc.invalidateRestoreStandingMemo()
+        Document.checksKeptNoteMemoForTesting = true
+        Document.keptNoteMemoMismatchesForTesting = []
+        defer { Document.checksKeptNoteMemoForTesting = false }
+        XCTAssertEqual(a.doc.maughamNotes(), [], "premise: the first read works the notes out")
+        a.type("Alpha.", "Alpha, typed.")
+        try await a.flush()
+        let before = a.doc.mainActorDerivesForTesting
+        XCTAssertEqual(a.doc.maughamNotes(), [])
+        XCTAssertEqual(a.doc.mainActorDerivesForTesting, before, "a junk bootstrap costs no derive")
+        XCTAssertEqual(Document.keptNoteMemoMismatchesForTesting, [], "the kept memo equals a cold derive")
+
+        let reMint = Op(opId: first.opId + "1", docId: a.doc.docId, at: first.at, device: "mac-b",
+                        session: "s", kind: .bootstrap,
+                        changes: [.init(paragraphId: "zz99", prior: nil, next: "Alpha.")], sequence: ["zz99"])
+        a.doc._opLogMirror.append(reMint)
+        a.doc._opLogMirror.sort { $0.opId < $1.opId }
+        a.doc.invalidateRestoreStandingMemo()
+        _ = a.doc.maughamNotes()
+        a.type("Beta.", "Beta, typed.")
+        try await a.flush()
+        let beforeReMint = a.doc.mainActorDerivesForTesting
+        _ = a.doc.maughamNotes()
+        XCTAssertEqual(a.doc.mainActorDerivesForTesting, beforeReMint + 1, "a re-mint re-derives")
+    }
+
+    /// Ruling R8 as a value: with a paragraph holding a record, a line that
+    /// touches only others carries the memo, notes and all; one that types
+    /// in, removes or names the noted paragraph re-derives.
+    func test_aLineTouchingANotedParagraphReDerivesAndOneBesideItKeeps() {
+        let noted = maugham("mn-a").note
+        let memo = Document.MaughamNoteMemo(notes: [noted], replacedRaw: ["mn-a": "The other version."],
+                                            held: ["aa11": "The version on the page.", "bb22": "Beta."],
+                                            noted: ["aa11"])
+        func line(_ changes: [Op.ParagraphChange], removed: [Op.Removal]? = nil, created: [String]? = nil) -> Op {
+            Op(opId: "01Z", docId: "doc-a", at: Date(), device: "mac-a", session: "s", kind: .typingBurst,
+               changes: changes, removed: removed, orderRule: Op.currentOrderRule, created: created)
+        }
+        let beside = memo.advanced(by: line([.init(paragraphId: "bb22", prior: "Beta.", next: "Beta, typed.")]))
+        XCTAssertEqual(beside?.notes, [noted], "the note carried as it was")
+        XCTAssertEqual(beside?.held?["bb22"], "Beta, typed.")
+        XCTAssertEqual(beside?.noted, ["aa11"])
+        XCTAssertNil(memo.advanced(by: line([.init(paragraphId: "aa11", prior: "The version on the page.",
+                                                   next: "The version, typed.")])),
+                     "typing in the noted paragraph can end or change its note")
+        XCTAssertNil(memo.advanced(by: line([], removed: [.init(paragraphId: "aa11", witness: "01A")])),
+                     "taking the noted paragraph out moves its note")
+        XCTAssertNil(memo.advanced(by: line([.init(paragraphId: "aa11", prior: nil, next: "New.")], created: ["aa11"])),
+                     "a line naming the noted paragraph re-derives, whatever it says")
+    }
+
     /// The rule's other half, as a value: a typing line carries the memo
     /// only where every `prior` is the words standing (or it makes the
     /// paragraph); any other line — a stale `prior`, a line naming a

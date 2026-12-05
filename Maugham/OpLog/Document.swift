@@ -413,7 +413,7 @@ public final class Document {
     ///
     /// Maugham's notes keep their memo across a local typing line that sorts
     /// last and cannot make one (`MaughamNoteMemo.advanced`, Task 7 fix round
-    /// 1): a flush in a log with no collision costs no derive.
+    /// 1; ruling R8): a flush that names no noted paragraph costs no derive.
     internal func appendToMirror(_ op: Op) {
         #if DEBUG
         warmNoteMemoForCheck()
