@@ -68,6 +68,7 @@ A note from Maugham on a paragraph, in To resolve, on every device.
   - *Why the paste takes the id (found 2026-12-05, not fixed).* To work out which paragraph is which after a paste, Maugham reads the chapter from top to bottom. For each paragraph it looks for an identical old one and, failing that, a similar one. The pasted paragraph comes first and is similar enough to the original lower down, so it takes the original's identity before the original is reached; the untouched original is then treated as new.
   - *The fix tried:* claim every identical match first, then the similar ones. It fixes this case but also changes which identity ordinary edited and new paragraphs get, and once let a brand-new paragraph take a deleted paragraph's identity. It was taken back out.
   - *Options for Denver:* (1) identical matches first, with "similar" still judged against the same candidates as today: its own small piece of work with a written rule for the matcher (the investigation recommends it); (2) identical matches first as tried, accepting that a new paragraph can take a deleted one's identity, which needs its own test run and a ruling; (3) leave the matcher and rely on the note: the writer is told, but the original's notes and history follow the paste, and putting things right is by hand.
+  - *Decided 2026-12-06 (Denver):* option 1.
 - **No reaching back.** Notes are worked out only where the replacing change is a line written under this rule (a new `order_rule` value, 3). Old collisions in a book's history raise nothing.
 - **What this replaces.** Before this was built, unsaved typing always beat a synced edit, whatever the clocks said, and left no trace: that was the `PendingBuffer` rewrite above.
 
@@ -177,7 +178,14 @@ Parts 1 and 2, on the Mac only. Plan: `docs/superpowers/plans/2026-12-04-told-no
 - **R9, only this build's edits end a note** (final review). R6 holds for an edit this build wrote, of any kind; an older build's or the phone's edit of the chosen words, which cannot say what it saw, leaves the note to show again.
 - **New sentences Denver has not seen**, for ⌘Z and ⇧⌘Z refused: "Couldn't undo Keep This — the note changed on another device.", "Couldn't undo Use The Other — the paragraph has changed since.", "Couldn't undo Use The Other — this Mac can't change this text right now.", and their redo and plural forms.
 
-**Left for later plans:** the phone (its list and Keep This; until then a phone Accept over an unsynced Mac edit is still silent); Claude reading these notes; a mark in the editor beside the paragraph; the update gate and paired release (decision 1), before which nothing here ships; the lookalike paste's matcher (options under Part 2); a replaced version whose paragraph the other Mac then deletes or joins, never having seen it, which is on no page and in no note, because a note waits on its paragraph (final review I4, Denver's call: a note without its paragraph, or the safety net; pinned as `test_sameParagraph_aReplacedVersionWhoseParagraphTheOtherMacRemoves`); Parts 3, 4 and 5. A hand test on two Macs comes first: make the collision, see the note on both, answer it on one, see it settle on the other.
+**Decided by Denver, 2026-12-06:**
+- The new sentences above, the undo name "Reopen Note" and the History labels are approved.
+- **Use The Other stays offered while the page has only moved on by the writer's own later typing** (final review I2). A note follows the version that replaced it through later edits whose writer had that version in front of them, so the button is withdrawn only when a change the writer had not seen comes between. The replaced words can be selected and copied. To build.
+- **A replaced version whose paragraph the other Mac then deletes** (final review I4) is accepted as a known failure; its pin stays.
+- **No mark beside the paragraph. A quiet line instead:** when a new note from Maugham appears on the chapter in the editor, one line at the top of the editor says "Another Mac's edit replaced a version of a paragraph here." with Show, which opens To resolve at the note. It goes when clicked or when the note is answered. A chapter that is not open has the binder's dot. To build.
+- **The lookalike paste:** option 1 under Part 2. To build.
+
+**Left for later plans:** the phone (its list and Keep This; until then a phone Accept over an unsynced Mac edit is still silent); Claude reading these notes; the update gate and paired release (decision 1), before which nothing here ships; Parts 3, 4 and 5. A hand test on two Macs comes first: make the collision, see the note on both, answer it on one, see it settle on the other.
 
 ## How often this happens in real books
 
