@@ -465,6 +465,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         assertCovered(r, [.sameParagraphExchanged])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.notes, 97, "the replaced versions Maugham's notes show (plan 1's 97 losses)")
+        XCTAssertEqual(r.offered, 66, "notes offering Use The Other at the settle")
+        XCTAssertEqual(r.offeredAfterTypingOn, r.offered,
+                       "every offered note still offers it once its writer types on (Denver, 2026-12-06)")
+        XCTAssertEqual(r.typingOnMovedANote, [], "seeds where typing on moved a note's id or split the Macs")
         XCTAssertGreaterThan(r.keptMemoChecksHoldingRecords, 0,
                              "ruling R8: the memo kept in a log holding records was never checked")
         XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page")
@@ -479,6 +483,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         assertCovered(r, [.mergeWithTypingUnflushed])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.notes, 77, "the replaced versions Maugham's notes show (plan 1's 77 losses)")
+        XCTAssertEqual(r.offered, 71, "notes offering Use The Other at the settle")
+        XCTAssertEqual(r.offeredAfterTypingOn, r.offered,
+                       "every offered note still offers it once its writer types on (Denver, 2026-12-06)")
+        XCTAssertEqual(r.typingOnMovedANote, [], "seeds where typing on moved a note's id or split the Macs")
         XCTAssertGreaterThan(r.keptMemoChecksHoldingRecords, 0,
                              "ruling R8: the memo kept in a log holding records was never checked")
         XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page")
@@ -623,6 +631,16 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Maugham's notes on the settled page, distinct by id over the Macs,
         /// summed over the histories (`aheadTypedByB`'s counted apart).
         var notes = 0
+        /// Of those, the ones offering Use The Other on Mac 0 at the settle:
+        /// the page shows the version that replaced them, as typed on since
+        /// by writers who saw it (Denver, 2026-12-06; final review I2).
+        var offered = 0
+        /// The same after Mac 0 types on each offered note's paragraph
+        /// (`History.typeOnTheOfferedNotes`): equal to `offered` when every
+        /// note followed; 0 before the note followed its version.
+        var offeredAfterTypingOn = 0
+        /// Seeds where that typing moved a note's id or split the Macs.
+        var typingOnMovedANote: [UInt64] = []
         /// Histories whose Macs, holding the same lines, work out different notes.
         var notesDisagree: [UInt64] = []
         /// Noted texts that are also on the settled page, over every history
@@ -663,6 +681,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                 r.aheadTypedByB.notes += history.notes
             } else {
                 r.notes += history.notes
+                r.offered += history.offered
+                r.offeredAfterTypingOn += history.offeredAfterTypingOn
+                if history.typingOnMovedANote { r.typingOnMovedANote.append(seed) }
                 r.shownTwice += report.shownTwice
                 r.staleShown += report.staleShown
                 r.unnotedStale += history.unnotedStale
@@ -733,12 +754,43 @@ private struct History {
     var unnotedStale = 0
     /// Maugham's notes after the settle, distinct by id over the Macs.
     var notes = 0
+    /// Of Mac 0's notes, those offering Use The Other (`canUseTheOther`).
+    var offered = 0
+    /// After Mac 0 types on every paragraph whose note offered it, and the
+    /// Macs settle: the notes still offering it on every Mac (Denver,
+    /// 2026-12-06: the note follows typing that saw its version).
+    var offeredAfterTypingOn = 0
+    /// That typing changed some note's id, or the Macs' notes disagreed.
+    var typingOnMovedANote = false
     /// Every Mac worked out the same notes.
     var notesAgree = true
     /// Distinct noted texts that are also on Mac 0's settled page.
     var notedOnPage = 0
 
     private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
+
+    /// After the settle and the oracle: Mac 0's writer, holding every line,
+    /// types on each paragraph whose note offers Use The Other; the Macs
+    /// settle again. Each note follows that typing, keeps its id, and still
+    /// offers Use The Other, on every Mac.
+    private mutating func typeOnTheOfferedNotes() async throws {
+        let mac = rig.macs[0]
+        let before = mac.doc.maughamNotes()
+        let paragraphs = Set(before.filter(\.canUseTheOther).map(\.paragraphId))
+        guard !paragraphs.isEmpty else { return }
+        var paras = mac.doc.displayText.components(separatedBy: "\n\n")
+        let page = mac.page()
+        XCTAssertEqual(paras, page.map(\.text), "premise: the screen is its paragraphs")
+        for i in page.indices where paragraphs.contains(page[i].id) { paras[i] += " Typed on." }
+        mac.doc.setFullText(paras.joined(separator: "\n\n"))
+        try await mac.flush()
+        try await rig.settle()
+        let after = rig.macs.map { $0.doc.maughamNotes() }
+        typingOnMovedANote = Set(after.map { Set($0.map(\.id)) }).count > 1
+            || Set(after[0].map(\.id)) != Set(before.map(\.id))
+        offeredAfterTypingOn = Set(after.map { Set($0.filter(\.canUseTheOther).map(\.id)) }).count == 1
+            ? after[0].filter(\.canUseTheOther).count : -1
+    }
 
     func describe(_ report: PageOracle.Report) -> String {
         "seed \(seed) \(shape): \(report.violations)\n  acts:\n    "
@@ -778,6 +830,8 @@ private struct History {
             let noteIds = rig.macs.map { Set($0.doc.maughamNotes().map(\.id)) }
             notes = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
             notesAgree = Set(noteIds).count <= 1
+            offered = rig.macs[0].doc.maughamNotes().filter(\.canUseTheOther).count
+            try await typeOnTheOfferedNotes()
             notedOnPage = noted.intersection(rig.macs[0].page().map(\.text)).count
         } catch {
             await rig.closeAll()

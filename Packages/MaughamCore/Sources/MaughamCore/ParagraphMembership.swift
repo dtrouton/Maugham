@@ -69,9 +69,12 @@ final class DeriveCost {
 ///   ruling R7), the change is not applied and records nothing. A change applied over replaced
 ///   words that stand again drops their record, unless it puts the
 ///   replacing version back (ruling R6: a later act replaced them; any
-///   manuscript kind, on a told-rule line only, ruling R9). At the end,
-///   records for non-members, or whose words stand again (ruling R5), are
-///   dropped.
+///   manuscript kind, on a told-rule line only, ruling R9). A told typing
+///   or accept change that starts from the standing text moves the records
+///   whose replacing text that was on to its own words (`advanceRecords`:
+///   a record follows its replacing version; Denver, 2026-12-06). At the
+///   end, records for non-members, or whose words stand again (ruling R5),
+///   are dropped.
 ///
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
@@ -192,7 +195,8 @@ struct ParagraphMembership {
     /// changes' own visible `prior`s (shared with the op's text where plain).
     private var lineage: [[String]] = []
     /// Versions replaced unseen and not lapsed, by slot (`ReplacedVersion`).
-    /// `visible` is the replaced words', `replacing` the replacing change's.
+    /// `visible` is the replaced words', `replacing` the replacing version's
+    /// latest (`advanceRecords`).
     private var open: [Int: [(record: ReplacedVersion, visible: String, replacing: String)]] = [:]
 
     /// The newest counted order line, as written (aliases unread).
@@ -388,7 +392,12 @@ struct ParagraphMembership {
                 open[k]!.removeAll { $0.visible == standing && $0.replacing != v }
             }
             if let prior {
-                if prior == visibles[k] { lineage[k].append(prior) } else { lineage[k] = [prior] }
+                if prior == visibles[k] {
+                    lineage[k].append(prior)
+                    advanceRecords(k, from: prior, to: v, next: next)
+                } else {
+                    lineage[k] = [prior]
+                }
             } else {
                 lineage[k].removeAll()
             }
@@ -396,6 +405,26 @@ struct ParagraphMembership {
             latest[k] = opId
         }
         return k
+    }
+
+    /// **A record follows its replacing version** (Denver, 2026-12-06; final
+    /// review I2). A told typing or accept change whose visible `prior` is
+    /// the standing text `standing` (its writer had it in front of them)
+    /// moves every open record whose replacing text is `standing` on to the
+    /// change's words, so Use The Other stays offered while the page moved
+    /// on only by such changes. Not a record whose replaced words this
+    /// change puts back (Use The Other itself: the record keeps the version
+    /// its ⌘Z returns to). The record's identity (`replaced`, `replacedBy`)
+    /// never moves; only `replacingText`. Notes only: the page is untouched.
+    private mutating func advanceRecords(_ k: Int, from standing: String, to v: String, next: String) {
+        guard var records = open[k] else { return }
+        for i in records.indices where records[i].replacing == standing && records[i].visible != v {
+            let r = records[i].record
+            records[i] = (ReplacedVersion(paragraphId: r.paragraphId, replacedText: r.replacedText,
+                                          replaced: r.replaced, replacedBy: r.replacedBy, replacingText: next),
+                          records[i].visible, v)
+        }
+        open[k] = records
     }
 
     // MARK: - Re-mints in the fold

@@ -31,7 +31,10 @@ public struct ReplacedVersion: Equatable, Sendable {
     public let replaced: String
     /// The opId of the change that replaced them.
     public let replacedBy: String
-    /// The raw `next` of the replacing change.
+    /// The raw text of the replacing version: the replacing change's `next`,
+    /// moved on by every later told typing or accept change that started from
+    /// it (a record follows its replacing version; Denver, 2026-12-06).
+    /// `replacedBy` stays the change that replaced the words.
     public let replacingText: String
 
     public init(paragraphId: String, replacedText: String, replaced: String,

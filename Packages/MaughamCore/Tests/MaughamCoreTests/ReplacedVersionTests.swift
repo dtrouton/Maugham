@@ -538,6 +538,89 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
+    // MARK: - The record follows its replacing version (Denver, 2026-12-06; final review I2)
+
+    /// Typing under a sync: B's line is replaced by A's merge burst (u3), then
+    /// A's next burst (u4) types on from A's own words. The record's replacing
+    /// text is A's latest; its replacedBy stays the collision's line.
+    func test_followsTheReplacingVersionThroughTheWritersNextBurst() {
+        let ops = collision() + [line(4, device: "mac-b", changes: [("pppp", "One B.", "One B, typed on.")])]
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                            replacedBy: u(3), replacingText: "One B, typed on.")
+        ])
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One B, typed on."], "the page as always")
+    }
+
+    /// Two offline sessions: B1 saved first, then A1, A2, A3, each typed on
+    /// the one before. The record names B1 replaced by A1, and its replacing
+    /// text is A3.
+    func test_followsTheReplacingVersionThroughASessionOfBursts() {
+        let ops = [mint(),
+                   line(2, device: "mac-b", changes: [("pppp", "One.", "One B1.")]),
+                   line(3, changes: [("pppp", "One.", "One A1.")]),
+                   line(4, changes: [("pppp", "One A1.", "One A2.")]),
+                   line(5, changes: [("pppp", "One A2.", "One A3.")])]
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One B1.", replaced: u(2),
+                            replacedBy: u(3), replacingText: "One A3.")
+        ])
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One A3."])
+    }
+
+    /// An accept typed on the replacing version advances the record too.
+    func test_aToldAcceptOnTheReplacingVersionAdvancesTheRecord() {
+        let ops = collision() + [line(4, .claudeAccept, device: "mac-b", changes: [("pppp", "One B.", "One B, accepted.")])]
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                            replacedBy: u(3), replacingText: "One B, accepted.")
+        ])
+    }
+
+    /// A change the writer had not seen comes between: the record stays on
+    /// the version it last followed, and the later typing does not move it.
+    func test_anUnseenChangeInBetweenStopsTheAdvance() {
+        let ops = collision() + [line(4, device: "mac-b", changes: [("pppp", "One B.", "One B2.")]),
+                                 line(5, device: "mac-c", changes: [("pppp", "One B.", "One C.")]),
+                                 line(6, device: "mac-c", changes: [("pppp", "One C.", "One C2.")])]
+        let s = Deriver.derive(ops: ops)
+        XCTAssertEqual(s.paragraphs, ["pppp": "One C2."])
+        XCTAssertEqual(s.replaced, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                            replacedBy: u(3), replacingText: "One B2."),
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One B2.", replaced: u(4),
+                            replacedBy: u(5), replacingText: "One C2.")
+        ])
+        assertEveryOrder(ops, s.replaced)
+    }
+
+    /// Lines that cannot say what they saw, and the writer's explicit acts,
+    /// do not advance it: an untold edit, a restore, a revert.
+    func test_untoldAndRestoreAndRevertLinesDoNotAdvance() {
+        let cases: [Op] = [
+            line(4, device: "phone", changes: [("pppp", "One B.", "One B, phone.")], rule: nil),
+            line(4, .checkpointRestore, changes: [("pppp", "One B.", "One B, restored.")]),
+            line(4, .claudeAcceptRevert, changes: [("pppp", "One B.", "One B, reverted.")]),
+        ]
+        for c in cases {
+            assertEveryOrder(collision() + [c], [collisionRecord])
+        }
+    }
+
+    /// Use The Other over an advanced record, and its ⌘Z: the record does not
+    /// follow the replaced words back (they are its own), and returns with the
+    /// version it last followed.
+    func test_useTheOtherAndItsUndoOverAnAdvancedRecord() {
+        let advanced = collision() + [line(4, device: "mac-b", changes: [("pppp", "One B.", "One B2.")])]
+        let record = ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                                     replacedBy: u(3), replacingText: "One B2.")
+        let used = advanced + [line(5, changes: [("pppp", "One B2.", "One A.")])]
+        assertEveryOrder(used, [])
+        assertEveryOrder(used + [line(6, changes: [("pppp", "One A.", "One B2.")])], [record])
+        // R6 still: the chosen words edited on leave nothing.
+        assertEveryOrder(used + [line(6, changes: [("pppp", "One A.", "One A, revised.")])], [])
+    }
+
     func test_recordsSortByReplacingOpThenParagraph() {
         let ops = [line(1, .bootstrap, changes: [("pppp", nil, "One."), ("qqqq", nil, "Two.")],
                         seq: ["pppp", "qqqq"], created: ["pppp", "qqqq"]),

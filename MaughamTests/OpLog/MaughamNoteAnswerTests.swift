@@ -200,21 +200,90 @@ final class MaughamNoteAnswerTests: XCTestCase {
         XCTAssertEqual(note(a, n.id)?.status, .open, "the note stays open")
     }
 
-    func test_useTheOtherRefusesWhenThePageMovedOn() async throws {
+    /// A change the writer had not seen comes between (final review I2): A
+    /// and B each type on the standing version, unsynced. One of the two
+    /// replaces the other unseen; the first note no longer matches the page.
+    func test_useTheOtherRefusesWhenAnUnseenChangeCameBetween() async throws {
         let (rig, a, b, n) = try await collision()
-        // Typed into the paragraph (it keeps its id), on the version B saw.
-        b.type(n.standingText, n.standingText + " Moved on.")
+        a.type(n.standingText, n.standingText + " On A.")
+        b.type(n.standingText, n.standingText + " On B.")
+        try await a.flush()
         try await b.flush()
         try await rig.settle()
         let moved = try XCTUnwrap(note(a, n.id), "the note stays: its words are still off the page")
         XCTAssertEqual(moved.status, .open)
         XCTAssertFalse(moved.canUseTheOther)
+        XCTAssertEqual(a.doc.maughamNotes().count, 2, "premise: the second collision has its own note")
+        let page = a.page().map(\.text)
+        XCTAssertTrue([n.standingText + " On A.", n.standingText + " On B."].contains(page.first), "\(page)")
         let count = a.doc._opLogMirror.count
         await assertThrows(.pageMovedOn) { try await a.doc.useTheOther(noteId: n.id, undoManager: nil) }
         XCTAssertEqual(a.doc._opLogMirror.count, count)
-        XCTAssertEqual(a.page().map(\.text), [n.standingText + " Moved on.", "Beta."])
+        XCTAssertEqual(a.page().map(\.text), page)
         XCTAssertEqual(a.page().first?.id, n.paragraphId, "premise: the same paragraph")
         XCTAssertEqual(note(a, n.id)?.status, .open)
+    }
+
+    /// Denver, 2026-12-06 (final review I2): the page moved on only by the
+    /// writer's own typing on the version that replaced the other. The note
+    /// follows it on both Macs, keeps its id, and Use The Other puts the
+    /// replaced words on the page; ⌘Z brings back the page and the note.
+    func test_useTheOtherStaysOfferedAfterASecondOwnBurst() async throws {
+        let (rig, a, b, n) = try await collision()
+        let typedOn = n.standingText + " Typed on."
+        b.type(n.standingText, typedOn)
+        try await b.flush()
+        try await rig.settle()
+        for mac in [a, b] {
+            let followed = try XCTUnwrap(note(mac, n.id), "\(mac.device): the same note")
+            XCTAssertEqual(followed.standingText, typedOn, mac.device)
+            XCTAssertTrue(followed.canUseTheOther, mac.device)
+            XCTAssertEqual(mac.page().map(\.text), [typedOn, "Beta."], mac.device)
+        }
+        let followed = try XCTUnwrap(note(a, n.id))
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um)
+        XCTAssertEqual(a.page().map(\.text), [n.replacedText, "Beta."])
+        XCTAssertEqual(a.doc.maughamNotes(), [])
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.page().map(\.text), [typedOn, "Beta."])
+        XCTAssertEqual(a.doc.maughamNotes(), [followed], "the same note, open again")
+        try await rig.settle()
+        XCTAssertEqual(b.page().map(\.text), [typedOn, "Beta."])
+        XCTAssertEqual(b.doc.maughamNotes(), [followed])
+    }
+
+    /// The same through typing under a sync: A's typing still unsaved when
+    /// B's line lands replaces B's version; A's next burst, on its own
+    /// words, leaves Use The Other offered.
+    func test_useTheOtherStaysOfferedAfterTheNextBurstOfTypingUnderASync() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "MaughamNoteUnder")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        b.type("Alpha.", "Alpha from B.")
+        try await b.flush()
+        a.type("Alpha.", "Alpha from A.")
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
+        let n = try XCTUnwrap(a.doc.maughamNotes().first, "premise: A's typing replaced B's version")
+        XCTAssertEqual(n.replacedText, "Alpha from B.")
+        XCTAssertEqual(n.standingText, "Alpha from A.")
+        a.type("Alpha from A.", "Alpha from A, and more.")
+        try await a.flush()
+        try await rig.settle()
+        for mac in [a, b] {
+            let followed = try XCTUnwrap(note(mac, n.id), mac.device)
+            XCTAssertEqual(followed.standingText, "Alpha from A, and more.", mac.device)
+            XCTAssertTrue(followed.canUseTheOther, mac.device)
+        }
+        try await b.doc.useTheOther(noteId: n.id, undoManager: nil)
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.text), ["Alpha from B.", "Beta."], mac.device)
+            XCTAssertEqual(mac.doc.maughamNotes(), [], mac.device)
+        }
     }
 
     func test_useTheOtherRefusesOverUnsavedTyping() async throws {

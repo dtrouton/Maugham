@@ -22,9 +22,10 @@ public struct MaughamNote: Equatable, Sendable, Identifiable {
     public let paragraphId: String
     /// The visible text of the version that was replaced.
     public let replacedText: String
-    /// The visible text of the version that replaced it (`replacingText`).
+    /// The visible text of the version that replaced it, as typed on since
+    /// by changes whose writer had it in front of them (`replacingText`).
     public let standingText: String
-    /// The opId of the change that replaced it.
+    /// The opId of the change that replaced it (never moves: the id hashes it).
     public let replacedBy: String
     /// The replacing change's `at` (display only).
     public let createdAt: Date

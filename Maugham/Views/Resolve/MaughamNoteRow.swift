@@ -53,8 +53,10 @@ struct MaughamNoteRowVerbs: Equatable {
 /// **One of Maugham's notes, as To resolve draws it** (told-not-silent plan
 /// 2, Task 7): the body line, the replaced version (four lines, the rest
 /// behind Show all), and the two answers — or, settled, what was chosen and
-/// Reopen. The text is the row's one click (tripwire 9: `Button(.plain)`),
-/// going to the paragraph as a note row's does; the answers sit outside it.
+/// Reopen. The heading and body line are the row's one click (tripwire 9:
+/// `Button(.plain)`), going to the paragraph as a note row's does. The
+/// replaced version sits outside it, selectable, so its words can be copied
+/// (Denver, 2026-12-06); the answers sit outside it too.
 ///
 /// Everything it draws is read off the note the walk already carries; it
 /// computes nothing per row but the disclosure's length test (tripwire 4).
@@ -105,6 +107,7 @@ struct MaughamNoteRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("resolve.maughamNote.row")
+            replacedVersion
             if Self.needsShowAll(note.replacedText) {
                 Button {
                     showsAll.toggle()
@@ -147,16 +150,23 @@ struct MaughamNoteRow: View {
             Text(Self.bodyLine)
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(note.replacedText)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(showsAll ? nil : Self.shownLines)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 8).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 4))
         }
+    }
+
+    /// The replaced words: selectable and copyable (a `Button` label is
+    /// neither), so they sit beside the row's click, not inside it.
+    private var replacedVersion: some View {
+        Text(note.replacedText)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(showsAll ? nil : Self.shownLines)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.secondary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .accessibilityIdentifier("resolve.maughamNote.replacedText")
     }
 
     @ViewBuilder

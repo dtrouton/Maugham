@@ -164,7 +164,7 @@ Parts 1 and 2, on the Mac only. Plan: `docs/superpowers/plans/2026-12-04-told-no
 
 **Calls made during the build, for Denver to confirm** (the build's controller made these; none is a ruling of his):
 - **R1, a note that can be wrong for a moment.** If a change arrives before the change it was typed on, the note names the text this Mac had, which may be an older version. It corrects itself when the missing change arrives. If wrong: a false note shows briefly between two syncs.
-- **R2, what the note compares.** A note remembers the version that replaced the writer's, so Use The Other can refuse when the page has moved on since, rather than overwrite newer words.
+- **R2, what the note compares.** A note remembers the version that replaced the writer's, so Use The Other can refuse when the page has moved on since, rather than overwrite newer words. *Narrowed by Denver, 2026-12-06 (below):* the page moving on by typing that saw that version no longer counts.
 - **R3, Reopen writes no text.** Reopening a settled note only reopens it; it never puts words back.
 - **R4, what a changed paragraph says.** "This paragraph has changed since." in place of Use The Other, and the same sentence if a press is refused.
 - **R5, no note for words that are on the page.** If the replaced words are back on the page (restored, reverted, or typed again), there is no note. If wrong: a note is missing for words that are there anyway.
@@ -180,7 +180,7 @@ Parts 1 and 2, on the Mac only. Plan: `docs/superpowers/plans/2026-12-04-told-no
 
 **Decided by Denver, 2026-12-06:**
 - The new sentences above, the undo name "Reopen Note" and the History labels are approved.
-- **Use The Other stays offered while the page has only moved on by the writer's own later typing** (final review I2). A note follows the version that replaced it through later edits whose writer had that version in front of them, so the button is withdrawn only when a change the writer had not seen comes between. The replaced words can be selected and copied. To build.
+- **Use The Other stays offered while the page has only moved on by the writer's own later typing** (final review I2). A note follows the version that replaced it through later edits whose writer had that version in front of them, so the button is withdrawn only when a change the writer had not seen comes between. The replaced words can be selected and copied. *Built 2026-12-06:* the record's replacing text follows told typing and accepts that start from it (`ParagraphMembership.advanceRecords`); the note's id and `replacedBy` do not move, so a Keep This written earlier still settles it; Use The Other itself does not move it, so its ⌘Z brings the note back. This replaces R2's reading. In the generated histories 66 of 97 (same paragraph) and 71 of 77 (typing under a sync) notes offer Use The Other at the settle, and every one still does after its paragraph is typed on.
 - **A replaced version whose paragraph the other Mac then deletes** (final review I4) is accepted as a known failure; its pin stays.
 - **No mark beside the paragraph. A quiet line instead:** when a new note from Maugham appears on the chapter in the editor, one line at the top of the editor says "Another Mac's edit replaced a version of a paragraph here." with Show, which opens To resolve at the note. It goes when clicked or when the note is answered. A chapter that is not open has the binder's dot. To build.
 - **The lookalike paste:** option 1 under Part 2. To build.

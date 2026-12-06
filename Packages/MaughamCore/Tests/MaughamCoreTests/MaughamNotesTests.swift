@@ -76,13 +76,41 @@ final class MaughamNotesTests: XCTestCase {
         XCTAssertNotEqual(id, MaughamNotes.id(docId: "d_other", paragraphId: "pppp", replaced: u(2), replacedBy: u(3)))
     }
 
-    func test_whenThePageMovesOnTheNoteStaysAndCannotUseTheOther() throws {
-        // B types on top of its own version after the collision.
+    /// Denver, 2026-12-06 (final review I2): B types on top of its own
+    /// version after the collision. The note follows it: Use The Other stays
+    /// offered, and the note keeps its id.
+    func test_whenTheWriterTypesOnTheNoteFollowsAndCanStillUseTheOther() throws {
+        let before = try XCTUnwrap(notes(collision()).first)
         let ops = collision() + [line(4, device: "mac-b", changes: [("pppp", "One B.", "One B, again.")])]
         let note = try XCTUnwrap(notes(ops).first)
-        XCTAssertEqual(note.standingText, "One B.", "the version that replaced it (R2)")
-        XCTAssertFalse(note.canUseTheOther)
+        XCTAssertEqual(note.id, before.id, "the id does not move")
+        XCTAssertEqual(note.replacedBy, u(3), "still the change that replaced it")
+        XCTAssertEqual(note.createdAt, before.createdAt)
+        XCTAssertEqual(note.standingText, "One B, again.")
+        XCTAssertTrue(note.canUseTheOther)
         XCTAssertEqual(note.status, .open)
+    }
+
+    /// A change the writer had not seen comes between: the note stays on the
+    /// version it followed and cannot put the other back.
+    func test_whenAnUnseenChangeComesBetweenTheNoteCannotUseTheOther() throws {
+        let ops = collision() + [line(4, device: "mac-b", changes: [("pppp", "One B.", "One B, again.")]),
+                                 line(5, device: "mac-c", changes: [("pppp", "One B.", "One C.")])]
+        let first = try XCTUnwrap(notes(ops).first { $0.replacedBy == u(3) })
+        XCTAssertEqual(first.standingText, "One B, again.")
+        XCTAssertFalse(first.canUseTheOther)
+        XCTAssertEqual(first.status, .open)
+    }
+
+    /// Keep This written before the advance still settles the note after it.
+    func test_keepThisBeforeTheAdvanceStillSettlesAfterIt() throws {
+        let id = try XCTUnwrap(notes(collision()).first?.id)
+        let ops = collision() + [answer(4, .annotationStet, naming: id, "Kept the version on the page."),
+                                 line(5, device: "mac-b", changes: [("pppp", "One B.", "One B, again.")])]
+        let note = try XCTUnwrap(notes(ops).first)
+        XCTAssertEqual(note.id, id)
+        XCTAssertEqual(note.status, .settled)
+        XCTAssertEqual(note.standingText, "One B, again.")
     }
 
     // MARK: - Answered
