@@ -493,19 +493,16 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
     }
 
-    /// Structure's one finding, reduced (seed 3034, act 8). A paste of a
-    /// paragraph that looks like one below it takes that paragraph's id, and
-    /// the original moves to a new one. Cause (plan 2, Task 6, by evidence):
-    /// `RenderFilter.restorePairs` walks the page top to bottom and tries
-    /// exact, then likeness, per paragraph; the paste, met first, has no exact
-    /// match and wins the original's id by character bigrams (0.778, the only
-    /// candidate over 0.6), so the original, reached later, finds its id taken
-    /// and is minted a new one. A peer that edits the original, unsynced, then
-    /// writes its version over the paste: the pasted words leave the page,
-    /// and a note shows them (design Part 2). The id question stays pinned:
-    /// claiming every exact match first fixes this case but also changes which
-    /// ids edited and new paragraphs get elsewhere (fewer rivals in the
-    /// bigram margin), breaking `AdversarialPerfReviewTests`' parity pin.
+    /// Structure's one finding, reduced (seed 3034, act 8), now fixed. A
+    /// paste of a paragraph that looks like one below it used to take that
+    /// paragraph's id, and the original moved to a new one: `RenderFilter
+    /// .restorePairs` walked the page top to bottom, exact then likeness per
+    /// paragraph, so the paste, met first, won the original's id by character
+    /// bigrams (plan 2, Task 6). Identical paragraphs now claim their ids
+    /// first (Denver's option 1, 2026-12-06): the untouched original keeps its
+    /// id and the paste is a new paragraph. A peer's unsynced edit to the
+    /// original then lands on the original, the paste stays on the page, and
+    /// with no two edits to one paragraph there is no note.
     func test_structure_aPastedLookalikeTakesTheOriginalsId() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nAdded [2].\n\nThree.", prefix: "ToldNotSilentReduced")
         let (a, b) = (rig.macs[0], rig.macs[1])
@@ -513,34 +510,20 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let original = try XCTUnwrap(a.page().first { $0.text == "Added [2]." }?.id)
         oracle.begin(rig)
         oracle.type(on: a, "One.", "One.\n\nAdded [8].")
-        // Outside the expected failure: a paste that lost the original
-        // altogether is a broken premise, not the pinned finding.
         let originalAfterPaste = try XCTUnwrap(
             a.page().first { $0.text == "Added [2]." }?.id, "premise: the original is still on A's page")
+        let paste = try XCTUnwrap(a.page().first { $0.text == "Added [8]." }?.id)
+        XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
+        XCTAssertNotEqual(paste, original, "the paste is a new paragraph")
         oracle.type(on: b, "Added [2].", "Added [2]. [5]")
-        let report: PageOracle.Report
-        let noted: [String]
-        let notesByMac: [[MaughamNote]]
-        do {
-            try await rig.settle()
-            report = try await oracle.check(rig)
-            noted = rig.macs.flatMap(Self.notedTexts)
-            notesByMac = rig.macs.map { $0.doc.maughamNotes() }
-        } catch {
-            await rig.closeAll()
-            throw error
+        let (report, pages) = try await settleAndCheck(rig, oracle)
+        XCTAssertEqual(report.violations, [], "the Macs agree, and nothing leaves the page")
+        for (device, page) in pages {
+            XCTAssertEqual(page, ["One.", "Added [8].", "Two.", "Added [2]. [5]", "Three."],
+                           "B's edit lands on the original and the paste stays: \(device)")
         }
-        await rig.closeAll()
-        XCTAssertEqual(
-            report.violations, [], "the Macs agree, and the pasted words stay on the page or a note shows them")
-        XCTExpectFailure("UNEXPECTED: structure's finding (seed 3034): a pasted lookalike paragraph takes the "
-            + "original's id in setFullText, and the original moves to a new id. Cause: restorePairs matches "
-            + "top to bottom, exact then likeness per paragraph; the paste, met first, takes the original's "
-            + "id by bigrams before the original's exact match is tried (plan 2, Task 6).", strict: true) {
-            XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
-        }
-        XCTAssertTrue(noted.contains("Added [8]."), "the note shows the pasted words: \(noted)")
-        XCTAssertEqual(notesByMac.first, notesByMac.last, "both Macs hold the same notes")
+        XCTAssertEqual(settledNotes.mapValues(\.count), pages.mapValues { _ in 0 },
+                       "no two edits met one paragraph, so no note on any Mac \(settledNotes)")
     }
 
     /// Final review I4, reduced: two Macs edit "Alpha." apart, A's line

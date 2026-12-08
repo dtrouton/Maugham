@@ -117,19 +117,15 @@ public enum RenderFilter {
     /// new stored form with IDs reattached. Strategy:
     ///   1. Parse stored to get [(id, text)] ordered.
     ///   2. Parse displayEdited to get [text] ordered.
-    ///   3. Walk display order; for each:
-    ///      a. exact text match against unmatched stored → reuse id
-    ///      b. shingle best-match above 0.6 against unmatched stored → reuse id
-    ///         (k=4 word-shingles; falls back to character-bigrams when either
-    ///         side has fewer than 4 words — necessary because short paragraphs
-    ///         like "First." vs "First, edited." otherwise score 0)
-    ///      c. otherwise mint a new id
+    ///   3. Reattach ids with `restorePairs`: identical paragraphs claim their
+    ///      ids first; then, in display order, an edited paragraph reuses a
+    ///      stored id by likeness (k=4 word-shingles above 0.6, falling back to
+    ///      character-bigrams when either side has fewer than 4 words) or is
+    ///      minted a new id. The full rule is `restorePairs`' doc.
     ///
-    /// "Unmatched stored" = stored paragraphs whose id has not yet been claimed
-    /// by an earlier display paragraph in this pass. Each stored id can only
-    /// be reused once. This is what makes "insert a middle paragraph" produce
-    /// a fresh id for the inserted one rather than stealing an existing id by
-    /// shingle match.
+    /// Each stored id can only be reused once. This is what makes "insert a
+    /// middle paragraph" produce a fresh id for the inserted one rather than
+    /// stealing an existing id by shingle match.
     ///
     /// `preservesHeldBlankLines` mirrors `ParagraphParser.parse`: pass `true` for
     /// a Fountain document so a two-space "held blank" dialogue pause (E1) is kept
@@ -197,14 +193,47 @@ public enum RenderFilter {
     /// index claims duplicate-text paragraphs FIFO by stored position —
     /// deterministic regardless of Dictionary iteration order.
     ///
-    /// Matching is unchanged from the prior inline implementation EXCEPT the
-    /// exact tier: instead of a per-display linear scan of all stored entries
-    /// (`first(where:)`, O(N) per display ⇒ O(N²) overall), it consults a
-    /// prebuilt `[strippedText: [ids in stored order]]` index and claims FIFO
-    /// (stored order). That is a strict refinement of the prior behavior —
-    /// `Dictionary.first(where:)` picked an UNSPECIFIED id among equal-text
-    /// candidates; stored-order FIFO is deterministic and positionally sensible
-    /// within the same "each stored id claimed at most once" contract.
+    /// **The rule (exact-first; Denver's option 1, 2026-12-06).**
+    ///  1. *Identical paragraphs claim first.* Before any likeness match,
+    ///     every display paragraph whose text equals a stored paragraph's
+    ///     claims that id: among equal texts, the k-th such display paragraph
+    ///     (display order) takes the k-th id in `storedOrder` (FIFO). An id so
+    ///     claimed is *reserved* for its paragraph.
+    ///  2. *Likeness is judged exactly as the one-pass walk judged it.* The
+    ///     walk below is the one-pass matcher unchanged (exact → shingle →
+    ///     bigram → mint per paragraph, top to bottom, each winner leaving the
+    ///     pool as before), so every likeness score and margin is taken over
+    ///     the same candidate pool as before. A reserved id therefore still
+    ///     counts as a rival in the bigram margin, and the walk's own claims
+    ///     still leave the pool as they did.
+    ///  3. *A reserved id is never a likeness winner.* When the walk's winner
+    ///     for a paragraph without an identical match is reserved (it always
+    ///     belongs to a LATER paragraph: an earlier identical paragraph would
+    ///     have claimed it first), the paragraph does not fall to the runner-up.
+    ///     It takes instead an *equal-text twin* of that winner when one
+    ///     exists: an id with the winner's exact text that no identical
+    ///     paragraph reserved, that the walk claimed AFTER this paragraph (so
+    ///     it was in this paragraph's pool, scoring exactly the winner's score:
+    ///     a tie the one-pass matcher could equally have resolved to it), and
+    ///     that no earlier such paragraph took. Otherwise it is minted fresh.
+    ///  4. *Everything else is the walk's result.* An id the walk gave a
+    ///     paragraph that has an identical match but is not the reserved one
+    ///     is released (unless a twin substitution in 3 takes it).
+    ///
+    /// Consequences: where the walk gave no likeness match a reserved id, the
+    /// result is identical to the one-pass matcher. A paragraph never takes an
+    /// id the one-pass matcher would have minted it fresh, apart from a
+    /// paragraph whose identical text claims its own id: no brand-new
+    /// paragraph inherits a deleted paragraph's id (removing reserved ids from
+    /// the pool before scoring would have, by thinning the margin's rivals;
+    /// the reverted attempt of plan 2, Task 6). Cost over the walk: none per
+    /// paragraph beyond a counter (the exact tier's one hash lookup also
+    /// makes the reservation), plus a check per likeness claim after the walk
+    /// (on a keystroke, the one edited paragraph); no extra shingle or bigram
+    /// set.
+    ///
+    /// The exact tier consults a prebuilt `[strippedText: [ids in stored
+    /// order]]` index (O(1) amortized per paragraph) rather than scanning.
     ///
     /// `cache` (optional) memoizes the CANDIDATE shingle/bigram sets across
     /// calls so the per-keystroke `setFullText` path doesn't recompute the
@@ -235,14 +264,20 @@ public enum RenderFilter {
 
         var unmatchedById = priorByIdStripped
 
-        // Build the exact-match index in stored order. Each bucket is reversed
-        // so `popLast()` yields the EARLIEST stored id first (FIFO).
-        var exactIndex: [String: [String]] = [:]
+        // Build the exact-match index in stored order. `next` is the walk's
+        // FIFO cursor (the one-pass exact tier); `reserving` counts rule 1's
+        // reservations, so the k-th identical display paragraph reserves
+        // `ids[k]`. One hash lookup per display paragraph serves both.
+        struct Bucket {
+            var ids: [String]
+            var next = 0
+            var reserving = 0
+        }
+        var exactIndex: [String: Bucket] = [:]
         for id in storedOrder {
             guard let text = unmatchedById[id] else { continue }
-            exactIndex[text, default: []].append(id)
+            exactIndex[text, default: Bucket(ids: [])].ids.append(id)
         }
-        for key in exactIndex.keys { exactIndex[key]!.reverse() }
 
         // Every id this pass must never re-issue: all stored ids (claimed or
         // not — an unclaimed stored id still exists in the document universe)
@@ -254,37 +289,69 @@ public enum RenderFilter {
         var usedIds = Set(priorByIdStripped.keys).union(storedOrder)
         var retiredExcluded = false
 
+        // Rule 3's bookkeeping, settled after the walk once every
+        // reservation is known: the walk's likeness claims (pair index, id,
+        // the id's stored text), and ids the walk's exact tier gave an
+        // identical paragraph other than its reserved one (by text, display
+        // order) — released if no identical paragraph reserved them.
+        var likenessClaims: [(pairIndex: Int, id: String, text: String)] = []
+        var exactOthers: [String: [(id: String, at: Int)]] = [:]
+
+        func mint() -> String {
+            // Mint fresh — unique against every stored id AND every prior
+            // mint in this pass (see usedIds above).
+            // And never an id a line once gave text that is no longer in the
+            // text (`retired`, `Document.idsGivenText`): a fresh mint reusing
+            // one would read as that paragraph (step 2, #162). Added only when
+            // a paragraph is minted, so typing pays nothing for it.
+            if !retired.isEmpty, !retiredExcluded {
+                usedIds.formUnion(retired)
+                retiredExcluded = true
+            }
+            let fresh = ParagraphID.mintUnique(excluding: usedIds)
+            usedIds.insert(fresh)
+            return fresh
+        }
+
         var pairs: [(id: String, text: String)] = []
         pairs.reserveCapacity(displayParsed.count)
-        for d in displayParsed {
+        for (i, d) in displayParsed.enumerated() {
+            // The one-pass walk, unchanged: `walked` is the id it would give
+            // this paragraph (nil = mint), `exactly` whether by the exact tier.
+            var walked: String? = nil
+            var exactly = false
+            var mine: String? = nil
             // Exact match first — O(1) amortized via the prebuilt index.
-            // Pop-and-skip any ids a prior tier already claimed (no longer in
-            // `unmatchedById`); each id pops at most once across the whole walk.
-            if var bucket = exactIndex[d.text] {
-                var claimed: String? = nil
-                while let candidate = bucket.popLast() {
+            // Advance past any ids a prior tier already claimed (no longer in
+            // `unmatchedById`); each id is passed at most once across the walk.
+            if let slot = exactIndex.index(forKey: d.text) {
+                let ids = exactIndex.values[slot].ids
+                // Rule 1: the k-th identical paragraph reserves the k-th id.
+                let k = exactIndex.values[slot].reserving
+                if k < ids.count {
+                    mine = ids[k]
+                    exactIndex.values[slot].reserving = k + 1
+                }
+                var next = exactIndex.values[slot].next
+                while next < ids.count {
+                    let candidate = ids[next]
+                    next += 1
                     if unmatchedById[candidate] != nil {
-                        claimed = candidate
+                        walked = candidate
+                        exactly = true
                         break
                     }
                 }
-                exactIndex[d.text] = bucket
-                if let id = claimed {
-                    pairs.append((id, d.text))
-                    unmatchedById.removeValue(forKey: id)
-                    continue
-                }
+                exactIndex.values[slot].next = next
             }
             // Word-shingle match (good for prose-length paragraphs). The
             // needle's set is computed fresh inside `bestMatch`; candidate sets
             // resolve through the (optional) cache.
-            if let m = ShingleMatcher.bestMatch(
+            if walked == nil, let m = ShingleMatcher.bestMatch(
                 needle: d.text, candidates: unmatchedById,
                 k: 4, threshold: 0.6,
                 candidateShingles: candidateShingles) {
-                pairs.append((m.id, d.text))
-                unmatchedById.removeValue(forKey: m.id)
-                continue
+                walked = m.id
             }
             // Character-bigram fallback for short paragraphs (< k words on
             // either side) where word-shingles collapse to whole-string equality
@@ -304,34 +371,67 @@ public enum RenderFilter {
             // Needle bigrams computed once (its text changed this keystroke);
             // candidate bigrams resolve through the (optional) cache. Identical
             // arithmetic to `bigramOverlap(d.text, $0.value)`.
-            let needleBigrams = ShingleMatcher.bigrams(of: d.text)
-            let ranked = unmatchedById
-                .map { (id: $0.key,
-                        score: ShingleMatcher.bigramOverlap(
-                            needleBigrams, candidateBigrams($0.value))) }
-                .sorted { $0.score > $1.score }
-            if let best = ranked.first, best.score >= bigramReuseThreshold {
-                let secondScore = ranked.count > 1 ? ranked[1].score : 0.0
-                if best.score - secondScore >= bigramReuseMargin {
-                    pairs.append((best.id, d.text))
-                    unmatchedById.removeValue(forKey: best.id)
-                    continue
+            if walked == nil {
+                let needleBigrams = ShingleMatcher.bigrams(of: d.text)
+                let ranked = unmatchedById
+                    .map { (id: $0.key,
+                            score: ShingleMatcher.bigramOverlap(
+                                needleBigrams, candidateBigrams($0.value))) }
+                    .sorted { $0.score > $1.score }
+                if let best = ranked.first, best.score >= bigramReuseThreshold {
+                    let secondScore = ranked.count > 1 ? ranked[1].score : 0.0
+                    if best.score - secondScore >= bigramReuseMargin {
+                        walked = best.id
+                    }
+                    // Ambiguous within-margin tie → mint fresh.
                 }
-                // Ambiguous within-margin tie → fall through and mint fresh.
             }
-            // Mint fresh — unique against every stored id AND every prior
-            // mint in this pass (see usedIds above).
-            // And never an id a line once gave text that is no longer in the
-            // text (`retired`, `Document.idsGivenText`): a fresh mint reusing
-            // one would read as that paragraph (step 2, #162). Added only when
-            // a paragraph is minted, so typing pays nothing for it.
-            if !retired.isEmpty, !retiredExcluded {
-                usedIds.formUnion(retired)
-                retiredExcluded = true
+            // The walk's claim leaves the pool as it always did (rule 2).
+            let walkedText = walked.flatMap { unmatchedById.removeValue(forKey: $0) }
+
+            if let mine {
+                // Rule 1: an identical paragraph holds its reserved id.
+                if let w = walked, w != mine, exactly {
+                    exactOthers[d.text, default: []].append((w, i))
+                }
+                pairs.append((mine, d.text))
+            } else if let w = walked, let text = walkedText {
+                // No identical match, so the walk's claim is by likeness;
+                // checked against the reservations after the walk.
+                likenessClaims.append((pairs.count, w, text))
+                pairs.append((w, d.text))
+            } else {
+                pairs.append((mint(), d.text))
             }
-            let fresh = ParagraphID.mintUnique(excluding: usedIds)
-            usedIds.insert(fresh)
-            pairs.append((fresh, d.text))
+        }
+
+        // Settle rule 3, rarely more than the one edited paragraph's work.
+        // An id is reserved when its position in its text's bucket is below
+        // that bucket's final reservation count.
+        func isReserved(_ id: String, text: String) -> Bool {
+            guard let bucket = exactIndex[text],
+                  let at = bucket.ids.firstIndex(of: id) else { return false }
+            return at < bucket.reserving
+        }
+        // A reserved likeness winner takes an equal-text twin the walk
+        // claimed after it (released: no identical paragraph reserved it),
+        // else a fresh id. Display order on both sides: a cursor per text.
+        var twinCursor: [String: Int] = [:]
+        for claim in likenessClaims where isReserved(claim.id, text: claim.text) {
+            var twin: String? = nil
+            if let others = exactOthers[claim.text] {
+                var c = twinCursor[claim.text, default: 0]
+                while c < others.count {
+                    let other = others[c]
+                    c += 1
+                    if other.at > claim.pairIndex, !isReserved(other.id, text: claim.text) {
+                        twin = other.id
+                        break
+                    }
+                }
+                twinCursor[claim.text] = c
+            }
+            pairs[claim.pairIndex].id = twin ?? mint()
         }
         return pairs
     }

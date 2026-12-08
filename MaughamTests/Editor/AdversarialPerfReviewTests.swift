@@ -141,10 +141,18 @@ final class AdversarialPerfReviewTests: XCTestCase {
             "leftover exact-text ids must remain available to later shingle tiers; got \(new[1].id)")
     }
 
-    /// Differential over a randomized corpus with NO duplicate stored texts:
-    /// new matcher ids must EXACTLY equal pre-B matcher ids (mint sentinel for
-    /// fresh). This is the strongest equality claim and only valid when there
-    /// are no exact-text duplicates (where old behavior was unspecified).
+    /// Differential over a randomized corpus with NO duplicate stored texts,
+    /// against the frozen one-pass matcher (`preBMatcher`), under the
+    /// exact-first contract (`RenderFilter.restorePairs`, Denver's option 1,
+    /// 2026-12-06). The new matcher's ids must EXACTLY equal
+    /// `exactFirst(old)`: the old result with only these changes —
+    ///   - every display paragraph with an exact stored match holds that id
+    ///     (FIFO among equal texts; unique texts here, so its one id);
+    ///   - a paragraph the old matcher gave, by likeness, an id that a LATER
+    ///     paragraph matches exactly is minted fresh (no duplicate texts, so
+    ///     no equal-text twin to take instead).
+    /// Every other paragraph, including every fresh mint, is unchanged. A case
+    /// with no such likeness claim must therefore come out identical.
     func test_B_differential_noDuplicateTexts_exactIdParity() {
         var rng = SystemRandomNumberGenerator()
         let words = ["alpha","beta","gamma","delta","epsilon","zeta","eta","theta",
@@ -153,6 +161,7 @@ final class AdversarialPerfReviewTests: XCTestCase {
             let n = Int.random(in: 1...10, using: &rng)
             return (0..<n).map { _ in words.randomElement(using: &rng)! }.joined(separator: " ")
         }
+        var diverging = 0
         for _ in 0..<400 {
             // Build a stored set with UNIQUE texts.
             var stored: [String: String] = [:]
@@ -170,8 +179,9 @@ final class AdversarialPerfReviewTests: XCTestCase {
                 stored[id] = t
                 order.append(id)
             }
-            // Display: a mix of (exact stored texts, edited variants, new texts),
-            // also kept unique to preserve determinism of the exact tier.
+            // Display: a mix of (exact stored texts, edited variants, new texts,
+            // and a lookalike pasted above its kept original), also kept unique
+            // to preserve determinism of the exact tier.
             var display: [ParsedParagraph] = []
             var displaySeen = Set<String>()
             func pushUnique(_ t: String) {
@@ -179,9 +189,10 @@ final class AdversarialPerfReviewTests: XCTestCase {
                 displaySeen.insert(t); display.append(ParsedParagraph(id: nil, text: t))
             }
             for t in order.shuffled(using: &rng).map({ stored[$0]! }) {
-                let r = Int.random(in: 0...2, using: &rng)
+                let r = Int.random(in: 0...3, using: &rng)
                 if r == 0 { pushUnique(t) }                       // exact keep
                 else if r == 1 { pushUnique(t + " extra") }        // edit
+                else if r == 3 { pushUnique(t + " pasted"); pushUnique(t) }  // lookalike above
                 // r==2: drop it
             }
             let extra = Int.random(in: 0...3, using: &rng)
@@ -189,8 +200,109 @@ final class AdversarialPerfReviewTests: XCTestCase {
 
             let old = preBMatcher(priorByIdStripped: stored, displayParsed: display)
             let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
-            XCTAssertEqual(old.map(\.id), new.map(\.id),
-                "exact-id parity (no dup texts). stored=\(stored) display=\(display.map(\.text))")
+            let expected = Self.exactFirst(old: old.map(\.id), stored: stored, display: display)
+            if expected != old.map(\.id) { diverging += 1 }
+            XCTAssertEqual(new.map(\.id), expected,
+                "exact-first parity (no dup texts). old=\(old.map(\.id)) stored=\(stored) display=\(display.map(\.text))")
+        }
+        // The lookalike arm makes the changed cases certain, so the test
+        // cannot pass by never meeting one.
+        XCTAssertGreaterThan(diverging, 0, "cases where exact-first moved an id")
+    }
+
+    /// The contract's transform of an old (one-pass) result, for inputs with
+    /// unique stored texts: exact matches hold their id; an old likeness claim
+    /// of an id some other paragraph matches exactly becomes a fresh mint.
+    private static func exactFirst(
+        old: [String], stored: [String: String], display: [ParsedParagraph]
+    ) -> [String] {
+        var idByText: [String: String] = [:]
+        for (id, text) in stored { idByText[text] = id }
+        var exactFor: [Int: String] = [:]
+        var claimedText = Set<String>()
+        for (i, d) in display.enumerated() {
+            guard let id = idByText[d.text], !claimedText.contains(d.text) else { continue }
+            claimedText.insert(d.text)
+            exactFor[i] = id
+        }
+        let reserved = Set(exactFor.values)
+        return old.enumerated().map { i, id in
+            if let mine = exactFor[i] { return mine }
+            return reserved.contains(id) ? "MINT" : id
+        }
+    }
+
+    /// Structure's finding (seed 3034), at the matcher: a pasted lookalike met
+    /// first no longer takes the untouched original's id below it.
+    func test_exactFirst_aPastedLookalikeAboveLeavesTheOriginalItsId() {
+        let stored: [String: String] = [
+            "jjr9": "One.", "ax7h": "Two.", "enxq": "Added [2].", "gxd0": "Three.",
+        ]
+        let order = ["jjr9", "ax7h", "enxq", "gxd0"]
+        let display = ["One.", "Added [8].", "Two.", "Added [2].", "Three."]
+            .map { ParsedParagraph(id: nil, text: $0) }
+        let old = preBMatcher(priorByIdStripped: stored, displayParsed: display)
+        XCTAssertEqual(old.map(\.id), ["jjr9", "enxq", "ax7h", "MINT", "gxd0"],
+                       "premise: the one-pass matcher gives the paste the original's id")
+        let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
+        XCTAssertEqual(new.map(\.id), ["jjr9", "MINT", "ax7h", "enxq", "gxd0"],
+                       "the untouched original keeps its id; the paste is a new paragraph")
+    }
+
+    /// Delete-plus-add in one burst (a paste replacing a selection; a new
+    /// paragraph beside a deleted one): the new paragraph gets the same id
+    /// decision as the one-pass matcher. These are the reverted attempt's
+    /// regressions (plan 2, Task 6): claiming exact ids first must not take
+    /// them out of the likeness margin.
+    func test_exactFirst_deletePlusAdd_sameDecisionAsTheOnePassMatcher() {
+        let rows: [(stored: [(String, String)], display: [String], expected: [String])] = [
+            // "cat sat" deleted, "cat sa" typed in its place, "cat sap" kept:
+            // the new paragraph ties both at 1.0 by bigrams; the kept twin is
+            // still a rival, so it mints, as before (the reverted attempt gave
+            // it the deleted paragraph's id).
+            ([("dd01", "cat sat"), ("kk01", "cat sap")],
+             ["cat sa", "cat sap"], ["MINT", "kk01"]),
+            // The investigation's first example: an edited paragraph above a
+            // short exact one that is its close bigram rival mints, as before.
+            ([("9yjq", "sat lazy over"), ("ss01", "sat")],
+             ["beta", "sat lazy over extra", "delta theta", "sat"],
+             ["MINT", "MINT", "MINT", "ss01"]),
+            // A paste replacing a selection: the selected paragraph is gone,
+            // the pasted one resembles it alone and keeps its id, as before.
+            ([("aa01", "First."), ("bb01", "The selected words."), ("cc01", "Last.")],
+             ["First.", "The selected words pasted.", "Last."], ["aa01", "bb01", "cc01"]),
+        ]
+        for row in rows {
+            let stored = Dictionary(uniqueKeysWithValues: row.stored)
+            let order = row.stored.map(\.0)
+            let display = row.display.map { ParsedParagraph(id: nil, text: $0) }
+            let old = preBMatcher(priorByIdStripped: stored, displayParsed: display)
+            XCTAssertEqual(old.map(\.id), row.expected, "premise: the one-pass matcher's decision for \(row.display)")
+            let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
+            XCTAssertEqual(new.map(\.id), row.expected, "the same decision under exact-first for \(row.display)")
+        }
+    }
+
+    /// Equal-text twins: when the one-pass matcher's likeness winner is an id
+    /// a later identical paragraph claims, and that paragraph's text has an
+    /// unclaimed twin id still in the pool at the likeness paragraph (an
+    /// exact tie the old matcher could equally have chosen), the likeness
+    /// paragraph takes the twin instead of minting. Deterministic now: the
+    /// identical paragraph holds the FIFO-first id.
+    func test_exactFirst_aTiedTwinIsTakenInsteadOfMinting() {
+        let stored: [String: String] = [
+            "id01": "the cat sat on the mat",
+            "id02": "the cat sat on the mat",
+        ]
+        let order = ["id01", "id02"]
+        let display = [
+            ParsedParagraph(id: nil, text: "the cat sat on the mat please today"),
+            ParsedParagraph(id: nil, text: "the cat sat on the mat"),
+        ]
+        for _ in 0..<20 {
+            let new = RenderFilter.restorePairs(
+                priorByIdStripped: stored, storedOrder: order, displayParsed: display)
+            XCTAssertEqual(new.map(\.id), ["id02", "id01"])
         }
     }
 
