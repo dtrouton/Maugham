@@ -31,13 +31,18 @@ enum MaughamNoteLine {
         /// Every note id, in any status, the chapter has held since the
         /// editor opened it. A note in here is never new: one open when the
         /// chapter opened (the binder's dot told of it), one the writer
-        /// answered and then undid or reopened, one that arrived during
-        /// read-through.
+        /// answered and then undid or reopened.
         var known: Set<String> = []
-        /// Every note id this window has announced, for the window's life.
+        /// Every note id this window has raised the line for, for the
+        /// window's life — shown, or waiting for read-through to end.
         var announced: Set<String> = []
         /// The open notes the line stands for; empty, no line.
         var raised: [MaughamNote] = []
+        /// Read-through was on at the last reading: the line WAITS — it is
+        /// not drawn, and what it stands for is kept, so it shows when
+        /// read-through ends if its notes are still open (final review,
+        /// controller's ruling for Denver to confirm).
+        var readThrough = false
     }
 
     /// The line as drawn.
@@ -56,33 +61,35 @@ enum MaughamNoteLine {
     /// - A different chapter: its notes, every status, are the baseline; the
     ///   line goes.
     /// - The same chapter: an OPEN note neither known nor announced is new
-    ///   and raises the line (unless read-through is on, which raises
-    ///   nothing and takes a standing line away). The line keeps only the
+    ///   and raises the line. Read-through postpones it: nothing is drawn
+    ///   while it is on, and the line stands when it ends. The line keeps only the
     ///   notes still open: answered (Keep This settles, Use The Other makes
     ///   it cease) or gone, it no longer stands for them.
     static func reading(_ state: State, docId: String?, notes: [MaughamNote]?,
                         readThrough: Bool) -> State {
         guard let docId, let notes else {
-            return State(announced: state.announced)
+            return State(announced: state.announced, readThrough: readThrough)
         }
         guard docId == state.docId else {
-            return State(docId: docId, known: Set(notes.map(\.id)), announced: state.announced)
+            return State(docId: docId, known: Set(notes.map(\.id)), announced: state.announced,
+                         readThrough: readThrough)
         }
         let open = notes.filter { $0.status == .open }
         var next = state
-        let fresh = readThrough ? [] : open.filter {
+        let fresh = open.filter {
             !state.known.contains($0.id) && !state.announced.contains($0.id)
         }.map(\.id)
         next.known.formUnion(notes.map(\.id))
         next.announced.formUnion(fresh)
-        let standing = readThrough ? [] : Set(state.raised.map(\.id)).union(fresh)
+        let standing = Set(state.raised.map(\.id)).union(fresh)
         next.raised = open.filter { standing.contains($0.id) }
+        next.readThrough = readThrough
         return next
     }
 
-    /// The line, or nil for none.
+    /// The line, or nil for none (and none while read-through is on).
     static func line(_ state: State) -> Line? {
-        guard let docId = state.docId,
+        guard !state.readThrough, let docId = state.docId,
               let newest = state.raised.max(by: { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) })
         else { return nil }
         return Line(docId: docId,

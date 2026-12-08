@@ -380,6 +380,30 @@ final class MaughamNoteAnswerTests: XCTestCase {
         XCTAssertEqual(a.doc.maughamNotes(), [])
     }
 
+    /// Final review M3 (A): ⇧⌘Z of Use The Other declines over typing still
+    /// pending — unflushed — in the paragraph the ⌘Z put back. The redo does
+    /// not flush that typing (the press would), writes nothing, leaves the
+    /// typing on the page and in the pending buffer, and the note open.
+    func test_redoOfUseTheOtherDeclinesOverTypingStillPending() async throws {
+        let (_, a, _, n) = try await collision()
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um)
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        let typed = n.standingText + " Still typing."
+        a.type(n.standingText, typed)
+        XCTAssertFalse(a.doc.pending.isEmpty(), "premise: the typing is unflushed")
+        let lines = a.doc._opLogMirror.count
+        um.redo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.doc._opLogMirror.count, lines, "declined: nothing written, nothing flushed")
+        XCTAssertFalse(a.doc.pending.isEmpty(), "the typing is still pending")
+        XCTAssertEqual(a.page().map(\.text), [typed, "Beta."], "the typing stays on the page")
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+        try await a.flush()
+        XCTAssertEqual(a.page().map(\.text), [typed, "Beta."], "and is saved as typed")
+    }
+
     /// Fix round 1, Critical 1 (ruling R6): after Use The Other, an ordinary
     /// edit of the paragraph — on either Mac — raises no note, open or
     /// settled.

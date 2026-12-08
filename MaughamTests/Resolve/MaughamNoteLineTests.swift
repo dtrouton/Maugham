@@ -149,13 +149,40 @@ final class MaughamNoteLineTests: XCTestCase {
         XCTAssertNil(MaughamNoteLine.line(read(settledAtOpen, [n("mn-2")])))
     }
 
-    func test_readThroughRaisesNothingAndTakesAStandingLineAway() {
-        let during = read(opened(), [n("mn-1")], readThrough: true)
-        XCTAssertNil(MaughamNoteLine.line(during))
-        XCTAssertNil(MaughamNoteLine.line(read(during, [n("mn-1")])),
-                     "a note that arrived during read-through is not announced after it")
+    /// Read-through postpones the line, never cancels it (final review;
+    /// controller's ruling, for Denver to confirm): nothing is drawn while
+    /// it is on, and what would have shown shows when it ends.
+    func test_aNoteArrivingDuringReadThroughShowsWhenItEnds() {
+        let before = read(opened(), [], readThrough: true)
+        let during = read(before, [n("mn-1")], readThrough: true)
+        XCTAssertNil(MaughamNoteLine.line(during), "nothing during read-through")
+        XCTAssertNil(MaughamNoteLine.line(read(during, [n("mn-1")], readThrough: true)))
+        let after = read(during, [n("mn-1")])
+        XCTAssertEqual(MaughamNoteLine.line(after)?.newestNoteId, "mn-1", "shown when it ends")
+        XCTAssertEqual(MaughamNoteLine.announcement(from: during, to: after),
+                       "A paragraph here was changed on two Macs. One version is waiting.",
+                       "and said then")
+    }
+
+    func test_aStandingLineHidesDuringReadThroughAndComesBackAfter() {
         let up = read(opened(), [n("mn-2")])
-        XCTAssertNil(MaughamNoteLine.line(read(up, [n("mn-2")], readThrough: true)))
+        XCTAssertNotNil(MaughamNoteLine.line(up), "premise")
+        let during = read(up, [n("mn-2")], readThrough: true)
+        XCTAssertNil(MaughamNoteLine.line(during))
+        XCTAssertEqual(MaughamNoteLine.line(read(during, [n("mn-2")]))?.newestNoteId, "mn-2")
+    }
+
+    func test_aNoteAnsweredDuringReadThroughShowsNothingAfter() {
+        let during = read(read(opened(), [], readThrough: true), [n("mn-1")], readThrough: true)
+        let kept = read(during, [n("mn-1", status: .settled)], readThrough: true)
+        XCTAssertNil(MaughamNoteLine.line(read(kept, [n("mn-1", status: .settled)])), "kept: nothing after")
+        let ceased = read(during, [], readThrough: true)
+        XCTAssertNil(MaughamNoteLine.line(read(ceased, [])), "ceased: nothing after")
+        // A line standing before, answered during: nothing after either.
+        let up = read(opened(), [n("mn-2")])
+        let answered = read(read(up, [n("mn-2")], readThrough: true),
+                            [n("mn-2", status: .settled)], readThrough: true)
+        XCTAssertNil(MaughamNoteLine.line(read(answered, [n("mn-2", status: .settled)])))
     }
 
     // MARK: - Accessibility: announced once
