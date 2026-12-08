@@ -93,6 +93,42 @@ final class MaughamNoteAnswerTests: XCTestCase {
         XCTAssertEqual(own(b), before.1, "B's own file")
     }
 
+    /// Final review I1: a note from Maugham on a paragraph that holds every
+    /// word-shingle of a refrain below it survives typing in that paragraph.
+    /// Before rule 3's offer, each keystroke gave the paragraph a fresh id,
+    /// its old id left the page, and the note went with it, silently.
+    func test_aNoteOnAParagraphAboveARefrainItContainsSurvivesTypingInIt() async throws {
+        let refrain = "And then she laughed."
+        let rig = try await SyncRig.book(
+            "The rain came on. And then she laughed.\n\n\(refrain)", prefix: "MaughamNoteRefrain")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        let pid = try XCTUnwrap(a.page().first { $0.text != refrain }?.id)
+        let qid = try XCTUnwrap(a.page().first { $0.text == refrain }?.id)
+        a.type("The rain came on. And then she laughed.", "The rain came on fast. And then she laughed.")
+        b.type("The rain came on. And then she laughed.", "The rain came on slow. And then she laughed.")
+        try await a.flush()
+        try await b.flush()
+        try await rig.settle()
+        let n = try XCTUnwrap(a.doc.maughamNotes().first, "premise: the two edits of P raise a note")
+        XCTAssertEqual(a.doc.maughamNotes().count, 1)
+        XCTAssertEqual(n.paragraphId, pid, "premise: the note is on P's id")
+        var standing = n.standingText
+        for more in [" and hard", " and harder", " and harder still"] {
+            let typed = standing.replacingOccurrences(of: ". And then", with: "\(more). And then")
+            a.type(standing, typed)
+            try await a.flush()
+            XCTAssertEqual(a.page().map(\.id), [pid, qid], "both ids stay: typed \(typed)")
+            XCTAssertNotNil(note(a, n.id), "the note survives typing: \(typed)")
+            standing = typed
+        }
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.id), [pid, qid], mac.device)
+            XCTAssertEqual(note(mac, n.id)?.status, .open, mac.device)
+        }
+    }
+
     // MARK: - Keep This
 
     func test_keepThisSettlesItEverywhere() async throws {

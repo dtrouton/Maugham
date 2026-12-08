@@ -145,14 +145,20 @@ final class AdversarialPerfReviewTests: XCTestCase {
     /// Differential over a randomized corpus with NO duplicate stored texts,
     /// against the frozen one-pass matcher (`preBMatcher`), under the
     /// counting rule (`RenderFilter.restorePairs`, Denver's option 1,
-    /// 2026-12-06). Texts are unique, so each stored text has one id and
-    /// spare = 1 − (1 if an identical paragraph is on the page). The new
-    /// matcher's ids must EXACTLY equal `exactFirst(old)`: the old result
-    /// with only these changes —
+    /// 2026-12-06; final rule after the final review's I1). Texts are unique,
+    /// so each stored text has one id and spare = 1 − (1 if an identical
+    /// paragraph is on the page). The new matcher's ids must EXACTLY equal
+    /// `exactFirst(old)`: the old result with only these changes —
     ///   - a likeness claim of an id whose text has an identical paragraph on
-    ///     the page (no spare) is cancelled: that paragraph mints;
-    ///   - every identical paragraph holds its own id (whatever the walk gave
-    ///     it otherwise, an id won by likeness included, is dropped).
+    ///     the page (no spare) is cancelled;
+    ///   - every identical paragraph holds its own id; a stored id the old
+    ///     result gave it otherwise (won by likeness) is *dropped*;
+    ///   - each cancelled paragraph re-runs the walk's tiers (shingle best
+    ///     ≥ 0.6, else bigram best ≥ 0.6 ahead of the second by 0.1; ties to
+    ///     the earlier stored id) over the ids no earlier paragraph holds
+    ///     after the cancellations, less the identical paragraphs' ids; if the winner
+    ///     is a dropped id it takes it (shingle wins first, then higher
+    ///     score, display order, stored order; each id once), else it mints.
     /// Every other paragraph, including every fresh mint, is unchanged. A case
     /// with no such likeness claim must therefore come out identical.
     func test_B_differential_noDuplicateTexts_exactIdParity() {
@@ -202,7 +208,7 @@ final class AdversarialPerfReviewTests: XCTestCase {
 
             let old = preBMatcher(priorByIdStripped: stored, displayParsed: display)
             let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
-            let expected = Self.exactFirst(old: old.map(\.id), stored: stored, display: display)
+            let expected = Self.exactFirst(old: old.map(\.id), stored: stored, order: order, display: display)
             if expected != old.map(\.id) { diverging += 1 }
             XCTAssertEqual(new.map(\.id), expected,
                 "exact-first parity (no dup texts). old=\(old.map(\.id)) stored=\(stored) display=\(display.map(\.text))")
@@ -213,10 +219,10 @@ final class AdversarialPerfReviewTests: XCTestCase {
     }
 
     /// The contract's transform of an old (one-pass) result, for inputs with
-    /// unique stored texts: exact matches hold their id; an old likeness claim
-    /// of an id some other paragraph matches exactly becomes a fresh mint.
+    /// unique stored texts (written independently of `restorePairs`, from
+    /// the rule as the differential's doc states it).
     private static func exactFirst(
-        old: [String], stored: [String: String], display: [ParsedParagraph]
+        old: [String], stored: [String: String], order: [String], display: [ParsedParagraph]
     ) -> [String] {
         var idByText: [String: String] = [:]
         for (id, text) in stored { idByText[text] = id }
@@ -228,10 +234,54 @@ final class AdversarialPerfReviewTests: XCTestCase {
             exactFor[i] = id
         }
         let reserved = Set(exactFor.values)
-        return old.enumerated().map { i, id in
-            if let mine = exactFor[i] { return mine }
-            return reserved.contains(id) ? "MINT" : id
+        var out = old
+        var cancelled: [Int] = []
+        var offered: [String] = []
+        for (i, id) in old.enumerated() {
+            if let mine = exactFor[i] {
+                if id != mine, id != "MINT", !reserved.contains(id) { offered.append(id) }
+                out[i] = mine
+            } else if reserved.contains(id) {
+                cancelled.append(i)
+                out[i] = "MINT"
+            }
         }
+        // Take-back: each cancelled paragraph re-runs the walk's tiers over
+        // the ids no earlier paragraph holds after the cancellations (a
+        // dropped id is back in), less the identical paragraphs' ids; a
+        // dropped winner is given.
+        var heldAt: [String: Int] = [:]
+        for (j, id) in out.enumerated() where stored[id] != nil { heldAt[id] = j }
+        var wins: [(i: Int, id: String, score: Double, tier: Int)] = []
+        for i in cancelled {
+            let pool = order.filter { !reserved.contains($0) && (heldAt[$0] ?? .max) >= i }
+            let shingle = pool.map { ShingleMatcher.overlapCoefficient(display[i].text, stored[$0]!, k: 4) }
+            if let top = shingle.indices.filter({ shingle[$0] >= 0.6 })
+                .max(by: { shingle[$0] < shingle[$1] || (shingle[$0] == shingle[$1] && $0 > $1) }) {
+                if offered.contains(pool[top]) { wins.append((i, pool[top], shingle[top], 0)) }
+                continue
+            }
+            let bigram = pool.map { ShingleMatcher.bigramOverlap(display[i].text, stored[$0]!) }
+            guard let top = bigram.indices.max(by: { bigram[$0] < bigram[$1] || (bigram[$0] == bigram[$1] && $0 > $1) })
+            else { continue }
+            let second = bigram.indices.filter { $0 != top }.map { bigram[$0] }.max() ?? 0.0
+            if bigram[top] >= 0.6, bigram[top] - second >= 0.1, offered.contains(pool[top]) {
+                wins.append((i, pool[top], bigram[top], 1))
+            }
+        }
+        wins.sort {
+            if $0.tier != $1.tier { return $0.tier < $1.tier }
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.i != $1.i { return $0.i < $1.i }
+            return order.firstIndex(of: $0.id)! < order.firstIndex(of: $1.id)!
+        }
+        var taken = Set<Int>()
+        for w in wins where !taken.contains(w.i) && offered.contains(w.id) {
+            out[w.i] = w.id
+            taken.insert(w.i)
+            offered.removeAll { $0 == w.id }
+        }
+        return out
     }
 
     /// Structure's finding (seed 3034), at the matcher: a pasted lookalike met
@@ -302,7 +352,8 @@ final class AdversarialPerfReviewTests: XCTestCase {
                 .map { ParsedParagraph(id: nil, text: $0) }
             let old = onePassMatcher(stored: stored, order: order, display: display)
             XCTAssertNotEqual(old.first, "MINT", "premise: the one-pass matcher gives the paste a copy's id")
-            XCTAssertNotEqual(old, ["MINT"] + order, "premise: the one-pass matcher leaves a copy short")
+            XCTAssertFalse(Set(order).isSubset(of: Set(old.dropFirst())),
+                           "premise: the one-pass matcher leaves a copy without a copy's id")
             let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
             XCTAssertEqual(new.map(\.id), ["MINT"] + order, "\(order.count) copies")
         }
@@ -366,12 +417,14 @@ final class AdversarialPerfReviewTests: XCTestCase {
     }
 
     /// An id the walk gave an identical paragraph by likeness (its own copy
-    /// taken by a lookalike above) is left to no paragraph once that
-    /// identical paragraph takes its own id back (rule 4). Its owner, edited
-    /// further down, was judged against a pool without it and mints, as in
-    /// the one-pass matcher; the owner's notes no longer follow the wrong
-    /// words.
-    func test_exactFirst_anIdAnIdenticalParagraphHeldByLikenessIsLeftToNoParagraph() {
+    /// taken by a lookalike above) is dropped when that identical paragraph
+    /// takes its own id back (rule 4), and rule 3 hands it to the cancelled
+    /// lookalike when the walk's tiers over the lookalike's pool pick it
+    /// (here bigrams, the only id left in that pool). Against the one-pass
+    /// result `[tt01, xx01, MINT]` this is a swap: no id the one-pass
+    /// matcher left unused is given. x's own paragraph, edited below, was
+    /// minted by the one-pass matcher and is offered nothing.
+    func test_exactFirst_anIdAnIdenticalParagraphHeldByLikenessGoesBackByTheWalksTiers() {
         let t = "the river ran high that night"
         let x = "after the storm the river ran high that day"
         let stored: [String: String] = ["tt01": t, "xx01": x]
@@ -381,7 +434,87 @@ final class AdversarialPerfReviewTests: XCTestCase {
         let old = onePassMatcher(stored: stored, order: order, display: display)
         XCTAssertEqual(old, ["tt01", "xx01", "MINT"], "premise: the identical paragraph takes x's id by likeness")
         let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
-        XCTAssertEqual(new.map(\.id), ["MINT", "tt01", "MINT"], "x's id is left to no paragraph")
+        XCTAssertEqual(new.map(\.id), ["xx01", "tt01", "MINT"], "the copy keeps t's id; the lookalike takes x's back")
+    }
+
+    /// Final review I1: a paragraph that holds every word-shingle of a
+    /// shorter paragraph below it (a refrain, an echo line). Typing in it
+    /// makes it score higher against the refrain than against its own id, so
+    /// the walk gives it the refrain's id and the refrain takes its id by
+    /// likeness. The refrain's claim is cancelled and takes its own id back;
+    /// the id that frees is offered back to the cancelled paragraph (rule 3),
+    /// so on every keystroke the typed paragraph keeps its id and the refrain
+    /// keeps its own.
+    func test_exactFirst_typingAboveARefrainItContainsKeepsBothIds() {
+        let q = "And then she laughed."
+        var p = "The rain came on. And then she laughed."
+        let order = ["pp01", "qq01"]
+        for typed in ["The rain came on h. And then she laughed.",
+                      "The rain came on hard. And then she laughed.",
+                      "The rain came on harder. And then she laughed.",
+                      "The rain came on harder, colder. And then she laughed."] {
+            let stored = ["pp01": p, "qq01": q]
+            let display = [typed, q].map { ParsedParagraph(id: nil, text: $0) }
+            let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
+            XCTAssertEqual(new.map(\.id), ["pp01", "qq01"], "typed \(typed)")
+            p = typed
+        }
+    }
+
+    /// Final review I1, the paste-then-extend workflow: a copy pasted above
+    /// its original and then extended. The paste itself is two identical
+    /// paragraphs (FIFO gives the upper one the stored id), and the first
+    /// keystroke in the copy is the identical-copies tie the one-pass
+    /// matcher always had (kept byte-identical). From then on, every
+    /// keystroke leaves both paragraphs the ids they hold, and no id leaves
+    /// the page on any keystroke.
+    func test_exactFirst_extendingAPastedCopyKeepsBothIdsOnEveryKeystroke() {
+        let x = "The rain came on. And then she laughed at the door."
+        var stored = ["xx01": x]
+        var order = ["xx01"]
+        // The paste.
+        let pasted = newMatcher(priorByIdStripped: stored, storedOrder: order,
+                                displayParsed: [x, x].map { ParsedParagraph(id: nil, text: $0) })
+        XCTAssertEqual(pasted.first?.id, "xx01", "premise: FIFO gives the upper copy the stored id")
+        stored = ["xx01": x, "yy01": x]
+        order = ["xx01", "yy01"]
+        var held: [String]? = nil
+        var copy = x
+        // Character by character: after the first keystroke each one changes
+        // the copy's last word, so the copy scores 1.0 against the original
+        // (it holds all its shingles) and less against its own stored text.
+        for word in ["A", "An", "And", "And t", "And th", "And the", "And then", "And then s", "And then sh"] {
+            let typed = x + " " + word
+            let display = [typed, x].map { ParsedParagraph(id: nil, text: $0) }
+            let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display)
+            let ids = new.map(\.id)
+            XCTAssertFalse(ids.contains("MINT"), "no id leaves the page: typed \(word): \(ids)")
+            XCTAssertEqual(Set(ids), ["xx01", "yy01"], "typed \(word)")
+            if let held { XCTAssertEqual(ids, held, "the ids stay put once typing has begun: typed \(word)") }
+            held = ids
+            copy = typed
+            stored = [ids[0]: copy, ids[1]: x]
+            order = ids
+        }
+    }
+
+    /// Review N1 (re-review of fix round 1), absorbed by rule 3's offer: a
+    /// lookalike paste above a one-copy text T, whose kept copy takes one of
+    /// a two-copy refrain U's ids by likeness, with one U copy edited in the
+    /// same call. U's edited copy's claim is the one cancelled (the T copy's
+    /// claim used up U's spare), but the U id the T copy drops is offered
+    /// back and the edited copy, scoring 1.0, takes it; the paste, scoring
+    /// 0.75, has nothing left and mints.
+    func test_exactFirst_aDroppedClaimsSpareIsOfferedBackToTheEditedCopy() {
+        let t = "the river ran high that night"
+        let u = "the river ran high that night and the dogs barked"
+        let stored = ["tt01": t, "uu01": u, "uu02": u]
+        let order = ["tt01", "uu01", "uu02"]
+        let display = [t + " again", t, u + " loudly", u].map { ParsedParagraph(id: nil, text: $0) }
+        let new = newMatcher(priorByIdStripped: stored, storedOrder: order, displayParsed: display).map(\.id)
+        XCTAssertEqual(new[0], "MINT", "the paste mints")
+        XCTAssertEqual(new[1], "tt01", "the kept copy of T keeps its id")
+        XCTAssertEqual(Set(new[2...]), ["uu01", "uu02"], "both U paragraphs hold U's ids: \(new)")
     }
 
     /// Delete-plus-add in one burst (a paste replacing a selection; a new

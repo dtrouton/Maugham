@@ -206,9 +206,27 @@ public enum RenderFilter {
     ///     claim is cancelled exactly when it left an identical paragraph of
     ///     T without an id of T (the walk takes T's ids only by claims, so
     ///     cancelled claims = identical paragraphs left short).
-    ///  3. *A cancelled claim's paragraph is minted fresh.* The walk's margin
-    ///     chose the cancelled id; no runner-up was chosen on its merits, so
-    ///     none is given.
+    ///  3. *A cancelled claim's paragraph may take back an id rule 4
+    ///     dropped, else it is minted fresh.* Rule 4 can take an id from a
+    ///     paragraph it serves (one the walk gave it by likeness), leaving it
+    ///     to no one. For each cancelled paragraph the walk's own tiers are
+    ///     run again over its pool as rule 4 left it: every id no earlier
+    ///     paragraph holds (a dropped id is back in it), less the ids
+    ///     identical paragraphs hold:
+    ///     shingle best ≥ 0.6, else bigram best ≥ 0.6 ahead of the second by
+    ///     0.1 (ties to the earlier stored id). If the winner is a dropped id
+    ///     it is given (shingle wins first,
+    ///     then the higher score, then display and stored order; each id
+    ///     once); any other winner, or none, and the paragraph mints. The
+    ///     ids identical paragraphs hold are left out of the rivals because
+    ///     they are never given; every other rival the walk saw stays. Every
+    ///     dropped id is one the one-pass matcher gave some paragraph, so a
+    ///     take-back only swaps ids against the one-pass result: no id it
+    ///     left unused is given, and no paragraph it minted is offered one.
+    ///     This is what keeps the id of a paragraph that holds every shingle
+    ///     of a refrain below it while it is typed in: the walk gives it the
+    ///     refrain's id, the refrain takes its id by likeness, rule 4 returns
+    ///     the refrain's and drops its, and this hands it back.
     ///  4. *Where T had a cancellation, T's identical paragraphs take, in
     ///     display order, the ids of T they held plus the cancelled ones, in
     ///     stored order* (FIFO, as if no claim had been made). A paragraph so
@@ -226,8 +244,10 @@ public enum RenderFilter {
     /// reverted attempt of plan 2, Task 6). Cost over the walk: one counter
     /// per identical paragraph in the exact tier's existing lookup, and after
     /// the walk work only per likeness claim (on a keystroke, the one edited
-    /// paragraph); a cancellation, rare, rescans the page for its text. No
-    /// extra shingle or bigram set.
+    /// paragraph); a cancellation, rare, rescans the page for its text and
+    /// re-scores each cancelled paragraph against its walk pool through the
+    /// cache (the work the walk did for that paragraph, once more). No new
+    /// candidate shingle or bigram set.
     ///
     /// The exact tier consults a prebuilt `[strippedText: [ids in stored
     /// order]]` index (O(1) amortized per paragraph) rather than scanning.
@@ -407,7 +427,9 @@ public enum RenderFilter {
         // a display-order prefix of T's identical paragraphs (once T's ids
         // run out in the walk they stay out), so the first `pool.count`
         // identical paragraphs are exactly the holders and the ones left short.
-        var served = Set<Int>()
+                var served = Set<Int>()
+        var given = Set<String>()
+        var dropped: [String] = []
         for (text, cancelled) in cancelledIds {
             guard let bucket = exactIndex[text] else { continue }
             let identical = displayParsed.indices.filter { displayParsed[$0].text == text }
@@ -417,14 +439,82 @@ public enum RenderFilter {
             }
             let pool = bucket.ids.filter { held.contains($0) }
             for (i, id) in zip(identical, pool) {
+                let before = pairs[i].id
+                if before != id, priorByIdStripped[before] != nil { dropped.append(before) }
                 pairs[i].id = id
                 served.insert(i)
+                given.insert(id)
             }
         }
-        // Rule 3: a cancelled claim's paragraph is minted fresh (unless it is
-        // itself an identical paragraph rule 4 served).
+        // Rule 3: re-run the walk's tiers for each cancelled paragraph over
+        // the pool it had in the walk (ids no earlier paragraph had claimed),
+        // less the ids identical paragraphs now hold; a dropped id that wins
+        // is given (an id rule 4 handed on is not dropped). Best pairing
+        // first; else mint.
+        var offered = Set(dropped.filter { !given.contains($0) })
+        let open = cancelledAt.filter { !served.contains($0) }
+        var takenBy: [Int: String] = [:]
+        if !offered.isEmpty, !open.isEmpty {
+            // Where each id is held after rule 4 (the open paragraphs still
+            // carry their cancelled ids, which identical paragraphs hold).
+            let openSet = Set(open)
+            var heldAt: [String: Int] = [:]
+            for (j, pair) in pairs.enumerated() where !openSet.contains(j) && priorByIdStripped[pair.id] != nil {
+                heldAt[pair.id] = j
+            }
+            // Ids an identical paragraph holds (by rule 4 or the exact tier):
+            // never given, so no rival.
+            var identicalHeld = Set<String>()
+            for (j, pair) in pairs.enumerated() where priorByIdStripped[pair.id] == displayParsed[j].text {
+                identicalHeld.insert(pair.id)
+            }
+            let rank = Dictionary(uniqueKeysWithValues: storedOrder.enumerated().map { ($1, $0) }
+                .filter { offered.contains($0.0) })
+            var wins: [(i: Int, id: String, score: Double, tier: Int)] = []
+            for i in open {
+                // The walk's pool for this paragraph, as rule 4 left it: every
+                // id no earlier paragraph holds (a dropped id is back in it),
+                // less the identical paragraphs' ids; in stored order, so
+                // ties go to the earlier id.
+                let pool = storedOrder.compactMap { id -> (id: String, text: String)? in
+                    guard !identicalHeld.contains(id), (heldAt[id] ?? .max) >= i,
+                          let t = priorByIdStripped[id] else { return nil }
+                    return (id, t)
+                }
+                let text = displayParsed[i].text
+                let needleShingles = ShingleMatcher.shingles(of: text, k: 4)
+                var bestShingle: (id: String, score: Double)? = nil
+                for c in pool {
+                    let score = ShingleMatcher.overlapCoefficient(needleShingles, candidateShingles(c.text))
+                    if score >= 0.6, score > (bestShingle?.score ?? -1) { bestShingle = (c.id, score) }
+                }
+                if let m = bestShingle {
+                    if offered.contains(m.id) { wins.append((i, m.id, m.score, 0)) }
+                    continue   // the walk would have stopped here
+                }
+                let needle = ShingleMatcher.bigrams(of: text)
+                let scores = pool.map { ShingleMatcher.bigramOverlap(needle, candidateBigrams($0.text)) }
+                guard let top = scores.indices.max(by: { scores[$0] < scores[$1] || (scores[$0] == scores[$1] && $0 > $1) })
+                else { continue }
+                let second = scores.indices.filter { $0 != top }.map { scores[$0] }.max() ?? 0.0
+                if scores[top] >= bigramReuseThreshold, scores[top] - second >= bigramReuseMargin,
+                   offered.contains(pool[top].id) {
+                    wins.append((i, pool[top].id, scores[top], 1))
+                }
+            }
+            wins.sort {
+                if $0.tier != $1.tier { return $0.tier < $1.tier }
+                if $0.score != $1.score { return $0.score > $1.score }
+                if $0.i != $1.i { return $0.i < $1.i }
+                return (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max)
+            }
+            for w in wins where takenBy[w.i] == nil && offered.contains(w.id) {
+                takenBy[w.i] = w.id
+                offered.remove(w.id)
+            }
+        }
         for i in cancelledAt where !served.contains(i) {
-            pairs[i].id = mint()
+            pairs[i].id = takenBy[i] ?? mint()
         }
         return pairs
     }
