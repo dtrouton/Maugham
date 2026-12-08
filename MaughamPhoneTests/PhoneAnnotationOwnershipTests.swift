@@ -154,6 +154,19 @@ struct PhoneNarrowedBook {
            sequence: [Self.paragraphId])
     }
 
+    /// A told-order text line (the bootstrap or a typing burst), for the
+    /// collisions Maugham's notes are worked out from.
+    func typing(
+        _ opId: String, _ kind: OpKind, by who: DeviceIdentity, at seconds: TimeInterval,
+        _ changes: [(String, String?, String)], seq: [String]? = nil,
+        created: [String]? = nil
+    ) -> Op {
+        Op(opId: opId, docId: Self.docId, at: Date(timeIntervalSince1970: seconds),
+           device: who.deviceId, session: "s", kind: kind,
+           changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
+           sequence: seq, orderRule: Op.toldOrderRule, created: created)
+    }
+
     func note(
         _ opId: String, by who: DeviceIdentity, kind: OpKind = .claudeComment,
         next: String = ""

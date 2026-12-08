@@ -86,10 +86,10 @@ final class AnnotationsStore {
 
         var results: [ProjectAnnotations] = []
         for project in projectsBrowser.projects {
-            let anns = await loadedAnnotations(for: project)
-            guard !anns.isEmpty else { continue }
+            let (anns, notes) = await loaded(for: project)
+            guard !anns.isEmpty || !notes.isEmpty else { continue }
             let chapters = AnnotationLoading.groupByChapter(
-                anns, structure: project.manifest.structure, research: project.manifest.research,
+                anns, notes: notes, structure: project.manifest.structure, research: project.manifest.research,
                 figures: project.manifest.figures ?? [])
             results.append(ProjectAnnotations(
                 id: project.id,
@@ -104,14 +104,19 @@ final class AnnotationsStore {
     /// All annotations (open + resolved) for one project: enumerate `.maugham/ops/`,
     /// resolve distinct doc ids, fault each doc's op-log files in (best-effort —
     /// an evicted iCloud file reads as empty with NO error), load + derive.
-    private func loadedAnnotations(for project: BrowsedProject) async -> [LoadedAnnotation] {
+    /// Maugham's own notes ride the same read: one judged load and one derived
+    /// state per document feed both lists (`AnnotationLoading.read`).
+    private func loaded(
+        for project: BrowsedProject
+    ) async -> ([LoadedAnnotation], [LoadedMaughamNote]) {
         let opsDir = project.url.appendingPathComponent(".maugham/ops", isDirectory: true)
         let filenames = (try? FileManager.default.contentsOfDirectory(atPath: opsDir.path)) ?? []
         let docIds = AnnotationLoading.docIds(inOpsDirectoryFilenames: filenames)
-        guard !docIds.isEmpty else { return [] }
+        guard !docIds.isEmpty else { return ([], []) }
 
         let store = OpLogStore(projectURL: project.url)
         var all: [LoadedAnnotation] = []
+        var allNotes: [LoadedMaughamNote] = []
         for docId in docIds {
             for url in OpLogStore.opLogFileURLs(forDocId: docId, in: project.url) {
                 try? await downloads.ensureDownloaded(url)
@@ -121,10 +126,16 @@ final class AnnotationsStore {
             // same load, so a note a Mac shows is the note this list shows.
             guard let judged = try? await AnnotationLoading.loadJudged(
                 docId: docId, from: store) else { continue }
-            all.append(contentsOf: AnnotationLoading.allAnnotations(judged)
+            let read = AnnotationLoading.read(judged, docId: docId)
+            all.append(contentsOf: read.annotations
                 .map { LoadedAnnotation(annotation: $0, docId: docId) })
+            let title = AnnotationLoading.chapterTitle(
+                forDocId: docId, structure: project.manifest.structure,
+                research: project.manifest.research, figures: project.manifest.figures ?? [])
+            allNotes.append(contentsOf: read.notes.map {
+                LoadedMaughamNote(note: $0, docId: docId, chapterTitle: title) })
         }
-        return all
+        return (all, allNotes)
     }
 
     // MARK: - Banner (moved verbatim from AnnotationsListView)

@@ -17,17 +17,42 @@ struct LoadedAnnotation: Identifiable {
     var id: String { annotation.id }
 }
 
+/// One of Maugham's notes (a paragraph changed on two devices, worked out from
+/// the log and never written) plus the document and chapter it belongs to.
+struct LoadedMaughamNote: Identifiable, Equatable {
+    let note: MaughamNote
+    let docId: String
+    let chapterTitle: String
+    var id: String { note.id }
+}
+
 /// One document's (chapter/piece's) annotations, split by status, tagged with its
 /// binder title and immediate parent-group title (the drill-down section header).
+/// Maugham's own notes ride beside them, open and settled; a chapter's counts
+/// include both, so a chapter with only a note still lists.
 struct ChapterAnnotations: Identifiable {
     let docId: String            // == StructureItem.id
     let chapterTitle: String
     let groupTitle: String?      // immediate parent group's title, or nil / "Research" / "Other"
     let open: [LoadedAnnotation]
     let resolved: [LoadedAnnotation]
+    let maughamOpen: [LoadedMaughamNote]
+    let maughamSettled: [LoadedMaughamNote]
     var id: String { docId }
-    var openCount: Int { open.count }
-    var resolvedCount: Int { resolved.count }
+    var openCount: Int { open.count + maughamOpen.count }
+    var resolvedCount: Int { resolved.count + maughamSettled.count }
+
+    init(docId: String, chapterTitle: String, groupTitle: String?,
+         open: [LoadedAnnotation], resolved: [LoadedAnnotation],
+         maughamOpen: [LoadedMaughamNote] = [], maughamSettled: [LoadedMaughamNote] = []) {
+        self.docId = docId
+        self.chapterTitle = chapterTitle
+        self.groupTitle = groupTitle
+        self.open = open
+        self.resolved = resolved
+        self.maughamOpen = maughamOpen
+        self.maughamSettled = maughamSettled
+    }
 }
 
 /// One project's annotations, broken down by chapter. `chapters` holds every
@@ -121,6 +146,22 @@ enum AnnotationLoading {
         AnnotationAggregation.allAnnotations(ops: ops, amendments: amendments)
     }
 
+    /// **One document's judged read, worked out once**: the derived state is
+    /// folded one time and feeds both the annotations (as the paragraphs they
+    /// anchor against, the Mac's own `Deriver.deriveWithSequenceFallback`
+    /// hand-in) and Maugham's notes (`MaughamNotes.derive`, under the same
+    /// amendments, so a line the book's ownership rule sets aside is set aside
+    /// for both). Tripwire 19: Core does the deriving, the phone only calls it.
+    static func read(
+        _ judged: JudgedOps, docId: String
+    ) -> (annotations: [Annotation], notes: [MaughamNote]) {
+        let state = Deriver.deriveWithSequenceFallback(ops: judged.ops)
+        let annotations = allAnnotations(judged, paragraphs: state.paragraphs)
+        let notes = MaughamNotes.derive(
+            ops: judged.ops, state: state, docId: docId, amendments: judged.amendments)
+        return (annotations, notes)
+    }
+
     /// Every annotation in a judged read — the production spelling.
     static func allAnnotations(_ judged: JudgedOps) -> [Annotation] {
         allAnnotations(ops: judged.ops, amendments: judged.amendments)
@@ -165,10 +206,50 @@ enum AnnotationLoading {
     /// unmapped/Other sort last.
     static func groupByChapter(
         _ annotations: [LoadedAnnotation],
+        notes: [LoadedMaughamNote] = [],
         structure: [StructureItem],
         research: [ResearchItem],
         figures: [FigureRecord]
     ) -> [ChapterAnnotations] {
+        let (meta, order) = chapterMeta(structure: structure, research: research, figures: figures)
+
+        // 2. Bucket by docId.
+        var byDoc: [String: [LoadedAnnotation]] = [:]
+        for a in annotations { byDoc[a.docId, default: []].append(a) }
+        var notesByDoc: [String: [LoadedMaughamNote]] = [:]
+        for n in notes { notesByDoc[n.docId, default: []].append(n) }
+
+        // 3. Build chapters (open/resolved partition preserves derive order).
+        var chapters: [ChapterAnnotations] = Set(byDoc.keys).union(notesByDoc.keys).map { docId in
+            let anns = byDoc[docId] ?? []
+            let docNotes = notesByDoc[docId] ?? []
+            let m = meta[docId]
+            let title = m?.title ?? "Other (\(docIdStub(docId)))"
+            let group = m?.group ?? (m == nil ? "Other" : nil)
+            return ChapterAnnotations(
+                docId: docId,
+                chapterTitle: title,
+                groupTitle: group,
+                open: anns.filter { $0.annotation.status == .open },
+                resolved: anns.filter { $0.annotation.status != .open },
+                maughamOpen: docNotes.filter { $0.note.status == .open },
+                maughamSettled: docNotes.filter { $0.note.status != .open })
+        }
+        chapters.sort { a, b in
+            let oa = order[a.docId] ?? Int.max
+            let ob = order[b.docId] ?? Int.max
+            if oa != ob { return oa < ob }
+            return a.docId < b.docId    // stable tie-break for two unmapped docs
+        }
+        return chapters
+    }
+
+    /// docId -> (title, parentGroupTitle) plus a binder-order index: the one
+    /// place a docId becomes a chapter title, for the grouping and for the
+    /// title a loaded note carries.
+    static func chapterMeta(
+        structure: [StructureItem], research: [ResearchItem], figures: [FigureRecord]
+    ) -> (meta: [String: (title: String, group: String?)], order: [String: Int]) {
         // 1. docId -> (title, parentGroupTitle) + a binder-order index.
         var meta: [String: (title: String, group: String?)] = [:]
         var order: [String: Int] = [:]
@@ -202,29 +283,17 @@ enum AnnotationLoading {
             order[figure.id] = counter; counter += 1
         }
 
-        // 2. Bucket by docId.
-        var byDoc: [String: [LoadedAnnotation]] = [:]
-        for a in annotations { byDoc[a.docId, default: []].append(a) }
+        return (meta, order)
+    }
 
-        // 3. Build chapters (open/resolved partition preserves derive order).
-        var chapters: [ChapterAnnotations] = byDoc.map { docId, anns in
-            let m = meta[docId]
-            let title = m?.title ?? "Other (\(docIdStub(docId)))"
-            let group = m?.group ?? (m == nil ? "Other" : nil)
-            return ChapterAnnotations(
-                docId: docId,
-                chapterTitle: title,
-                groupTitle: group,
-                open: anns.filter { $0.annotation.status == .open },
-                resolved: anns.filter { $0.annotation.status != .open })
-        }
-        chapters.sort { a, b in
-            let oa = order[a.docId] ?? Int.max
-            let ob = order[b.docId] ?? Int.max
-            if oa != ob { return oa < ob }
-            return a.docId < b.docId    // stable tie-break for two unmapped docs
-        }
-        return chapters
+    /// The title a chapter shows for `docId` — the grouping's own fallback
+    /// ("Other (…)") included.
+    static func chapterTitle(
+        forDocId docId: String, structure: [StructureItem],
+        research: [ResearchItem], figures: [FigureRecord]
+    ) -> String {
+        chapterMeta(structure: structure, research: research, figures: figures)
+            .meta[docId]?.title ?? "Other (\(docIdStub(docId)))"
     }
 
     /// Short, human-readable stub of an unmapped docId for the "Other" fallback.
