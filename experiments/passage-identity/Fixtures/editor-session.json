@@ -1,0 +1,539 @@
+{
+  "initial" : "🎬 abcd | key | tail.",
+  "steps" : [
+    {
+      "after" : "🎬 abcd | key | tail.",
+      "committed" : [
+
+      ],
+      "kind" : "mark",
+      "length" : 4,
+      "location" : 3,
+      "mark" : "word",
+      "name" : "word"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.",
+      "committed" : [
+
+      ],
+      "kind" : "mark",
+      "length" : 2,
+      "location" : 5,
+      "mark" : "half",
+      "name" : "half"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "length" : 2,
+          "location" : 5,
+          "state" : "exact"
+        },
+        "word" : {
+          "length" : 4,
+          "location" : 3,
+          "state" : "exact"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Before cut"
+    },
+    {
+      "after" : "🎬 ab | key | tail.",
+      "committed" : [
+        {
+          "inserted" : "",
+          "length" : 2,
+          "location" : 5,
+          "redoing" : false,
+          "removed" : "cd",
+          "undoing" : false
+        }
+      ],
+      "group" : 1,
+      "inserted" : "",
+      "kind" : "cut",
+      "length" : 2,
+      "location" : 5,
+      "name" : "Cut the right half",
+      "token" : "cut-1"
+    },
+    {
+      "after" : "🎬 ab | key | tail.",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "state" : "missing"
+        },
+        "word" : {
+          "length" : 2,
+          "location" : 3,
+          "state" : "changed"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Original letters on clipboard"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!",
+      "committed" : [
+        {
+          "inserted" : "!",
+          "length" : 0,
+          "location" : 19,
+          "redoing" : false,
+          "removed" : "",
+          "undoing" : false
+        }
+      ],
+      "group" : 2,
+      "inserted" : "!",
+      "kind" : "replace",
+      "length" : 0,
+      "location" : 19,
+      "name" : "Type before delivering the cut"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!",
+      "committed" : [
+
+      ],
+      "kind" : "mark",
+      "length" : 4,
+      "location" : 14,
+      "mark" : "late",
+      "name" : "late"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!",
+      "committed" : [
+
+      ],
+      "kind" : "mark",
+      "length" : 2,
+      "location" : 4,
+      "mark" : "seam",
+      "name" : "seam"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "state" : "missing"
+        },
+        "late" : {
+          "length" : 4,
+          "location" : 14,
+          "state" : "exact"
+        },
+        "seam" : {
+          "length" : 2,
+          "location" : 4,
+          "state" : "exact"
+        },
+        "word" : {
+          "length" : 2,
+          "location" : 3,
+          "state" : "changed"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Mark added while letters are cut"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!cd",
+      "committed" : [
+        {
+          "inserted" : "cd",
+          "length" : 0,
+          "location" : 20,
+          "redoing" : false,
+          "removed" : "",
+          "undoing" : false
+        }
+      ],
+      "group" : 3,
+      "inserted" : "cd",
+      "kind" : "paste",
+      "length" : 0,
+      "location" : 20,
+      "name" : "Paste the original at the end",
+      "token" : "cut-1"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!cd",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "length" : 2,
+          "location" : 20,
+          "state" : "exact"
+        },
+        "late" : {
+          "length" : 4,
+          "location" : 14,
+          "state" : "exact"
+        },
+        "seam" : {
+          "length" : 2,
+          "location" : 4,
+          "state" : "exact"
+        },
+        "word" : {
+          "state" : "missing"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Original letters separated"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.!cd",
+      "committed" : [
+        {
+          "inserted" : "cd",
+          "length" : 0,
+          "location" : 5,
+          "redoing" : false,
+          "removed" : "",
+          "undoing" : false
+        }
+      ],
+      "group" : 4,
+      "inserted" : "cd",
+      "kind" : "paste",
+      "length" : 0,
+      "location" : 5,
+      "name" : "Paste a copy in the original position",
+      "token" : "cut-1"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.!cd",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "length" : 2,
+          "location" : 22,
+          "state" : "exact"
+        },
+        "late" : {
+          "length" : 4,
+          "location" : 16,
+          "state" : "exact"
+        },
+        "seam" : {
+          "length" : 4,
+          "location" : 4,
+          "state" : "changed"
+        },
+        "word" : {
+          "state" : "missing"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Copy spells the word"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!cd",
+      "committed" : [
+        {
+          "inserted" : "",
+          "length" : 2,
+          "location" : 5,
+          "redoing" : false,
+          "removed" : "cd",
+          "undoing" : false
+        }
+      ],
+      "group" : 5,
+      "inserted" : "",
+      "kind" : "replace",
+      "length" : 2,
+      "location" : 5,
+      "name" : "Remove the copy"
+    },
+    {
+      "after" : "🎬 ab | key | tail.!",
+      "committed" : [
+        {
+          "inserted" : "",
+          "length" : 2,
+          "location" : 20,
+          "redoing" : false,
+          "removed" : "cd",
+          "undoing" : false
+        }
+      ],
+      "group" : 6,
+      "inserted" : "",
+      "kind" : "cut",
+      "length" : 2,
+      "location" : 20,
+      "name" : "Cut the original back out",
+      "token" : "cut-2"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.!",
+      "committed" : [
+        {
+          "inserted" : "cd",
+          "length" : 0,
+          "location" : 5,
+          "redoing" : false,
+          "removed" : "",
+          "undoing" : false
+        }
+      ],
+      "group" : 7,
+      "inserted" : "cd",
+      "kind" : "paste",
+      "length" : 0,
+      "location" : 5,
+      "name" : "Return the original to its neighbors",
+      "token" : "cut-2"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.!",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "length" : 2,
+          "location" : 5,
+          "state" : "exact"
+        },
+        "late" : {
+          "length" : 4,
+          "location" : 16,
+          "state" : "exact"
+        },
+        "seam" : {
+          "length" : 4,
+          "location" : 4,
+          "state" : "changed"
+        },
+        "word" : {
+          "length" : 4,
+          "location" : 3,
+          "state" : "exact"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Reunited original"
+    },
+    {
+      "after" : "🎬 abxcd | key | tail.!",
+      "committed" : [
+        {
+          "inserted" : "x",
+          "length" : 0,
+          "location" : 5,
+          "redoing" : false,
+          "removed" : "",
+          "undoing" : false
+        }
+      ],
+      "group" : 8,
+      "inserted" : "x",
+      "kind" : "replace",
+      "length" : 0,
+      "location" : 5,
+      "name" : "Change the inside of the word"
+    },
+    {
+      "after" : "🎬 abxcd | key | tail.!?",
+      "committed" : [
+        {
+          "inserted" : "?",
+          "length" : 0,
+          "location" : 23,
+          "redoing" : false,
+          "removed" : "",
+          "undoing" : false
+        }
+      ],
+      "group" : 8,
+      "inserted" : "?",
+      "kind" : "replace",
+      "length" : 0,
+      "location" : 23,
+      "name" : "Append punctuation in the same undo group"
+    },
+    {
+      "after" : "🎬 abxcd | key | tail.!?",
+      "committed" : [
+
+      ],
+      "kind" : "mark",
+      "length" : 1,
+      "location" : 5,
+      "mark" : "x",
+      "name" : "x"
+    },
+    {
+      "after" : "🎬 abxcd | key | tail.!?",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "length" : 2,
+          "location" : 6,
+          "state" : "exact"
+        },
+        "late" : {
+          "length" : 4,
+          "location" : 17,
+          "state" : "exact"
+        },
+        "seam" : {
+          "length" : 5,
+          "location" : 4,
+          "state" : "changed"
+        },
+        "word" : {
+          "length" : 5,
+          "location" : 3,
+          "state" : "changed"
+        },
+        "x" : {
+          "length" : 1,
+          "location" : 5,
+          "state" : "exact"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Interior insertion"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.!",
+      "committed" : [
+        {
+          "inserted" : "",
+          "length" : 1,
+          "location" : 23,
+          "redoing" : false,
+          "removed" : "?",
+          "undoing" : true
+        },
+        {
+          "inserted" : "",
+          "length" : 1,
+          "location" : 5,
+          "redoing" : false,
+          "removed" : "x",
+          "undoing" : true
+        }
+      ],
+      "group" : 8,
+      "kind" : "undo",
+      "name" : "Undo both changes"
+    },
+    {
+      "after" : "🎬 abcd | key | tail.!",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "length" : 2,
+          "location" : 5,
+          "state" : "exact"
+        },
+        "late" : {
+          "length" : 4,
+          "location" : 16,
+          "state" : "exact"
+        },
+        "seam" : {
+          "length" : 4,
+          "location" : 4,
+          "state" : "changed"
+        },
+        "word" : {
+          "length" : 4,
+          "location" : 3,
+          "state" : "exact"
+        },
+        "x" : {
+          "state" : "missing"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Undo returns original"
+    },
+    {
+      "after" : "🎬 abxcd | key | tail.!?",
+      "committed" : [
+        {
+          "inserted" : "x",
+          "length" : 0,
+          "location" : 5,
+          "redoing" : true,
+          "removed" : "",
+          "undoing" : false
+        },
+        {
+          "inserted" : "?",
+          "length" : 0,
+          "location" : 23,
+          "redoing" : true,
+          "removed" : "",
+          "undoing" : false
+        }
+      ],
+      "group" : 8,
+      "kind" : "redo",
+      "name" : "Redo both changes"
+    },
+    {
+      "after" : "🎬 abxcd | key | tail.!?",
+      "committed" : [
+
+      ],
+      "expected" : {
+        "half" : {
+          "length" : 2,
+          "location" : 6,
+          "state" : "exact"
+        },
+        "late" : {
+          "length" : 4,
+          "location" : 17,
+          "state" : "exact"
+        },
+        "seam" : {
+          "length" : 5,
+          "location" : 4,
+          "state" : "changed"
+        },
+        "word" : {
+          "length" : 5,
+          "location" : 3,
+          "state" : "changed"
+        },
+        "x" : {
+          "length" : 1,
+          "location" : 5,
+          "state" : "exact"
+        }
+      },
+      "kind" : "checkpoint",
+      "name" : "Redo returns insertion"
+    }
+  ]
+}

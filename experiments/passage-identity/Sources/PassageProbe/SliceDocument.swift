@@ -45,6 +45,24 @@ struct SliceDocument: PassageDocument {
 
     var text: String { render(pieces) }
 
+    var fragmentCount: Int { pieces.count }
+
+    struct Transfer {
+        fileprivate let pieces: [Piece]
+    }
+
+    /// A verified cut keeps its source ranges addressable in the clipboard.
+    /// A mark can have members there while edits and new marks accrue in the draft.
+    mutating func cut(_ range: Range<Int>, revision: Int) -> Transfer {
+        let transfer = Transfer(pieces: slices(in: range))
+        splice(range, inserting: [], removing: [], revision: revision)
+        return transfer
+    }
+
+    mutating func paste(_ transfer: Transfer, at offset: Int, revision: Int) {
+        splice(offset..<offset, inserting: transfer.pieces, removing: [], revision: revision)
+    }
+
     func capture(_ range: Range<Int>) -> Anchor {
         precondition(!range.isEmpty && range.lowerBound >= 0 && range.upperBound <= length)
         let selected = slices(in: range)

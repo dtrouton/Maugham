@@ -134,7 +134,8 @@ final class EditorIntegrationHarness {
         initialText: String,
         projectURL: URL,
         docPath: String,
-        boundText: Binding<String>
+        boundText: Binding<String>,
+        useManuscriptTextView: Bool = false
     ) {
         self.projectURL = projectURL
         self.docPath = docPath
@@ -145,9 +146,10 @@ final class EditorIntegrationHarness {
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 600, height: 600))
         layout.addTextContainer(container)
-        let tv = NSTextView(
-            frame: NSRect(x: 0, y: 0, width: 600, height: 600),
-            textContainer: container)
+        let frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        let tv = useManuscriptTextView
+            ? MaughamTextView(frame: frame, textContainer: container)
+            : NSTextView(frame: frame, textContainer: container)
         tv.isEditable = true
         tv.isRichText = false
         tv.allowsUndo = true
@@ -171,6 +173,7 @@ final class EditorIntegrationHarness {
             typewriterScroll: false,
             sentenceFocus: false, paragraphFocus: false)
         tv.delegate = coord
+        (tv as? MaughamTextView)?.coordinator = coord
         coord.attach(to: tv)
         self.coordinator = coord
 
@@ -328,7 +331,8 @@ extension EditorIntegrationHarness {
     static func withRealDocument(
         mode: any WritingMode = ProseMode(),
         initialText: String = "",
-        screenplay: Bool = false
+        screenplay: Bool = false,
+        useManuscriptTextView: Bool = false
     ) async throws -> RealDocumentHarness {
         // Build a real project on disk via ProjectFactory.
         let tempDir = TempDirectory()
@@ -387,7 +391,8 @@ extension EditorIntegrationHarness {
             initialText: document.displayText,
             projectURL: projectURL,
             docPath: docPath,
-            boundText: binding)
+            boundText: binding,
+            useManuscriptTextView: useManuscriptTextView)
 
         return RealDocumentHarness(
             tempDir: tempDir,

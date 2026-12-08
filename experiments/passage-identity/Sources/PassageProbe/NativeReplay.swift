@@ -50,8 +50,9 @@ private func replacements(for gesture: NativeScene.Gesture, precise: Bool) throw
         if proposal.location >= 0, proposal.location <= ns.length,
            proposal.length >= 0, proposal.length <= ns.length - proposal.location {
             let proposed = proposal.location..<proposal.location + proposal.length
-            let candidate = ns.replacingCharacters(in: NSRange(proposed), with: insert)
-            if candidate.utf8.elementsEqual(gesture.after.utf8) { return [.replace(proposed, insert)] }
+            if output[0].confirmsReplacement(proposed, with: insert, in: gesture.before) {
+                return [.replace(proposed, insert)]
+            }
         }
     }
     return output

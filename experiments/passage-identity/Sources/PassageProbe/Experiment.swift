@@ -5,6 +5,16 @@ import Foundation
 enum Edit: Codable, Equatable {
     case replace(Range<Int>, String)
     case move(Range<Int>, to: Int)
+
+    /// AppKit may include untouched context in one storage callback. Only
+    /// narrow it inside the observed occurrence, with both margins preserved.
+    func confirmsReplacement(_ proposed: Range<Int>, with replacement: String, in input: String) -> Bool {
+        guard case .replace(let observed, let inserted) = self,
+              observed.lowerBound <= proposed.lowerBound, proposed.upperBound <= observed.upperBound else { return false }
+        let left = input.slice(observed.lowerBound..<proposed.lowerBound)
+        let right = input.slice(proposed.upperBound..<observed.upperBound)
+        return (left + replacement + right).utf8.elementsEqual(inserted.utf8)
+    }
 }
 
 enum Placement: Equatable {

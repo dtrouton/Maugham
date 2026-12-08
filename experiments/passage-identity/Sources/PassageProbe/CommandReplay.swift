@@ -19,29 +19,30 @@ private struct CommandScene: Decodable {
         let before: String
         let after: String
         let command: Command
-        let committed: [Delta]
-    }
-    struct Delta: Decodable {
-        let location: Int
-        let length: Int
-        let removed: String
-        let inserted: String
-        let undoing: Bool
-        let redoing: Bool
-
-        func checkedRange(in text: String) throws -> Range<Int> {
-            guard location >= 0, length >= 0, location <= text.utf16.count,
-                  length <= text.utf16.count - location else {
-                throw CheckFailure("Committed edit is outside its input revision")
-            }
-            let range = location..<(location + length)
-            try requireEqualBytes(text.slice(range), removed, "committed removal")
-            return range
-        }
+        let committed: [CommittedTextEdit]
     }
 }
 
-private func requireEqualBytes(_ actual: String, _ expected: String, _ message: String) throws {
+struct CommittedTextEdit: Decodable {
+    let location: Int
+    let length: Int
+    let removed: String
+    let inserted: String
+    let undoing: Bool
+    let redoing: Bool
+
+    func checkedRange(in text: String) throws -> Range<Int> {
+        guard location >= 0, length >= 0, location <= text.utf16.count,
+              length <= text.utf16.count - location else {
+            throw CheckFailure("Committed edit is outside its input revision")
+        }
+        let range = location..<(location + length)
+        try requireEqualBytes(text.slice(range), removed, "committed removal")
+        return range
+    }
+}
+
+func requireEqualBytes(_ actual: String, _ expected: String, _ message: String) throws {
     guard actual.utf8.elementsEqual(expected.utf8) else { throw CheckFailure(message) }
 }
 
