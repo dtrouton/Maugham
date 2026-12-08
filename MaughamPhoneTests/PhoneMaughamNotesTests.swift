@@ -220,4 +220,65 @@ final class PhoneMaughamNotesTests: XCTestCase {
             docId: docId, amendments: .honourEverything)
         XCTAssertEqual(unjudged.first?.status, .open, "control: unjudged, it would reopen")
     }
+
+    // MARK: - The assistant's answer is set aside before the notes see it
+
+    /// A rooted book with a told collision, then a stet naming the note
+    /// signed by `signer` (nil: nobody answers). The register lists the
+    /// root's assistant key, so a line sealed by it is the assistant's.
+    private func rootedBook(stetSignedBy signer: (PhoneNarrowedBook) -> DeviceIdentity?)
+        async throws -> [MaughamNote]
+    {
+        let book = try PhoneNarrowedBook()
+        defer { book.remove() }
+        try book.writeRegister()
+        try RegistryWriter.write(
+            DeviceRecord(
+                device: book.root.author.fingerprint, name: "Denver’s MacBook", kind: .mac,
+                actors: [DeviceActor.author.rawValue: book.root.author.fingerprint,
+                         DeviceActor.assistant.rawValue: book.root.assistant.fingerprint],
+                madeAt: Date(timeIntervalSince1970: 1)),
+            signedBy: book.root.author, in: book.projectURL)
+        let mn = MaughamNotes.id(docId: docId, paragraphId: "pppp",
+                                 replaced: "01B000000000000000000000A2",
+                                 replacedBy: "01B000000000000000000000A3")
+        try book.writeFile(by: book.root.author, ops: [
+            book.typing("01B000000000000000000000A1", .bootstrap, by: book.root.author, at: 1,
+                        [("pppp", nil, "One.")], seq: ["pppp"], created: ["pppp"]),
+            book.typing("01B000000000000000000000A2", .typingBurst, by: book.root.author, at: 2,
+                        [("pppp", "One.", "One A.")]),
+        ])
+        var phoneLines = [
+            book.typing("01B000000000000000000000A3", .typingBurst, by: book.denverPhone, at: 3,
+                        [("pppp", "One.", "One B.")]),
+        ]
+        if let who = signer(book) {
+            let stet = Op(
+                opId: "01B000000000000000000000A4", docId: docId,
+                at: Date(timeIntervalSince1970: 4), device: who.deviceId, session: "s",
+                kind: .annotationStet, changes: [],
+                provenance: .init(sessionId: "s", sourceAnnotationId: mn))
+            if who.fingerprint == book.denverPhone.fingerprint {
+                phoneLines.append(stet)
+            } else {
+                try book.writeFile(by: who, ops: [stet])
+            }
+        }
+        try book.writeFile(by: book.denverPhone, ops: phoneLines)
+        let judged = try await book.phoneRead(as: book.denverPhone)
+        let notes = AnnotationLoading.read(judged, docId: docId).notes
+        XCTAssertEqual(notes.map(\.id), [mn])
+        return notes
+    }
+
+    /// **A stet the assistant's key signs is set aside in a rooted book** —
+    /// by the permit partition, before the ops reach `read` — so the note
+    /// stays open on the phone as on the Mac. Control: the same stet signed
+    /// by the author settles it.
+    func test_anAssistantSignedStetLeavesTheNoteOpen() async throws {
+        let setAside = try await rootedBook { $0.root.assistant }
+        XCTAssertEqual(setAside.first?.status, .open)
+        let kept = try await rootedBook { $0.denverPhone }
+        XCTAssertEqual(kept.first?.status, .settled, "control: an author's stet settles it")
+    }
 }
