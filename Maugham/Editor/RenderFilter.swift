@@ -219,7 +219,10 @@ public enum RenderFilter {
     ///     then the higher score, then display and stored order; each id
     ///     once); any other winner, or none, and the paragraph mints. The
     ///     ids identical paragraphs hold are left out of the rivals because
-    ///     they are never given; every other rival the walk saw stays. Every
+    ///     they are never given. That leaves out every untouched
+    ///     paragraph's id, so in a real chapter the margin is judged against
+    ///     the dropped ids and whatever else is unclaimed; this is harmless
+    ///     because only a dropped id can win. Every
     ///     dropped id is one the one-pass matcher gave some paragraph, so a
     ///     take-back only swaps ids against the one-pass result: no id it
     ///     left unused is given, and no paragraph it minted is offered one.
