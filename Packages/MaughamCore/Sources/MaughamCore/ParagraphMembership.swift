@@ -383,7 +383,10 @@ struct ParagraphMembership {
         if visibles[k] != v {
             // Ruling R6: replaced words that stand again and are now changed
             // were replaced by a later act; their record goes, unless this
-            // change puts the replacing version back (the collision stands).
+            // change puts the replacing version back (the collision stands):
+            // the version the record last followed (`advanceRecords`), which
+            // is what Use The Other's ⌘Z writes, not the collision's own
+            // `next` once the writer typed on it.
             // Ruling R9: only on a told-rule line, which would have made its
             // own record had it not seen them; an untold line (an old build,
             // the phone) leaves the record to show again.

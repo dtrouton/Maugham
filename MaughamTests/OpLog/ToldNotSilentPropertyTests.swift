@@ -31,7 +31,7 @@ import XCTest
 ///   rewind            20 /   0 / 0   (26 rewinds over the 20)
 ///   accept            20 /   0 / 0   (63 accepts over the 20)
 /// Suite time with them: 13.1 s and 14.3 s alone (two runs), inside the
-/// suite's 17 s budget.
+/// suite's 21 s budget.
 ///
 /// Coverage (`Situation`, asserted > 0 per shape; no history ended early),
 /// counted over the 20 at the same date: structure added 24, deleted 25,
@@ -61,14 +61,14 @@ import XCTest
 /// stamped before A's, B's version, typed on top of A's, stands (RULING-70
 /// amended, design Part 2; the control with A first keeps it too); late open
 /// with B flushed is right. Suite time with all of it: 16.1 s alone (per-test sum), inside the
-/// 17 s budget.
+/// 21 s budget.
 ///
 /// Final fix wave, 2026-12-04: the oracle now also reports an opening
 /// paragraph (one nobody typed in) that left the page unseen. Every shape
 /// re-run at the counts above: no opening paragraph left the page in any
 /// history, and every count above is unchanged. (The earlier "both in seed
 /// 8002" was a misreading; the per-seed run shows 8002 and 8010.)
-/// Suite time: 16.0 s alone (per-test sum), inside the 17 s budget.
+/// Suite time: 16.0 s alone (per-test sum), inside the 21 s budget.
 ///
 /// Plan 2, 2026-12-04: the oracle reads Maugham's notes (`notedTexts`: the
 /// `replacedText` of every note, open or settled). Measured at the counts
@@ -86,7 +86,9 @@ import XCTest
 /// (built on, RULING-70 amended). The stands-twice and unsaved-at-the-top
 /// pins (design Part 4) are unchanged.
 /// Suite time: 15.1 s to 16.3 s alone (per-test sum) over five runs in a
-/// row, all green, inside the 17 s budget.
+/// row, all green, inside the 21 s budget. The budget is 21 s and the
+/// histories 20 per shape: Denver confirmed both on 2026-12-06 (measured
+/// 19.5 s alone on an idle machine).
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -814,13 +816,15 @@ private struct History {
             notes = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
             notesAgree = Set(noteIds).count <= 1
             offered = rig.macs[0].doc.maughamNotes().filter(\.canUseTheOther).count
-            try await typeOnTheOfferedNotes()
+            // Judged on the settled page, before the typing-on step below
+            // changes it (Task A review I1).
             notedOnPage = noted.intersection(rig.macs[0].page().map(\.text)).count
+            pages = rig.macs.map { "\($0.device): \($0.page().map(\.text))" }
+            try await typeOnTheOfferedNotes()
         } catch {
             await rig.closeAll()
             throw error
         }
-        pages = rig.macs.map { "\($0.device): \($0.page().map(\.text))" }
         await rig.closeAll()
         return report
     }

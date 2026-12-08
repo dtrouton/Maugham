@@ -48,6 +48,16 @@ struct MaughamNoteRowVerbs: Equatable {
         guard note.canUseTheOther else { return keepThis ? .changedSince : .hidden }
         return useTheOther ? .offered : .hidden
     }
+
+    /// **A refusal said under the answers, kept or cleared** when the other
+    /// version's offer changes outside a press (Task A fix round 1, M1): once
+    /// Use The Other is offered again, "This paragraph has changed since." is
+    /// no longer true, so it goes. Any other refusal stays until the next press.
+    static func refusal(_ refusal: String?, whenOtherVersionBecomes now: OtherVersion,
+                        pressing: Bool) -> String? {
+        guard !pressing, now == .offered, refusal == MaughamNoteRow.changedSinceLine else { return refusal }
+        return nil
+    }
 }
 
 /// **One of Maugham's notes, as To resolve draws it** (told-not-silent plan
@@ -132,6 +142,9 @@ struct MaughamNoteRow: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
+        .onChange(of: verbs.otherVersion(for: note)) { _, now in
+            refusal = MaughamNoteRowVerbs.refusal(refusal, whenOtherVersionBecomes: now, pressing: pressing)
+        }
     }
 
     @ViewBuilder

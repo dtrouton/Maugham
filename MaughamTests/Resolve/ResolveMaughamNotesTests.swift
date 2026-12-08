@@ -386,6 +386,20 @@ final class ResolveMaughamNotesTests: XCTestCase {
                        "the line stands beside Keep This, so not where Keep This is not offered")
     }
 
+    /// Task A fix round 1 (M1): once Use The Other is offered again, a
+    /// "changed since" refusal is no longer true and goes; another refusal,
+    /// or one made while a press runs, stays.
+    func test_aChangedSinceRefusalGoesWhenUseTheOtherIsOfferedAgain() {
+        let changed = MaughamNoteRow.changedSinceLine
+        XCTAssertNil(MaughamNoteRowVerbs.refusal(changed, whenOtherVersionBecomes: .offered, pressing: false))
+        XCTAssertEqual(MaughamNoteRowVerbs.refusal(changed, whenOtherVersionBecomes: .offered, pressing: true), changed)
+        XCTAssertEqual(MaughamNoteRowVerbs.refusal(changed, whenOtherVersionBecomes: .changedSince, pressing: false),
+                       changed)
+        let clock = "The other version couldn't be used just now — this Mac's clock is behind another device's."
+        XCTAssertEqual(MaughamNoteRowVerbs.refusal(clock, whenOtherVersionBecomes: .offered, pressing: false), clock)
+        XCTAssertNil(MaughamNoteRowVerbs.refusal(nil, whenOtherVersionBecomes: .offered, pressing: false))
+    }
+
     func test_theRowsWordsAreExact() {
         XCTAssertEqual(MaughamNoteRow.bodyLine, "A later edit replaced this version.")
         XCTAssertEqual(MaughamNoteRow.keepThisTitle, "Keep This")

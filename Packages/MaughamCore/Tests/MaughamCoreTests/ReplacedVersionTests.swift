@@ -621,6 +621,21 @@ final class ReplacedVersionTests: XCTestCase {
         assertEveryOrder(used + [line(6, changes: [("pppp", "One A.", "One A, revised.")])], [])
     }
 
+    /// Task A fix round 1 (M2): R6's exception compares with the version the
+    /// record last followed. After B typed on to "One B2.", the replaced words
+    /// typed back by hand and then the collision's own "One B." typed over
+    /// them is an ordinary later edit: the record goes. "One B2." (what Use
+    /// The Other's ⌘Z writes) keeps it.
+    func test_R6_theExceptionComparesWithTheVersionLastFollowed() {
+        let advanced = collision() + [line(4, device: "mac-b", changes: [("pppp", "One B.", "One B2.")]),
+                                      line(5, changes: [("pppp", "One B2.", "One A.")])]
+        assertEveryOrder(advanced + [line(6, changes: [("pppp", "One A.", "One B.")])], [])
+        assertEveryOrder(advanced + [line(6, changes: [("pppp", "One A.", "One B2.")])], [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                            replacedBy: u(3), replacingText: "One B2.")
+        ])
+    }
+
     func test_recordsSortByReplacingOpThenParagraph() {
         let ops = [line(1, .bootstrap, changes: [("pppp", nil, "One."), ("qqqq", nil, "Two.")],
                         seq: ["pppp", "qqqq"], created: ["pppp", "qqqq"]),

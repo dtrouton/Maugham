@@ -70,7 +70,7 @@ When the same paragraph is changed on two Macs before they sync, the page shows 
 
 **Keep This** leaves the page as it is; the note moves to Settled, where you can reopen it. **Use The Other** puts the replaced version on the page in place of the current one, and the note goes, since there is nothing left to decide. ⌘Z undoes either answer; after Use The Other, the page goes back and the note returns.
 
-Typing on the version that stands doesn't take **Use The Other** away: the note follows your later edits, on either Mac, and Use The Other still puts the replaced words back. Only when something else changed the paragraph in between (another Mac's edit made without seeing that version, an edit from the phone or an older version of Maugham, which can't say what it saw, or a restore from History) does the note read *This paragraph has changed since.* and offer only **Keep This**. You can select the replaced words in the note and copy them. Click a note's heading to go to its paragraph. Maugham writes nothing on its own: these notes are worked out from your history, and only your answer is recorded.
+Typing on the version that stands doesn't take **Use The Other** away: the note follows your later edits, on either Mac, and Use The Other still puts the replaced words back. Only when an edit came in between whose writer hadn't seen that version, or that Maugham can't vouch for, does the note read *This paragraph has changed since.* and offer only **Keep This**. You can select the replaced words in the note and copy them. Click a note's heading to go to its paragraph. Maugham writes nothing on its own: these notes are worked out from your history, and only your answer is recorded.
 
 ### The binder's dots
 

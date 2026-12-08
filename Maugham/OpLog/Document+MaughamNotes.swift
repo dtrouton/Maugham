@@ -189,9 +189,10 @@ extension Document {
     /// there is nothing left for one to name. One ⌘Z types the standing text
     /// back the same way, which brings the same note back open.
     ///
-    /// Refused with `.pageMovedOn` unless the page — the log's
-    /// (`canUseTheOther`) and the live paragraph's, unsaved typing included —
-    /// still shows the version that replaced it. Behind the disposition door
+    /// Unsaved typing is flushed first. Then refused with `.pageMovedOn`
+    /// unless the page — the log's (`canUseTheOther`) and the live
+    /// paragraph's — still shows the version that replaced it, as followed
+    /// through typing that saw it (M9-OL-032). Behind the disposition door
     /// and the text's two doors: the stamp (`mayWriteItsText`, what
     /// `setParagraph` asks) and the window's yield-aware `mayWrite` (#79),
     /// asked again by ⌘Z and ⇧⌘Z. A refused text write says the restore
@@ -210,6 +211,12 @@ extension Document {
             throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
         }
         try Self.requireYieldAwareWrite(mayWrite, kind: .typingBurst, cause: .textNotPermitted)
+        // The writer's unsaved typing is saved first (Task A fix round 1,
+        // M1), so the press acts on the saved state: typing on the version
+        // that stands moves the note with it (M9-OL-032) and Use The Other
+        // still applies, while typing that met a sync is told as its own note
+        // and this one is refused.
+        if !pending.isEmpty() { try await flushBurstNow() }
         let memo = maughamNoteMemo()
         guard let note = memo.notes.first(where: { $0.id == id }),
               let replaced = memo.replacedRaw[id]
@@ -257,6 +264,14 @@ extension Document {
                 doc.noteMaughamNotesMoved()
             },
             redo: { [weak undoManager] doc in
+                // The ⇧⌘Z mirrors the ⌘Z's guard: it repeats the press only
+                // while the paragraph shows what the ⌘Z put back. Typing
+                // since (which the press itself would now save and follow,
+                // M1) is a change the redo does not reach over.
+                guard doc.paragraphs[pid].map(Deriver.visibleText) == Deriver.visibleText(standing) else {
+                    doc.declineUndo(.redoUseTheOtherMoved)
+                    return
+                }
                 await doc.redoingLoudly(.useTheOther) {
                     try await doc.useTheOther(noteId: id, undoManager: undoManager, mayWrite: mayWrite)
                 }

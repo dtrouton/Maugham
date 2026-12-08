@@ -286,15 +286,43 @@ final class MaughamNoteAnswerTests: XCTestCase {
         }
     }
 
-    func test_useTheOtherRefusesOverUnsavedTyping() async throws {
+    /// Task A fix round 1 (M1): a press during the writer's own unsaved
+    /// typing on the standing version saves the typing first and acts on it:
+    /// the note followed the typing, so Use The Other applies, and ⌘Z brings
+    /// back the typed text and the note.
+    func test_useTheOtherOverUnsavedOwnTypingSavesItFirstAndApplies() async throws {
         let (_, a, _, n) = try await collision()
-        a.type(n.standingText, n.standingText + " Typed, not yet saved.")
+        let typed = n.standingText + " Typed, not yet saved."
+        a.type(n.standingText, typed)
+        XCTAssertFalse(a.doc.pending.isEmpty(), "premise: the typing is unsaved")
         let count = a.doc._opLogMirror.count
-        XCTAssertTrue(try XCTUnwrap(note(a, n.id)).canUseTheOther, "the log has not moved on")
+        let um = UndoManager()
+        try await a.doc.useTheOther(noteId: n.id, undoManager: um)
+        XCTAssertEqual(a.doc._opLogMirror.count, count + 2, "the typing's line, then Use The Other's")
+        XCTAssertEqual(a.page().map(\.text), [n.replacedText, "Beta."])
+        XCTAssertEqual(a.doc.maughamNotes(), [])
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.page().map(\.text), [typed, "Beta."])
+        let back = try XCTUnwrap(note(a, n.id), "the same note, open again")
+        XCTAssertEqual(back.standingText, typed)
+        XCTAssertTrue(back.canUseTheOther)
+    }
+
+    /// The control: typing on the standing version that a sync then met (B
+    /// typed on it too, unseen by A) is a collision of its own, so this note
+    /// no longer matches the page and is refused.
+    func test_useTheOtherAfterTypingThatMetAnUnseenChangeIsRefused() async throws {
+        let (_, a, b, n) = try await collision()
+        b.type(n.standingText, n.standingText + " On B.")
+        try await b.flush()
+        a.type(n.standingText, n.standingText + " On A, unsaved.")
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
         await assertThrows(.pageMovedOn) { try await a.doc.useTheOther(noteId: n.id, undoManager: nil) }
-        XCTAssertEqual(a.doc._opLogMirror.count, count)
-        XCTAssertEqual(a.page().map(\.text), [n.standingText + " Typed, not yet saved.", "Beta."])
-        XCTAssertEqual(a.page().first?.id, n.paragraphId, "premise: the same paragraph")
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+        XCTAssertEqual(a.doc.maughamNotes().count, 2, "the typing's own collision is told")
     }
 
     func test_undoOfUseTheOtherRestoresThePageAndTheNote() async throws {
