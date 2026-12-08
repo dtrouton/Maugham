@@ -266,7 +266,8 @@ struct ProjectWindow: View {
                         .navigationSplitViewColumnWidth(
                             min: ProjectWindow.binderColumnFloor, ideal: 240)
                 } content: {
-                    contentColumn(store: store, documentStore: documentStore)
+                    contentColumn(store: store, documentStore: documentStore,
+                                  readThrough: facts.openIsOn)
                 } detail: {
                     detailColumn(store: store, documentStore: documentStore)
                 }
@@ -1614,7 +1615,7 @@ struct ProjectWindow: View {
 
     @ViewBuilder
     private func contentColumn(
-        store: ProjectStore, documentStore: DocumentStore
+        store: ProjectStore, documentStore: DocumentStore, readThrough: Bool
     ) -> some View {
         // **The centre column, mounted ONCE, here** — the content column's root,
         // so the route switch beneath it (and with it `EditorHost` and the
@@ -1685,6 +1686,15 @@ struct ProjectWindow: View {
                 intentLine: intentStripLine, intentMayTrailDraft: intentStripMayTrailDraft,
                 standingLine: postureStandingLine, documentStore: documentStore,
                 shareIsReadOnly: Self.shareIsReadOnly(shareSnapshot)))
+            // The quiet line (told-not-silent): a new note from Maugham on the
+            // chapter in the editor, outermost — `MaughamNoteLine`.
+            .modifier(MaughamNoteLineModifier(
+                docId: Self.showsStatusFooter(subject: subject, structure: store.manifest.structure)
+                    ? selectedManuscriptDocId : nil,
+                documentStore: documentStore, readThrough: readThrough, window: window,
+                structure: store.manifest.structure, subject: subjectBinding,
+                showInspector: $showInspector, position: $rightColumnPosition,
+                resolveRequest: $resolveRequest))
             .navigationSplitViewColumnWidth(
                 min: ProjectWindow.centreColumnFloor, ideal: 720)
     }

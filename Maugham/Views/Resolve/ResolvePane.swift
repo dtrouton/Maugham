@@ -24,6 +24,9 @@ enum ResolveRequest: Equatable {
     /// (shell p5 Task 7, row 7): the head's own Run, pressed for the menu —
     /// for exactly the target the item was titled for (fix round 1, C1).
     case translate(TranslateMenuOffer)
+    /// The quiet line's Show (`MaughamNoteLine`): From Maugham, opened and
+    /// in view, with this note's row marked.
+    case showMaughamNote(docId: String, noteId: String)
 }
 
 extension ResolvePane {

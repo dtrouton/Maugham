@@ -394,6 +394,10 @@ extension ResolvePane {
         case .translate:
             // The head's, never the list's (`ResolvePane.applyPendingRequest`).
             return ResolveRequestOutcome(selection: selection, choices: choices, scrollTo: nil)
+        case .showMaughamNote(let docId, let noteId):
+            return showMaughamNote(docId: docId, noteId: noteId, groups: groups, chips: chips,
+                                   activePassId: activePassId, dense: dense, selection: selection,
+                                   choices: choices, localName: localName)
         case .showParagraph(let docId, let paragraphId, let annotationId):
             return showParagraph(docId: docId, paragraphId: paragraphId, annotationId: annotationId,
                                  groups: groups,
@@ -443,6 +447,29 @@ extension ResolvePane {
             return false
         }) { return note }
         return group.items.first { $0.paragraphId == paragraphId } ?? group.items.first
+    }
+
+    /// **The quiet line's Show** (`MaughamNoteLine`): the note's row, found
+    /// as a finding's is — From Maugham opens and scrolls into view, the row
+    /// is marked, a filter hiding it gives way. A note answered between the
+    /// press and the read is not a finding: From Maugham, if it still holds
+    /// notes, opens in view, and nothing is said.
+    static func showMaughamNote(docId: String, noteId: String, groups: [ResolveGroup],
+                                chips: [ResolveSource], activePassId: String?, dense: Bool,
+                                selection: Set<ResolveSource>, choices: [ResolveGroup.Key: Bool],
+                                localName: String) -> ResolveRequestOutcome {
+        let itemId = ResolveItem.maughamNoteId(docId: docId, noteId: noteId)
+        if groups.contains(where: { $0.items.contains { $0.id == itemId } }) {
+            return focusFinding(docId: docId, itemId: itemId, groups: groups, chips: chips,
+                                activePassId: activePassId, dense: dense, selection: selection,
+                                choices: choices, localName: localName)
+        }
+        guard groups.contains(where: { $0.key == .fromMaugham }) else {
+            return ResolveRequestOutcome(selection: selection, choices: choices, scrollTo: nil)
+        }
+        var opened = choices
+        opened[.fromMaugham] = true
+        return ResolveRequestOutcome(selection: selection, choices: opened, scrollTo: .fromMaugham)
     }
 
     /// The line a mark's jump says when its finding is no longer listed:

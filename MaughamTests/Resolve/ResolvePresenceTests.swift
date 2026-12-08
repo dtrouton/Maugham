@@ -98,6 +98,35 @@ final class ResolvePresenceTests: XCTestCase {
         XCTAssertEqual(m.pieces, ["doc-a"], "an open note marks its chapter; a settled one does not")
     }
 
+    /// Told-not-silent (Denver, 2026-12-06): "a chapter that is not open has
+    /// the binder's dot". An open note from Maugham lights its chapter, every
+    /// Part above it and the Book; a settled one lights nothing.
+    func test_anOpenNoteFromMaughamLightsItsChapterItsPartsAndTheBook() {
+        func maugham(_ id: String, on docId: String, status: MaughamNote.Status) -> ProjectMaughamNote {
+            ProjectMaughamNote(docId: docId, note: MaughamNote(
+                id: id, kind: .replacedVersion, paragraphId: "aa11", replacedText: "Other.",
+                standingText: "Standing.", replacedBy: "01OP\(id)", createdAt: t, status: status,
+                answeredAt: status == .settled ? t : nil, canUseTheOther: true))
+        }
+        func read(_ notes: [ProjectMaughamNote]) -> ResolveSnapshot {
+            ResolveReader.snapshot(
+                scope: book,
+                annotations: ProjectAnnotationsSnapshot(annotations: [], unreadableDocIds: [], sequences: [:],
+                                                        maughamNotes: notes),
+                tasks: [], findings: [:], paragraphText: [:], figureOwners: [:])
+        }
+        let open = marks(read([maugham("mn-c", on: "doc-c", status: .open)]))
+        XCTAssertEqual(open.pieces, ["doc-c", "grp-2", "grp-1"], "the chapter and both Parts above it")
+        XCTAssertTrue(open.book)
+        for row: ResolvePresence.Row in [.item("doc-c"), .item("grp-2"), .item("grp-1"), .book] {
+            XCTAssertEqual(ResolvePresence.rowMark(row, in: open), .something, "\(row)")
+        }
+        let settled = marks(read([maugham("mn-c", on: "doc-c", status: .settled)]))
+        XCTAssertEqual(settled.pieces, [])
+        XCTAssertFalse(settled.book)
+        XCTAssertEqual(ResolvePresence.rowMark(.item("doc-c"), in: settled), .quiet)
+    }
+
     func test_aClosedChaptersToDoMarksIt() {
         let m = marks(read(todos: [todo("t-a", on: "doc-a")]))
         XCTAssertEqual(m.pieces, ["doc-a"])

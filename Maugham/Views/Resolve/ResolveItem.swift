@@ -72,8 +72,14 @@ enum ResolveItem: Identifiable, Equatable {
                 + "\(problem.line.map(String.init) ?? "")/\(problem.message)"
         case .figureSourceChanged(let figureId, _, _):
             return "figure-source:\(docId)/\(figureId)"
-        case .maughamNote(let note): return "maugham:\(note.docId)/\(note.note.id)"
+        case .maughamNote(let note): return Self.maughamNoteId(docId: note.docId, noteId: note.note.id)
         }
+    }
+
+    /// A Maugham note's row id — the one spelling, so the quiet line's Show
+    /// (`ResolveRequest.showMaughamNote`) finds the row `id` names.
+    static func maughamNoteId(docId: String, noteId: String) -> String {
+        "maugham:\(docId)/\(noteId)"
     }
 
     /// The document the item belongs to. A to-do with no anchor is the

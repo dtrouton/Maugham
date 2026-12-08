@@ -33,11 +33,11 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - The window borrows a `ProjectSession` from `ProjectSessionRegistry` (a `.window` lease) and its `claude` services through `AgentRoster`: `Maugham/Stores/AREA.md` ("Project sessions").
 
 ### The shell
-- `ReadThroughToggle.swift` — the open piece's padlock.
+- `ReadThroughToggle.swift` — the piece's padlock.
 - `PieceNoun.swift` — the project's word for a piece.
 - `ManuscriptNavigation.swift` — going to a place opens its piece.
 - `TreeTravel.swift` — the double-click: the row mark (`treeTravelOnDoubleClick`), `TreeTravelClickWatcher`, `TreeTravelModifier`.
-- `IntentStrip.swift`, `CentreTopLines.swift` — the signature line; the top lines.
+- `IntentStrip.swift`, `CentreTopLines.swift`, `MaughamNoteLine.swift` — the signature line; the top lines.
 - `LanguageSwitch.swift`, `RunningRoundIndicator.swift` — the toolbar's language switch, running round.
 - `SaveFlashOverlay.swift` — the ⌘S capsule.
 - `MCPBannerModel.swift`, `MCPNoteBanner.swift` — Claude's note banner.
