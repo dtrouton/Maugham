@@ -32,6 +32,13 @@ struct ChapterAnnotationsView: View {
 
     var body: some View {
         List {
+            if !liveChapter.maughamOpen.isEmpty {
+                Section(header: Text("\(MaughamNotePresentation.groupHeading) (\(liveChapter.maughamOpen.count))")) {
+                    ForEach(liveChapter.maughamOpen) { loaded in
+                        maughamLink(loaded, resolved: false)
+                    }
+                }
+            }
             Section(header: Text("Open")) {
                 if liveChapter.open.isEmpty {
                     Text("No open notes").foregroundStyle(.secondary)
@@ -41,10 +48,13 @@ struct ChapterAnnotationsView: View {
                     }
                 }
             }
-            if mode == .all && !liveChapter.resolved.isEmpty {
+            if mode == .all && (!liveChapter.resolved.isEmpty || !liveChapter.maughamSettled.isEmpty) {
                 Section(header: Text("Resolved")) {
                     ForEach(liveChapter.resolved) { loaded in
                         noteLink(loaded, resolved: true)
+                    }
+                    ForEach(liveChapter.maughamSettled) { loaded in
+                        maughamLink(loaded, resolved: true)
                     }
                 }
             }
@@ -52,6 +62,21 @@ struct ChapterAnnotationsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(liveChapter.chapterTitle)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func maughamLink(_ loaded: LoadedMaughamNote, resolved: Bool) -> some View {
+        NavigationLink {
+            MaughamNoteDetailView(
+                note: loaded,
+                projectURL: projectURL,
+                postures: store.postures,
+                // TASK 4 FILLS THIS: the Keep This write. Until then it only
+                // refreshes the list.
+                onKeepThis: { onResolved() })
+        } label: {
+            MaughamNoteRow(loaded: loaded, dimmed: resolved)
+        }
     }
 
     @ViewBuilder
@@ -107,5 +132,33 @@ private struct NoteRow: View {
         }
         .padding(.vertical, 2)
         .opacity(dimmed ? 0.6 : 1)
+    }
+}
+
+/// One of Maugham's notes in the list: title, then a one-line preview of the
+/// standing text (as `NoteRow` previews a note). VoiceOver reads the title,
+/// then the standing text.
+private struct MaughamNoteRow: View {
+    let loaded: LoadedMaughamNote
+    let dimmed: Bool
+
+    var body: some View {
+        let p = MaughamNotePresentation.make(loaded, disposeOffered: false)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "arrow.triangle.merge")
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(p.rowTitle)
+                Text(p.standingText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+        .opacity(dimmed ? 0.6 : 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(p.rowAccessibilityLabel)
     }
 }
