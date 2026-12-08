@@ -82,8 +82,6 @@ extension Document {
         }
     }
 
-    static let keptResponse = "Kept the version on the page."
-
     /// Maugham's notes on this document, newest first. Memoised; the memo is
     /// cleared with `restoreStandingMemo`, at every site that assigns or
     /// appends `_opLogMirror` or assigns `annotationAmendments` — the notes'
@@ -169,7 +167,7 @@ extension Document {
         guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
         guard note.status == .open else { throw MaughamNoteError.alreadySettled }
         try await appendLifecycleOp(
-            kind: .annotationStet, sourceAnnotationId: id, userResponse: Self.keptResponse)
+            kind: .annotationStet, sourceAnnotationId: id, userResponse: MaughamNotes.keptResponse)
         registerSettlingUndo(undoManager, actionName: "Keep This", id: id, drifted: .keepThis,
                              redo: { doc, um in
                                  await doc.redoingLoudly(.keepThis) {

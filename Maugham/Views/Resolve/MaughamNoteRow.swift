@@ -92,7 +92,7 @@ struct MaughamNoteRow: View {
     static let useTheOtherTitle = "Use The Other"
     static let changedSinceLine = "This paragraph has changed since."
     /// What Keep This answers, as its stet line carries it.
-    static let keptLine = Document.keptResponse
+    static let keptLine = MaughamNotes.keptResponse
     static let reopenTitle = "Reopen"
     static let showAllTitle = "Show all"
     static let showLessTitle = "Show less"

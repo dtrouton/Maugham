@@ -115,6 +115,18 @@ final class MaughamNotesTests: XCTestCase {
 
     // MARK: - Answered
 
+    /// The kept sentence lives in Core (the phone writes the same answer as
+    /// the Mac). A stet built with it settles the note, and a reopen opens it.
+    func test_theKeptSentenceIsCores() throws {
+        XCTAssertEqual(MaughamNotes.keptResponse, "Kept the version on the page.")
+        let id = try XCTUnwrap(notes(collision()).first?.id)
+        let settled = try XCTUnwrap(notes(collision() + [answer(5, .annotationStet, naming: id, MaughamNotes.keptResponse)]).first)
+        XCTAssertEqual(settled.status, .settled)
+        let reopened = try XCTUnwrap(notes(collision() + [answer(5, .annotationStet, naming: id, MaughamNotes.keptResponse),
+                                                          answer(6, .annotationReopen, naming: id)]).first)
+        XCTAssertEqual(reopened.status, .open)
+    }
+
     func test_aStetNamingTheIdSettlesIt() throws {
         let id = try XCTUnwrap(notes(collision()).first?.id)
         let note = try XCTUnwrap(notes(collision() + [answer(5, .annotationStet, naming: id, "Kept the version on the page.")]).first)

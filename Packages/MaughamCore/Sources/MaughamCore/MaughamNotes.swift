@@ -71,6 +71,10 @@ public enum MaughamNotes {
     /// ULID, upper-case), so it never does.
     public static let idPrefix = "mn-"
 
+    /// The sentence a Keep This stet carries as its `userResponse`: the
+    /// version on the page stands. Both apps write it, so it lives here.
+    public static let keptResponse = "Kept the version on the page."
+
     /// Whether `id` — a stet's or a reopen's `sourceAnnotationId` — names one
     /// of Maugham's notes rather than an annotation.
     public static func isNoteId(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
