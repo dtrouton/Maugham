@@ -46,7 +46,7 @@ final class MaughamNoteLineTests: XCTestCase {
     func test_aNewOpenNoteRaisesTheLine() {
         let s = read(opened(), [n("mn-1")])
         let line = MaughamNoteLine.line(s)
-        XCTAssertEqual(line?.message, "Another Mac's edit replaced a version of a paragraph here.")
+        XCTAssertEqual(line?.message, "A paragraph here was changed on two Macs. One version is waiting.")
         XCTAssertEqual(line?.newestNoteId, "mn-1")
         XCTAssertEqual(line?.docId, "doc-a")
         XCTAssertEqual(MaughamNoteLine.showTitle, "Show")
@@ -55,13 +55,13 @@ final class MaughamNoteLineTests: XCTestCase {
     func test_severalNewNotesAreStillOneLineInThePlural() {
         let s = read(opened(), [n("mn-old", age: 60), n("mn-new")])
         XCTAssertEqual(MaughamNoteLine.line(s)?.message,
-                       "Another Mac's edits replaced versions of paragraphs here.")
+                       "Paragraphs here were changed on two Macs. A version of each is waiting.")
         XCTAssertEqual(MaughamNoteLine.line(s)?.newestNoteId, "mn-new", "Show goes to the newest")
         // A second arrival while the line stands joins it.
         let one = read(opened(), [n("mn-1", age: 60)])
         let two = read(one, [n("mn-1", age: 60), n("mn-2")])
         XCTAssertEqual(MaughamNoteLine.line(two)?.message,
-                       "Another Mac's edits replaced versions of paragraphs here.")
+                       "Paragraphs here were changed on two Macs. A version of each is waiting.")
         XCTAssertEqual(MaughamNoteLine.line(two)?.newestNoteId, "mn-2")
     }
 
@@ -86,7 +86,7 @@ final class MaughamNoteLineTests: XCTestCase {
         let again = read(s, [n("mn-1"), n("mn-2")])
         XCTAssertEqual(MaughamNoteLine.line(again)?.newestNoteId, "mn-2")
         XCTAssertEqual(MaughamNoteLine.line(again)?.message,
-                       "Another Mac's edit replaced a version of a paragraph here.")
+                       "A paragraph here was changed on two Macs. One version is waiting.")
     }
 
     func test_itGoesWhenEveryNoteThatRaisedItIsAnsweredOrCeases() {
@@ -95,7 +95,7 @@ final class MaughamNoteLineTests: XCTestCase {
         let one = read(up, [n("mn-1", age: 60), n("mn-2", status: .settled)])
         XCTAssertEqual(MaughamNoteLine.line(one)?.newestNoteId, "mn-1")
         XCTAssertEqual(MaughamNoteLine.line(one)?.message,
-                       "Another Mac's edit replaced a version of a paragraph here.")
+                       "A paragraph here was changed on two Macs. One version is waiting.")
         // Use The Other on the other: it ceases (no record, no note).
         XCTAssertNil(MaughamNoteLine.line(read(one, [n("mn-2", status: .settled)])))
     }
@@ -164,7 +164,7 @@ final class MaughamNoteLineTests: XCTestCase {
         let before = opened()
         let up = read(before, [n("mn-1", age: 60)])
         XCTAssertEqual(MaughamNoteLine.announcement(from: before, to: up),
-                       "Another Mac's edit replaced a version of a paragraph here.")
+                       "A paragraph here was changed on two Macs. One version is waiting.")
         let more = read(up, [n("mn-1", age: 60), n("mn-2")])
         XCTAssertNil(MaughamNoteLine.announcement(from: up, to: more), "already standing: said once")
         XCTAssertNil(MaughamNoteLine.announcement(from: up, to: read(up, [])))
@@ -172,10 +172,9 @@ final class MaughamNoteLineTests: XCTestCase {
 
     // MARK: - Row 2: Show
 
-    func test_showOpensToResolveAtTheNewestNote() {
-        let line = try? XCTUnwrap(MaughamNoteLine.line(read(opened(), [n("mn-old", age: 60), n("mn-new")])))
-        let act = line.map(MaughamNoteLine.show)
-        XCTAssertEqual(act, MaughamNoteLine.ShowAct(
+    func test_showOpensToResolveAtTheNewestNote() throws {
+        let line = try XCTUnwrap(MaughamNoteLine.line(read(opened(), [n("mn-old", age: 60), n("mn-new")])))
+        XCTAssertEqual(MaughamNoteLine.show(line), MaughamNoteLine.ShowAct(
             opensInspector: true, position: .resolve,
             request: .showMaughamNote(docId: "doc-a", noteId: "mn-new")))
     }
@@ -262,14 +261,18 @@ final class MaughamNoteLineTests: XCTestCase {
         b.type("Alpha.", "Alpha from B.")
         try await a.flush()
         try await b.flush()
+        let keyB = MaughamNoteLineModifier.key(docId: b.doc.docId, documentStore: stores.1, readThrough: false)
         try await rig.settle()
+        XCTAssertNotEqual(
+            MaughamNoteLineModifier.key(docId: b.doc.docId, documentStore: stores.1, readThrough: false), keyB,
+            "the sync's merge moves what the window's reading is keyed on (review M5)")
         let note = try XCTUnwrap(a.doc.maughamNotes().first, "premise: the collision is one note")
         lineA = look(lineA, a, stores.0)
         lineB = look(lineB, b, stores.1)
         XCTAssertEqual(MaughamNoteLine.line(lineA)?.newestNoteId, note.id)
         XCTAssertEqual(MaughamNoteLine.line(lineB)?.newestNoteId, note.id)
         XCTAssertEqual(MaughamNoteLine.line(lineB)?.message,
-                       "Another Mac's edit replaced a version of a paragraph here.")
+                       "A paragraph here was changed on two Macs. One version is waiting.")
 
         try await a.doc.keepThis(noteId: note.id, undoManager: nil)
         lineA = look(lineA, a, stores.0)
@@ -277,6 +280,39 @@ final class MaughamNoteLineTests: XCTestCase {
         try await rig.settle()
         lineB = look(lineB, b, stores.1)
         XCTAssertNil(MaughamNoteLine.line(lineB), "answered on the other Mac: settled here, gone")
+    }
+
+    /// Denver, 2026-12-08: the line shows when THIS Mac's version won too.
+    /// B's typing is still held when A's edit to the same paragraph syncs in.
+    /// The merge writes B's held typing as B's own line (`MergeTypingTests`)
+    /// over A's version, which waits in a note; B's words stand. The line
+    /// says so, in words true whichever version stands.
+    func test_aNoteWhereThisMacsOwnTypingWonRaisesTheLine() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "MaughamNoteLineOwn")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        let ds = try await DocumentStore.open(url: b.dir)
+        ds.register(document: b.doc, for: "manuscript/c1.md")
+        func look(_ s: MaughamNoteLine.State) -> MaughamNoteLine.State {
+            MaughamNoteLine.read(s, docId: b.doc.docId, documentStore: ds, readThrough: false)
+        }
+        var line = look(MaughamNoteLine.State())
+        a.type("Alpha.", "Alpha from A.")
+        try await a.flush()
+        b.type("Alpha.", "Alpha from B.")
+        let before = MaughamNoteLineModifier.key(docId: b.doc.docId, documentStore: ds, readThrough: false)
+        try a.send(to: b)
+        try await b.merge()
+        try await b.flush()
+        XCTAssertNotEqual(MaughamNoteLineModifier.key(docId: b.doc.docId, documentStore: ds, readThrough: false),
+                          before, "the sync moves the key")
+        let note = try XCTUnwrap(b.doc.maughamNotes().first, "premise: B's typing replaced A's version")
+        XCTAssertEqual(note.replacedText, "Alpha from A.", "premise: the other Mac's version waits")
+        XCTAssertEqual(b.page().first?.text, "Alpha from B.", "premise: this Mac's version stands")
+        line = look(line)
+        XCTAssertEqual(MaughamNoteLine.line(line)?.newestNoteId, note.id)
+        XCTAssertEqual(MaughamNoteLine.line(line)?.message,
+                       "A paragraph here was changed on two Macs. One version is waiting.")
     }
 
     /// Row 5: the line reads the notes through the memo the presence read

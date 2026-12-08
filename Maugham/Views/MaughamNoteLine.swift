@@ -3,8 +3,8 @@ import AppKit
 import MaughamCore
 
 /// **The quiet line** (told-not-silent; Denver's decision of 2026-12-06):
-/// when the chapter in the editor gains a note from Maugham — another Mac's
-/// edit replaced a version of one of its paragraphs — one line at the top of
+/// when the chapter in the editor gains a note from Maugham — a paragraph
+/// changed on two Macs, one version waiting, whichever of them stands — one line at the top of
 /// the editor says so, with **Show**, which opens To resolve at the note. A
 /// chapter that is not open has the binder's dot (`ResolvePresence`).
 ///
@@ -18,8 +18,8 @@ import MaughamCore
 /// that names "this note" across flushes, answers and their ⌘Z.
 enum MaughamNoteLine {
 
-    static let oneSentence = "Another Mac's edit replaced a version of a paragraph here."
-    static let severalSentence = "Another Mac's edits replaced versions of paragraphs here."
+    static let oneSentence = "A paragraph here was changed on two Macs. One version is waiting."
+    static let severalSentence = "Paragraphs here were changed on two Macs. A version of each is waiting."
     static let showTitle = "Show"
 
     /// What the window remembers between readings. Held by the modifier,
@@ -154,9 +154,12 @@ struct MaughamNoteLineModifier: ViewModifier {
 
     /// What a reading is keyed on: the chapter, whether its document is
     /// here, and its two live versions — a sync's merge moves
-    /// `annotationsVersion`, a flush `tasksVersion` (a flush over a sync can
-    /// make a note too). Each is a counter read; nothing is derived here.
-    private struct ReadKey: Equatable {
+    /// `annotationsVersion`; a flush moves `tasksVersion`, and a flush of
+    /// typing held across a sync makes a note too (this Mac's version won,
+    /// the other Mac's waits: Denver, 2026-12-08, the line shows for both).
+    /// Both are needed: without either, a note waits for an unrelated bump.
+    /// Each is a counter read; nothing is derived here.
+    struct ReadKey: Equatable {
         let docId: String?
         let loaded: Bool
         let annotations: Int
@@ -164,10 +167,15 @@ struct MaughamNoteLineModifier: ViewModifier {
         let readThrough: Bool
     }
 
-    private var key: ReadKey {
+    @MainActor
+    static func key(docId: String?, documentStore: DocumentStore, readThrough: Bool) -> ReadKey {
         let doc = docId.flatMap { documentStore.document(forDocId: $0) }
         return ReadKey(docId: docId, loaded: doc != nil, annotations: doc?.annotationsVersion ?? 0,
                        tasks: doc?.tasksVersion ?? 0, readThrough: readThrough)
+    }
+
+    private var key: ReadKey {
+        Self.key(docId: docId, documentStore: documentStore, readThrough: readThrough)
     }
 
     func body(content: Content) -> some View {

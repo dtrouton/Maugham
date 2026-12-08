@@ -72,7 +72,7 @@ When the same paragraph is changed on two Macs before they sync, the page shows 
 
 Typing on the version that stands doesn't take **Use The Other** away: the note follows your later edits, on either Mac, and Use The Other still puts the replaced words back. Only when an edit came in between whose writer hadn't seen that version, or that Maugham can't vouch for, does the note read *This paragraph has changed since.* and offer only **Keep This**. You can select the replaced words in the note and copy them. Click a note's heading to go to its paragraph. Maugham writes nothing on its own: these notes are worked out from your history, and only your answer is recorded.
 
-When a note like this appears on the chapter you have open, one line at the top of the editor says *Another Mac's edit replaced a version of a paragraph here.*; **Show** opens To resolve at the note, and the line goes once you press it or answer the note.
+When a note like this appears on the chapter you have open, one line at the top of the editor says *A paragraph here was changed on two Macs. One version is waiting.*; **Show** opens To resolve at the note, and the line goes once you press it or answer the note.
 
 ### The binder's dots
 
