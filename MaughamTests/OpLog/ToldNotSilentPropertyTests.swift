@@ -21,8 +21,8 @@ import XCTest
 /// Suite time: 8.4 s alone on an idle machine. 20, not the plan's 40: at 40
 /// the suite took about 30 s inside a loaded fast loop (16.8 s alone). At
 /// 40, structure found one loss (seed 3034: 40 / 1 / 0), a paste of a lookalike paragraph taking the original's id; that finding is
-/// reduced in `test_structure_aPastedLookalikeTakesTheOriginalsId` (plan 2:
-/// a note shows the pasted words; the id question stays pinned).
+/// reduced in `test_structure_aPastedLookalikeLeavesTheOriginalItsId` (fixed
+/// by the matcher's option 1, 2026-12-08: the original keeps its id).
 ///
 /// Task 4's shapes, recorded 2026-12-04 the same way (`editAnyway` is always
 /// 2 Macs and plays its own script rather than 6 to 12 acts):
@@ -500,12 +500,13 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// paragraph's id, and the original moved to a new one: `RenderFilter
     /// .restorePairs` walked the page top to bottom, exact then likeness per
     /// paragraph, so the paste, met first, won the original's id by character
-    /// bigrams (plan 2, Task 6). Identical paragraphs now claim their ids
-    /// first (Denver's option 1, 2026-12-06): the untouched original keeps its
-    /// id and the paste is a new paragraph. A peer's unsynced edit to the
-    /// original then lands on the original, the paste stays on the page, and
+    /// bigrams (plan 2, Task 6). A likeness claim that leaves an identical
+    /// paragraph short is now cancelled (Denver's option 1, 2026-12-06): the
+    /// untouched original keeps its id and the paste is a new paragraph. A
+    /// peer's unsynced edit to the original then lands on the original's id
+    /// on every Mac, the paste stays on the page under one id everywhere, and
     /// with no two edits to one paragraph there is no note.
-    func test_structure_aPastedLookalikeTakesTheOriginalsId() async throws {
+    func test_structure_aPastedLookalikeLeavesTheOriginalItsId() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nAdded [2].\n\nThree.", prefix: "ToldNotSilentReduced")
         let (a, b) = (rig.macs[0], rig.macs[1])
         var oracle = PageOracle(shownByNote: Self.notedTexts)
@@ -518,14 +519,32 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(originalAfterPaste, original, "the untouched paragraph keeps its id")
         XCTAssertNotEqual(paste, original, "the paste is a new paragraph")
         oracle.type(on: b, "Added [2].", "Added [2]. [5]")
-        let (report, pages) = try await settleAndCheck(rig, oracle)
-        XCTAssertEqual(report.violations, [], "the Macs agree, and nothing leaves the page")
-        for (device, page) in pages {
-            XCTAssertEqual(page, ["One.", "Added [8].", "Two.", "Added [2]. [5]", "Three."],
-                           "B's edit lands on the original and the paste stays: \(device)")
+        let report: PageOracle.Report
+        var settled: [String: [(id: String, text: String)]] = [:]
+        var notes: [String: Int] = [:]
+        do {
+            try await rig.settle()
+            report = try await oracle.check(rig)
+            for mac in rig.macs {
+                settled[mac.device] = mac.page().map { ($0.id, $0.text) }
+                notes[mac.device] = mac.doc.maughamNotes().count
+            }
+        } catch {
+            await rig.closeAll()
+            throw error
         }
-        XCTAssertEqual(settledNotes.mapValues(\.count), pages.mapValues { _ in 0 },
-                       "no two edits met one paragraph, so no note on any Mac \(settledNotes)")
+        await rig.closeAll()
+        XCTAssertEqual(report.violations, [], "the Macs agree, and nothing leaves the page")
+        XCTAssertEqual(settled.count, rig.macs.count)
+        for (device, page) in settled {
+            XCTAssertEqual(page.map(\.text), ["One.", "Added [8].", "Two.", "Added [2]. [5]", "Three."],
+                           "B's edit lands on the original and the paste stays: \(device)")
+            XCTAssertEqual(page.first { $0.text == "Added [2]. [5]" }?.id, original,
+                           "B's edit carries the original's id: \(device)")
+            XCTAssertEqual(page.first { $0.text == "Added [8]." }?.id, paste,
+                           "the paste has A's id for it: \(device)")
+        }
+        XCTAssertEqual(notes, settled.mapValues { _ in 0 }, "no two edits met one paragraph, so no note on any Mac")
     }
 
     /// Final review I4, reduced: two Macs edit "Alpha." apart, A's line

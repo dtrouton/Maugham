@@ -193,44 +193,41 @@ public enum RenderFilter {
     /// index claims duplicate-text paragraphs FIFO by stored position —
     /// deterministic regardless of Dictionary iteration order.
     ///
-    /// **The rule (exact-first; Denver's option 1, 2026-12-06).**
-    ///  1. *Identical paragraphs claim first.* Before any likeness match,
-    ///     every display paragraph whose text equals a stored paragraph's
-    ///     claims that id: among equal texts, the k-th such display paragraph
-    ///     (display order) takes the k-th id in `storedOrder` (FIFO). An id so
-    ///     claimed is *reserved* for its paragraph.
-    ///  2. *Likeness is judged exactly as the one-pass walk judged it.* The
-    ///     walk below is the one-pass matcher unchanged (exact → shingle →
-    ///     bigram → mint per paragraph, top to bottom, each winner leaving the
-    ///     pool as before), so every likeness score and margin is taken over
-    ///     the same candidate pool as before. A reserved id therefore still
-    ///     counts as a rival in the bigram margin, and the walk's own claims
-    ///     still leave the pool as they did.
-    ///  3. *A reserved id is never a likeness winner.* When the walk's winner
-    ///     for a paragraph without an identical match is reserved (it always
-    ///     belongs to a LATER paragraph: an earlier identical paragraph would
-    ///     have claimed it first), the paragraph does not fall to the runner-up.
-    ///     It takes instead an *equal-text twin* of that winner when one
-    ///     exists: an id with the winner's exact text that no identical
-    ///     paragraph reserved, that the walk claimed AFTER this paragraph (so
-    ///     it was in this paragraph's pool, scoring exactly the winner's score:
-    ///     a tie the one-pass matcher could equally have resolved to it), and
-    ///     that no earlier such paragraph took. Otherwise it is minted fresh.
-    ///  4. *Everything else is the walk's result.* An id the walk gave a
-    ///     paragraph that has an identical match but is not the reserved one
-    ///     is released (unless a twin substitution in 3 takes it).
+    /// **The rule (identical paragraphs keep their ids; Denver's option 1,
+    /// 2026-12-06; counting form, Task B fix round 1).**
+    ///  1. *The one-pass walk runs unchanged:* exact (FIFO by stored order
+    ///     among equal texts) → shingle → bigram → mint, per paragraph, top to
+    ///     bottom, each winner leaving the pool. Every likeness score and
+    ///     margin is therefore taken over the same pool as before.
+    ///  2. *A likeness claim stands while text T has a spare copy for it.* For
+    ///     each stored text T, `spare = stored ids of T − display paragraphs
+    ///     identical to T`. The walk's likeness claims of T's ids, in display
+    ///     order, stand up to `max(0, spare)`; any beyond are *cancelled*. A
+    ///     claim is cancelled exactly when it left an identical paragraph of
+    ///     T without an id of T (the walk takes T's ids only by claims, so
+    ///     cancelled claims = identical paragraphs left short).
+    ///  3. *A cancelled claim's paragraph is minted fresh.* The walk's margin
+    ///     chose the cancelled id; no runner-up was chosen on its merits, so
+    ///     none is given.
+    ///  4. *Where T had a cancellation, T's identical paragraphs take, in
+    ///     display order, the ids of T they held plus the cancelled ones, in
+    ///     stored order* (FIFO, as if no claim had been made). A paragraph so
+    ///     served drops whatever else the walk gave it: an id of another text
+    ///     it won by likeness is left to no paragraph (its owner, if edited,
+    ///     was already judged against a pool without it, as before).
     ///
-    /// Consequences: where the walk gave no likeness match a reserved id, the
-    /// result is identical to the one-pass matcher. A paragraph never takes an
-    /// id the one-pass matcher would have minted it fresh, apart from a
-    /// paragraph whose identical text claims its own id: no brand-new
-    /// paragraph inherits a deleted paragraph's id (removing reserved ids from
-    /// the pool before scoring would have, by thinning the margin's rivals;
-    /// the reverted attempt of plan 2, Task 6). Cost over the walk: none per
-    /// paragraph beyond a counter (the exact tier's one hash lookup also
-    /// makes the reservation), plus a check per likeness claim after the walk
-    /// (on a keystroke, the one edited paragraph); no extra shingle or bigram
-    /// set.
+    /// Consequences: wherever no likeness claim left an identical paragraph
+    /// short — including an edit to one of several identical copies, which
+    /// leaves a spare — the result is byte-identical to the one-pass matcher.
+    /// No paragraph is given a reused id the one-pass matcher minted, apart
+    /// from an identical paragraph taking an id of its own text: no brand-new
+    /// paragraph inherits a deleted one's id (removing identical ids from the
+    /// pool before scoring would have, by thinning the margin's rivals; the
+    /// reverted attempt of plan 2, Task 6). Cost over the walk: one counter
+    /// per identical paragraph in the exact tier's existing lookup, and after
+    /// the walk work only per likeness claim (on a keystroke, the one edited
+    /// paragraph); a cancellation, rare, rescans the page for its text. No
+    /// extra shingle or bigram set.
     ///
     /// The exact tier consults a prebuilt `[strippedText: [ids in stored
     /// order]]` index (O(1) amortized per paragraph) rather than scanning.
@@ -265,13 +262,12 @@ public enum RenderFilter {
         var unmatchedById = priorByIdStripped
 
         // Build the exact-match index in stored order. `next` is the walk's
-        // FIFO cursor (the one-pass exact tier); `reserving` counts rule 1's
-        // reservations, so the k-th identical display paragraph reserves
-        // `ids[k]`. One hash lookup per display paragraph serves both.
+        // FIFO cursor (the one-pass exact tier); `onPage` counts the display
+        // paragraphs identical to the bucket's text (rule 2's spare copies).
         struct Bucket {
             var ids: [String]
             var next = 0
-            var reserving = 0
+            var onPage = 0
         }
         var exactIndex: [String: Bucket] = [:]
         for id in storedOrder {
@@ -289,13 +285,9 @@ public enum RenderFilter {
         var usedIds = Set(priorByIdStripped.keys).union(storedOrder)
         var retiredExcluded = false
 
-        // Rule 3's bookkeeping, settled after the walk once every
-        // reservation is known: the walk's likeness claims (pair index, id,
-        // the id's stored text), and ids the walk's exact tier gave an
-        // identical paragraph other than its reserved one (by text, display
-        // order) — released if no identical paragraph reserved them.
+        // The walk's likeness claims (pair index, id, the id's stored text),
+        // settled by rule 2 after the walk.
         var likenessClaims: [(pairIndex: Int, id: String, text: String)] = []
-        var exactOthers: [String: [(id: String, at: Int)]] = [:]
 
         func mint() -> String {
             // Mint fresh — unique against every stored id AND every prior
@@ -320,18 +312,12 @@ public enum RenderFilter {
             // this paragraph (nil = mint), `exactly` whether by the exact tier.
             var walked: String? = nil
             var exactly = false
-            var mine: String? = nil
             // Exact match first — O(1) amortized via the prebuilt index.
             // Advance past any ids a prior tier already claimed (no longer in
             // `unmatchedById`); each id is passed at most once across the walk.
             if let slot = exactIndex.index(forKey: d.text) {
                 let ids = exactIndex.values[slot].ids
-                // Rule 1: the k-th identical paragraph reserves the k-th id.
-                let k = exactIndex.values[slot].reserving
-                if k < ids.count {
-                    mine = ids[k]
-                    exactIndex.values[slot].reserving = k + 1
-                }
+                exactIndex.values[slot].onPage += 1
                 var next = exactIndex.values[slot].next
                 while next < ids.count {
                     let candidate = ids[next]
@@ -389,49 +375,56 @@ public enum RenderFilter {
             // The walk's claim leaves the pool as it always did (rule 2).
             let walkedText = walked.flatMap { unmatchedById.removeValue(forKey: $0) }
 
-            if let mine {
-                // Rule 1: an identical paragraph holds its reserved id.
-                if let w = walked, w != mine, exactly {
-                    exactOthers[d.text, default: []].append((w, i))
-                }
-                pairs.append((mine, d.text))
-            } else if let w = walked, let text = walkedText {
-                // No identical match, so the walk's claim is by likeness;
-                // checked against the reservations after the walk.
+            if let w = walked, !exactly, let text = walkedText {
                 likenessClaims.append((pairs.count, w, text))
+                pairs.append((w, d.text))
+            } else if let w = walked {
                 pairs.append((w, d.text))
             } else {
                 pairs.append((mint(), d.text))
             }
         }
 
-        // Settle rule 3, rarely more than the one edited paragraph's work.
-        // An id is reserved when its position in its text's bucket is below
-        // that bucket's final reservation count.
-        func isReserved(_ id: String, text: String) -> Bool {
-            guard let bucket = exactIndex[text],
-                  let at = bucket.ids.firstIndex(of: id) else { return false }
-            return at < bucket.reserving
-        }
-        // A reserved likeness winner takes an equal-text twin the walk
-        // claimed after it (released: no identical paragraph reserved it),
-        // else a fresh id. Display order on both sides: a cursor per text.
-        var twinCursor: [String: Int] = [:]
-        for claim in likenessClaims where isReserved(claim.id, text: claim.text) {
-            var twin: String? = nil
-            if let others = exactOthers[claim.text] {
-                var c = twinCursor[claim.text, default: 0]
-                while c < others.count {
-                    let other = others[c]
-                    c += 1
-                    if other.at > claim.pairIndex, !isReserved(other.id, text: claim.text) {
-                        twin = other.id
-                        break
-                    }
-                }
-                twinCursor[claim.text] = c
+        // Rule 2: cancel the likeness claims of text T beyond T's spare
+        // copies, in display order.
+        guard !likenessClaims.isEmpty else { return pairs }
+        var claimsOf: [String: Int] = [:]
+        var cancelledIds: [String: [String]] = [:]
+        var cancelledAt: [Int] = []
+        for claim in likenessClaims {
+            guard let bucket = exactIndex[claim.text] else { continue }
+            let n = claimsOf[claim.text, default: 0] + 1
+            claimsOf[claim.text] = n
+            if n > max(0, bucket.ids.count - bucket.onPage) {
+                cancelledIds[claim.text, default: []].append(claim.id)
+                cancelledAt.append(claim.pairIndex)
             }
-            pairs[claim.pairIndex].id = twin ?? mint()
+        }
+        guard !cancelledAt.isEmpty else { return pairs }
+
+        // Rule 4: T's identical paragraphs take the ids of T they held plus
+        // the cancelled ones, FIFO by stored order. Holders of an id of T are
+        // a display-order prefix of T's identical paragraphs (once T's ids
+        // run out in the walk they stay out), so the first `pool.count`
+        // identical paragraphs are exactly the holders and the ones left short.
+        var served = Set<Int>()
+        for (text, cancelled) in cancelledIds {
+            guard let bucket = exactIndex[text] else { continue }
+            let identical = displayParsed.indices.filter { displayParsed[$0].text == text }
+            var held = Set(cancelled)
+            for i in identical where priorByIdStripped[pairs[i].id] == text {
+                held.insert(pairs[i].id)
+            }
+            let pool = bucket.ids.filter { held.contains($0) }
+            for (i, id) in zip(identical, pool) {
+                pairs[i].id = id
+                served.insert(i)
+            }
+        }
+        // Rule 3: a cancelled claim's paragraph is minted fresh (unless it is
+        // itself an identical paragraph rule 4 served).
+        for i in cancelledAt where !served.contains(i) {
+            pairs[i].id = mint()
         }
         return pairs
     }
