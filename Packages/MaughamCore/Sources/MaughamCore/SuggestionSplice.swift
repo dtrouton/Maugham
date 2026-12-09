@@ -35,7 +35,9 @@ public enum SuggestionSplice {
     ///   paragraph was edited between authoring and accept.
     /// - No span / empty quote: the bare text IS the whole paragraph (the
     ///   Claude/MCP `add_suggested_change` contract).
-    /// - Span present but no longer resolvable: `.anchorLost` — never a guess.
+    /// - Span present but its quoted words no longer stand in the paragraph
+    ///   (`SpanAnchorResolver.resolveExact`): `.anchorLost` — never a guess,
+    ///   and never the lenient resolver's near-match.
     /// - Span resolvable but `bare` detected as whole-paragraph grain (it embeds
     ///   the span's surrounding context): `bare` is used verbatim instead of
     ///   spliced — see `isWholeParagraphGrain`.
@@ -43,7 +45,9 @@ public enum SuggestionSplice {
         suggestion bare: String, span: SpanAnchor?, to paragraph: String
     ) -> Outcome {
         guard let span, !span.quote.isEmpty else { return .applied(bare) }
-        guard let range = SpanAnchorResolver.resolve(anchor: span, in: paragraph)
+        // Exact tier only (#169): the lenient resolver's fuzzy window is a
+        // guess, and a splice into it rewrote a different word.
+        guard let range = SpanAnchorResolver.resolveExact(anchor: span, in: paragraph)
         else { return .anchorLost }
         let chars = Array(paragraph)
         let prefix = String(chars[..<range.lowerBound])
@@ -405,7 +409,7 @@ public enum SuggestionSplice {
         suggestion bare: String, span: SpanAnchor, paragraph: String
     ) -> Bool {
         guard !span.quote.isEmpty,
-              let resolved = SpanAnchorResolver.resolve(anchor: span, in: paragraph) else {
+              let resolved = SpanAnchorResolver.resolveExact(anchor: span, in: paragraph) else {
             return false
         }
         let p = Array(paragraph), b = Array(bare), q = Array(span.quote)

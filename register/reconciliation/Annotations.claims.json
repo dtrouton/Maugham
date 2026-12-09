@@ -794,7 +794,7 @@
   "evidence": {
    "property_test": null
   },
-  "fix_history": "Pinned the whole-paragraph replacement ('She was livid…' + lost 'very angry→furious' anchor accepted to 'furious') until fixed under RULING-5"
+  "fix_history": "Pinned the whole-paragraph replacement ('She was livid…' + lost 'very angry→furious' anchor accepted to 'furious') until fixed under RULING-5. 2026-12-09 (#169): 'no longer in the paragraph' now means the quoted words themselves (SpanAnchorResolver.resolveExact, normalized); a fuzzy near-match is refused too. Before, 'key'→'latch' after the writer changed 'key' to 'map' was spliced into 'ke' of 'keeps' ('Mara latcheps the brass map.'). MCP add_suggested_change/add_comment with a quote likewise anchors only on the quoted words. Pinned by core SuggestionSpliceTests.test_attempt_neverSplicesIntoANearMatch"
  },
  {
   "claim_id": "M5-AN-050",

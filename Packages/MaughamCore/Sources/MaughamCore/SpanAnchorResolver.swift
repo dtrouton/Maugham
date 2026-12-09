@@ -25,6 +25,25 @@ public enum SpanAnchorResolver {
         return nil
     }
 
+    /// **Where the quoted words themselves stand**, or nil: `resolve`'s first
+    /// tier alone (normalized, so a respaced or re-quoted copy counts), never
+    /// its fuzzy window. Anything that WRITES at the range asks this
+    /// (RULING-5: Maugham never guesses where an AI-authored change belongs);
+    /// `resolve` is for showing a note near where it was. The fuzzy window
+    /// scores a window shorter than the quote by the window's own bigrams,
+    /// so "ke" in "keeps" is a full match for "key" (#169).
+    public static func resolveExact(anchor: SpanAnchor, in text: String) -> Range<Int>? {
+        guard !anchor.quote.isEmpty else { return nil }
+        let (nChars, rawIndexForNormalized) = SpanText.normalizeWithMap(text)
+        let nQuote = Array(SpanText.normalize(anchor.quote))
+        guard !nQuote.isEmpty else { return nil }
+        let occ = occurrences(of: nQuote, in: nChars)
+        guard !occ.isEmpty else { return nil }
+        return mapNormalizedRangeToRaw(
+            disambiguate(occ, anchor: anchor, normalized: nChars),
+            map: rawIndexForNormalized, rawCount: text.count)
+    }
+
     /// Build an anchor for a selected grapheme range in `text`.
     public static func capture(in text: String, range: Range<Int>, contextLength: Int = 24) -> SpanAnchor {
         let chars = Array(text)

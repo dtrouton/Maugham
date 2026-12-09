@@ -174,7 +174,9 @@ func resolveSpanAnchor(
     guard let q = quote, !q.isEmpty else { return nil }
     guard let raw = doc.paragraphs[paragraphId] else { return nil }
     let paraText = MarkdownDisplayFilter.stripTaskAnchorsInline(raw)
-    guard let r = SpanAnchorResolver.resolve(
+    // Exact tier only (#169): a near-match would anchor the note on words
+    // the caller did not quote, and its accept would rewrite them.
+    guard let r = SpanAnchorResolver.resolveExact(
         anchor: SpanAnchor(quote: q, prefix: "", suffix: "", posHint: 0),
         in: paraText)
     else {

@@ -31,6 +31,38 @@ final class SuggestionSpliceTests: XCTestCase {
             .applied("The quick brown fox jumped over the alert dog by the river."))
     }
 
+    /// **A splice writes only where the quoted words stand** (#169, RULING-5).
+    /// "key" → "latch" on "Mara keeps the brass key."; the writer changes
+    /// "key" to "map". The lenient resolver's near-match is "ke" in "keeps"
+    /// (a window one letter short scores a full overlap), and the accept
+    /// wrote "Mara latcheps the brass map."
+    func test_attempt_neverSplicesIntoANearMatch() {
+        let original = "Mara keeps the brass key."
+        let edited = "Mara keeps the brass map."
+        let s = span("key", in: original)
+        XCTAssertNotNil(SpanAnchorResolver.resolve(anchor: s, in: edited),
+                        "premise: the lenient resolver still places the note")
+        XCTAssertNil(SpanAnchorResolver.resolveExact(anchor: s, in: edited))
+        XCTAssertEqual(SuggestionSplice.attempt(suggestion: "latch", span: s, to: edited),
+                       .anchorLost)
+        XCTAssertEqual(
+            SuggestionSplice.planAccept(
+                annotationId: "01NOTE", paragraphId: "p1", suggestion: "latch", span: s,
+                paragraph: edited, ops: [], amendments: .honourEverything),
+            .anchorLost)
+    }
+
+    /// Control: the quoted words respaced or re-quoted are still the quoted
+    /// words (the resolver's exact tier reads them normalized), and an edit
+    /// elsewhere in the paragraph does not stop the accept.
+    func test_attempt_stillSplicesTheQuotedWordsAfterAnEditElsewhere() {
+        let original = "Mara keeps the brass key."
+        let edited = "Mara still keeps the brass  key."
+        let s = span("brass key", in: original)
+        XCTAssertEqual(SuggestionSplice.attempt(suggestion: "iron latch", span: s, to: edited),
+                       .applied("Mara still keeps the iron latch."))
+    }
+
     /// Paragraph-level suggestion (no span): the bare text is the whole paragraph.
     func test_apply_noSpan_replacesWholeParagraph() {
         XCTAssertEqual(
@@ -560,11 +592,9 @@ final class SuggestionSpliceTests: XCTestCase {
         let edited = "The black night; the stark sea."
         let ops = raced(to: edited)
         XCTAssertFalse(edited.contains("dark"), "premise: no exact match left")
-        guard case .applied(let wrong) = SuggestionSplice.attempt(
-            suggestion: "black", span: span("dark", in: twoDarks), to: edited) else {
-            return XCTFail("premise: the resolver finds a fuzzy near-match")
-        }
-        XCTAssertNotEqual(wrong, edited, "premise: a re-resolve would rewrite the near-match")
+        XCTAssertNotNil(
+            SpanAnchorResolver.resolve(anchor: span("dark", in: twoDarks), in: edited),
+            "premise: the lenient resolver finds a fuzzy near-match")
         XCTAssertEqual(blackPlan(edited, ops), .statusOnly)
     }
 
