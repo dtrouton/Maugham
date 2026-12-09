@@ -389,7 +389,8 @@ struct ParagraphMembership {
             // `next` once the writer typed on it.
             // Ruling R9: only on a told-rule line, which would have made its
             // own record had it not seen them; an untold line (an old build,
-            // the phone) leaves the record to show again.
+            // or a phone before told-not-silent plan 3) leaves the record to
+            // show again.
             if toldRule, open[k] != nil {
                 let standing = visibles[k]
                 open[k]!.removeAll { $0.visible == standing && $0.replacing != v }

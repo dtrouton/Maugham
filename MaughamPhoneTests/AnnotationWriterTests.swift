@@ -39,6 +39,18 @@ final class AnnotationWriterTests: XCTestCase {
         )
     }
 
+    /// `k7m3`'s opening line, as an older Mac wrote it. The phone's accept is
+    /// marked under the told rule (told-not-silent plan 3, Task 5), so a replay
+    /// holding it is a step-2 log, where a paragraph shows only once a handed
+    /// line created it (rule 2a): every real log holds this line.
+    private func opening(_ text: String) -> Op {
+        Op(opId: "01A0OPENING0000000000000000", docId: docId,
+           at: Date(timeIntervalSince1970: 1_698_000_000), device: "mac", session: "s",
+           kind: .bootstrap,
+           changes: [Op.ParagraphChange(paragraphId: "k7m3", prior: nil, next: text)],
+           sequence: ["k7m3"])
+    }
+
     /// A fresh project root that is cleaned up with the test. Each one is its
     /// own chain, so a remembered head never leaks between cases.
     private func makeProjectRoot(
@@ -160,13 +172,13 @@ final class AnnotationWriterTests: XCTestCase {
         XCTAssertEqual(accept.changes.first?.next, "The sun bled into the horizon.")
 
         // (b) Materialization round-trip: replaying [creation, accept] applies it.
-        let withAccept = Deriver.derive(ops: [creation, accept])
+        let withAccept = Deriver.derive(ops: [opening("The sun was setting."), creation, accept])
         XCTAssertEqual(withAccept.paragraphs["k7m3"], "The sun bled into the horizon.",
                        "the manuscript materialized the accepted change on replay")
 
         // (c) Without the accept, the suggestion alone does NOT materialize — proves
         // it's the accept, not the suggestion, that mutates the manuscript.
-        let withoutAccept = Deriver.derive(ops: [creation])
+        let withoutAccept = Deriver.derive(ops: [opening("The sun was setting."), creation])
         XCTAssertNotEqual(withoutAccept.paragraphs["k7m3"], "The sun bled into the horizon.",
                           "the suggestion op alone must not overwrite the live paragraph")
 
@@ -684,7 +696,7 @@ final class AnnotationWriterTests: XCTestCase {
 
         // Round-trip: replay materializes the spliced paragraph.
         XCTAssertEqual(
-            Deriver.derive(ops: [creation, accept]).paragraphs["k7m3"],
+            Deriver.derive(ops: [opening(para), creation, accept]).paragraphs["k7m3"],
             "She was furious.")
     }
 

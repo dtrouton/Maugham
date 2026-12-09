@@ -260,7 +260,13 @@ struct AnnotationWriter: Sendable {
             // comment/query/craftNote: nothing to materialize.
             changes = []
         }
+        // Written under the told rule (told-not-silent plan 3, Task 5), as the
+        // Mac's accept is: `prior` is what this phone's fresh read held, so a
+        // Mac edit it had not seen is told as one of Maugham's notes, not lost.
+        // No marks: the phone writes into a paragraph it read, mints none and
+        // removes none.
         return makeLifecycleOp(for: annotation, kind: .claudeAccept, changes: changes, userResponse: nil)
+            .markedStepTwo()
     }
 
     /// Build a `claudeReject` op. Carries no manuscript change; the optional
@@ -451,7 +457,8 @@ struct AnnotationWriter: Sendable {
                 sessionId: session,
                 sourceAnnotationId: annotation.id,
                 appVersion: appVersion,
-                osVersion: osVersion))
+                osVersion: osVersion)
+        ).markedStepTwo()   // as the Mac's revert; a revert raises no note (by kind)
     }
 
     // MARK: - Build + coordinated append
@@ -515,6 +522,7 @@ struct AnnotationWriter: Sendable {
         case .reopenOnly:
             return makeLifecycleOp(
                 for: annotation, kind: .claudeAcceptRevert, changes: [], userResponse: nil)
+                .markedStepTwo()   // as the Mac's `revertStatusOnly`
         }
     }
 

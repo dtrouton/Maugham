@@ -1,0 +1,260 @@
+import XCTest
+@testable import MaughamCore
+@testable import MaughamPhone
+
+/// **The phone writes under the told rule** (told-not-silent plan 3, Task 5;
+/// design Part 2 and "Older builds and the phone"). A phone Accept is a
+/// `claudeAccept` whose `prior` is the paragraph the phone's fresh judged read
+/// held (#153 S4); marked through `Op.markedStepTwo` like every Mac writer's
+/// line, the fold can see when it replaced words the phone never saw, and both
+/// devices raise one of Maugham's notes holding them instead of losing them.
+///
+/// Every line is a real chained, sealed file; the accept is the production
+/// writer's own. The Mac side reads the same files through the Mac's own Core
+/// calls (`loadDiagnosed`, `Deriver`, `MaughamNotes.derive`); the Mac's open
+/// `Document` reading a line of exactly this shape is pinned in
+/// `PhoneToldAcceptSyncTests` (Mac target), held to this shape by
+/// `test_theAcceptIsTheShapeTheMacPinReads`.
+@MainActor
+final class PhoneToldAcceptTests: XCTestCase {
+    private var book: PhoneNarrowedBook!
+    private var docId: String { PhoneNarrowedBook.docId }
+    private let suggestionId = "01B000000000000000000000A2"
+
+    override func setUp() async throws {
+        book = try PhoneNarrowedBook()
+        try book.writeRegister()
+    }
+
+    override func tearDown() async throws {
+        book?.remove()
+        book = nil
+    }
+
+    // MARK: - Builders
+
+    private func writer() -> AnnotationWriter {
+        AnnotationWriter(
+            projectRoot: book.projectURL, docId: docId, identity: book.denverPhone,
+            appVersion: "0.17.0", osVersion: "iOS 17.4")
+    }
+
+    /// A line from the root Mac; `told` false is an older build's line.
+    private func mac(
+        _ opId: String, _ kind: OpKind, at seconds: TimeInterval,
+        _ changes: [(String, String?, String)], seq: [String]? = nil,
+        created: [String]? = nil, told: Bool = true
+    ) -> Op {
+        let op = book.typing(opId, kind, by: book.root.author, at: seconds, changes,
+                             seq: seq, created: created)
+        return told ? op : unmarked(op)
+    }
+
+    /// Claude's suggestion on `qqqq` ("Two." → "Two B."), as the Mac stores it.
+    private func suggestion() -> Op {
+        Op(opId: suggestionId, docId: docId, at: Date(timeIntervalSince1970: 2),
+           device: book.root.author.deviceId, session: "s", kind: .claudeSuggestion,
+           changes: [.init(paragraphId: "qqqq", prior: "Two.", next: "Two B.")],
+           provenance: .init(sessionId: "s", annotationBody: "stronger"))
+    }
+
+    /// The same line with no order rule: what the writer wrote before this
+    /// task, and what an older build writes. Every other field kept.
+    private func unmarked(_ op: Op) -> Op {
+        Op(opId: op.opId, docId: op.docId, at: op.at, device: op.device, session: op.session,
+           kind: op.kind, changes: op.changes, sequence: op.sequence,
+           provenance: op.provenance, figure: op.figure, removed: op.removed,
+           orderRule: nil, created: op.created, restored: op.restored)
+    }
+
+    /// The phone accepts the suggestion through the production writer, against
+    /// a fresh judged read, as `AnnotationDetailView.performAccept` does.
+    private func phoneAccepts() async throws -> Op {
+        let fresh = try await book.phoneRead(as: book.denverPhone)
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(fresh, docId: docId).annotations.first { $0.id == suggestionId })
+        return try await writer().accept(annotation, verifyingAgainst: fresh)
+    }
+
+    private func page(_ ops: [Op]) -> [String] {
+        let state = Deriver.deriveWithSequenceFallback(ops: ops)
+        return state.sequence.compactMap { state.paragraphs[$0].map(Deriver.visibleText) }
+    }
+
+    /// The Mac's read of every file in the book, as `Document+Load` reads it.
+    private func macOps() async throws -> [Op] {
+        try await book.store(for: book.root, "mac")
+            .loadDiagnosed(docId: docId, amendmentPermits: AmendmentPermits()).ops
+    }
+
+    private func macNotes() async throws -> [MaughamNote] {
+        let ops = try await macOps()
+        return MaughamNotes.derive(
+            ops: ops, state: Deriver.deriveWithSequenceFallback(ops: ops), docId: docId)
+    }
+
+    // MARK: - The told collision
+
+    /// **The design's stated gap (spec "Older builds and the phone").** The
+    /// Mac changes `Two.` to `Two A.` and has not synced; the phone accepts
+    /// Claude's `Two B.` from the older text. Once the logs meet, both devices
+    /// show one page, `Two B.` standing, and one open note holding the Mac's
+    /// words.
+    func test_aPhoneAcceptOverAnUnsyncedMacEditIsToldOnBothDevices() async throws {
+        let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1,
+                          [("pppp", nil, "One."), ("qqqq", nil, "Two."), ("rrrr", nil, "Three.")],
+                          seq: ["pppp", "qqqq", "rrrr"], created: ["pppp", "qqqq", "rrrr"])
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion()])
+        let accept = try await phoneAccepts()
+        XCTAssertEqual(accept.changes, [.init(paragraphId: "qqqq", prior: "Two.", next: "Two B.")],
+                       "premise: the phone held the older text")
+
+        // The Mac's edit, made before the accept, reaches the folder after it.
+        let macEdit = mac("01B000000000000000000000A3", .typingBurst, at: 3, [("qqqq", "Two.", "Two A.")])
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion(), macEdit])
+
+        let phoneRead = try await book.phoneRead(as: book.denverPhone)
+        let onPhone = AnnotationLoading.read(phoneRead, docId: docId).notes
+        XCTAssertEqual(page(phoneRead.ops), ["One.", "Two B.", "Three."])
+        XCTAssertEqual(onPhone.count, 1, "one note, not silence")
+        let note = try XCTUnwrap(onPhone.first)
+        XCTAssertEqual(note.status, .open)
+        XCTAssertEqual(note.replacedText, "Two A.", "the Mac's words are held")
+        XCTAssertEqual(note.standingText, "Two B.")
+        XCTAssertEqual(note.paragraphId, "qqqq")
+        XCTAssertEqual(note.replacedBy, accept.opId)
+
+        let ops = try await macOps()
+        XCTAssertEqual(page(ops), page(phoneRead.ops), "one page on both devices")
+        let onMac = try await macNotes()
+        XCTAssertEqual(onMac.map(\.id), onPhone.map(\.id), "the same note on both devices")
+        XCTAssertEqual(onMac.map(\.replacedText), ["Two A."])
+    }
+
+    /// **Shape pin.** The accept the production writer appends is, field for
+    /// field, the line `PhoneToldAcceptSyncTests.phoneAccept` builds on the Mac
+    /// target: the Mac-side pin reads exactly what the phone writes.
+    func test_theAcceptIsTheShapeTheMacPinReads() async throws {
+        try book.writeFile(by: book.root.author, ops: [
+            mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
+                seq: ["qqqq"], created: ["qqqq"]),
+            suggestion(),
+        ])
+        let accept = try await phoneAccepts()
+        let expected = Op(
+            opId: accept.opId, docId: docId, at: accept.at,
+            device: accept.device, session: accept.session, kind: .claudeAccept,
+            changes: [.init(paragraphId: "qqqq", prior: "Two.", next: "Two B.")], sequence: nil,
+            provenance: Op.Provenance(
+                sessionId: accept.session, sourceAnnotationId: suggestionId,
+                appVersion: "0.17.0", osVersion: "iOS 17.4")
+        ).markedStepTwo()
+        XCTAssertEqual(accept, expected)
+        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
+        XCTAssertNil(accept.created, "the phone writes into a paragraph it read; it mints none")
+        XCTAssertNil(accept.removed)
+        XCTAssertNil(accept.restored)
+    }
+
+    /// **Reopen & Revert is written under the rule too**, both arms, as the
+    /// Mac's `revertAcceptedAnnotation` and `revertStatusOnly` are: the line
+    /// that puts the words back, and the reopen where no accept carried text.
+    /// No marks. (A revert raises no note by its kind; marked, it can end one,
+    /// ruling R9.)
+    func test_bothRevertArmsAreMarkedWithNoMarks() async throws {
+        let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
+                          seq: ["qqqq"], created: ["qqqq"])
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion()])
+        let unaccepted = try await book.phoneRead(as: book.denverPhone)
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(unaccepted, docId: docId).annotations.first { $0.id == suggestionId })
+        let reopenOnly = try writer().makeRevert(
+            for: annotation, in: unaccepted.ops, currentParagraph: "Two.")
+        XCTAssertEqual(reopenOnly.kind, .claudeAcceptRevert)
+        XCTAssertEqual(reopenOnly.changes, [], "premise: the reopen-only arm")
+
+        _ = try await phoneAccepts()
+        let accepted = try await book.phoneRead(as: book.denverPhone)
+        let restore = try writer().makeRevert(
+            for: annotation, in: accepted.ops, currentParagraph: "Two B.")
+        XCTAssertEqual(restore.changes, [.init(paragraphId: "qqqq", prior: "Two B.", next: "Two.")],
+                       "premise: the arm that puts the words back")
+
+        for op in [reopenOnly, restore] {
+            XCTAssertEqual(op.orderRule, Op.currentOrderRule)
+            XCTAssertNil(op.created)
+            XCTAssertNil(op.removed)
+            XCTAssertNil(op.restored)
+        }
+    }
+
+    // MARK: - A log with no step-2 line (Review Focus 3)
+
+    /// The lines of a book only older builds have written: no order rule
+    /// anywhere. `ssss` was deleted (an old order that leaves it out), then a
+    /// stale old Mac typed into it; `rrrr` was edited.
+    private func oldBook() -> [Op] {
+        [mac("01B000000000000000000000A1", .bootstrap, at: 1,
+             [("pppp", nil, "One."), ("qqqq", nil, "Two."), ("rrrr", nil, "Three."),
+              ("ssss", nil, "Four.")],
+             seq: ["pppp", "qqqq", "rrrr", "ssss"], told: false),
+         suggestion(),
+         mac("01B000000000000000000000A3", .typingBurst, at: 3,
+             [("rrrr", "Three.", "Three, later.")], seq: ["pppp", "qqqq", "rrrr"], told: false),
+         mac("01B000000000000000000000A4", .typingBurst, at: 4,
+             [("ssss", "Four.", "Four, stale.")], told: false)]
+    }
+
+    /// **Marking changes nothing the Accept does not touch.** The same phone
+    /// Accept, marked and unmarked, in a log that has no other step-2 line:
+    /// the page derives the same, paragraph for paragraph and in order, on the
+    /// phone and as the Mac reads the files.
+    func test_inALogWithNoStepTwoLineMarkingChangesNoOtherParagraph() async throws {
+        try book.writeFile(by: book.root.author, ops: oldBook())
+        let accept = try await phoneAccepts()
+        XCTAssertEqual(accept.orderRule, Op.currentOrderRule, "premise: the accept is marked")
+
+        for (surface, ops) in [("phone", try await book.phoneRead(as: book.denverPhone).ops),
+                               ("mac", try await macOps())] {
+            XCTAssertEqual(ops.filter { $0.orderRule != nil }.map(\.opId), [accept.opId],
+                           "premise (\(surface)): the accept is the log's one step-2 line")
+            let before = Deriver.deriveWithSequenceFallback(
+                ops: ops.map { $0.opId == accept.opId ? unmarked($0) : $0 })
+            let after = Deriver.deriveWithSequenceFallback(ops: ops)
+            XCTAssertEqual(before.sequence, ["pppp", "qqqq", "rrrr"], "premise (\(surface))")
+            XCTAssertEqual(after.sequence, before.sequence, "\(surface): the same paragraphs, in order")
+            for id in before.sequence where id != "qqqq" {
+                XCTAssertEqual(after.paragraphs[id], before.paragraphs[id], "\(surface): \(id)")
+            }
+            XCTAssertEqual(after.paragraphs["qqqq"], "Two B.", surface)
+            XCTAssertEqual(before.paragraphs["qqqq"], "Two B.", surface)
+            XCTAssertTrue(after.replaced.isEmpty, "\(surface): nothing replaced unseen")
+        }
+    }
+
+    /// **What marking does change, on the paragraph it touches.** An older
+    /// Mac deleted `Two.` (an order line that leaves it out) without the phone
+    /// having seen it, and the phone accepted into it. Unmarked, the newest
+    /// order wins and the accepted words leave the page silently; marked, a
+    /// step-2 text change puts its paragraph back in play (the fold's T-2,
+    /// RULING-68: a delete that had not seen the latest words brings the
+    /// paragraph back). The other paragraphs are unmoved.
+    func test_anOlderMacsUnseenDeleteOfTheAcceptedParagraphBringsItBack() async throws {
+        let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1,
+                          [("pppp", nil, "One."), ("qqqq", nil, "Two."), ("rrrr", nil, "Three.")],
+                          seq: ["pppp", "qqqq", "rrrr"], told: false)
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion()])
+        let accept = try await phoneAccepts()
+        try book.writeFile(by: book.root.author, ops: [
+            opening, suggestion(),
+            mac("01B000000000000000000000A3", .typingBurst, at: 3, [], seq: ["pppp", "rrrr"],
+                told: false),
+        ])
+        let ops = try await book.phoneRead(as: book.denverPhone).ops
+        XCTAssertEqual(page(ops.map { $0.opId == accept.opId ? unmarked($0) : $0 }),
+                       ["One.", "Three."], "premise: unmarked, the accepted words left silently")
+        XCTAssertEqual(page(ops), ["One.", "Two B.", "Three."])
+        let onMac = try await macOps()
+        XCTAssertEqual(page(onMac), ["One.", "Two B.", "Three."])
+    }
+}
