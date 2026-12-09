@@ -510,6 +510,63 @@ final class AnnotationReadToolsTests: XCTestCase {
         await h.documentStore.close()
     }
 
+    /// Whole-branch review m1: Claude usually reads a chapter that is not
+    /// open, through the transient load as the assistant. The list and each
+    /// note's `get_annotation` answer what the open document answers (the
+    /// same notes, statuses and history), and the read appends no line to
+    /// the op log.
+    func test_aChapterThatIsNotOpenReadsTheSameNotesAndWritesNothing() async throws {
+        let h = try await notesHarness(paragraphs: ["Alpha.", "Beta."])
+        let notes = h.doc.maughamNotes()
+        XCTAssertEqual(notes.count, 2, "premise: two notes")
+        try await h.doc.keepThis(noteId: notes[0].id, undoManager: nil)
+        func read(_ via: NotesHarness) async throws -> (list: NSArray, gets: NSArray) {
+            let list = try await listRaw(via, ["statuses": ["open", "stetted"]])
+                .filter { $0["source"] as? String == "maugham" }
+            var gets: [[String: Any]] = []
+            for note in notes {
+                gets.append(try rawObject(try await GetAnnotationTool.handle(
+                    paramsJSON: try JSONSerialization.data(withJSONObject: [
+                        "project_id": via.projectId, "document_id": via.doc.docId, "annotation_id": note.id]),
+                    registry: via.registry)))
+            }
+            return (list as NSArray, gets as NSArray)
+        }
+        let open = try await read(h)
+        XCTAssertEqual(open.list.compactMap { ($0 as? [String: Any])?["status"] as? String }.sorted(),
+                       ["open", "settled"], "premise: one of each")
+
+        // The same project with no document open in it.
+        let dir = try XCTUnwrap(rig?.macs[0].dir)
+        let pStore = try await ProjectStore.load(from: dir)
+        let ds = try await DocumentStore.open(url: dir)
+        pStore.documentStore = ds
+        ds.projectStore = pStore
+        let reg = ProjectRegistry()
+        reg.register(url: dir, store: pStore)
+        let closed = NotesHarness(registry: reg, projectId: h.projectId, doc: h.doc, documentStore: ds)
+        XCTAssertNil(ds.document(forDocId: h.doc.docId), "premise: the transient load's arm")
+        func opsBytes() throws -> [String: Data] {
+            let ops = dir.appendingPathComponent(".maugham/ops")
+            var out: [String: Data] = [:]
+            for sub in try FileManager.default.subpathsOfDirectory(atPath: ops.path) {
+                let url = ops.appendingPathComponent(sub)
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue {
+                    out[sub] = try Data(contentsOf: url)
+                }
+            }
+            return out
+        }
+        let before = try opsBytes()
+        let unopened = try await read(closed)
+        XCTAssertEqual(unopened.list, open.list, "the list: the same notes and statuses")
+        XCTAssertEqual(unopened.gets, open.gets, "each note: the same answer and history")
+        XCTAssertEqual(try opsBytes(), before, "the read appended no line")
+        await ds.close()
+        await h.documentStore.close()
+    }
+
     /// Review Focus 4: no tool takes a note's id and writes. Each write tool
     /// that names a record by an id is given a real note's `mn-` id where it
     /// would take an annotation, research or paragraph id: each refuses with
