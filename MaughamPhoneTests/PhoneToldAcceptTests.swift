@@ -156,36 +156,70 @@ final class PhoneToldAcceptTests: XCTestCase {
         XCTAssertNil(accept.restored)
     }
 
-    /// **Reopen & Revert is written under the rule too**, both arms, as the
-    /// Mac's `revertAcceptedAnnotation` and `revertStatusOnly` are: the line
-    /// that puts the words back, and the reopen where no accept carried text.
+    /// **Reopen & Revert's words are written under the rule too**, as the
+    /// Mac's `revertAcceptedAnnotation` is: the line that puts the words back.
     /// No marks. (A revert raises no note by its kind; marked, it can end one
     /// where its `prior` is the chosen words, ruling R9 as corrected.)
-    func test_bothRevertArmsAreMarkedWithNoMarks() async throws {
+    func test_theRevertThatPutsTheWordsBackIsMarkedWithNoMarks() async throws {
         let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
                           seq: ["qqqq"], created: ["qqqq"])
         try book.writeFile(by: book.root.author, ops: [opening, suggestion()])
-        let unaccepted = try await book.phoneRead(as: book.denverPhone)
-        let annotation = try XCTUnwrap(
-            AnnotationLoading.read(unaccepted, docId: docId).annotations.first { $0.id == suggestionId })
-        let reopenOnly = try writer().makeRevert(
-            for: annotation, in: unaccepted.ops, currentParagraph: "Two.")
-        XCTAssertEqual(reopenOnly.kind, .claudeAcceptRevert)
-        XCTAssertEqual(reopenOnly.changes, [], "premise: the reopen-only arm")
-
         _ = try await phoneAccepts()
         let accepted = try await book.phoneRead(as: book.denverPhone)
-        let restore = try writer().makeRevert(
-            for: annotation, in: accepted.ops, currentParagraph: "Two B.")
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(accepted, docId: docId).annotations.first { $0.id == suggestionId })
+        let restore = try writer().makeRevert(for: annotation, verifyingAgainst: accepted)
         XCTAssertEqual(restore.changes, [.init(paragraphId: "qqqq", prior: "Two B.", next: "Two.")],
                        "premise: the arm that puts the words back")
+        XCTAssertEqual(restore.orderRule, Op.currentOrderRule)
+        XCTAssertNil(restore.created)
+        XCTAssertNil(restore.removed)
+        XCTAssertNil(restore.restored)
+    }
 
-        for op in [reopenOnly, restore] {
-            XCTAssertEqual(op.orderRule, Op.currentOrderRule)
-            XCTAssertNil(op.created)
-            XCTAssertNil(op.removed)
-            XCTAssertNil(op.restored)
+    /// **The phone marks a line only when it carries words** (whole-branch
+    /// review, T5 M1; the controller's ruling). A wordless line (a status-only
+    /// accept, a comment's Mark answered, a reopen-only revert, a reject) moves
+    /// no words, so the told rule has nothing to judge in it, and marking it
+    /// would turn a log no newer build has written into a step-2 log. A text
+    /// accept is marked.
+    func test_aLineIsMarkedOnlyWhenItCarriesWords() async throws {
+        // The writer typed Claude's words in already, and Claude left a comment.
+        let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two B.")],
+                          seq: ["qqqq"], created: ["qqqq"])
+        let commentId = "01B000000000000000000000A4"
+        let comment = Op(
+            opId: commentId, docId: docId, at: Date(timeIntervalSince1970: 4),
+            device: book.root.author.deviceId, session: "s", kind: .claudeComment,
+            changes: [.init(paragraphId: "qqqq", prior: "Two B.", next: "")],
+            provenance: .init(sessionId: "s", annotationBody: "a thought"))
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion(), comment])
+        let read = try await book.phoneRead(as: book.denverPhone)
+        let annotations = AnnotationLoading.read(read, docId: docId).annotations
+        let typed = try XCTUnwrap(annotations.first { $0.id == suggestionId })
+        let note = try XCTUnwrap(annotations.first { $0.id == commentId })
+
+        let statusOnly = try writer().makeAccept(for: typed, verifyingAgainst: read)
+        let answered = try writer().makeAccept(for: note, verifyingAgainst: read)
+        let reopenOnly = try writer().makeRevert(for: typed, verifyingAgainst: read)
+        let reject = writer().makeReject(for: typed, reason: nil)
+        XCTAssertEqual(statusOnly.changes, [], "premise: the suggestion is already in the text")
+        XCTAssertEqual(reopenOnly.kind, .claudeAcceptRevert)
+        XCTAssertEqual(reopenOnly.changes, [], "premise: no accept carried text")
+        for (name, op) in [("status-only accept", statusOnly), ("Mark answered", answered),
+                           ("reopen-only revert", reopenOnly), ("reject", reject)] {
+            XCTAssertEqual(op.changes, [], "premise: \(name) is wordless")
+            XCTAssertNil(op.orderRule, "\(name) carries no order_rule")
         }
+
+        try book.writeFile(by: book.root.author, ops: [
+            mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
+                seq: ["qqqq"], created: ["qqqq"]),
+            suggestion(),
+        ])
+        let text = try await phoneAccepts()
+        XCTAssertFalse(text.changes.isEmpty, "premise: a text accept")
+        XCTAssertEqual(text.orderRule, Op.toldOrderRule)
     }
 
     /// **The revert reads the paragraph at press time** (whole-branch review

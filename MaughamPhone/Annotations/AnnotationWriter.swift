@@ -260,13 +260,11 @@ struct AnnotationWriter: Sendable {
             // comment/query/craftNote: nothing to materialize.
             changes = []
         }
-        // Written under the told rule (told-not-silent plan 3, Task 5), as the
-        // Mac's accept is: `prior` is what this phone's fresh read held, so a
-        // Mac edit it had not seen is told as one of Maugham's notes, not lost.
-        // No marks: the phone writes into a paragraph it read, mints none and
-        // removes none.
-        return makeLifecycleOp(for: annotation, kind: .claudeAccept, changes: changes, userResponse: nil)
-            .markedStepTwo()
+        // Under the told rule when it carries words (`underTheToldRule`):
+        // `prior` is what this phone's fresh read held, so a Mac edit it had
+        // not seen is told as one of Maugham's notes, not lost.
+        return Self.underTheToldRule(
+            makeLifecycleOp(for: annotation, kind: .claudeAccept, changes: changes, userResponse: nil))
     }
 
     /// Build a `claudeReject` op. Carries no manuscript change; the optional
@@ -445,7 +443,7 @@ struct AnnotationWriter: Sendable {
             throw WriteError.malformedAcceptRevert(annotationId: annotation.id)
         }
         let restored = change.prior ?? ""
-        return Op(
+        let op = Op(
             opId: ULID.generate(),
             docId: docId, at: now(),
             device: deviceId, session: session,
@@ -458,7 +456,10 @@ struct AnnotationWriter: Sendable {
                 sourceAnnotationId: annotation.id,
                 appVersion: appVersion,
                 osVersion: osVersion)
-        ).markedStepTwo()   // as the Mac's revert; a revert raises no note (by kind)
+        )
+        // A revert raises no note (by kind); marked, it ends one only where
+        // its `prior` is the chosen words (R9).
+        return Self.underTheToldRule(op)
     }
 
     // MARK: - Build + coordinated append
@@ -520,9 +521,8 @@ struct AnnotationWriter: Sendable {
             return try makeAcceptRevert(
                 for: annotation, acceptOp: accept, currentParagraph: currentParagraph)
         case .reopenOnly:
-            return makeLifecycleOp(
-                for: annotation, kind: .claudeAcceptRevert, changes: [], userResponse: nil)
-                .markedStepTwo()   // as the Mac's `revertStatusOnly`
+            return Self.underTheToldRule(makeLifecycleOp(
+                for: annotation, kind: .claudeAcceptRevert, changes: [], userResponse: nil))
         }
     }
 
@@ -540,6 +540,19 @@ struct AnnotationWriter: Sendable {
                 Deriver.deriveWithSequenceFallback(ops: fresh.ops).paragraphs[change.paragraphId]
             }
         return try makeRevert(for: annotation, in: fresh.ops, currentParagraph: live)
+    }
+
+    /// **The phone marks a line only when it carries words** (whole-branch
+    /// review, T5 M1; the controller's ruling): a line with `changes` goes
+    /// through `Op.markedStepTwo()` (order rule 3, no marks: the phone writes
+    /// into paragraphs it read, mints none and removes none), as the Mac's
+    /// do, so the fold can judge what it replaced. A wordless line (a
+    /// status-only accept, a comment's Mark answered, a reopen-only revert, a
+    /// reject, an archive, a stet) has nothing to judge and is written plain:
+    /// marking it would make a log no newer build has written a step-2 log.
+    /// Every phone line that may carry words asks this, and nothing else.
+    static func underTheToldRule(_ op: Op) -> Op {
+        op.changes.isEmpty ? op : op.markedStepTwo()
     }
 
     /// The accept Reopen & Revert takes back and the drift confirm reads —
