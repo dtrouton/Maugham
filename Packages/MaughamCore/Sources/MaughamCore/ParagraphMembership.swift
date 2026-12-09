@@ -68,8 +68,10 @@ final class DeriveCost {
 ///   but the first starting from the then-standing text; RULING-70 amended,
 ///   ruling R7), the change is not applied and records nothing. A change applied over replaced
 ///   words that stand again drops their record, unless it puts the
-///   replacing version back (ruling R6: a later act replaced them; any
-///   manuscript kind, on a told-rule line only, ruling R9). A told typing
+///   replacing version back (ruling R6: a later act replaced them; on a
+///   told-rule line only, ruling R9, and for a kind that is never told, a
+///   revert or a restore, only when its visible `prior` is those words:
+///   its writer had seen them; corrected 2026-12-09). A told typing
 ///   or accept change that starts from the standing text moves the records
 ///   whose replacing text that was on to its own words (`advanceRecords`:
 ///   a record follows its replacing version; Denver, 2026-12-06). At the
@@ -268,8 +270,11 @@ struct ParagraphMembership {
                     }
                 }
                 // An alias's slot is its root's: the change lands there.
+                let ends: EndsRecords = !toldRule ? .never
+                    : told ? .always
+                    : .ifPriorStands(change.prior.map(Deriver.visibleText))
                 let k = foldText(change.next, of: change.paragraphId, at: op.opId, visible: known,
-                                 writerPrior: priorVisible, toldRule: toldRule)
+                                 writerPrior: priorVisible, endsRecords: ends)
                 if step2 {
                     step2TextAt[k] = position
                 } else {
@@ -349,19 +354,35 @@ struct ParagraphMembership {
         return alias[pid].flatMap(existingSlot)
     }
 
+    /// Whether a change that alters replaced words standing again ends
+    /// their record (rulings R6, R9; R9 corrected 2026-12-09, whole-branch
+    /// review C1).
+    enum EndsRecords {
+        /// An untold line (an old build): it cannot say what it saw.
+        case never
+        /// A told typing or accept change: had it not seen the standing
+        /// words, `noteReplaced` made its own record of them first.
+        case always
+        /// A told-rule line of a kind that is never told (a revert, a
+        /// restore, a re-mint): only when its writer had the standing words
+        /// in front of it, its visible `prior` (nil: none) being them.
+        case ifPriorStands(String?)
+    }
+
     /// Applies one text change; answers the paragraph's slot. `visible`,
     /// when the pre-pass already computed it, saves computing it again.
     /// `writerPrior` is the change's visible `prior` on a told-rule typing or
-    /// accept line (it extends or starts `lineage`); `toldRule` is the line's
-    /// order rule at `Op.toldOrderRule` or above (ruling R9).
+    /// accept line (it extends or starts `lineage`); `endsRecords` says
+    /// whether the change ends a record whose words stand (rulings R6, R9).
     private mutating func foldText(
         _ next: String, of pid: String, at opId: String, visible: String?, writerPrior prior: String? = nil,
-        toldRule: Bool = false
+        endsRecords: EndsRecords = .never
     ) -> Int {
         guard let k = slot[pid] else {
             // An alias: whenever its line sorts, it lands on the root's slot.
             if let o = alias[pid] {
-                let k = foldText(next, of: o, at: opId, visible: visible, writerPrior: prior, toldRule: toldRule)
+                let k = foldText(next, of: o, at: opId, visible: visible, writerPrior: prior,
+                                 endsRecords: endsRecords)
                 slot[pid] = k
                 return k
             }
@@ -387,13 +408,21 @@ struct ParagraphMembership {
             // the version the record last followed (`advanceRecords`), which
             // is what Use The Other's ⌘Z writes, not the collision's own
             // `next` once the writer typed on it.
-            // Ruling R9: only on a told-rule line, which would have made its
-            // own record had it not seen them; an untold line (an old build,
-            // or a phone before told-not-silent plan 3) leaves the record to
-            // show again.
-            if toldRule, open[k] != nil {
+            // Ruling R9: only a change that saw them. A told typing or accept
+            // change would have made its own record had it not; any other
+            // kind on a told-rule line (a revert, a restore) only when its
+            // `prior` is them (corrected 2026-12-09: a stale phone revert
+            // after Use The Other left the chosen words in History alone).
+            // An untold line (an old build) leaves the record to show again.
+            if open[k] != nil {
                 let standing = visibles[k]
-                open[k]!.removeAll { $0.visible == standing && $0.replacing != v }
+                let ends: Bool
+                switch endsRecords {
+                case .never: ends = false
+                case .always: ends = true
+                case .ifPriorStands(let p): ends = p == standing
+                }
+                if ends { open[k]!.removeAll { $0.visible == standing && $0.replacing != v } }
             }
             if let prior {
                 if prior == visibles[k] {
@@ -470,8 +499,9 @@ struct ParagraphMembership {
                 // (clock skew): that line's words stand.
                 k = existing
             } else {
-                k = foldText(text, of: id, at: op.opId, visible: nil,
-                             toldRule: (op.orderRule ?? 0) >= Op.toldOrderRule)
+                // A re-mint's text carries no `prior`: it never says it saw
+                // the words a record holds, so it ends none (R9).
+                k = foldText(text, of: id, at: op.opId, visible: nil)
             }
             if step2 {
                 if mintedHere.contains(id) { markedCreated.insert(id) }

@@ -159,8 +159,8 @@ final class PhoneToldAcceptTests: XCTestCase {
     /// **Reopen & Revert is written under the rule too**, both arms, as the
     /// Mac's `revertAcceptedAnnotation` and `revertStatusOnly` are: the line
     /// that puts the words back, and the reopen where no accept carried text.
-    /// No marks. (A revert raises no note by its kind; marked, it can end one,
-    /// ruling R9.)
+    /// No marks. (A revert raises no note by its kind; marked, it can end one
+    /// where its `prior` is the chosen words, ruling R9 as corrected.)
     func test_bothRevertArmsAreMarkedWithNoMarks() async throws {
         let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
                           seq: ["qqqq"], created: ["qqqq"])
@@ -186,6 +186,72 @@ final class PhoneToldAcceptTests: XCTestCase {
             XCTAssertNil(op.removed)
             XCTAssertNil(op.restored)
         }
+    }
+
+    /// **A stale phone revert leaves the note** (whole-branch review C1; R9
+    /// as corrected 2026-12-09). The Mac types `Two A.` unsynced; the phone
+    /// accepts `Two B.` and a note holding `Two A.` is raised; on the Mac the
+    /// writer presses Use The Other (`Two A.` is back on the page). The phone,
+    /// not having that line, presses Reopen & Revert: its revert writes `Two.`
+    /// from `Two B.`, and sorts after Use The Other. Its writer never saw
+    /// `Two A.` chosen, so the revert does not end the record: once every
+    /// line has met, both devices show `Two.` and one open note holding
+    /// `Two A.` (Use The Other withdrawn: the page moved on from `Two B.`),
+    /// and the suggestion is open again holding `Two B.`. No words are only
+    /// in History.
+    func test_aStalePhoneRevertAfterUseTheOtherLeavesTheNoteOnBothDevices() async throws {
+        let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1,
+                          [("pppp", nil, "One."), ("qqqq", nil, "Two."), ("rrrr", nil, "Three.")],
+                          seq: ["pppp", "qqqq", "rrrr"], created: ["pppp", "qqqq", "rrrr"])
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion()])
+        let accept = try await phoneAccepts()
+        let macEdit = mac("01B000000000000000000000A3", .typingBurst, at: 3, [("qqqq", "Two.", "Two A.")])
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion(), macEdit])
+
+        // The phone, holding the collision, presses Reopen & Revert.
+        let seen = try await book.phoneRead(as: book.denverPhone)
+        XCTAssertEqual(AnnotationLoading.read(seen, docId: docId).notes.map(\.replacedText), ["Two A."],
+                       "premise: the note is raised")
+        // The Mac's Use The Other, which the phone has not received: issued
+        // after the accept and before the revert, so it sorts between them.
+        let useTheOther = mac(ULID.generate(), .typingBurst, at: 5, [("qqqq", "Two B.", "Two A.")])
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(seen, docId: docId).annotations.first { $0.id == suggestionId })
+        XCTAssertEqual(annotation.status, .accepted, "premise")
+        let revert = try await writer().revert(
+            annotation, in: seen.ops,
+            currentParagraph: Deriver.deriveWithSequenceFallback(ops: seen.ops).paragraphs["qqqq"])
+        XCTAssertEqual(revert.changes, [.init(paragraphId: "qqqq", prior: "Two B.", next: "Two.")],
+                       "premise: the revert saw the phone's own words, not the choice")
+        XCTAssertLessThan(accept.opId, useTheOther.opId, "premise")
+        XCTAssertLessThan(useTheOther.opId, revert.opId, "premise: the revert sorts last")
+
+        // Every line meets.
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion(), macEdit, useTheOther])
+        let phoneRead = try await book.phoneRead(as: book.denverPhone)
+        let ops = try await macOps()
+        XCTAssertEqual(page(phoneRead.ops), ["One.", "Two.", "Three."])
+        XCTAssertEqual(page(ops), page(phoneRead.ops), "one page on both devices")
+
+        let onPhone = AnnotationLoading.read(phoneRead, docId: docId)
+        XCTAssertEqual(onPhone.notes.count, 1, "the note stands, not silence")
+        let note = try XCTUnwrap(onPhone.notes.first)
+        XCTAssertEqual(note.status, .open)
+        XCTAssertEqual(note.replacedText, "Two A.", "the writer's chosen words are held")
+        // The note still names the version that replaced the Mac's words; the
+        // page has moved on from it, so Use The Other is withdrawn ("This
+        // paragraph has changed since." on a Mac) and the words wait to be
+        // copied or kept.
+        XCTAssertEqual(note.standingText, "Two B.")
+        XCTAssertFalse(note.canUseTheOther)
+        XCTAssertEqual(note.replacedBy, accept.opId, "the collision's own note")
+        let onMac = try await macNotes()
+        XCTAssertEqual(onMac.map(\.id), onPhone.notes.map(\.id), "the same note on both devices")
+        XCTAssertEqual(onMac.map(\.replacedText), ["Two A."])
+
+        let reopened = try XCTUnwrap(onPhone.annotations.first { $0.id == suggestionId })
+        XCTAssertEqual(reopened.status, .open, "the reverted suggestion still holds Two B.")
+        XCTAssertEqual(reopened.suggestedText, "Two B.")
     }
 
     // MARK: - A log with no step-2 line (Review Focus 3)

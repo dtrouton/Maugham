@@ -305,6 +305,39 @@ final class ReplacedVersionTests: XCTestCase {
         XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One A, accepted."])
     }
 
+    /// Ruling R9 as corrected (whole-branch review C1, 2026-12-09): a told-rule
+    /// line of a kind that is never told (a revert, a restore) ends the record
+    /// only when its writer had the chosen words in front of it (its visible
+    /// `prior` is them). The phone accepted B over A unseen; the Mac pressed
+    /// Use The Other; the phone, not having that line, reverts the accept from
+    /// B's words. The record stays, holding A's words, so they are not left
+    /// in History alone.
+    func test_R9_aStaleRevertOverTheChoiceLeavesTheRecordToShow() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, .claudeAcceptRevert, device: "phone",
+                                      changes: [("pppp", "One B.", "One.")])]
+        assertEveryOrder(ops, [collisionRecord])
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One."])
+    }
+
+    /// The mirror on a Mac: a restore from a device that had not seen the
+    /// choice (its `prior` is B's words) leaves the record to show.
+    func test_R9_aStaleRestoreOverTheChoiceLeavesTheRecordToShow() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, .checkpointRestore, device: "mac-c",
+                                      changes: [("pppp", "One B.", "One.")])]
+        assertEveryOrder(ops, [collisionRecord])
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One."])
+    }
+
+    /// A revert whose writer had seen the choice ends the record, as R6 says.
+    func test_R9_aRevertThatSawTheChoiceLeavesNoRecord() {
+        let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
+                                 line(5, .claudeAcceptRevert, device: "phone",
+                                      changes: [("pppp", "One A.", "One.")])]
+        assertEveryOrder(ops, [])
+    }
+
     /// A peer that never saw the choice types from B's words over A's: A's
     /// words are replaced unseen again, by C's — one record, about that.
     func test_R6_anUnseenChangeOverTheChoiceRecordsOnlyItself() {
