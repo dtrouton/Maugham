@@ -407,6 +407,7 @@ final class AnnotationReadToolsTests: XCTestCase {
         let pStore = try await ProjectStore.load(from: a.dir)
         let ds = try await DocumentStore.open(url: a.dir)
         pStore.documentStore = ds
+        ds.projectStore = pStore   // the research tools' controls save through it
         ds.register(document: a.doc, for: "manuscript/c1.md")
         let reg = ProjectRegistry()
         reg.register(url: a.dir, store: pStore)
@@ -511,43 +512,114 @@ final class AnnotationReadToolsTests: XCTestCase {
 
     /// Review Focus 4: no tool takes a note's id and writes. Each write tool
     /// that names a record by an id is given a real note's `mn-` id where it
-    /// would take an annotation, research or paragraph id: each refuses and
-    /// (`link_research` is not here: it files a link row for any research id,
-    /// a note's or a made-up one, and writes no op-log line and no annotation.)
-    /// the document's op log has the same lines afterwards.
+    /// would take an annotation, research or paragraph id: each refuses with
+    /// its own unknown-id answer, and the document's op log has the same lines
+    /// afterwards. Whole-branch review I3: a row passes only on that answer
+    /// (`refusal`), and the same call with a real id succeeds (the control),
+    /// so no row can pass on a validation error thrown before the id is
+    /// looked up. (`link_research` is not here: it files a link row for any
+    /// research id, a note's or a made-up one, and writes no op-log line and
+    /// no annotation.)
     func test_noWriteToolActsOnANoteId() async throws {
         let h = try await notesHarness(paragraphs: ["Alpha."])
         let mn = try XCTUnwrap(h.doc.maughamNotes().first).id
         let pid = h.projectId, did = h.doc.docId
         let reg = h.registry
-        typealias Call = (String, [String: Any], (Data) async throws -> Data)
-        let calls: [Call] = [
-            ("update_note", ["project_id": pid, "research_id": mn, "body": "x"],
-             { try await UpdateNoteTool.handle(paramsJSON: $0, registry: reg) }),
-            ("update_research_citation", ["project_id": pid, "research_id": mn, "citation": NSNull()],
-             { try await UpdateResearchCitationTool.handle(paramsJSON: $0, registry: reg) }),
-            ("write_research_cells", ["project_id": pid, "item_id": mn, "cells": []],
-             { try await WriteResearchCellsTool.handle(paramsJSON: $0, registry: reg) }),
-            ("add_comment", ["project_id": pid, "document_id": did, "paragraph_id": mn, "body": "x"],
-             { try await AddCommentTool.handle(paramsJSON: $0, registry: reg) }),
-            ("add_suggested_change", ["project_id": pid, "document_id": did, "paragraph_id": mn, "body": "x", "suggested_text": "y"],
-             { try await AddSuggestedChangeTool.handle(paramsJSON: $0, registry: reg) }),
-            ("add_query", ["project_id": pid, "document_id": did, "paragraph_id": mn, "body": "x"],
-             { try await AddQueryTool.handle(paramsJSON: $0, registry: reg) }),
-            ("add_craft_note", ["project_id": pid, "document_id": mn, "body": "x"],
-             { try await AddCraftNoteTool.handle(paramsJSON: $0, registry: reg) }),
-        ]
-        let before = try await h.doc.opLog().count
-        for (name, args, call) in calls {
-            do {
-                _ = try await call(try JSONSerialization.data(withJSONObject: args))
-                XCTFail("\(name) accepted a note's id")
-            } catch {
-                // refused: the ordinary not-found / refusal error
-            }
-            let after = try await h.doc.opLog().count
-            XCTAssertEqual(after, before, "\(name) wrote a line")
+        let paragraph = h.doc.sequence[0]
+        // The controls' real targets, made through their own tools.
+        func json(_ args: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: args) }
+        let noteData = try await AddNoteTool.handle(
+            paramsJSON: try json(["project_id": pid, "title": "N", "body": "b"]), registry: reg)
+        let researchNote = try XCTUnwrap(try rawObject(noteData)["id"] as? String)
+        let tableData = try await CreateResearchTableTool.handle(
+            paramsJSON: try json(["project_id": pid, "title": "T", "cells": [["a1": "A1", "value": "x"]]]),
+            registry: reg)
+        let table = try XCTUnwrap(try rawObject(tableData)["item_id"] as? String)
+
+        struct Row {
+            let name: String
+            let args: (String) -> [String: Any]
+            let real: String
+            let call: (Data) async throws -> Data
+            /// The tool's own unknown-id answer, for `mn`.
+            let refusal: (String) -> Bool
         }
+        func names(_ id: String) -> (String) -> Bool { { $0.contains(id) } }
+        let rows: [Row] = [
+            Row(name: "update_note", args: { ["project_id": pid, "research_id": $0, "body": "x"] },
+                real: researchNote, call: { try await UpdateNoteTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+            Row(name: "update_research_citation",
+                args: { ["project_id": pid, "research_id": $0, "citation": ["key": "k"]] },
+                real: researchNote,
+                call: { try await UpdateResearchCitationTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+            Row(name: "write_research_cells",
+                args: { ["project_id": pid, "item_id": $0, "cells": [["a1": "B1", "value": "y"]]] },
+                real: table, call: { try await WriteResearchCellsTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+            Row(name: "add_comment",
+                args: { ["project_id": pid, "document_id": did, "paragraph_id": $0, "body": "x"] },
+                real: paragraph, call: { try await AddCommentTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+            Row(name: "add_suggested_change",
+                args: { ["project_id": pid, "document_id": did, "paragraph_id": $0, "body": "x",
+                         "suggested_text": "y"] },
+                real: paragraph, call: { try await AddSuggestedChangeTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+            Row(name: "add_query",
+                args: { ["project_id": pid, "document_id": did, "paragraph_id": $0, "body": "x"] },
+                real: paragraph, call: { try await AddQueryTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+            Row(name: "add_craft_note", args: { ["project_id": pid, "document_id": $0, "body": "x"] },
+                real: did, call: { try await AddCraftNoteTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+            Row(name: "write_translation",
+                args: { ["project_id": pid, "document_id": did, "language": "es",
+                         "entries": [["paragraph_id": $0, "text": "Alfa."]]] },
+                real: paragraph, call: { try await WriteTranslationTool.handle(paramsJSON: $0, registry: reg) },
+                refusal: names(mn)),
+        ]
+        let before = try await h.doc.opLog()
+        for row in rows {
+            do {
+                _ = try await row.call(try json(row.args(mn)))
+                XCTFail("\(row.name) accepted a note's id")
+            } catch {
+                let said = String(describing: error)
+                XCTAssertTrue(row.refusal(said), "\(row.name) refused for another reason: \(said)")
+            }
+            let after = try await h.doc.opLog()
+            XCTAssertEqual(after.count, before.count, "\(row.name) wrote a line")
+        }
+        XCTAssertEqual(h.doc.maughamNotes().map(\.id), [mn], "the note is untouched")
+
+        // The controls: the same calls with real ids succeed.
+        for row in rows {
+            do {
+                _ = try await row.call(try json(row.args(row.real)))
+            } catch {
+                XCTFail("\(row.name) refused a real id, so its row proves nothing: \(error)")
+            }
+        }
+
+        // A known allowance: a translation DELETE is exempt from the unknown-id
+        // check (so an orphan can be purged; TranslationTools), and for an
+        // `mn-` id, in a language the chapter already has (the control above
+        // wrote one), it files a tombstone in the translation layer. Harmless:
+        // it writes no manuscript line and nothing a note's reader sees.
+        let beforeDelete = try await h.doc.opLog()
+        _ = try await WriteTranslationTool.handle(paramsJSON: try json([
+            "project_id": pid, "document_id": did, "language": "es",
+            "entries": [["paragraph_id": mn, "delete": true]]]), registry: reg)
+        let translations = try XCTUnwrap(rig?.macs[0].dir).appendingPathComponent(".maugham/translations")
+        let tombstone = try FileManager.default.subpathsOfDirectory(atPath: translations.path)
+            .map { translations.appendingPathComponent($0) }
+            .filter { (try? String(contentsOf: $0, encoding: .utf8))?.contains(mn) == true }
+        XCTAssertFalse(tombstone.isEmpty, "premise: the allowance is real, a record naming the note's id")
+        let afterDelete = try await h.doc.opLog()
+        XCTAssertEqual(afterDelete, beforeDelete, "a translation delete writes no manuscript line")
+        XCTAssertEqual(h.doc.maughamNotes().map(\.id), [mn], "nor touches the note")
         await h.documentStore.close()
     }
 
