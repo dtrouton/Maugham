@@ -10,6 +10,32 @@ final class PassageIndex {
         case exact(Range<Int>), changed(Range<Int>), missing
     }
 
+    /// The burst record names the suggestion and its original quotation.
+    /// Positions here are UTF-16 offsets in the resulting draft (or in the
+    /// cut payload for detached fragments). A nil source denotes new wording.
+    struct Checkpoint: Codable, Equatable {
+        struct Piece: Codable, Equatable {
+            let lower: Int
+            let upper: Int
+            let source: Int?
+        }
+
+        struct Cut: Codable, Equatable {
+            let token: String
+            let digest: Data
+            let length: Int
+            let pieces: [Piece]
+
+            static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.token.utf8.elementsEqual(rhs.token.utf8) && lhs.digest == rhs.digest &&
+                    lhs.length == rhs.length && lhs.pieces == rhs.pieces
+            }
+        }
+
+        let live: [Piece]
+        let pending: Cut?
+    }
+
     struct Work {
         var marksVisited = 0              // individual marks sent through a splice
         var fragmentsVisited = 0          // input and transferred fragments in those splices
@@ -107,7 +133,8 @@ final class PassageIndex {
 
     private struct Transfer {
         let token: String
-        let digest: SHA256.Digest
+        let digest: Data
+        let length: Int
         let fragments: FragmentsByID
         let group: Int
         var cutIsApplied = true
@@ -161,18 +188,88 @@ final class PassageIndex {
 
     func placement(_ id: Int) -> Placement {
         guard let leaf = leaves[id], let first = leaf.fragments.first, let last = leaf.fragments.last else { return .missing }
-        var offset = 0
-        var ancestor: Node? = leaf
-        while let node = ancestor {
-            offset += node.pendingShift
-            ancestor = node.parent
-        }
+        let offset = Self.accumulatedShift(of: leaf)
         let range = (first.live.lowerBound + offset)..<(last.live.upperBound + offset)
         if leaf.fragments.count == 1, first.source == 0, first.live.count == leaf.originalLength { return .exact(range) }
         for (a, b) in zip(leaf.fragments, leaf.fragments.dropFirst()) where a.live.upperBound != b.live.lowerBound {
             return .missing
         }
         return .changed(range)
+    }
+
+    private static func accumulatedShift(of leaf: Node) -> Int {
+        var offset = 0
+        var ancestor: Node? = leaf
+        while let node = ancestor {
+            offset += node.pendingShift
+            ancestor = node.parent
+        }
+        return offset
+    }
+
+    func checkpoint(_ id: Int) -> Checkpoint? {
+        guard let leaf = leaves[id] else { return nil }
+        func pieces(_ fragments: [Fragment], shift: Int) -> [Checkpoint.Piece] {
+            fragments.map { .init(lower: $0.live.lowerBound + shift, upper: $0.live.upperBound + shift, source: $0.source) }
+        }
+        let live = pieces(leaf.fragments, shift: Self.accumulatedShift(of: leaf))
+        // Only an applied cut carrying this mark can transfer its fragments
+        // after launch. Previous-session undo groups do not survive reopening.
+        guard let cut = pending, cut.cutIsApplied, let detached = cut.fragments[id] else {
+            return .init(live: live, pending: nil)
+        }
+        return .init(live: live, pending: .init(token: cut.token, digest: cut.digest, length: cut.length,
+                                                pieces: pieces(detached, shift: 0)))
+    }
+
+    private enum CheckpointError: Error { case invalid }
+
+    static func restoring(_ checkpoint: Checkpoint, id: Int, originalLength: Int, draft: String) throws -> PassageIndex {
+        guard originalLength > 0 else { throw CheckpointError.invalid }
+        let text = draft as NSString
+        var originalRanges: [Range<Int>] = []
+        func fragments(_ pieces: [Checkpoint.Piece], limit: Int, live: Bool) throws -> [Fragment] {
+            var end = 0
+            return try pieces.map { piece in
+                guard piece.lower >= end, piece.upper > piece.lower, piece.upper <= limit else {
+                    throw CheckpointError.invalid
+                }
+                let range = piece.lower..<piece.upper
+                if live {
+                    for offset in [range.lowerBound, range.upperBound] where offset < text.length {
+                        if (0xDC00...0xDFFF).contains(text.character(at: offset)) { throw CheckpointError.invalid }
+                    }
+                }
+                if let source = piece.source {
+                    guard source >= 0, source <= originalLength, range.count <= originalLength - source else {
+                        throw CheckpointError.invalid
+                    }
+                    originalRanges.append(source..<(source + range.count))
+                }
+                end = piece.upper
+                return Fragment(live: range, source: piece.source)
+            }
+        }
+
+        let index = PassageIndex()
+        let leaf = Node(id: id, range: 0..<originalLength)
+        leaf.setFragments(try fragments(checkpoint.live, limit: text.length, live: true))
+        index.leaves[id] = leaf
+        index.roots = [leaf]
+        if let cut = checkpoint.pending {
+            guard !cut.token.isEmpty, cut.digest.count == SHA256.Digest.byteCount, cut.length > 0, !cut.pieces.isEmpty else {
+                throw CheckpointError.invalid
+            }
+            let detached = try fragments(cut.pieces, limit: cut.length, live: false)
+            index.pending = Transfer(token: cut.token, digest: cut.digest, length: cut.length,
+                                     fragments: [id: detached], group: 0)
+        }
+        // The same original character cannot be both live and in transit.
+        let ordered = originalRanges.sorted { $0.lowerBound < $1.lowerBound }
+        for (left, right) in zip(ordered, ordered.dropFirst()) where left.overlaps(right) {
+            throw CheckpointError.invalid
+        }
+        return index
     }
 
     func replace(_ range: Range<Int>, insertedLength: Int) {
@@ -184,14 +281,15 @@ final class PassageIndex {
         work.textUTF16BytesRead += range.count * 2
         work.textUTF16BytesCopied += range.count * 2
         let removed = edit(range, inserting: 0, cutting: true)
-        pending = Transfer(token: token, digest: Self.digest(text), fragments: removed, group: activeGroup?.id ?? history.last!.id)
+        pending = Transfer(token: token, digest: Self.digest(text), length: range.count,
+                           fragments: removed, group: activeGroup?.id ?? history.last!.id)
     }
 
     func paste(at offset: Int, text: String, token: String?) {
         let units = text.utf16
         work.textUTF16BytesRead += units.count * 2
         var carried: FragmentsByID = [:]
-        if let cut = pending, cut.cutIsApplied, cut.token == token {
+        if let cut = pending, cut.cutIsApplied, let token, cut.token.utf8.elementsEqual(token.utf8), cut.length == units.count {
             work.textUTF16BytesCopied += units.count * 2
             if cut.digest == Self.digest(text) { carried = cut.fragments }
         }
@@ -201,7 +299,7 @@ final class PassageIndex {
 
     /// Verify a one-use transfer without retaining its plaintext. Fixed-size
     /// blocks also bound temporary storage when the writer cuts an entire draft.
-    private static func digest(_ payload: String) -> SHA256.Digest {
+    private static func digest(_ payload: String) -> Data {
         var hash = SHA256()
         var block = [UInt16]()
         block.reserveCapacity(256)
@@ -213,7 +311,7 @@ final class PassageIndex {
             }
         }
         block.withUnsafeBytes { hash.update(bufferPointer: $0) }
-        return hash.finalize()
+        return Data(hash.finalize())
     }
 
     func beginGroup() {

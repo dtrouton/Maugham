@@ -9,6 +9,12 @@ enum PassageBurstEvidence {
     }
 
     struct History {
+        struct Entry {
+            let op: Op
+            let line: Data
+            let baseHead: String
+        }
+
         let baseOps: [Op]
         let burst: Op
         let burstLine: Data
@@ -18,31 +24,40 @@ enum PassageBurstEvidence {
         let finalDraft: String
 
         init(stream: Data, docID: String, burstID: String, authorFingerprint: String) throws {
+            let entries = try Self.verifiedEntries(stream: stream, docID: docID, authorFingerprint: authorFingerprint)
+            guard let index = entries.firstIndex(where: { $0.op.opId == burstID }) else { throw Invalid.history }
+            try self.init(baseOps: entries[..<index].map(\.op), entry: entries[index],
+                          authorFingerprint: authorFingerprint)
+        }
+
+        static func verifiedEntries(stream: Data, docID: String, authorFingerprint: String) throws -> [Entry] {
             let chain = OpLogChain.verify(bytes: stream, trusted: { $0 == authorFingerprint }, rememberedHead: nil)
             guard chain.breakReason == nil, chain.lines.allSatisfy({ $0.state == .verified }) else {
                 throw Invalid.history
             }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = JSONLAppendStore<Op>.dateDecoding
-            var ops: [Op] = []
-            var target: (index: Int, row: Int)?
+            var entries = [Entry]()
             var seen: Set<String> = []
             for (row, line) in chain.lines.enumerated() where line.kind == .op {
                 let op = try decoder.decode(Op.self, from: line.bytes)
                 guard op.docId == docID, seen.insert(op.opId).inserted else { throw Invalid.history }
-                if op.opId == burstID { target = (ops.count, row) }
-                ops.append(op)
+                let base = row == 0 ? OpLogChain.genesis : OpLogChain.lineHash(chain.lines[row - 1].bytes)
+                guard OpLogChain.prev(ofLine: line.bytes) == base else { throw Invalid.history }
+                entries.append(Entry(op: op, line: line.bytes, baseHead: base))
             }
-            guard let target, target.index > 0, ops.first?.kind == .bootstrap,
-                  ops[target.index].kind == .typingBurst else { throw Invalid.history }
-            burst = ops[target.index]
+            return entries
+        }
+
+        init(baseOps: [Op], entry: Entry, authorFingerprint: String) throws {
+            guard baseOps.first?.kind == .bootstrap, entry.op.kind == .typingBurst else { throw Invalid.history }
+            burst = entry.op
             let authorDevice = DeviceIdentity.deviceId(actor: DeviceActor.author.rawValue, fingerprint: authorFingerprint)
             guard burst.device == authorDevice else { throw Invalid.signer }
             self.authorFingerprint = authorFingerprint
-            burstLine = chain.lines[target.row].bytes
-            baseHead = OpLogChain.lineHash(chain.lines[target.row - 1].bytes)
-            guard let prev = OpLogChain.prev(ofLine: burstLine), prev == baseHead else { throw Invalid.history }
-            baseOps = Array(ops[..<target.index])
+            burstLine = entry.line
+            baseHead = entry.baseHead
+            self.baseOps = baseOps
             baseDraft = Self.displayDraft(baseOps)
             finalDraft = Self.displayDraft(baseOps + [burst])
         }
@@ -130,17 +145,34 @@ enum PassageBurstEvidence {
     private static func evaluate(_ edits: [Edit], history: History, mark: Range<Int>?) throws -> Result {
         let commands = PassageIndex()
         let ranges = PassageIndex()
-        var draft = history.baseDraft as NSString
+        let draft = history.baseDraft as NSString
         if let mark {
             guard !mark.isEmpty, scalarBoundary(mark.lowerBound, in: draft), scalarBoundary(mark.upperBound, in: draft)
             else { throw Invalid.mark }
             commands.register(0, range: mark)
             ranges.register(0, range: mark)
         }
-        guard !edits.isEmpty else { throw Invalid.command }
         // Swift String keys compare canonically equivalent spellings as equal.
         // Preserve the observed token bytes too: an opaque token must match exactly.
         var cuts: [String: (token: String, payload: String)] = [:]
+        try apply(edits, history: history, commands: commands, ranges: ranges) { edit in
+            guard let token = edit.token else { return }
+            if edit.kind == .cut {
+                guard cuts[token] == nil else { throw Invalid.command }
+                cuts[token] = (token, edit.removed)
+            } else if edit.kind == .paste {
+                guard let cut = cuts[token], cut.token.utf8.elementsEqual(token.utf8),
+                      cut.payload.utf16.elementsEqual(edit.inserted.utf16) else { throw Invalid.command }
+            }
+        }
+        return Result(placement: commands.placement(0), rangeOnly: ranges.placement(0), edits: edits)
+    }
+
+    /// Supply a live index to carry pending transfers across verified bursts.
+    static func apply(_ edits: [Edit], history: History, commands: PassageIndex, ranges: PassageIndex? = nil,
+                      checkTransfer: (Edit) throws -> Void) throws {
+        var draft = history.baseDraft as NSString
+        guard !edits.isEmpty else { throw Invalid.command }
         for edit in edits {
             let start = edit.location
             let length = edit.removed.utf16.count
@@ -150,30 +182,23 @@ enum PassageBurstEvidence {
             let removed = draft.substring(with: NSRange(range))
             guard removed.utf16.elementsEqual(edit.removed.utf16) else { throw Invalid.removedText }
             let insertedLength = edit.inserted.utf16.count
+            try checkTransfer(edit)
             switch edit.kind {
             case .replace:
                 guard edit.token == nil, length > 0 || insertedLength > 0 else { throw Invalid.command }
                 commands.replace(range, insertedLength: insertedLength)
             case .cut:
-                guard length > 0, insertedLength == 0, let token = edit.token, !token.isEmpty,
-                      cuts[token] == nil else { throw Invalid.command }
-                cuts[token] = (token, edit.removed)
+                guard length > 0, insertedLength == 0, let token = edit.token, !token.isEmpty else { throw Invalid.command }
                 commands.cut(range, text: edit.removed, token: token)
             case .paste:
                 guard length == 0, insertedLength > 0 else { throw Invalid.command }
-                if let token = edit.token {
-                    guard let cut = cuts[token], cut.token.utf8.elementsEqual(token.utf8),
-                          cut.payload.utf16.elementsEqual(edit.inserted.utf16)
-                    else { throw Invalid.command }
-                }
                 // PassageIndex consumes its pending transfer at the first paste.
                 // A repeated paste of the same board payload is a fresh insertion.
                 commands.paste(at: start, text: edit.inserted, token: edit.token)
             }
-            ranges.replace(range, insertedLength: insertedLength)
+            ranges?.replace(range, insertedLength: insertedLength)
             draft = draft.replacingCharacters(in: NSRange(range), with: edit.inserted) as NSString
         }
         guard (draft as String).utf16.elementsEqual(history.finalDraft.utf16) else { throw Invalid.finalText }
-        return Result(placement: commands.placement(0), rangeOnly: ranges.placement(0), edits: edits)
     }
 }

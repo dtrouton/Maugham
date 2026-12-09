@@ -1,6 +1,93 @@
 import XCTest
 
 final class PassageIndexTests: XCTestCase {
+    private func reopen(_ index: PassageIndex, id: Int = 0, length: Int, draft: String) throws -> PassageIndex {
+        let checkpoint = try XCTUnwrap(index.checkpoint(id))
+        let bytes = try JSONEncoder().encode(checkpoint)
+        let decoded = try JSONDecoder().decode(PassageIndex.Checkpoint.self, from: bytes)
+        return try PassageIndex.restoring(decoded, id: id, originalLength: length, draft: draft)
+    }
+
+    func test_checkpointFollowsJustTheFirstPasteEvenAfterTwoReopens() throws {
+        let index = PassageIndex()
+        let payload = String(repeating: "x", count: 4096) + "key"
+        index.register(0, range: 4096..<4099)
+        index.cut(0..<4099, text: payload, token: "original")
+        let cut = try XCTUnwrap(index.checkpoint(0))
+        XCTAssertLessThan(try JSONEncoder().encode(cut).count, 300)
+        XCTAssertEqual(cut.pending?.pieces, [.init(lower: 4096, upper: 4099, source: 0)])
+        for _ in 0..<128 { index.replace(0..<0, insertedLength: 1) }
+        XCTAssertEqual(index.checkpoint(0), cut, "Unrelated edits add no mark state")
+
+        let afterCut = String(repeating: "y", count: 128)
+        let first = try reopen(index, length: 3, draft: afterCut)
+        first.paste(at: 128, text: payload, token: "original")
+        XCTAssertEqual(first.placement(0), .exact(4224..<4227))
+        XCTAssertNil(first.checkpoint(0)?.pending)
+        let second = try reopen(first, length: 3, draft: afterCut + payload)
+        second.paste(at: 0, text: payload, token: "original")
+        XCTAssertEqual(second.placement(0), .exact(8323..<8326))
+
+        let copy = try reopen(index, length: 3, draft: afterCut)
+        copy.paste(at: 128, text: payload, token: nil)
+        XCTAssertNil(copy.checkpoint(0)?.pending)
+        let afterCopy = try reopen(copy, length: 3, draft: afterCut + payload)
+        afterCopy.paste(at: 0, text: payload, token: "original")
+        XCTAssertEqual(afterCopy.placement(0), .missing)
+    }
+
+    func test_checkpointPreservesShiftedAndSeparatedFragmentsUntilReunion() throws {
+        let index = PassageIndex()
+        index.register(0, range: 0..<4) // abcd in "abcd|tail"
+        index.register(1, range: 5..<9) // force the leading insertion to shift a whole subtree
+        index.replace(0..<0, insertedLength: 2)
+        XCTAssertEqual(index.checkpoint(0)?.live, [.init(lower: 2, upper: 6, source: 0)])
+        index.cut(4..<6, text: "cd", token: "move")
+        let first = try reopen(index, length: 4, draft: "xxab|tail")
+        first.paste(at: 9, text: "cd", token: "move")
+        XCTAssertEqual(first.placement(0), .missing)
+        let second = try reopen(first, length: 4, draft: "xxab|tailcd")
+        XCTAssertEqual(second.checkpoint(0)?.live, [.init(lower: 2, upper: 4, source: 0),
+                                                   .init(lower: 9, upper: 11, source: 2)])
+        second.cut(9..<11, text: "cd", token: "return")
+        second.paste(at: 4, text: "cd", token: "return")
+        XCTAssertEqual(second.placement(0), .exact(2..<6))
+        second.replace(3..<4, insertedLength: 1)
+        let retyped = try reopen(second, length: 4, draft: "xxabcd|tail")
+        XCTAssertEqual(retyped.placement(0), .changed(2..<6))
+    }
+
+    func test_anUndoneCutCannotBeUsedToMoveAnOriginalAfterReopening() throws {
+        let index = PassageIndex()
+        index.register(0, range: 0..<3)
+        index.cut(0..<3, text: "key", token: "move")
+        index.undo()
+        XCTAssertNil(index.checkpoint(0)?.pending)
+        let next = try reopen(index, length: 3, draft: "key")
+        next.paste(at: 0, text: "key", token: "move")
+        XCTAssertEqual(next.placement(0), .exact(3..<6))
+    }
+
+    func test_restoreRejectsCorruptLiveAndDetachedRanges() throws {
+        typealias Checkpoint = PassageIndex.Checkpoint
+        let plausible = Checkpoint.Piece(lower: 2, upper: 3, source: 0)
+        let cut = Checkpoint.Cut(token: "one", digest: Data(repeating: 0, count: 32), length: 1,
+                                 pieces: [.init(lower: 0, upper: 1, source: 0)])
+        let invalid: [Checkpoint] = [
+            .init(live: [.init(lower: 1, upper: 2, source: 0)], pending: nil), // splits the emoji
+            .init(live: [.init(lower: -1, upper: 1, source: 0)], pending: nil),
+            .init(live: [.init(lower: 2, upper: Int.max, source: 0)], pending: nil),
+            .init(live: [.init(lower: 2, upper: 3, source: Int.max)], pending: nil),
+            .init(live: [plausible, plausible], pending: nil),
+            .init(live: [plausible], pending: cut), // one source unit claimed twice
+            .init(live: [], pending: .init(token: "one", digest: Data(), length: 1, pieces: cut.pieces)),
+            .init(live: [], pending: .init(token: "one", digest: cut.digest, length: 1, pieces: [plausible])),
+        ]
+        for checkpoint in invalid {
+            XCTAssertThrowsError(try PassageIndex.restoring(checkpoint, id: 0, originalLength: 1, draft: "🎬a"))
+        }
+    }
+
     func test_registrationOrderChangesInteriorLookupCost() {
         let count = 4096
         let middle = count / 2
