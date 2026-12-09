@@ -27,13 +27,19 @@ enum PassageCrossBurstEvidence {
 
         init(stream: Data, docID: String, authorFingerprint: String) throws {
             let entries = try History.verifiedEntries(stream: stream, docID: docID, authorFingerprint: authorFingerprint)
+            try self.init(verifiedEntries: entries, authorFingerprint: authorFingerprint)
+        }
+
+        /// Entries have already passed verification in their own physical streams.
+        /// A fork's first companion commits to the complete shared seed, including its seals.
+        init(verifiedEntries entries: [History.Entry], authorFingerprint: String, seedCommitment: String? = nil) throws {
             // Limit this experiment to one mark and typing after its creation.
             // An unhandled operation is a gap in the provenance.
             guard entries.count >= 2, entries[0].op.kind == .bootstrap, entries[1].op.kind == .claudeSuggestion,
                   entries.dropFirst(2).allSatisfy({ $0.op.kind == .typingBurst }) else { throw Invalid.history }
             let creation = entries[1].op
             markID = creation.opId
-            seedHead = OpLogChain.lineHash(entries[1].line)
+            seedHead = seedCommitment ?? OpLogChain.lineHash(entries[1].line)
             guard creation.provenance?.spanPosHint != nil,
                   let span = SuggestionSplice.spanAnchor(from: creation.provenance), !span.quote.isEmpty,
                   creation.changes.count == 1, let pid = creation.changes.first?.paragraphId else { throw Invalid.seed }
