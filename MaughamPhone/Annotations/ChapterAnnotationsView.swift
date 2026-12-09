@@ -39,14 +39,16 @@ struct ChapterAnnotationsView: View {
                     }
                 }
             }
+            if liveChapter.showsOpenSection {
             Section(header: Text("Open")) {
-                if liveChapter.open.isEmpty {
+                if liveChapter.openSectionSaysNone {
                     Text("No open notes").foregroundStyle(.secondary)
                 } else {
                     ForEach(liveChapter.open) { loaded in
                         noteLink(loaded, resolved: false)
                     }
                 }
+            }
             }
             if mode == .all && (!liveChapter.resolved.isEmpty || !liveChapter.maughamSettled.isEmpty) {
                 Section(header: Text("Resolved")) {
@@ -71,9 +73,7 @@ struct ChapterAnnotationsView: View {
                 note: loaded,
                 projectURL: projectURL,
                 postures: store.postures,
-                // TASK 4 FILLS THIS: the Keep This write. Until then it only
-                // refreshes the list.
-                onKeepThis: { onResolved() })
+                onResolved: onResolved)
         } label: {
             MaughamNoteRow(loaded: loaded, dimmed: resolved)
         }

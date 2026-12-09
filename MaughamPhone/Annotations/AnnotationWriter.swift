@@ -87,6 +87,10 @@ struct AnnotationWriter: Sendable {
         /// no op is appended — the caller shows an alert rather than a phantom
         /// reopen.
         case notReopenable(annotationId: String)
+        /// One of Maugham's notes was answered or reopened from a state it is
+        /// no longer in (another device answered it first), or was named for a
+        /// document this writer does not write. Nothing is appended.
+        case noteChanged(noteId: String)
         /// `makeAcceptRevert` was given an `acceptOp` with no `changes` — upstream
         /// corruption (a real `claudeAccept` for a `.suggestedChange` always
         /// carries the full-paragraph change; see `makeAccept`'s load-bearing
@@ -300,6 +304,18 @@ struct AnnotationWriter: Sendable {
         changes: [Op.ParagraphChange],
         userResponse: String?
     ) -> Op {
+        makeLifecycleOp(
+            sourceId: annotation.id, kind: kind, changes: changes, userResponse: userResponse)
+    }
+
+    /// The same line keyed by a bare id: one of Maugham's notes has no
+    /// `Annotation`, only the id its answers name.
+    private func makeLifecycleOp(
+        sourceId: String,
+        kind: OpKind,
+        changes: [Op.ParagraphChange],
+        userResponse: String?
+    ) -> Op {
         Op(
             opId: ULID.generate(),
             docId: docId,
@@ -312,12 +328,43 @@ struct AnnotationWriter: Sendable {
             provenance: Op.Provenance(
                 sessionId: session,
                 annotationBody: nil,
-                sourceAnnotationId: annotation.id,
+                sourceAnnotationId: sourceId,
                 userResponse: userResponse,
                 appVersion: appVersion,
                 osVersion: osVersion
             )
         )
+    }
+
+    // MARK: - Maugham's notes (told-not-silent plan 3, Task 4)
+
+    /// **Keep This**, the line the Mac's `Document.keepThis` appends: an
+    /// `annotationStet` naming the note, carrying `MaughamNotes.keptResponse`.
+    /// Only the field values are shared (the constant, the kind, the id) — the
+    /// Mac assembles its op through its own main-actor append funnel and the
+    /// phone through `makeLifecycleOp`, so there is no op-building function to
+    /// move to Core; `MaughamNoteAnswerTests` pins the Mac's reading of this
+    /// shape. No manuscript text: `changes` is empty.
+    func makeKeepThis(noteId: String, docId: String) throws -> Op {
+        guard docId == self.docId, MaughamNotes.isNoteId(noteId) else {
+            throw WriteError.noteChanged(noteId: noteId)
+        }
+        return makeLifecycleOp(
+            sourceId: noteId, kind: .annotationStet, changes: [],
+            userResponse: MaughamNotes.keptResponse)
+    }
+
+    /// The reopen of a settled note: Core's `AnnotationInverse.reopenOp` for a
+    /// stet (the Mac's `reopenMaughamNote` writes the same kind, same id, no
+    /// response), so the decision of what undoes a stet stays in one place.
+    func makeReopenMaughamNote(noteId: String, docId: String) throws -> Op {
+        guard docId == self.docId, MaughamNotes.isNoteId(noteId),
+              case .op(let op) = AnnotationInverse.reopenOp(
+                undoing: .annotationStet, annotationId: noteId, currentStatus: .stetted,
+                docId: docId, device: deviceId, session: session,
+                appVersion: appVersion, osVersion: osVersion)
+        else { throw WriteError.noteChanged(noteId: noteId) }
+        return op
     }
 
     /// Build the compensating `annotation_reopen` op for a rejected/archived
@@ -429,6 +476,19 @@ struct AnnotationWriter: Sendable {
         try await append(makeArchive(for: annotation))
     }
 
+    /// Answer one of Maugham's notes with Keep This. See `makeKeepThis`.
+    @discardableResult
+    func keepThis(noteId: String, docId: String) async throws -> Op {
+        try await append(makeKeepThis(noteId: noteId, docId: docId))
+    }
+
+    /// Reopen a note this phone or another device answered. See
+    /// `makeReopenMaughamNote`.
+    @discardableResult
+    func reopenMaughamNote(noteId: String, docId: String) async throws -> Op {
+        try await append(makeReopenMaughamNote(noteId: noteId, docId: docId))
+    }
+
     /// Reopen a rejected/archived annotation. See `makeReopen`.
     @discardableResult
     func reopen(_ annotation: Annotation) async throws -> Op {
@@ -537,6 +597,8 @@ extension AnnotationWriter.WriteError: LocalizedError {
             return "This suggestion is malformed and can’t be applied."
         case .notReopenable:
             return "This annotation can’t be reopened — its status changed on another device."
+        case .noteChanged:
+            return "This note has changed on another device — go back and reopen the review to try again."
         case .malformedAcceptRevert:
             return "This accept can’t be reverted — its record is incomplete."
         case .suggestionAnchorLost:

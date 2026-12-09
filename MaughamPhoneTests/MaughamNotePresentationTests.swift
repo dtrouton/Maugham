@@ -46,4 +46,53 @@ final class MaughamNotePresentationTests: XCTestCase {
         XCTAssertEqual(MaughamNotePresentation.groupHeading, "From Maugham")
         XCTAssertEqual(MaughamNotePresentation.keepThisTitle, "Keep This")
     }
+
+    func test_settledNote_drawsReopenAndHowItWasAnswered() {
+        let p = MaughamNotePresentation.make(loaded(.settled), disposeOffered: true)
+        XCTAssertTrue(p.showsReopen)
+        XCTAssertEqual(p.answeredSentence, "Kept the version on the page.")
+        XCTAssertEqual(MaughamNotePresentation.reopenTitle, "Reopen")
+    }
+
+    func test_reopenIsHiddenWhenRefusedAndNeverOnAnOpenNote() {
+        XCTAssertFalse(MaughamNotePresentation.make(loaded(.settled), disposeOffered: false).showsReopen)
+        let open = MaughamNotePresentation.make(loaded(.open), disposeOffered: true)
+        XCTAssertFalse(open.showsReopen)
+        XCTAssertNil(open.answeredSentence)
+    }
+
+    /// The seam the view feeds `disposeOffered` through: the value comes from
+    /// the `.keepNote` offer for an open note and the `.reopenNote` offer for a
+    /// settled one, so a reviewer's phone draws neither.
+    func test_theValueTheViewFeedsComesFromTheKeepAndReopenOffers() {
+        let author = Posture(LocalWritePermit(
+            permit: .bookAuthor, actor: .author, documentClass: .piece("doc-0f677d7e")))
+        let reviewer = Posture(LocalWritePermit(
+            permit: .reviewer, actor: .author, documentClass: .piece("doc-0f677d7e")))
+        for posture in [author, reviewer, PhonePosture.unanswered] {
+            XCTAssertEqual(
+                MaughamNotePresentation.answerOffered(for: loaded(.open), under: posture),
+                PhonePosture.offers(.keepNote, under: posture))
+            XCTAssertEqual(
+                MaughamNotePresentation.answerOffered(for: loaded(.settled), under: posture),
+                PhonePosture.offers(.reopenNote, under: posture))
+        }
+        XCTAssertTrue(MaughamNotePresentation.answerOffered(for: loaded(.open), under: author))
+        XCTAssertFalse(MaughamNotePresentation.answerOffered(for: loaded(.open), under: reviewer))
+        XCTAssertFalse(MaughamNotePresentation.answerOffered(for: loaded(.settled), under: reviewer))
+    }
+
+    /// A chapter whose only open items are Maugham's notes does not say
+    /// "No open notes", and draws no empty Open section.
+    func test_aChapterWithOnlyMaughamNotesOpenSaysNoneNowhere() {
+        let onlyNotes = ChapterAnnotations(
+            docId: "doc-0f677d7e", chapterTitle: "One", groupTitle: nil, open: [], resolved: [],
+            maughamOpen: [loaded(.open)])
+        XCTAssertFalse(onlyNotes.showsOpenSection)
+        XCTAssertFalse(onlyNotes.openSectionSaysNone)
+        let empty = ChapterAnnotations(
+            docId: "doc-0f677d7e", chapterTitle: "One", groupTitle: nil, open: [], resolved: [])
+        XCTAssertTrue(empty.showsOpenSection)
+        XCTAssertTrue(empty.openSectionSaysNone)
+    }
 }

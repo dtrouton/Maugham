@@ -215,6 +215,10 @@ final class PhonePosture {
         case accept
         case reject
         case archive
+        /// Keep This on one of Maugham's notes: a stet naming the note.
+        case keepNote
+        /// Reopen one of Maugham's notes the writer (or another device) kept.
+        case reopenNote
         /// Reopen a rejected, archived or stetted note.
         case reopen
         /// Reopen an accepted suggestion and restore the text it replaced.
@@ -226,7 +230,7 @@ final class PhonePosture {
     nonisolated static func postureVerb(_ verb: Verb) -> Posture.Verb {
         switch verb {
         case .accept, .reject, .reopenAndRevert: return .acceptOrReject
-        case .archive, .reopen: return .dispose
+        case .archive, .reopen, .keepNote, .reopenNote: return .dispose
         }
     }
 

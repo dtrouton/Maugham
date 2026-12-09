@@ -14,6 +14,7 @@ struct MaughamNotePresentation: Equatable {
     static let standingLabelText = "On the page"
     static let otherLabelText = "The other version"
     static let keepThisTitle = "Keep This"
+    static let reopenTitle = "Reopen"
     static let macOnlyText = "To use the other version, open this on a Mac."
 
     let rowTitle: String
@@ -24,13 +25,26 @@ struct MaughamNotePresentation: Equatable {
     /// Drawn only for an OPEN note whose piece offers the dispose verb. Hidden
     /// when refused, never disabled.
     let showsKeepThis: Bool
+    /// Drawn only for a SETTLED note whose piece offers the reopen verb.
+    let showsReopen: Bool
+    /// How the note was answered, for a settled note: Core's kept sentence.
+    let answeredSentence: String?
     /// The pointer to the Mac, present only while the note is open.
     let macOnlySentence: String?
     /// What VoiceOver reads for the list row: the title, then the standing text.
     let rowAccessibilityLabel: String
 
-    /// `disposeOffered`: the posture answer for the note's document, through
-    /// `PhonePosture` (the archive verb stands in until the keep verb exists).
+    /// **Is the verb THIS note would be answered with offered?** Keep This for
+    /// an open note, Reopen for a settled one, asked of `PhonePosture`. The
+    /// detail view feeds this into `make(_:disposeOffered:)`, so the value
+    /// comes from the `.keepNote` / `.reopenNote` offers and nothing else.
+    nonisolated static func answerOffered(
+        for loaded: LoadedMaughamNote, under posture: Posture
+    ) -> Bool {
+        PhonePosture.offers(loaded.note.status == .open ? .keepNote : .reopenNote, under: posture)
+    }
+
+    /// `disposeOffered`: `answerOffered(for:under:)` for the note's document.
     static func make(_ loaded: LoadedMaughamNote, disposeOffered: Bool) -> MaughamNotePresentation {
         let note = loaded.note
         let open = note.status == .open
@@ -41,6 +55,8 @@ struct MaughamNotePresentation: Equatable {
             otherLabel: otherLabelText,
             otherText: note.replacedText,
             showsKeepThis: open && disposeOffered,
+            showsReopen: !open && disposeOffered,
+            answeredSentence: open ? nil : MaughamNotes.keptResponse,
             macOnlySentence: open ? macOnlyText : nil,
             rowAccessibilityLabel: "\(rowTitleText). \(note.standingText)")
     }

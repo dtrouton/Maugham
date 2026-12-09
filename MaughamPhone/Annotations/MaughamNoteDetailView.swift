@@ -10,11 +10,13 @@ struct MaughamNoteDetailView: View {
     let note: LoadedMaughamNote
     let projectURL: URL
     let postures: PhonePosture
-    /// Runs when the writer presses Keep This. Required, so no production
-    /// caller can ship a button wired to nothing by omission.
-    let onKeepThis: () async -> Void
+    /// Tells the list to reload once an answer is written.
+    let onResolved: () -> Void
 
+    @Environment(\.dismiss) private var dismiss
     @State private var disposeOffered = false
+    @State private var message: String?
+    @State private var working = false
 
     private var presentation: MaughamNotePresentation {
         .make(note, disposeOffered: disposeOffered)
@@ -29,12 +31,28 @@ struct MaughamNoteDetailView: View {
             Section(header: Text(p.otherLabel)) {
                 Text(p.otherText).textSelection(.enabled)
             }
-            if p.showsKeepThis || p.macOnlySentence != nil {
+            if let answered = p.answeredSentence {
+                Section { Text(answered).foregroundStyle(.secondary) }
+            }
+            if p.showsKeepThis || p.showsReopen || p.macOnlySentence != nil {
                 Section {
                     if p.showsKeepThis {
                         Button(MaughamNotePresentation.keepThisTitle) {
-                            Task { await onKeepThis() }
+                            run(.keepNote)
                         }
+                        .disabled(working)
+                    }
+                    if p.showsReopen {
+                        Button {
+                            run(.reopenNote)
+                        } label: {
+                            Label(MaughamNotePresentation.reopenTitle,
+                                  systemImage: "arrow.uturn.backward.circle")
+                        }
+                        .disabled(working)
+                    }
+                    if let message {
+                        Text(message).font(.footnote).foregroundStyle(.red)
                     }
                     if let sentence = p.macOnlySentence {
                         Text(sentence).font(.footnote).foregroundStyle(.secondary)
@@ -47,7 +65,58 @@ struct MaughamNoteDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             let posture = await postures.posture(forDocId: note.docId, in: projectURL)
-            disposeOffered = PhonePosture.offers(.archive, under: posture)
+            disposeOffered = MaughamNotePresentation.answerOffered(for: note, under: posture)
+        }
+    }
+
+    /// **Answer the note**, through the same door every annotation write
+    /// passes (`PhonePosture.perform`): the posture is asked again, a refusal
+    /// is said and nothing is written. The answer is re-read first, so a note
+    /// another device already answered (or reopened) is told so, not
+    /// double-written.
+    private func run(_ verb: PhonePosture.Verb) {
+        guard !working else { return }
+        working = true
+        message = nil
+        Task {
+            defer { working = false }
+            do {
+                let outcome = try await postures.perform(
+                    verb, forDocId: note.docId, in: projectURL,
+                    onAnswer: { disposeOffered = MaughamNotePresentation.answerOffered(for: note, under: $0) }
+                ) {
+                    try await write(verb)
+                }
+                if let refusal = outcome.refusal {
+                    message = refusal
+                    return
+                }
+                onResolved()
+                dismiss()
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    private func write(_ verb: PhonePosture.Verb) async throws {
+        let writer = AnnotationWriter(
+            projectRoot: projectURL, docId: note.docId,
+            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—",
+            osVersion: "iOS " + UIDevice.current.systemVersion)
+        let judged = try await AnnotationLoading.loadJudged(
+            docId: note.docId, from: await postures.judgingStore(for: projectURL))
+        let standing = AnnotationLoading.read(judged, docId: note.docId).notes
+            .first { $0.id == note.note.id }?.status
+        switch verb {
+        case .keepNote:
+            guard standing == .open else { throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id) }
+            try await writer.keepThis(noteId: note.note.id, docId: note.docId)
+        case .reopenNote:
+            guard standing == .settled else { throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id) }
+            try await writer.reopenMaughamNote(noteId: note.note.id, docId: note.docId)
+        default:
+            throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id)
         }
     }
 }

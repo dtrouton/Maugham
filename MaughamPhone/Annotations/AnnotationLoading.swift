@@ -40,6 +40,13 @@ struct ChapterAnnotations: Identifiable {
     let maughamSettled: [LoadedMaughamNote]
     var id: String { docId }
     var openCount: Int { open.count + maughamOpen.count }
+
+    /// The plain Open section is drawn when it has notes, or when it would be
+    /// the only thing to say the chapter has none. A chapter whose only open
+    /// items are Maugham's notes says neither "No open notes" nor draws an
+    /// empty section: those notes have their own group above.
+    var showsOpenSection: Bool { !open.isEmpty || maughamOpen.isEmpty }
+    var openSectionSaysNone: Bool { open.isEmpty && maughamOpen.isEmpty }
     var resolvedCount: Int { resolved.count + maughamSettled.count }
 
     init(docId: String, chapterTitle: String, groupTitle: String?,

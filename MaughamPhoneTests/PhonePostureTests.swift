@@ -90,6 +90,9 @@ final class PhonePostureTests: XCTestCase {
         XCTAssertEqual(PhonePosture.postureVerb(.reopenAndRevert), .acceptOrReject)
         XCTAssertEqual(PhonePosture.postureVerb(.archive), .dispose)
         XCTAssertEqual(PhonePosture.postureVerb(.reopen), .dispose)
+        // One of Maugham's notes: Keep This is a stet, its reopen the inverse.
+        XCTAssertEqual(PhonePosture.postureVerb(.keepNote), .dispose)
+        XCTAssertEqual(PhonePosture.postureVerb(.reopenNote), .dispose)
     }
 
     /// **A reviewer sees no disposition and can still capture** — the brief's

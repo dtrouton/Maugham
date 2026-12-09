@@ -537,6 +537,65 @@ final class MaughamNoteAnswerTests: XCTestCase {
         XCTAssertEqual(stet.provenance?.userResponse, "Kept the version on the page.", "the answer it had")
     }
 
+    // MARK: - Another device's answer (told-not-silent plan 3, Task 4)
+
+    /// One line as the PHONE writes it (`AnnotationWriter.makeKeepThis` /
+    /// `makeReopenMaughamNote`): its own file, chained and sealed by its own
+    /// key, sent into this Mac's folder the way iCloud would.
+    private func phoneLine(
+        _ kind: OpKind, noteId: String, response: String?, to mac: SyncMac,
+        identity: DeviceIdentity
+    ) async throws {
+        let url = try OpLogStore.opLogFileURL(
+            forDocId: mac.doc.docId, deviceSlug: identity.slug, in: mac.dir)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let op = Op(
+            opId: ULID.generate(), docId: mac.doc.docId, at: Date(),
+            device: identity.deviceId, session: "phone-session", kind: kind,
+            changes: [], sequence: nil,
+            provenance: Op.Provenance(
+                sessionId: "phone-session", sourceAnnotationId: noteId, userResponse: response,
+                appVersion: "0.17.0", osVersion: "iOS 17.4"))
+        let store = JSONLAppendStore<Op>(
+            fileURL: url,
+            chain: ChainPolicy(
+                identity: identity, state: .shared,
+                docId: mac.doc.docId, projectURL: mac.dir))
+        try await store.append(op)
+        try await store.appendSeal()
+    }
+
+    /// **A phone's Keep This settles the note on a Mac that already holds the
+    /// chapter, through the ordinary external-change path and with no reload**,
+    /// and the Mac's ⌘Z offers nothing for an answer it did not give: nothing
+    /// was registered, and the page is untouched. The phone's Reopen opens it
+    /// again the same way.
+    func test_aPhonesKeepThisSettlesTheNoteOnAnOpenMacWithNoReloadAndNoUndo() async throws {
+        let (_, a, _, n) = try await collision()
+        XCTAssertEqual(note(a, n.id)?.status, .open, "premise (and the memo is warm)")
+        let um = UndoManager()
+        let page = a.page().map(\.text)
+        let text = a.doc.displayText
+        let phone = DeviceIdentity.softwareForTesting()
+
+        try await phoneLine(
+            .annotationStet, noteId: n.id, response: MaughamNotes.keptResponse,
+            to: a, identity: phone)
+        try await a.merge()
+        XCTAssertEqual(note(a, n.id)?.status, .settled, "no reload: the same open Document")
+        XCTAssertNotNil(note(a, n.id)?.answeredAt)
+        XCTAssertEqual(a.page().map(\.text), page)
+        XCTAssertEqual(a.doc.displayText, text)
+        XCTAssertFalse(um.canUndo, "an answer another device gave is not this Mac's to undo")
+        XCTAssertEqual(um.undoActionName, "")
+
+        try await phoneLine(.annotationReopen, noteId: n.id, response: nil, to: a, identity: phone)
+        try await a.merge()
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+        XCTAssertFalse(um.canUndo)
+    }
+
     func test_reopenAfterUseTheOtherFindsNoNoteAndLeavesTheOtherVersion() async throws {
         let (_, a, _, n) = try await collision()
         try await a.doc.useTheOther(noteId: n.id, undoManager: nil)

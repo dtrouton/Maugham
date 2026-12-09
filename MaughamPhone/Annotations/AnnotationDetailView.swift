@@ -356,7 +356,7 @@ struct AnnotationDetailView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
-        case .reopen, .reopenAndRevert:
+        case .reopen, .reopenAndRevert, .keepNote, .reopenNote:
             EmptyView()
         }
     }
@@ -423,7 +423,7 @@ struct AnnotationDetailView: View {
             }
             .buttonStyle(.bordered)
             .disabled(resolving)
-        case .accept?, .reject?, .archive?, nil:
+        case .accept?, .reject?, .archive?, .keepNote?, .reopenNote?, nil:
             EmptyView()
         }
     }
