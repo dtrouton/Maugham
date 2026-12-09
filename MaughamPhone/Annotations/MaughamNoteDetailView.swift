@@ -34,7 +34,7 @@ struct MaughamNoteDetailView: View {
             if let answered = p.answeredSentence {
                 Section { Text(answered).foregroundStyle(.secondary) }
             }
-            if p.showsKeepThis || p.showsReopen || p.macOnlySentence != nil {
+            if MaughamNotePresentation.showsAnswerSection(p, message: message) {
                 Section {
                     if p.showsKeepThis {
                         Button(MaughamNotePresentation.keepThisTitle) {
@@ -115,8 +115,8 @@ struct MaughamNoteDetailView: View {
         case .reopenNote:
             guard standing == .settled else { throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id) }
             try await writer.reopenMaughamNote(noteId: note.note.id, docId: note.docId)
-        default:
-            throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id)
+        case .accept, .reject, .archive, .reopen, .reopenAndRevert:
+            assertionFailure("a note of Maugham's is answered by keepNote or reopenNote only")
         }
     }
 }

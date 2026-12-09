@@ -567,14 +567,11 @@ final class MaughamNoteAnswerTests: XCTestCase {
     }
 
     /// **A phone's Keep This settles the note on a Mac that already holds the
-    /// chapter, through the ordinary external-change path and with no reload**,
-    /// and the Mac's ⌘Z offers nothing for an answer it did not give: nothing
-    /// was registered, and the page is untouched. The phone's Reopen opens it
-    /// again the same way.
-    func test_aPhonesKeepThisSettlesTheNoteOnAnOpenMacWithNoReloadAndNoUndo() async throws {
+    /// chapter, through the ordinary external-change path and with no reload.**
+    /// The phone's Reopen opens it again the same way.
+    func test_aPhonesKeepThisSettlesTheNoteOnAnOpenMacWithNoReload() async throws {
         let (_, a, _, n) = try await collision()
         XCTAssertEqual(note(a, n.id)?.status, .open, "premise (and the memo is warm)")
-        let um = UndoManager()
         let page = a.page().map(\.text)
         let text = a.doc.displayText
         let phone = DeviceIdentity.softwareForTesting()
@@ -587,13 +584,35 @@ final class MaughamNoteAnswerTests: XCTestCase {
         XCTAssertNotNil(note(a, n.id)?.answeredAt)
         XCTAssertEqual(a.page().map(\.text), page)
         XCTAssertEqual(a.doc.displayText, text)
-        XCTAssertFalse(um.canUndo, "an answer another device gave is not this Mac's to undo")
-        XCTAssertEqual(um.undoActionName, "")
 
         try await phoneLine(.annotationReopen, noteId: n.id, response: nil, to: a, identity: phone)
         try await a.merge()
         XCTAssertEqual(note(a, n.id)?.status, .open)
-        XCTAssertFalse(um.canUndo)
+    }
+
+    /// **The Mac's ⌘Z of its own Keep This, after a phone reopened the note,
+    /// writes nothing**: the note is no longer settled, so the undo takes the
+    /// drift decline (`.keepThis`) the Mac already has for an answer that
+    /// moved, rather than a second reopen.
+    func test_theMacsUndoOfKeepThisAfterAPhoneReopenedItWritesNothing() async throws {
+        let (_, a, _, n) = try await collision()
+        let um = UndoManager()
+        try await a.doc.keepThis(noteId: n.id, undoManager: um)
+        XCTAssertEqual(note(a, n.id)?.status, .settled)
+        let phone = DeviceIdentity.softwareForTesting()
+        try await phoneLine(.annotationReopen, noteId: n.id, response: nil, to: a, identity: phone)
+        try await a.merge()
+        XCTAssertEqual(note(a, n.id)?.status, .open, "premise: the phone's reopen landed")
+        let lines = a.doc._opLogMirror.count
+
+        XCTAssertTrue(um.canUndo, "the Mac's own answer is still on its stack")
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+
+        XCTAssertEqual(a.doc._opLogMirror.count, lines, "no second reopen, nothing written")
+        XCTAssertEqual(note(a, n.id)?.status, .open)
+        XCTAssertEqual(a.doc._opLogMirror.last?.kind, .annotationReopen)
+        XCTAssertEqual(a.doc._opLogMirror.last?.device, phone.deviceId, "still the phone's line")
     }
 
     func test_reopenAfterUseTheOtherFindsNoNoteAndLeavesTheOtherVersion() async throws {

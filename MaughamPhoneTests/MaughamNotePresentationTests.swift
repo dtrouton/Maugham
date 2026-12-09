@@ -95,4 +95,17 @@ final class MaughamNotePresentationTests: XCTestCase {
         XCTAssertTrue(empty.showsOpenSection)
         XCTAssertTrue(empty.openSectionSaysNone)
     }
+
+    /// A refused Reopen turns `disposeOffered` off and takes the button with
+    /// it; the refusal sentence must still have a section to be drawn in.
+    func test_aRefusedReopenStillShowsItsSentence() {
+        let refused = MaughamNotePresentation.make(loaded(.settled), disposeOffered: false)
+        XCTAssertFalse(refused.showsReopen)
+        XCTAssertNil(refused.macOnlySentence)
+        XCTAssertFalse(MaughamNotePresentation.showsAnswerSection(refused, message: nil))
+        XCTAssertTrue(MaughamNotePresentation.showsAnswerSection(
+            refused, message: "In this book you leave notes rather than settle them, so nothing was written."))
+        XCTAssertTrue(MaughamNotePresentation.showsAnswerSection(
+            MaughamNotePresentation.make(loaded(.open), disposeOffered: true), message: nil))
+    }
 }

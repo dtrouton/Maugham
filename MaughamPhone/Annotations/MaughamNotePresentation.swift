@@ -44,6 +44,16 @@ struct MaughamNotePresentation: Equatable {
         PhonePosture.offers(loaded.note.status == .open ? .keepNote : .reopenNote, under: posture)
     }
 
+    /// **Is the answer section drawn?** When it has a button or the Mac
+    /// sentence to show, or a refusal to say: a refused Reopen takes its own
+    /// button away (the re-ask turns `disposeOffered` off), and the sentence
+    /// that says why must outlive it.
+    nonisolated static func showsAnswerSection(
+        _ p: MaughamNotePresentation, message: String?
+    ) -> Bool {
+        p.showsKeepThis || p.showsReopen || p.macOnlySentence != nil || message != nil
+    }
+
     /// `disposeOffered`: `answerOffered(for:under:)` for the note's document.
     static func make(_ loaded: LoadedMaughamNote, disposeOffered: Bool) -> MaughamNotePresentation {
         let note = loaded.note

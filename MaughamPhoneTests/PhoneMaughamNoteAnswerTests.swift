@@ -155,4 +155,69 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
         let kept = try await theNote()
         XCTAssertEqual(kept.status, .settled)
     }
+
+    func test_performRefusesReopenWhereDisposeIsRefusedAndWritesNothing() async throws {
+        let note = try await theNote()
+        _ = try await writer().keepThis(noteId: note.id, docId: docId)
+        let reviewer = Posture(LocalWritePermit(
+            permit: .reviewer, actor: .author, documentClass: .piece(docId)))
+        let cache = PhonePosture(prepare: { _ in }, ask: { _, _, _ in reviewer })
+        var wrote = false
+        let before = try phoneFileLines().count
+        let outcome = try await cache.perform(
+            .reopenNote, forDocId: docId, in: book.projectURL
+        ) {
+            wrote = true
+            _ = try await self.writer().reopenMaughamNote(noteId: note.id, docId: self.docId)
+        }
+        XCTAssertFalse(wrote)
+        XCTAssertEqual(outcome.refusal, PhonePosture.refusal(.reopenNote, under: reviewer))
+        XCTAssertEqual(outcome.refusal, PhonePosture.refusal(.archive, under: reviewer))
+        XCTAssertEqual(try phoneFileLines().count, before)
+        let still = try await theNote()
+        XCTAssertEqual(still.status, .settled)
+    }
+
+    func test_performReopensWhereDisposeIsOffered() async throws {
+        let note = try await theNote()
+        _ = try await writer().keepThis(noteId: note.id, docId: docId)
+        let author = Posture(LocalWritePermit(
+            permit: .bookAuthor, actor: .author, documentClass: .piece(docId)))
+        let cache = PhonePosture(prepare: { _ in }, ask: { _, _, _ in author })
+        let outcome = try await cache.perform(
+            .reopenNote, forDocId: docId, in: book.projectURL
+        ) {
+            _ = try await self.writer().reopenMaughamNote(noteId: note.id, docId: self.docId)
+        }
+        XCTAssertNil(outcome.refusal)
+        let reopened = try await theNote()
+        XCTAssertEqual(reopened.status, .open)
+    }
+
+    /// The other direction of the round trip: a stet in the MAC's shape (as
+    /// `Document.keepThis` writes it: no app or OS version, its own device
+    /// file) is read by the phone's judged read and shows the note settled.
+    func test_aStetInTheMacsShapeShowsTheNoteSettledOnThePhone() async throws {
+        let note = try await theNote()
+        let mac = book.root.author
+        let stet = Op(
+            opId: ULID.generate(), docId: docId, at: Date(timeIntervalSince1970: 400),
+            device: mac.deviceId, session: "mac-session", kind: .annotationStet,
+            changes: [], sequence: nil,
+            provenance: Op.Provenance(
+                sessionId: "mac-session", sourceAnnotationId: note.id,
+                userResponse: MaughamNotes.keptResponse))
+        let url = try OpLogStore.opLogFileURL(
+            forDocId: docId, deviceSlug: mac.slug, in: book.projectURL)
+        let store = JSONLAppendStore<Op>(
+            fileURL: url,
+            chain: ChainPolicy(
+                identity: mac, state: .shared, docId: docId, projectURL: book.projectURL))
+        try await store.append(stet)
+        try await store.appendSeal()
+
+        let seen = try await theNote()
+        XCTAssertEqual(seen.id, note.id)
+        XCTAssertEqual(seen.status, .settled)
+    }
 }
