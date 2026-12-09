@@ -83,6 +83,18 @@ public enum ListAnnotationsTool: MCPTool {
             try c.encodeIfPresent(suggested_cell, forKey: .suggested_cell)
         }
     }
+    /// One element of the listing: an ordinary annotation, or one of
+    /// Maugham's own notes in its own shape (it carries `source: "maugham"`).
+    enum ListElement: Encodable {
+        case annotation(Item)
+        case maughamNote(MaughamNoteWire)
+        func encode(to encoder: Encoder) throws {
+            switch self {
+            case .annotation(let item): try item.encode(to: encoder)
+            case .maughamNote(let note): try note.encode(to: encoder)
+            }
+        }
+    }
     public static let method = "list_annotations"
     public static let description =
         "List annotations on a document (or, with `figure` or a figure id as " +
@@ -105,15 +117,32 @@ public enum ListAnnotationsTool: MCPTool {
         "stamps it now, and it is never listed in `get_outline`'s " +
         "`review_passes`. " +
         "`triage` (do/decline/discuss) and " +
-        "stetting are the writer's own marks — Claude never sets either."
+        "stetting are the writer's own marks — Claude never sets either. " +
+        "A document's list may END with elements whose `source` is `maugham`: " +
+        "Maugham's own notes about a paragraph that was changed on two devices " +
+        "(`kind` `replaced_version`). Each shows `standing_text` (the version " +
+        "on the page) and `replaced_text` (the other version), with `status` " +
+        "`open` or `settled` (their own words, not the statuses above) and " +
+        "`answered_at` when settled. Only the writer answers them; Claude " +
+        "cannot, and no tool takes their ids except `get_annotation`. Filters: " +
+        "`statuses` `open` selects open notes and any other status selects " +
+        "settled ones (so the default, open, lists open notes only); `kinds` " +
+        "naming only ordinary kinds leaves them out, and `replaced_version` " +
+        "selects them; `paragraph_id` applies to them too."
     public static let inputSchemaJSON =
-        #"{"type":"object","properties":{"project_id":{"type":"string"},"document_id":{"type":"string"},"kinds":{"type":"array","items":{"type":"string"}},"statuses":{"type":"array","items":{"type":"string"}},"paragraph_id":{"type":"string"},"figure":{"type":"string","description":"A figure name or tbl:name / fig:name label: list that figure's notes (instead of document_id)."}},"required":["project_id"]}"#
+        #"{"type":"object","properties":{"project_id":{"type":"string"},"document_id":{"type":"string"},"kinds":{"type":"array","items":{"type":"string"},"description":"comment, suggested_change, query, craft_note, or replaced_version (Maugham's own notes)."},"statuses":{"type":"array","items":{"type":"string"}},"paragraph_id":{"type":"string"},"figure":{"type":"string","description":"A figure name or tbl:name / fig:name label: list that figure's notes (instead of document_id)."}},"required":["project_id"]}"#
 
     @MainActor
     public static func handle(
         paramsJSON: Data?, registry: ProjectRegistry
     ) async throws -> Data {
         let params = try decodeParams(Params.self, from: paramsJSON)
+        // `replaced_version` is not an annotation kind: it selects Maugham's
+        // own notes (`MaughamNoteWire`). Naming only ordinary kinds leaves
+        // them out; naming only it leaves the annotations out.
+        let namesNotes = params.kinds?.contains(MaughamNoteWire.kindName) ?? false
+        let namesAnnotationKinds = params.kinds?.contains {
+            AnnotationKind(rawValue: $0) != nil } ?? false
         let kindFilter: Set<AnnotationKind>? = params.kinds.flatMap { raws in
             let set = Set(raws.compactMap(AnnotationKind.init(rawValue:)))
             return set.isEmpty ? nil : set
@@ -146,25 +175,42 @@ public enum ListAnnotationsTool: MCPTool {
             throw MCPError.invalidArgument("Pass `document_id` (a document) or `figure` (a figure).")
         }
 
-        var items: [Item] = try await withAnnotationDocument(
+        let includeAnnotations = !(namesNotes && !namesAnnotationKinds)
+        let includeNotes = !namesAnnotationKinds || namesNotes
+        // A status filter reaches a note where it maps: `open` is open, any
+        // other (closed-style) status is settled.
+        let wantsOpenNotes = statusFilter.contains(.open)
+        let wantsSettledNotes = !statusFilter.subtracting([.open]).isEmpty
+        let (listed, notes): ([Item], [MaughamNoteWire]) = try await withAnnotationDocument(
             projectId: params.project_id,
             documentId: documentId,
             registry: registry
         ) { doc in
-            doc.annotations(filter: filter).map { Item($0, figure: nil) }
+            let annotations = includeAnnotations
+                ? doc.annotations(filter: filter).map { Item($0, figure: nil) } : []
+            let notes = includeNotes
+                ? doc.maughamNotes().filter { note in
+                    (params.paragraph_id == nil || note.paragraphId == params.paragraph_id)
+                    && (note.status == .open ? wantsOpenNotes : wantsSettledNotes)
+                }.map { MaughamNoteWire($0) } : []
+            return (annotations, notes)
         }
+        var items = listed
         // The notes on the figures this document's text uses. The source is
         // `FigureListingSource.rows`, the listing `list_figures` reports
         // (`usedIn` = the figure lines the reference index found in the
         // document), so the two tools agree on which figures a document uses.
-        if params.paragraph_id == nil {
+        if params.paragraph_id == nil, includeAnnotations {
             for context in await FigureNoteReading.contexts(usedBy: documentId, entry: entry) {
-                let notes = await entry.store.figureNotes(context.record.id)
-                items += notes.filter(filter.matches).map { Item($0, figure: context) }
+                let figureNotes = await entry.store.figureNotes(context.record.id)
+                items += figureNotes.filter(filter.matches).map { Item($0, figure: context) }
             }
         }
+        // One array, the annotations first and Maugham's notes after them;
+        // the whole of it goes through the one budget check.
+        let listing: [ListElement] = items.map(ListElement.annotation) + notes.map(ListElement.maughamNote)
         return try MCPResponseBudget.enforce(
-            try enc.encode(items),
+            try enc.encode(listing),
             hint: "Too many annotations for one response; pass `kinds`, `statuses` or `paragraph_id` to narrow.")
     }
 }
@@ -254,7 +300,11 @@ public enum GetAnnotationTool: MCPTool {
         "review pass the note was written under, or null for a note written " +
         "under none (filed as the writer's own or another's, never under a " +
         "pass). `triage` (do/decline/discuss) and stetting are the " +
-        "writer's own marks — Claude never sets either."
+        "writer's own marks — Claude never sets either. An `mn-` id is one of " +
+        "Maugham's own notes (a paragraph changed on two devices): it returns " +
+        "that note as `list_annotations` ends its list with it (`source` " +
+        "`maugham`), plus `history`, the writer's answers to it. Only the " +
+        "writer answers them."
     public static let inputSchemaJSON =
         #"{"type":"object","properties":{"project_id":{"type":"string"},"document_id":{"type":"string"},"figure":{"type":"string","description":"A figure name or tbl:name / fig:name label (instead of document_id)."},"annotation_id":{"type":"string"}},"required":["project_id","annotation_id"]}"#
 
@@ -280,6 +330,18 @@ public enum GetAnnotationTool: MCPTool {
         guard let documentId = params.document_id else {
             throw MCPError.invalidArgument("Pass `document_id` (a document) or `figure` (a figure).")
         }
+        if MaughamNotes.isNoteId(params.annotation_id) {
+            let wire: MaughamNoteWire? = try await withAnnotationDocument(
+                projectId: params.project_id, documentId: documentId, registry: registry
+            ) { doc in
+                guard let note = doc.maughamNotes().first(where: { $0.id == params.annotation_id })
+                else { return nil }
+                let ops = try await doc.opLog()
+                return MaughamNoteWire(note, history: history(of: note.id, in: ops))
+            }
+            if let wire { return try enc.encode(wire) }
+            throw MCPError.invalidArgument("annotation_id not found: \(params.annotation_id)")
+        }
         let result: Result? = try await withAnnotationDocument(
             projectId: params.project_id,
             documentId: documentId,
@@ -301,7 +363,7 @@ public enum GetAnnotationTool: MCPTool {
         throw MCPError.invalidArgument("annotation_id not found: \(params.annotation_id)")
     }
 
-    private static func history(of annotationId: String, in ops: [Op]) -> [Result.HistoryEntry] {
+    fileprivate static func history(of annotationId: String, in ops: [Op]) -> [Result.HistoryEntry] {
         ops
             .filter {
                 $0.opId == annotationId
@@ -314,6 +376,52 @@ public enum GetAnnotationTool: MCPTool {
                     at: op.at,
                     user_response: op.provenance?.userResponse)
             }
+    }
+}
+
+/// One of Maugham's own notes on the wire (told-not-silent): worked out by
+/// Maugham about a paragraph changed on two devices, never an annotation, and
+/// answered only by the writer. Its own shape, marked `source: "maugham"`; the
+/// facts with no value emit `null`. `history` (the stet and reopen lines that
+/// name it) is present on `get_annotation` only.
+public struct MaughamNoteWire: Codable, Equatable {
+    static let kindName = "replaced_version"
+    public let id: String
+    public let kind: String
+    public let source: String
+    public let paragraph_id: String
+    public let status: String
+    public let standing_text: String
+    public let replaced_text: String
+    public let created_at: Date
+    public let answered_at: Date?
+    public let history: [GetAnnotationTool.Result.HistoryEntry]?
+
+    init(_ note: MaughamNote, history: [GetAnnotationTool.Result.HistoryEntry]? = nil) {
+        id = note.id; kind = Self.kindName; source = "maugham"
+        paragraph_id = note.paragraphId; status = note.status.rawValue
+        standing_text = note.standingText; replaced_text = note.replacedText
+        created_at = note.createdAt; answered_at = note.answeredAt
+        self.history = history
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, source, paragraph_id, status, standing_text, replaced_text
+        case created_at, answered_at, history
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(source, forKey: .source)
+        try c.encode(paragraph_id, forKey: .paragraph_id)
+        try c.encode(status, forKey: .status)
+        try c.encode(standing_text, forKey: .standing_text)
+        try c.encode(replaced_text, forKey: .replaced_text)
+        try c.encode(created_at, forKey: .created_at)
+        try c.encode(answered_at, forKey: .answered_at)
+        try c.encodeIfPresent(history, forKey: .history)
     }
 }
 

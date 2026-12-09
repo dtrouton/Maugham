@@ -498,6 +498,7 @@ final class TripwireGrepTests: XCTestCase {
     static let identityLiteralAllowed: [String: String] = [
         "type:BuildVariant": "the one home: display name, support folder, MCP key and socket path per variant",
         "type:GitHubReleasesAPI": "`repo = \"Maugham\"`: both variants update from the same GitHub repository",
+        "type:MaughamNoteWire": "`source: \"maugham\"`: the wire marker on one of Maugham's own notes, the same in both variants",
         "type:TestHost": "`hostSocketSuffix`: a test host's per-pid temporary socket, never a variant's",
     ]
 
@@ -562,7 +563,7 @@ final class TripwireGrepTests: XCTestCase {
 
         try Self.declare("BuildVariant", in: planted)
         let allowed = Self.dropping(
-            unplanted: ["type:GitHubReleasesAPI", "type:TestHost"],
+            unplanted: ["type:GitHubReleasesAPI", "type:MaughamNoteWire", "type:TestHost"],
             from: try identityLiteralOffenders(in: [dir], allowed: Set(Self.identityLiteralAllowed.keys)))
         XCTAssertEqual(allowed.count, 1, "only the lookalike is caught:\n" + allowed.joined(separator: "\n"))
         XCTAssertTrue(allowed.first?.hasPrefix("BuildVariant.swift:1:") == true,

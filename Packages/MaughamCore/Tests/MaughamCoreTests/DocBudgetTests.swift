@@ -20,7 +20,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Views/AREA.md": 7_979,
         "Maugham/Compiler/AREA.md": 7_934,
         "Maugham/Stores/AREA.md": 7_988,
-        "Maugham/MCP/AREA.md": 6_856,
+        "Maugham/MCP/AREA.md": 6_945,
         "MaughamPhone/AREA.md": 4_359,
         "Maugham/Editor/AREA.md": 6_807,
         "Maugham/Updates/AREA.md": 3_997,

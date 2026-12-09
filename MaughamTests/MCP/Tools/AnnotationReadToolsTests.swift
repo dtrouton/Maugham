@@ -368,4 +368,207 @@ final class AnnotationReadToolsTests: XCTestCase {
                       "a reader filtering by pass id must be told the coach's "
                       + "lane exists and is not in get_outline's list")
     }
+
+    // MARK: - Maugham's own notes (told-not-silent plan 3, Task 6)
+
+    private var rig: SyncRig?
+
+    override func tearDown() async throws {
+        await rig?.closeAll()
+        rig = nil
+    }
+
+    /// The project folder of Mac A in a two-Mac book whose paragraphs were all
+    /// changed on both Macs and synced, registered with A's live document.
+    private struct NotesHarness {
+        let registry: ProjectRegistry
+        let projectId: String
+        let doc: Document
+        let documentStore: DocumentStore
+    }
+
+    private func notesHarness(
+        paragraphs: [String], suffixLength: Int = 0
+    ) async throws -> NotesHarness {
+        let rig = try await SyncRig.book(paragraphs.joined(separator: "\n\n"), prefix: "MNRead")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        let pad = String(repeating: "x", count: suffixLength)
+        func edited(_ mac: SyncMac, _ tag: String) {
+            var text = mac.doc.displayText
+            for p in paragraphs { text = text.replacingOccurrences(of: p, with: "\(p) \(tag)\(pad)") }
+            mac.doc.setFullText(text)
+        }
+        edited(a, "from A")
+        edited(b, "from B")
+        try await a.flush()
+        try await b.flush()
+        try await rig.settle()
+        let pStore = try await ProjectStore.load(from: a.dir)
+        let ds = try await DocumentStore.open(url: a.dir)
+        pStore.documentStore = ds
+        ds.register(document: a.doc, for: "manuscript/c1.md")
+        let reg = ProjectRegistry()
+        reg.register(url: a.dir, store: pStore)
+        return NotesHarness(
+            registry: reg, projectId: ProjectIdentifier.id(for: a.dir), doc: a.doc, documentStore: ds)
+    }
+
+    private func listRaw(
+        _ h: NotesHarness, _ extra: [String: Any] = [:]
+    ) async throws -> [[String: Any]] {
+        var args: [String: Any] = ["project_id": h.projectId, "document_id": h.doc.docId]
+        args.merge(extra) { _, new in new }
+        let data = try await ListAnnotationsTool.handle(
+            paramsJSON: try JSONSerialization.data(withJSONObject: args), registry: h.registry)
+        return try rawArray(data)
+    }
+
+    func test_aChapterWithNoNotesListsNoneAndStaysABareArray() async throws {
+        let h = try await makeHarness()
+        let pid = try await h.doc.opLog().first(where: { $0.kind == .bootstrap })!.changes.first!.paragraphId
+        _ = try await h.doc.addAnnotation(kind: .comment, paragraphId: pid, body: "c")
+        let data = try await ListAnnotationsTool.handle(
+            paramsJSON: try JSONSerialization.data(withJSONObject: [
+                "project_id": h.projectId, "document_id": h.doc.docId]),
+            registry: h.registry)
+        let rows = try rawArray(data)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertNil(rows[0]["source"], "an ordinary annotation gains no field")
+        await h.documentStore.close()
+    }
+
+    func test_anOpenNoteEndsTheListWithBothTextsAndASettledOneCarriesAnsweredAt() async throws {
+        let h = try await notesHarness(paragraphs: ["Alpha."])
+        let note = try XCTUnwrap(h.doc.maughamNotes().first)
+        let pid = h.doc.sequence[0]
+        _ = try await h.doc.addAnnotation(kind: .comment, paragraphId: pid, body: "ordinary")
+
+        let rows = try await listRaw(h)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertNil(rows[0]["source"], "annotations first")
+        let n = rows[1]
+        XCTAssertEqual(n["source"] as? String, "maugham")
+        XCTAssertEqual(n["kind"] as? String, "replaced_version")
+        XCTAssertEqual(n["id"] as? String, note.id)
+        XCTAssertEqual(n["paragraph_id"] as? String, note.paragraphId)
+        XCTAssertEqual(n["status"] as? String, "open")
+        XCTAssertEqual(n["standing_text"] as? String, note.standingText)
+        XCTAssertEqual(n["replaced_text"] as? String, note.replacedText)
+        XCTAssertNotNil(n["created_at"] as? String)
+        XCTAssertTrue(n["answered_at"] is NSNull, "no answer yet: null, not absent")
+
+        // The default status is open; a closed-style status selects settled notes.
+        try await h.doc.keepThis(noteId: note.id, undoManager: nil)
+        let afterKeep = try await listRaw(h)
+        XCTAssertFalse(afterKeep.contains { $0["source"] as? String == "maugham" })
+        let settled = try await listRaw(h, ["statuses": ["stetted"]])
+            .first { $0["source"] as? String == "maugham" }
+        XCTAssertEqual(settled?["status"] as? String, "settled")
+        XCTAssertNotNil(settled?["answered_at"] as? String)
+
+        // Kind filters: ordinary kinds exclude notes; replaced_version selects only them.
+        let both: [String: Any] = ["statuses": ["open", "stetted"]]
+        let ordinaryOnly = try await listRaw(h, both.merging(["kinds": ["comment"]]) { $1 })
+        XCTAssertEqual(ordinaryOnly.count, 1)
+        let onlyNotes = try await listRaw(h, both.merging(["kinds": ["replaced_version"]]) { $1 })
+        XCTAssertEqual(onlyNotes.map { $0["source"] as? String }, ["maugham"])
+        await h.documentStore.close()
+    }
+
+    func test_getAnnotationReturnsANoteWithItsAnswerHistoryAndAnUnknownMnIdIsNotFound() async throws {
+        let h = try await notesHarness(paragraphs: ["Alpha."])
+        let note = try XCTUnwrap(h.doc.maughamNotes().first)
+        func get(_ id: String) async throws -> [String: Any] {
+            try rawObject(try await GetAnnotationTool.handle(
+                paramsJSON: try JSONSerialization.data(withJSONObject: [
+                    "project_id": h.projectId, "document_id": h.doc.docId, "annotation_id": id]),
+                registry: h.registry))
+        }
+        var got = try await get(note.id)
+        XCTAssertEqual(got["source"] as? String, "maugham")
+        XCTAssertEqual(got["standing_text"] as? String, note.standingText)
+        XCTAssertEqual(got["replaced_text"] as? String, note.replacedText)
+        XCTAssertEqual((got["history"] as? [Any])?.count, 0)
+
+        try await h.doc.keepThis(noteId: note.id, undoManager: nil)
+        try await h.doc.reopenMaughamNote(noteId: note.id, undoManager: nil)
+        try await h.doc.keepThis(noteId: note.id, undoManager: nil)
+        got = try await get(note.id)
+        let kinds = (got["history"] as? [[String: Any]])?.compactMap { $0["kind"] as? String }
+        XCTAssertEqual(kinds, ["annotation_stet", "annotation_reopen", "annotation_stet"])
+        XCTAssertEqual(got["status"] as? String, "settled")
+
+        do {
+            _ = try await get("mn-" + String(repeating: "0", count: 26))
+            XCTFail("an unknown note id must be not-found")
+        } catch let error as MCPError {
+            guard case .invalidArgument(let message) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(message.hasPrefix("annotation_id not found"), message)
+        }
+        await h.documentStore.close()
+    }
+
+    /// Review Focus 4: no tool takes a note's id and writes. Each write tool
+    /// that names a record by an id is given a real note's `mn-` id where it
+    /// would take an annotation, research or paragraph id: each refuses and
+    /// (`link_research` is not here: it files a link row for any research id,
+    /// a note's or a made-up one, and writes no op-log line and no annotation.)
+    /// the document's op log has the same lines afterwards.
+    func test_noWriteToolActsOnANoteId() async throws {
+        let h = try await notesHarness(paragraphs: ["Alpha."])
+        let mn = try XCTUnwrap(h.doc.maughamNotes().first).id
+        let pid = h.projectId, did = h.doc.docId
+        let reg = h.registry
+        typealias Call = (String, [String: Any], (Data) async throws -> Data)
+        let calls: [Call] = [
+            ("update_note", ["project_id": pid, "research_id": mn, "body": "x"],
+             { try await UpdateNoteTool.handle(paramsJSON: $0, registry: reg) }),
+            ("update_research_citation", ["project_id": pid, "research_id": mn, "citation": NSNull()],
+             { try await UpdateResearchCitationTool.handle(paramsJSON: $0, registry: reg) }),
+            ("write_research_cells", ["project_id": pid, "item_id": mn, "cells": []],
+             { try await WriteResearchCellsTool.handle(paramsJSON: $0, registry: reg) }),
+            ("add_comment", ["project_id": pid, "document_id": did, "paragraph_id": mn, "body": "x"],
+             { try await AddCommentTool.handle(paramsJSON: $0, registry: reg) }),
+            ("add_suggested_change", ["project_id": pid, "document_id": did, "paragraph_id": mn, "body": "x", "suggested_text": "y"],
+             { try await AddSuggestedChangeTool.handle(paramsJSON: $0, registry: reg) }),
+            ("add_query", ["project_id": pid, "document_id": did, "paragraph_id": mn, "body": "x"],
+             { try await AddQueryTool.handle(paramsJSON: $0, registry: reg) }),
+            ("add_craft_note", ["project_id": pid, "document_id": mn, "body": "x"],
+             { try await AddCraftNoteTool.handle(paramsJSON: $0, registry: reg) }),
+        ]
+        let before = try await h.doc.opLog().count
+        for (name, args, call) in calls {
+            do {
+                _ = try await call(try JSONSerialization.data(withJSONObject: args))
+                XCTFail("\(name) accepted a note's id")
+            } catch {
+                // refused: the ordinary not-found / refusal error
+            }
+            let after = try await h.doc.opLog().count
+            XCTAssertEqual(after, before, "\(name) wrote a line")
+        }
+        await h.documentStore.close()
+    }
+
+    /// Review Focus 5: 400 notes. Paragraphs this long make the whole listing
+    /// pass the budget, which says so with the existing `payload_too_large`
+    /// error and its hint; a paragraph filter narrows it to a complete answer.
+    func test_fourHundredNotesGoThroughTheOneBudget() async throws {
+        let paragraphs = (0..<400).map { "Paragraph \(String(format: "%04d", $0)) has its own words." }
+        let h = try await notesHarness(paragraphs: paragraphs, suffixLength: 1500)
+        XCTAssertEqual(h.doc.maughamNotes().count, 400, "premise: 400 notes")
+        do {
+            _ = try await listRaw(h)
+            XCTFail("expected payload_too_large")
+        } catch let error as MCPError {
+            guard case .toolError(let payload) = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(payload.error, "payload_too_large")
+            XCTAssertTrue(payload.hint?.contains("paragraph_id") ?? false)
+        }
+        let one = try XCTUnwrap(h.doc.maughamNotes().first)
+        let rows = try await listRaw(h, ["paragraph_id": one.paragraphId])
+        XCTAssertEqual(rows.compactMap { $0["id"] as? String }, [one.id])
+        await h.documentStore.close()
+    }
 }

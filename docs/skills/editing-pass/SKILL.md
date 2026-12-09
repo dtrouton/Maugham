@@ -92,7 +92,10 @@ each loop.
    "This is broken" ≠ "this is a choice I'd question" ≠ "take it or
    leave it" — say which. Rejected annotations carry the writer's
    reasoning (`list_annotations`); a `stetted` one means they read it and
-   the words stand. Don't re-raise what they've decided.
+   the words stand. Don't re-raise what they've decided. The list may also end
+   with elements whose `source` is `maugham`: Maugham's own notes about a
+   paragraph that was changed on two devices. They are the writer's to answer,
+   not yours; read them to know which version the page shows.
 
 ## Constraints
 

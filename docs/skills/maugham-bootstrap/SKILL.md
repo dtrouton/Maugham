@@ -61,6 +61,11 @@ cell or range (tables only). `add_suggested_change` takes one cell and a
 grouping (a comma is refused), or a formula starting `=` with A1 references. Nothing is written to
 the table; the writer answers. `list_annotations`/`get_annotation` show
 `figure_anchor`, `orphaned` and `suggested_cell`.
+`list_annotations` may end with elements whose `source` is `maugham`: Maugham's
+own notes about a paragraph that was changed on two devices, showing the version
+on the page (`standing_text`) and the other one (`replaced_text`). Read them
+to know what the writer is deciding (`get_annotation` takes their `mn-` id);
+only the writer answers them, and no tool does it for you.
 A Research table (an item in `list_research`) is written with `create_research_table`
 and `write_research_cells` and read with `read_research_table`. Values are in
 machine form, as for `add_suggested_change`; formats are `read_figure`'s
