@@ -188,6 +188,31 @@ final class PhoneToldAcceptTests: XCTestCase {
         }
     }
 
+    /// **The revert reads the paragraph at press time** (whole-branch review
+    /// I2; #153 S4, as the Accept does). The detail view loaded the accepted
+    /// `Two B.`; a Mac edit to it then synced in. Reopen & Revert, given a
+    /// fresh judged read, records the Mac's words as its `prior`, the text it
+    /// is putting `Two.` over, not the view's stale snapshot.
+    func test_theRevertsPriorIsWhatIsOnDiskAtPressTime() async throws {
+        let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
+                          seq: ["qqqq"], created: ["qqqq"])
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion()])
+        let accept = try await phoneAccepts()
+        let snapshot = try await book.phoneRead(as: book.denverPhone)
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(snapshot, docId: docId).annotations.first { $0.id == suggestionId })
+        XCTAssertEqual(Deriver.derive(ops: snapshot.ops).paragraphs["qqqq"], "Two B.", "premise: the view's snapshot")
+
+        let macEdit = mac(ULID.generate(), .typingBurst, at: 5, [("qqqq", "Two B.", "Two B, edited.")])
+        XCTAssertLessThan(accept.opId, macEdit.opId, "premise: the edit is on top of the accept")
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion(), macEdit])
+
+        let fresh = try await book.phoneRead(as: book.denverPhone)
+        let revert = try await writer().revert(annotation, verifyingAgainst: fresh)
+        XCTAssertEqual(revert.kind, .claudeAcceptRevert)
+        XCTAssertEqual(revert.changes, [.init(paragraphId: "qqqq", prior: "Two B, edited.", next: "Two.")])
+    }
+
     /// **A stale phone revert leaves the note** (whole-branch review C1; R9
     /// as corrected 2026-12-09). The Mac types `Two A.` unsynced; the phone
     /// accepts `Two B.` and a note holding `Two A.` is raised; on the Mac the
@@ -218,9 +243,7 @@ final class PhoneToldAcceptTests: XCTestCase {
         let annotation = try XCTUnwrap(
             AnnotationLoading.read(seen, docId: docId).annotations.first { $0.id == suggestionId })
         XCTAssertEqual(annotation.status, .accepted, "premise")
-        let revert = try await writer().revert(
-            annotation, in: seen.ops,
-            currentParagraph: Deriver.deriveWithSequenceFallback(ops: seen.ops).paragraphs["qqqq"])
+        let revert = try await writer().revert(annotation, verifyingAgainst: seen)
         XCTAssertEqual(revert.changes, [.init(paragraphId: "qqqq", prior: "Two B.", next: "Two.")],
                        "premise: the revert saw the phone's own words, not the choice")
         XCTAssertLessThan(accept.opId, useTheOther.opId, "premise")

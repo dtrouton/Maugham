@@ -428,9 +428,9 @@ struct AnnotationWriter: Sendable {
     /// `Document.revertAcceptedAnnotation`: `ParagraphChange(paragraphId: pid,
     /// prior: currentText, next: acceptChange.prior ?? "")`).
     ///
-    /// `acceptOp` is the latest `claudeAccept` op for this annotation — the
-    /// caller (the detail view's re-derive) locates it from the ops it already
-    /// loaded. `currentParagraph` is the live paragraph text at revert time
+    /// `acceptOp` is the latest `claudeAccept` op for this annotation, from
+    /// the read the revert is planned on. `currentParagraph` is the paragraph
+    /// text at revert time, from that same read (`makeRevert(for:verifyingAgainst:)`)
     /// (may have drifted since the accept; the caller is responsible for the
     /// drift confirm, mirroring the Mac's `acceptedTextDrifted` gate).
     func makeAcceptRevert(
@@ -502,7 +502,7 @@ struct AnnotationWriter: Sendable {
         try await append(makeReopen(for: annotation))
     }
 
-    /// **Reopen & Revert, as the detail view asks it** (R-B fix round 1):
+    /// **Reopen & Revert's plan** (R-B fix round 1):
     /// Core's one revert decision (`SuggestionSplice.revertPlan`, the Mac's
     /// too). The newest accept that carried text is restored
     /// (`makeAcceptRevert`); where no accept ever carried text — the writer
@@ -526,19 +526,35 @@ struct AnnotationWriter: Sendable {
         }
     }
 
+    /// **Reopen & Revert against a fresh judged read** (whole-branch review
+    /// I2; #153 S4, as `makeAccept`'s `verifyingAgainst`): the plan and the
+    /// paragraph the revert writes over come from the same read, taken at the
+    /// press, never the detail view's snapshot, so the `prior` is the text
+    /// the phone is putting the old words over (a Mac edit that synced in
+    /// while the view sat open included).
+    func makeRevert(
+        for annotation: Annotation, verifyingAgainst fresh: AnnotationLoading.JudgedOps
+    ) throws -> Op {
+        let live = Self.acceptToRevert(annotationId: annotation.id, in: fresh.ops)?
+            .changes.first.flatMap { change in
+                Deriver.deriveWithSequenceFallback(ops: fresh.ops).paragraphs[change.paragraphId]
+            }
+        return try makeRevert(for: annotation, in: fresh.ops, currentParagraph: live)
+    }
+
     /// The accept Reopen & Revert takes back and the drift confirm reads —
     /// the detail view's one lookup (Core's `newestAppliedAccept`).
     static func acceptToRevert(annotationId: String, in ops: [Op]) -> Op? {
         SuggestionSplice.newestAppliedAccept(annotationId: annotationId, in: ops)
     }
 
-    /// Reopen & Revert. See `makeRevert`.
+    /// Reopen & Revert against a fresh read, as the detail view asks it.
+    /// See `makeRevert(for:verifyingAgainst:)`.
     @discardableResult
     func revert(
-        _ annotation: Annotation, in ops: [Op], currentParagraph: String?
+        _ annotation: Annotation, verifyingAgainst fresh: AnnotationLoading.JudgedOps
     ) async throws -> Op {
-        try await append(makeRevert(
-            for: annotation, in: ops, currentParagraph: currentParagraph))
+        try await append(makeRevert(for: annotation, verifyingAgainst: fresh))
     }
 
     /// Full revert of an accepted suggestion. See `makeAcceptRevert`.

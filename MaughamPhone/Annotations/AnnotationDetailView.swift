@@ -69,11 +69,10 @@ struct AnnotationDetailView: View {
     /// The reloaded paragraph map, for best-effort "current paragraph text" on
     /// non-suggestion kinds. Empty until the appear re-derive runs.
     @State private var paragraphs: [String: String] = [:]
-    /// The ops `rederive()` loaded (with the ownership judgement they were
-    /// read under — the accept guard's fallback), kept around so the Reopen-&-Revert action
-    /// can locate the latest `claudeAccept` op for `current` without a second
-    /// disk read (mirrors the Mac's `Document.revertAcceptedAnnotation`, which
-    /// scans its in-memory `_opLogMirror` the same way).
+    /// The ops last read (with the ownership judgement they were read
+    /// under): `rederive()`'s, replaced by Reopen & Revert's press-time read
+    /// (`adopt`). The accept guard's and the revert's fallback when a fresh
+    /// read fails.
     @State private var loaded: AnnotationLoading.JudgedOps = .nothingLoaded
     private var loadedOps: [Op] { loaded.ops }
     /// Drives the drift-confirm sheet before a Reopen-&-Revert (Mac parity:
@@ -550,16 +549,40 @@ struct AnnotationDetailView: View {
     /// when the live paragraph no longer matches the accept's recorded `next`
     /// — a revert restores the PRE-accept text over whatever is there now, so
     /// a drifted revert would clobber intervening edits.
+    ///
+    /// Asked of a fresh read taken at the press (whole-branch review I2), so a
+    /// Mac edit that synced in while the view sat open is confirmed.
     private func requestRevert() {
-        if acceptedTextDrifted {
-            showRevertDriftConfirm = true
-        } else {
-            Task { await performRevert() }
+        Task {
+            adopt(await freshRead())
+            if acceptedTextDrifted {
+                showRevertDriftConfirm = true
+            } else {
+                await performRevert()
+            }
         }
+    }
+
+    /// The judged read of the document now, or the view's own when it fails
+    /// (`performAccept`'s fallback).
+    private func freshRead() async -> AnnotationLoading.JudgedOps {
+        (try? await AnnotationLoading.loadJudged(
+            docId: docId, from: await postures.judgingStore(for: projectURL))) ?? loaded
+    }
+
+    /// Takes `read` as the view's ops and paragraphs (what the drift confirm
+    /// and the gone-paragraph guard read).
+    private func adopt(_ read: AnnotationLoading.JudgedOps) {
+        loaded = read
+        paragraphs = Deriver.derive(ops: read.ops).paragraphs
     }
 
     private func performRevert() async {
         await runWrite(.reopenAndRevert) { writer in
+            // The revert's plan and `prior` come from a read taken now, never
+            // the snapshot (#153 S4, as Accept; whole-branch review I2).
+            let fresh = await freshRead()
+            adopt(fresh)
             // Gone-paragraph guard: the paragraph this accept applied to no
             // longer exists (deleted on the Mac, say). The drift-confirm
             // silently skips on nil, and a revert here would write a phantom
@@ -572,8 +595,7 @@ struct AnnotationDetailView: View {
                 throw CancelledWrite()
             }
             do {
-                try await writer.revert(
-                    current, in: loadedOps, currentParagraph: currentParagraphText)
+                try await writer.revert(current, verifyingAgainst: fresh)
             } catch AnnotationWriter.WriteError.malformedAcceptRevert {
                 errorMessage = "This accepted change is malformed and can’t be reverted."
                 throw CancelledWrite()
