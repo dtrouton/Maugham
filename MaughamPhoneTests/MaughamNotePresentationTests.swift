@@ -4,7 +4,7 @@ import MaughamCore
 
 final class MaughamNotePresentationTests: XCTestCase {
 
-    private func loaded(_ status: MaughamNote.Status) -> LoadedMaughamNote {
+    private func loaded(_ status: MaughamNote.Status, canUseTheOther: Bool = true) -> LoadedMaughamNote {
         LoadedMaughamNote(
             note: MaughamNote(
                 id: "mn-0123456789abcdef0123456789", kind: .replacedVersion,
@@ -12,7 +12,7 @@ final class MaughamNotePresentationTests: XCTestCase {
                 standingText: "The new line.", replacedBy: "op-1",
                 createdAt: Date(timeIntervalSince1970: 0), status: status,
                 answeredAt: status == .open ? nil : Date(timeIntervalSince1970: 5),
-                canUseTheOther: true),
+                canUseTheOther: canUseTheOther),
             docId: "doc-0f677d7e", chapterTitle: "One")
     }
 
@@ -26,6 +26,36 @@ final class MaughamNotePresentationTests: XCTestCase {
         XCTAssertTrue(p.showsKeepThis)
         XCTAssertEqual(p.macOnlySentence, "To use the other version, open this on a Mac.")
         XCTAssertEqual(p.rowAccessibilityLabel, "Changed on two devices. The new line.")
+    }
+
+    /// **The page has moved on** (final re-review): `standingText` is no
+    /// longer on the page, so it is not drawn as "On the page"; the row and
+    /// VoiceOver read the other version; the Mac's own sentence replaces the
+    /// pointer to the Mac (it offers no Use The Other there); Keep This stays.
+    func test_aNoteWhoseParagraphChangedSinceShowsNoStandingSectionAndSaysSo() {
+        let p = MaughamNotePresentation.make(loaded(.open, canUseTheOther: false), disposeOffered: true)
+        XCTAssertNil(p.standingLabel)
+        XCTAssertNil(p.standingText)
+        XCTAssertEqual(p.otherText, "The old line.")
+        XCTAssertEqual(p.rowSubtitle, "The old line.")
+        XCTAssertEqual(p.rowAccessibilityLabel, "Changed on two devices. The old line.")
+        XCTAssertEqual(p.changedSinceSentence, "This paragraph has changed since.")
+        XCTAssertEqual(p.changedSinceSentence, MaughamNotes.changedSinceLine, "one spelling, Core's")
+        XCTAssertNil(p.macOnlySentence)
+        XCTAssertTrue(p.showsKeepThis)
+        XCTAssertTrue(MaughamNotePresentation.showsAnswerSection(
+            .make(loaded(.open, canUseTheOther: false), disposeOffered: false), message: nil),
+            "the line outlives a refused Keep This")
+        let settled = MaughamNotePresentation.make(loaded(.settled, canUseTheOther: false), disposeOffered: true)
+        XCTAssertNil(settled.standingText)
+        XCTAssertNil(settled.changedSinceSentence)
+        XCTAssertTrue(settled.showsReopen)
+    }
+
+    func test_whileTheOtherCanBeUsedNothingChanges() {
+        let p = MaughamNotePresentation.make(loaded(.open), disposeOffered: true)
+        XCTAssertEqual(p.rowSubtitle, "The new line.")
+        XCTAssertNil(p.changedSinceSentence)
     }
 
     func test_settledNote_hasNoButtonAndNoMacSentence() {

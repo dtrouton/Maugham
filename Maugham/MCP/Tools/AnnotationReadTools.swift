@@ -121,8 +121,10 @@ public enum ListAnnotationsTool: MCPTool {
         "A document's list may END with elements whose `source` is `maugham`: " +
         "Maugham's own notes about a paragraph that was changed on two devices " +
         "(`kind` `replaced_version`). Each shows `standing_text` (the version " +
-        "on the page) and `replaced_text` (the other version), with `status` " +
-        "`open` or `settled` (their own words, not the statuses above) and " +
+        "that replaced the other one) and `replaced_text` (the other version), " +
+        "and `can_use_the_other`: while true, `standing_text` is what is on " +
+        "the page; when false, the paragraph has changed since. Each carries " +
+        "`status` `open` or `settled` (their own words, not the statuses above) and " +
         "`answered_at` when settled. Only the writer answers them; Claude " +
         "cannot, and no tool takes their ids except `get_annotation`. Filters: " +
         "`statuses` `open` selects open notes and any other status selects " +
@@ -303,8 +305,9 @@ public enum GetAnnotationTool: MCPTool {
         "writer's own marks — Claude never sets either. An `mn-` id is one of " +
         "Maugham's own notes (a paragraph changed on two devices): it returns " +
         "that note as `list_annotations` ends its list with it (`source` " +
-        "`maugham`), plus `history`, the writer's answers to it. Only the " +
-        "writer answers them."
+        "`maugham`, `standing_text` on the page only while " +
+        "`can_use_the_other` is true), plus `history`, the writer's answers " +
+        "to it. Only the writer answers them."
     public static let inputSchemaJSON =
         #"{"type":"object","properties":{"project_id":{"type":"string"},"document_id":{"type":"string"},"figure":{"type":"string","description":"A figure name or tbl:name / fig:name label (instead of document_id)."},"annotation_id":{"type":"string"}},"required":["project_id","annotation_id"]}"#
 
@@ -393,6 +396,9 @@ public struct MaughamNoteWire: Codable, Equatable {
     public let status: String
     public let standing_text: String
     public let replaced_text: String
+    /// The page still shows `standing_text`; false once the paragraph has
+    /// changed since (`MaughamNote.canUseTheOther`).
+    public let can_use_the_other: Bool
     public let created_at: Date
     public let answered_at: Date?
     public let history: [GetAnnotationTool.Result.HistoryEntry]?
@@ -401,12 +407,13 @@ public struct MaughamNoteWire: Codable, Equatable {
         id = note.id; kind = Self.kindName; source = "maugham"
         paragraph_id = note.paragraphId; status = note.status.rawValue
         standing_text = note.standingText; replaced_text = note.replacedText
+        can_use_the_other = note.canUseTheOther
         created_at = note.createdAt; answered_at = note.answeredAt
         self.history = history
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, source, paragraph_id, status, standing_text, replaced_text
+        case id, kind, source, paragraph_id, status, standing_text, replaced_text, can_use_the_other
         case created_at, answered_at, history
     }
 
@@ -419,6 +426,7 @@ public struct MaughamNoteWire: Codable, Equatable {
         try c.encode(status, forKey: .status)
         try c.encode(standing_text, forKey: .standing_text)
         try c.encode(replaced_text, forKey: .replaced_text)
+        try c.encode(can_use_the_other, forKey: .can_use_the_other)
         try c.encode(created_at, forKey: .created_at)
         try c.encode(answered_at, forKey: .answered_at)
         try c.encodeIfPresent(history, forKey: .history)

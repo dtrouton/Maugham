@@ -285,8 +285,9 @@ final class ReplacedVersionTests: XCTestCase {
         assertEveryOrder(ops, [])
     }
 
-    /// Ruling R9: R6 is a told-rule line's act, of any manuscript kind. A
-    /// told restore over the chosen words drops the record like a told edit.
+    /// Ruling R9 (corrected 2026-12-09): R6 is a told-rule line's act; a
+    /// restore ends the record only where its `prior` is the chosen words. A
+    /// told restore that had seen them drops the record like a told edit.
     func test_R9_aToldRestoreOverTheChoiceLeavesNoRecord() {
         let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
                                  line(5, .checkpointRestore, changes: [("pppp", "One A.", "One A2.")])]

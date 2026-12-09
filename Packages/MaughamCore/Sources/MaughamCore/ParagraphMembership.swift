@@ -364,7 +364,7 @@ struct ParagraphMembership {
         /// words, `noteReplaced` made its own record of them first.
         case always
         /// A told-rule line of a kind that is never told (a revert, a
-        /// restore, a re-mint): only when its writer had the standing words
+        /// restore; a re-mint, carrying no `prior`, passes `.never`): only when its writer had the standing words
         /// in front of it, its visible `prior` (nil: none) being them.
         case ifPriorStands(String?)
     }

@@ -135,9 +135,10 @@ private struct NoteRow: View {
     }
 }
 
-/// One of Maugham's notes in the list: title, then a one-line preview of the
-/// standing text (as `NoteRow` previews a note). VoiceOver reads the title,
-/// then the standing text.
+/// One of Maugham's notes in the list: title, then a one-line preview
+/// (`MaughamNotePresentation.rowSubtitle`: the standing text, or the other
+/// version once the paragraph has changed since), as `NoteRow` previews a
+/// note. VoiceOver reads the title, then the same preview.
 private struct MaughamNoteRow: View {
     let loaded: LoadedMaughamNote
     let dimmed: Bool
@@ -150,7 +151,7 @@ private struct MaughamNoteRow: View {
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(p.rowTitle)
-                Text(p.standingText)
+                Text(p.rowSubtitle)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

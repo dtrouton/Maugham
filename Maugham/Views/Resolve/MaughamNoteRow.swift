@@ -90,7 +90,7 @@ struct MaughamNoteRow: View {
     static let bodyLine = "A later edit replaced this version."
     static let keepThisTitle = "Keep This"
     static let useTheOtherTitle = "Use The Other"
-    static let changedSinceLine = "This paragraph has changed since."
+    static let changedSinceLine = MaughamNotes.changedSinceLine   // one spelling, both apps
     /// What Keep This answers, as its stet line carries it.
     static let keptLine = MaughamNotes.keptResponse
     static let reopenTitle = "Reopen"

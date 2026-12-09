@@ -18,8 +18,14 @@ struct MaughamNotePresentation: Equatable {
     static let macOnlyText = "To use the other version, open this on a Mac."
 
     let rowTitle: String
-    let standingLabel: String
-    let standingText: String
+    /// The "On the page" section: nil when the paragraph has changed since
+    /// (`canUseTheOther` false), because then the standing version is no
+    /// longer what the page shows.
+    let standingLabel: String?
+    let standingText: String?
+    /// The list row's second line: the standing text, or the other version
+    /// when the paragraph has changed since.
+    let rowSubtitle: String
     let otherLabel: String
     let otherText: String
     /// Drawn only for an OPEN note whose piece offers the dispose verb. Hidden
@@ -29,9 +35,13 @@ struct MaughamNotePresentation: Equatable {
     let showsReopen: Bool
     /// How the note was answered, for a settled note: Core's kept sentence.
     let answeredSentence: String?
-    /// The pointer to the Mac, present only while the note is open.
+    /// The pointer to the Mac, present only while the note is open and the
+    /// Mac would offer Use The Other.
     let macOnlySentence: String?
-    /// What VoiceOver reads for the list row: the title, then the standing text.
+    /// Core's `MaughamNotes.changedSinceLine`, in the pointer's place, for an
+    /// open note whose paragraph has changed since (the Mac says the same).
+    let changedSinceSentence: String?
+    /// What VoiceOver reads for the list row: the title, then `rowSubtitle`.
     let rowAccessibilityLabel: String
 
     /// **Is the verb THIS note would be answered with offered?** Keep This for
@@ -51,23 +61,28 @@ struct MaughamNotePresentation: Equatable {
     nonisolated static func showsAnswerSection(
         _ p: MaughamNotePresentation, message: String?
     ) -> Bool {
-        p.showsKeepThis || p.showsReopen || p.macOnlySentence != nil || message != nil
+        p.showsKeepThis || p.showsReopen || p.macOnlySentence != nil || p.changedSinceSentence != nil
+            || message != nil
     }
 
     /// `disposeOffered`: `answerOffered(for:under:)` for the note's document.
     static func make(_ loaded: LoadedMaughamNote, disposeOffered: Bool) -> MaughamNotePresentation {
         let note = loaded.note
         let open = note.status == .open
+        let onThePage = note.canUseTheOther
+        let subtitle = onThePage ? note.standingText : note.replacedText
         return MaughamNotePresentation(
             rowTitle: rowTitleText,
-            standingLabel: standingLabelText,
-            standingText: note.standingText,
+            standingLabel: onThePage ? standingLabelText : nil,
+            standingText: onThePage ? note.standingText : nil,
+            rowSubtitle: subtitle,
             otherLabel: otherLabelText,
             otherText: note.replacedText,
             showsKeepThis: open && disposeOffered,
             showsReopen: !open && disposeOffered,
             answeredSentence: open ? nil : MaughamNotes.keptResponse,
-            macOnlySentence: open ? macOnlyText : nil,
-            rowAccessibilityLabel: "\(rowTitleText). \(note.standingText)")
+            macOnlySentence: open && onThePage ? macOnlyText : nil,
+            changedSinceSentence: open && !onThePage ? MaughamNotes.changedSinceLine : nil,
+            rowAccessibilityLabel: "\(rowTitleText). \(subtitle)")
     }
 }

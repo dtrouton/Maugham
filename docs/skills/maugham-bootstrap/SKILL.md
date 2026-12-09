@@ -63,7 +63,9 @@ the table; the writer answers. `list_annotations`/`get_annotation` show
 `figure_anchor`, `orphaned` and `suggested_cell`.
 `list_annotations` may end with elements whose `source` is `maugham`: Maugham's
 own notes about a paragraph that was changed on two devices, showing the version
-on the page (`standing_text`) and the other one (`replaced_text`). Read them
+that replaced the other (`standing_text`) and the other one (`replaced_text`);
+`standing_text` is on the page only while `can_use_the_other` is true, and when
+it is false the paragraph has changed since. Read them
 to know what the writer is deciding (`get_annotation` takes their `mn-` id);
 only the writer answers them, and no tool does it for you.
 A Research table (an item in `list_research`) is written with `create_research_table`

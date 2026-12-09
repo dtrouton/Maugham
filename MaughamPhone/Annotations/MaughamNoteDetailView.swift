@@ -25,8 +25,10 @@ struct MaughamNoteDetailView: View {
     var body: some View {
         let p = presentation
         List {
-            Section(header: Text(p.standingLabel)) {
-                Text(p.standingText).textSelection(.enabled)
+            if let label = p.standingLabel, let standing = p.standingText {
+                Section(header: Text(label)) {
+                    Text(standing).textSelection(.enabled)
+                }
             }
             Section(header: Text(p.otherLabel)) {
                 Text(p.otherText).textSelection(.enabled)
@@ -54,7 +56,7 @@ struct MaughamNoteDetailView: View {
                     if let message {
                         Text(message).font(.footnote).foregroundStyle(.red)
                     }
-                    if let sentence = p.macOnlySentence {
+                    if let sentence = p.macOnlySentence ?? p.changedSinceSentence {
                         Text(sentence).font(.footnote).foregroundStyle(.secondary)
                     }
                 }

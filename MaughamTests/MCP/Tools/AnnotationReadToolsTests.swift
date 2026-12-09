@@ -455,6 +455,7 @@ final class AnnotationReadToolsTests: XCTestCase {
         XCTAssertEqual(n["paragraph_id"] as? String, note.paragraphId)
         XCTAssertEqual(n["status"] as? String, "open")
         XCTAssertEqual(n["standing_text"] as? String, note.standingText)
+        XCTAssertEqual(n["can_use_the_other"] as? Bool, true, "the page still shows standing_text")
         XCTAssertEqual(n["replaced_text"] as? String, note.replacedText)
         XCTAssertNotNil(n["created_at"] as? String)
         XCTAssertTrue(n["answered_at"] is NSNull, "no answer yet: null, not absent")
@@ -489,6 +490,7 @@ final class AnnotationReadToolsTests: XCTestCase {
         var got = try await get(note.id)
         XCTAssertEqual(got["source"] as? String, "maugham")
         XCTAssertEqual(got["standing_text"] as? String, note.standingText)
+        XCTAssertEqual(got["can_use_the_other"] as? Bool, note.canUseTheOther)
         XCTAssertEqual(got["replaced_text"] as? String, note.replacedText)
         XCTAssertEqual((got["history"] as? [Any])?.count, 0)
 
@@ -508,6 +510,26 @@ final class AnnotationReadToolsTests: XCTestCase {
             XCTAssertTrue(message.hasPrefix("annotation_id not found"), message)
         }
         await h.documentStore.close()
+    }
+
+    /// Final re-review: a note whose paragraph has changed since says so on
+    /// the wire, because its `standing_text` is then not what the page shows;
+    /// and the descriptions say what `standing_text` is.
+    func test_aNoteWhoseParagraphChangedSinceSaysSoOnTheWire() throws {
+        let note = MaughamNote(
+            id: "mn-0123456789abcdef0123456789", kind: .replacedVersion, paragraphId: "ab12",
+            replacedText: "The old line.", standingText: "The new line.", replacedBy: "op-1",
+            createdAt: Date(timeIntervalSince1970: 0), status: .open, answeredAt: nil,
+            canUseTheOther: false)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let row = try rawObject(try encoder.encode(MaughamNoteWire(note)))
+        XCTAssertEqual(row["can_use_the_other"] as? Bool, false)
+        XCTAssertEqual(row["standing_text"] as? String, "The new line.")
+        for description in [ListAnnotationsTool.description, GetAnnotationTool.description] {
+            XCTAssertTrue(description.contains("can_use_the_other"), description)
+            XCTAssertFalse(description.contains("`standing_text` (the version on the page)"), description)
+        }
     }
 
     /// Whole-branch review m1: Claude usually reads a chapter that is not
