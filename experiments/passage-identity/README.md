@@ -2,7 +2,7 @@
 
 Executable experiment for [Maugham #169](https://github.com/dtrouton/Maugham/issues/169), run December 8, 2026. It compares three ways of keeping an annotation attached to the passage its reader saw. The standalone Swift package replays synthetic drafts, including a session captured by the Mac app’s editor integration test.
 
-**Finding.** A note can recover its original words after they move apart and reunite by keeping fragment history only for the marked passage. Whole-document slices also recover the occurrence. A single contiguous range loses it. Both fragment models need credible evidence of which edit occurred, especially when a copy spells the same words as the original. The marks-only approach is worth trying alongside the existing editor and op log. [Editor session and cost comparison](#following-only-the-marked-words)
+**Finding.** A note can recover its original words after they move apart and reunite by keeping fragment history only for the marked passage. Whole-document slices also recover the occurrence. A single contiguous range loses it. The Mac editor can maintain that fragment history from local edits, but today’s signed typing bursts can discard the evidence needed to reconstruct it. [Editor session](#following-only-the-marked-words) · [Cold reopen](#reopening-a-mark-from-signed-history) · [Typing measurements](#an-observer-in-the-mac-editor)
 
 ## First comparison with a single range
 
@@ -101,6 +101,41 @@ cd experiments/passage-identity
 
 Use 32 as the final argument for the lower mark density. To recapture the editor session, run `./scripts/test.sh only PassageSessionCaptureTests` from the repository root. Export its attachment with `xcrun xcresulttool export attachments --path <result.xcresult> --output-path <empty-directory> --filter 'editor-session*'`. The export manifest identifies the JSON attachment to use as `Fixtures/editor-session.json`.
 
+## Reopening a mark from signed history
+
+The seed project contains a span suggestion on the **second** `a`, proposing `Z`. The writer copies the closed project twice. In one fork the real Mac editor deletes the first letter. In the other it deletes the second. A storage observer checks the selected deletion against AppKit’s committed range. The writer flushes each typing burst and closes each project. A second XCTest process with its own device state opens the copies through the manuscript loader and inspects the annotation. We ran the pair with `aa` and again with `aa.`. [Writer and cold reader](../../MaughamTests/OpLog/PassageSignedReopenTests.swift)
+
+| Original paragraph | What the shipping reader found after either deletion |
+| --- | --- |
+| `aa` | The surviving `a` received a new paragraph ID. The old paragraph left the live sequence, and its suggestion was archived with no live placement. Its text and the original quotation survived in history. Even deleting the unmarked letter lost the live note. |
+| `aa.` | The period supplied enough matching context to keep the paragraph ID. The suggestion stayed open, was flagged stale, and pointed at the surviving `a` in both copies. Invoking the operation used after stale-note confirmation produced `Z.` in both. When the writer had deleted the marked letter, Accept replaced the other one. |
+
+The punctuated forks started with byte-identical sealed history. Their signed typing-burst JSON matched in every field except operation ID and timestamp, including the previous hash, paragraph ID, and before/after text. Every op read by the reopened document was covered by a verified seal. The test invoked the underlying Accept operation in a disposable copy. The Resolve UI asks for confirmation on a stale suggestion. [Confirmation path](../../Maugham/Views/Resolve/ResolveNoteVerbs.swift)
+
+The positive control added one field to a copy of the real burst, the location and length of the deletion in the prior draft’s UTF-16 coordinates. The test writer sealed these bytes and kept them outside the project. The cold reader checked the signer against the project, the seal against the actual bytes, the burst against the operation the app loaded, and the deletion against the before and after text. When the paragraph ID changed, it recovered the prior draft from the verified bootstrap. In **both pairs** this evidence placed the mark at offset zero after deleting the first letter and returned no exact placement after deleting the second. This is a diagnostic of the surviving text. The shipping annotation lifecycle still archives the note in the bare case. [Signed range control](../../MaughamTests/OpLog/PassageRangeControlTests.swift)
+
+Run the two-process test from the repository root with `./experiments/passage-identity/reopen.sh`. For the move-versus-copy control, replay the recorded editor session with `PassageProbe --editor-session Fixtures/editor-session.json` as above. It replays two native pastes a second time with the cut token removed. In both comparisons the ranges, inserted text and final draft are identical. A verified move restores the original mark, while an ordinary copy leaves it missing. This second control uses the recorded editor session and exercises no signed move format.
+
+## An observer in the Mac editor
+
+The observer is compiled into the Mac test target. For an ordinary edit it receives the committed UTF-16 range and replacement length. Its index stores the coordinates of marked fragments and can shift a whole group by adjusting a shared offset. A cut or paste uses the local payload and a one-use token. The index retains a digest and detached coordinates until the first paste. Undo keeps the individual fragment states affected by the edit. The timing fixture uses single-callback edits whose native ranges match their commands. Grouped callbacks, broader ranges, and marked-text composition still need an adapter that can preserve this cost in the live app. [Observer and native input tests](../../MaughamTests/Editor/PassageObserverTests.swift) · [Index](../../MaughamTests/Editor/PassageIndex.swift)
+
+The order in which marks enter the index matters. With 4,096 marks, editing before every mark takes one index-node visit and changes zero individual marks. An edit through one mark in the middle visits 25 nodes when marks were registered in document order. Registering the same marks by alternating between the two ends makes that edit visit 8,191 nodes, even though it still updates just one mark. Loading the whole set in position order brings that count back to 25. A long session adding marks in scattered positions can still lose that advantage. [Registration-order test](../../MaughamTests/Editor/PassageIndexTests.swift)
+
+The table gives median / 95th-percentile milliseconds from `insertText` to completion of the real document binding. Each cell has 52 samples split between insertion and deletion across two blocks. The observer ran in the middle two of four blocks (off, on, on, off). Warmups checked that the observer finished before the binding timestamp. The fixture uses a Debug build on Apple silicon, macOS 27.2.1, with 128 paragraphs and 18,320 UTF-16 units.
+
+| Marks and registration order | Before all marks, off | Before all marks, on | Inside middle word, off | Inside middle word, on |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 1.71 / 1.75 | 1.70 / 1.82 | 1.77 / 1.83 | 1.75 / 1.80 |
+| 32 in order | 1.67 / 1.70 | 1.67 / 1.74 | 1.75 / 1.79 | 1.75 / 1.77 |
+| 256 in order | 1.69 / 1.74 | 1.68 / 1.75 | 1.76 / 1.79 | 1.77 / 1.84 |
+| 4,096 in order | 1.68 / 1.74 | 1.67 / 1.69 | 1.74 / 1.76 | 1.75 / 1.80 |
+| 4,096 alternating ends | 1.68 / 1.73 | 1.68 / 1.73 | 1.74 / 1.76 | 3.06 / 3.09 |
+
+Every ordinary edit passed zero manuscript bytes into the observer. Clipboard payload verification reads the transferred text. The existing editor still owns its buffer and full-text binding, and tests read the draft and marks outside the clock. The clock excludes physical keyboard delivery, subsequent display work, and persistence. Small differences among the ordered cases varied between runs. The alternating-ends case added about 1.3 ms to the median in both runs.
+
+Run `TEST_RUNNER_MAUGHAM_PERF_FIXTURE=1 ./scripts/test.sh only PassageObserverTests PassageIndexTests` from the repository root. The Xcode result contains `passage-observer-summary.txt` and the individual samples in `passage-observer-samples.csv`.
+
 ## Decision before product work
 
-Prototype the marks-only observer against longer editing sessions before changing manuscript storage. It passed the occurrence test that motivated whole-document slices, including an interrupted move, a convincing copy, and a mark created while the letters were on the clipboard. The next design question is whether the sparse tracker can consume just the edited text and nearby mark fragments from the editor, avoid maintaining a second complete string, and recover its marks when the piece is reopened. Durable IDs, signed history and restore, edits across devices, and marks created while navigating older undo states still need explicit tests.
+Keep the single-deletion test as the minimum bar for recovering a mark. Exact placement needs durable evidence of the edit and a decision about what happens to a surviving span when its paragraph ID disappears. A production burst can contain several edits. The next persistence experiment should replay their ordered ranges against a known base revision and include a cut followed by a paste from the same transfer. For live editing, position-order loading keeps lookups local in these fixtures. An index used during a long session will also need to preserve that locality as new notes arrive.

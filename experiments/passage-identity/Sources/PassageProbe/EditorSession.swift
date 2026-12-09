@@ -29,7 +29,7 @@ private struct EditorSession: Decodable {
         let name: String
         let kind: Kind
         let group: Int?
-        let token: String?
+        var token: String?
         let location: Int?
         let length: Int?
         let inserted: String?
@@ -82,6 +82,7 @@ private struct PendingCut<D: SessionDocument> {
     let token: String
     let text: String
     let transfer: D.Transfer
+    var isApplied = true
 }
 
 private struct UndoGroup<D> {
@@ -146,17 +147,18 @@ private struct SessionReplay<D: SessionDocument> {
                 group.after = document
                 redo.append(group)
                 document = group.before
-                if pending?.group == group.id { pending = nil }
+                if pending?.group == group.id { pending?.isApplied = false }
             } else {
                 group.before = document
                 undo.append(group)
                 document = group.after
+                if pending?.group == group.id { pending?.isApplied = true }
             }
         case .cut, .paste, .replace:
             guard !edits.isEmpty, let group = step.group else { throw CheckFailure("Missing edit or group in \(step.name)") }
             let prior = document
             let cut = pending
-            if step.kind != .replace { pending = nil }
+            if step.kind != .replace || pending?.isApplied == false { pending = nil }
             for edit in edits {
                 revision += 1
                 guard case .replace(let range, let newText) = edit else {
@@ -166,7 +168,7 @@ private struct SessionReplay<D: SessionDocument> {
                    let token = step.token, !token.isEmpty {
                     let transfer = document.cut(range, revision: revision)
                     pending = PendingCut(group: group, token: token, text: before.slice(range), transfer: transfer)
-                } else if step.kind == .paste, confirmed, range.isEmpty, let cut,
+                } else if step.kind == .paste, confirmed, range.isEmpty, let cut, cut.isApplied,
                           step.token == cut.token, newText.utf8.elementsEqual(cut.text.utf8) {
                     document.paste(cut.transfer, at: range.lowerBound, revision: revision)
                     moves += 1
@@ -189,9 +191,10 @@ private struct SessionReplay<D: SessionDocument> {
 /// can render the same binding. A paste token must not bridge those occurrences,
 /// or transfer ownership after a clipboard payload has changed.
 private func checkTransferEvidence<D: SessionDocument>(_ type: D.Type) throws {
-    func callback(_ offset: Int, _ removed: String, _ inserted: String) -> CommittedTextEdit {
+    func callback(_ offset: Int, _ removed: String, _ inserted: String,
+                  undoing: Bool = false, redoing: Bool = false) -> CommittedTextEdit {
         CommittedTextEdit(location: offset, length: removed.utf16.count, removed: removed,
-                          inserted: inserted, undoing: false, redoing: false)
+                          inserted: inserted, undoing: undoing, redoing: redoing)
     }
     func command(_ kind: EditorSession.Kind, group: Int, at offset: Int, removing length: Int,
                  inserting text: String, after: String, deltas: [CommittedTextEdit]) -> EditorSession.Action {
@@ -220,6 +223,52 @@ private func checkTransferEvidence<D: SessionDocument>(_ type: D.Type) throws {
     }
     try requireEqual(replay.moves, 0, "changed clipboard payload")
     try requireEqual(replay.document.resolve(original), .missing, "late matching copy has fresh identity")
+
+    var redone = SessionReplay(document: D("aa"))
+    let first = redone.document.capture(0..<1)
+    try redone.consume(command(.cut, group: 1, at: 0, removing: 1, inserting: "", after: "a",
+                               deltas: [callback(0, "a", "")]))
+    try redone.consume(command(.undo, group: 1, at: 0, removing: 0, inserting: "a", after: "aa",
+                               deltas: [callback(0, "", "a", undoing: true)]))
+    try redone.consume(command(.redo, group: 1, at: 0, removing: 1, inserting: "", after: "a",
+                               deltas: [callback(0, "a", "", redoing: true)]))
+    try redone.consume(command(.paste, group: 2, at: 1, removing: 0, inserting: "a", after: "aa",
+                               deltas: [callback(1, "", "a")]))
+    try requireEqual(redone.document.resolve(first), .exact(1..<2), "unused transfer after redoing its cut")
+}
+
+/// Replay exactly the same native ranges, removed/inserted strings and binding
+/// values in two histories. In the second, the first paste came from a copy.
+/// The only distinguishing input is evidence linking this paste to its cut.
+private func checkMoveVersusCopy<D: SessionDocument>(_ session: EditorSession, _ type: D.Type) throws -> Int {
+    var replay = SessionReplay(document: D(session.initial))
+    var cutMarks: [D.Anchor] = []
+    var checks = 0
+    for step in session.steps {
+        if step.kind == .cut {
+            cutMarks = []
+            if let location = step.location, let length = step.length {
+                let selection = try checkedRange(location, length, in: replay.document.text)
+                cutMarks = replay.marks.values.filter { replay.document.resolve($0) == .exact(selection) }
+            }
+        }
+        let before = replay
+        try replay.consume(step)
+        if replay.moves > before.moves, !cutMarks.isEmpty, let offset = step.location, let pasted = step.inserted {
+            var copy = before
+            var alternative = step
+            alternative.token = nil
+            try copy.consume(alternative)
+            try requireEqualBytes(replay.document.text, copy.document.text, "same draft from both histories")
+            let expected = offset..<(offset + pasted.utf16.count)
+            for mark in cutMarks {
+                try requireEqual(replay.document.resolve(mark), .exact(expected), "original letters at paste destination")
+                try requireEqual(copy.document.resolve(mark), .missing, "copy has fresh identity at the same range")
+                checks += 1
+            }
+        }
+    }
+    return checks
 }
 
 func runEditorSession(_ path: String) throws {
@@ -231,6 +280,8 @@ func runEditorSession(_ path: String) throws {
         guard replay.moves > 0, replay.checkpoints > 0 else { throw CheckFailure("Missing transfer or placement checks") }
         print("\(D.self): \(session.steps.count) editor actions, \(replay.moves) verified moves, \(replay.placements) mark checks across \(replay.checkpoints) checkpoints.")
         try checkTransferEvidence(type)
+        let transfers = try checkMoveVersusCopy(session, type)
+        print("\(D.self): \(transfers) marked transfers compared with copies at identical native edit ranges.")
     }
     try replay(FragmentDocument.self)
     try replay(SliceDocument.self)

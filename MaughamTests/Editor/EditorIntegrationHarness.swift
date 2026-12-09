@@ -332,7 +332,8 @@ extension EditorIntegrationHarness {
         mode: any WritingMode = ProseMode(),
         initialText: String = "",
         screenplay: Bool = false,
-        useManuscriptTextView: Bool = false
+        useManuscriptTextView: Bool = false,
+        didWriteBinding: (() -> Void)? = nil
     ) async throws -> RealDocumentHarness {
         // Build a real project on disk via ProjectFactory.
         let tempDir = TempDirectory()
@@ -384,6 +385,7 @@ extension EditorIntegrationHarness {
                     newText: newText,
                     mode: WritingModeFactory.mode(for: docPath),
                     store: projectStore)
+                didWriteBinding?()
             })
 
         let harness = EditorIntegrationHarness(
