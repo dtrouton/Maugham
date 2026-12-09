@@ -2,7 +2,7 @@
 
 Executable experiment for [Maugham #169](https://github.com/dtrouton/Maugham/issues/169), run December 8, 2026. It compares three ways of keeping an annotation attached to the passage its reader saw. The standalone Swift package replays synthetic drafts, including a session captured by the Mac app’s editor integration test.
 
-**Finding.** A note can recover its original words after they move apart and reunite by keeping fragment history only for the marked passage. Whole-document slices also recover the occurrence. A single contiguous range loses it. The Mac editor can maintain that fragment history from local edits, but today’s signed typing bursts can discard the evidence needed to reconstruct it. [Editor session](#following-only-the-marked-words) · [Cold reopen](#reopening-a-mark-from-signed-history) · [Typing measurements](#an-observer-in-the-mac-editor)
+**Finding.** A note can recover its original words after they move apart and reunite by keeping fragment history only for the marked passage. Whole-document slices also recover the occurrence. A single contiguous range loses it. The Mac editor can maintain that fragment history from local edits. After reopening, the shipping app can offer to apply a suggestion to a fresh copy of a word even when its original moved to another paragraph. A signed record of the edits and their cut/paste relationship recovered the original in that experiment. [Editor session](#following-only-the-marked-words) · [Cold reopen](#reopening-a-mark-from-signed-history) · [Typing measurements](#an-observer-in-the-mac-editor) · [Move inside one burst](#moving-a-marked-word-inside-one-signed-typing-burst)
 
 ## First comparison with a single range
 
@@ -136,6 +136,28 @@ Every ordinary edit passed zero manuscript bytes into the observer. Clipboard pa
 
 Run `TEST_RUNNER_MAUGHAM_PERF_FIXTURE=1 ./scripts/test.sh only PassageObserverTests PassageIndexTests` from the repository root. The Xcode result contains `passage-observer-summary.txt` and the individual samples in `passage-observer-samples.csv`.
 
+## Moving a marked word inside one signed typing burst
+
+The suggestion asks the writer to change `key` to `latch` in “Mara keeps the brass key.” Each fork starts from the same sealed project. The writer cuts `key`, inserts `quietly ` into the second paragraph, inserts `key` there, and puts `key` back in the hole in the first. A fresh process opens all three projects, checks the suggestion, and invokes Accept on disposable copies before reading any experimental evidence. [Writer and cold reader](../../MaughamTests/OpLog/PassageBurstReopenTests.swift)
+
+Both paragraph IDs survived in every fork. The four character replacements were identical, down to their order and UTF-16 ranges. The signed typing bursts also agreed in every field except operation ID and timestamp. The first paragraph’s recorded before and after text was identical. **The shipping reader kept the suggestion open and current in all three forks.** Accept changed the first paragraph to “Mara keeps the brass latch.” in each copy.
+
+| How the two occurrences of `key` were inserted | Where the signed replay placed the original | What shipping Accept changed |
+| --- | --- | --- |
+| Paste the cut in paragraph two, then paste the same board again in paragraph one | Paragraph two, UTF-16 range `64..<67` in the draft | A copy in paragraph one |
+| Type `key` in paragraph two, then paste the cut back in paragraph one | Paragraph one, `21..<24` | The original in paragraph one |
+| Paste matching text from an independent board in both paragraphs | No surviving occurrence | A copy in paragraph one |
+
+The test exports the native selection to a private pasteboard and calls `deleteBackward` to perform the cut. It supplies a one-use transfer ID on that board. The writer checks each command against the character change reported by AppKit and the text in the document binding. It records the removed and inserted text and the UTF-16 offset in the draft immediately before that change. The experimental record lives outside the project. The author signs it against the preceding log line and the exact stored typing burst. Replay starts with the original signed suggestion, verifies each removal, and checks that the final draft agrees with the ordinary log. The independent capture check matters because two valid command histories can produce the same text. [Signed record and replay](../../MaughamTests/OpLog/PassageBurstEvidence.swift)
+
+Replaying just the ordered character replacements lost the marked word at the cut in all three cases. Order still mattered for ordinary edits. A separate control started with the second `a` marked in `aa.`. Inserting an `a` at offset 0 and deleting one at offset 1 preserved the mark. Reversing those operations deleted it. Both orders then appended `!` and ended in `aa.!`. The reader distinguished the two signed orders and rejected an altered order under the original signature. [Replay controls](../../MaughamTests/OpLog/PassageBurstEvidenceTests.swift)
+
+In this run the shipping burst line was 495 bytes. The experimental JSON record added 557–651 bytes before its separate seal, or 945–1,039 bytes including the seal and line endings. These figures cover four short edits, one existing mark, and one author’s stream. The experiment exercises single-callback edits and a fixture-issued cut ID. Carrying an outstanding cut across bursts or through an app restart remains untested.
+
+Run `./experiments/passage-identity/reopen.sh` from the repository root to repeat the single-deletion and multi-edit comparisons.
+
 ## Decision before product work
 
-Keep the single-deletion test as the minimum bar for recovering a mark. Exact placement needs durable evidence of the edit and a decision about what happens to a surviving span when its paragraph ID disappears. A production burst can contain several edits. The next persistence experiment should replay their ordered ranges against a known base revision and include a cut followed by a paste from the same transfer. For live editing, position-order loading keeps lookups local in these fixtures. An index used during a long session will also need to preserve that locality as new notes arrive.
+Keep both reopen comparisons as acceptance tests for any storage design, including immutable slices. A suggestion needs to distinguish the original, a copy, and a passage that is gone. Paragraph identity and even byte-identical paragraph text can survive all three histories. A separate product decision remains about how to show a surviving span when its paragraph ID disappears.
+
+The next prototype should cut a marked word in one burst, flush and close the project, then paste after reopening. Compare the full ordered record with a smaller record that saves just the affected marked fragments and the outstanding transfer. Require both to find the first verified paste, refuse a repeated copy, and report the extra bytes each persists. For live editing, the earlier index measurements also leave one open question about keeping lookups local as new marks arrive in scattered positions.
