@@ -66,11 +66,13 @@ A row on the chapter open in the centre offers its verbs: on a suggestion or a c
 
 ### Notes from Maugham
 
-When the same paragraph is changed on two Macs before they sync, the page shows one version: the later one, or, if one was typed on top of the other, that one. The other is kept for you. The version that was replaced waits in a group at the top called **From Maugham**, as a note reading *A later edit replaced this version.*, with the replaced words.
+When the same paragraph is changed on two devices before they sync, the page shows one version: the later one, or, if one was typed on top of the other, that one. The other is kept for you. The version that was replaced waits in a group at the top called **From Maugham**, as a note reading *A later edit replaced this version.*, with the replaced words.
 
 **Keep This** leaves the page as it is; the note moves to Settled, where you can reopen it. **Use The Other** puts the replaced version on the page in place of the current one, and the note goes, since there is nothing left to decide. ⌘Z undoes either answer; after Use The Other, the page goes back and the note returns.
 
 Typing on the version that stands doesn't take **Use The Other** away: the note follows your later edits, on either Mac, and Use The Other still puts the replaced words back. Only when an edit came in between whose writer hadn't seen that version, or that Maugham can't vouch for, does the note read *This paragraph has changed since.* and offer only **Keep This**. You can select the replaced words in the note and copy them. Click a note's heading to go to its paragraph. Maugham writes nothing on its own: these notes are worked out from your history, and only your answer is recorded.
+
+The iPhone shows these notes too, in a **From Maugham** group above Open in the chapter, with the version on the page and the other version. **Keep This** works there as it does on the Mac, and a note you kept can be reopened. **Use The Other** is a Mac answer: on the iPhone the note says *To use the other version, open this on a Mac.* A note you answer on either device is answered on both. Claude can read these notes, and can't answer them.
 
 When a note like this appears on the chapter you have open, one line at the top of the editor says *A paragraph here was changed on two Macs. One version is waiting.*; **Show** opens To resolve at the note, and the line goes once you press it, answer the note or leave the chapter; in read-through it waits until read-through ends.
 

@@ -258,26 +258,56 @@
   "why_in_scope": "The claim is the rule that decides, for two changes to one paragraph, which stands and whether the other is kept for the writer; the statement and its amendment are exactly that case, and 'without having seen' is read from each change's `prior`, the text its writer saw.",
   "intent_expressed_when": "contemporaneous — RULING-70 was ruled, and amended, for this design",
   "call_path": "two Macs change one paragraph apart → each burst carries its `prior` (a merge keeps it, M9-OL-028) → the lines sync → Deriver.derive (ParagraphMembership's told rule) applies the later and records the earlier → MaughamNotes → To resolve",
-  "violation_or_enhancement": "neither — born with the fix; the phone's half is not built (see the claim's Not claimed)"
+  "violation_or_enhancement": "neither — born with the fix; the phone's accept writes under the rule (M9-OL-035)"
  },
  {
   "claim_id": "M9-OL-033",
   "outcome": "COMPLIES",
   "ruling": "RULING-73",
   "clause_that_reaches_it": "What RULING-69, RULING-70 and RULING-72 owe the writer arrives as a note from Maugham on the paragraph, in To resolve, on every device. The note is worked out from the history and is never written during a sync; only the writer's answer to it is written.",
-  "why_in_scope": "The claim is the note's whole lifecycle for RULING-70's case: worked out, never written by a sync, shown in To resolve, answered only by the writer. 'On every device' is met on the Mac only; the phone shows nothing yet, which the claim says it does not claim.",
+  "why_in_scope": "The claim is the note's whole lifecycle for RULING-70's case: worked out, never written by a sync, shown in To resolve, answered only by the writer. 'On every device' is met on the Mac by this claim and on the phone by M9-OL-034.",
   "intent_expressed_when": "contemporaneous — RULING-73 was ruled for this design",
-  "call_path": "a collision M9-OL-032 records → Document.maughamNotes() (closed pieces: ProjectStore.readClosedDocument) → To resolve's From Maugham group → Keep This / Use The Other / Reopen",
-  "violation_or_enhancement": "neither — born with the fix; the phone's surface is owed (RULING-73's 'on every device')"
+  "call_path": "a collision M9-OL-032 records → Document.maughamNotes() (closed pieces: ProjectStore.readClosedDocument) → To resolve's From Maugham group → Keep This / Use The Other / Reopen; on the phone: AnnotationLoading.read → From Maugham group → Keep This / Reopen (M9-OL-034)",
+  "violation_or_enhancement": "neither — born with the fix; the phone's surface is M9-OL-034"
+ },
+ {
+  "claim_id": "M9-OL-034",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-73",
+  "clause_that_reaches_it": "What RULING-69, RULING-70 and RULING-72 owe the writer arrives as a note from Maugham on the paragraph, in To resolve, on every device. The note is worked out from the history and is never written during a sync; only the writer's answer to it is written.",
+  "why_in_scope": "The claim is the phone's half of 'on every device': the note worked out from the phone's judged read, shown in its Annotations tab, and answered only by the writer's own written line.",
+  "intent_expressed_when": "contemporaneous — RULING-73 was ruled for this design; the phone's split (answers that change no text) is Denver's, 2026-12-04",
+  "call_path": "AnnotationLoading.read (one judged derive) → MaughamNotes.derive → ChapterAnnotations.maughamOpen → ChapterAnnotationsView's From Maugham group → MaughamNoteDetailView → PhonePosture.perform(.keepNote / .reopenNote) → AnnotationWriter.keepThis / reopenMaughamNote",
+  "violation_or_enhancement": "neither — born with the fix"
+ },
+ {
+  "claim_id": "M9-OL-035",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-70",
+  "clause_that_reaches_it": "When two devices change the same paragraph without having seen each other's change, the page shows the later edit, and the replaced version waits for the writer on that paragraph, where they can see it and choose to use it instead.",
+  "why_in_scope": "The claim is the phone's side of the ruling's own third example, a phone accept against an unsynced Mac edit: the phone's accept carries the rule number the fold needs, so the replaced Mac version is recorded rather than lost silently.",
+  "intent_expressed_when": "contemporaneous — RULING-70's basis names a phone accept against an unsynced Mac edit",
+  "call_path": "AnnotationWriter.accept → makeAccept → Op.markedStepTwo → the line syncs → Deriver.derive (ParagraphMembership's told rule) records the Mac's version → MaughamNotes → From Maugham on the phone and To resolve on the Mac",
+  "violation_or_enhancement": "neither — closes the gap M9-OL-032 recorded as not claimed"
+ },
+ {
+  "claim_id": "M9-OL-036",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-73",
+  "clause_that_reaches_it": "What RULING-69, RULING-70 and RULING-72 owe the writer arrives as a note from Maugham on the paragraph, in To resolve, on every device. The note is worked out from the history and is never written during a sync; only the writer's answer to it is written.",
+  "why_in_scope": "The claim is Claude's read of the notes (RULING-73's surface, and its 'only the writer's answer is written': no tool answers them) over the one list tool.",
+  "intent_expressed_when": "contemporaneous — RULING-73 was ruled for this design; Claude reading them is the design's Part 1",
+  "call_path": "list_annotations / get_annotation → Document.maughamNotes() → MaughamNoteWire → MCPResponseBudget.enforce",
+  "violation_or_enhancement": "neither — born with the fix"
  },
  {
   "_summary": {
-   "reached": 25,
-   "complies": 25,
+   "reached": 28,
+   "complies": 28,
    "violates": 0,
    "no_ruling": 4,
-   "total": 29,
-   "coverage": "86%",
+   "total": 32,
+   "coverage": "88%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -316,10 +346,13 @@
      "M9-OL-014"
     ],
     "RULING-70": [
-     "M9-OL-032"
+     "M9-OL-032",
+     "M9-OL-035"
     ],
     "RULING-73": [
-     "M9-OL-033"
+     "M9-OL-033",
+     "M9-OL-034",
+     "M9-OL-036"
     ],
     "RULING-8": [
      "M9-OL-005"

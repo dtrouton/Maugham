@@ -1,6 +1,6 @@
 # Told, not silent: sync that never quietly takes words off the page
 
-Status: every decision in it is Denver's, taken one at a time on 2026-12-04; the document as a whole awaits his read. Part 6 (the test) is built, and Parts 1 and 2 are built on the Mac (2026-12-05, branch `claude/told-not-silent-p2`; see "Built 2026-12-05 (plan 2)" below). The phone, MCP reading, the update gate and Parts 3, 4 and 5 are not. Nothing has shipped. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
+Status: every decision in it is Denver's, taken one at a time on 2026-12-04; the document as a whole awaits his read. Part 6 (the test) is built, and Parts 1 and 2 are built on the Mac (2026-12-05, branch `claude/told-not-silent-p2`; see "Built 2026-12-05 (plan 2)" below). *As built 2026-12-09:* the phone's list and Keep This, the phone's Accept under the told rule, and Claude reading the notes are built too (see "Built 2026-12-09 (plan 3)" below). The update gate and Parts 3, 4 and 5 are not. Nothing has shipped. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
 
 ## Why
 
@@ -49,6 +49,7 @@ A note from Maugham on a paragraph, in To resolve, on every device.
 - **Its own answers.** Never the suggestion Accept. The answers are listed per note kind below.
 - **Its own group.** To resolve shows Maugham's notes apart from editorial ones, with a count.
 - **Claude can read them** through the existing annotation list. MCP still never writes manuscript text. *Not built:* Claude cannot see these notes yet, and since they are not ordinary notes, the annotation list will not carry them; reading them is a later plan.
+  - *As built 2026-12-09:* Claude reads them through that list, which keeps its bare array and ends with one element per note, in the note's own shape (`source: "maugham"`); `get_annotation` takes an `mn-` id and returns the note with its answer history. No tool was added, and no write tool acts on an `mn-` id. See "Built 2026-12-09 (plan 3)".
 
 ### Part 2. Two edits to one paragraph (RULING-70)
 
@@ -181,9 +182,9 @@ Parts 1 and 2, on the Mac only. Plan: `docs/superpowers/plans/2026-12-04-told-no
 - **A note is its own kind of thing,** not an ordinary note (see Part 1): the board's open-notes column does not count it.
 - **Typing that cannot raise a note skips the work.** After the writer's own typing, Maugham does not work the notes out again when that typing provably cannot make one; a test checks the shortcut against working them out from scratch after every save in the generated histories.
 - **Clock skew can decide differently.** If the other Mac's clock runs ahead by more than the sync delay, its version stands and the writer's own typing becomes the note. A reviewer read this from the code as a change from before, when the writer's version stood with nothing said; it is not tested. *Fix wave:* Use The Other under such a clock used to look as if it worked while the history kept the other device's words; it now says "The other version couldn't be used just now — this Mac's clock is behind another device's." and leaves the note open (a peer line stamped ahead is built in the test; the clock itself still has no seam).
-- **R7, typed on top at any depth** (final review I1). A version the writer built on over several saves still stands when the other Mac's older edit arrives later, with no note; before, a pause of 750 ms between two saves turned it into a collision. A restore, an older build's or the phone's edit in between breaks the chain.
+- **R7, typed on top at any depth** (final review I1). A version the writer built on over several saves still stands when the other Mac's older edit arrives later, with no note; before, a pause of 750 ms between two saves turned it into a collision. A restore, an older build's or the phone's edit in between breaks the chain. *As built 2026-12-09:* the phone's Accept is this build's edit and extends the chain like a Mac accept; only an older build's edit, or a restore, breaks it.
 - **R8, typing beside a note costs nothing** (final review I3). Once a chapter holds a note (open, kept or hidden), typing in its other paragraphs no longer works the notes out again at each save; typing in the noted paragraph, or a chapter whose history holds a second start with paragraphs in it (Edit Anyway), still does. Measured cold, debug build, one note: 6 ms at 2,000 lines, 157 ms at 20,000 lines of one ever-growing paragraph pair.
-- **R9, only this build's edits end a note** (final review). R6 holds for an edit this build wrote, of any kind; an older build's or the phone's edit of the chosen words, which cannot say what it saw, leaves the note to show again.
+- **R9, only this build's edits end a note** (final review). R6 holds for an edit this build wrote, of any kind; an older build's or the phone's edit of the chosen words, which cannot say what it saw, leaves the note to show again. *As built 2026-12-09:* the phone's Accept and revert now say what they saw, so they end a note as a Mac's do; only an older build's edit leaves it to show again.
 - **New sentences Denver has not seen**, for ⌘Z and ⇧⌘Z refused: "Couldn't undo Keep This — the note changed on another device.", "Couldn't undo Use The Other — the paragraph has changed since.", "Couldn't undo Use The Other — this Mac can't change this text right now.", and their redo and plural forms.
 
 **Decided by Denver, 2026-12-06:**
@@ -194,7 +195,7 @@ Parts 1 and 2, on the Mac only. Plan: `docs/superpowers/plans/2026-12-04-told-no
 - **The lookalike paste:** option 1 under Part 2. *Built 2026-12-08.*
   - *Two things it leaves, known and not fixed (final re-review):* (1) Paste an identical copy of a paragraph above the original and the upper copy holds the original's identity, as it always has (the first down the page wins). A note on the original then follows the copy, and Use The Other there replaces the draft in the copy; ⌘Z undoes it. Deciding which of two identical paragraphs is the original is its own piece of work. (2) Paste a lookalike and edit a different near-duplicate paragraph in the same change, and that other paragraph's notes land on the pasted lookalike. Rare; pinned by its own test. Both put to Denver 2026-12-08 and accepted by him that day.
 
-**Left for later plans:** the phone (its list and Keep This; until then a phone Accept over an unsynced Mac edit is still silent); Claude reading these notes; the update gate and paired release (decision 1), before which nothing here ships; Parts 3, 4 and 5. A hand test on two Macs comes first: make the collision, see the note on both, answer it on one, see it settle on the other.
+**Left for later plans** *(as of plan 2; the phone's list and Keep This, the phone's Accept under the rule and Claude reading the notes were built 2026-12-09, below)*: the phone (its list and Keep This; until then a phone Accept over an unsynced Mac edit is still silent); Claude reading these notes; the update gate and paired release (decision 1), before which nothing here ships; Parts 3, 4 and 5. A hand test on two Macs comes first: make the collision, see the note on both, answer it on one, see it settle on the other.
 
 ## How often this happens in real books
 
@@ -212,6 +213,7 @@ Notes from Part 2 should therefore be rare, and a book's To resolve will not fil
 - The answer reuses an existing line kind (Part 1). The paired phone release comes from the update gate (decision 1), not from the notes.
 - The phone derives through Core, so it shows the notes once on this build; what it may answer is decision 4.
   - *As built 2026-12-05:* the notes are worked out in Core, but the phone does not show them yet; its list and Keep This are a later plan. The phone's own edits carry no rule number, so a phone Accept that replaces an unsynced Mac edit is still silent until the phone writes under the new rule.
+  - *As built 2026-12-09:* the phone shows the notes, answers them with Keep This and Reopen, and its Accept and reverts write under the rule, so that Accept raises a note. Until the update gate and paired release, a phone or Mac on an older build still ignores the notes, and an older phone's Accept is still silent.
 
 ## Decided by Denver, 2026-12-04
 
@@ -236,7 +238,7 @@ One plan per part, each built before the next is written (workflow rule 11): Par
 
 ## Register
 
-RULING-69 to RULING-73 are filed, marked not built. *2026-12-05:* RULING-70 and RULING-73 are marked built on the Mac (the phone and MCP not), with their tests named; claim M9-OL-028 now says the merge keeps what the writer typed over, M9-OL-031 names the rule number, and M9-OL-032 (two edits) and M9-OL-033 (Maugham's notes) are new. Claims M9-OL-029 and M9-OL-031 change with Part 4. The area rule "nothing here refuses to open a manuscript" is amended by RULING-71. ADR 0019's re-mint addendum #3 is superseded by Part 4.
+RULING-69 to RULING-73 are filed, marked not built. *2026-12-05:* RULING-70 and RULING-73 are marked built on the Mac (the phone and MCP not), with their tests named (*2026-12-09:* and built on the phone and over MCP, with theirs: claims M9-OL-034 (the phone's notes), M9-OL-035 (the phone's Accept under the rule) and M9-OL-036 (MCP) are new, and M9-OL-032 and M9-OL-033 no longer say the phone and MCP are not built); claim M9-OL-028 now says the merge keeps what the writer typed over, M9-OL-031 names the rule number, and M9-OL-032 (two edits) and M9-OL-033 (Maugham's notes) are new. Claims M9-OL-029 and M9-OL-031 change with Part 4. The area rule "nothing here refuses to open a manuscript" is amended by RULING-71. ADR 0019's re-mint addendum #3 is superseded by Part 4.
 
 ## Decided by Denver, 2026-12-08
 
@@ -246,3 +248,25 @@ Each put to him with a recommendation; he answered "go" to all.
 - The quiet line waits for read-through to end. Its plural is "Paragraphs here were changed on two Macs. A version of each is waiting." Use The Other saves unsaved typing first.
 - The property suite's budget is 24 s.
 - **The phone (plan 3).** The group is "From Maugham"; a row reads "Changed on two devices"; the two versions are "On the page" and "The other version"; the button is "Keep This"; under it, "To use the other version, open this on a Mac." The phone may reopen a note it answered with Keep This. The phone's reading screen carries no signal; the Annotations tab's counts are the signal for this release.
+
+## Built 2026-12-09 (plan 3)
+
+The phone and Claude, on branch `claude/told-not-silent-p3`. Plan: `docs/superpowers/plans/2026-12-08-told-not-silent-p3-phone-and-claude.md`. The update gate, the paired release and Parts 3, 4 and 5 are not built.
+
+**What the writer sees on the phone.** In the Annotations tab, a chapter that holds one of Maugham's notes shows a group called From Maugham above Open: a row reading "Changed on two devices", and a detail screen with the two versions, "On the page" and "The other version". Keep This leaves the page as it is and settles the note; a settled note offers Reopen. Use The Other is not offered: an open note says "To use the other version, open this on a Mac." A phone that may read the book but not write it sees the notes and no answers. The notes count in the chapter's and project's open and resolved counts, and a chapter holding only a note is listed. The reading screen carries no signal; the counts are the signal for this release. The phone's Keep This writes the same `annotationStet` line the Mac's does, naming the note's id, so a note answered on the phone is settled on every Mac with no reload, and a phone's Reopen opens it again.
+
+**The phone's Accept is told.** Accept and both revert arms go through `Op.markedStepTwo` (order rule 3, no marks), as the Mac's do, so a phone Accept that replaces a Mac edit the phone had not seen raises a note holding the Mac's words, on the phone and on every Mac (the gap the design named under "Older builds and the phone"). A phone Reject writes no text and is not marked. Marking changes one thing about the touched paragraph, which is keep-never-lose: after an older Mac's unseen delete of the accepted paragraph, the paragraph now stays (a step-2 text change puts it in play, RULING-68). In a log with no other step-2 line it changes no other paragraph.
+
+**What Claude sees.** `list_annotations` for a document keeps its bare array and ends it with one element per Maugham note (`source: "maugham"`, `kind: "replaced_version"`, `status` open or settled, `standing_text`, `replaced_text`, `answered_at`). `get_annotation` takes an `mn-` id and returns the note with the answer history. No tool was added; the write tools refuse an `mn-` id, so Claude reads these notes and cannot answer them. Over the response budget the list gives the existing `payload_too_large` error.
+
+**What the plan got wrong, and how it was ruled** (both for Denver to confirm):
+- **The assistant's answer is set aside by the permit partition, not by the amendments.** The plan said an assistant-signed stet in a rooted book is set aside by the amendments. In Core only a reopen is judged by the amendments; a stet is always honoured there. The rule holds, one step earlier: the permit partition drops the assistant's line before the notes are worked out. It is pinned on the phone (`PhoneMaughamNotesTests.test_anAssistantSignedStetLeavesTheNoteOpen`) from a rooted book with the assistant's key registered. No Core change.
+- **The MCP list keeps its bare array.** The plan said the list would gain a new top-level array, `maugham_notes`, and that over the budget it would say it truncated. The list is a bare array, so that would have changed its shape for every client that decodes it, and it has no truncation vocabulary. The notes end the same array in their own shape, with `source` marking them, and the whole array goes through the one budget check: over it, the existing `payload_too_large` error answers.
+
+**Calls made during the build, for Denver to confirm** (the build's controller made these; none is a ruling of his):
+- **The Mac's quiet line still says "two Macs".** The phone can now be one of the two devices. Denver's approved sentence and its help quotation are unchanged and are being put to him; the guide's descriptions of the behaviour say "two devices".
+- **A phone's marked line in an old log** makes the log a step-2 log, so an older build's re-mint copies are adopted onto the originals, as the first Mac line on this build does (pinned by `test_reMint_anUpgradedOldReMintAdoptsTheOriginalsAfterTheFirstStepTwoLine`). The page's words are the same; the ids can differ.
+- **`link_research` takes any research id**, an `mn-` id included, and files a link row without checking it (it writes no op-log line). Out of scope here; noted.
+- **Annotations tab counts include the notes**, so a chapter that holds only a note is no longer "No open notes".
+
+**Still left:** Use The Other on the phone (decision 4: a later phone release); Keep Both (Part 4); a signal on the phone's reading screen; the update gate and the paired release (decision 1), with the message a too-new project needs on the phone; Parts 3, 4 and 5.

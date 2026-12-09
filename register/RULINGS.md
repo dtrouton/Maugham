@@ -742,7 +742,7 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *revisit when:* the notes turn out to be frequent; merging edits that do not touch was the option kept for later.
 
-*status:* Built on the Mac as of 2026-12-05; the phone and MCP are not.
+*status:* Built on the Mac as of 2026-12-05, and on the phone (its Accept and reverts write under the rule) as of 2026-12-09.
 
 ### RULING-71 — a chapter whose history has not arrived is read, not written (RULING-20's family)  `RATIFIED_FROM_OPTIONS`
 
@@ -784,7 +784,7 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
   - Whether the writer's answer needs a new line kind, and so a paired phone release, is unverified.
   - The locked chapter of RULING-71 is a state of the chapter, not a note.
 
-*status:* Built on the Mac as of 2026-12-05; the phone and MCP are not.
+*status:* Built on the Mac as of 2026-12-05; on the phone (the list, Keep This, Reopen) and over MCP (`list_annotations`, `get_annotation`) as of 2026-12-09. Not built: Use The Other and Keep Both on the phone, the update gate.
 
 *the phone:* Denver, 2026-12-04 ("yeah this is fine" to the agent's split): the phone shows every note from Maugham and offers the answers that change no text (Keep This, Keep Both). An answer that changes text says to open it on a Mac. Use The Other may come to the phone in a later release, behind the same fresh-read guard as Accept. Remove This One stays on the Mac.
 
@@ -850,10 +850,10 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-67** `test` — DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves + ParagraphMembershipTests.test_aMarkedCreationNotHandedLeavesThoughTypedIn + test_anOldCreationNotHandedLeavesThoughTypedIn (core, step 2's trusted creation)
 - **RULING-68** `test` — ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core) + ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack + MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt
 - **RULING-69** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
-- **RULING-70** `test` — ReplacedVersionTests (core: the fold records the version a told-rule change replaced unseen; lapse, R5, R6, the typed-on-top exception, old logs record nothing) + MergeTypingTests.test_load_typingInAParagraphTheMergeChanged + test_aMergeUnderTypingWritesNothing (the merge keeps the `prior` the writer typed over and writes no line of its own) + ToldNotSilentPropertyTests.test_sameParagraph_isTold (97 notes) + test_typingUnderASync_isTold (77) + test_editAnywayAhead_nothingLeavesThePage (2). Mac only: the phone's lines carry no order rule, so a phone Accept over an unsynced Mac edit is still silent (M9-OL-032).
+- **RULING-70** `test` — ReplacedVersionTests (core: the fold records the version a told-rule change replaced unseen; lapse, R5, R6, the typed-on-top exception, a record following its replacing version through typing that saw it, old logs record nothing) + MergeTypingTests.test_load_typingInAParagraphTheMergeChanged + test_aMergeUnderTypingWritesNothing (the merge keeps the `prior` the writer typed over and writes no line of its own) + ToldNotSilentPropertyTests.test_sameParagraph_isTold (97 notes) + test_typingUnderASync_isTold (77) + test_editAnywayAhead_nothingLeavesThePage (2). + PhoneToldAcceptTests.test_aPhoneAcceptOverAnUnsyncedMacEditIsToldOnBothDevices + test_theAcceptIsTheShapeTheMacPinReads + test_bothRevertArmsAreMarkedWithNoMarks (phone: an Accept over an unsynced Mac edit is told on both devices) + PhoneToldAcceptSyncTests.test_aPhoneAcceptOverAnUnsyncedMacEditIsToldOnBothMacs (two open Macs) (M9-OL-032, M9-OL-035).
 - **RULING-71** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
 - **RULING-72** `prose` — Ruled 2026-12-04, not built. No pin yet; the design names them.
-- **RULING-73** `test` — MaughamNotesTests (core: worked out, id the same on every device, a stet settles and a reopen opens, deriving writes nothing) + MaughamNoteAnswerTests (a sync writes no line; Keep This, Use The Other, their ⌘Z, the refusals) + ResolveMaughamNotesTests (the From Maugham group, its counts and answers' offers). Mac only: the phone shows no note and MCP reads none (M9-OL-033).
+- **RULING-73** `test` — MaughamNotesTests (core: worked out, id the same on every device, a stet settles and a reopen opens, deriving writes nothing) + MaughamNoteAnswerTests (a sync writes no line; Keep This, Use The Other, their ⌘Z, the refusals; Use The Other still offered after the writer's next burst) + ResolveMaughamNotesTests (the From Maugham group, its counts and answers' offers). + PhoneMaughamNotesTests.test_aToldCollisionYieldsOneOpenNoteWithBothTexts + test_anAssistantSignedStetLeavesTheNoteOpen + PhoneMaughamNoteAnswerTests.test_keepThenReopenRoundTripsThroughCoreDerive + test_performRefusesKeepThisWhereDisposeIsRefusedAndWritesNothing (the phone's From Maugham group, Keep This and Reopen) + MaughamNoteAnswerTests.test_aPhonesKeepThisSettlesTheNoteOnAnOpenMacWithNoReload (the Mac reads a phone's answer) + AnnotationReadToolsTests.test_anOpenNoteEndsTheListWithBothTextsAndASettledOneCarriesAnsweredAt + test_getAnnotationReturnsANoteWithItsAnswerHistoryAndAnUnknownMnIdIsNotFound + test_noWriteToolActsOnANoteId (Claude reads them and cannot answer) (M9-OL-033, M9-OL-034, M9-OL-036).
 
 ## Principles — how to judge, not what to decide
 
