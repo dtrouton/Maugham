@@ -1,6 +1,6 @@
 # MaughamPhone — area guide
 
-The iOS companion app: a four-tab SwiftUI app (**Capture / Read / Annotations / Settings**) that reads and writes a security-scoped-bookmarked iCloud Drive projects folder, sharing `Packages/MaughamCore` with the Mac. It captures into the inbox, reads manuscripts, palette cards and statements, disposes of annotations, and declares itself to the Mac's admission. The one rule from CLAUDE.md: **AppKit never; WhisperKit is Mac-only.** The area carries tripwires 4, 13, 15, 17, 18, 19, 20, 24, 35, 37, 38, 39, 40, 41, 46, 51, 53, 54 and 55. Narrative and history: `docs/history/phone.md`.
+The iOS companion app: a four-tab SwiftUI app (**Capture / Read / Annotations / Settings**) that reads and writes a security-scoped-bookmarked iCloud Drive projects folder, sharing `Packages/MaughamCore` with the Mac. It captures into the inbox, reads manuscripts, palette cards and statements, disposes of annotations, and declares itself to the Mac's admission. CLAUDE.md's rule: **AppKit never; WhisperKit is Mac-only.** The area carries tripwires 4, 13, 15, 17, 18, 19, 20, 24, 35, 37, 38, 39, 40, 41, 46, 51, 53, 54 and 55. Narrative and history: `docs/history/phone.md`.
 
 ## Map
 
@@ -34,12 +34,12 @@ Every source file in `MaughamPhone/` appears once.
 - `ProjectsListView.swift`, `BinderView.swift` — the projects list and the binder (with its Palette section and Craft Intent row).
 - `BinderRouting.swift` — where a binder row navigates.
 - `DocumentReaderView.swift` — the download-gated reader of the on-disk clean `.md`.
-- `MarkdownBlocks.swift` — the block split, so paragraphs and headings survive. (The anchor strip is Core's `MarkdownDisplayFilter`.)
+- `MarkdownBlocks.swift` — the block split, so paragraphs and headings survive. (Core's `MarkdownDisplayFilter` strips anchors.)
 - `FountainLineStyle.swift` (`FountainStyler`), `FountainSemanticRenderer.swift` (`FountainAlignMapper`, `FountainInlineEmphasisRenderer`) — the phone's Fountain renderer. Tripwire 4.
 - `PaletteLoading.swift`, `PaletteCardView.swift` — the read-only palette section.
 - `StatementLoading.swift` — the Craft Intent row's statement-first lookup (`intentRow(statements:research:)`).
 - `PhoneImageLoader.swift` — the eviction-safe image seam.
-- `PhoneFigureBook.swift` — a book's figure cards through Core (`FigureCache` → `FigureWorkbook` → `FigureCardBook`): trust resolved once per load and reported to `FigureCache.noteTrust`, an unreadable or empty-reading figure left out, never shown empty. Cards load on open or Retry, not when op logs arrive. Tripwires 18, 19, 20, 58.
+- `PhoneFigureBook.swift` — a book's figure cards through Core (`FigureCache` → `FigureWorkbook` → `FigureCardBook`): streams and config downloaded first, trust resolved once per load and reported to `FigureCache.noteTrust` (a changed table drops the cached cards), an unreadable or empty-reading figure left out, never shown empty. Cards load on open or Retry, like the reader's text, not when op logs arrive from another device. Tripwires 18, 19, 20, 58.
 - `FigureCardView.swift` — a figure line's read-only card (`FigureCardPlan`, the pure plan the reader computes once per load): table, `FigureCardText`'s words (*Not downloaded yet* with Retry for a figure whose files have not arrived), or picture through `PhoneImageLoader`; no number, no changed banner. Tripwire 4.
 - `ReadIcons.swift` — row icons (`paletteRowSymbol`).
 
@@ -62,7 +62,7 @@ Every source file in `MaughamPhone/` appears once.
 ## Rules
 
 ### Tripwires this area carries
-- **4 — No per-row computation in list rows**: cache the `FountainScript` in `.task`; a palette row's icon stays generic (`ReadIcons.paletteRowSymbol`) because a card's `kind` lives in the file, and kind icons appear only in card detail, where the file is parsed. Prose only.
+- **4 — No per-row computation in list rows**: cache the `FountainScript` in `.task`; a palette row's icon stays generic (`ReadIcons.paletteRowSymbol`) because a card's `kind` lives in the file; kind icons appear only in card detail, which parses it. Prose only.
 - **13 — No hardcoded `"maugham"`/`"Maugham"` outside `BuildVariantPhone.swift`** (`TripwirePhoneGrepTest.test_noHardcodedIdentityStringsInPhoneSources`).
 - **15 — An empty state chains `.frame(maxWidth: .infinity, maxHeight: .infinity[, alignment: .top])`**: SwiftUI otherwise sizes it to its content. Prose only on the phone.
 - **17 — A file more than one device writes is partitioned per device**, and the inbox's `writtenAt` is monotonic, `max(now, createdAt+1ms)`, to survive clock skew. The phone never seals or hand-rolls a segment name (`TripwirePhoneGrepTest.test_phoneNeverSealsOrHandRollsSegmentNames`).
@@ -92,22 +92,22 @@ Every source file in `MaughamPhone/` appears once.
 - **`startAccessingSecurityScopedResource() == false` is NOT a denial**: it means no scope was needed. `ProjectsRoot` adopts the folder regardless; only a thrown resolve or a stale bookmark re-prompts.
 - **An op-log filename is `<docId>.<deviceSlug>.jsonl`, and the docId already carries its prefix** (`doc-<hex>`/`scene-<hex>`, ADR 0008), never `d_<ULID>`: never prepend another. The docId is the component before the first dot; the only non-doc stream in `.maugham/ops/` is `__project__` (tasks and checkpoints, no annotations). Match `OpLogStore.store(forDocId:deviceSlug:)`, which never format-validates the id.
 - **Never invent a stricter id predicate** (`hasPrefix("d_")`, a 26-character ULID check): it matches zero real files and silently shows "No open annotations" or prefetches nothing.
-- **Every read inside the bookmarked folder is `ensureDownloaded` then `coordinatedRead`**; every write is coordinated, and only ever into `.maugham/inbox/*` or `.maugham/ops/*.jsonl` (plus the device record Core writes). **The phone never writes a `.md`.**
+- **Every read inside the bookmarked folder is `ensureDownloaded` then `coordinatedRead`**; every write is coordinated, only into `.maugham/inbox/*` or `.maugham/ops/*.jsonl` (plus the device record Core writes). **The phone never writes a `.md`.**
 - **Phone-written rows are byte-compatible with the Mac's reader**: encode with `JSONLAppendStore.dateEncoding`, and prove it by round-tripping through the Mac's `JSONLAppendStore`/`OpLogStore` in a test, never by eyeballing JSON.
-- **No live cross-device updates (no `NSFilePresenter`).** Lists reflect Mac changes only on appear, pull-to-refresh, after a phone-side resolve, or when a detail's re-derive finds a remote resolution. The detail's re-derive-on-appear is the guard that stops the phone clobbering a resolution another device made.
+- **No live cross-device updates (no `NSFilePresenter`).** Lists reflect Mac changes only on appear, pull-to-refresh, after a phone-side resolve, or when a detail's re-derive finds a remote resolution. The detail's re-derive on appear stops the phone clobbering another device's resolution.
 - **Test anything touching iCloud, the op log or a system primitive through the real I/O path on a running build**: every device-only bug so far lived at a seam the unit tests mocked away.
 
 ### Identity and keys
-- **The phone is the `author` and holds that ONE key**: the device id is `DeviceIdentity.author.deviceId`, the same one the Mac's writer reads, and the phone needs no code of its own to be it.
+- **The phone is the `author` and holds that ONE key**: the device id is `DeviceIdentity.author.deviceId`, the one the Mac's writer reads; the phone needs no code of its own to be it.
 - **`LocalIdentities` is lazy: enumerating mints nothing, only naming an actor mints.** The phone's writers name `.author` alone, so nothing mints the other three; `PhoneOneKeyTests.test_openingTheAnnotationsPathMintsNoKeyThePhoneWillNeverSignWith` (`PhoneDeviceIdentityTests.swift`) runs the real read path and lists `DeviceState.directory`.
 - **The device key's blob lives under `~/Library/Application Support/<supportFolderName>/device/`, outside every project folder, because it must never sync** (`DeviceState.directory`). It is no keychain item; the app's one entitlement is the person key's group.
-- **The Apple Silicon simulator exposes the host's enclave**, so `PhoneDeviceIdentityTests` mints and reloads a real key; its skip measures `SecureEnclave.isAvailable`, and firing means the simulator changed.
+- **The Apple Silicon simulator exposes the host's enclave**, so `PhoneDeviceIdentityTests` mints and reloads a real key; its skip measures `SecureEnclave.isAvailable`; firing means the simulator changed.
 
 ### Capture
 - **The writer takes a `DeviceIdentity`, never a device-id string**: the id, the manifest's filename slug and the key that seals a capture are one name, injectable for tests.
 - **Manifest rows go through `JSONLAppendStore` with a `ChainPolicy`** (`docId: InboxManifest.chainDocId`, the project as `projectURL`): chained onto the head this phone verified and sealed on the spot, one signature per capture. Only the ASSET writes use `CoordinatedFileIO`.
 - **An unsigned phone writes the row and no seal**: a state, not a failure.
-- **There is no capture aim.** A capture lands in the inbox plain, and the Mac aims it at a palette card on promote. `InboxEntry.paletteSubject`/`sense` stay on the wire, decoded and tolerated, and the Mac's `InboxPane`/`PalettePickerSheet` still read them, but nothing on the phone writes them (`TripwirePhoneGrepTest.test_noPaletteAimWriterOnThePhone`).
+- **There is no capture aim.** A capture lands in the inbox plain; the Mac aims it at a palette card on promote. `InboxEntry.paletteSubject`/`sense` stay on the wire, decoded and tolerated, and the Mac's `InboxPane`/`PalettePickerSheet` still read them; nothing on the phone writes them (`TripwirePhoneGrepTest.test_noPaletteAimWriterOnThePhone`).
 - **Inbox subdirectories are Core's `InboxConvention`**, never a literal (`test_noRawInboxSubdirLiteralsInInboxCaptureWriter`).
 - **Capture is on every rung** (an inbox row is the reviewer row), so nothing under `Capture/` consults a posture.
 
@@ -154,16 +154,16 @@ Every source file in `MaughamPhone/` appears once.
 - **The phone decides nothing about admission**: it writes a record saying who it is and reads back what the Mac decided.
 - **The record is written by MaughamCore, never here.** `PhoneDeviceRecord.ensure` calls `RegistryPresence.ensureDeviceRecord`, and both phone writers reach it on every write. No `.maugham/` path, fingerprint or signature is spelled in this target (`TripwirePhoneGrepTest.test_noTrustDecisionOrRegistryWriteOnThePhone`, `test_thePhoneWritesNoRegistryRecord`, `test_noSealLineRecogniserOnThePhone`).
 - **`ensure`'s `name` defaults to nil and the body reads `UIDevice.current.name`**: a default argument is evaluated in the caller's isolation.
-- **The phone never mints a person key**: a phone-minted item crossing a Mac's in iCloud Keychain would fork the person. `ensure` finds the key off the main actor (`Task.detached` → `findPersonKey(canSign:)` → `PersonKey.finding(in:)`, which never creates or names an item). A phone whose key has not synced makes no claim and claims on a later write; a phone that cannot sign never looks.
+- **The phone never mints a person key**: a phone-minted item crossing a Mac's in iCloud Keychain would fork the person. `ensure` finds the key off the main actor (`Task.detached` → `findPersonKey(canSign:)` → `PersonKey.finding(in:)`, which never creates or names an item). A phone whose key has not synced makes no claim until a later write; a phone that cannot sign never looks.
 - **The claim rule is Core's** (`RegistryPresence.claimIntent`: a key → `.set`, no key → `.keep`, never `.remove`; `RegistryPresence.declareDevice` re-writes with `.keep` when it refuses the claim); the phone keeps only its log line.
 - **The store's arm is Core's `PersonKeyStoreChoice`**: injected wins; an XCTest host with nothing injected gets an in-memory store that refuses to create (the simulator may not enforce access groups); production is `KeychainPersonKeyStore` in the team's group.
-- **The device's name**: the system name stands unless it is exactly the model (`"iPhone"`, what iOS hands an app), and then, with a person name on the key, it is *"<first name>'s <model>"* (`PhoneDeviceRecord.deviceName`).
+- **The device's name**: the system name stands unless it is exactly the model (`"iPhone"`, what iOS hands an app); then, with a person name on the key, it is *"<first name>'s <model>"* (`PhoneDeviceRecord.deviceName`).
 - **The claim round trip is pinned twice**: in-process (`PhonePersonClaimTests.test_thePhonesClaimIsRecognisedByTheRootsMac`) and from phone-written bytes checked into Core's `PhoneClaimRoundTripTests`, regenerated by the opt-in `PhoneClaimFixtureDump`, a **standing skip** in every phone gate unless `MAUGHAM_PHONE_CLAIM_FIXTURE_DIR` is set (it writes outside `TestTemp`).
 - **Only the Release build can reach the person key.** The entitlement is wired under Release only and granted by the *Maugham Phone App Store* profile (`docs/release-notes/phone/SETUP.md` §1). A Debug device build, the simulator and the gate read the keychain as unavailable and make no claim; the TestFlight dry run proves the entitlement.
 - **The phone never writes a root**: a root record is the Mac's.
 - **The per-write memo**: `PhoneDeviceRecord` remembers the FACTS it declared per project (this phone's key, its actors via `existingActors`, its name), so a second write into the same book reads nothing. A declaration that THREW is not remembered, or a transient iCloud fault would leave the phone undeclared (`PhoneDeviceRecordTests`).
-- **Settings shows facts and offers no control**: the four-character code (`DeviceCode.short`) to compare with the Mac's admission sheet, then one line per book; pull-to-refresh re-reads.
-- **The person-key line is `MaughamPhone/Settings/PersonKeyLine.swift`, read through the SAME `findPersonKey` the claim takes** (every sentence in `PersonKeyLineTests`), inside the standings' detached task. The phone never mints, so *no key* is told apart from *keychain unreachable*; a found key reads *Recognised as <name> on your other devices.*, an absent one *Not recognised yet. Your Mac makes the key…*.
+- **Settings shows facts and offers no control**: the four-character code (`DeviceCode.short`) to compare with the Mac's admission sheet, then one line per book.
+- **The person-key line is `MaughamPhone/Settings/PersonKeyLine.swift`, read through the SAME `findPersonKey` the claim takes** (every sentence in `PersonKeyLineTests`), inside the standings' detached task. The phone never mints, so *no key* is told apart from *keychain unreachable*; a found key reads *Recognised as <name> on your other devices.*, an absent one *Not recognised yet. Your Mac makes the key…*; unavailable, an item that is not a key, and a phone that cannot sign each say so.
 - **The standing sentence is Core's `DeviceStanding`**, so the Mac's People & Devices says the same fact in the same words. A registry record that is present and unreadable answers with the read's own sentence, never *not yet admitted*.
 - **A retired phone is told so**: `DeviceStanding.retiredAt` is read from this device's own record BEFORE the chain guard, because a retirement is the device's own signed word. `retirementNotice(device: "iPhone")` draws under the standing (the Mac draws the same function with `"Mac"`). **There is no un-retire**; a retired device returns only as a new key.
 - **Each row carries a role line**: `DeviceStanding.permit` (`table.myTimeline.current`; nil with no register, not yet admitted, or revoked) said through Core's `PermitWords`, pieces named by this book's titles. A book with no register draws none; an admitted phone in a rooted book that narrows nobody reads *Author of the whole book*. `BookStandingRow.swift` resolves through `TrustResolution.resolveVerified`, so a deleted register is read from this phone's memory.
@@ -180,13 +180,13 @@ Every source file in `MaughamPhone/` appears once.
 ### Add a phone store
 1. A new file under the folder it serves (e.g. `Storage/`): a plain `@Observable` class, never `@AppStorage`.
 2. Inject its `UserDefaults`, a `now: () -> Date` clock if time matters, and a protocol seam for any OS primitive (the `BookmarkResolving`/`BiometricEvaluating` shape in `ProjectsRoot.swift`/`MaughamPhone/Auth/LaunchAuthGate.swift`).
-3. Own the one instance in `MaughamPhoneApp.swift` and hand the same one to every tab.
+3. Own the one instance in `MaughamPhoneApp.swift` and hand it to every tab.
 4. Test it in `MaughamPhoneTests` against a private `UserDefaults` suite; run `./gen.sh` after adding the files.
 
 ### Read a new kind of file from the projects folder
 1. Ask MaughamCore for its path or lookup (tripwire 19); if the Mac has its own spelling, move it to Core first.
 2. Read through `DownloadCoordinator.ensureDownloaded` then `CoordinatedFileIO.coordinatedRead`; tolerate eviction with a placeholder (the `MaughamPhone/Read/PhoneImageLoader.swift` shape).
-3. If it is derived from an op log, derive it; never read the `.md` as truth (`TripwirePhoneGrepTest.test_noManuscriptFileReadsOutsideReconciler`).
+3. If op-log-derived, derive it; never read the `.md` as truth (`TripwirePhoneGrepTest.test_noManuscriptFileReadsOutsideReconciler`).
 4. Pin the bytes against the Mac's reader in a round-trip test.
 
 ### Add a disposition verb
