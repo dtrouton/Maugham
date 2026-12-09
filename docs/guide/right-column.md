@@ -74,7 +74,7 @@ Typing on the version that stands doesn't take **Use The Other** away: the note 
 
 The iPhone shows these notes too, in a **From Maugham** group above Open in the chapter, with the version on the page and the other version. **Keep This** works there as it does on the Mac, and a note you kept can be reopened. **Use The Other** is a Mac answer: on the iPhone the note says *To use the other version, open this on a Mac.*, or, if the paragraph has changed since, shows only the other version and says *This paragraph has changed since.* A note you answer on either device is answered on both. Claude can read these notes, and can't answer them.
 
-When a note like this appears on the chapter you have open, one line at the top of the editor says *A paragraph here was changed on two Macs. One version is waiting.*; **Show** opens To resolve at the note, and the line goes once you press it, answer the note or leave the chapter; in read-through it waits until read-through ends.
+When a note like this appears on the chapter you have open, one line at the top of the editor says *A paragraph here was changed on two devices. One version is waiting.*; **Show** opens To resolve at the note, and the line goes once you press it, answer the note or leave the chapter; in read-through it waits until read-through ends.
 
 ### The binder's dots
 

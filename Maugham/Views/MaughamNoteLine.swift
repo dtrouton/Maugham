@@ -4,7 +4,7 @@ import MaughamCore
 
 /// **The quiet line** (told-not-silent; Denver's decision of 2026-12-06):
 /// when the chapter in the editor gains a note from Maugham — a paragraph
-/// changed on two Macs, one version waiting, whichever of them stands — one line at the top of
+/// changed on two devices, one version waiting, whichever of them stands — one line at the top of
 /// the editor says so, with **Show**, which opens To resolve at the note. A
 /// chapter that is not open has the binder's dot (`ResolvePresence`).
 ///
@@ -18,8 +18,8 @@ import MaughamCore
 /// that names "this note" across flushes, answers and their ⌘Z.
 enum MaughamNoteLine {
 
-    static let oneSentence = "A paragraph here was changed on two Macs. One version is waiting."
-    static let severalSentence = "Paragraphs here were changed on two Macs. A version of each is waiting."
+    static let oneSentence = "A paragraph here was changed on two devices. One version is waiting."
+    static let severalSentence = "Paragraphs here were changed on two devices. A version of each is waiting."
     static let showTitle = "Show"
 
     /// What the window remembers between readings. Held by the modifier,

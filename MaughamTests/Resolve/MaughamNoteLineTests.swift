@@ -46,7 +46,7 @@ final class MaughamNoteLineTests: XCTestCase {
     func test_aNewOpenNoteRaisesTheLine() {
         let s = read(opened(), [n("mn-1")])
         let line = MaughamNoteLine.line(s)
-        XCTAssertEqual(line?.message, "A paragraph here was changed on two Macs. One version is waiting.")
+        XCTAssertEqual(line?.message, "A paragraph here was changed on two devices. One version is waiting.")
         XCTAssertEqual(line?.newestNoteId, "mn-1")
         XCTAssertEqual(line?.docId, "doc-a")
         XCTAssertEqual(MaughamNoteLine.showTitle, "Show")
@@ -55,13 +55,13 @@ final class MaughamNoteLineTests: XCTestCase {
     func test_severalNewNotesAreStillOneLineInThePlural() {
         let s = read(opened(), [n("mn-old", age: 60), n("mn-new")])
         XCTAssertEqual(MaughamNoteLine.line(s)?.message,
-                       "Paragraphs here were changed on two Macs. A version of each is waiting.")
+                       "Paragraphs here were changed on two devices. A version of each is waiting.")
         XCTAssertEqual(MaughamNoteLine.line(s)?.newestNoteId, "mn-new", "Show goes to the newest")
         // A second arrival while the line stands joins it.
         let one = read(opened(), [n("mn-1", age: 60)])
         let two = read(one, [n("mn-1", age: 60), n("mn-2")])
         XCTAssertEqual(MaughamNoteLine.line(two)?.message,
-                       "Paragraphs here were changed on two Macs. A version of each is waiting.")
+                       "Paragraphs here were changed on two devices. A version of each is waiting.")
         XCTAssertEqual(MaughamNoteLine.line(two)?.newestNoteId, "mn-2")
     }
 
@@ -86,7 +86,7 @@ final class MaughamNoteLineTests: XCTestCase {
         let again = read(s, [n("mn-1"), n("mn-2")])
         XCTAssertEqual(MaughamNoteLine.line(again)?.newestNoteId, "mn-2")
         XCTAssertEqual(MaughamNoteLine.line(again)?.message,
-                       "A paragraph here was changed on two Macs. One version is waiting.")
+                       "A paragraph here was changed on two devices. One version is waiting.")
     }
 
     func test_itGoesWhenEveryNoteThatRaisedItIsAnsweredOrCeases() {
@@ -95,7 +95,7 @@ final class MaughamNoteLineTests: XCTestCase {
         let one = read(up, [n("mn-1", age: 60), n("mn-2", status: .settled)])
         XCTAssertEqual(MaughamNoteLine.line(one)?.newestNoteId, "mn-1")
         XCTAssertEqual(MaughamNoteLine.line(one)?.message,
-                       "A paragraph here was changed on two Macs. One version is waiting.")
+                       "A paragraph here was changed on two devices. One version is waiting.")
         // Use The Other on the other: it ceases (no record, no note).
         XCTAssertNil(MaughamNoteLine.line(read(one, [n("mn-2", status: .settled)])))
     }
@@ -160,7 +160,7 @@ final class MaughamNoteLineTests: XCTestCase {
         let after = read(during, [n("mn-1")])
         XCTAssertEqual(MaughamNoteLine.line(after)?.newestNoteId, "mn-1", "shown when it ends")
         XCTAssertEqual(MaughamNoteLine.announcement(from: during, to: after),
-                       "A paragraph here was changed on two Macs. One version is waiting.",
+                       "A paragraph here was changed on two devices. One version is waiting.",
                        "and said then")
     }
 
@@ -191,7 +191,7 @@ final class MaughamNoteLineTests: XCTestCase {
         let before = opened()
         let up = read(before, [n("mn-1", age: 60)])
         XCTAssertEqual(MaughamNoteLine.announcement(from: before, to: up),
-                       "A paragraph here was changed on two Macs. One version is waiting.")
+                       "A paragraph here was changed on two devices. One version is waiting.")
         let more = read(up, [n("mn-1", age: 60), n("mn-2")])
         XCTAssertNil(MaughamNoteLine.announcement(from: up, to: more), "already standing: said once")
         XCTAssertNil(MaughamNoteLine.announcement(from: up, to: read(up, [])))
@@ -299,7 +299,7 @@ final class MaughamNoteLineTests: XCTestCase {
         XCTAssertEqual(MaughamNoteLine.line(lineA)?.newestNoteId, note.id)
         XCTAssertEqual(MaughamNoteLine.line(lineB)?.newestNoteId, note.id)
         XCTAssertEqual(MaughamNoteLine.line(lineB)?.message,
-                       "A paragraph here was changed on two Macs. One version is waiting.")
+                       "A paragraph here was changed on two devices. One version is waiting.")
 
         try await a.doc.keepThis(noteId: note.id, undoManager: nil)
         lineA = look(lineA, a, stores.0)
@@ -339,7 +339,7 @@ final class MaughamNoteLineTests: XCTestCase {
         line = look(line)
         XCTAssertEqual(MaughamNoteLine.line(line)?.newestNoteId, note.id)
         XCTAssertEqual(MaughamNoteLine.line(line)?.message,
-                       "A paragraph here was changed on two Macs. One version is waiting.")
+                       "A paragraph here was changed on two devices. One version is waiting.")
     }
 
     /// Row 5: the line reads the notes through the memo the presence read
