@@ -132,6 +132,30 @@ final class ManifestAdoptionTests: XCTestCase {
         await ds.close()
     }
 
+    /// **The adoption's own stamp** (told-not-silent plan 4, whole-branch
+    /// review M3): a store holding 10 in memory adopts an older Mac's
+    /// manifest at 10 and ends at the told number, writing nothing. With no
+    /// `DocumentStore` wired, nothing else can lift the number, so this pins
+    /// `adoptExternalManifest`'s `max(…, toldSchemaVersion)` alone.
+    func test_adoptingAManifestAtTenLeavesTheStoreAtElevenAndWritesNothing() async throws {
+        let url = try await ProjectFactory.createNovelProject(named: "Stamp", in: temp.url)
+        var onDisk = try manifestOnDisk(url)
+        onDisk.schemaVersion = 10
+        try ProjectManifest.makeEncoder().encode(onDisk).write(to: manifestURL(url))
+        let store = try await ProjectStore.load(from: url)
+        XCTAssertEqual(store.manifest.schemaVersion, 10, "premise: the store holds 10")
+        let bytesBefore = try Data(contentsOf: manifestURL(url))
+
+        var incoming = store.manifest
+        incoming.schemaVersion = 10
+        _ = store.adoptExternalManifest(incoming)
+
+        XCTAssertEqual(store.manifest.schemaVersion, ProjectManifest.toldSchemaVersion,
+                       "the adopted copy is stamped at the told number")
+        XCTAssertEqual(try Data(contentsOf: manifestURL(url)), bytesBefore,
+                       "an adoption writes nothing")
+    }
+
     // MARK: - What the adoption refuses
 
     /// A manifest from a LATER build is refused, never adopted: this build
