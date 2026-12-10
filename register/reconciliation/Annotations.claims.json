@@ -783,7 +783,7 @@
   "claim_id": "M5-AN-049",
   "scope": "Document.acceptAnnotation / SuggestionSplice",
   "kind": "POSTCONDITION",
-  "statement": "a span-anchored suggestion whose quoted phrase is NO LONGER in the paragraph is REFUSED: acceptAnnotation throws AnnotationAcceptError.suggestionAnchorLost before anything is appended — the paragraph is untouched, the annotation stays open, and To resolve says why. The decision is SuggestionSplice.attempt's .anchorLost (MaughamCore), shared by the phone's makeAccept (WriteError.suggestionAnchorLost), so the surfaces cannot drift",
+  "statement": "a span-anchored suggestion whose quoted phrase is NO LONGER in the paragraph is REFUSED: acceptAnnotation throws AnnotationAcceptError.suggestionAnchorLost before any accept line is appended (the press first saves the writer's unsaved typing as a burst, as Use The Other does: told-not-silent plan 4, Task 4 fix round 1) — the paragraph is untouched, the annotation stays open, and To resolve says why. The decision is SuggestionSplice.attempt's .anchorLost (MaughamCore), shared by the phone's makeAccept (WriteError.suggestionAnchorLost), so the surfaces cannot drift",
   "source": {
    "type": "CHARACTERIZATION",
    "ref": "AnnotationsCharacterization.test_aLostSpanAnchorRefusesTheAccept (+ phone: AnnotationWriterTests.test_makeAccept_lostSpanAnchor_isRefused; core: SuggestionSpliceTests.test_attempt_unresolvableSpan_isRefused)"

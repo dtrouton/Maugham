@@ -585,8 +585,11 @@ final class AnnotationsCharacterization: XCTestCase {
                        "the writer's sentence is untouched")
         XCTAssertEqual(one(h.doc, sid)?.status, .open,
                        "the suggestion stays open — the writer may ask again")
-        let opsAfter = try await h.doc.opLog().count
-        XCTAssertEqual(opsAfter, opsBefore, "no accept op was appended")
+        // The press saves the writer's unsaved typing first (plan 4, Task 4
+        // fix round 1, as Use The Other does), then is refused, writing
+        // nothing more: the one new line is that typing, as a burst.
+        let after = try await h.doc.opLog()
+        XCTAssertEqual(after.dropFirst(opsBefore).map(\.kind), [.typingBurst], "no accept op was appended")
     }
 
     /// M5-AN-050 (fixed under RULING-5, 2026-08-09) — the staleness CACHE still
