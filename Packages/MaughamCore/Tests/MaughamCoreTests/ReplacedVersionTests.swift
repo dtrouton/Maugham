@@ -103,13 +103,13 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
-    func test_aRestoreOrRevertRecordsNothing() {
-        for kind in [OpKind.checkpointRestore, .claudeAcceptRevert] {
-            for derive in both {
-                let s = derive(collision(bKind: kind))
-                XCTAssertEqual(s.replaced, [], "\(kind)")
-                XCTAssertEqual(s.paragraphs, ["pppp": "One B."], "\(kind): applied as always")
-            }
+    /// A restore records nothing. (A revert did too until plan 4, Task 4; it
+    /// now records, `test_twoEditsFromOneStartRecordTheEarlier`.)
+    func test_aRestoreRecordsNothing() {
+        for derive in both {
+            let s = derive(collision(bKind: .checkpointRestore))
+            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.paragraphs, ["pppp": "One B."], "applied as always")
         }
     }
 
@@ -134,7 +134,7 @@ final class ReplacedVersionTests: XCTestCase {
     // MARK: - Lines that record
 
     func test_twoEditsFromOneStartRecordTheEarlier() {
-        for kind in [OpKind.typingBurst, .claudeAccept] {
+        for kind in [OpKind.typingBurst, .claudeAccept, .claudeAcceptRevert] {
             for derive in both {
                 let s = derive(collision(bKind: kind))
                 XCTAssertEqual(s.replaced, [
@@ -337,6 +337,54 @@ final class ReplacedVersionTests: XCTestCase {
                                  line(5, .claudeAcceptRevert, device: "phone",
                                       changes: [("pppp", "One A.", "One.")])]
         assertEveryOrder(ops, [])
+    }
+
+    // MARK: - A revert over words its writer never saw (plan 4, Task 4)
+
+    /// The phone accepted "Two B." from "Two."; a Mac typed "Two A." on top
+    /// of "Two B."; the phone, not having "Two A.", reverts its accept from
+    /// "Two B." back to "Two.". The revert stands, and "Two A." is held by a
+    /// note. "Two." is in the lineage of "Two A." (it was typed on what the
+    /// accept was made from), but a revert is a new act putting words back,
+    /// not an older edit the standing version was typed on top of: the
+    /// typed-on-top exception (RULING-70 amended, R7) does not hold it off.
+    private func acceptThenTypedOnByTheMac(revertPrior: String, device: String = "phone",
+                                           rule: Int? = Op.toldOrderRule) -> [Op] {
+        [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+         line(2, .claudeAccept, device: "phone", changes: [("pppp", "Two.", "Two B.")]),
+         line(3, changes: [("pppp", "Two B.", "Two A.")]),
+         line(4, .claudeAcceptRevert, device: device, changes: [("pppp", revertPrior, "Two.")], rule: rule)]
+    }
+
+    func test_aRevertOverWordsItsWriterNeverSawRecordsThem() {
+        for device in ["phone", "mac-b"] {
+            let ops = acceptThenTypedOnByTheMac(revertPrior: "Two B.", device: device)
+            assertEveryOrder(ops, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "Two A.", replaced: u(3),
+                                replacedBy: u(4), replacingText: "Two.")
+            ])
+            for derive in both {
+                XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."], "\(device): the revert stands")
+            }
+        }
+    }
+
+    /// Review Focus 4: a revert whose writer had the standing words on screen
+    /// raises nothing.
+    func test_aRevertThatSawTheStandingWordsRecordsNothing() {
+        let ops = acceptThenTypedOnByTheMac(revertPrior: "Two A.")
+        assertEveryOrder(ops, [])
+        XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "Two."])
+    }
+
+    /// A revert below the told rule (an older build's) cannot say what it
+    /// saw: applied as always, nothing recorded.
+    func test_aRevertBelowTheToldRuleRecordsNothing() {
+        let ops = acceptThenTypedOnByTheMac(revertPrior: "Two B.", rule: 2)
+        for derive in both {
+            XCTAssertEqual(derive(ops).replaced, [])
+            XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."])
+        }
     }
 
     /// A peer that never saw the choice types from B's words over A's: A's

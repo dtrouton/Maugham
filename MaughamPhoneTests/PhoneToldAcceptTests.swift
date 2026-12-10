@@ -158,8 +158,9 @@ final class PhoneToldAcceptTests: XCTestCase {
 
     /// **Reopen & Revert's words are written under the rule too**, as the
     /// Mac's `revertAcceptedAnnotation` is: the line that puts the words back.
-    /// No marks. (A revert raises no note by its kind; marked, it can end one
-    /// where its `prior` is the chosen words, ruling R9 as corrected.)
+    /// No marks. (Marked, a revert raises a note where its `prior` is not the
+    /// words that stand, plan 4 Task 4, and ends one only where its `prior` is
+    /// the chosen words, ruling R9 as corrected.)
     func test_theRevertThatPutsTheWordsBackIsMarkedWithNoMarks() async throws {
         let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
                           seq: ["qqqq"], created: ["qqqq"])
@@ -309,6 +310,64 @@ final class PhoneToldAcceptTests: XCTestCase {
         let reopened = try XCTUnwrap(onPhone.annotations.first { $0.id == suggestionId })
         XCTAssertEqual(reopened.status, .open, "the reverted suggestion still holds Two B.")
         XCTAssertEqual(reopened.suggestedText, "Two B.")
+    }
+
+    // MARK: - A revert over words the phone never saw (plan 4, Task 4)
+
+    /// The phone accepts `Two B.`; the Mac, having it, types `Two A.` on top;
+    /// the phone, not having `Two A.`, presses Reopen & Revert, writing `Two.`
+    /// from `Two B.`. Once the lines meet, both devices show `Two.` and one
+    /// open note holding `Two A.`, raised by the revert: the Mac's words are
+    /// told, not lost. `seenMacEdit` is the control (Review Focus 4): the
+    /// phone had `Two A.` on screen, its revert's `prior` is them, and no
+    /// note is raised.
+    private func phoneRevertsOverAMacEdit(seenMacEdit: Bool) async throws -> (revert: Op, phone: [MaughamNote]) {
+        let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1,
+                          [("pppp", nil, "One."), ("qqqq", nil, "Two."), ("rrrr", nil, "Three.")],
+                          seq: ["pppp", "qqqq", "rrrr"], created: ["pppp", "qqqq", "rrrr"])
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion()])
+        let accept = try await phoneAccepts()
+        let accepted = try await book.phoneRead(as: book.denverPhone)
+        let macEdit = mac(ULID.generate(), .typingBurst, at: 5, [("qqqq", "Two B.", "Two A.")])
+        XCTAssertLessThan(accept.opId, macEdit.opId, "premise: the Mac typed on the accept")
+        var atPress = accepted
+        if seenMacEdit {
+            try book.writeFile(by: book.root.author, ops: [opening, suggestion(), macEdit])
+            atPress = try await book.phoneRead(as: book.denverPhone)
+        }
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(atPress, docId: docId).annotations.first { $0.id == suggestionId })
+        let revert = try await writer().revert(annotation, verifyingAgainst: atPress)
+        XCTAssertEqual(revert.changes,
+                       [.init(paragraphId: "qqqq", prior: seenMacEdit ? "Two A." : "Two B.", next: "Two.")],
+                       "premise: the revert's prior is what the phone held")
+        XCTAssertEqual(revert.orderRule, Op.toldOrderRule, "premise: written under the rule")
+        XCTAssertLessThan(macEdit.opId, revert.opId, "premise: the revert sorts last")
+
+        try book.writeFile(by: book.root.author, ops: [opening, suggestion(), macEdit])
+        let phoneRead = try await book.phoneRead(as: book.denverPhone)
+        let ops = try await macOps()
+        XCTAssertEqual(page(phoneRead.ops), ["One.", "Two.", "Three."], "the revert stands")
+        XCTAssertEqual(page(ops), page(phoneRead.ops), "one page on both devices")
+        let onPhone = AnnotationLoading.read(phoneRead, docId: docId).notes
+        let onMac = try await macNotes()
+        XCTAssertEqual(onMac.map(\.id), onPhone.map(\.id), "the same notes on both devices")
+        return (revert, onPhone)
+    }
+
+    func test_aPhoneRevertOverAMacEditItNeverSawRaisesANote() async throws {
+        let (revert, notes) = try await phoneRevertsOverAMacEdit(seenMacEdit: false)
+        XCTAssertEqual(notes.count, 1, "told, not silent")
+        let note = try XCTUnwrap(notes.first)
+        XCTAssertEqual(note.status, .open)
+        XCTAssertEqual(note.replacedText, "Two A.", "the Mac's words are held")
+        XCTAssertEqual(note.standingText, "Two.")
+        XCTAssertEqual(note.replacedBy, revert.opId)
+    }
+
+    func test_aPhoneRevertThatSawTheMacEditRaisesNoNote() async throws {
+        let (_, notes) = try await phoneRevertsOverAMacEdit(seenMacEdit: true)
+        XCTAssertEqual(notes.map(\.replacedText), [], "the phone had the Mac's words on screen")
     }
 
     // MARK: - The book's number (told-not-silent plan 4, Task 3)

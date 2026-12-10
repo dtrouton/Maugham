@@ -77,4 +77,106 @@ final class PhoneToldAcceptSyncTests: XCTestCase {
             XCTAssertEqual(notes.first?.replacedBy, accept.opId, mac.device)
         }
     }
+
+    // MARK: - A revert over words its writer never saw (plan 4, Task 4)
+
+    /// The phone's Reopen & Revert as `AnnotationWriter.makeAcceptRevert`
+    /// writes it: `prior` is what the phone held at the press, `next` the
+    /// accept's `prior`, marked through `markedStepTwo` with no marks.
+    static func phoneRevert(
+        docId: String, paragraphId: String, prior: String, next: String,
+        annotationId: String, device: String
+    ) -> Op {
+        Op(opId: ULID.generate(), docId: docId, at: Date(),
+           device: device, session: "phone-session", kind: .claudeAcceptRevert,
+           changes: [.init(paragraphId: paragraphId, prior: prior, next: next)], sequence: nil,
+           provenance: Op.Provenance(
+               sessionId: "phone-session", sourceAnnotationId: annotationId,
+               appVersion: "0.17.0", osVersion: "iOS 17.4")
+        ).markedStepTwo()
+    }
+
+    /// Where the revert arrives against Mac A's edit.
+    private enum Arrival { case revertFirst, macEditFirst }
+
+    /// The phone accepted "Two B." and both Macs have it; Mac A types "Two A."
+    /// on top and has not synced; the phone, not having "Two A.", reverts its
+    /// accept from "Two B." to "Two.". Once everything meets, in either
+    /// arrival order and read cold, both Macs show "Two." and one open note
+    /// holding "Two A.", and the folder's lines derive the same note through
+    /// Core's notes derivation (the phone's list's; the phone's own judged
+    /// read is pinned in `PhoneToldAcceptTests`).
+    private func revertOverAnUnseenMacEdit(_ arrival: Arrival) async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", prefix: "phone-revert")
+        self.rig = rig
+        let a = rig.macs[0]
+        let pid = try XCTUnwrap(a.page().first { $0.text == "Two." }?.id)
+        let phone = DeviceIdentity.softwareForTesting()
+        let suggestionId = "01B000000000000000000SUGG"
+
+        let accept = Self.phoneAccept(
+            docId: a.doc.docId, paragraphId: pid, prior: "Two.", next: "Two B.",
+            annotationId: suggestionId, device: phone.deviceId)
+        for mac in rig.macs { try await deliver(accept, from: phone, to: mac) }
+        try await rig.settle()
+        for mac in rig.macs {
+            XCTAssertEqual(mac.page().map(\.text), ["One.", "Two B.", "Three."], "premise: \(mac.device)")
+        }
+
+        a.type("Two B.", "Two A.")
+        try await a.flush()   // written on A, not yet sent anywhere
+
+        let revert = Self.phoneRevert(
+            docId: a.doc.docId, paragraphId: pid, prior: "Two B.", next: "Two.",
+            annotationId: suggestionId, device: phone.deviceId)
+        switch arrival {
+        case .revertFirst:
+            for mac in rig.macs {
+                try await deliver(revert, from: phone, to: mac)
+                try await mac.merge()
+            }
+            try await rig.settle()
+        case .macEditFirst:
+            try await rig.settle()
+            for mac in rig.macs {
+                XCTAssertEqual(mac.page().map(\.text), ["One.", "Two A.", "Three."], "premise: \(mac.device)")
+            }
+            for mac in rig.macs { try await deliver(revert, from: phone, to: mac) }
+            try await rig.settle()
+        }
+
+        func assertTold(_ mac: SyncMac, _ label: String) {
+            XCTAssertEqual(mac.page().map(\.text), ["One.", "Two.", "Three."], "\(label): the revert stands")
+            let notes = mac.doc.maughamNotes()
+            XCTAssertEqual(notes.count, 1, "\(label): told, not silent")
+            XCTAssertEqual(notes.first?.replacedText, "Two A.", label)
+            XCTAssertEqual(notes.first?.standingText, "Two.", label)
+            XCTAssertEqual(notes.first?.status, .open, label)
+            XCTAssertEqual(notes.first?.replacedBy, revert.opId, label)
+        }
+        for mac in rig.macs { assertTold(mac, "\(arrival) \(mac.device)") }
+        let ids = rig.macs.map { $0.doc.maughamNotes().map(\.id) }
+        XCTAssertEqual(Set(ids.map { $0.joined(separator: ",") }).count, 1, "the same note on every Mac")
+
+        for mac in rig.macs {
+            let logged = try await mac.logged()
+            XCTAssertEqual(logged, "One.\n\nTwo.\n\nThree.", "\(mac.device): read cold")
+            let ops = try await OpLogStore(projectURL: mac.dir).load(docId: mac.doc.docId)
+            let cold = MaughamNotes.derive(
+                ops: ops, state: Deriver.deriveWithSequenceFallback(ops: ops), docId: mac.doc.docId)
+            XCTAssertEqual(cold.map(\.id), ids[0], "\(mac.device): Core's notes from the folder")
+            XCTAssertEqual(cold.map(\.replacedText), ["Two A."], mac.device)
+            await mac.doc.close()
+            try await mac.open()
+            assertTold(mac, "\(arrival) \(mac.device) reopened")
+        }
+    }
+
+    func test_aPhoneRevertOverAnUnseenMacEditIsTold_revertFirst() async throws {
+        try await revertOverAnUnseenMacEdit(.revertFirst)
+    }
+
+    func test_aPhoneRevertOverAnUnseenMacEditIsTold_macEditFirst() async throws {
+        try await revertOverAnUnseenMacEdit(.macEditFirst)
+    }
 }

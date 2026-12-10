@@ -76,7 +76,12 @@ final class DeriveCost {
 ///   whose replacing text that was on to its own words (`advanceRecords`:
 ///   a record follows its replacing version; Denver, 2026-12-06). At the
 ///   end, records for non-members, or whose words stand again (ruling R5),
-///   are dropped.
+///   are dropped. A told-rule revert (`claudeAcceptRevert`; plan 4, Task 4)
+///   whose visible `prior` is not the standing text records the standing
+///   words too, unless an open record already holds them; it is always
+///   applied (never typed-on-top: the words it puts back are older, not the
+///   standing version's base), starts no lineage, advances nothing, and ends
+///   a record only as R9 says. A restore records nothing.
 ///
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
@@ -248,6 +253,11 @@ struct ParagraphMembership {
         let toldRule = (op.orderRule ?? 0) >= Op.toldOrderRule
         let told = appliesToManuscript && toldRule
             && (op.kind == .typingBurst || op.kind == .claudeAccept)
+        // A revert under the rule records the words it replaced unseen as a
+        // told change does (plan 4, Task 4), but it is not a continuation:
+        // it starts no lineage, is never held off as typed-on-top, and ends
+        // a record only where its `prior` stands (R9).
+        let toldRevert = appliesToManuscript && toldRule && op.kind == .claudeAcceptRevert
 
         if appliesToManuscript {
             for change in op.changes {
@@ -258,6 +268,10 @@ struct ParagraphMembership {
                     visibleCursor += 1
                 }
                 var priorVisible: String?
+                if toldRevert, let prior = change.prior {
+                    known = noteReplaced(by: change, prior: Deriver.visibleText(prior), in: op.opId,
+                                         visible: known, isRevert: true).visible
+                }
                 if told, let prior = change.prior {
                     priorVisible = Deriver.visibleText(prior)
                     let note = noteReplaced(by: change, prior: priorVisible!, in: op.opId, visible: known)
@@ -331,8 +345,17 @@ struct ParagraphMembership {
     /// R7, any depth) the answer names the slot and the change is not
     /// applied; otherwise the standing words are recorded as replaced. Also
     /// answers the change's visible text when it computed it, else `visible`.
+    ///
+    /// `isRevert` (a told-rule Reopen & Revert, plan 4 Task 4): a revert puts
+    /// back words from before an accept, so they can sit in the standing
+    /// version's lineage without that version having been typed on the
+    /// revert; the typed-on-top exception is not asked and the revert is
+    /// applied. Nor does it record words an open record already holds (a
+    /// stale revert after Use The Other, C1: the collision's own note keeps
+    /// them, and ends only where the revert's `prior` is them, R9).
     private mutating func noteReplaced(
-        by change: Op.ParagraphChange, prior priorVisible: String, in opId: String, visible: String?
+        by change: Op.ParagraphChange, prior priorVisible: String, in opId: String, visible: String?,
+        isRevert: Bool = false
     ) -> (visible: String?, typedOnTop: Int?) {
         guard let k = existingSlot(change.paragraphId) else { return (visible, nil) }
         let standing = visibles[k]
@@ -340,7 +363,11 @@ struct ParagraphMembership {
         open[k]?.removeAll { $0.visible == priorVisible }
         let next = visible ?? Deriver.visibleText(change.next)
         guard !next.isEmpty && next != standing else { return (next, nil) }
-        if lineage[k].contains(next) { return (next, k) }
+        if isRevert {
+            if open[k]?.contains(where: { $0.visible == standing }) == true { return (next, nil) }
+        } else if lineage[k].contains(next) {
+            return (next, k)
+        }
         let record = ReplacedVersion(
             paragraphId: ids[k], replacedText: texts[k], replaced: latest[k],
             replacedBy: opId, replacingText: change.next)
@@ -363,9 +390,11 @@ struct ParagraphMembership {
         /// A told typing or accept change: had it not seen the standing
         /// words, `noteReplaced` made its own record of them first.
         case always
-        /// A told-rule line of a kind that is never told (a revert, a
-        /// restore; a re-mint, carrying no `prior`, passes `.never`): only when its writer had the standing words
-        /// in front of it, its visible `prior` (nil: none) being them.
+        /// Any other kind on a told-rule line (a revert, which records only
+        /// words no open record holds; a restore, which records nothing; a
+        /// re-mint, carrying no `prior`, passes `.never`): only when its
+        /// writer had the standing words in front of it, its visible `prior`
+        /// (nil: none) being them.
         case ifPriorStands(String?)
     }
 
