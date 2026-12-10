@@ -683,7 +683,8 @@ extension Document {
         // stale and still the newer copy: an autosave during a burst's append
         // stamps the pre-burst basis over text typed after the burst's
         // snapshot, and a crash inside that append leaves exactly that file
-        // beside the op. So, for a paragraph this device wrote after the basis:
+        // beside the op. So, for a paragraph a manuscript op this device wrote
+        // after the basis carries:
         //   - the same text as one of those ops → skip (a duplicate);
         //   - a different text → recover only if the file was WRITTEN at or
         //     after the newest such op was MINTED (I1's shape: the file holds
@@ -695,13 +696,20 @@ extension Document {
         // order is unknown, and the pending text may be held nowhere else
         // while the op's stays in the history. A legacy file (no `writtenAt`)
         // keeps the text rule alone: a different text is recovered.
+        // **Manuscript ops only** (#167 T1), asked of the one classifier,
+        // `Deriver.appliesToManuscript`: the writer's own comment or query
+        // carries `{pid, prior, next: ""}`, and an `annotationEdit` the bare
+        // suggested text, but neither is words in the paragraph. Counted, a
+        // note left after the autosave read as newer typing, and the typed
+        // text was skipped and lost.
         var skippedForNewerOwnOp = false
         var recoveredChanges = pending.snapshot()
         if basisStale, let pendingBasis {
             var newerOwnText: [String: Set<String>] = [:]
             var newestOwnMint: [String: UInt64] = [:]
             // opId is a ULID, compared lexically: the ordering the basis is minted with.
-            for op in ops where op.opId > pendingBasis && op.device == emissionDevice {
+            for op in ops where op.opId > pendingBasis && op.device == emissionDevice
+                && Deriver.appliesToManuscript(op.kind) {
                 let minted = ULID.timestampMillis(of: op.opId) ?? 0
                 for change in op.changes {
                     newerOwnText[change.paragraphId, default: []].insert(change.next)

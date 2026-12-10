@@ -168,4 +168,77 @@ final class StalePendingFoldTests: XCTestCase {
         XCTAssertEqual(reopened.paragraph(id: ids[0]), "Alpha typed.")
         await reopened.close()
     }
+
+    // MARK: - #167 T1: only manuscript ops this device wrote count as newer
+
+    /// The crash shape #167 T1 names: the writer types in P, the autosave
+    /// writes the pending file, the writer then leaves a note of their own on
+    /// P (the basis is now stale), and the app dies inside the burst-idle
+    /// window. The note's op carries a change on P (`next: ""` for a comment
+    /// or query, the bare replacement for an edit), but it moves no prose:
+    /// the typed text must still be recovered.
+    private func assertTypingSurvivesOwnAnnotation(
+        _ annotate: (Document, String) async throws -> Void,
+        before: ((Document, String) async throws -> Void)? = nil,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let (project, url) = try makeTestProject(
+            prefix: "SPF", initialMd: "Alpha.\n\nBravo.")
+        let docId: String
+        let ids: [String]
+        do {
+            let doc = try await Document.load(
+                url: url, device: "m", session: "s1", presenter: nil)
+            docId = doc.docId
+            ids = doc.sequence
+            if let before { try await before(doc, ids[0]) }
+            await doc.close()
+        }
+        let basis = try await OpLogStore(projectURL: project)
+            .load(docId: docId).map(\.opId).max()!
+        let typedAt = Date().addingTimeInterval(-1)
+        // The writer's own note on P, minted after the autosave wrote the file.
+        do {
+            let doc = try await Document.load(
+                url: url, device: "m", session: "s2", presenter: nil)
+            try await annotate(doc, ids[0])
+            await doc.close()
+        }
+        let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
+        pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha typed.")
+        pb.setSequence(ids, basis: basis)
+        try await pb.flushToDisk(writtenAt: typedAt)
+
+        let reopened = try await Document.load(
+            url: url, device: "m", session: "s3", presenter: nil)
+        XCTAssertEqual(reopened.paragraph(id: ids[0]), "Alpha typed.",
+            "the writer's own note on a paragraph is not newer typing in it",
+            file: file, line: line)
+        await reopened.close()
+    }
+
+    func test_theWritersOwnCommentAfterTheAutosaveDoesNotLoseTheTypedText() async throws {
+        try await assertTypingSurvivesOwnAnnotation { doc, pid in
+            _ = try await doc.addAnnotation(kind: .comment, paragraphId: pid, body: "hm")
+        }
+    }
+
+    func test_theWritersOwnQueryAfterTheAutosaveDoesNotLoseTheTypedText() async throws {
+        try await assertTypingSurvivesOwnAnnotation { doc, pid in
+            _ = try await doc.addAnnotation(kind: .query, paragraphId: pid, body: "why?")
+        }
+    }
+
+    func test_theWritersOwnSuggestionEditAfterTheAutosaveDoesNotLoseTheTypedText() async throws {
+        var suggestionId = ""
+        try await assertTypingSurvivesOwnAnnotation({ doc, _ in
+            try await doc.editReviewerAnnotation(
+                id: suggestionId, newBody: "better", newSuggestedText: "Alpha edited.",
+                authorName: "Me")
+        }, before: { doc, pid in
+            suggestionId = try await doc.addAnnotation(
+                kind: .suggestedChange, paragraphId: pid, body: "try",
+                suggestedText: "Alpha suggested.")
+        })
+    }
 }

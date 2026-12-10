@@ -11072,6 +11072,11 @@ final class TripwireGrepTests: XCTestCase {
         // lines that move the prose and on no other: an annotation line
         // carrying it would turn an old log's derive into a step-2 one.
         "Op.swift",
+        // Asks, so the stale-pending fold counts as "this device wrote this
+        // paragraph after the basis" only the ops that move the prose (#167
+        // T1): the writer's own note on a paragraph carries a change on it
+        // too, and counted it skipped the typed text a crash left pending.
+        "Document+Load.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of
