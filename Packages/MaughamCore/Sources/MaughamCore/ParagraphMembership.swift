@@ -78,10 +78,12 @@ final class DeriveCost {
 ///   end, records for non-members, or whose words stand again (ruling R5),
 ///   are dropped. A told-rule revert (`claudeAcceptRevert`; plan 4, Task 4)
 ///   whose visible `prior` is not the standing text records the standing
-///   words too, unless an open record already holds them; it is always
-///   applied (never typed-on-top: the words it puts back are older, not the
-///   standing version's base), starts no lineage, advances nothing, and ends
-///   a record only as R9 says. A restore records nothing.
+///   words too, replacing an open record that holds the same words; it is
+///   always applied (the typed-on-top exception is not asked: the words it
+///   puts back usually predate the standing version, though under clock skew
+///   that version can have been typed on the revert), starts no lineage,
+///   advances nothing, and ends a record only as R9 says. A restore records
+///   nothing.
 ///
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
@@ -348,11 +350,15 @@ struct ParagraphMembership {
     ///
     /// `isRevert` (a told-rule Reopen & Revert, plan 4 Task 4): a revert puts
     /// back words from before an accept, so they can sit in the standing
-    /// version's lineage without that version having been typed on the
+    /// version's lineage though that version was usually not typed on the
     /// revert; the typed-on-top exception is not asked and the revert is
-    /// applied. Nor does it record words an open record already holds (a
-    /// stale revert after Use The Other, C1: the collision's own note keeps
-    /// them, and ends only where the revert's `prior` is them, R9).
+    /// always applied (a question for Denver). Under clock skew it can have
+    /// been: a Mac stamping behind types on the revert it received, its line
+    /// sorts first, and the revert, folded after, takes that typing off the
+    /// page into a note. A revert always records the standing words, and
+    /// a record already holding them is replaced by the new one (the
+    /// controller's ruling, fix round 1): an answer to the old record (a
+    /// Keep This) does not settle the new one, whose id differs.
     private mutating func noteReplaced(
         by change: Op.ParagraphChange, prior priorVisible: String, in opId: String, visible: String?,
         isRevert: Bool = false
@@ -364,7 +370,7 @@ struct ParagraphMembership {
         let next = visible ?? Deriver.visibleText(change.next)
         guard !next.isEmpty && next != standing else { return (next, nil) }
         if isRevert {
-            if open[k]?.contains(where: { $0.visible == standing }) == true { return (next, nil) }
+            open[k]?.removeAll { $0.visible == standing }
         } else if lineage[k].contains(next) {
             return (next, k)
         }
@@ -390,8 +396,9 @@ struct ParagraphMembership {
         /// A told typing or accept change: had it not seen the standing
         /// words, `noteReplaced` made its own record of them first.
         case always
-        /// Any other kind on a told-rule line (a revert, which records only
-        /// words no open record holds; a restore, which records nothing; a
+        /// Any other kind on a told-rule line (a revert, which made its own
+        /// record first where its `prior` was not them; a restore, which
+        /// records nothing; a
         /// re-mint, carrying no `prior`, passes `.never`): only when its
         /// writer had the standing words in front of it, its visible `prior`
         /// (nil: none) being them.

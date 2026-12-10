@@ -256,9 +256,11 @@ final class PhoneToldAcceptTests: XCTestCase {
     /// from `Two B.`, and sorts after Use The Other. Its writer never saw
     /// `Two A.` chosen, so the revert does not end the record: once every
     /// line has met, both devices show `Two.` and one open note holding
-    /// `Two A.` (Use The Other withdrawn: the page moved on from `Two B.`),
-    /// and the suggestion is open again holding `Two B.`. No words are only
-    /// in History.
+    /// `Two A.`, and the suggestion is open again holding `Two B.`. No words
+    /// are only in History. Since plan 4 Task 4 fix round 1 the note is the
+    /// revert's own (it replaced `Two A.` unseen), replacing the collision's:
+    /// it names the revert, the page shows its `Two.`, and Use The Other is
+    /// offered.
     func test_aStalePhoneRevertAfterUseTheOtherLeavesTheNoteOnBothDevices() async throws {
         let opening = mac("01B000000000000000000000A1", .bootstrap, at: 1,
                           [("pppp", nil, "One."), ("qqqq", nil, "Two."), ("rrrr", nil, "Three.")],
@@ -296,13 +298,12 @@ final class PhoneToldAcceptTests: XCTestCase {
         let note = try XCTUnwrap(onPhone.notes.first)
         XCTAssertEqual(note.status, .open)
         XCTAssertEqual(note.replacedText, "Two A.", "the writer's chosen words are held")
-        // The note still names the version that replaced the Mac's words; the
-        // page has moved on from it, so Use The Other is withdrawn ("This
-        // paragraph has changed since." on a Mac) and the words wait to be
-        // copied or kept.
-        XCTAssertEqual(note.standingText, "Two B.")
-        XCTAssertFalse(note.canUseTheOther)
-        XCTAssertEqual(note.replacedBy, accept.opId, "the collision's own note")
+        // The revert's own note: it names the revert, which stands, so Use
+        // The Other is offered.
+        XCTAssertEqual(note.standingText, "Two.")
+        XCTAssertTrue(note.canUseTheOther)
+        XCTAssertEqual(note.replacedBy, revert.opId, "the revert's note, not the collision's")
+        XCTAssertNotEqual(note.replacedBy, accept.opId)
         let onMac = try await macNotes()
         XCTAssertEqual(onMac.map(\.id), onPhone.notes.map(\.id), "the same note on both devices")
         XCTAssertEqual(onMac.map(\.replacedText), ["Two A."])

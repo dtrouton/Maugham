@@ -311,13 +311,19 @@ final class ReplacedVersionTests: XCTestCase {
     /// only when its writer had the chosen words in front of it (its visible
     /// `prior` is them). The phone accepted B over A unseen; the Mac pressed
     /// Use The Other; the phone, not having that line, reverts the accept from
-    /// B's words. The record stays, holding A's words, so they are not left
-    /// in History alone.
+    /// B's words. A's words are held, so they are not left in History
+    /// alone. Since plan 4 Task 4 fix round 1 the revert makes its own record
+    /// of them (it replaced them unseen), replacing the collision's: the
+    /// record names Use The Other's line as the one that wrote them and the
+    /// revert as the one that replaced them.
     func test_R9_aStaleRevertOverTheChoiceLeavesTheRecordToShow() {
         let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
                                  line(5, .claudeAcceptRevert, device: "phone",
                                       changes: [("pppp", "One B.", "One.")])]
-        assertEveryOrder(ops, [collisionRecord])
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(4),
+                            replacedBy: u(5), replacingText: "One.")
+        ])
         XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One."])
     }
 

@@ -146,6 +146,43 @@ final class MaughamNotesTests: XCTestCase {
         XCTAssertEqual(again.status, .settled)
     }
 
+    /// **A stale revert over words already answered makes a new, open note**
+    /// (plan 4, Task 4 fix round 1, the controller's ruling). Mac A types
+    /// "One A."; the phone accepts "One B." over it unseen (note R); the
+    /// phone keeps R (Keep This); Mac A presses Use The Other ("One A." is
+    /// back); the phone, having seen neither, reverts "One B." to "One.". The
+    /// revert replaced "One A." unseen: one open note holds it, with Use The
+    /// Other offered. Its id is not R's (its replacing line is the revert, and
+    /// the line that wrote "One A." is now Use The Other), so R's stet does
+    /// not settle it, and R itself is gone.
+    func test_aStaleRevertOverAnsweredWordsIsANewOpenNote() throws {
+        let accept = line(3, .claudeAccept, device: "phone", changes: [("pppp", "One.", "One B.")]).markedStepTwo()
+        let base = [line(1, .bootstrap, changes: [("pppp", nil, "One.")], seq: ["pppp"], created: ["pppp"]),
+                    line(2, changes: [("pppp", "One.", "One A.")]),
+                    accept]
+        let r = try XCTUnwrap(notes(base).first)
+        XCTAssertEqual(r.replacedText, "One A.", "premise: R")
+        let ops = base + [
+            answer(4, .annotationStet, naming: r.id, MaughamNotes.keptResponse),
+            line(5, changes: [("pppp", "One B.", "One A.")]),
+            line(6, .claudeAcceptRevert, device: "phone", changes: [("pppp", "One B.", "One.")]).markedStepTwo(),
+        ]
+        let state = Deriver.deriveWithSequenceFallback(ops: ops)
+        XCTAssertEqual(state.paragraphs, ["pppp": "One."])
+        for order in [ops, ops.reversed()] {
+            let found = notes(order)
+            XCTAssertEqual(found.count, 1, "one note")
+            let note = try XCTUnwrap(found.first)
+            XCTAssertEqual(note.status, .open, "R's Keep This does not settle it")
+            XCTAssertEqual(note.replacedText, "One A.")
+            XCTAssertEqual(note.standingText, "One.")
+            XCTAssertTrue(note.canUseTheOther)
+            XCTAssertEqual(note.replacedBy, u(6))
+            XCTAssertNotEqual(note.id, r.id)
+            XCTAssertEqual(note.id, MaughamNotes.id(docId: "d_test", paragraphId: "pppp", replaced: u(5), replacedBy: u(6)))
+        }
+    }
+
     func test_aStetNamingAnotherIdDoesNothing() throws {
         let note = try XCTUnwrap(notes(collision() + [answer(5, .annotationStet, naming: "mn-00000000000000000000000000")]).first)
         XCTAssertEqual(note.status, .open)
