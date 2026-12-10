@@ -790,7 +790,7 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
   - Whether the writer's answer needs a new line kind, and so a paired phone release, is unverified.
   - The locked chapter of RULING-71 is a state of the chapter, not a note.
 
-*status:* Built on the Mac as of 2026-12-05; on the phone (the list, Keep This, Reopen) and over MCP (`list_annotations`, `get_annotation`) as of 2026-12-09. Not built: Use The Other and Keep Both on the phone, the update gate. As of 2026-12-10 a Reopen & Revert that replaces words its device had not seen raises a note holding them, on the Mac and the phone alike (one fold; told-not-silent plan 4, Task 4).
+*status:* Built on the Mac as of 2026-12-05; on the phone (the list, Keep This, Reopen) and over MCP (`list_annotations`, `get_annotation`) as of 2026-12-09. Not built: Use The Other and Keep Both on the phone. As of 2026-12-10 a Reopen & Revert that replaces words its device had not seen raises a note holding them, on the Mac and the phone alike (one fold; told-not-silent plan 4, Task 4).
 
 *decided by denver 2026 12 06:* (1) The new sentences, the undo name "Reopen Note" and the History labels are approved. (2) "No mark beside the paragraph. A quiet line instead": when a new note from Maugham appears on the chapter in the editor, one line at the top of the editor says so, with Show, which opens To resolve at the note; it goes when clicked or when the note is answered; a chapter that is not open has the binder's dot.
 
