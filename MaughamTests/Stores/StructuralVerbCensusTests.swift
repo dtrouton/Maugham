@@ -57,19 +57,16 @@ final class StructuralVerbCensusTests: XCTestCase {
             "helper of restoreTrashEntry, which holds the verb open",
         "ProjectStore+Research.swift: trashResearchItemCore":
             "helper of deleteResearchItems, which holds the verb open",
-        // Write: the schema gate and its heal. Both write the DISK manifest
-        // they just read through `readManifest()` — which first waits for any
+        // Write: the schema raises' one loop — the narrowing gate, its heal
+        // and the told gate all write through it. It writes the DISK manifest
+        // it just read through `readManifest()` — which first waits for any
         // verb and held manifest to settle and takes on unannounced bytes —
-        // raised to the current schema. Neither writes the window's copy, so
-        // there is no in-memory structure for them to undo an adoption with,
-        // and `DocumentStore` has no structural-verb bracket of its own.
-        "DocumentStore+Registry.swift: gateOldBuildsOut":
-            "writes the disk manifest it just read, raised; not the window's copy",
-        "DocumentStore.swift: healTheSchemaGateIfNarrowed":
-            "writes the disk manifest it just read, raised; not the window's copy",
-        // The told gate (plan 4, Task 2): the heal's shape, raised to 11.
-        "DocumentStore.swift: raiseTheToldGate":
-            "writes the disk manifest it just read, raised; not the window's copy",
+        // raised, and only if the disk still holds those bytes (review M1).
+        // It never writes the window's copy, so there is no in-memory
+        // structure for it to undo an adoption with, and `DocumentStore` has
+        // no structural-verb bracket of its own.
+        "DocumentStore.swift: raiseTheManifestOnDisk":
+            "writes the disk manifest it just read, raised, only over those bytes; not the window's copy",
         // Write: a design proposal's own backup manifest (its private static
         // `writeManifest(_:at:)`), not the project's.
         "ProposalPromotion.swift: approve":

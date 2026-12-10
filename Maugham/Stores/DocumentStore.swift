@@ -1291,7 +1291,20 @@ public final class DocumentStore {
     /// is `ProjectManifest.raising`, spelled once and shared with
     /// `ProjectStore.saveManifest`'s legacy direct path; for every un-narrowed
     /// book it hands back the caller's own bytes untouched.
-    public func writeManifest(_ data: Data) async throws {
+    ///
+    /// **`onlyIfDiskStillHolds` makes it a compare-and-swap** (review M1). A
+    /// caller that read the file and is writing it back changed — the schema
+    /// raises — passes the bytes it read. If another device's manifest has
+    /// landed since, the door writes nothing, stamps no echo and returns
+    /// false: written over, those bytes would be lost whole, and stamped as
+    /// this window's own echo they would never be adopted either. The check
+    /// is made inside the same coordinated block as the write, so nothing
+    /// coordinated can land between the two. With no expectation it always
+    /// writes and returns true.
+    @discardableResult
+    public func writeManifest(
+        _ data: Data, onlyIfDiskStillHolds expected: Data? = nil
+    ) async throws -> Bool {
         await writeManifestWillWrite?()
         let manifestURL = projectURL.appendingPathComponent(ProjectManifest.fileName)
         let coordinator = NSFileCoordinator(filePresenter: presenter)
@@ -1304,10 +1317,16 @@ public final class DocumentStore {
         // manifest from a LATER build can be said out loud rather than
         // silently clamped (fix round 2).
         var foundOnDisk: Int?
+        var diskMoved = false
         coordinator.coordinate(
             writingItemAt: manifestURL, options: .forReplacing, error: &coordError
         ) { writeURL in
             do {
+                if let expected,
+                   (try? Data(contentsOf: writeURL)) != expected {  // adr-0018-ok: project manifest JSON read, not manuscript
+                    diskMoved = true
+                    return
+                }
                 foundOnDisk = ProjectManifest.schemaVersion(ofFileAt: writeURL)
                 let bytes = ProjectManifest.raising(data, toAtLeast: foundOnDisk)
                 written = bytes
@@ -1326,6 +1345,7 @@ public final class DocumentStore {
         }
         if let coordError { throw coordError }
         if let writeError { throw writeError }
+        if diskMoved { return false }
 
         // **A manifest from a later build was here** (fix round 2). This build
         // has just written its own number over it, which is the only thing it
@@ -1359,6 +1379,43 @@ public final class DocumentStore {
         // or truncated `project.maugham.json` can be recovered without a full restore
         // (`ProjectStore.load` falls back to it). Best-effort — never fail the save.
         try? ManifestShadow.write(written, in: projectURL)
+        return true
+    }
+
+    /// What `raiseTheManifestOnDisk` did.
+    enum ManifestRaise {
+        /// The raised bytes are on disk.
+        case wrote
+        /// The manifest already held the number; nothing was written.
+        case alreadyRaised
+        /// Another device's manifest landed under every attempt; nothing was
+        /// written over it. The last one is taken on as any other device's
+        /// save is, by the presenter or the next read.
+        case keptChanging
+    }
+
+    /// **Read the manifest, decide, and write it back only if nobody else
+    /// wrote in between** (review M1) — the shape every schema raise takes.
+    ///
+    /// `decide` is handed the bytes on disk and returns the bytes to write,
+    /// or nil when they already carry the number. The write goes through the
+    /// one door with what was read as its expectation; when another device's
+    /// manifest landed since the read, `readManifest` takes it on and the
+    /// decision is made again on top of it — it may already be high enough.
+    /// Bounded, because a manifest that changes under every attempt is better
+    /// left to the next try than written over: each caller says what giving
+    /// up means for it.
+    func raiseTheManifestOnDisk(
+        _ decide: (Data) throws -> Data?
+    ) async throws -> ManifestRaise {
+        for _ in 0..<3 {
+            let data = try await readManifest()
+            guard let raised = try decide(data) else { return .alreadyRaised }
+            if try await writeManifest(raised, onlyIfDiskStillHolds: data) {
+                return .wrote
+            }
+        }
+        return .keptChanging
     }
 
     /// **Put the gate back on a NARROWED book that has lost it** (P3b fix
@@ -1425,15 +1482,26 @@ public final class DocumentStore {
 
         do {
             // Through the same door as any other save, so the write is
-            // coordinated, the echo is stamped and the shadow follows. The
+            // coordinated, the echo is stamped and the shadow follows — and
+            // only over the bytes it read: a manifest another device saved
+            // meanwhile is taken on and raised, never written over (M1). The
             // door's own raise-only rule is a no-op here: these bytes already
             // carry the higher number.
-            let data = try await readManifest()
-            try await writeManifest(
-                ProjectManifest.raising(
-                    data, toAtLeast: ProjectManifest.narrowingSchemaVersion))
-            documentStoreLog.info(
-                "Raised the manifest schema of a narrowed book from \(onDisk, privacy: .public) to \(ProjectManifest.narrowingSchemaVersion, privacy: .public) at \(projectURL.lastPathComponent, privacy: .public)")
+            let target = ProjectManifest.narrowingSchemaVersion
+            switch try await raiseTheManifestOnDisk({ data in
+                guard let found = ProjectManifest.schemaVersion(of: data),
+                      found < target else { return nil }
+                return ProjectManifest.raising(data, toAtLeast: target)
+            }) {
+            case .wrote:
+                documentStoreLog.info(
+                    "Raised the manifest schema of a narrowed book from \(onDisk, privacy: .public) to \(target, privacy: .public) at \(projectURL.lastPathComponent, privacy: .public)")
+            case .alreadyRaised:
+                break
+            case .keptChanging:
+                documentStoreLog.error(
+                    "Left the manifest schema of a narrowed book at \(projectURL.lastPathComponent, privacy: .public) unraised: another device's manifest kept landing over it; the next open tries again")
+            }
         } catch {
             documentStoreLog.error(
                 "Could not raise the manifest schema of a narrowed book at \(projectURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -1463,8 +1531,9 @@ public final class DocumentStore {
     ///
     /// **It never fails an open and it never throws.** A manifest with no
     /// readable number (a torn write, mid-sync) is left exactly as it is; a
-    /// write the disk refuses is logged. Either way the book opens and the
-    /// next open tries again.
+    /// write the disk refuses is logged, and so is a manifest that another
+    /// device kept saving over every attempt (it is taken on, never written
+    /// over). Either way the book opens and the next open tries again.
     ///
     /// On both paths the live store, where one is wired, is lifted to the
     /// number too (`keepTheLiveStoreAtTheToldNumber`), so its next save
@@ -1480,14 +1549,27 @@ public final class DocumentStore {
         guard onDisk < ProjectManifest.toldSchemaVersion else { return }
         do {
             // The same door as every other save: coordinated, the echo
-            // stamped, the shadow following. Its own raise-only rule is a
-            // no-op here, since these bytes already carry the higher number.
-            let data = try await readManifest()
-            try await writeManifest(
-                ProjectManifest.raising(
-                    data, toAtLeast: ProjectManifest.toldSchemaVersion))
-            documentStoreLog.info(
-                "Raised the manifest schema from \(onDisk, privacy: .public) to \(ProjectManifest.toldSchemaVersion, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public)")
+            // stamped, the shadow following, and only over the bytes it read
+            // (M1): a manifest another device saved meanwhile is taken on and
+            // raised, never written over. Its own raise-only rule is a no-op
+            // here, since these bytes already carry the higher number. A
+            // manifest whose number cannot be read by then is left alone, as
+            // at the top.
+            let target = ProjectManifest.toldSchemaVersion
+            switch try await raiseTheManifestOnDisk({ data in
+                guard let found = ProjectManifest.schemaVersion(of: data),
+                      found < target else { return nil }
+                return ProjectManifest.raising(data, toAtLeast: target)
+            }) {
+            case .wrote:
+                documentStoreLog.info(
+                    "Raised the manifest schema from \(onDisk, privacy: .public) to \(target, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public)")
+            case .alreadyRaised:
+                break
+            case .keptChanging:
+                documentStoreLog.error(
+                    "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: another device's manifest kept landing over it; the next open tries again")
+            }
         } catch {
             documentStoreLog.error(
                 "Could not raise the manifest schema to \(ProjectManifest.toldSchemaVersion, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -1525,7 +1607,9 @@ public final class DocumentStore {
             // the heal — hand what they read to `writeManifest`, which records
             // the bytes it writes as this window's own echo. A manifest from
             // another device whose presenter callback had not yet run would then
-            // read as an echo and never be adopted.
+            // read as an echo and never be adopted. (What lands AFTER this read
+            // is the door's to refuse: `raiseTheManifestOnDisk` writes only
+            // over the bytes it read here, review M1.)
             if ManifestEcho.afterWrite(bytes: data) != lastWrittenManifest {
                 handleManifestChanged()
             }

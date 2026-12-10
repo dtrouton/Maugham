@@ -580,6 +580,88 @@ final class NarrowingSchemaGateTests: XCTestCase {
         XCTAssertEqual(try manifestBytes(), before)
     }
 
+    // MARK: - Another device's manifest lands between the read and the write (review M1)
+
+    /// Arms `store`'s write door so that, the first time it is reached,
+    /// another device's manifest — the one on disk now, its first item
+    /// renamed, at `beforeTheGate` — lands after the caller's read and before
+    /// its write, with no presenter callback for it yet.
+    private func anotherMacSavesMidWrite(_ store: DocumentStore, title: String) throws {
+        var theirs = try ProjectManifest.makeDecoder()
+            .decode(ProjectManifest.self, from: manifestBytes())
+        theirs.structure[0].title = title
+        theirs.schemaVersion = beforeTheGate
+        let bytes = try ProjectManifest.encodeForDisk(theirs)
+        let url = manifestURL
+        store.writeManifestWillWrite = { [weak store] in
+            store?.writeManifestWillWrite = nil
+            try? bytes.write(to: url, options: .atomic)
+        }
+    }
+
+    func test_theHealKeepsAManifestThatLandsMidWrite() async throws {
+        beThisMac()
+        let store = try await openAtTheOldNumber()
+        try await admitStranger(store)
+        _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
+        try writeManifestSchema(beforeTheGate)
+        try anotherMacSavesMidWrite(store, title: "Renamed Elsewhere")
+
+        await store.healTheSchemaGateIfNarrowed()
+
+        XCTAssertEqual(try onDiskTitle(), "Renamed Elsewhere",
+                       "the other device's manifest was not overwritten")
+        XCTAssertEqual(try manifestSchemaOnDisk(), ProjectManifest.narrowingSchemaVersion,
+                       "and it was healed")
+    }
+
+    func test_theGateKeepsAManifestThatLandsMidWrite() async throws {
+        beThisMac()
+        let store = try await openAtTheOldNumber()
+        try await admitStranger(store)
+        try anotherMacSavesMidWrite(store, title: "Renamed Elsewhere")
+
+        _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
+
+        XCTAssertEqual(try onDiskTitle(), "Renamed Elsewhere",
+                       "the other device's manifest was not overwritten")
+        XCTAssertEqual(try manifestSchemaOnDisk(), ProjectManifest.narrowingSchemaVersion,
+                       "and it was gated")
+    }
+
+    /// A manifest that changes under every attempt is never written over;
+    /// the narrowing refuses, and no event exists.
+    func test_aGateThatNeverSettlesRefusesAndWritesNoEvent() async throws {
+        beThisMac()
+        let store = try await openAtTheOldNumber()
+        try await admitStranger(store)
+        let eventsBefore = try events().map(\.event)
+        var round = 0
+        let url = manifestURL
+        var theirs = try ProjectManifest.makeDecoder()
+            .decode(ProjectManifest.self, from: manifestBytes())
+        store.writeManifestWillWrite = {
+            round += 1
+            theirs.structure[0].title = "Elsewhere \(round)"
+            try? ProjectManifest.encodeForDisk(theirs).write(to: url, options: .atomic)
+        }
+        defer { store.writeManifestWillWrite = nil }
+
+        do {
+            _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
+            XCTFail("expected the narrowing to refuse")
+        } catch let error as RegistryAdmissionError {
+            guard case .manifestNotGated(_, let act) = error else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertEqual(act, .permitChange)
+        }
+        XCTAssertEqual(try onDiskTitle(), "Elsewhere \(round)", "the last foreign save stands")
+        XCTAssertEqual(try manifestSchemaOnDisk(), beforeTheGate)
+        XCTAssertGreaterThan(round, 1, "it went round again")
+        XCTAssertEqual(try events().map(\.event), eventsBefore, "no event without a gate")
+    }
+
     // MARK: - Minor 3: the admission arm of the refusal
 
     /// `manifestNotGated` carries WHICH act was refused, and a narrowing

@@ -199,7 +199,10 @@ extension DocumentStore {
     /// manifest at all — and a non-narrowing admission, revocation, retirement
     /// or rename never gets here. The bytes go through `writeManifest`, the
     /// store's own coordinated door, through `ProjectManifest.encodeForDisk` (never
-    /// hand-written JSON — tripwire 14's neighbourhood).
+    /// hand-written JSON — tripwire 14's neighbourhood), and only over the
+    /// bytes this read (`raiseTheManifestOnDisk`, review M1): a manifest
+    /// another device saved in between is taken on and gated, never written
+    /// over.
     ///
     /// ## The in-memory copy
     ///
@@ -218,18 +221,28 @@ extension DocumentStore {
         before permit: Permit, act: RegistryAdmissionError.Act = .permitChange
     ) async throws {
         guard permit.narrows else { return }
+        let outcome: ManifestRaise
         do {
-            let manifest = try ProjectManifest.decodeGuardingSchema(
-                try await readManifest())
-            if manifest.schemaVersion < ProjectManifest.narrowingSchemaVersion {
+            outcome = try await raiseTheManifestOnDisk { data in
+                let manifest = try ProjectManifest.decodeGuardingSchema(data)
+                guard manifest.schemaVersion < ProjectManifest.narrowingSchemaVersion
+                else { return nil }
                 var raised = manifest
                 raised.schemaVersion = ProjectManifest.narrowingSchemaVersion
-                try await writeManifest(
-                    try ProjectManifest.encodeForDisk(raised))
+                return try ProjectManifest.encodeForDisk(raised)
             }
         } catch {
             throw RegistryAdmissionError.manifestNotGated(
                 reason: error.localizedDescription, act: act)
+        }
+        // Another device's manifest landed over every attempt. It was not
+        // written over, and the book is not gated: the act refuses
+        // as for any gate that could not be written, and the writer can try
+        // again once the sync settles.
+        if case .keptChanging = outcome {
+            throw RegistryAdmissionError.manifestNotGated(
+                reason: "Another device kept saving the project file while this Mac tried to update it.",
+                act: act)
         }
         // On BOTH paths, including the one that wrote nothing: a book already
         // gated by another Mac, whose gate synced in after this window opened,

@@ -200,6 +200,98 @@ final class ToldSchemaGateTests: XCTestCase {
         await session.close()
     }
 
+    // MARK: - Another device's manifest lands between the read and the write
+
+    /// **Review M1.** The raise reads the manifest, then writes it back
+    /// raised. Another device's manifest that syncs in between must not be
+    /// overwritten by the stale bytes: it is taken on, and the raise goes
+    /// round again on top of it.
+    func test_aManifestThatLandsMidRaiseIsKeptAndRaised() async throws {
+        try await settleTheBook()
+        let session = try await ProjectSession.open(url: projectURL)
+        let ds = session.documentStore
+        // An older Mac's save lowers the number mid-session.
+        try writeManifestSchema(beforeTheTold)
+        ds.presenterDidChangeSubitem(at: manifestURL)
+        XCTAssertEqual(numberOnDisk(), beforeTheTold, "the premise: a raise is owed")
+
+        var theirs = try manifestOnDisk()
+        theirs.title = "Written Elsewhere"
+        theirs.schemaVersion = beforeTheTold
+        let theirBytes = try ProjectManifest.encodeForDisk(theirs)
+        var writes = 0
+        ds.writeManifestWillWrite = {
+            writes += 1
+            guard writes == 1 else { return }
+            // Their save lands after the raise read and before it writes; no
+            // presenter callback has run for it yet.
+            try? theirBytes.write(to: self.manifestURL, options: .atomic)
+        }
+
+        await ds.raiseTheToldGate()
+        ds.writeManifestWillWrite = nil
+
+        let disk = try manifestOnDisk()
+        XCTAssertEqual(disk.title, "Written Elsewhere",
+                       "the other device's manifest was not overwritten")
+        XCTAssertEqual(disk.schemaVersion, ProjectManifest.toldSchemaVersion,
+                       "and it was raised")
+        XCTAssertEqual(session.projectStore.manifest.title, "Written Elsewhere",
+                       "it was adopted, not swallowed as this window's own echo")
+        await session.close()
+    }
+
+    /// The control: with nobody else writing, the raise writes once and
+    /// changes only the number.
+    func test_anUncontestedRaiseWritesOnceAndOnlyTheNumber() async throws {
+        try await settleTheBook()
+        let session = try await ProjectSession.open(url: projectURL)
+        let ds = session.documentStore
+        try writeManifestSchema(beforeTheTold)
+        ds.presenterDidChangeSubitem(at: manifestURL)
+        let before = try Data(contentsOf: manifestURL)
+        var writes = 0
+        ds.writeManifestWillWrite = { writes += 1 }
+
+        await ds.raiseTheToldGate()
+        ds.writeManifestWillWrite = nil
+
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(
+            try Data(contentsOf: manifestURL),
+            ProjectManifest.raising(before, toAtLeast: ProjectManifest.toldSchemaVersion))
+        await session.close()
+    }
+
+    /// A manifest that changes under every attempt is never written over, and
+    /// the raise still does not throw: the next open tries again.
+    func test_aManifestThatNeverSettlesIsLeftAsItsOwnerWroteIt() async throws {
+        try await settleTheBook()
+        let session = try await ProjectSession.open(url: projectURL)
+        let ds = session.documentStore
+        try writeManifestSchema(beforeTheTold)
+        ds.presenterDidChangeSubitem(at: manifestURL)
+        var theirs = try manifestOnDisk()
+        theirs.schemaVersion = beforeTheTold
+        var round = 0
+        ds.writeManifestWillWrite = {
+            round += 1
+            theirs.title = "Elsewhere \(round)"
+            try? ProjectManifest.encodeForDisk(theirs)
+                .write(to: self.manifestURL, options: .atomic)
+        }
+
+        await ds.raiseTheToldGate()
+        ds.writeManifestWillWrite = nil
+
+        let disk = try manifestOnDisk()
+        XCTAssertEqual(disk.title, "Elsewhere \(round)", "the last foreign save stands")
+        XCTAssertEqual(disk.schemaVersion, beforeTheTold,
+                       "unraised; the next open tries again")
+        XCTAssertGreaterThan(round, 1, "it went round again")
+        await session.close()
+    }
+
     /// The narrowing gate raises to 9 and never to 11; this gate raises to
     /// 11. A narrowed book at 9 ends at 11, and the narrowing heal (which
     /// the open also starts) does not take it anywhere else.
