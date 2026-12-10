@@ -542,6 +542,13 @@ extension Document {
             documentLog.error("acceptAnnotation: \(id, privacy: .public) was withdrawn — refusing to rewrite the manuscript for a deleted note")
             return
         }
+        // The writer's unsaved typing is saved first (told-not-silent plan 4,
+        // Task 4 fix round 1), as Use The Other does: the accept's `prior` is
+        // the live paragraph, and typing not yet in the log made it differ
+        // from the words the log has standing, so the fold read the writer's
+        // own accept as one written over words it had not seen and raised a
+        // note about the writer's own text.
+        if !pending.isEmpty() { try await flushBurstNow() }
 
         // Determine the changes payload. Only suggestedChange mutates the
         // manuscript on accept. The creation op stores the BARE suggested text;
@@ -837,6 +844,13 @@ extension Document {
             documentLog.error("revertAcceptedAnnotation: \(id, privacy: .public) is not accepted (\(String(describing: current?.status), privacy: .public)) — ignoring")
             return
         }
+        // The writer's unsaved typing is saved first, as in accept (plan 4,
+        // Task 4 fix round 1): the revert's `prior` is the live paragraph, and
+        // under the told rule a `prior` that is not the logged text raises a
+        // note (here, about the writer's own accepted words). Saved, the
+        // typing is also its own line in History, not only this revert's
+        // `prior`. Revert still takes it off the page, as it always did.
+        if !pending.isEmpty() { try await flushBurstNow() }
         // The newest accept that CARRIES a change holds the definitive
         // prior (pre-accept) / next (post-accept) pair. A status-only accept
         // (R-B's guard, or a travel's RULING-26/57 re-accept) moved no text;
@@ -904,7 +918,12 @@ extension Document {
         }
 
         paragraphs[pid] = restored
-        pending.forget(paragraphId: pid)   // the op above is its one line, as in accept
+        // The op above is its one line, as in accept. The flush above emptied
+        // the buffer for it; this still drops anything that reached the
+        // buffer during the append's await, which the assignment above has
+        // already taken off the page, so a later burst cannot write it back
+        // over the revert.
+        pending.forget(paragraphId: pid)
         burstScheduler.recordActivity()
         autosaveScheduler.schedule(())
 

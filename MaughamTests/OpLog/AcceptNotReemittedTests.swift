@@ -162,29 +162,39 @@ final class AcceptNotReemittedTests: XCTestCase {
         try await assertAll("Alpha, typed.", .open)
     }
 
-    /// Typed and un-bursted, then accepted over: the burst must not emit the
-    /// older text over the accept. The typing is the accept line's `prior`.
+    /// Typed and un-bursted, then accepted over: the typing is saved first, as
+    /// its own burst (told-not-silent plan 4, Task 4 fix round 1: an accept
+    /// whose `prior` is not the logged text raises a note), so it is the
+    /// accept line's `prior`; no burst after the accept emits the older text
+    /// over it.
     func test_typing_accept_theOlderTextIsNotEmittedOverTheAccept() async throws {
         try await open()
         doc.setFullText("Alpha typed first.\n\nBeta.\n\nLast.")
         let mark = doc.opLogMirrorCount
         try await doc.acceptAnnotation(id: note)
+        XCTAssertEqual(bursts(since: mark), [.init(paragraphId: pid, prior: "Alpha.", next: "Alpha typed first.")],
+                       "the typing, saved before the accept")
         XCTAssertEqual(doc.opLogSnapshot.last { $0.kind == .claudeAccept }?.changes.first?.prior,
                        "Alpha typed first.")
+        let afterAccept = doc.opLogMirrorCount
         try await doc.flushBurstNow()
-        XCTAssertEqual(bursts(since: mark), [])
+        XCTAssertEqual(bursts(since: afterAccept), [])
+        XCTAssertEqual(doc.maughamNotes().map(\.replacedText), [], "the writer's own typing raises no note")
         try await assertAll("Alpha SUGGESTED.", .accepted)
         try await doc.revertAcceptedAnnotation(id: note)
         try await assertAll("Alpha typed first.", .open)
     }
 
     /// Typing in another paragraph, and a paragraph made, before the accept:
-    /// both still go out.
-    func test_accept_leavesOtherTypingPending() async throws {
+    /// both still go out. The accept saves the buffer first (plan 4, Task 4
+    /// fix round 1), so they go out before it.
+    func test_accept_savesOtherTypingFirst() async throws {
         try await open()
         doc.setFullText("Alpha.\n\nBeta.\n\nTyped new.\n\nLast.")
         try await doc.acceptAnnotation(id: note)
-        XCTAssertEqual(doc.pending.snapshot().map(\.next), ["Typed new."])
+        XCTAssertTrue(doc.pending.isEmpty())
+        XCTAssertTrue(doc.opLogSnapshot.contains { $0.kind == .typingBurst && $0.changes.contains { $0.next == "Typed new." } },
+                      "saved as a burst")
         try await peer(.claudeAcceptRevert, prior: "Alpha SUGGESTED.", next: "Alpha.")
         try await assertAll("Alpha.", .open, beta: "Beta.\n\nTyped new.")
     }
