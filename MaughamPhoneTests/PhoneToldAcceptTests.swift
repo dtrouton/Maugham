@@ -442,17 +442,43 @@ final class PhoneToldAcceptTests: XCTestCase {
     }
 
     /// **Review Focus 5.** No readable number is "not at 11": a torn manifest
-    /// and no manifest both write plain. The revert that puts words back too.
+    /// and no manifest both write plain, each on a fresh book and log so the
+    /// accept carries words (the premise, asserted).
     func test_noReadableNumberWritesPlain() async throws {
         try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
         try book.setSchemaVersion(nil)
         let torn = try await phoneAccepts()
+        XCTAssertFalse(torn.changes.isEmpty, "premise: it carries words")
         XCTAssertNil(torn.orderRule, "torn manifest")
 
+        book.remove()
+        book = try PhoneNarrowedBook()
+        try book.writeRegister()
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
         try FileManager.default.removeItem(
             at: book.projectURL.appendingPathComponent(ProjectManifest.fileName))
         let missing = try await phoneAccepts()
+        XCTAssertFalse(missing.changes.isEmpty, "premise: it carries words")
         XCTAssertNil(missing.orderRule, "no manifest")
+    }
+
+    /// **The manifest is faulted in before its number is read**: an evicted
+    /// file reads empty with no error, which would write plain in a book at
+    /// 11. The fake filesystem reports a placeholder; the press asks for the
+    /// download, and the book (at 11, real file) is marked.
+    func test_theManifestIsDownloadedBeforeItsNumberIsRead() async throws {
+        let fs = FakeUbiquitousFileSystem(snapshots: [
+            UbiquitousDownloadSnapshot(status: .notDownloaded), UbiquitousDownloadSnapshot(status: .current),
+        ])
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
+        var w = writer()
+        w.io = CoordinatedFileIO(fileSystem: fs)
+        let fresh = try await book.phoneRead(as: book.denverPhone)
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(fresh, docId: docId).annotations.first { $0.id == suggestionId })
+        let accept = try await w.accept(annotation, verifyingAgainst: fresh)
+        XCTAssertEqual(fs.observedStartCalls, 1, "the manifest was asked for before the read")
+        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
     }
 
     func test_theRevertThatPutsWordsBackIsPlainInABookAtTen() async throws {

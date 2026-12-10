@@ -262,8 +262,8 @@ struct AnnotationWriter: Sendable {
             // comment/query/craftNote: nothing to materialize.
             changes = []
         }
-        // Under the told rule when it carries words (`underTheToldRule`):
-        // `prior` is what this phone's fresh read held, so a Mac edit it had
+        // Under the told rule when it carries words and the book is at schema
+        // 11 (`underTheToldRule`): `prior` is what this phone's fresh read held, so a Mac edit it had
         // not seen is told as one of Maugham's notes, not lost.
         return marked(
             makeLifecycleOp(for: annotation, kind: .claudeAccept, changes: changes, userResponse: nil))
@@ -471,7 +471,8 @@ struct AnnotationWriter: Sendable {
         _ annotation: Annotation, currentParagraph: String? = nil,
         verifyingAgainst loaded: AnnotationLoading.JudgedOps? = nil
     ) async throws -> Op {
-        try await append(makeAccept(
+        await ensureManifestDownloaded()
+        return try await append(makeAccept(
             for: annotation, currentParagraph: currentParagraph,
             verifyingAgainst: loaded))
     }
@@ -568,6 +569,17 @@ struct AnnotationWriter: Sendable {
             op, bookHoldsTheRule: op.changes.isEmpty ? false : bookHoldsTheToldRule())
     }
 
+    /// Faults the manifest in before a press that may be marked reads its
+    /// number (as `ProjectsBrowser.refresh` does): an evicted file reads empty
+    /// with no error, which would write plain in a book at 11. Best-effort; a
+    /// failure leaves the read to say "no number". The sync `make…` builders
+    /// stay sync, so the async entry points below call this first.
+    private func ensureManifestDownloaded() async {
+        let url = projectRoot.appendingPathComponent(ProjectManifest.fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try? await DownloadCoordinator(downloader: io).ensureDownloaded(url)
+    }
+
     /// Whether the book's manifest, on disk now, is at schema 11 or above:
     /// the phone's own coordinated read, the minimal probe of the one field,
     /// never a decode. Unreadable, evicted (reads empty) or numberless is
@@ -591,7 +603,8 @@ struct AnnotationWriter: Sendable {
     func revert(
         _ annotation: Annotation, verifyingAgainst fresh: AnnotationLoading.JudgedOps
     ) async throws -> Op {
-        try await append(makeRevert(for: annotation, verifyingAgainst: fresh))
+        await ensureManifestDownloaded()
+        return try await append(makeRevert(for: annotation, verifyingAgainst: fresh))
     }
 
     /// Full revert of an accepted suggestion. See `makeAcceptRevert`.
@@ -599,7 +612,8 @@ struct AnnotationWriter: Sendable {
     func revertAccept(
         _ annotation: Annotation, acceptOp: Op, currentParagraph: String?
     ) async throws -> Op {
-        try await append(makeAcceptRevert(
+        await ensureManifestDownloaded()
+        return try await append(makeAcceptRevert(
             for: annotation, acceptOp: acceptOp, currentParagraph: currentParagraph))
     }
 
