@@ -104,8 +104,10 @@ final class PhoneToldAcceptSyncTests: XCTestCase {
     /// accept from "Two B." to "Two.". Once everything meets, in either
     /// arrival order and read cold, both Macs show "Two." and one open note
     /// holding "Two A.", and the folder's lines derive the same note through
-    /// Core's notes derivation (the phone's list's; the phone's own judged
-    /// read is pinned in `PhoneToldAcceptTests`).
+    /// Core's `MaughamNotes.derive` over a plain `OpLogStore.load`: every
+    /// line, with no permit partition and no amendments, so it is not the
+    /// phone's judged read (that read, through the phone's own writer, is
+    /// pinned in `PhoneToldAcceptTests`).
     private func revertOverAnUnseenMacEdit(_ arrival: Arrival) async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", prefix: "phone-revert")
         self.rig = rig

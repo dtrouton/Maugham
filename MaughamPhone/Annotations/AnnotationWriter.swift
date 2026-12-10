@@ -459,8 +459,9 @@ struct AnnotationWriter: Sendable {
                 appVersion: appVersion,
                 osVersion: osVersion)
         )
-        // A revert raises no note (by kind); marked, it ends one only where
-        // its `prior` is the chosen words (R9).
+        // Marked, a revert whose `prior` is not the words that stand (the
+        // phone had not seen them) raises a note holding them (plan 4, Task
+        // 4), and it ends one only where its `prior` is the chosen words (R9).
         return marked(op)
     }
 
