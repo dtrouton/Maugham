@@ -75,6 +75,27 @@ final class NarrowingSchemaGateTests: XCTestCase {
         try ProjectManifest.makeEncoder().encode(manifest).write(to: manifestURL)
     }
 
+    /// **Open the book, then put the old number back** as an older Mac's
+    /// save would, mid-session. Since told-not-silent plan 4 the open raises
+    /// every book to `toldSchemaVersion` (`DocumentStore.raiseTheToldGate`,
+    /// pinned in `ToldSchemaGateTests`); this suite pins the narrowing gate,
+    /// its heal and the write door, none of which is about the open, and a
+    /// book below the narrowing number under an open store is now reachable
+    /// only this way. A `ProjectStore` loaded after this holds the old number,
+    /// as one loaded by that older Mac would.
+    private func openAtTheOldNumber(_ version: Int? = nil) async throws -> DocumentStore {
+        // A first load mints what it mints (the project's id) and writes it,
+        // so a store a test loads later writes nothing behind the open store's
+        // back: such a write would be ADOPTED by it, and an adoption lifts the
+        // live number to the told one (`adoptExternalManifest`).
+        _ = try await ProjectStore.load(from: projectURL)
+        let store = try await DocumentStore.open(url: projectURL)
+        try writeManifestSchema(version ?? beforeTheGate)
+        // Taken on now, while no live store is wired, as the presenter would.
+        store.presenterDidChangeSubitem(at: manifestURL)
+        return store
+    }
+
     private func manifestSchemaOnDisk() throws -> Int {
         try ProjectManifest.makeDecoder()
             .decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
@@ -132,7 +153,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// **A demotion raises the number on disk.**
     func test_theFirstNarrowingRaisesTheManifestSchema() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         XCTAssertEqual(try manifestSchemaOnDisk(), beforeTheGate,
                        "an admission narrows nobody")
@@ -149,7 +170,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// event, no record and no half-narrowed book.
     func test_aGateThatCannotBeWrittenRefusesAndWritesNoEvent() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         let eventsBefore = try events().map(\.event)
         let roleBefore = try registry().person(stranger.fingerprint)?.role
@@ -178,7 +199,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// narrows the book exactly as demoting somebody does.
     func test_aNarrowingAdmissionGatesAsWell() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         let doc = try await Document.load(
             url: docURL, actor: .author, session: "s", presenter: nil)
         let docId = doc.docId
@@ -197,7 +218,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// of the records moves, because the gate is about the BOOK.
     func test_thePluralVerbGatesBeforeAnyRecordMoves() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
 
         let moved = try await store.changePermit(
@@ -210,7 +231,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
 
     func test_thePluralVerbRefusesEntirelyWhenTheGateCannotBeWritten() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         let eventsBefore = try events().map(\.event)
         try FileManager.default.removeItem(at: manifestURL)
@@ -232,7 +253,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// register is that a book nobody has narrowed goes on opening everywhere.
     func test_anAdmissionLeavesTheManifestUntouched() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         let before = try manifestBytes()
 
         try await admitStranger(store)
@@ -246,7 +267,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// them is a narrowing and none of them writes a manifest byte.
     func test_theOtherRegistryVerbsLeaveTheManifestUntouched() async throws {
         let mine = beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         let before = try manifestBytes()
 
@@ -263,7 +284,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// number once and then has nothing to do.
     func test_aSecondNarrowingWritesNoManifest() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
         let afterFirst = try manifestBytes()
@@ -280,7 +301,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// reader that can judge — and the number must not come back down.
     func test_promotingBackToTheWholeBookDoesNotUngateTheBook() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
 
@@ -302,7 +323,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// anywhere saying so.
     func test_theNextOrdinaryManifestSaveDoesNotPutTheNumberBack() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         let projectStore = try await ProjectStore.load(from: projectURL)
         projectStore.documentStore = store
         store.projectStore = projectStore
@@ -339,10 +360,10 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// so a store that does not know is not able to lower it.
     func test_aSecondStoreHoldingTheOldNumberCannotPutItBack() async throws {
         beThisMac()
-        let gating = try await DocumentStore.open(url: projectURL)
+        let gating = try await openAtTheOldNumber()
         // Store B: opened BEFORE the narrowing, so its manifest says 8 — the
         // other Mac, in one process.
-        let elsewhere = try await DocumentStore.open(url: projectURL)
+        let elsewhere = try await openAtTheOldNumber()
         let elsewhereProject = try await ProjectStore.load(from: projectURL)
         elsewhereProject.documentStore = elsewhere
         XCTAssertEqual(elsewhereProject.manifest.schemaVersion, beforeTheGate)
@@ -371,7 +392,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// writes EXACTLY the bytes it was handed.
     func test_theWriteDoorChangesNothingInAnUnNarrowedBook() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         let projectStore = try await ProjectStore.load(from: projectURL)
         projectStore.documentStore = store
         store.projectStore = projectStore
@@ -396,7 +417,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// not be lowered by a migration that read the file a moment earlier.
     func test_theLegacyDirectSavePathIsRaiseOnlyToo() async throws {
         beThisMac()
-        let gating = try await DocumentStore.open(url: projectURL)
+        let gating = try await openAtTheOldNumber()
         let unwired = try await ProjectStore.load(from: projectURL)
         XCTAssertNil(unwired.documentStore, "the state `load` leaves it in")
         XCTAssertEqual(unwired.manifest.schemaVersion, beforeTheGate)
@@ -429,7 +450,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// writes exactly what it wrote before round 1 — its own number.
     func test_theDoorNeverStampsANumberThisBuildCannotReopen() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         let projectStore = try await ProjectStore.load(from: projectURL)
         projectStore.documentStore = store
         store.projectStore = projectStore
@@ -488,7 +509,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// signed events by every P3 Mac, so any of them can re-assert the gate.
     func test_aNarrowedBookBelowTheGateIsHealed() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
         // iCloud's conflict pick, or a pre-fix Mac: the number goes back.
@@ -507,7 +528,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// may write what.
     func test_anAdmittedButUnNarrowedBookIsNotHealed() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         let before = try manifestBytes()
 
@@ -521,7 +542,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// in at all has nobody to narrow.
     func test_aRegisterlessBookIsNotHealed() async throws {
         // No `beThisMac()`: nothing writes a record, so there is no register.
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         let before = try manifestBytes()
 
         await store.healTheSchemaGateIfNarrowed()
@@ -534,7 +555,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// the sharpest version of that: it logs and carries on.
     func test_theHealNeverThrows() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
         try FileManager.default.removeItem(at: manifestURL)
@@ -549,7 +570,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// no conflict backup and no presenter churn on every open.
     func test_theHealWritesNothingWhenTheBookIsAlreadyGated() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try await admitStranger(store)
         _ = try await store.changePermit(person: stranger.fingerprint, to: .reviewer)
         let before = try manifestBytes()
@@ -565,7 +586,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// admission is the arm nothing pinned.
     func test_aNarrowingAdmissionThatCannotBeGatedRefusesAsAnAdmission() async throws {
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber()
         try FileManager.default.removeItem(at: manifestURL)
 
         do {
@@ -593,9 +614,8 @@ final class NarrowingSchemaGateTests: XCTestCase {
     /// 10 (`ProjectManifest.encodeForDisk`).
     func test_narrowingASchemaNineBookWithNoV10ContentLeavesItAtNine() async throws {
         XCTAssertEqual(ProjectManifest.narrowingSchemaVersion, 9)
-        try writeManifestSchema(9)
         beThisMac()
-        let store = try await DocumentStore.open(url: projectURL)
+        let store = try await openAtTheOldNumber(9)
         let projectStore = try await ProjectStore.load(from: projectURL)
         projectStore.documentStore = store
         store.projectStore = projectStore

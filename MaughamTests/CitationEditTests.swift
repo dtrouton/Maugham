@@ -22,16 +22,19 @@ final class CitationEditTests: XCTestCase {
 
     private func makeNovel(onDiskSchema: Int? = nil) async throws -> (URL, ProjectStore, DocumentStore) {
         let url = try await ProjectFactory.createNovelProject(named: "Cite", in: temp.url)
+        let store = try await ProjectStore.load(from: url)
+        let ds = try await DocumentStore.open(url: url)
+        store.documentStore = ds
         if let onDiskSchema {
+            // Since told-not-silent plan 4 the open raises every book to the
+            // told number, so a lower one on disk under an open store is an
+            // older Mac's save landing afterwards: written after the open.
             // A book written by an older build: the factory writes this build's number.
             let file = url.appendingPathComponent(ProjectManifest.fileName)
             var m = try ProjectManifest.makeDecoder().decode(ProjectManifest.self, from: Data(contentsOf: file))
             m.schemaVersion = onDiskSchema
             try ProjectManifest.makeEncoder().encode(m).write(to: file)
         }
-        let store = try await ProjectStore.load(from: url)
-        let ds = try await DocumentStore.open(url: url)
-        store.documentStore = ds
         return (url, store, ds)
     }
 

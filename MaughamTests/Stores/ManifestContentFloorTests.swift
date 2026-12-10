@@ -19,6 +19,10 @@ final class ManifestContentFloorTests: XCTestCase {
     override func setUp() async throws {
         let (dir, _) = try makeTestProject(prefix: "FLOOR", initialMd: "Hello.\n")
         projectURL = dir
+        try writeSchema9()
+    }
+
+    private func writeSchema9() throws {
         var manifest = try ProjectManifest.makeDecoder()
             .decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
         manifest.schemaVersion = 9
@@ -39,7 +43,17 @@ final class ManifestContentFloorTests: XCTestCase {
     }
 
     func test_aProfileSavedThroughTheCoordinatedDoorReachesDiskAtTen() async throws {
+        // A first load mints the project's id and writes it, so the load below
+        // writes nothing an open store could adopt (an adoption lifts the live
+        // number to the told one).
+        _ = try await ProjectStore.load(from: projectURL)
         let store = try await DocumentStore.open(url: projectURL)
+        // The open raises every book to the told number (told-not-silent
+        // plan 4); this pins the save door's content floor, so the book goes
+        // back to 9 as an older Mac's save would, taken on before any live
+        // store is wired.
+        try writeSchema9()
+        store.presenterDidChangeSubitem(at: manifestURL)
         let projectStore = try await ProjectStore.load(from: projectURL)
         projectStore.documentStore = store
         store.projectStore = projectStore

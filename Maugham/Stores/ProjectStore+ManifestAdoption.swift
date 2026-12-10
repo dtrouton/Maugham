@@ -63,6 +63,13 @@ extension ProjectStore {
     /// (`writeManifest`'s raise-only door, the narrowing gate), and an incoming
     /// lower number is the heal's to answer.
     ///
+    /// **And it is never below the told number** (told-not-silent plan 4,
+    /// Task 2). An older Mac's save lands a 10 on a book this Mac raised to
+    /// 11; the adopted copy keeps `ProjectManifest.toldSchemaVersion`, so
+    /// this Mac's own next save puts 11 back. Nothing is written here: one
+    /// adoption costs at most one write, at this Mac's next save, and the two
+    /// Macs do not loop.
+    ///
     /// Its one caller, `DocumentStore.handleManifestChanged`, has already
     /// refused a manifest from a later build (`decodeGuardingSchema`); a new
     /// caller must do the same, because nothing here checks the number.
@@ -70,7 +77,9 @@ extension ProjectStore {
         let previous = manifest
         let overUnsavedChange = !Self.sameIgnoringSchema(previous, settledManifest)
         var adopted = incoming
-        adopted.schemaVersion = max(incoming.schemaVersion, previous.schemaVersion)
+        adopted.schemaVersion = max(
+            incoming.schemaVersion, previous.schemaVersion,
+            ProjectManifest.toldSchemaVersion)
         manifest = adopted
         settledManifest = adopted
         let delta = refreshWordCounts(from: previous.structure, to: adopted.structure)

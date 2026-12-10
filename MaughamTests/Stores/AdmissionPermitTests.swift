@@ -75,6 +75,9 @@ final class AdmissionPermitTests: XCTestCase {
     private func manifestBytes() throws -> Data { try Data(contentsOf: manifestURL) }
 
     /// A book written by an older build, so the gate has something to do.
+    /// Called AFTER the open: since told-not-silent plan 4 the open raises
+    /// every book to `toldSchemaVersion`, so a book below the narrowing
+    /// number under an open store is one an older Mac's save lowered.
     private func manifestFromAnOlderBuild() throws {
         var manifest = try ProjectManifest.makeDecoder()
             .decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
@@ -163,8 +166,8 @@ final class AdmissionPermitTests: XCTestCase {
 
     func test_admittingAReviewerWritesTheRungTheSnapshotAndTheGate() async throws {
         beThisMac()
-        try manifestFromAnOlderBuild()
         let store = try await DocumentStore.open(url: projectURL)
+        try manifestFromAnOlderBuild()
         try await writeStrangerFile(docId: try await docId(), opIds: ["02"])
 
         _ = try await store.admit(
@@ -204,8 +207,8 @@ final class AdmissionPermitTests: XCTestCase {
     /// this one, and the default the sheet opens on still is.
     func test_anAdmissionOfAnAuthorOfTheWholeBookPaysForNothing() async throws {
         beThisMac()
-        try manifestFromAnOlderBuild()
         let store = try await DocumentStore.open(url: projectURL)
+        try manifestFromAnOlderBuild()
         let piece = try await docId()
         try await writeStrangerFile(docId: piece, opIds: ["02"])
         let before = try manifestBytes()
@@ -348,8 +351,8 @@ final class AdmissionPermitTests: XCTestCase {
     /// throws, and an act that swept would fail here. It succeeds.
     func test_anAdmitOverAStandingPersonSweepsNothingAndGatesNothing() async throws {
         beThisMac()
-        try manifestFromAnOlderBuild()
         let store = try await DocumentStore.open(url: projectURL)
+        try manifestFromAnOlderBuild()
         let piece = try await docId()
         _ = try await store.admit(
             device: stranger.fingerprint, label: "Sam", ownName: "Sam’s Mac")
@@ -380,8 +383,8 @@ final class AdmissionPermitTests: XCTestCase {
     /// same unreadable folder with nothing written.
     func test_theSameNarrowingOverAStrangerStillSweepsAndRefusesLoudly() async throws {
         beThisMac()
-        try manifestFromAnOlderBuild()
         let store = try await DocumentStore.open(url: projectURL)
+        try manifestFromAnOlderBuild()
         let before = try manifestBytes()
         try makeTheWholeBookSweepRefuse(docId: try await docId())
 
@@ -413,8 +416,8 @@ final class AdmissionPermitTests: XCTestCase {
         async throws
     {
         beThisMac()
-        try manifestFromAnOlderBuild()
         let store = try await DocumentStore.open(url: projectURL)
+        try manifestFromAnOlderBuild()
         let piece = try await docId()
         try await writeStrangerFile(docId: piece, opIds: ["02"])
         _ = try await store.admit(
@@ -446,8 +449,8 @@ final class AdmissionPermitTests: XCTestCase {
     /// an author of the whole book, and the manifest is byte-identical.
     func test_aRememberedAdmissionIsABookAuthorAndGatesNothing() async throws {
         beThisMac()
-        try manifestFromAnOlderBuild()
         let store = try await DocumentStore.open(url: projectURL)
+        try manifestFromAnOlderBuild()
         try await writeStrangerFile(docId: try await docId(), opIds: ["02"])
         memory.remember(
             stranger.fingerprint, label: "Sam", ownName: "Sam’s Mac",
@@ -1502,8 +1505,8 @@ final class AdmissionPermitTests: XCTestCase {
     /// gate are owed, and neither is taken.
     func test_theresignVerbWritesARecordAndNoEventAndGatesNothing() async throws {
         beThisMac()
-        try manifestFromAnOlderBuild()
         let store = try await DocumentStore.open(url: projectURL)
+        try manifestFromAnOlderBuild()
         try await writeStrangerFile(docId: try await docId(), opIds: ["02"])
         _ = try await store.admit(
             device: stranger.fingerprint, label: "Sam", ownName: "Sam’s Mac")

@@ -67,6 +67,9 @@ final class StructuralVerbCensusTests: XCTestCase {
             "writes the disk manifest it just read, raised; not the window's copy",
         "DocumentStore.swift: healTheSchemaGateIfNarrowed":
             "writes the disk manifest it just read, raised; not the window's copy",
+        // The told gate (plan 4, Task 2): the heal's shape, raised to 11.
+        "DocumentStore.swift: raiseTheToldGate":
+            "writes the disk manifest it just read, raised; not the window's copy",
         // Write: a design proposal's own backup manifest (its private static
         // `writeManifest(_:at:)`), not the project's.
         "ProposalPromotion.swift: approve":

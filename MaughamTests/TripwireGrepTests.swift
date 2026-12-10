@@ -12352,6 +12352,12 @@ final class TripwireGrepTests: XCTestCase {
     ///   `StatementAdoption`'s `< 4` migration stamps the statements schema
     ///   (4), and a new book takes the init default. Anything else is a
     ///   number written without the raise-only rule.
+    /// - `toldSchemaVersion` ASSIGNMENT — the told gate's live-store raise
+    ///   (`DocumentStore.keepTheLiveStoreAtTheToldNumber`, told-not-silent
+    ///   plan 4 Task 2; the disk half goes through `raising`, and adoption's
+    ///   stamp is a `max`). A second one is a number written without the
+    ///   raise-only rule; a missing one leaves a store loaded at 10 to write
+    ///   10 over a book the open raised.
     /// - `sendHeldWordsToInbox` — §7.4's held-line door. One production
     ///   caller: History's held row, where the sentence and the control sit
     ///   together.
@@ -12396,6 +12402,9 @@ final class TripwireGrepTests: XCTestCase {
         "schemaVersion = ProjectManifest.currentSchemaVersion": [:],
         "schemaVersion = ProjectManifest.narrowingSchemaVersion": [
             "type:DocumentStore": 2,
+        ],
+        "schemaVersion = ProjectManifest.toldSchemaVersion": [
+            "type:DocumentStore": 1,
         ],
         "documentStore.sendHeldWordsToInbox(": ["type:HistoryPaneVerbs": 1],
         "settleWordCount(": [

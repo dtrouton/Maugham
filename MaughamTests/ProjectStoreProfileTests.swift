@@ -31,6 +31,10 @@ final class ProjectStoreProfileTests: XCTestCase {
         let store = try await ProjectStore.load(from: url)
         let ds = try await DocumentStore.open(url: url)
         store.documentStore = ds
+        // Since told-not-silent plan 4 the open raises every book to the told
+        // number; this suite pins the save door's content floor, not the open,
+        // so the book is put back at 9 as an older Mac's save would.
+        try Self.lowerToSchema9(url)
         return (url, store, ds)
     }
 

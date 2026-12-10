@@ -748,6 +748,14 @@ public final class DocumentStore {
         // the first view that asks finds it warm (P3c Task 2).
         await store.postureOpened()
 
+        // **The told gate** (told-not-silent plan 4, Task 2): the book is
+        // raised to `ProjectManifest.toldSchemaVersion` before the open
+        // returns, so no told-rule line reaches disk in a book an older build
+        // could still open and reorder silently. Awaited, unlike the
+        // narrowing heal below; never throws (`raiseTheToldGate`). After the
+        // registry presence, which writes first by its own contract.
+        await store.raiseTheToldGate()
+
         // Project-open seal maintenance (ADR 0016 / growth spec §5.2): rotate
         // any of THIS Mac's oversized per-doc tails (e.g. grown while another
         // app instance crashed before close, or a crash-window leftover).
@@ -1429,6 +1437,77 @@ public final class DocumentStore {
         } catch {
             documentStoreLog.error(
                 "Could not raise the manifest schema of a narrowed book at \(projectURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// **A book this build opens is raised to the told rule's number**
+    /// (told-not-silent plan 4, Task 2).
+    ///
+    /// An older build does not know order rule 3: in a book whose log holds
+    /// told-rule lines it would reorder paragraphs silently, which is the
+    /// loss the rule exists to say out loud. `decodeGuardingSchema` already
+    /// makes an older build refuse a manifest above its own number, so the
+    /// whole gate is putting `ProjectManifest.toldSchemaVersion` on disk
+    /// before this build writes anything the rule governs.
+    ///
+    /// `healTheSchemaGateIfNarrowed`'s shape with no register question: every
+    /// book this build opens is one a told-rule build has opened. If the
+    /// number on disk is readable and below the told number the manifest is
+    /// written back through the store's own coordinated door, raised by
+    /// `ProjectManifest.raising` and changed in nothing else. A book already
+    /// at the number costs one minimal read and no write.
+    ///
+    /// **Awaited by the open, before it returns** — unlike the heal. A
+    /// told-rule line must not reach disk in a book whose gate is not yet
+    /// written, and the first `Document.load` comes after the open.
+    ///
+    /// **It never fails an open and it never throws.** A manifest with no
+    /// readable number (a torn write, mid-sync) is left exactly as it is; a
+    /// write the disk refuses is logged. Either way the book opens and the
+    /// next open tries again.
+    ///
+    /// On both paths the live store, where one is wired, is lifted to the
+    /// number too (`keepTheLiveStoreAtTheToldNumber`), so its next save
+    /// carries it.
+    func raiseTheToldGate() async {
+        defer { keepTheLiveStoreAtTheToldNumber() }
+        let manifestURL = projectURL.appendingPathComponent(ProjectManifest.fileName)
+        guard let onDisk = ProjectManifest.schemaVersion(ofFileAt: manifestURL) else {
+            documentStoreLog.info(
+                "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: its schema number could not be read")
+            return
+        }
+        guard onDisk < ProjectManifest.toldSchemaVersion else { return }
+        do {
+            // The same door as every other save: coordinated, the echo
+            // stamped, the shadow following. Its own raise-only rule is a
+            // no-op here, since these bytes already carry the higher number.
+            let data = try await readManifest()
+            try await writeManifest(
+                ProjectManifest.raising(
+                    data, toAtLeast: ProjectManifest.toldSchemaVersion))
+            documentStoreLog.info(
+                "Raised the manifest schema from \(onDisk, privacy: .public) to \(ProjectManifest.toldSchemaVersion, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public)")
+        } catch {
+            documentStoreLog.error(
+                "Could not raise the manifest schema to \(ProjectManifest.toldSchemaVersion, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// **The live store holds at least the told number** (plan 4, Task 2).
+    ///
+    /// `ProjectStore` re-encodes its own copy on every structural save and
+    /// `schemaVersion` is a decoded field carried through that round trip, so
+    /// a raise written behind its back would be undone by the next save the
+    /// moment the disk said less (`gateOldBuildsOut`'s reason, for 9). Called
+    /// by `raiseTheToldGate` and by `ProjectSession.open` once the two stores
+    /// are wired — the session loads its `ProjectStore` before this store
+    /// opens, so at the open's own raise there is nobody wired to tell.
+    /// Never downwards: a live number above this build's is a newer build's.
+    func keepTheLiveStoreAtTheToldNumber() {
+        if let live = projectStore,
+           live.manifest.schemaVersion < ProjectManifest.toldSchemaVersion {
+            live.manifest.schemaVersion = ProjectManifest.toldSchemaVersion
         }
     }
 
