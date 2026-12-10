@@ -202,8 +202,10 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     /// with no v10 content still leaves it open to a v0.42 Mac.
     ///
     /// 11 is the told rule (told-not-silent, plan 4): a build that knows order
-    /// rule 3 has opened the book, and an older build must refuse it rather
-    /// than reorder paragraphs silently. An existing book is raised to 11 at
+    /// rule 3 has opened the book, and an older build must refuse it because
+    /// it ignores Maugham's notes and, where one version was typed on top of
+    /// another but saved first, shows a different page from a new build. An
+    /// existing book is raised to 11 at
     /// open by the Mac and not by content — `contentSchemaFloor` is unchanged,
     /// so no content makes a book 11. It is a paired Mac + phone release.
     public static let currentSchemaVersion = 11

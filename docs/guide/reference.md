@@ -149,6 +149,8 @@ The on-disk filenames have a numeric prefix (`01-chapter-1.md`) so manuscripts s
 
 ## Updates
 
+**Update every Mac and your iPhone together.** The first time a Mac on the newest version opens a book, it marks the book as needing it. An older Mac then won't open that book: its window says *This project was created by a newer version of Maugham. Update Maugham to open it.* An older iPhone simply stops listing the book, with no message, until it is updated. Nothing is lost by waiting.
+
 Maugham looks for a new version a minute after it opens, then every six hours, and also when the Mac wakes or you switch back to Maugham if one is due, and downloads it in the background. To look now, choose **Maugham → Check for Updates…**. (If that window comes back by itself when Maugham reopens, it doesn't check until you click **Check Now**.) While it's working, the menu item says what it's doing: *Checking for Updates…*, *Downloading Update…*, *Install Update…* once one is ready, then *Installing…*.
 
 When an update is ready, a banner across the top of the project window says *Maugham <version> is ready*:

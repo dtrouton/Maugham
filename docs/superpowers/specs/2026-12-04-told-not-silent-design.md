@@ -1,6 +1,6 @@
 # Told, not silent: sync that never quietly takes words off the page
 
-Status: every decision in it is Denver's, taken one at a time on 2026-12-04; the document as a whole awaits his read. Part 6 (the test) is built, and Parts 1 and 2 are built on the Mac (2026-12-05, branch `claude/told-not-silent-p2`; see "Built 2026-12-05 (plan 2)" below). *As built 2026-12-09:* the phone's list and Keep This, the phone's Accept under the told rule, and Claude reading the notes are built too (see "Built 2026-12-09 (plan 3)" below). The update gate and Parts 3, 4 and 5 are not. Nothing has shipped. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
+Status: every decision in it is Denver's, taken one at a time on 2026-12-04; the document as a whole awaits his read. Part 6 (the test) is built, and Parts 1 and 2 are built on the Mac (2026-12-05, branch `claude/told-not-silent-p2`; see "Built 2026-12-05 (plan 2)" below). *As built 2026-12-09:* the phone's list and Keep This, the phone's Accept under the told rule, and Claude reading the notes are built too (see "Built 2026-12-09 (plan 3)" below). *As built 2026-12-10:* the update gate and the phone under it are built too (see "Built 2026-12-10 (plan 4)" below). Parts 3, 4 and 5 are not. Nothing has shipped. It implements RULING-69 to RULING-73 (ruled 2026-12-04) and replaces the re-mint reconciling on `claude/hardening-2026-11-30c`. Background: `docs/superpowers/notes/2026-12-04-batch3-paragraph-order-handoff.md`.
 
 ## Why
 
@@ -209,11 +209,12 @@ Notes from Part 2 should therefore be rare, and a book's To resolve will not fil
 ## Older builds and the phone
 
 - An older build ignores worked-out notes: it shows the same page with no note. Nothing it writes is wrong.
-  - *Corrected 2026-12-05:* not always the same page. Where one version was typed on top of the other but saved first (the amended RULING-70), this build shows the version typed on top and an older build shows the one saved later. The update gate (decision 1, not built) is what closes this.
+  - *Corrected 2026-12-05:* not always the same page. Where one version was typed on top of the other but saved first (the amended RULING-70), this build shows the version typed on top and an older build shows the one saved later. The update gate (decision 1, built 2026-12-10) is what closes this.
 - The answer reuses an existing line kind (Part 1). The paired phone release comes from the update gate (decision 1), not from the notes.
 - The phone derives through Core, so it shows the notes once on this build; what it may answer is decision 4.
   - *As built 2026-12-05:* the notes are worked out in Core, but the phone does not show them yet; its list and Keep This are a later plan. The phone's own edits carry no rule number, so a phone Accept that replaces an unsynced Mac edit is still silent until the phone writes under the new rule.
   - *As built 2026-12-09:* the phone shows the notes, answers them with Keep This and Reopen, and its Accept and reverts write under the rule, so that Accept raises a note. Until the update gate and paired release, a phone or Mac on an older build still ignores the notes, and an older phone's Accept is still silent.
+  - *As built 2026-12-10 (plan 4):* the gate is built. Once a new Mac has opened a book it is at schema 11; an older Mac refuses it and an older phone no longer lists it. The phone writes under the rule only in a book at 11.
 
 ## Decided by Denver, 2026-12-04
 
@@ -254,8 +255,8 @@ Each put to him with a recommendation; he answered "go" to all.
 Four things put to him together after plan 3, each with a recommendation; he answered "go".
 
 - Plan 3 is merged into the hardening branch (local).
-- **The update gate and the phone.** The phone writes under the new rule only in a book already at schema 11, that is, one a new Mac has opened. In a book only old Macs have opened it writes as it did before, so it raises no note an old Mac cannot show. *Not built; it is built with the gate.*
-- **A phone Reopen & Revert over a Mac edit it had not seen raises a note** holding the Mac's words, as its Accept does. *Not built; a follow-up, with the gate.*
+- **The update gate and the phone.** The phone writes under the new rule only in a book already at schema 11, that is, one a new Mac has opened. In a book only old Macs have opened it writes as it did before, so it raises no note an old Mac cannot show. *Built 2026-12-10 (plan 4, Task 3).*
+- **A phone Reopen & Revert over a Mac edit it had not seen raises a note** holding the Mac's words, as its Accept does. *Built 2026-12-10 (plan 4, Task 4).*
 - **The quiet line says "devices", not "Macs"**, since one of the two can be the phone: "A paragraph here was changed on two devices. One version is waiting." and the plural to match. *Built 2026-12-09.*
 
 ## Built 2026-12-09 (plan 3)
@@ -283,4 +284,27 @@ The phone and Claude, on branch `claude/told-not-silent-p3`. Plan: `docs/superpo
 - **The phone's revert reads the paragraph at the press**, as its Accept does (#153 S4): its plan and `prior` come from a judged read taken when Reopen & Revert is pressed, and the drift confirm asks that read, not the detail screen's snapshot (`PhoneToldAcceptTests.test_theRevertsPriorIsWhatIsOnDiskAtPressTime`). Left for Denver: a revert raises no note by its kind, so a phone revert pressed before a Mac edit to the paragraph has arrived, the edit saved first, puts the pre-accept words over it with no note, the edit only in History (saved after the revert, the Mac's typing is told as usual); whether a revert whose `prior` is not the standing text should raise one is his question.
 - **The phone marks a line only when it carries words.** As built, every phone Accept was marked, a status-only accept and a comment's Mark answered included, and so was the reopen-only revert, while a Reject was not; the reason given for the Reject (marking would turn an old log into a step-2 log) held for all of them. Now one rule (`AnnotationWriter.underTheToldRule`): a line with words is marked, a line with none is not (`PhoneToldAcceptTests.test_aLineIsMarkedOnlyWhenItCarriesWords`). The Mac marks its wordless lines; the phone, which runs ahead of its Macs, does not.
 
-**Still left:** Use The Other on the phone (decision 4: a later phone release); Keep Both (Part 4); a signal on the phone's reading screen; the update gate and the paired release (decision 1), with the message a too-new project needs on the phone; Parts 3, 4 and 5.
+**Still left:** Use The Other on the phone (decision 4: a later phone release); Keep Both (Part 4); a signal on the phone's reading screen; the update gate and the paired release (decision 1; the gate is built 2026-12-10, the message a too-new project needs on the phone is not, see plan 4 below); Parts 3, 4 and 5.
+
+## Built 2026-12-10 (plan 4)
+
+The update gate, the phone under it, and the revert that tells. On branch `claude/told-not-silent-p4`, from the hardening branch. Plan: `docs/superpowers/plans/2026-12-10-told-not-silent-p4-the-update-gate.md`. Parts 3, 4 and 5 are not built.
+
+**What it does.** The project's schema number is 11 (`ProjectManifest.currentSchemaVersion`, and `toldSchemaVersion` for the told rule). A new Mac raises a book to 11 when it opens it (`DocumentStore.raiseTheToldGate`), never throws if it cannot, and keeps its live copy of the number at 11 so a later structural save writes 11 even after adopting a manifest from an older Mac. Content does not raise it: only the open. The phone writes under the told rule only in a book whose manifest, read at the press, says 11 or above; a book at 10, a lowered one, or one whose number it cannot read gets the plain line it wrote before (it downloads the manifest first, so an evicted file does not read as "no number"). A phone Accept or Reopen & Revert that carries no words is not marked either way (as before). A Mac's Accept and Revert now save unsaved typing first, as Use The Other does, so History gains a typing line before them; without it the press recorded the writer's own accepted words as a replaced version (found in review; the Accept had the same flaw since plan 2).
+
+**What a revert does now.** A revert (Reopen & Revert, Mac or phone) whose device had not seen the words that stand raises a note holding those words; one that had seen them raises none. It is one fold, so it applies to a Mac's revert as the phone's.
+
+**What an older build shows** (read from the code of 0.49.5 and the released phone, 2026-12-10; nothing in this plan changes it, and it cannot be changed):
+- *An older Mac,* opening a book at 11, shows in the project window: "This project was created by a newer version of Maugham. Update Maugham to open it." (the underlying error says "This project was created by a newer version of Maugham (format 11; this build supports 10). Update Maugham to open it.").
+- *An older iPhone* does not list the book. Its list reads each manifest and a refused one goes to a per-project failure that no row shows, so the book is simply absent until the phone is updated. There is no message (the message a too-new project needs on the phone, named "still left" under plan 3, is not built).
+- An older Mac that already has the book open keeps writing until it is relaunched, and its next structural save can lower the number until a new build opens the book again (decision 1's terms); the code that handles an old order line after new-style lines stays for that reason.
+
+**Also fixed on this branch, in the release.** Accepting a suggestion writes only where the quoted words still stand exactly, never into a near-match (#169, RULING-5): after the writer changed "key" to "map", a suggestion "key" to "latch" used to produce "Mara latcheps the brass map."; and Claude's suggestion and comment tool refuses a quote that is not in the paragraph.
+
+**Calls made during the build, for Denver to confirm** (the build's controller made these; none is a ruling of his):
+- **A revert that replaces unseen standing words always raises a fresh open note**, even where an earlier, already-answered note held the same words. Its id differs from the old note's, so the earlier answer does not settle it. If wrong: a note he already answered Keep This on comes back once, as a new note, after such a revert. (A skip where an open note already held the words was tried first and hid words behind an answered note.)
+- **A revert is always applied**, even where the standing version may have been typed after it by a device whose clock runs behind. No words are lost: a note holds them. A narrower rule exists if he wants RULING-70's letter (the typed-on-top exception asked of a revert); it costs one condition in the fold, and a revert to words the standing version was typed on top of would then stay off the page.
+- **Task 4 applies to a Mac's revert as well as the phone's** (the fold is one, RULING-69). He approved it for the phone and was told about the Mac.
+- **A phone revert whose read has no paragraph** writes an empty `prior`, so it raises a note holding the standing words. If the read only lacked the paragraph for a moment, that is one extra note.
+- **A revert to empty text records nothing** (the existing rule that a change that removes words is RULING-68's), so unseen words can still leave in that one narrow case.
+- **An Accept or Revert pressed over pending typing writes that typing as its own History line first**, even when the press is then refused.

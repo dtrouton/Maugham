@@ -45,6 +45,8 @@ If Maugham has already applied a suggestion's change and it is still in the text
 
 This happens when another device archived or stetted the suggestion just after you accepted it and you then reopened it, and, almost always, when restoring a checkpoint with **Revert here…** or rewinding the document brought the change back. The same goes for a suggestion that replaces a whole paragraph when you had already typed the paragraph the way the suggestion reads.
 
+Accept writes only where the words the suggestion quotes still stand exactly. If you have since changed them, Accept leaves the text alone and says the passage has changed since, rather than landing on a near-match.
+
 A suggestion for part of a paragraph that you typed in yourself, and never accepted, is different: Accept applies it as written, on top of what you typed. ⌘Z on such an Accept reopens the suggestion and leaves the text as it is; **Revert** still puts back the words from before the accept, and on an accept you made by typing it reopens the suggestion and leaves your text.
 
 ### Notes on tables and pictures
