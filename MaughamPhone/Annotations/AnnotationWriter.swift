@@ -64,6 +64,8 @@ struct AnnotationWriter: Sendable {
     /// loudly; the throws-test flips it off to exercise the thrown error without
     /// aborting the test process.
     var assertOnMalformed: Bool = true
+    /// The phone's coordinated read, for the manifest's number at the press.
+    var io: CoordinatedFileIO = .live
 
     /// The op's `device`, and the slug its stream is named for. Derived from
     /// the identity rather than passed beside it: two spellings of this phone's
@@ -263,7 +265,7 @@ struct AnnotationWriter: Sendable {
         // Under the told rule when it carries words (`underTheToldRule`):
         // `prior` is what this phone's fresh read held, so a Mac edit it had
         // not seen is told as one of Maugham's notes, not lost.
-        return Self.underTheToldRule(
+        return marked(
             makeLifecycleOp(for: annotation, kind: .claudeAccept, changes: changes, userResponse: nil))
     }
 
@@ -459,7 +461,7 @@ struct AnnotationWriter: Sendable {
         )
         // A revert raises no note (by kind); marked, it ends one only where
         // its `prior` is the chosen words (R9).
-        return Self.underTheToldRule(op)
+        return marked(op)
     }
 
     // MARK: - Build + coordinated append
@@ -521,7 +523,7 @@ struct AnnotationWriter: Sendable {
             return try makeAcceptRevert(
                 for: annotation, acceptOp: accept, currentParagraph: currentParagraph)
         case .reopenOnly:
-            return Self.underTheToldRule(makeLifecycleOp(
+            return marked(makeLifecycleOp(
                 for: annotation, kind: .claudeAcceptRevert, changes: [], userResponse: nil))
         }
     }
@@ -542,17 +544,39 @@ struct AnnotationWriter: Sendable {
         return try makeRevert(for: annotation, in: fresh.ops, currentParagraph: live)
     }
 
-    /// **The phone marks a line only when it carries words** (whole-branch
-    /// review, T5 M1; the controller's ruling): a line with `changes` goes
-    /// through `Op.markedStepTwo()` (order rule 3, no marks: the phone writes
-    /// into paragraphs it read, mints none and removes none), as the Mac's
-    /// do, so the fold can judge what it replaced. A wordless line (a
-    /// status-only accept, a comment's Mark answered, a reopen-only revert, a
-    /// reject, an archive, a stet) has nothing to judge and is written plain:
-    /// marking it would make a log no newer build has written a step-2 log.
-    /// Every phone line that may carry words asks this, and nothing else.
-    static func underTheToldRule(_ op: Op) -> Op {
-        op.changes.isEmpty ? op : op.markedStepTwo()
+    /// **The phone marks a line only when it carries words, and only in a
+    /// book at schema 11** (whole-branch review, T5 M1; told-not-silent plan 4,
+    /// Task 3). A line with `changes` goes through `Op.markedStepTwo()` (order
+    /// rule 3, no marks: the phone writes into paragraphs it read, mints none
+    /// and removes none), as the Mac's do, so the fold can judge what it
+    /// replaced. A wordless line (a status-only accept, a comment's Mark
+    /// answered, a reopen-only revert, a reject, an archive, a stet) has
+    /// nothing to judge and is written plain: marking it would make a log no
+    /// newer build has written a step-2 log. And in a book not yet raised to
+    /// 11 (no told-rule Mac has opened it, or the number cannot be read) even
+    /// a line with words is written plain: an old Mac that opens that book
+    /// would meet a line it cannot judge. Every phone line that may carry
+    /// words asks this, and nothing else.
+    static func underTheToldRule(_ op: Op, bookHoldsTheRule: Bool) -> Op {
+        op.changes.isEmpty || !bookHoldsTheRule ? op : op.markedStepTwo()
+    }
+
+    /// `underTheToldRule` for this writer's book; the number is read at the
+    /// press, and only for a line that carries words.
+    private func marked(_ op: Op) -> Op {
+        Self.underTheToldRule(
+            op, bookHoldsTheRule: op.changes.isEmpty ? false : bookHoldsTheToldRule())
+    }
+
+    /// Whether the book's manifest, on disk now, is at schema 11 or above:
+    /// the phone's own coordinated read, the minimal probe of the one field,
+    /// never a decode. Unreadable, evicted (reads empty) or numberless is
+    /// "does not hold the rule". The phone writes no manifest and raises
+    /// nothing.
+    private func bookHoldsTheToldRule() -> Bool {
+        let url = projectRoot.appendingPathComponent(ProjectManifest.fileName)
+        let number = (try? io.coordinatedRead(at: url)).flatMap(ProjectManifest.schemaVersion(of:))
+        return ProjectManifest.holdsTheToldRule(schemaVersion: number)
     }
 
     /// The accept Reopen & Revert takes back and the drift confirm reads —

@@ -311,6 +311,103 @@ final class PhoneToldAcceptTests: XCTestCase {
         XCTAssertEqual(reopened.suggestedText, "Two B.")
     }
 
+    // MARK: - The book's number (told-not-silent plan 4, Task 3)
+
+    private func openingAndSuggestion() -> [Op] {
+        [mac("01B000000000000000000000A1", .bootstrap, at: 1, [("qqqq", nil, "Two.")],
+             seq: ["qqqq"], created: ["qqqq"]),
+         suggestion()]
+    }
+
+    /// **In a book at 10 the phone's Accept is plain**: no order rule, so a Mac
+    /// deriving the log sees no note from it.
+    func test_inABookAtTenAnAcceptThatCarriesWordsIsPlain() async throws {
+        try book.setSchemaVersion(10)
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
+        let accept = try await phoneAccepts()
+        XCTAssertFalse(accept.changes.isEmpty, "premise: it carries words")
+        XCTAssertNil(accept.orderRule)
+        let macEdit = mac("01B000000000000000000000A3", .typingBurst, at: 3, [("qqqq", "Two.", "Two A.")])
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion() + [macEdit])
+        let notes = try await macNotes()
+        XCTAssertEqual(notes, [], "no note: nothing was marked")
+    }
+
+    /// A book at 11 marks, as before.
+    func test_inABookAtElevenTheAcceptIsMarked() async throws {
+        try book.setSchemaVersion(11)
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
+        let accept = try await phoneAccepts()
+        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
+    }
+
+    /// And at a number above 11 (a later build raised it).
+    func test_inABookAboveElevenTheAcceptIsMarked() async throws {
+        try book.setSchemaVersion(12)
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
+        let accept = try await phoneAccepts()
+        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
+    }
+
+    /// **Review Focus 3.** A book an old Mac's save lowered to 10, whose log
+    /// already holds a told-rule Mac line and an open note: the phone still
+    /// lists the note, and its own Accept is plain.
+    func test_aLoweredBookStillShowsItsNoteAndTheAcceptIsPlain() async throws {
+        let opening = openingAndSuggestion()
+        let other = Op(opId: "01B000000000000000000000A5", docId: docId,
+                       at: Date(timeIntervalSince1970: 2.5),
+                       device: book.root.author.deviceId, session: "s", kind: .claudeSuggestion,
+                       changes: [.init(paragraphId: "qqqq", prior: "Two.", next: "Two C.")],
+                       provenance: .init(sessionId: "s", annotationBody: "another"))
+        // A told-rule Mac line replaced words: a note is open in this log.
+        let macAccept = Op(
+            opId: "01B000000000000000000000A6", docId: docId, at: Date(timeIntervalSince1970: 3),
+            device: book.root.author.deviceId, session: "s", kind: .claudeAccept,
+            changes: [.init(paragraphId: "qqqq", prior: "Two.", next: "Two C.")],
+            provenance: .init(sessionId: "s", sourceAnnotationId: other.opId)).markedStepTwo()
+        let macEdit = mac("01B000000000000000000000A4", .typingBurst, at: 2.8, [("qqqq", "Two.", "Two A.")])
+        try book.writeFile(by: book.root.author, ops: opening + [other, macEdit, macAccept])
+        let before = try await book.phoneRead(as: book.denverPhone)
+        let noteCount = AnnotationLoading.read(before, docId: docId).notes.count
+        XCTAssertEqual(noteCount, 1, "premise: a note is open in the log")
+
+        try book.setSchemaVersion(10)
+        let after = try await book.phoneRead(as: book.denverPhone)
+        XCTAssertEqual(AnnotationLoading.read(after, docId: docId).notes.count, noteCount,
+                       "the phone still lists the note")
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(after, docId: docId).annotations.first { $0.id == suggestionId })
+        let accept = try await writer().accept(annotation, verifyingAgainst: after)
+        XCTAssertFalse(accept.changes.isEmpty, "premise: words")
+        XCTAssertNil(accept.orderRule, "the number is what the phone asks, not the log")
+    }
+
+    /// **Review Focus 5.** No readable number is "not at 11": a torn manifest
+    /// and no manifest both write plain. The revert that puts words back too.
+    func test_noReadableNumberWritesPlain() async throws {
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
+        try book.setSchemaVersion(nil)
+        let torn = try await phoneAccepts()
+        XCTAssertNil(torn.orderRule, "torn manifest")
+
+        try FileManager.default.removeItem(
+            at: book.projectURL.appendingPathComponent(ProjectManifest.fileName))
+        let missing = try await phoneAccepts()
+        XCTAssertNil(missing.orderRule, "no manifest")
+    }
+
+    func test_theRevertThatPutsWordsBackIsPlainInABookAtTen() async throws {
+        try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
+        _ = try await phoneAccepts()
+        try book.setSchemaVersion(10)
+        let read = try await book.phoneRead(as: book.denverPhone)
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(read, docId: docId).annotations.first { $0.id == suggestionId })
+        let restore = try writer().makeRevert(for: annotation, verifyingAgainst: read)
+        XCTAssertFalse(restore.changes.isEmpty, "premise")
+        XCTAssertNil(restore.orderRule)
+    }
+
     // MARK: - A log with no step-2 line (Review Focus 3)
 
     /// The lines of a book only older builds have written: no order rule

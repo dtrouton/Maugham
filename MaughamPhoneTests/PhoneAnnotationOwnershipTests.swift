@@ -49,6 +49,17 @@ struct PhoneNarrowedBook {
             to: projectURL.appendingPathComponent(ProjectManifest.fileName))
     }
 
+    /// The manifest as another build left it: `schemaVersion` set to
+    /// `number`, or the file torn to bytes that hold no number when nil.
+    func setSchemaVersion(_ number: Int?) throws {
+        let url = projectURL.appendingPathComponent(ProjectManifest.fileName)
+        guard let number else { try Data("{\"title\": \"T\"".utf8).write(to: url); return }
+        var json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        json["schemaVersion"] = number
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+    }
+
     func remove() {
         try? FileManager.default.removeItem(at: projectURL)
         try? FileManager.default.removeItem(at: scratchURL)
