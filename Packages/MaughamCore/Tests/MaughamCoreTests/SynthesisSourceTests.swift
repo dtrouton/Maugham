@@ -304,6 +304,6 @@ extension ManifestRaisingTests {
         decoder.dateDecodingStrategy = .iso8601
         let back = try decoder.decode(Op.self, from: encoder.encode(op))
         XCTAssertEqual(back.provenance?.synthesisSource, .broughtBackFromResearch)
-        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 10, "it rides the unreleased 10")
+        XCTAssertGreaterThanOrEqual(ProjectManifest.currentSchemaVersion, 10, "it rides the 10")
     }
 }

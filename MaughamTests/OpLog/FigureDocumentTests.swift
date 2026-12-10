@@ -132,8 +132,9 @@ final class FigureDocumentTests: XCTestCase {
         XCTAssertEqual(onDisk.figures, [record], "the record went through the manifest door")
         XCTAssertEqual(
             ProjectManifest.schemaVersion(
-                ofFileAt: projectURL.appendingPathComponent(ProjectManifest.fileName)), 10,
-            "a manifest with figures carries the content floor")
+                ofFileAt: projectURL.appendingPathComponent(ProjectManifest.fileName)),
+            ProjectManifest.currentSchemaVersion,
+            "a manifest with figures is written at this build's number, never below the content floor")
 
         let doc = try await load(record.id)
         XCTAssertEqual(doc.state.kind, .table)

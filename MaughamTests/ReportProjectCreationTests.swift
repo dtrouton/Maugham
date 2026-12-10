@@ -103,7 +103,7 @@ final class ReportProjectCreationTests: XCTestCase {
         let raw = try rawManifest(at: url)
         XCTAssertEqual(raw["profile"] as? String, "report")
         XCTAssertNil(raw["switches"], "the switches are never seeded")
-        XCTAssertEqual(raw["schemaVersion"] as? Int, 10)
+        XCTAssertEqual(raw["schemaVersion"] as? Int, ProjectManifest.currentSchemaVersion)
         XCTAssertEqual(m.effectiveSwitches.numberSections, true)
 
         try assertReportStarter(url, prose: "prose-single.tex", name: "Quarterly")

@@ -174,15 +174,38 @@ final class ProjectProfileTests: XCTestCase {
 
     // MARK: - The gate and the old files
 
-    func test_currentSchemaIsTen() {
-        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 10)
+    func test_currentSchemaIsEleven() {
+        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 11)
+        XCTAssertEqual(ProjectManifest.toldSchemaVersion, 11)
     }
 
-    func test_aSchemaElevenManifestIsRefused() throws {
+    func test_holdsTheToldRule() {
+        XCTAssertFalse(ProjectManifest.holdsTheToldRule(schemaVersion: nil))
+        XCTAssertFalse(ProjectManifest.holdsTheToldRule(schemaVersion: 9))
+        XCTAssertFalse(ProjectManifest.holdsTheToldRule(schemaVersion: 10))
+        XCTAssertTrue(ProjectManifest.holdsTheToldRule(schemaVersion: 11))
+        XCTAssertTrue(ProjectManifest.holdsTheToldRule(schemaVersion: 12))
+    }
+
+    func test_aDefaultManifestEncodesAtEleven() throws {
+        let bytes = try ProjectManifest.encodeForDisk(manifest(ProjectManifest.currentSchemaVersion))
+        XCTAssertEqual(ProjectManifest.schemaVersion(of: bytes), 11)
+    }
+
+    /// The old build's side of the gate, stood in for by a ceiling of 10.
+    func test_aCeilingTenBuildRefusesASchemaElevenManifest() throws {
         let bytes = try ProjectManifest.makeEncoder().encode(manifest(11))
+        XCTAssertThrowsError(try ProjectManifest.decodeGuardingSchema(bytes, ceiling: 10)) { e in
+            XCTAssertEqual(e as? ProjectManifest.SchemaTooNewError,
+                           ProjectManifest.SchemaTooNewError(found: 11, supported: 10))
+        }
+    }
+
+    func test_aSchemaTwelveManifestIsRefused() throws {
+        let bytes = try ProjectManifest.makeEncoder().encode(manifest(12))
         XCTAssertThrowsError(try ProjectManifest.decodeGuardingSchema(bytes)) { error in
             XCTAssertEqual(error as? ProjectManifest.SchemaTooNewError,
-                           .init(found: 11, supported: 10))
+                           .init(found: 12, supported: 11))
         }
     }
 

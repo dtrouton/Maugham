@@ -200,7 +200,25 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     /// The narrowing gate stays where it was: it raises a book to
     /// `narrowingSchemaVersion` (9), never to this number, so narrowing a book
     /// with no v10 content still leaves it open to a v0.42 Mac.
-    public static let currentSchemaVersion = 10
+    ///
+    /// 11 is the told rule (told-not-silent, plan 4): a build that knows order
+    /// rule 3 has opened the book, and an older build must refuse it rather
+    /// than reorder paragraphs silently. An existing book is raised to 11 at
+    /// open by the Mac and not by content — `contentSchemaFloor` is unchanged,
+    /// so no content makes a book 11. It is a paired Mac + phone release.
+    public static let currentSchemaVersion = 11
+
+    /// **The schema the told rule requires** — what a build that knows order
+    /// rule 3 writes. Deliberately its own constant, as `narrowingSchemaVersion`
+    /// is: a later bump for unrelated content must not move it.
+    public static let toldSchemaVersion = 11
+
+    /// The one spelling of "has a told-rule build opened this book": true iff
+    /// the number is known and at least `toldSchemaVersion`.
+    public static func holdsTheToldRule(schemaVersion: Int?) -> Bool {
+        guard let schemaVersion else { return false }
+        return schemaVersion >= toldSchemaVersion
+    }
 
     /// **The schema the permit layer requires** — the number the narrowing
     /// gate (`DocumentStore.gateOldBuildsOut`) and its heal raise a narrowed

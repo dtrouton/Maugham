@@ -127,7 +127,7 @@ final class FigureClassTests: XCTestCase {
               "reviewPasses" : [
 
               ],
-              "schemaVersion" : 10,
+              "schemaVersion" : \(ProjectManifest.currentSchemaVersion),
               "statements" : [
 
               ],

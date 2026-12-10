@@ -123,7 +123,7 @@ final class ProjectManifestTests: XCTestCase {
         // Deliberately a literal, unlike the gate tests: this is the ledger's
         // assertion, and its whole job is to make a bump a conscious act that
         // sends the next person to `currentSchemaVersion`'s doc comment.
-        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 10)
+        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 11)
     }
 
     func test_codable_roundTrips_withTypographyOverride() throws {

@@ -20,8 +20,15 @@ final class CitationEditTests: XCTestCase {
         try await super.tearDown()
     }
 
-    private func makeNovel() async throws -> (URL, ProjectStore, DocumentStore) {
+    private func makeNovel(onDiskSchema: Int? = nil) async throws -> (URL, ProjectStore, DocumentStore) {
         let url = try await ProjectFactory.createNovelProject(named: "Cite", in: temp.url)
+        if let onDiskSchema {
+            // A book written by an older build: the factory writes this build's number.
+            let file = url.appendingPathComponent(ProjectManifest.fileName)
+            var m = try ProjectManifest.makeDecoder().decode(ProjectManifest.self, from: Data(contentsOf: file))
+            m.schemaVersion = onDiskSchema
+            try ProjectManifest.makeEncoder().encode(m).write(to: file)
+        }
         let store = try await ProjectStore.load(from: url)
         let ds = try await DocumentStore.open(url: url)
         store.documentStore = ds
@@ -55,7 +62,7 @@ final class CitationEditTests: XCTestCase {
     // MARK: - Valid
 
     func test_aValidCitationIsStoredAndReachesDiskThroughTheContentFloor() async throws {
-        let (url, store, ds) = try await makeNovel()
+        let (url, store, ds) = try await makeNovel(onDiskSchema: 9)
         store.manifest.schemaVersion = 9
         store.manifest.research.append(link("r-a"))
         let accessed = Date(timeIntervalSince1970: 1_780_000_000)
