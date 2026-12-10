@@ -89,6 +89,14 @@ import XCTest
 /// row, all green, inside the 24 s budget. The budget is 24 s and the
 /// histories 20 per shape: Denver confirmed both on 2026-12-06 (measured
 /// 19.5 s alone on an idle machine).
+///
+/// Plan 4, Task 4 fix round 1, 2026-12-10: `accept` also reverts
+/// (`revertAnAccept`: a Mac's Reopen & Revert of a suggestion it sees
+/// accepted, in a paragraph it holds, half the time over unsaved typing).
+/// Over the 20: 59 accepts, 17 reverts, 11 of them over unsaved typing;
+/// 0 lost, 0 notes. Disable experiment: without Revert's save of the
+/// unsaved typing, the same histories raised 11 notes (red). Suite time
+/// 22.0 s (per-test sum), inside the 24 s budget.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -141,7 +149,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     func test_accept_nothingLeavesThePage() async throws {
         let r = try await run(.accept, histories: Self.histories)
-        assertCovered(r, [.acceptApplied])
+        assertCovered(r, [.acceptApplied, .revertApplied, .revertOverUnsavedTyping])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.notes, 0, "no two edits met, so no note")
     }
@@ -600,7 +608,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     enum Situation: CaseIterable {
         case typed, added, deleted, moved, split, joined
         case crashWithTypingPending, sameParagraphExchanged, mergeWithTypingUnflushed
-        case rewindChangedText, acceptApplied, historyAfterTyping, historyAfterPendingTyping
+        case rewindChangedText, acceptApplied, revertApplied, revertOverUnsavedTyping
+        case historyAfterTyping, historyAfterPendingTyping
         case mdAheadAtCopy, aheadStructureChanged, bReshaped, orderAheadAtCopy, lateReMint, aheadTypedByB
     }
 
@@ -770,6 +779,8 @@ private struct History {
     var notesAgree = true
     /// Distinct noted texts that are also on Mac 0's settled page.
     var notedOnPage = 0
+    /// The suggestions accepted so far and their paragraphs, for `revertAnAccept`.
+    var accepted: [(note: String, pid: String)] = []
 
     private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
 
@@ -884,9 +895,10 @@ private struct History {
             default: typeApart(m)
             }
         case .accept:
-            switch Int.random(in: 0..<4, using: &rng) {
+            switch Int.random(in: 0..<5, using: &rng) {
             case 0: try await exchange()
             case 1: try await suggestAndAccept()
+            case 2: try await revertAnAccept(m)
             default: typeApart(m)
             }
         case .editAnyway, .editAnywayAhead:
@@ -1118,9 +1130,51 @@ private struct History {
         try await oracle.asyncWriterAct(on: macB) { try await macB.doc.acceptAnnotation(id: note) }
         let applied = macB.page().first { $0.id == page[i].id }?.text == suggestion
         XCTAssertTrue(applied, "premise: the accept spliced the suggestion (seed \(seed))")
-        if applied { happened(.acceptApplied) }
+        if applied {
+            happened(.acceptApplied)
+            accepted.append((note, page[i].id))
+        }
         claim(b, before: before)
         script.append("\(macA.device) suggests on paragraph \(i) \(t); \(macB.device) receives it and accepts")
+        acts += 1
+    }
+
+    /// Reopen & Revert on `m` of a suggestion `m` sees accepted, in a
+    /// paragraph `m` holds the latest version of (as `apart` types: no other
+    /// Mac's unseen version meets it). Half the time the writer first types in
+    /// that paragraph and does not save, so the revert meets unsaved typing
+    /// (plan 4, Task 4 fix round 1). The revert puts the text before the
+    /// accept back, so it is a restoring act; what it takes off the page (the
+    /// accepted text, and any unsaved typing) its writer saw.
+    private mutating func revertAnAccept(_ m: Int) async throws {
+        let mac = rig.macs[m]
+        let page = mac.page()
+        let mine = Set(held(m).map { page[$0].id })
+        let statuses = Dictionary(
+            mac.doc.annotations(filter: AnnotationFilter(statuses: nil)).map { ($0.id, $0.status) },
+            uniquingKeysWith: { a, _ in a })
+        let candidates = accepted.filter { mine.contains($0.pid) && statuses[$0.note] == .accepted }
+        guard let pick = candidates.randomElement(using: &rng),
+              let i = page.firstIndex(where: { $0.id == pick.pid }) else { return }
+        let unsaved = Bool.random(using: &rng)
+        if unsaved {
+            let t = token
+            act(m, "types in paragraph \(i) \(t), unsaved") { $0[i] += " \(t)" }
+            happened(.typed)
+        }
+        let before = mac.page()
+        try await oracle.asyncWriterAct(on: mac, restoring: true) {
+            try await mac.doc.revertAcceptedAnnotation(id: pick.note)
+        }
+        let reverted = mac.doc.annotations(filter: AnnotationFilter(statuses: nil))
+            .first { $0.id == pick.note }?.status == .open
+        XCTAssertTrue(reverted, "premise: the revert reopened the suggestion (seed \(seed))")
+        if reverted {
+            happened(.revertApplied)
+            if unsaved { happened(.revertOverUnsavedTyping) }
+        }
+        claim(m, before: before)
+        script.append("\(mac.device) reverts the accept in paragraph \(i)\(unsaved ? " over unsaved typing" : "")")
         acts += 1
     }
 
