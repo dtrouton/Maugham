@@ -9,6 +9,8 @@ import XCTest
 /// own line as one written over words it had not seen, and raised one of
 /// Maugham's notes about the writer's own text. Both now save the pending
 /// typing first, as Use The Other does, so the `prior` is the logged text.
+/// That save waits for a merge in flight, so a press whose paragraph the
+/// merge changed is refused (the whole-branch review's C1, below).
 @MainActor
 final class AcceptRevertOverUnsavedTypingTests: XCTestCase {
     private var rig: SyncRig?
@@ -83,5 +85,106 @@ final class AcceptRevertOverUnsavedTypingTests: XCTestCase {
         await a.doc.close()
         try await a.open()
         XCTAssertEqual(a.doc.maughamNotes().map(\.replacedText), [], "none after a reopen")
+    }
+
+    // MARK: - A press while another device's words are being merged
+    //
+    // The whole-branch review's C1 (2026-12-10). Saving the typing first
+    // waits for a merge in flight; a press that then read the merged
+    // paragraph recorded the other device's words as what the writer had
+    // seen, so they left the page with no note. The press is refused now
+    // when the paragraph it writes changed during that wait; the writer
+    // presses again, having seen the merged text.
+
+    func test_anAcceptDuringAMergeOverUnsavedTypingIsRefused() async throws {
+        try await pressDuringAMerge(typed: true, revert: false)
+    }
+
+    func test_aRevertDuringAMergeOverUnsavedTypingIsRefused() async throws {
+        try await pressDuringAMerge(typed: true, revert: true)
+    }
+
+    /// The controls: no unsaved typing, so nothing is saved first, the press
+    /// reads the paragraph at the click and the other device's words are told.
+    func test_anAcceptDuringAMergeWithNoUnsavedTypingTellsTheOtherWords() async throws {
+        try await pressDuringAMerge(typed: false, revert: false)
+    }
+
+    func test_aRevertDuringAMergeWithNoUnsavedTypingTellsTheOtherWords() async throws {
+        try await pressDuringAMerge(typed: false, revert: true)
+    }
+
+    private func pressDuringAMerge(typed: Bool, revert: Bool) async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", macs: 2, prefix: "press-merge")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let pid = try XCTUnwrap(a.page().first { $0.text == "Two." }?.id)
+        let id = try await suggest(on: a, pid)
+        try await a.flush()
+        if revert {
+            try await a.doc.acceptAnnotation(id: id)
+            try await a.flush()
+            try a.send(to: b); try await b.merge()
+        }
+        let base = revert ? "Two B." : "Two."
+        let merged = base + " Bee words."
+        b.type(base, merged)
+        try await b.flush()
+        try b.send(to: a)
+        if typed { a.type("One.", "One. typed") }   // not saved
+
+        // Hold A's merge after it has begun, press, then let it go.
+        var release: CheckedContinuation<Void, Never>?
+        var reached = false
+        a.doc.externalLogChangeWillBegin = {
+            reached = true
+            await withCheckedContinuation { release = $0 }
+        }
+        let merge = Task { try await a.merge() }
+        while !reached { await Task.yield() }
+        let screenAtPress = a.page().map(\.text)
+        let press = Task {
+            if revert { try await a.doc.revertAcceptedAnnotation(id: id) }
+            else { try await a.doc.acceptAnnotation(id: id) }
+        }
+        for _ in 0..<50 { await Task.yield() }
+        release?.resume()
+        try await merge.value
+        let refused: Bool
+        do { try await press.value; refused = false }
+        catch AnnotationAcceptError.paragraphChangedDuringThePress { refused = true }
+        a.doc.externalLogChangeWillBegin = nil
+
+        XCTAssertEqual(screenAtPress, [typed ? "One. typed" : "One.", base, "Three."],
+                       "premise: the other device's words were not on the screen at the press")
+        XCTAssertTrue(
+            a.page().map(\.text).contains(merged)
+                || a.doc.maughamNotes().map(\.replacedText).contains(merged),
+            "the other device's words are on the page or in a note")
+        let pressKind: OpKind = revert ? .claudeAcceptRevert : .claudeAccept
+        guard typed else {
+            XCTAssertFalse(refused, "no typing to save, nothing waited on: the press goes ahead")
+            XCTAssertEqual(a.doc.maughamNotes().map(\.replacedText), [merged], "and the words are told")
+            return
+        }
+        XCTAssertTrue(refused, "the paragraph changed while the typing was saved: refused")
+        XCTAssertEqual(a.page().map(\.text), ["One. typed", merged, "Three."],
+                       "nothing written but the typing; the other device's words on the page")
+        let onePid = try XCTUnwrap(a.page().first { $0.text == "One. typed" }?.id)
+        let typing = try await logged(a, onePid)
+        XCTAssertTrue(typing.contains("One. typed"), "the writer's typing is in the log: \(typing)")
+        let pressLines = try await a.doc.opLog().filter { $0.kind == pressKind }.count
+        XCTAssertEqual(pressLines, 0, "the refused press wrote no line of its kind")
+
+        // Pressed again, having seen the merged text: an ordinary press whose
+        // `prior` is the merged text, so it raises no note (none is due: the
+        // writer had those words on the screen).
+        if revert { try await a.doc.revertAcceptedAnnotation(id: id) }
+        else { try await a.doc.acceptAnnotation(id: id) }
+        let afterLog = try await a.doc.opLog()
+        let line = try XCTUnwrap(afterLog.last { $0.kind == pressKind })
+        XCTAssertEqual(line.changes.first?.prior, merged, "the second press saw the merged text")
+        XCTAssertEqual(a.page().map(\.text), ["One. typed", revert ? "Two." : "Two B.", "Three."])
+        XCTAssertEqual(a.doc.maughamNotes().map(\.replacedText), [], "none due")
     }
 }

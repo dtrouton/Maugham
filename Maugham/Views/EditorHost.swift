@@ -1067,6 +1067,13 @@ struct EditorHost: View {
                         // suggestion's ⌘Z and ⇧⌘Z (`InlineToggleUndo`'s shape).
                         try await Self.acceptFromCard(id, on: doc, undoManager: um,
                                                       documentStore: documentStore)
+                    } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+                        // A merge changed the paragraph during the press,
+                        // which wrote nothing but the typing (review C1).
+                        // The pane's stale confirm, in its own words; "Apply
+                        // anyway" is the second press, on the merged text.
+                        await Self.acceptFromCardAgain(id, on: doc, undoManager: um,
+                                                       documentStore: documentStore)
                     } catch let error as AnnotationAcceptError {
                         // RULING-5's told-why half on the margin-card surface —
                         // a try? here was the branch review's silent-refusal
@@ -1338,6 +1345,10 @@ struct EditorHost: View {
             return "The passage it would replace is no longer in the paragraph, so applying it could put the replacement in the wrong place. The suggestion stays open — ask Claude for a fresh one against the current text."
         case .suggestionChangedSinceApplied:
             return SuggestionSplice.changedSinceAppliedSentence
+        case .paragraphChangedDuringThePress:
+            // The card asks the stale confirm for this one instead
+            // (`acceptFromCardAgain`); never reached from the card.
+            return ResolveDialogs.staleConfirmMessage
         }
     }
 
@@ -1375,6 +1386,37 @@ struct EditorHost: View {
                                documentStore: DocumentStore?) async throws {
         try await doc.acceptAnnotation(id: id, undoManager: um,
                                        mayWrite: mayWriteText(documentStore, docId: doc.docId))
+    }
+
+    /// **The card's stale confirm, after a press a merge refused** (review
+    /// C1): the pane's words; "Apply anyway" is the second press, on the
+    /// merged text, and only the writer's answer repeats it.
+    static func acceptFromCardAgain(_ id: String, on doc: Document, undoManager um: UndoManager?,
+                                    documentStore: DocumentStore?) async {
+        let again = await MainActor.run {
+            let alert = NSAlert()
+            alert.messageText = ResolveDialogs.staleConfirmTitle
+            alert.informativeText = ResolveDialogs.staleConfirmMessage
+            alert.addButton(withTitle: "Apply anyway")
+            alert.addButton(withTitle: "Cancel")
+            return alert.runModal() == .alertFirstButtonReturn
+        }
+        guard again else { return }
+        do {
+            try await acceptFromCard(id, on: doc, undoManager: um, documentStore: documentStore)
+        } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+            await acceptFromCardAgain(id, on: doc, undoManager: um, documentStore: documentStore)
+        } catch let error as AnnotationAcceptError {
+            await MainActor.run {
+                let alert = NSAlert()
+                alert.messageText = "This suggestion can no longer be applied"
+                alert.informativeText = cardRefusalText(error)
+                alert.alertStyle = .informational
+                alert.runModal()
+            }
+        } catch {
+            documentLog.error("margin-card accept failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// **Who answers a keystroke the view refused** (shell read-through Task

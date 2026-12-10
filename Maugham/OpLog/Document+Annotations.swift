@@ -11,6 +11,13 @@ public enum AnnotationAcceptError: Error, Equatable {
     /// Applied once and its paragraph has changed since
     /// (`SuggestionSplice.AcceptPlan.changedSinceApplied`). Told the same way.
     case suggestionChangedSinceApplied
+    /// The paragraph the press would write changed while the press saved the
+    /// writer's unsaved typing first (`flushBurstNow` waits for a merge in
+    /// flight): another device's words arrived that the writer never had on
+    /// the screen. Nothing is written but the typing; the pane shows its
+    /// "changed since" confirm, and a second press acts on the merged text
+    /// (told-not-silent plan 4, whole-branch review C1).
+    case paragraphChangedDuringThePress
 }
 
 extension Document {
@@ -523,6 +530,24 @@ extension Document {
         // write. (It reaches `opStore.append` directly, so the funnel guards
         // below do not cover it.)
         if rejectMutationIfNotWritable("acceptAnnotation") { return }
+        // The writer's unsaved typing is saved first (told-not-silent plan 4,
+        // Task 4 fix round 1), as Use The Other does: the accept's `prior` is
+        // the live paragraph, and typing not yet in the log made it differ
+        // from the words the log has standing, so the fold read the writer's
+        // own accept as one written over words it had not seen and raised a
+        // note about the writer's own text.
+        //
+        // Saved BEFORE every guard below (whole-branch review C1, FW1, FW2):
+        // the save waits for a merge in flight, and that merge can bring a
+        // withdraw, a peer's accept or another device's words, and the wait
+        // is long enough for a re-stamp. So the stamp, the note, its status
+        // and the paragraph are all read after it, on the merged state — and
+        // `seen`, taken before it, is what the writer had on the screen: the
+        // splice below is refused if the merge changed the paragraph it
+        // writes (`refuseIfChangedDuringThePress`). Saving typing asks
+        // nothing of these doors; autosave would write it anyway.
+        let seen = paragraphs
+        if !pending.isEmpty() { try await flushBurstNow() }
         // The posture door (P3c Task 5): refused before the splice and the op.
         try requireDispositionPermitted(.claudeAccept)
         guard let creation = _opLogMirror.first(where: { $0.opId == id }),
@@ -542,13 +567,6 @@ extension Document {
             documentLog.error("acceptAnnotation: \(id, privacy: .public) was withdrawn — refusing to rewrite the manuscript for a deleted note")
             return
         }
-        // The writer's unsaved typing is saved first (told-not-silent plan 4,
-        // Task 4 fix round 1), as Use The Other does: the accept's `prior` is
-        // the live paragraph, and typing not yet in the log made it differ
-        // from the words the log has standing, so the fold read the writer's
-        // own accept as one written over words it had not seen and raised a
-        // note about the writer's own text.
-        if !pending.isEmpty() { try await flushBurstNow() }
 
         // Determine the changes payload. Only suggestedChange mutates the
         // manuscript on accept. The creation op stores the BARE suggested text;
@@ -607,6 +625,7 @@ extension Document {
                 changes = []
             case .splice(let next):
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
+                try Self.refuseIfChangedDuringThePress(seen: seen[pid], now: current)
                 changes = [.init(paragraphId: pid, prior: current, next: next)]
             case .anchorLost:
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
@@ -829,6 +848,17 @@ extension Document {
         // The mirror of accept: restores the paragraph text and appends the
         // revert op. Same two writes, same refusal.
         if rejectMutationIfNotWritable("revertAcceptedAnnotation") { return }
+        // The writer's unsaved typing is saved first, as in accept (plan 4,
+        // Task 4 fix round 1): the revert's `prior` is the live paragraph, and
+        // under the told rule a `prior` that is not the logged text raises a
+        // note (here, about the writer's own accepted words). Saved, the
+        // typing is also its own line in History, not only this revert's
+        // `prior`. Revert still takes it off the page, as it always did.
+        //
+        // Before every guard below, and refused if a merge the save waited
+        // for changed the paragraph, exactly as in accept (review C1).
+        let seen = paragraphs
+        if !pending.isEmpty() { try await flushBurstNow() }
         try requireDispositionPermitted(.claudeAcceptRevert)
         guard let creation = _opLogMirror.first(where: { $0.opId == id }),
               AnnotationKind.fromOpKind(creation.kind) == .suggestedChange else {
@@ -844,13 +874,6 @@ extension Document {
             documentLog.error("revertAcceptedAnnotation: \(id, privacy: .public) is not accepted (\(String(describing: current?.status), privacy: .public)) — ignoring")
             return
         }
-        // The writer's unsaved typing is saved first, as in accept (plan 4,
-        // Task 4 fix round 1): the revert's `prior` is the live paragraph, and
-        // under the told rule a `prior` that is not the logged text raises a
-        // note (here, about the writer's own accepted words). Saved, the
-        // typing is also its own line in History, not only this revert's
-        // `prior`. Revert still takes it off the page, as it always did.
-        if !pending.isEmpty() { try await flushBurstNow() }
         // The newest accept that CARRIES a change holds the definitive
         // prior (pre-accept) / next (post-accept) pair. A status-only accept
         // (R-B's guard, or a travel's RULING-26/57 re-accept) moved no text;
@@ -886,6 +909,7 @@ extension Document {
         // asked here too (#79) — the pane's Revert press, and accept's ⌘Z.
         // The status-only arms above move no words and do not ask it.
         try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAcceptRevert)
+        try Self.refuseIfChangedDuringThePress(seen: seen[pid], now: currentText)
         let change = Op.ParagraphChange(
             paragraphId: pid, prior: currentText, next: restored)
 
@@ -1598,6 +1622,21 @@ extension Document {
             throw PostureRefusal(
                 kind: kind, leftAsItWas: "the text", cause: cause,
                 undoDecline: .suggestionNotPermitted)
+        }
+    }
+
+    /// **A press refused when a merge changed its paragraph** (plan 4,
+    /// whole-branch review C1). Accept and Revert save the writer's unsaved
+    /// typing first, and that save waits for a merge in flight; `seen` is the
+    /// paragraph as the writer had it before the wait, `now` as it stands
+    /// after. The writer's own typing does not change the live text, so they
+    /// differ only where the merge brought words the writer never had on the
+    /// screen — written over, those words would leave as the press's `prior`
+    /// with no note. Visible text, as the fold compares it: a merge that only
+    /// moved an anchor changed nothing the writer could see.
+    internal static func refuseIfChangedDuringThePress(seen: String?, now: String) throws {
+        guard let seen, Deriver.visibleText(seen) == Deriver.visibleText(now) else {
+            throw AnnotationAcceptError.paragraphChangedDuringThePress
         }
     }
 

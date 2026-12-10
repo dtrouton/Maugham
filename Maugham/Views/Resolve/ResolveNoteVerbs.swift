@@ -143,6 +143,11 @@ struct ResolveNoteVerbs {
             try await document.acceptAnnotation(
                 id: ann.id, undoManager: undoManager,
                 mayWrite: mayWriteText(document))
+        } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+            // A merge changed the paragraph while the press saved the
+            // writer's typing: nothing but the typing was written. The
+            // stale confirm, on the merged text, is the second press.
+            staleConfirm = ResolveNoteTarget(document: document, annotation: ann)
         } catch let error as AnnotationAcceptError {
             anchorLostNotice = ResolveNoteTarget(
                 document: document, annotation: ann, acceptRefusal: error)
@@ -384,9 +389,16 @@ struct ResolveNoteVerbs {
     /// (re-accept, original reply preserved).
     func performRevert(_ document: Document, _ ann: Annotation) {
         Task {
-            try? await document.revertAcceptedAnnotation(
-                id: ann.id, undoManager: undoManager,
-                mayWrite: mayWriteText(document))
+            do {
+                try await document.revertAcceptedAnnotation(
+                    id: ann.id, undoManager: undoManager,
+                    mayWrite: mayWriteText(document))
+            } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+                // As accept's: a merge changed the paragraph during the
+                // press, so it wrote nothing but the typing; the drift
+                // confirm, on the merged text, is the second press.
+                revertConfirm = ResolveNoteTarget(document: document, annotation: ann)
+            } catch {}
         }
     }
 

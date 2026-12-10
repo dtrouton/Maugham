@@ -151,7 +151,7 @@ struct ResolveDialogs: ViewModifier {
             } onCancel: { keepLessonSheet = nil }
         }
         .alert(
-            "Paragraph has changed since this suggestion",
+            Self.staleConfirmTitle,
             isPresented: Binding(
                 get: { staleConfirm != nil },
                 set: { if !$0 { staleConfirm = nil } })
@@ -164,7 +164,7 @@ struct ResolveDialogs: ViewModifier {
             }
             Button("Cancel", role: .cancel) { staleConfirm = nil }
         } message: {
-            Text("Applying this suggestion will replace the current paragraph text with the originally-proposed replacement.")
+            Text(Self.staleConfirmMessage)
         }
         .alert(
             "This suggestion can no longer be applied",
@@ -226,6 +226,14 @@ struct ResolveDialogs: ViewModifier {
             Text("This removes your note. The history is preserved, but the note will no longer appear here or in the editor.")
         }
     }
+
+    /// The stale confirm's words: before an Accept on a paragraph changed
+    /// since the suggestion, and after one refused because a merge changed it
+    /// during the press (`AnnotationAcceptError.paragraphChangedDuringThePress`).
+    /// The margin card asks with the same words.
+    nonisolated static let staleConfirmTitle = "Paragraph has changed since this suggestion"
+    nonisolated static let staleConfirmMessage =
+        "Applying this suggestion will replace the current paragraph text with the originally-proposed replacement."
 
     static func acceptRefusalMessage(for target: ResolveNoteTarget?) -> String {
         if target?.acceptRefusal == .suggestionChangedSinceApplied {
