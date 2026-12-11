@@ -16724,4 +16724,75 @@ extension TripwireGrepTests {
         XCTAssertNil(Self.rawResearchTextWrites["Marked.swift"])
         XCTAssertNil(Self.otherWritesInResearchFiles["ProjectStore+Planted.swift"])
     }
+
+    // MARK: - Both travel walks ask the one travel rule (#153 S2, D5)
+
+    /// The two walks that answer a suggestion a return contradicts: the
+    /// manuscript's and the figure's, each by the file and the signature
+    /// its body follows.
+    static let travelWalks: [(file: String, signature: String)] = [
+        ("Maugham/OpLog/RewindImpact.swift", "static func travelStatusChanges("),
+        ("Packages/MaughamCore/Sources/MaughamCore/Table/FigureRestoreNotePlan.swift",
+         "public static func plan("),
+    ]
+
+    /// The per-walk spellings of the rule each walk carried before it was
+    /// shared: a walk that grows one again is restating it.
+    static let travelRuleRestatements = [
+        "latestAtTarget[", "latestAtPointer[", "textAcceptAtTarget", "cellAcceptAtPointer",
+        "acceptedAtTarget", "acceptedAtPointer",
+    ]
+
+    /// What is wrong with one walk's body (comments stripped): it does not
+    /// ask `TravelNoteRule.verdict(`, or it spells the rule itself.
+    static func travelRuleViolations(in body: String) -> [String] {
+        let code = strippingComments(body)
+        var found: [String] = []
+        if !code.contains("TravelNoteRule.verdict(") { found.append("asks no TravelNoteRule.verdict(") }
+        found += travelRuleRestatements.filter { code.contains($0) }.map { "restates: \($0)" }
+        return found
+    }
+
+    /// **Both travel walks ask the one rule** (#153 S2, D5): the bodies of
+    /// `RewindImpact.travelStatusChanges` and `FigureRestoreNotePlan.plan`
+    /// each call `TravelNoteRule.verdict(`, and neither spells the rule
+    /// itself. Before D5 the two were "kept in step by tests", and drifted:
+    /// the manuscript counted an accept at the target only if it carried
+    /// text, the figure any accept.
+    func test_bothTravelWalksAskTheOneTravelRule() throws {
+        for walk in Self.travelWalks {
+            let source = try SourceTreeCache.text(repoRoot.appendingPathComponent(walk.file))
+            let body = try XCTUnwrap(Self.doorBody(in: source, signature: walk.signature),
+                                     "\(walk.file): \(walk.signature) not found")
+            XCTAssertEqual(Self.travelRuleViolations(in: body), [],
+                           "\(walk.file) must ask TravelNoteRule.verdict( and not restate the rule (D5)")
+        }
+    }
+
+    /// The control: a walk that restates the rule and never asks it fires on
+    /// each spelling; one that asks it, naming the old spellings only in a
+    /// comment, is clean.
+    func test_theTravelRuleCensusFiresOnPlantedOffenders() throws {
+        let planted = """
+        static func travelStatusChanges(in ops: [Op]) -> [Change] {
+            let acceptedAtTarget = latestAtTarget[src]?.kind == .claudeAccept
+                && textAcceptAtTarget[src] != nil
+            let acceptedAtPointer = latestAtPointer[id] != nil && cellAcceptAtPointer[id] != nil
+            return []
+        }
+        """
+        let body = try XCTUnwrap(Self.doorBody(in: planted, signature: "static func travelStatusChanges("))
+        XCTAssertEqual(Self.travelRuleViolations(in: body),
+                       ["asks no TravelNoteRule.verdict("]
+                       + Self.travelRuleRestatements.map { "restates: \($0)" })
+
+        let clean = """
+        static func travelStatusChanges(in ops: [Op]) -> [Change] {
+            // Once spelled acceptedAtTarget and textAcceptAtTarget.
+            return lines.compactMap { TravelNoteRule.verdict($0, cut: cut) }
+        }
+        """
+        let cleanBody = try XCTUnwrap(Self.doorBody(in: clean, signature: "static func travelStatusChanges("))
+        XCTAssertEqual(Self.travelRuleViolations(in: cleanBody), [])
+    }
 }

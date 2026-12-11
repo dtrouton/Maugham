@@ -599,5 +599,50 @@ final class FigureRestoreNotePlanTests: XCTestCase {
         XCTAssertEqual(plan.notes, FigureRestoreNotes(reaccepted: [id]))
         XCTAssertTrue(plan.answersANote)
     }
-}
 
+    // MARK: - The shared rule's twin (#153 S2, D5)
+
+    /// **The figure twin of `TravelNoteRuleTests.histories`**: every named
+    /// history but `carryCutTravelReopen` (a figure stream never holds a
+    /// `.rewind` reopen), played on one cell suggested from "old" to "new",
+    /// gives the class its verdict names. A carrying accept writes the cell;
+    /// a guarded one sets it by hand and accepts status only; the writer's
+    /// Revert puts "old" back (with the cell where an accept wrote one, by
+    /// hand after a status-only revert where none did). The manuscript twin
+    /// is `RewindReturningAcceptTests`' guarded cases and controls.
+    func test_theNamedHistoriesGiveTheirVerdictsOnAFigure() throws {
+        for history in TravelNoteRuleTests.histories where !history.steps.contains(.travelReopen) {
+            var (h, key) = table()
+            let id = try suggest(text("new"), at: key, in: &h)
+            var pointer = h.pointer
+            var carried = false
+            for step in history.steps {
+                switch step {
+                case .cut: pointer = h.pointer
+                case .carry: accept(id, text("new"), at: key, in: &h); carried = true
+                case .guarded: acceptByHand(id, text("new"), at: key, in: &h)
+                case .revert:
+                    if carried {
+                        revert(id, to: text("old"), at: key, in: &h)
+                    } else {
+                        h.append(FigureAnnotationOps.statusOnlyRevert(annotationId: id, stamp: h.stamp))
+                        h.set(key, text("old"))
+                    }
+                case .stet: h.append(FigureAnnotationOps.stet(annotationId: id, stamp: h.stamp))
+                case .travelReopen: XCTFail("not a figure history")
+                }
+            }
+
+            let (_, plan) = plan(h, to: pointer)
+
+            switch history.expected {
+            case .stranded, .strandedByAnchor:
+                XCTAssertEqual(plan.notes, FigureRestoreNotes(reopened: [id]), history.name)
+            case .returning, .returningByAnchor:
+                XCTAssertEqual(plan.notes, FigureRestoreNotes(reaccepted: [id]), history.name)
+            case .none:
+                XCTAssertEqual(plan.notes, FigureRestoreNotes(), history.name)
+            }
+        }
+    }
+}

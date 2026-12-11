@@ -238,8 +238,12 @@ extension Document {
                 // gone again, as when step 8 first archived it. Stamped
                 // `.rewind`, as the compensating restore's own sweep archives
                 // are, so a later forward travel's step 9 reads it as
-                // Maugham's and returns it again (M4-RW-035).
-                for src in travelReaccepted {
+                // Maugham's and returns it again (M4-RW-035). One the
+                // compensating restore's step 8 already archived (its
+                // re-accept stranded by its anchor, `TravelNoteRule`) is not
+                // archived twice: step 9 reads the line before the archive.
+                let archivedByStep8 = Set(compensating.strandedArchivedAnnotationIds)
+                for src in travelReaccepted where !archivedByStep8.contains(src) {
                     do {
                         try await doc.appendLifecycleOp(
                             kind: .claudeArchive,

@@ -363,9 +363,14 @@ struct PartialRestorePicker: View {
                 amendments = await Document.closedPieceHistory(
                     docId: docId, projectURL: projectURL).amendments
             }
-            // One walk, both classes.
+            // One walk, both classes. A note judged by its anchor reads
+            // the paragraphs now and as this revert leaves them: the
+            // current ones with the restore op's changes applied.
+            var reverted = current.paragraphs
+            for change in restoreOp.changes { reverted[change.paragraphId] = change.next }
             let travel = RewindImpact.travelStatusChanges(
-                in: allOps, target: targetOpId, amendments: amendments)
+                in: allOps, target: targetOpId, amendments: amendments,
+                current: current.paragraphs, atTarget: reverted)
             notes = RewindImpact.strandedAccepts(travel, revertedBy: restoreOp)
                 + RewindImpact.returningAccepts(
                     travel, writing: Set(restoreOp.changes.map(\.paragraphId)))

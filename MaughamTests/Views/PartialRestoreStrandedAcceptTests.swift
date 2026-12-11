@@ -577,4 +577,81 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
         XCTAssertNil(sentence, "nothing is reported")
         XCTAssertEqual(try statuses("doc-a")[id], .accepted)
     }
+
+    // MARK: - A guarded accept, judged by its anchor (#153 S2, D5)
+    //
+    // The checkpoint-revert half of `RewindReturningAcceptTests`' guarded
+    // cases, the histories `carryRevertCutGuarded` (a) and
+    // `guardedCutRevert` (b) of `TravelNoteRuleTests.histories` (Core).
+
+    /// Case (a): accept → Revert → checkpoint → the writer types the
+    /// suggestion and accepts it (status only) → Revert here…: the revert
+    /// takes the typed words out, so the note is reopened, and the sheet says
+    /// so before and after.
+    func test_aGuardedAcceptAfterTheCheckpointIsReopenedByItsAnchor() async throws {
+        let store = try await openBook()
+        let a = try await load("a")
+        let id = try await accept(a, 0, "One, improved.")
+        try await a.revertAcceptedAnnotation(id: id)
+        try await a.flushBurstNow()
+        await a.close()
+        let cp = try await checkpoint(["doc-a"])
+        let a2 = try await load("a")
+        a2.setParagraph(id: a2.sequence[0], text: "One, improved.")
+        try await a2.flushBurstNow()
+        try await a2.acceptAnnotation(id: id, userResponse: "typed")
+        try await a2.flushBurstNow()
+        await a2.close()
+        let guarded = try XCTUnwrap(rawOps("doc-a").last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertEqual(guarded.changes, [], "premise: the accept was status only")
+        let sheet = picker(cp, store)
+
+        let before = await sheet.revertNotes(for: .document("doc-a"))
+        XCTAssertEqual(before.confirmSentence, "1 accepted suggestion will be reopened on A.")
+        let sentence = await sheet.restore(.document("doc-a"))
+
+        XCTAssertEqual(sentence, "Reopened 1 accepted suggestion on A.")
+        XCTAssertEqual(try statuses("doc-a")[id], .open)
+        let restore = try XCTUnwrap(rawOps("doc-a").last { $0.kind == .checkpointRestore })
+        XCTAssertTrue(restore.changes.contains { $0.next == "One." }, "precondition: the typed words are out")
+    }
+
+    /// Case (b): the writer types the suggestion and accepts it (status
+    /// only) → checkpoint → Revert (status only) → an edit → Revert here…:
+    /// the revert writes the words back, so the note returns to accepted.
+    func test_aGuardedAcceptRevertedSinceTheCheckpointReturnsByItsAnchor() async throws {
+        let store = try await openBook()
+        let a = try await load("a")
+        let id = try await a.addAnnotation(
+            kind: .suggestedChange, paragraphId: a.sequence[0], body: "b", suggestedText: "One, improved.")
+        a.setParagraph(id: a.sequence[0], text: "One, improved.")
+        try await a.flushBurstNow()
+        try await a.acceptAnnotation(id: id, userResponse: "typed")
+        try await a.flushBurstNow()
+        await a.close()
+        let cp = try await checkpoint(["doc-a"])
+        let a2 = try await load("a")
+        try await a2.revertAcceptedAnnotation(id: id)
+        a2.setParagraph(id: a2.sequence[0], text: "One, edited.")
+        try await a2.flushBurstNow()
+        await a2.close()
+        XCTAssertFalse(try rawOps("doc-a").contains {
+            $0.provenance?.sourceAnnotationId == id && !$0.changes.isEmpty
+                && ($0.kind == .claudeAccept || $0.kind == .claudeAcceptRevert)
+        }, "premise: the accept and the Revert were both status only")
+        XCTAssertEqual(try statuses("doc-a")[id], .open, "premise")
+        let sheet = picker(cp, store)
+
+        let before = await sheet.revertNotes(for: .document("doc-a"))
+        XCTAssertEqual(before.confirmSentence, "1 suggestion will be restored to accepted on A.")
+        let sentence = await sheet.restore(.document("doc-a"))
+
+        XCTAssertEqual(sentence, "Restored 1 suggestion to accepted on A.")
+        XCTAssertEqual(try statuses("doc-a")[id], .accepted)
+        let reaccept = try XCTUnwrap(rawOps("doc-a").last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertEqual(reaccept.provenance?.userResponse, "typed", "the writer's reply is kept")
+        XCTAssertEqual(reaccept.provenance?.sourceCheckpoint, cp.checkpointId)
+    }
 }

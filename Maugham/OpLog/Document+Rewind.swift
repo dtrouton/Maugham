@@ -204,7 +204,8 @@ extension Document {
         //    promise it.
         // One walk for step 8 and step 8b (`RewindImpact.travelStatusChanges`).
         let travel = RewindImpact.travelStatusChanges(
-            in: currentOps, target: targetOpId, amendments: annotationAmendments)
+            in: currentOps, target: targetOpId, amendments: annotationAmendments,
+            current: currentState.paragraphs, atTarget: targetState.paragraphs)
         for stranded in RewindImpact.strandedAccepts(travel) {
             let src = stranded.annotationId
             let paragraphSurvives = newIds.contains(stranded.paragraphId)

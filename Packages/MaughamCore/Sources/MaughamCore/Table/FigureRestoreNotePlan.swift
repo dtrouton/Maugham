@@ -27,8 +27,11 @@ public enum FigureNoteLifecycle {
 /// figure-only arm archives one whose cell is gone then. Three classes, one
 /// walk — the figure twin of the manuscript's
 /// `RewindImpact.travelStatusChanges` (`strandedAccepts(_:revertedBy:)`,
-/// `returningAccepts`); the two rules are kept in step by tests that name
-/// each other, not by shared code.
+/// `returningAccepts`). The rule is SHARED: both walks ask
+/// `TravelNoteRule.verdict` (#153 S2, D5), and `TripwireGrepTests
+/// .test_bothTravelWalksAskTheOneTravelRule` fails if either restates it.
+/// Each keeps its own cut (here the raw pointer), its own carrying accept
+/// (one that wrote a cell) and its own anchor judgement (below).
 ///
 /// A cell the restore **writes** is one a `figureCellSet` sets, or one a
 /// row or column revive puts back (the revive's cells ride in its `removed`
@@ -121,72 +124,51 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
             FigureReturnDiff.NoteCell(suggestion: note).map { (note.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
         let open = Set(shown.filter { $0.status == .open }.map(\.id))
-        // Per note: the latest HONOURED lifecycle line, now and at the pointer
-        // (final review M3: a reopen the fold does not honour never happened
-        // as far as the note's status goes, so it must not stand as the latest
-        // line and hide the accept it follows), and the newest accept that
-        // carries a cell, now and at the pointer. The pointer is the raw op
-        // id: the figure walk does not adopt the manuscript's `momentEnd`.
-        var latest: [String: Op] = [:], latestAtPointer: [String: Op] = [:]
-        var cellAccept: [String: Op] = [:], cellAcceptAtPointer: [String: Op] = [:]
-        func newer(_ op: Op, than held: Op?) -> Bool { held.map { op.opId > $0.opId } ?? true }
-        for op in ops {
-            guard let id = op.provenance?.sourceAnnotationId,
-                  accepted.contains(id) || open.contains(id) else { continue }
-            let atPointer = op.opId <= pointer
-            if op.kind == .claudeAccept, op.figure?.cell != nil {
-                if newer(op, than: cellAccept[id]) { cellAccept[id] = op }
-                if atPointer, newer(op, than: cellAcceptAtPointer[id]) { cellAcceptAtPointer[id] = op }
-            }
-            if FigureNoteLifecycle.kinds.contains(op.kind),
-               AnnotationDeriver.isHonouredLifecycleOp(op, amendments: amendments) {
-                if newer(op, than: latest[id]) { latest[id] = op }
-                if atPointer, newer(op, than: latestAtPointer[id]) { latestAtPointer[id] = op }
-            }
-        }
+        // Per note, the one travel rule (`TravelNoteRule`, shared with the
+        // manuscript's `RewindImpact.travelStatusChanges`): the latest
+        // HONOURED lifecycle line, now and at the pointer (final review M3: a
+        // reopen the fold does not honour never happened as far as the
+        // note's status goes), and the newest accept that carries a cell.
+        // The cut is the raw pointer: the figure walk does not adopt the
+        // manuscript's `momentEnd`. Only the notes the host shows.
+        let travel = TravelNoteRule.lines(
+            in: ops, cut: pointer, amendments: amendments,
+            carries: { $0.figure?.cell != nil },
+            considering: { accepted.contains($0) || open.contains($0) })
         var stranded: [(id: String, cell: CellKey, value: CellContent?, acceptOpId: String)] = []
         // `statusOnly`: accepted at the pointer without writing its cell
         // (R-B), so it returns by a status line and never takes a cell change.
         var returning: [(id: String, cell: CellKey, value: CellContent?, statusOnly: Bool)] = []
-        for id in latest.keys.sorted() {
-            guard let now = latest[id] else { continue }
-            // Accepted at the pointer: its latest honoured line there is an
-            // accept — one that wrote its cell, or a guarded one over a cell
-            // that already held the suggestion (R-B; final review F2). Such a
-            // note is never stranded, however many Reverts, re-accepts and
-            // cell edits came before or since (the manuscript's
-            // `acceptedAtTarget`, `RewindImpact.travelStatusChanges`).
-            let acceptedAtPointer = latestAtPointer[id]?.kind == .claudeAccept
-            // Stranded: the latest line is ANY accept — a status-only
-            // re-accept (a stet's or archive's ⌘Z) included, standing in for
-            // the cell-writing accept it put back — judged against the newest
-            // accept for that note that CARRIES a cell (N1).
-            if accepted.contains(id), now.kind == .claudeAccept, !acceptedAtPointer {
-                if let written = cellAccept[id], written.opId > pointer, let cell = written.figure?.cell {
+        for id in travel.keys.sorted() {
+            guard let line = travel[id] else { continue }
+            switch TravelNoteRule.verdict(line, cut: pointer) {
+            case .stranded(let written)? where accepted.contains(id):
+                // Its newest cell-carrying accept is past the pointer.
+                if let cell = written.figure?.cell {
                     stranded.append((id, cell, written.figure?.next?.content, written.opId))
-                } else if let note = suggestions[id] {
-                    // Accepted without a cell-carrying accept past the
-                    // pointer — a suggestion accepted over a cell that
-                    // already held it (ruling R-B): judged by its anchor cell
-                    // and its suggested content (coordinator's ruling on
-                    // hardening 11-11 Task 4).
-                    stranded.append((id, note.cell, note.content, now.opId))
                 }
-            }
-            // Returning: the line that took the accepted cell out — the
-            // writer's Revert, or a restore's own status-only revert — is
-            // past the pointer, and the pointer held the accept. (The
-            // manuscript's second "took the change out" arm, a `.rewind`
-            // `annotationReopen`, is left out on purpose: a figure has no
-            // rewind, so no such line is ever written on its stream.)
-            if open.contains(id), now.kind == .claudeAcceptRevert, now.opId > pointer, acceptedAtPointer {
-                if let then = cellAcceptAtPointer[id], let cell = then.figure?.cell {
+            case .strandedByAnchor? where accepted.contains(id):
+                // Accepted without a cell-carrying accept past the pointer —
+                // a suggestion accepted over a cell that already held it
+                // (ruling R-B): judged by its anchor cell and its suggested
+                // content (coordinator's ruling on hardening 11-11 Task 4).
+                if let note = suggestions[id] {
+                    stranded.append((id, note.cell, note.content, line.latest.opId))
+                }
+            case .returning(let then)? where open.contains(id):
+                // The line that took the accepted cell out is past the
+                // pointer, and the pointer held the cell-carrying accept.
+                if let cell = then.figure?.cell {
                     returning.append((id, cell, then.figure?.next?.content, false))
-                } else if let note = suggestions[id] {
-                    // No cell-carrying accept at the pointer (a guarded
-                    // accept): its anchor cell and suggested content (F2).
+                }
+            case .returningByAnchor? where open.contains(id):
+                // No cell-carrying accept at the pointer (a guarded
+                // accept): its anchor cell and suggested content (F2).
+                if let note = suggestions[id] {
                     returning.append((id, note.cell, note.content, true))
                 }
+            default:
+                break
             }
         }
         // The cells a revive puts back, at the value the pointer held: every

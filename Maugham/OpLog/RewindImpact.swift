@@ -128,7 +128,8 @@ enum RewindImpact {
         // paragraph's accept is reverted; a removed one's is archived, which
         // the toast counts with the sweep's archives. A deleted note is not
         // promised, as step 8 does not report it.
-        let travel = travelStatusChanges(in: ops, target: cursorOpId, amendments: amendments)
+        let travel = travelStatusChanges(in: ops, target: cursorOpId, amendments: amendments,
+                                         current: now.paragraphs, atTarget: target.paragraphs)
         for stranded in strandedAccepts(travel) where !stranded.isWithdrawn {
             if targetSet.contains(stranded.paragraphId) {
                 p.acceptsToReopen += 1
@@ -179,34 +180,33 @@ enum RewindImpact {
         let isWithdrawn: Bool
     }
 
-    /// **The notes a return to `targetOpId` answers.** Per note, one walk
-    /// finds the latest HONOURED lifecycle op (`AnnotationDeriver
-    /// .isHonouredLifecycleOp`, so a Stet, reject, archive or reopen the
-    /// writer put over an accept is their answer and stands — #128 item 3),
-    /// the same at the target, and the newest changes-carrying accept overall
-    /// and at the target.
+    /// **The notes a return to `targetOpId` answers**, by the one travel
+    /// rule the figure's walk also asks (`TravelNoteRule`, Core; #153 S2,
+    /// D5). Per note it reads the latest HONOURED lifecycle line (a Stet,
+    /// reject, archive or reopen the writer put over an accept is their
+    /// answer and stands — #128 item 3) and the newest accept that carries a
+    /// change, now and at the cut; `TravelNoteRule.verdict` says what they
+    /// mean. "Accepted at the target" is the latest line there being ANY
+    /// accept, a guarded status-only one included.
     ///
-    /// Stranded: the latest op is ANY accept — a status-only re-accept (the
-    /// rewind-undo's, a put-back ⌘Z) stands in for the text-applying accept
-    /// it re-instated, so strandedness is judged against the newest
-    /// CHANGES-CARRYING accept (M4-RW-031) — and that accept is past the
-    /// target, and the note was NOT accepted with its text at the target
-    /// (accept → checkpoint → Revert → accept again keeps its change there;
-    /// M4-RW-042).
+    /// - `.stranded(by:)` — its newest changes-carrying accept is past the
+    ///   cut: the return takes that change out (M4-RW-031, M4-RW-042).
+    /// - `.returning(by:)` — the accept the cut held carried the change, and
+    ///   a Revert or a `.rewind` reopen took it out since (RULING-57,
+    ///   RULING-26).
+    /// - The anchor verdicts — a guarded accept carried nothing to read, so
+    ///   the note's own suggestion is read against the text
+    ///   (`SuggestionSplice.stands`): stranded where it stands in `current`
+    ///   and not in `atTarget` (or the paragraph is gone then); returning
+    ///   where it stands in `atTarget`.
     ///
-    /// Returning: at the target the latest op is an accept with a
-    /// changes-carrying accept at or before it; now the latest op is the one
-    /// that took the change out — a `claudeAcceptRevert` (the writer's
-    /// Revert carries the text; travel's own is status only) or a
-    /// `.rewind`-stamped reopen (the return journey's before-accept arm). A
-    /// writer's later Stet, reject or archive is latest instead and stands.
     /// Whether the return writes the paragraph is the caller's half
-    /// (`returningAccepts`): RULING-57 applies only where the travel itself
-    /// puts the text back.
+    /// (`strandedAccepts(_:revertedBy:)`, `returningAccepts`).
     ///
     /// "At the target" means at the END of the moment the target names
     /// (`momentEnd`): a tick on a restore op includes the lines that restore
-    /// wrote behind it.
+    /// wrote behind it. `current` and `atTarget` are the paragraphs now and
+    /// as the return leaves them.
     ///
     /// Sorted by annotation id. Each caller walks ONCE — `restoreToOp`,
     /// `preview`, `PartialRestorePicker.revertPlan` — and hands the result to
@@ -214,55 +214,53 @@ enum RewindImpact {
     /// preview and the revert sheet count them, so promise and act cannot
     /// disagree. O(ops): the preview runs it on every scrub.
     static func travelStatusChanges(
-        in ops: [Op], target targetOpId: String,
-        amendments: AnnotationAmendments
+        in ops: [Op], target targetOpId: String, amendments: AnnotationAmendments,
+        current: [String: String], atTarget: [String: String]
     ) -> [TravelStatusChange] {
         // The moment a tick names: a restore op and the status lines that
         // same restore wrote behind it are ONE moment (`momentEnd`).
         let cut = momentEnd(of: targetOpId, in: ops)
-        var latest: [String: Op] = [:], latestAtTarget: [String: Op] = [:]
-        var textAccept: [String: Op] = [:], textAcceptAtTarget: [String: Op] = [:]
-        func newer(_ op: Op, than held: Op?, ties: Bool) -> Bool {
-            held.map { ties ? $0.opId <= op.opId : $0.opId < op.opId } ?? true
-        }
-        for op in ops {
-            guard let src = op.provenance?.sourceAnnotationId else { continue }
-            let atTarget = op.opId <= cut                   // ULID order
-            if op.kind == .claudeAccept, !op.changes.isEmpty {
-                if newer(op, than: textAccept[src], ties: false) { textAccept[src] = op }
-                if atTarget, newer(op, than: textAcceptAtTarget[src], ties: false) {
-                    textAcceptAtTarget[src] = op
-                }
+        let lines = TravelNoteRule.lines(
+            in: ops, cut: cut, amendments: amendments,
+            carries: { !$0.changes.isEmpty }, considering: { _ in true })
+        // A note judged by its anchor: its creation op, read as
+        // `Document.acceptAnnotation` reads it.
+        var creations: [String: Op]?
+        func suggestion(_ id: String) -> (pid: String, bare: String, span: SpanAnchor?)? {
+            if creations == nil {
+                creations = Dictionary(ops.filter { AnnotationKind.fromOpKind($0.kind) == .suggestedChange }
+                    .map { ($0.opId, $0) }, uniquingKeysWith: { first, _ in first })
             }
-            if AnnotationDeriver.isHonouredLifecycleOp(op, amendments: amendments) {
-                if newer(op, than: latest[src], ties: true) { latest[src] = op }
-                if atTarget, newer(op, than: latestAtTarget[src], ties: true) {
-                    latestAtTarget[src] = op
-                }
-            }
+            guard let creation = creations?[id], let change = creation.changes.first else { return nil }
+            return (change.paragraphId, change.next,
+                    SuggestionSplice.spanAnchor(from: creation.provenance))
         }
-        let changes = latest.keys.sorted().compactMap { src -> TravelStatusChange? in
-            guard let now = latest[src] else { return nil }
-            // Accepted with its text at the target: the return keeps the
-            // change, so there is nothing to strand — however many Reverts
-            // and re-accepts came since.
-            let acceptedAtTarget = latestAtTarget[src]?.kind == .claudeAccept
-                && textAcceptAtTarget[src] != nil
-            if now.kind == .claudeAccept, !acceptedAtTarget,
-               let accept = textAccept[src], accept.opId > cut,
-               let pid = accept.changes.first?.paragraphId {
+        func stands(_ s: (pid: String, bare: String, span: SpanAnchor?), in text: String?) -> Bool {
+            text.map { SuggestionSplice.stands(suggestion: s.bare, span: s.span, in: $0) } ?? false
+        }
+        let changes = lines.keys.sorted().compactMap { src -> TravelStatusChange? in
+            guard let line = lines[src] else { return nil }
+            switch TravelNoteRule.verdict(line, cut: cut) {
+            case .stranded(let accept)?:
+                guard let pid = accept.changes.first?.paragraphId else { return nil }
                 return .init(annotationId: src, class: .stranded, paragraphId: pid,
                              userResponse: nil, isWithdrawn: false)
-            }
-            let tookTheChangeOut = now.kind == .claudeAcceptRevert
-                || (now.kind == .annotationReopen && now.provenance?.synthesisSource == .rewind)
-            if tookTheChangeOut, now.opId > cut, acceptedAtTarget,
-               let accept = textAcceptAtTarget[src],
-               let pid = accept.changes.first?.paragraphId {
+            case .strandedByAnchor?:
+                guard let s = suggestion(src), stands(s, in: current[s.pid]),
+                      !stands(s, in: atTarget[s.pid]) else { return nil }
+                return .init(annotationId: src, class: .stranded, paragraphId: s.pid,
+                             userResponse: nil, isWithdrawn: false)
+            case .returning(let accept)?:
+                guard let pid = accept.changes.first?.paragraphId else { return nil }
                 return .init(annotationId: src, class: .returning, paragraphId: pid,
                              userResponse: accept.provenance?.userResponse, isWithdrawn: false)
+            case .returningByAnchor(let accept)?:
+                guard let s = suggestion(src), stands(s, in: atTarget[s.pid]) else { return nil }
+                return .init(annotationId: src, class: .returning, paragraphId: s.pid,
+                             userResponse: accept.provenance?.userResponse, isWithdrawn: false)
+            case nil:
+                return nil
             }
-            return nil
         }
         guard !changes.isEmpty else { return [] }
         // The deriver's withdrawn walk, once for the whole log.
