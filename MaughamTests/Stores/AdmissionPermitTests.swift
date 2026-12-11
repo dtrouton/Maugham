@@ -1353,6 +1353,23 @@ final class AdmissionPermitTests: XCTestCase {
                       "nothing minted")
     }
 
+    /// Fix wave M3 (FW-c): a locked chapter holding no link to the renamed
+    /// piece is not named under "links left in": its words, as the locked
+    /// pane shows them, are matched first. The one holding the link still is.
+    func test_theRenameSweepNamesOnlyALockedChapterThatHoldsTheLink() async throws {
+        let (_, ada, _, project) = try await aRootAndAda()
+        let target = try await project.addStructureItem(
+            parentId: nil, title: "Old", kind: .document(.markdown))
+        _ = try await adasChapter("See [[Old]].\n", title: "Ada's", ada: ada, in: project)
+        let quiet = try await adasChapter(
+            "Nothing links here.\n", title: "Ada's other", ada: ada, in: project)
+
+        let outcome = try await project.renameStructureItem(id: target.id, newTitle: "New")
+        XCTAssertEqual(outcome.linksLeftIn, ["Ada's"], "only the chapter holding the link")
+        XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: quiet.id, in: projectURL).isEmpty,
+                      "nothing minted")
+    }
+
     /// **Replace refuses a locked chapter** and mints nothing.
     func test_inAnUnNarrowedBookReplaceRefusesALockedChapter() async throws {
         let (_, ada, _, project) = try await aRootAndAda()

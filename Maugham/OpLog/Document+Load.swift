@@ -687,12 +687,14 @@ extension Document {
             // in the pending order or changes means its original, so a root
             // still named (as a copy) is never taken out. Made and taken out
             // again in the crashed session: its words reach the history,
-            // never the text.
+            // never the text. An unmatched copy's removal is that id alone
+            // (fix wave I1).
             let removed = Document.removals(
                 leavingOut: order, changes: op.changes, opId: op.opId,
                 basis: derivedSequenceBeforeRecovery,
                 latestChange: derivedBeforeRecovery.latestChange,
-                aliases: derivedBeforeRecovery.aliases, heldWitnesses: [:])
+                aliases: derivedBeforeRecovery.aliases, heldWitnesses: [:],
+                exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)))
             return op.markedStepTwo(removed: removed, created: created)
         }
 

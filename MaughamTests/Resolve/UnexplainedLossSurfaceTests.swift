@@ -315,16 +315,42 @@ final class UnexplainedLossSurfaceTests: XCTestCase {
         await rig.session.close()
     }
 
-    /// A save that fails after the words landed: the entry is gone already,
-    /// so a second press cannot set them down twice.
-    func test_aFailedSaveAfterTheInsertLeavesNoEntryToRestoreAgain() async throws {
+    /// Fix wave M1: a save that fails after the words landed keeps the
+    /// entry, the only copy of them a quit would leave, for Show and
+    /// Dismiss. The words standing on the page refuse a second press, so it
+    /// cannot set them down twice; once the press saves, the entry goes.
+    func test_aFailedSaveKeepsTheEntry_andASecondPressWritesNothingTwice() async throws {
         let rig = try await verbRig()
         struct SaveFailed: Error {}
         rig.doc.burstAppendDidLandForTesting = { throw SaveFailed() }
         let refusal = await rig.verbs.restoreLostWords(rig.doc, rig.gamma, store: rig.net)
         XCTAssertNotNil(refusal, "premise: the save failed, and said so")
         XCTAssertEqual(page(rig.doc).filter { $0 == "Gamma." }.count, 1, "the words are on the page once")
-        XCTAssertEqual(rig.net.entries.map(\.id), [rig.delta.id], "nothing left to restore twice")
+        XCTAssertEqual(Set(rig.net.entries.map(\.id)), [rig.gamma.id, rig.delta.id],
+                       "kept: the words are not saved")
+        XCTAssertTrue(UnexplainedLoss.wordsStand(rig.gamma, paragraphs: rig.doc.paragraphs, sequence: rig.doc.sequence),
+                      "Restore is hidden while they stand")
+        rig.doc.burstAppendDidLandForTesting = nil
+        let second = await rig.verbs.restoreLostWords(rig.doc, rig.gamma, store: rig.net)
+        XCTAssertEqual(second, "These words are on the page again.")
+        XCTAssertEqual(page(rig.doc).filter { $0 == "Gamma." }.count, 1, "never twice")
+        await close(rig)
+    }
+
+    /// Fix wave M2: the lost words are one of two twins ("CUT TO:"); the
+    /// other still stands. Restore is offered and lands, and only a second
+    /// instance on the page counts as the words back.
+    func test_restoreBringsBackOneOfTwoTwinsWhileTheOtherStands() async throws {
+        let rig = try await verbRig()
+        let twin = UnexplainedLoss.Lost(docId: rig.doc.docId, paragraphId: "ee55", text: "Beta.",
+                                        afterParagraphId: rig.doc.sequence[1], at: t, othersShowingTheWords: 1)
+        rig.net.record([twin])
+        XCTAssertFalse(UnexplainedLoss.wordsStand(twin, paragraphs: rig.doc.paragraphs, sequence: rig.doc.sequence),
+                       "the twin that stayed is not the lost one back")
+        let refusal = await rig.verbs.restoreLostWords(rig.doc, twin, store: rig.net)
+        XCTAssertNil(refusal)
+        XCTAssertEqual(page(rig.doc), ["Alpha.", "Beta.", "Beta."])
+        XCTAssertFalse(rig.net.entries.contains { $0.id == twin.id }, "saved: the entry goes")
         await close(rig)
     }
 

@@ -73,6 +73,23 @@ final class UnexplainedLossTests: XCTestCase {
         let lost = judge(before: [P(id: "aaaa", text: "CUT TO:"), P(id: "bbbb", text: "CUT TO:")],
                          after: [P(id: "aaaa", text: "CUT TO:")])
         XCTAssertEqual(lost.map(\.paragraphId), ["bbbb"])
+        // Fix wave M2: the entry remembers the twin still standing, so
+        // Restore counts the words back by instance.
+        XCTAssertEqual(lost.first?.othersShowingTheWords, 1)
+        let entry = try! XCTUnwrap(lost.first)
+        XCTAssertFalse(UnexplainedLoss.wordsStand(entry, paragraphs: ["aaaa": "CUT TO:"], sequence: ["aaaa"]),
+                       "the twin that stayed is not the lost one back")
+        XCTAssertTrue(UnexplainedLoss.wordsStand(entry, paragraphs: ["aaaa": "CUT TO:", "zzzz": "CUT TO:"],
+                                                 sequence: ["aaaa", "zzzz"]), "a second instance is")
+    }
+
+    /// An entry written before the field decodes it as nil: nobody else
+    /// showed the words.
+    func test_anEntryFromBeforeTheCountDecodesAsNoOtherInstance() throws {
+        let json = #"{"id":"l1","docId":"d","paragraphId":"bbbb","text":"Bravo.","at":0}"#
+        let entry = try JSONDecoder().decode(UnexplainedLoss.Lost.self, from: Data(json.utf8))
+        XCTAssertNil(entry.othersShowingTheWords)
+        XCTAssertTrue(UnexplainedLoss.wordsStand(entry, paragraphs: ["aaaa": "Bravo."], sequence: ["aaaa"]))
     }
 
     // MARK: - Each explanation

@@ -633,7 +633,9 @@ struct EditorHost: View {
                 }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                // Lazy: a single-file screenplay holds thousands of paragraphs,
+                // built only as they scroll in (fix wave M5).
+                LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
                         Text(paragraph)
                             .foregroundStyle(.secondary)

@@ -272,6 +272,20 @@ extension Document {
             let readAs = Document.copiesReadAsOriginals(
                 live: priorSequence, typed: typed.map(\.paragraphId), taken: orderTakenIn,
                 aliases: state.aliases)
+            // **A copy the writer took out unsaved** (fix wave C1) is the
+            // original's removal now, witnessed by what the writer saw: the
+            // copy's words, never a newer version of the original the merge
+            // brought, so that version stands and comes back at the owed
+            // adoption (RULING-68). Unsaved typing in the deleted copy is not
+            // carried onto the original: as the original's change it would
+            // witness its own removal over the version the writer never saw.
+            let onScreen = Set(priorSequence)
+            for (copy, root) in readAs where !onScreen.contains(copy) {
+                pending.forget(paragraphId: copy)
+                if removalWitnesses[root] == nil, let witness = removalWitnesses[copy] {
+                    removalWitnesses[root] = witness
+                }
+            }
             if !readAs.isEmpty {
                 pending.rename(readAs)
                 typed = pending.snapshot()
@@ -450,8 +464,12 @@ extension Document {
             try await emitBurst()
         } else {
             // Nothing unwritten: the screen IS the merged derive, so an
-            // adoption owed from before is done (final review item 39).
+            // adoption owed from before is done (final review item 39), and
+            // the net has judged these lines: a later adoption (an own line's
+            // alias) is judged against the lines after it (fix wave M4).
             _adoptionOwed = false
+            arrivedSinceAdoption = []
+            departedSinceAdoption = ([], [])
         }
     }
 

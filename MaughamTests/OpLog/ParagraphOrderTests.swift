@@ -101,6 +101,39 @@ final class ParagraphOrderTests: XCTestCase {
             (["Alpha typed.", "Beta."] + eight).joined(separator: "\n\n"), a, b)
     }
 
+    /// Fix wave M4: a merge that leaves nothing unwritten owes no adoption,
+    /// and the lines it brought are judged already: none is kept for a later
+    /// adoption (an own line's alias) to be judged against.
+    func test_aMergeWithNothingUnwrittenKeepsNoLinesForALaterAdoption() async throws {
+        let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
+        macs = [a, b]
+        a.type("Beta.", "Beta, A.")
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertFalse(b.doc._adoptionOwed, "premise: nothing owed")
+        XCTAssertEqual(b.doc.arrivedSinceAdoption.map(\.opId), [], "no stale arrived lines")
+        XCTAssertEqual(b.doc.departedSinceAdoption.lines.map(\.opId), [], "no stale departed lines")
+    }
+
+    /// Fix wave M6: each unmatched copy's words, read from its own re-mint
+    /// in one pass over the log (the last line of that id, the copy's last
+    /// change in it); a copy whose re-mint is missing has none.
+    func test_copyWordsReadsEachCopyFromItsOwnReMint() {
+        func line(_ id: String, _ changes: [(String, String)]) -> Op {
+            Op(opId: id, docId: "d_test", at: Date(timeIntervalSince1970: 0), device: "mac-b", session: "s",
+               kind: .bootstrap, changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: nil, next: $0.1) })
+        }
+        let ops = [line("01A", [("aaaa", "Alpha.")]),
+                   line("01B", [("bbbb", "Beta."), ("cccc", "Gamma."), ("bbbb", "Beta, again.")]),
+                   line("01C", [("dddd", "Delta.")])]
+        let words = Document.copyWords(
+            [UnmatchedCopy(paragraphId: "bbbb", reMintOpId: "01B"), UnmatchedCopy(paragraphId: "cccc", reMintOpId: "01B"),
+             UnmatchedCopy(paragraphId: "dddd", reMintOpId: "01C"), UnmatchedCopy(paragraphId: "eeee", reMintOpId: "01Z")],
+            in: ops)
+        XCTAssertEqual(words, ["bbbb": "Beta, again.", "cccc": "Gamma.", "dddd": "Delta."])
+    }
+
     func test_aPeersDeletionStaysDeleted() async throws {
         let (a, b) = try await twoMacs("Alpha.\n\nBeta.\n\nGamma.")
         b.type("\n\nBeta.", "")
@@ -466,6 +499,77 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(replaced, ["Beta. A typed on."], "A's unseen version is told")
     }
 
+    /// Fix wave C1: B deletes a copy paragraph and leaves the deletion
+    /// unsaved; A had typed on in the original after the folder was copied,
+    /// so B never saw A's newest words. When A's history arrives the copy is
+    /// read as the original, and its deletion is B's deletion of the
+    /// original. But B saw only the copy's words: the removal does not cover
+    /// A's newer version, so the original stands with A's words, on both
+    /// devices, and nothing is lost. `typedFirst`: B typed in the copy before
+    /// deleting it.
+    private func anUnsavedDeletionOfACopyKeepsTheOriginalsUnseenWords(typedFirst: Bool) async throws {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderReMintDeleteUnseen", initialMd: "Alpha.\n\nBeta.")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        a.type("Beta.", "Beta. A typed.")
+        try await a.flush()
+        try await a.doc.performAutosave()
+        let b = try reMint(from: a)
+        a.type("Beta. A typed.", "Beta. A typed on.")
+        try await a.flush()
+        await a.doc.close()
+        try await b.open()
+        macs = [a, b]
+        let copyBeta = b.doc.sequence[1]
+        if typedFirst { b.type("Beta. A typed.", "Beta. A typed. B typed.") }
+        b.doc.setFullText("Alpha.")
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertNotNil(b.doc.aliases[copyBeta], "premise: the copy aliases to A's Beta")
+        try await b.flush()
+        try await a.open()
+        try b.send(to: a); try await a.merge(); try await a.flush()
+        try a.send(to: b); try await b.merge(); try await b.flush()
+        let expected = "Alpha.\n\nBeta. A typed on."
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, expected, "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, expected, "\(m.device)'s folder")
+        }
+    }
+
+    func test_reMint_anUnsavedDeletionOfACopyKeepsTheOriginalsUnseenWords() async throws {
+        try await anUnsavedDeletionOfACopyKeepsTheOriginalsUnseenWords(typedFirst: false)
+    }
+
+    func test_reMint_anUnsavedDeletionOfATypedCopyKeepsTheOriginalsUnseenWords() async throws {
+        try await anUnsavedDeletionOfACopyKeepsTheOriginalsUnseenWords(typedFirst: true)
+    }
+
+    /// Control for C1: A never changed the original after the copy, so B
+    /// saw its words, and B's unsaved deletion of the copy sticks: the
+    /// paragraph leaves on both devices.
+    func test_reMint_anUnsavedDeletionOfACopyOfWordsBSawSticks() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [a, b]
+        let copyBeta = b.doc.sequence[1]
+        b.doc.setFullText("Alpha.")
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertNotNil(b.doc.aliases[copyBeta], "premise: the copy aliases to A's Beta")
+        try await b.flush()
+        try await a.open()
+        try b.send(to: a); try await a.merge(); try await a.flush()
+        try a.send(to: b); try await b.merge(); try await b.flush()
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, "Alpha.", "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, "Alpha.", "\(m.device)'s folder")
+        }
+    }
+
     /// Control: the copy B types in matches no original (A's `.md` was ahead
     /// of its log and A typed on). The copy keeps its own id and the place
     /// the copy's order gives it; B's unsaved words stay in it.
@@ -778,6 +882,70 @@ final class ParagraphOrderTests: XCTestCase {
             let logged = try await m.logged()
             XCTAssertEqual(logged, expected, "\(m.device)'s folder")
         }
+    }
+
+    /// Fix wave I1: a "may appear twice" copy stands beside its original,
+    /// unmatched, and B deletes it by hand (not Remove This One). Later the
+    /// rest of A's history gives the original the copy's words, so the copy
+    /// aliases onto it. B's removal named the copy while it was nobody's
+    /// alias, so it means that id alone: the original stands once, on both
+    /// devices. `aSawTheRemoval`: A merged B's deletion before its typing;
+    /// `crashed`: B died before its burst, and the open's crash recovery
+    /// wrote the deletion from the pending file (FW-g).
+    private func aHandDeletedUnmatchedCopyLeavesTheOriginal(
+        aSawTheRemoval: Bool, crashed: Bool = false
+    ) async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "ParagraphOrderUnmatchedDelete")
+        rigs.append(rig)
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        macs = [a, b]
+        await b.doc.close()
+        a.type("Beta.", "Beta, typed on A.")
+        try await a.doc.performAutosave()
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        try await b.open()
+        a.type("Beta, typed on A.", "Beta, typed on A, and on.")
+        try await a.flush()
+        try await rig.settle()
+        let copyId = try XCTUnwrap(b.page().first { $0.text == "Beta, typed on A." }?.id, "premise: the copy stands")
+        XCTAssertNil(b.doc.aliases[copyId], "premise: the copy matches nothing yet")
+        let originalId = try XCTUnwrap(b.page().first { $0.text == "Beta, typed on A, and on." }?.id)
+        let linesBefore = b.doc.opLogSnapshot.count
+        b.doc.setFullText(b.page().map(\.text).filter { $0 != "Beta, typed on A." }.joined(separator: "\n\n"))
+        if crashed {
+            try await b.doc.performAutosave()
+            try await b.crash()
+        } else {
+            try await b.flush()
+        }
+        let removals = b.doc.opLogSnapshot.dropFirst(linesBefore).flatMap { $0.removed ?? [] }
+        XCTAssertEqual(removals.map(\.paragraphId), [copyId], "premise: the copy's removal")
+        XCTAssertTrue(removals.allSatisfy(\.isExact), "an unmatched copy's removal is that id alone: \(removals)")
+        if aSawTheRemoval { try b.send(to: a); try await a.merge(); try await a.flush() }
+        a.type("Beta, typed on A, and on.", "Beta, typed on A.")
+        try await a.flush()
+        try await rig.settle()
+        XCTAssertEqual(b.doc.aliases[copyId], originalId, "premise: the copy aliases onto the original now")
+        let expected = "Alpha.\n\nBeta, typed on A."
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, expected, "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, expected, "\(m.device)'s folder")
+        }
+    }
+
+    func test_reMint_aHandDeletedUnmatchedCopyLeavesTheOriginalWhenTheAliasArrivesLater() async throws {
+        try await aHandDeletedUnmatchedCopyLeavesTheOriginal(aSawTheRemoval: false)
+    }
+
+    func test_reMint_aHandDeletedUnmatchedCopyLeavesTheOriginalWhenTheAliasFollowsTheRemoval() async throws {
+        try await aHandDeletedUnmatchedCopyLeavesTheOriginal(aSawTheRemoval: true)
+    }
+
+    func test_reMint_anUnmatchedCopyDeletedBeforeACrashLeavesTheOriginal() async throws {
+        try await aHandDeletedUnmatchedCopyLeavesTheOriginal(aSawTheRemoval: false, crashed: true)
     }
 
     /// Fix round 2: the copy and the original both taken out — a lone copy

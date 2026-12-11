@@ -580,7 +580,7 @@ public final class Document {
         Document.removals(
             leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
             latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses,
-            exact: exactRemovals)
+            exact: exactRemovals.union(unmatchedCopyWords.keys))
     }
 
     /// **The one door a manuscript `Op.Removal` is built through** (final
@@ -593,10 +593,13 @@ public final class Document {
     /// by hand once named a copy id's ORIGINAL out of the text (C1, C2).
     /// Census: `TripwireGrepTests.test_manuscriptRemovalsAreBuiltThroughOneDoor`.
     ///
-    /// `exact`: ids Remove This One took out (plan 5 Task 4 fix round 1). An
-    /// unmatched copy has no alias, so its removal names itself; marked
-    /// exact, it keeps meaning that id alone if later history aliases it
-    /// onto an original (`Op.Removal.isExact`).
+    /// `exact`: the ids whose removal means that id alone (`Op.Removal
+    /// .isExact`): every copy that is unmatched now, however it is taken out
+    /// (a hand delete, the crash recovery, a rewind, Remove This One), and
+    /// whatever Remove This One took out (plan 5 Task 4 fix round 1; fix
+    /// wave I1). An unmatched copy has no alias, so its removal names itself;
+    /// marked exact, it keeps meaning that id alone if later history aliases
+    /// it onto an original the writer kept on the page beside it.
     internal nonisolated static func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
         basis: [String], latestChange: [String: String], aliases: [String: String],
@@ -711,11 +714,19 @@ public final class Document {
         _ unmatched: [UnmatchedCopy], in ops: [Op]
     ) -> [String: String] {
         guard !unmatched.isEmpty else { return [:] }
+        // One pass over the log, indexing only the re-mints named (fix wave
+        // M6): a screenplay's re-mint leaves dozens of copies, and this runs
+        // on the main actor at the load, each merge and each adoption.
+        let wanted = Set(unmatched.map(\.reMintOpId))
+        var reMints: [String: [String: String]] = [:]
+        for op in ops where wanted.contains(op.opId) {
+            var words: [String: String] = [:]
+            for change in op.changes { words[change.paragraphId] = change.next }
+            reMints[op.opId] = words
+        }
         var out: [String: String] = [:]
         for copy in unmatched {
-            guard let reMint = ops.last(where: { $0.opId == copy.reMintOpId }),
-                  let words = reMint.changes.last(where: { $0.paragraphId == copy.paragraphId })?.next
-            else { continue }
+            guard let words = reMints[copy.reMintOpId]?[copy.paragraphId] else { continue }
             out[copy.paragraphId] = Deriver.visibleText(words)
         }
         return out

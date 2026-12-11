@@ -511,11 +511,13 @@ extension Document {
         // the change the log held as its latest (#162, spec rule 1): a peer's
         // paragraph the rewind took out comes back only for words it never saw.
         // Through the one removal door (final review F1): a target naming a
-        // re-minted copy keeps the original it means.
+        // re-minted copy keeps the original it means, and an unmatched copy's
+        // removal is that id alone (fix wave I1).
         let removed = Document.removals(
             leavingOut: target.sequence, changes: baseOp.changes, opId: baseOp.opId,
             basis: currentState.sequence, latestChange: currentState.latestChange,
-            aliases: currentState.aliases, heldWitnesses: [:])
+            aliases: currentState.aliases, heldWitnesses: [:],
+            exact: Set(currentState.unmatchedCopies.map(\.paragraphId)))
         let stampedOp = baseOp.withSequence(target.sequence).markedStepTwo(removed: removed)
         try await opStore.append(stampedOp)
         appendToMirror(stampedOp)

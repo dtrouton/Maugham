@@ -475,10 +475,12 @@ struct ResolveNoteVerbs {
     /// paragraph where `UnexplainedLoss.restorePlace` says. Asked at the
     /// press: the words are not on the page again, and the posture
     /// (`mayWriteText`) and read-through (`ReadThrough.isOn`, the one answer)
-    /// let the text be written. The entry is forgotten the moment the words
-    /// land, so a save that then fails is not a second Restore waiting. ⌘Z
-    /// takes the paragraph out and does not bring the entry back: the words
-    /// are in History, and the row was answered.
+    /// let the text be written. The entry is forgotten once the words are
+    /// saved; a save that fails keeps it, with Show and Dismiss, and the
+    /// words standing on the page hide Restore and refuse a second press
+    /// (`wordsStand`, by instance). ⌘Z takes the paragraph out and does not
+    /// bring the entry back: the words are in History, and the row was
+    /// answered.
     func restoreLostWords(_ document: Document, _ lost: UnexplainedLoss.Lost,
                           store: UnexplainedLossStore?) async -> String? {
         guard !UnexplainedLoss.wordsStand(lost, paragraphs: document.paragraphs, sequence: document.sequence) else {
@@ -494,7 +496,7 @@ struct ResolveNoteVerbs {
         return await Self.answering {
             try await document.restoreLostWords(
                 lost.text, at: place, undoManager: undoManager, mayWrite: mayWrite,
-                whenInserted: { store?.remove(id: lost.id) })
+                whenSaved: { store?.remove(id: lost.id) })
         }
     }
 

@@ -656,12 +656,19 @@ extension ProjectStore {
                     // the rename says why (shell p4 Task 11 fix round 1, I1).
                     linksLeftWhilePromoting.append(doc.title)
                     continue
-                } catch DocumentLoadError.waitingForPiece {
+                } catch DocumentLoadError.waitingForPiece(_, _, let locked) {
                     // A piece this Mac may not open yet (its ops have not
                     // arrived — since Option A, the root's own Mac waits for a
                     // piece a collaborator started): its links cannot be
                     // rewritten here, so the rename SAYS so rather than leaving
-                    // an old link silently (fix round 1, M4).
+                    // an old link silently (fix round 1, M4). A locked chapter
+                    // whose words, as its pane shows them, hold no link is not
+                    // named (fix wave M3); a narrowed refusal carries no words
+                    // and is named.
+                    if let locked, WikiLinkRewriter.rewriteAll(
+                        body: locked.paragraphs.joined(separator: "\n\n"), pairs: docPairs) == nil {
+                        continue
+                    }
                     linksLeftIn.append(doc.title)
                     continue
                 } catch {

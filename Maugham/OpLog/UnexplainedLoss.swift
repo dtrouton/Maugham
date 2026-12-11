@@ -31,15 +31,21 @@ enum UnexplainedLoss {
         /// it stands under now); nil when nothing before it stands.
         let afterParagraphId: String?
         let at: Date
+        /// How many paragraphs on the page after the loss still showed the
+        /// same words (one of two twins, a lost `CUT TO:`), so `wordsStand`
+        /// counts the words back by instance (fix wave M2). Nil in an entry
+        /// recorded before the field: none.
+        let othersShowingTheWords: Int?
 
         init(id: String = UUID().uuidString, docId: String, paragraphId: String, text: String,
-             afterParagraphId: String?, at: Date) {
+             afterParagraphId: String?, at: Date, othersShowingTheWords: Int = 0) {
             self.id = id
             self.docId = docId
             self.paragraphId = paragraphId
             self.text = text
             self.afterParagraphId = afterParagraphId
             self.at = at
+            self.othersShowingTheWords = othersShowingTheWords
         }
     }
 
@@ -60,9 +66,13 @@ enum UnexplainedLoss {
     }
 
     /// Whether `lost`'s words stand on the page again (a later merge brought
-    /// them back): Restore would set them down twice.
+    /// them back, or a Restore set them down): Restore would set them down
+    /// twice. Counted by instance: more paragraphs show them than did when
+    /// the loss was recorded (fix wave M2), so one of two twins leaving is
+    /// not hidden by the other.
     static func wordsStand(_ lost: Lost, paragraphs: [String: String], sequence: [String]) -> Bool {
-        sequence.contains { paragraphs[$0].map(Deriver.visibleText) == lost.text }
+        let showing = sequence.filter { paragraphs[$0].map(Deriver.visibleText) == lost.text }.count
+        return showing > (lost.othersShowingTheWords ?? 0)
     }
 
     /// Where Show goes: the paragraph that stood before it while it stands,
@@ -216,7 +226,8 @@ enum UnexplainedLoss {
                 .map { standingIds.contains(root($0.id)) ? root($0.id) : $0.id }
                 .first { standingIds.contains($0) }
             return Lost(docId: docId, paragraphId: p.id, text: p.text,
-                        afterParagraphId: previous, at: at)
+                        afterParagraphId: previous, at: at,
+                        othersShowingTheWords: after.filter { $0.text == p.text }.count)
         }
         return (lost, surviving - lost.count)
     }
