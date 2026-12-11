@@ -650,6 +650,40 @@ final class FigureDocumentTests: XCTestCase {
         await doc.close()
     }
 
+    /// **D7 one cycle later**: after a visit's undo and redo, the next undo
+    /// reads the merged stream at the REDO's delete, so another device's
+    /// write sorting between the revive and that delete comes back too.
+    func test_aVisitsSecondUndo_putsBackAWriteThatSortsBeforeTheRedosDelete() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let grid = UndoManager()
+        let row = doc.state.table.rows[1]
+        let key = CellKey(row: row, column: doc.state.table.columns[2])
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        XCTAssertTrue(doc.beginVisit(undoManager: grid))
+        try await doc.deleteRow(row, undoManager: grid)
+        let visit = try XCTUnwrap(doc.endVisit())
+        let undone = await doc.undoVisit(visit)
+        XCTAssertTrue(undone)
+        XCTAssertEqual(doc.state.table[key], text("mine"), "precondition: the first undo")
+        let theirs = try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")), reload: false)
+        let redone = await doc.redoVisit(visit)
+        XCTAssertTrue(redone, "precondition: this Mac had not read their write, so the redo deletes")
+        let redoDelete = try lastOp(record.id) { $0.figure?.structure == .deleteRow(row) }
+        XCTAssertLessThan(theirs.opId, redoDelete.opId, "precondition: their write sorts before the redo's delete")
+        try await doc.reload()
+        XCTAssertNil(doc.state.table.rowIndex(of: row), "precondition: deleted")
+
+        var undoneAgain = false
+        let said = await notices { undoneAgain = await doc.undoVisit(visit) }
+        XCTAssertTrue(undoneAgain)
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(doc.state.table[key], text("theirs"), "their write comes back with the second undo")
+        await doc.close()
+    }
+
     /// The column's twin of D7, its width included.
     func test_undoOfAColumnDelete_putsBackAnotherDevicesWriteAndWidthThatSortBeforeTheDelete() async throws {
         let store = try await ProjectStore.load(from: projectURL)

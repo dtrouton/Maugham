@@ -334,6 +334,10 @@ public final class FigureDocument {
     /// **What a visit's undo put back for each delete it revived**, by the
     /// delete's op id (D7): its redo deletes again only over exactly this.
     @ObservationIgnored private var visitPutBack: [String: FigureRemovedSlice] = [:]
+    /// **The delete a visit's redo last wrote**, by the visit's original
+    /// delete op id: the next undo reads the merged stream at it (D7).
+    /// Both maps are tiny and are forgotten at `close`.
+    @ObservationIgnored private var visitLatestDelete: [String: String] = [:]
     /// The undo manager whose writes the open visit records (the grid's own).
     @ObservationIgnored private weak var visitManager: UndoManager?
 
@@ -499,6 +503,8 @@ public final class FigureDocument {
     public func close() async {
         guard !isClosed else { return }
         isClosed = true
+        visitPutBack = [:]
+        visitLatestDelete = [:]
         reloadSettled(reloadGeneration)
         if let imageUndoFolder { try? FileManager.default.removeItem(at: imageUndoFolder) }
         imageUndoFolder = nil
@@ -745,7 +751,7 @@ public final class FigureDocument {
             undoManager, actionName: "Delete Row", forward: op,
             stillAsWritten: { d in d.rowIsDeleted(id) },
             inversesAtUndo: { d in
-                // Unreachable today: a committed delete stays in `_ops`; kept as the guard.
+                // Only when a reload's read held or refused the delete, dropping it from `_ops`; the is-deleted guard declines first then.
                 guard let merged = FigureState.sliceAtDelete(op.opId, in: d._ops) else { return nil }
                 putBack.slice = merged
                 return [.init(kind: .figureStructure, payload: FigureOpPayload(structure: .reviveRow(id), removed: merged))]
@@ -773,7 +779,7 @@ public final class FigureDocument {
             undoManager, actionName: "Delete Column", forward: op,
             stillAsWritten: { d in d.columnIsDeleted(id) },
             inversesAtUndo: { d in
-                // Unreachable today: a committed delete stays in `_ops`; kept as the guard.
+                // Only when a reload's read held or refused the delete, dropping it from `_ops`; the is-deleted guard declines first then.
                 guard let merged = FigureState.sliceAtDelete(op.opId, in: d._ops) else { return nil }
                 putBack.slice = merged
                 return [.init(kind: .figureStructure, payload: FigureOpPayload(structure: .reviveColumn(id), removed: merged))]
@@ -1851,7 +1857,8 @@ public final class FigureDocument {
         unrestoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
         recordingFor manager: UndoManager? = nil,
         drifted: FigureUndoDecline = .drifted,
-        resolving: (@MainActor (FigureDocument) -> [FigureReturnDiff.Change]?)? = nil
+        resolving: (@MainActor (FigureDocument) -> [FigureReturnDiff.Change]?)? = nil,
+        committed: (@MainActor (FigureDocument, Int, Op) -> Void)? = nil
     ) async -> Bool {
         guard !isClosed else { return false }
         guard await mayEditHere() else { decline(.notPermitted); return false }
@@ -1891,6 +1898,7 @@ public final class FigureDocument {
                     visitRecord?.append(change)
                     visitOpIds.append(op.opId)
                 }
+                committed?(self, i, op)
             }
             if ops.contains(where: { $0.sourceAnnotationId != nil }) {
                 MaughamEvent.postAnnotationsChanged(docId: figureId, projectURL: projectURL)
@@ -1990,8 +1998,10 @@ public final class FigureDocument {
             }
             // `undo[i]` inverts `ops[n - 1 - i]`: the delete it revives.
             let forward = visit.ops.count - 1 - i
+            // The delete now in effect: the visit's own, or its redo's latest.
             guard visit.opIds.indices.contains(forward), let deleteId = visit.opIds[forward],
-                  let merged = FigureState.sliceAtDelete(deleteId, in: _ops) else { return nil }
+                  let merged = FigureState.sliceAtDelete(visitLatestDelete[deleteId] ?? deleteId, in: _ops)
+            else { return nil }
             var payload = undo[i].payload
             payload.removed = merged
             undo[i] = .init(kind: undo[i].kind, payload: payload, sourceAnnotationId: undo[i].sourceAnnotationId)
@@ -2035,7 +2045,17 @@ public final class FigureDocument {
                                          && d.notesStillAnswer(redo)
                                  },
                                  drifted: .visitChanged(redo: true),
-                                 resolving: { d in d.visitRedoAtRedoTime(visit) })
+                                 resolving: { d in d.visitRedoAtRedoTime(visit) },
+                                 committed: { d, j, op in
+                                     // `redo[j]` re-writes `ops[j]`: a delete's next undo reads this one.
+                                     switch visit.ops[j].payload.structure {
+                                     case .deleteRow?, .deleteColumn?:
+                                         if visit.opIds.indices.contains(j), let original = visit.opIds[j] {
+                                             d.visitLatestDelete[original] = op.opId
+                                         }
+                                     default: break
+                                     }
+                                 })
     }
 
     /// Await the last undo/redo's async hop — a test's wait, and what the
