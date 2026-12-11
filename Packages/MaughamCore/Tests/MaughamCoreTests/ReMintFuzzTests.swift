@@ -29,13 +29,17 @@ final class ReMintFuzzTests: XCTestCase {
         /// Words unique on both sides (one copy paragraph, one original
         /// that ever had them), yet not aliased onto that original.
         var uniqueMissed = 0
+        /// Aliased onto a root removed before the re-mint, though the copy's
+        /// words are not unique on both sides: only a unique-words match may
+        /// alias onto a root that is not standing (ruling R-I).
+        var repeatedOntoRemoved = 0
         var description: String {
             "copies \(copies), correct \(correct), live-to-live \(liveToLive), "
                 + "live-to-removed \(liveToRemoved), removed-to-live \(removedToLive), "
                 + "removed-to-removed \(removedToRemoved), shown twice \(shownTwice), "
                 + "deleted back \(deletedBack), lost \(lost); unflushed \(unflushed), "
                 + "of them shown twice \(unflushedTwice); aliased without its words \(wordless), "
-                + "unique words missed \(uniqueMissed)"
+                + "unique words missed \(uniqueMissed), repeated onto removed \(repeatedOntoRemoved)"
         }
     }
 
@@ -82,11 +86,14 @@ final class ReMintFuzzTests: XCTestCase {
     /// nothing is lost, and no copy paragraph is aliased onto a paragraph
     /// that never showed its words (so the unflushed paragraph never
     /// aliases). A copy whose words are unique on both sides always finds
-    /// its own root. Measured over 1,500 histories each, with repeated
-    /// lines counted per stretch between anchors (ruling R-H), unmatched
-    /// copies (shown twice or deleted back, the unflushed one included) are
-    /// 5% (always), 8% (half), 14% (never) and 13% (twins) of copies;
-    /// counted over the whole chapter they were 30%, 37%, 46% and 39%. The
+    /// its own root, and only such a match aliases onto a root removed
+    /// before the re-mint (ruling R-I). Measured over 1,500 histories each,
+    /// repeated lines counted per stretch between anchors (R-H) against
+    /// standing originals only (R-I), unmatched copies (shown twice or
+    /// deleted back, the unflushed one included) are 3.5% (always), 4.9%
+    /// (half), 8.0% (never) and 7.6% (twins) of copies; per stretch over
+    /// every original they were 4.8%, 7.9%, 13.8% and 13.2%, and over the
+    /// whole chapter 30%, 37%, 46% and 39%. The
     /// rest of what stays unmatched is RULING-72's accepted cost, which the
     /// "may appear twice" note answers.
     func test_wordsOnlyLosesNothingAndNeverAliasesWithoutTheWords() {
@@ -96,6 +103,7 @@ final class ReMintFuzzTests: XCTestCase {
             XCTAssertEqual(tally.wordless, 0, "\(actions): \(tally)")
             XCTAssertEqual(tally.unflushedTwice, tally.unflushed, "\(actions): \(tally)")
             XCTAssertEqual(tally.uniqueMissed, 0, "\(actions): \(tally)")
+            XCTAssertEqual(tally.repeatedOntoRemoved, 0, "\(actions): \(tally)")
         }
     }
 
@@ -124,6 +132,8 @@ final class ReMintFuzzTests: XCTestCase {
         var ever: [String: Set<String>] = [:]
         /// Copy id → its words in the copy.
         var copyWords: [String: String] = [:]
+        /// A's paragraphs removed by lines before the re-mint.
+        var removedAtReMint: Set<String> = []
     }
 
     private static let alphabet = Array("0123456789abcdefghjkmnpqrstvwxyz")
@@ -180,10 +190,12 @@ final class ReMintFuzzTests: XCTestCase {
         func order() -> [String] { scenes.flatMap { $0 } }
         line(.bootstrap, changes: order().map { ($0, h.text[$0]!) }, seq: order(), created: order())
 
+        var removedSoFar: Set<String> = []
         func cut() {
             guard scenes.count > 2 else { return }
             let gone = scenes.remove(at: pick(scenes.count))
             line(seq: order(), removed: gone)
+            removedSoFar.formUnion(gone)
         }
         for _ in 0..<pick(4) { cut() }
 
@@ -208,6 +220,7 @@ final class ReMintFuzzTests: XCTestCase {
             return (c, copyText[id]!)
         }
         func reMint() {
+            h.removedAtReMint = removedSoFar
             line(.bootstrap, device: "mac-b", changes: copy, seq: copy.map(\.0), created: copy.map(\.0))
         }
         let opensLate = pick(2) == 0
@@ -270,6 +283,12 @@ final class ReMintFuzzTests: XCTestCase {
         }
         for (c, w) in h.copyWords where copyCount[w] == 1 {
             if let only = holders[w], only.count == 1, state.aliases[c] != only[0] { tally.uniqueMissed += 1 }
+        }
+        var everHeld: [String: Int] = [:]
+        for (id, texts) in h.ever where h.truth[id] == nil { for w in texts { everHeld[w, default: 0] += 1 } }
+        for (c, w) in h.copyWords {
+            guard let a = state.aliases[c], h.removedAtReMint.contains(a) else { continue }
+            if copyCount[w] != 1 || everHeld[w] != 1 { tally.repeatedOntoRemoved += 1 }
         }
         let shown = Set(state.sequence)
         for t in h.live where !shown.contains(t) || state.paragraphs[t] != h.text[t] {

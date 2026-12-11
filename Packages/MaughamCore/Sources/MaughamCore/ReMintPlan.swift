@@ -135,11 +135,23 @@ struct ReMintPlan {
         var orderAt: [[String]] = []
         var current: [String] = []
         var visible: [String] = []
+        // Per words-only re-mint: the ids a removal before it names and no
+        // later restore before it brings back (ruling R-I: a repeated line
+        // pairs only with an original still standing). By id, as written;
+        // resolved through the aliases at the re-mint's turn. A removal whose
+        // witness does not cover the paragraph counts here too: the copy then
+        // stays unmatched and says so, never the other way round.
+        var removedAt: [Set<String>] = []
+        var removedNow: Set<String> = []
         sortedOps.withUnsafeBufferPointer { ops in
             for i in ops.indices {
                 if isReMint[i] {
-                    if applies[i] { orderAt.append(current) }
+                    if applies[i] { orderAt.append(current); removedAt.append(removedNow) }
                     continue
+                }
+                if applies[i], ops[i].orderRule != nil {
+                    for x in ops[i].removed ?? [] { removedNow.insert(x.paragraphId) }
+                    for x in ops[i].restored ?? [] { removedNow.remove(x) }
                 }
                 if applies[i] {
                     for c in ops[i].changes {
@@ -227,6 +239,26 @@ struct ReMintPlan {
                 }
                 previous = root
             }
+            // Under the words-only rule, an earlier re-mint's unmatched copy
+            // is placed where it stands: after its nearest predecessor in its
+            // own re-mint's copy (review m1), not at the end of the list, so
+            // it counts in its own stretch and a later re-mint of the same
+            // chapter pairs with it rather than showing a third time.
+            var placedEarlier: Set<String> = []
+            if byWords[r] {
+                for q in 0..<r {
+                    var prior: String?
+                    for item in copies[q] {
+                        let root = admissible(item.id)
+                        if let root, unmatchedText[item.id] != nil, resolve(item.id) == item.id,
+                           isCandidate.insert(root).inserted {
+                            if let p = prior { after[p, default: []].append(root) } else { head.append(root) }
+                            placedEarlier.insert(root)
+                        }
+                        if let root, isCandidate.contains(root) { prior = root }
+                    }
+                }
+            }
             var candidates: [String] = []
             var standing: [Bool] = []
             let standingSet = Set(standingRoots)
@@ -248,9 +280,21 @@ struct ReMintPlan {
             cost?.alignSetup += considered
             cost?.alignSize += aligning.count + considered
 
+            // Standing at the re-mint, for the words-only rule (R-I): in the
+            // counted order or an earlier re-mint's placed copy, and not
+            // removed before it.
+            var standingNow: [Bool] = []
+            if byWords[r] {
+                let removedRoots = Set(removedAt[r].map(resolve))
+                standingNow = candidates.indices.map { j in
+                    (standing[j] || placedEarlier.contains(candidates[j]))
+                        && !removedRoots.contains(candidates[j])
+                }
+            }
+
             let matches = byWords[r]
                 ? Self.alignByWords(copy: aligning.map(\.visible), candidates: candidates.map(texts(of:)),
-                                    cost: cost)
+                                    standing: standingNow, cost: cost)
                 : Self.align(copy: aligning.map(\.visible), candidates: candidates.map(texts(of:)),
                              standing: standing, cost: cost)
             var matched: Set<Int> = []
@@ -283,20 +327,31 @@ struct ReMintPlan {
     /// 1. **Unique words.** A text held by exactly one copy paragraph and
     ///    exactly one candidate pairs the two, wherever each sits (in copy
     ///    order; a candidate already taken by an earlier text stays taken).
-    /// 2. **Anchors.** Of those pairs, the longest run in the same order on
-    ///    both sides (patience, ties to the earliest). A unique pair outside
-    ///    the run (a paragraph that moved) still aliases; it cuts nothing.
+    ///    Only this step may alias a copy onto an original that is no longer
+    ///    standing (a stale copy of a deleted scene's unique words aliases
+    ///    onto it and stays deleted).
+    /// 2. **Anchors.** Of those pairs, a longest run increasing on both
+    ///    sides: the pairs are read in copy order and each replaces the first
+    ///    tail whose candidate index is at or above its own (patience); the
+    ///    run is read back from the last tail. A unique pair outside the run
+    ///    (a paragraph that moved) still aliases; it cuts nothing.
     /// 3. **Stretches** (ruling R-H). The anchors cut both sides into
     ///    stretches: before the first, between consecutive anchors, after the
     ///    last. Within one stretch, each repeated text pairs in order, first
     ///    with first, only when the copy's stretch and the candidates'
     ///    stretch hold the same number of it (unmatched copy paragraphs
-    ///    against untaken candidates that ever held it); otherwise none of
-    ///    that stretch's copies of it pairs. A scene added on one side leaves
+    ///    against untaken STANDING candidates that ever held it, ruling R-I);
+    ///    otherwise none of that stretch's copies of it pairs. A scene added on one side leaves
     ///    only its own stretch unmatched, not every `CUT TO:` in the chapter.
     /// 4. **Leftovers.** What is still unmatched, over the whole chapter, by
-    ///    the same rule: equal numbers pair in order, unequal ones none (so a
-    ///    chapter with no unique paragraph still pairs equal twins).
+    ///    the same rule, standing candidates only: equal numbers pair in
+    ///    order, unequal ones none (so a chapter with no unique paragraph
+    ///    still pairs equal twins).
+    ///
+    /// R-I's reason is keep-never-lose (RULING-68): a deleted scene's
+    /// repeated line may come back once, with a note; a live line must never
+    /// vanish into a removed root silently. `standing[j]`: candidate j stands
+    /// at the re-mint (missing: none does).
     ///
     /// Order, for determinism: groups are taken in the order of their first
     /// copy paragraph (stretch by stretch in step 3); a candidate that ever
@@ -304,7 +359,7 @@ struct ReMintPlan {
     /// and is then taken for the rest. Linear in copy + candidates' texts,
     /// plus O(a log a) for a anchors.
     static func alignByWords(
-        copy: [String], candidates: [Set<String>], cost: DeriveCost?
+        copy: [String], candidates: [Set<String>], standing: [Bool], cost: DeriveCost?
     ) -> [(Int, Int)] {
         let n = copy.count, m = candidates.count
         guard n > 0, m > 0 else { return [] }
@@ -384,8 +439,9 @@ struct ReMintPlan {
             }
             cost?.alignSteps += h.count
         }
+        func stands(_ j: Int) -> Bool { j < standing.count && standing[j] }
         func pairEqual(_ rows: [Int], _ allCols: [Int]) {
-            let cols = allCols.filter { !taken[$0] }
+            let cols = allCols.filter { !taken[$0] && stands($0) }
             cost?.alignSteps += 1 + allCols.count
             guard !rows.isEmpty, rows.count == cols.count else { return }
             for (i, j) in zip(rows, cols) { pair(i, j) }

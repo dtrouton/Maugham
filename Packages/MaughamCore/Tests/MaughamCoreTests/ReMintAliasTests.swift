@@ -656,21 +656,116 @@ final class ReMintAliasTests: XCTestCase {
         }
     }
 
-    /// R-H: a scene A removed after the copy was taken. Its slugline is
-    /// still an anchor (removed roots stay candidates), so every stretch
-    /// agrees and the removed scene stays removed.
-    func test_wordsOnly_aSceneRemovedAfterTheCopyStaysRemoved() {
+    /// R-H with R-I: a scene A removed after the copy was taken (before the
+    /// re-mint). Its slugline's words are unique, so it still aliases onto
+    /// the removed root and stays removed; its `CUT TO:` is a repeated line,
+    /// which pairs only with a standing original, so it stands unmatched
+    /// (it carries the "may appear twice" note): the deleted scene's
+    /// repeated line may come back once, never a live line vanish.
+    func test_wordsOnly_aSceneRemovedAfterTheCopyKeepsItsSluglineRemovedAndItsCutToStands() {
         let all = cutToScreenplay(Array(0..<60))
         let ids = all.map(\.0)
         let gone = [pid(40), pid(41)]
         let kept = ids.filter { !gone.contains($0) }
+        let copy = copyIds(all)
         let ops = [line(1, .bootstrap, changes: all, seq: ids, created: ids),
                    line(2, seq: kept, removed: gone.map { ($0, 1) }),
-                   wordsReMint(3, copyIds(all))]
+                   wordsReMint(3, copy)]
         for derive in both {
             let s = derive(ops)
-            XCTAssertEqual(s.aliases.count, all.count)
+            XCTAssertEqual(s.aliases[copy[40].0], pid(40), "the slugline aliases onto its removed root")
+            XCTAssertNil(s.paragraphs[pid(40)], "and stays removed")
+            XCTAssertEqual(copy.map(\.0).filter { s.aliases[$0] == nil }, [copy[41].0],
+                           "only the removed scene's CUT TO stands unmatched")
+            XCTAssertEqual(s.sequence.filter { $0 != copy[41].0 }, kept)
+            XCTAssertEqual(s.paragraphs[copy[41].0], "CUT TO:")
+        }
+    }
+
+    /// Review I1 (R-I): the original's stretch after ONE holds a live
+    /// `CUT TO:` and a `CUT TO:` of a scene deleted before the copy; the copy
+    /// holds one `CUT TO:` there, and after TWO a scene no original ever had
+    /// with its own `CUT TO:`. Stretch after ONE: one standing against one,
+    /// paired. Stretch after TWO: two against one, none. Leftovers: two
+    /// against one standing, none. Nothing aliases onto the deleted root.
+    func test_wordsOnly_aRepeatedLineNeverAliasesOntoARemovedRoot() {
+        let ids = ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff", "gggg"]
+        let texts = ["INT. ONE", "CUT TO:", "INT. GONE", "CUT TO:", "INT. TWO", "CUT TO:", "INT. THREE"]
+        let start = line(1, .bootstrap, changes: Array(zip(ids, texts)), seq: ids, created: ids)
+        let cut = line(2, seq: ["aaaa", "bbbb", "eeee", "ffff", "gggg"], removed: [("cccc", 1), ("dddd", 1)])
+        let copy = [("pppp", "INT. ONE"), ("qqqq", "CUT TO:"), ("rrrr", "INT. TWO"), ("ssss", "CUT TO:"),
+                    ("tttt", "INT. NEW"), ("uuuu", "CUT TO:"), ("vvvv", "INT. THREE")]
+        for derive in both {
+            let s = derive([start, cut, wordsReMint(3, copy)])
+            XCTAssertEqual(s.aliases, ["pppp": "aaaa", "qqqq": "bbbb", "rrrr": "eeee", "vvvv": "gggg"])
+            XCTAssertFalse(s.aliases.values.contains("dddd"), "nothing onto the deleted root")
+            XCTAssertNil(s.paragraphs["dddd"])
+            for id in ["ssss", "tttt", "uuuu"] { XCTAssertTrue(s.sequence.contains(id), id) }
+            XCTAssertTrue(s.sequence.contains("ffff"), "the live original stays")
+        }
+    }
+
+    /// Review I2 (R-I): scenes deleted BEFORE the copy was taken do not
+    /// inflate their stretch's count: their `CUT TO:` is not standing, so no
+    /// copy `CUT TO:` is left unmatched on their account.
+    func test_wordsOnly_scenesDeletedBeforeTheCopyLeaveNothingUnmatched() {
+        let all = cutToScreenplay(Array(0..<60))
+        let ids = all.map(\.0)
+        let gone = [10, 11, 30, 45].flatMap { [pid(2 * $0), pid(2 * $0 + 1)] }
+        let kept = ids.filter { !gone.contains($0) }
+        let text = Dictionary(uniqueKeysWithValues: all)
+        let copy = copyIds(kept.map { ($0, text[$0]!) })
+        let ops = [line(1, .bootstrap, changes: all, seq: ids, created: ids),
+                   line(2, seq: kept, removed: gone.map { ($0, 1) }),
+                   wordsReMint(3, copy)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(copy.map(\.0).filter { s.aliases[$0] == nil }, [], "every copy paragraph aliased")
             XCTAssertEqual(s.sequence, kept)
+        }
+    }
+
+    /// Review m1: two words-only re-mints of one chapter. The copy holds a
+    /// `CUT TO:` after ONE that the original never had there; the first
+    /// re-mint leaves it unmatched (one against none in that stretch). The
+    /// second re-mint's same `CUT TO:` pairs with the first's, which stands
+    /// where the first re-mint put it (after ONE), so the line shows twice
+    /// at most, never three times.
+    func test_wordsOnly_twoReMintsOfOneChapterDoNotCompound() {
+        let ids = ["aaaa", "bbbb", "cccc", "dddd"]
+        let start = line(1, .bootstrap, changes: Array(zip(ids, ["INT. ONE", "INT. TWO", "CUT TO:", "INT. THREE"])),
+                         seq: ids, created: ids)
+        let shape = ["INT. ONE", "CUT TO:", "INT. TWO", "CUT TO:", "INT. THREE"]
+        let first = Array(zip(["p0p0", "p1p1", "p2p2", "p3p3", "p4p4"], shape))
+        let second = Array(zip(["q0q0", "q1q1", "q2q2", "q3q3", "q4q4"], shape))
+        for derive in both {
+            let one = derive([start, wordsReMint(2, first)])
+            XCTAssertNil(one.aliases["p1p1"], "premise: the first re-mint leaves it unmatched")
+            let two = derive([start, wordsReMint(2, first), wordsReMint(3, second, device: "mac-c")])
+            XCTAssertEqual(two.aliases["q1q1"], "p1p1", "the second pairs with the first's")
+            XCTAssertEqual(two.paragraphs.count, one.paragraphs.count, "the second re-mint adds nothing")
+        }
+    }
+
+    /// Review m1's limit, pinned: where the first re-mint left a repeated
+    /// line standing beside the original's in one stretch (a scene no
+    /// original had, INT. NEW, between ONE and TWO), the second re-mint's
+    /// stretch faces three `CUT TO:` (the original's and the first's two)
+    /// against its two. The stretch that NEW (now an anchor) cuts off pairs;
+    /// the other does not, so one more `CUT TO:` shows, with its note.
+    func test_wordsOnly_aSecondReMintBesideAnUnmatchedTwinAddsAtMostOne() {
+        let ids = ["aaaa", "bbbb", "cccc", "dddd", "eeee"]
+        let texts = ["INT. ONE", "CUT TO:", "INT. TWO", "CUT TO:", "INT. THREE"]
+        let start = line(1, .bootstrap, changes: Array(zip(ids, texts)), seq: ids, created: ids)
+        let shape = ["INT. ONE", "CUT TO:", "INT. NEW", "CUT TO:", "INT. TWO", "CUT TO:", "INT. THREE"]
+        let first = Array(zip(["p0p0", "p1p1", "p2p2", "p3p3", "p4p4", "p5p5", "p6p6"], shape))
+        let second = Array(zip(["q0q0", "q1q1", "q2q2", "q3q3", "q4q4", "q5q5", "q6q6"], shape))
+        for derive in both {
+            let one = derive([start, wordsReMint(2, first)])
+            let two = derive([start, wordsReMint(2, first), wordsReMint(3, second, device: "mac-c")])
+            XCTAssertEqual(two.aliases["q2q2"], "p2p2", "INT. NEW pairs with the first's")
+            XCTAssertEqual(second.map(\.0).filter { two.aliases[$0] == nil }.count, 1, "\(two.aliases)")
+            XCTAssertEqual(two.paragraphs.count, one.paragraphs.count + 1)
         }
     }
 
