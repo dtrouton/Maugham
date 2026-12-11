@@ -205,8 +205,13 @@ extension Document {
         // One walk for step 8 and step 8b (`RewindImpact.travelStatusChanges`).
         let travel = RewindImpact.travelStatusChanges(
             in: currentOps, target: targetOpId, amendments: annotationAmendments,
-            current: currentState.paragraphs, atTarget: targetState.paragraphs)
-        for stranded in RewindImpact.strandedAccepts(travel) {
+            current: currentState, atTarget: targetState)
+        //    The `.undoRewind` compensating restore leaves a note judged by
+        //    its anchor to `restoreToOpUndoable`'s choreography, as 8b and 9
+        //    do: every such note there is one the rewind's own 8b or 9
+        //    re-accepted, and the undo reopens or re-archives it once.
+        for stranded in RewindImpact.strandedAccepts(travel)
+        where synthesisSource != .undoRewind || !stranded.byAnchor {
             let src = stranded.annotationId
             let paragraphSurvives = newIds.contains(stranded.paragraphId)
             let resolutionOp = Op(
@@ -311,6 +316,8 @@ extension Document {
                     lifecycleBySource[src, default: []].append(op)
                 }
             }
+            let heldAtTarget = RewindImpact.acceptsHeld(
+                at: targetOpId, in: _opLogMirror, amendments: amendments)
             let archived = annotations(filter: AnnotationFilter(statuses: [.archived]))
             for ann in archived.sorted(by: { $0.id < $1.id }) {
                 guard let pid = ann.paragraphId, newIds.contains(pid) else { continue }
@@ -331,20 +338,15 @@ extension Document {
                         synthesisSource: .rewind)
                     travelReopenedIds.append(ann.id)
                 } else if beforeArchive?.kind == .claudeAccept {
-                    // RULING-26. The latest changes-carrying accept dates the
-                    // moment the change was applied; the target's position
-                    // against it (opId order) decides which status the
-                    // travelled-to moment held.
-                    guard let textAccept = _opLogMirror
-                        .filter({ $0.kind == .claudeAccept
-                                      && $0.provenance?.sourceAnnotationId == ann.id
-                                      && !$0.changes.isEmpty })
-                        .max(by: { $0.opId < $1.opId }) else { continue }
-                    if targetOpId >= textAccept.opId {
+                    // RULING-26: the status the travelled-to moment held, by
+                    // the one travel rule (`RewindImpact.acceptsHeld`): any
+                    // accept there, a guarded one included, re-accepts with
+                    // its reply; none reopens.
+                    if let held = heldAtTarget[ann.id] {
                         try await appendLifecycleOp(
                             kind: .claudeAccept,
                             sourceAnnotationId: ann.id,
-                            userResponse: textAccept.provenance?.userResponse,
+                            userResponse: held.provenance?.userResponse,
                             synthesisSource: .rewind)
                         travelReacceptedIds.append(ann.id)
                     } else {

@@ -79,6 +79,15 @@ public enum TravelNoteRule {
         }
     }
 
+    /// **The accept the cut held**: the note's latest honoured line at the
+    /// cut, where that is an accept, carrying or not; nil where the note was
+    /// not accepted then. `verdict` reads "accepted at the cut" from it, and
+    /// the manuscript's return journey (`Document.restoreToOp` step 9,
+    /// RULING-26) asks it of a note Maugham archived during travel.
+    public static func acceptHeldAtCut(_ lines: Lines) -> Op? {
+        lines.latestAtCut.flatMap { $0.kind == .claudeAccept ? $0 : nil }
+    }
+
     /// The rule. **Accepted at the cut** means the latest honoured line there
     /// is an accept, whether it carried the change or not (D5, the figure's
     /// F2 semantics).
@@ -91,7 +100,7 @@ public enum TravelNoteRule {
     ///   reject or archive put after the cut is the writer's answer and
     ///   stands: nil.
     public static func verdict(_ lines: Lines, cut: String) -> Verdict? {
-        let acceptedAtCut = lines.latestAtCut?.kind == .claudeAccept
+        let acceptedAtCut = acceptHeldAtCut(lines) != nil
         let now = lines.latest
         if now.kind == .claudeAccept, !acceptedAtCut {
             if let carrying = lines.carrying, carrying.opId > cut { return .stranded(by: carrying) }

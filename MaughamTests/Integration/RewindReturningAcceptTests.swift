@@ -408,6 +408,75 @@ final class RewindReturningAcceptTests: XCTestCase {
         XCTAssertTrue(r.reopenedAnnotationOpIds.isEmpty)
     }
 
+    /// RULING-26 over an archive the anchor arm made (fix round, I2): a new
+    /// paragraph after the checkpoint, the suggestion typed into it and
+    /// accepted (status only) → rewind to the checkpoint: the paragraph is
+    /// gone, so step 8 archives the note, and the sheet says so → travel
+    /// forward to the tip: the paragraph and its words are back, so step 9
+    /// returns the note to accepted, as it was at that moment.
+    func test_aGuardedAcceptArchivedWithItsParagraph_returnsAcceptedOnAForwardTravel() async throws {
+        let h = try await makeHarness()
+        let early = try await tip(h.doc)
+        h.doc.setFullText("First.\n\nSecond.\n")
+        try await h.doc.flushBurstNow()
+        let p2 = try XCTUnwrap(h.doc.sequence.last)
+        let id = try await h.doc.addAnnotation(kind: .suggestedChange, paragraphId: p2,
+                                               body: "b", suggestedText: "Second, improved.")
+        h.doc.setParagraph(id: p2, text: "Second, improved.")
+        try await h.doc.flushBurstNow()
+        try await h.doc.acceptAnnotation(id: id, userResponse: "typed")
+        let later = try await tip(h.doc)
+        let log = try await h.doc.opLog()
+        XCTAssertFalse(log.contains {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id && !$0.changes.isEmpty
+        }, "premise: the only accept was status only")
+
+        let back = RewindImpact.preview(ops: log, cursorOpId: early)
+        _ = try await h.doc.restoreToOp(opId: early)
+        XCTAssertEqual(status(h.doc, id), .archived, "premise: archived with its paragraph")
+        XCTAssertEqual(back.annotationsToArchive, 1, "premise: and the sheet said so")
+
+        let forward = RewindImpact.preview(ops: try await h.doc.opLog(), cursorOpId: later)
+        let r = try await h.doc.restoreToOp(opId: later)
+
+        XCTAssertTrue(h.doc.materialize().contains("Second, improved."), "precondition: the words are back")
+        XCTAssertEqual(status(h.doc, id), .accepted, "so the note returns to accepted")
+        XCTAssertEqual(r.travelReacceptedAnnotationIds, [id])
+        XCTAssertEqual(forward.acceptsToRestore, 1, "and the sheet promised it")
+        let after = try await h.doc.opLog()
+        let reaccept = try XCTUnwrap(after.last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertEqual(reaccept.provenance?.userResponse, "typed", "the writer's reply is kept")
+    }
+
+    /// The undo of a rewind that returned a note writes ONE revert for it
+    /// (fix round, M1): the compensating restore's step 8 leaves the anchor
+    /// arms to the undo's own choreography.
+    func test_theUndoOfARewindThatReturnedANoteWritesOneRevert() async throws {
+        let h = try await makeHarness()
+        let id = try await h.doc.addAnnotation(kind: .suggestedChange, paragraphId: h.pid,
+                                               body: "b", suggestedText: "First, improved.")
+        h.doc.setParagraph(id: h.pid, text: "First, improved.")
+        try await h.doc.flushBurstNow()
+        try await h.doc.acceptAnnotation(id: id)
+        let checkpoint = try await tip(h.doc)
+        try await h.doc.revertAcceptedAnnotation(id: id)
+        h.doc.setParagraph(id: h.pid, text: "First, edited.")
+        try await h.doc.flushBurstNow()
+        let um = UndoManager()
+        _ = try await h.doc.restoreToOpUndoable(opId: checkpoint, undoManager: um)
+        XCTAssertEqual(status(h.doc, id), .accepted, "premise: returned by its anchor")
+        let before = try await h.doc.opLog().count
+
+        um.undo(); await h.doc.awaitPendingUndoWork()
+
+        XCTAssertEqual(status(h.doc, id), .open)
+        let added = try await h.doc.opLog().dropFirst(before)
+        XCTAssertEqual(added.filter {
+            $0.kind == .claudeAcceptRevert && $0.provenance?.sourceAnnotationId == id }.count, 1,
+            "one revert, the undo's")
+    }
+
     // MARK: - The reject control
 
     /// Revert, then reject, after the checkpoint: the reject is the writer's

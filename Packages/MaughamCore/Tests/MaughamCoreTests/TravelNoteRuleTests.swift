@@ -142,6 +142,25 @@ final class TravelNoteRuleTests: XCTestCase {
         XCTAssertTrue(none.isEmpty, "a note the caller does not consider has no lines")
     }
 
+    /// **The accept the cut held** — any accept, carrying or guarded; none
+    /// where the latest line at the cut is not an accept. Step 9's question.
+    func test_acceptHeldAtCut_isAnyAcceptTheCutHeld() throws {
+        func held(_ name: String) throws -> (Op?, [Int: Op]) {
+            let history = try XCTUnwrap(Self.histories.first { $0.name == name })
+            let (ops, cut, byStep) = Self.ops(for: history)
+            let lines = TravelNoteRule.lines(
+                in: ops, cut: cut, amendments: .honourEverything,
+                carries: { !$0.changes.isEmpty }, considering: { _ in true })
+            return (TravelNoteRule.acceptHeldAtCut(try XCTUnwrap(lines["n1"])), byStep)
+        }
+        let (guarded, g) = try held("guardedCutRevert")
+        XCTAssertEqual(guarded, g[0], "a guarded accept at the cut is held")
+        let (carried, c) = try held("carryCutRevert")
+        XCTAssertEqual(carried, c[0])
+        XCTAssertNil(try held("carryRevertCut").0, "a Revert at the cut holds none")
+        XCTAssertNil(try held("guardedAfterCut").0, "nothing at the cut holds none")
+    }
+
     // MARK: - SuggestionSplice.stands
 
     private func span(_ quote: String, _ prefix: String, _ suffix: String) -> SpanAnchor {

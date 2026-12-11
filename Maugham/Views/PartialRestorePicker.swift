@@ -370,7 +370,10 @@ struct PartialRestorePicker: View {
             for change in restoreOp.changes { reverted[change.paragraphId] = change.next }
             let travel = RewindImpact.travelStatusChanges(
                 in: allOps, target: targetOpId, amendments: amendments,
-                current: current.paragraphs, atTarget: reverted)
+                current: current,
+                atTarget: Deriver.DerivedState(
+                    paragraphs: reverted, sequence: restoreOp.sequence ?? current.sequence,
+                    aliases: current.aliases))
             notes = RewindImpact.strandedAccepts(travel, revertedBy: restoreOp)
                 + RewindImpact.returningAccepts(
                     travel, writing: Set(restoreOp.changes.map(\.paragraphId)))

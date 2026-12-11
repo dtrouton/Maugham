@@ -597,8 +597,8 @@ final class AcceptOverAppliedTextTests: XCTestCase {
             sourceCheckpoint: "ckpt-then"))
         let travel = RewindImpact.travelStatusChanges(
             in: allOps, target: before, amendments: r.doc.annotationAmendments,
-            current: Deriver.derive(ops: allOps).paragraphs,
-            atTarget: Deriver.derive(ops: pastOps).paragraphs)
+            current: Deriver.derive(ops: allOps),
+            atTarget: Deriver.derive(ops: pastOps))
         let notes = RewindImpact.strandedAccepts(travel, revertedBy: restoreOp)
         XCTAssertEqual(notes.map(\.annotationId), [r.id], "premise: the revert strands the accept")
         let lines = Restore.travelStatusLines(

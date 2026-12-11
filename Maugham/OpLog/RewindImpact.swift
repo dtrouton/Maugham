@@ -80,6 +80,7 @@ enum RewindImpact {
             }
         }
 
+        let heldAtCursor = acceptsHeld(at: cursorOpId, in: ops, amendments: amendments)
         for ann in annotations {
             guard let pid = ann.paragraphId else { continue }
             switch ann.status {
@@ -98,10 +99,10 @@ enum RewindImpact {
                     || before?.kind == .annotationReopen
                 if wasOpen {
                     p.annotationsToReopen += 1
-                } else if before?.kind == .claudeAccept,
-                          let textAccept = lifecycle.last(where: {
-                              $0.kind == .claudeAccept && !$0.changes.isEmpty }) {
-                    if cursorOpId >= textAccept.opId {
+                } else if before?.kind == .claudeAccept {
+                    // Step 9's accepted arm, asked of the rule it runs: the
+                    // status the moment held (`acceptsHeld`).
+                    if heldAtCursor[ann.id] != nil {
                         p.acceptsToRestore += 1
                     } else {
                         // Step 9's else-arm: a target before the accept
@@ -129,7 +130,7 @@ enum RewindImpact {
         // the toast counts with the sweep's archives. A deleted note is not
         // promised, as step 8 does not report it.
         let travel = travelStatusChanges(in: ops, target: cursorOpId, amendments: amendments,
-                                         current: now.paragraphs, atTarget: target.paragraphs)
+                                         current: now, atTarget: target)
         for stranded in strandedAccepts(travel) where !stranded.isWithdrawn {
             if targetSet.contains(stranded.paragraphId) {
                 p.acceptsToReopen += 1
@@ -178,6 +179,9 @@ enum RewindImpact {
         let userResponse: String?
         /// Deleted by the writer: still answered in the log, never counted.
         let isWithdrawn: Bool
+        /// Judged by its anchor (`TravelNoteRule`'s `ByAnchor` verdicts):
+        /// a guarded accept, read against the text, not a carrying accept.
+        var byAnchor: Bool = false
     }
 
     /// **The notes a return to `targetOpId` answers**, by the one travel
@@ -215,7 +219,7 @@ enum RewindImpact {
     /// disagree. O(ops): the preview runs it on every scrub.
     static func travelStatusChanges(
         in ops: [Op], target targetOpId: String, amendments: AnnotationAmendments,
-        current: [String: String], atTarget: [String: String]
+        current: Deriver.DerivedState, atTarget: Deriver.DerivedState
     ) -> [TravelStatusChange] {
         // The moment a tick names: a restore op and the status lines that
         // same restore wrote behind it are ONE moment (`momentEnd`).
@@ -235,8 +239,14 @@ enum RewindImpact {
             return (change.paragraphId, change.next,
                     SuggestionSplice.spanAnchor(from: creation.provenance))
         }
-        func stands(_ s: (pid: String, bare: String, span: SpanAnchor?), in text: String?) -> Bool {
-            text.map { SuggestionSplice.stands(suggestion: s.bare, span: s.span, in: $0) } ?? false
+        // The paragraph the note means on one side: its own id, or the one
+        // its re-minted copy folds onto (`SuggestionSplice.acceptTarget`,
+        // as the accept resolved it); nil where it is not in that text.
+        func resolved(_ s: (pid: String, bare: String, span: SpanAnchor?),
+                      in side: Deriver.DerivedState) -> (id: String, holds: Bool)? {
+            SuggestionSplice.acceptTarget(paragraphId: s.pid, in: side).map {
+                ($0.id, SuggestionSplice.stands(suggestion: s.bare, span: s.span, in: $0.text))
+            }
         }
         let changes = lines.keys.sorted().compactMap { src -> TravelStatusChange? in
             guard let line = lines[src] else { return nil }
@@ -246,18 +256,26 @@ enum RewindImpact {
                 return .init(annotationId: src, class: .stranded, paragraphId: pid,
                              userResponse: nil, isWithdrawn: false)
             case .strandedByAnchor?:
-                guard let s = suggestion(src), stands(s, in: current[s.pid]),
-                      !stands(s, in: atTarget[s.pid]) else { return nil }
-                return .init(annotationId: src, class: .stranded, paragraphId: s.pid,
-                             userResponse: nil, isWithdrawn: false)
+                // Stranded where the words stand now and the return leaves
+                // the paragraph without them, or gone (step 8 archives). The
+                // paragraph named is the one the return writes, where it
+                // keeps one.
+                guard let s = suggestion(src), let now = resolved(s, in: current), now.holds
+                else { return nil }
+                let then = resolved(s, in: atTarget)
+                guard then?.holds != true else { return nil }
+                return .init(annotationId: src, class: .stranded, paragraphId: then?.id ?? now.id,
+                             userResponse: nil, isWithdrawn: false, byAnchor: true)
             case .returning(let accept)?:
                 guard let pid = accept.changes.first?.paragraphId else { return nil }
                 return .init(annotationId: src, class: .returning, paragraphId: pid,
                              userResponse: accept.provenance?.userResponse, isWithdrawn: false)
             case .returningByAnchor(let accept)?:
-                guard let s = suggestion(src), stands(s, in: atTarget[s.pid]) else { return nil }
-                return .init(annotationId: src, class: .returning, paragraphId: s.pid,
-                             userResponse: accept.provenance?.userResponse, isWithdrawn: false)
+                guard let s = suggestion(src), let then = resolved(s, in: atTarget), then.holds
+                else { return nil }
+                return .init(annotationId: src, class: .returning, paragraphId: then.id,
+                             userResponse: accept.provenance?.userResponse, isWithdrawn: false,
+                             byAnchor: true)
             case nil:
                 return nil
             }
@@ -268,8 +286,24 @@ enum RewindImpact {
             ops: ops, amendments: amendments).map(\.id))
         return changes.map {
             .init(annotationId: $0.annotationId, class: $0.class, paragraphId: $0.paragraphId,
-                  userResponse: $0.userResponse, isWithdrawn: withdrawn.contains($0.annotationId))
+                  userResponse: $0.userResponse, isWithdrawn: withdrawn.contains($0.annotationId),
+                  byAnchor: $0.byAnchor)
         }
+    }
+
+    /// **The accept each note held at the moment `targetOpId` names** — at
+    /// `momentEnd`, by the one travel rule (`TravelNoteRule
+    /// .acceptHeldAtCut`): any accept, carrying or guarded. RULING-26's
+    /// return journey (`Document.restoreToOp` step 9) re-accepts a note
+    /// Maugham archived during travel where its moment held one, with that
+    /// accept's reply, and reopens it otherwise; `preview` counts the same.
+    static func acceptsHeld(
+        at targetOpId: String, in ops: [Op], amendments: AnnotationAmendments
+    ) -> [String: Op] {
+        TravelNoteRule.lines(
+            in: ops, cut: momentEnd(of: targetOpId, in: ops), amendments: amendments,
+            carries: { !$0.changes.isEmpty }, considering: { _ in true })
+            .compactMapValues(TravelNoteRule.acceptHeldAtCut)
     }
 
     /// **The last op of the moment `targetOpId` names.** A restore appends
