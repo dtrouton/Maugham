@@ -438,6 +438,78 @@ final class FigureGridControllerTests: XCTestCase {
         XCTAssertEqual(e.text, "5")
     }
 
+    private struct DiskFull: LocalizedError {
+        var errorDescription: String? { "The disk is full." }
+    }
+
+    /// **A write that throws after the edit closed never drops the typing**
+    /// (#157 G2): the grid is idle, so the edit opens again on its cell
+    /// holding "12", the error's sentence shown, and no notice is posted.
+    func test_aThrownWriteReopensTheEditHoldingTheText() async throws {
+        let (_, c) = try await openGrid()
+        let b3 = key(c, "B3")
+        FigureDocument.beforeCommitAppendForTesting = { _ in throw DiskFull() }
+        defer { FigureDocument.beforeCommitAppendForTesting = nil }
+        c.handle(.click(b3, extend: false))
+        c.handle(.type("1"))
+        c.handle(.editTextChanged("12"))
+        let said = await notices {
+            c.handle(.returnKey(backward: false))
+            await c.settleWrites()
+        }
+        XCTAssertNil(c.host.state.table[b3], "nothing written")
+        XCTAssertEqual(c.model.edit, .editing(FigureGridEdit(cell: b3, text: "12", inCell: true)))
+        XCTAssertEqual(c.gridView.cellEditor.stringValue, "12")
+        XCTAssertEqual(c.bars.errorMessage, "The disk is full")
+        XCTAssertEqual(said, [])
+    }
+
+    /// The same throw while the writer is already editing another cell: the
+    /// open edit is left alone and exactly one notice carries the text and
+    /// its address.
+    func test_aThrownWriteWhileEditingElsewhereIsOneNoticeWithTheText() async throws {
+        let (_, c) = try await openGrid()
+        FigureDocument.beforeCommitAppendForTesting = { _ in throw DiskFull() }
+        defer { FigureDocument.beforeCommitAppendForTesting = nil }
+        FigureGridController.writeTurnForTesting = {
+            c.handle(.click(self.key(c, "A5"), extend: false))
+            c.handle(.type("5"))
+        }
+        c.handle(.click(key(c, "B3"), extend: false))
+        c.handle(.type("1"))
+        c.handle(.editTextChanged("12"))
+        let said = await notices {
+            c.handle(.returnKey(backward: false))
+            await c.settleWrites()
+        }
+        XCTAssertEqual(said, ["Couldn't write “12” in B3 — The disk is full."])
+        guard case .editing(let e) = c.model.edit else { return XCTFail("the writer's edit was taken: \(c.model.edit)") }
+        XCTAssertEqual(e.text, "5")
+    }
+
+    /// **A door's refusal after the await** (the figure parked): said once,
+    /// by the unwritten notice carrying the text, and the gate is asked again.
+    func test_aDoorRefusalIsOneNoticeCarryingTheText_andAsksTheGateAgain() async throws {
+        let (_, c) = try await openGrid()
+        let figureId = c.figureId
+        let store = try XCTUnwrap(projectStore)
+        var asked = 0
+        c.onAccessMayHaveChanged = { asked += 1 }
+        FigureGridController.writeTurnForTesting = {
+            _ = try? await store.sendToResearch(figureId: figureId, scope: .shared)
+        }
+        c.handle(.click(key(c, "B3"), extend: false))
+        c.handle(.type("1"))
+        c.handle(.editTextChanged("12"))
+        let said = await notices {
+            c.handle(.returnKey(backward: false))
+            await c.settleWrites()
+        }
+        XCTAssertEqual(said.count, 1, "said once: \(said)")
+        XCTAssertTrue(said.first?.contains("“12”") == true && said.first?.contains("B3") == true, "\(said)")
+        XCTAssertGreaterThanOrEqual(asked, 1)
+    }
+
     /// **A drift while the grid turned read-only** (final review M5): the
     /// commit is not reopened in a grid that may not be changed; a notice
     /// carries the text.

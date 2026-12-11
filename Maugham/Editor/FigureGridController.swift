@@ -1094,7 +1094,13 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
                 let table = host.state.table
                 switch FigureCellEntry.cell(from: text, prior: table[cell], table: table, names: names, locale: locale) {
                 case .success(let next):
-                    try await host.setCell(next, at: cell, undoManager: gridUndo)
+                    do {
+                        try await host.setCell(next, at: cell, undoManager: gridUndo)
+                    } catch {
+                        // The write threw (a door, a disk): the typing is
+                        // never dropped — open again or carried by a notice.
+                        self?.reopenRefused(text, at: cell, in: table, error)
+                    }
                 case .failure(let error):
                     // The table changed under it (a column it names deleted
                     // elsewhere): the typing is never dropped (R7c-8).
@@ -1129,6 +1135,44 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
             return
         }
         sayUnwritten(text, at: cell, error.message)
+    }
+
+    /// **A write that threw after the edit closed**: the typing comes back
+    /// open on its cell with the error's sentence when the grid is free, and
+    /// otherwise is carried by one notice (`table` is the one the cell was
+    /// in). A door's refusal is always the notice, and also reloads the grid
+    /// and asks the gate again, as `refused(_:)` does.
+    private func reopenRefused(_ text: String, at cell: CellKey, in table: FigureTable, _ error: Error) {
+        let why = Self.sentenceWithoutStop(error.localizedDescription)
+        if Self.isDoorRefusal(error) {
+            doorRefused()
+            sayUnwritten(text, at: cell, in: table, why)
+            return
+        }
+        syncFromHost()
+        if !isFolded, mode.readOnlyReason == nil, case .idle = model.edit,
+           values.table.rowIndex(of: cell.row) != nil, values.table.columnIndex(of: cell.column) != nil {
+            editSource = .cell
+            execute(model.reopenEdit(cell: cell, text: text))
+            bars.showError(why)
+            return
+        }
+        sayUnwritten(text, at: cell, in: table, why)
+    }
+
+    private static func sentenceWithoutStop(_ sentence: String) -> String {
+        var s = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+
+    private static func isDoorRefusal(_ error: Error) -> Bool {
+        error is FigureEditRefused || error is FigureParkedRefused || error is DocumentNotWritableError
+    }
+
+    private func doorRefused() {
+        gridView.reloadData()
+        onAccessMayHaveChanged?()
     }
 
     /// A notice that carries typing the grid could not write, so it is never
@@ -1492,10 +1536,8 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
         say(error)
         // A note's answer refused: whether this Mac may answer is asked again.
         if error is FigureNoteError { askWhetherNotesMayBeAnswered() }
-        guard error is FigureEditRefused || error is FigureParkedRefused || error is DocumentNotWritableError
-        else { return }
-        gridView.reloadData()
-        onAccessMayHaveChanged?()
+        guard Self.isDoorRefusal(error) else { return }
+        doorRefused()
     }
 
     /// **The figure's drawn posture, observed** (the window's door, read as

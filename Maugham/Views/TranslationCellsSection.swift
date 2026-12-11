@@ -79,20 +79,31 @@ enum TranslationCellRows {
     /// figure). A refusal is SAID: its sentence goes to the window's notice
     /// channel and comes back; nil means the tombstones landed. A row with
     /// no parseable key is skipped.
+    ///
+    /// **It derives again at the press**: `orphans` is what the pane showed
+    /// when it loaded; the keys asked for are looked up against the table
+    /// as it stands now, and only those still orphaned are deleted, so a row
+    /// revived since (another device's `reviveRow`) keeps its translation.
+    /// Nothing left to delete writes nothing. A read that fails is said once.
     @MainActor
     @discardableResult
     static func purge(
-        _ orphans: [OrphanRow], figureId: String, language: String, table: FigureTable,
+        _ orphans: [OrphanRow], figureId: String, language: String, documentStore: DocumentStore,
         projectURL: URL, identities: LocalIdentities = .current,
         deviceState: OpLogDeviceState = .shared
     ) async -> String? {
-        let entries = orphans.compactMap { row in
-            row.key.map { TranslationWritePipeline.CellEntry(key: $0, delete: true) }
-        }
-        guard !entries.isEmpty else { return nil }
+        let asked = Set(orphans.compactMap(\.key))
+        guard !asked.isEmpty else { return nil }
         do {
+            guard let read = try await documentStore.figureCellTranslations(
+                figureId: figureId, languages: [language])?[language] else { return nil }
+            let stillOrphaned = Set(orphanRows(read.derived, table: read.table).compactMap(\.key))
+            let entries = asked.intersection(stillOrphaned)
+                .sorted { FigureCellTranslationKey.paragraphId(for: $0) < FigureCellTranslationKey.paragraphId(for: $1) }
+                .map { TranslationWritePipeline.CellEntry(key: $0, delete: true) }
+            guard !entries.isEmpty else { return nil }
             try await TranslationWritePipeline.performCells(
-                entries: entries, language: language, figureId: figureId, table: table,
+                entries: entries, language: language, figureId: figureId, table: read.table,
                 projectURL: projectURL, actor: .author, identities: identities,
                 deviceState: deviceState)
             return nil
@@ -251,7 +262,7 @@ struct TranslationCellsSection: View {
     private func purge(_ orphans: [TranslationCellRows.OrphanRow], _ read: FigureCellTranslationRead) {
         Task { @MainActor in
             await TranslationCellRows.purge(
-                orphans, figureId: figure.id, language: language, table: read.table,
+                orphans, figureId: figure.id, language: language, documentStore: documentStore,
                 projectURL: projectURL)
         }
     }
