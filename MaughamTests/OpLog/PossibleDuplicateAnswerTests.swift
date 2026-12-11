@@ -207,22 +207,17 @@ final class PossibleDuplicateAnswerTests: XCTestCase {
         try b.send(to: a)
         a.type("Alpha.", "Alpha, typed.")   // not saved
 
-        var release: CheckedContinuation<Void, Never>?
-        var reached = false
-        a.doc.externalLogChangeWillBegin = {
-            reached = true
-            await withCheckedContinuation { release = $0 }
-        }
-        let merge = Task { try await a.merge() }
-        while !reached { await Task.yield() }
+        // B's words land after the press has saved A's typing and before it
+        // looks at the copy again: the seam, not a race.
         let screenAtPress = a.page().map(\.text)
-        let press = Task { try await a.doc.removeThisOne(noteId: n.id, undoManager: nil) }
-        for _ in 0..<50 { await Task.yield() }
-        release?.resume()
-        try await merge.value
+        a.doc.removeThisOneDidSaveTypingForTesting = { try await a.merge() }
         var refused = false
-        do { try await press.value } catch AnnotationAcceptError.paragraphChangedDuringThePress { refused = true }
-        a.doc.externalLogChangeWillBegin = nil
+        do {
+            try await a.doc.removeThisOne(noteId: n.id, undoManager: nil)
+        } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+            refused = true
+        }
+        XCTAssertNil(a.doc.removeThisOneDidSaveTypingForTesting, "the seam fired, once")
 
         XCTAssertFalse(screenAtPress.contains(theirs), "premise: B's words were not on the screen at the press")
         XCTAssertTrue(refused, "the copy changed while the typing was saved: refused")
@@ -233,5 +228,81 @@ final class PossibleDuplicateAnswerTests: XCTestCase {
 
         try await a.doc.removeThisOne(noteId: n.id, undoManager: nil)
         XCTAssertEqual(a.page().map(\.text), ["Alpha, typed.", Self.original])
+    }
+
+    // MARK: - Late history aliases the copy (fix round 1)
+
+    /// A's line gives the original the copy's words; it is written before B
+    /// presses and reaches B after. B's press removed the copy, and the copy
+    /// now aliases onto the original on every device.
+    private func pressThenLateHistory(
+        undoManager: UndoManager? = nil
+    ) async throws -> (SyncRig, SyncMac, SyncMac, MaughamNote, String) {
+        let (rig, a, b, n) = try await duplicate()
+        let originalId = try XCTUnwrap(a.page().first { $0.text == Self.original }?.id)
+        a.type(Self.original, Self.copied)
+        try await a.flush()                   // not yet sent
+        try await b.doc.removeThisOne(noteId: n.id, undoManager: undoManager)
+        XCTAssertEqual(b.page().map(\.text), ["Alpha.", Self.original], "premise: B removed its copy")
+        try await rig.settle()
+        XCTAssertEqual(a.doc.aliases[n.paragraphId], originalId, "premise: the copy now aliases the original")
+        return (rig, a, b, n, originalId)
+    }
+
+    private func assertTheOriginalStandsOnce(
+        _ a: SyncMac, _ b: SyncMac, _ originalId: String, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        for m in [a, b] {
+            XCTAssertEqual(m.page().map(\.text), ["Alpha.", Self.copied],
+                           "\(m.device): the original stands once, nothing else left", file: file, line: line)
+            XCTAssertEqual(m.page().last?.id, originalId, "under its own id on \(m.device)", file: file, line: line)
+            XCTAssertEqual(m.doc.maughamNotes(), [], "no question left on \(m.device)", file: file, line: line)
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, "Alpha.\n\n\(Self.copied)", "\(m.device)'s log, read cold", file: file, line: line)
+        }
+    }
+
+    /// I1: Remove This One's removal means the copy only. Once late history
+    /// makes the copy an alias of the original, it removes nothing.
+    func test_lateHistoryAliasingTheRemovedCopyLeavesTheOriginalStanding() async throws {
+        let (_, a, b, n, originalId) = try await pressThenLateHistory()
+        let press = try XCTUnwrap(b.doc._opLogMirror.last { $0.removed?.isEmpty == false })
+        XCTAssertEqual(press.removed, [Op.Removal(paragraphId: n.paragraphId, witness: press.opId, exact: true)],
+                       "the press's removal names the copy, exactly")
+        try await assertTheOriginalStandsOnce(a, b, originalId)
+    }
+
+    /// ⌘Z in that state is a no-op on the page: the id it would bring back
+    /// is now the original's alias. It writes nothing.
+    func test_undoAfterLateHistoryAliasedTheCopyChangesNothing() async throws {
+        let um = UndoManager()
+        let (rig, a, b, _, originalId) = try await pressThenLateHistory(undoManager: um)
+        let lines = b.doc._opLogMirror.count
+        XCTAssertTrue(um.canUndo)
+        um.undo()
+        await b.doc.awaitPendingUndoWork()
+        XCTAssertEqual(b.doc._opLogMirror.count, lines, "nothing written")
+        try await rig.settle()
+        try await assertTheOriginalStandsOnce(a, b, originalId)
+    }
+
+    /// I2: Keep Both answered a question that late history took away. The
+    /// paragraph stands once, the note is gone, and its stet harms nothing:
+    /// not in Settled, and History still names it.
+    func test_lateHistoryAliasingAKeptCopyLeavesOneParagraphAndNoNote() async throws {
+        let (rig, a, b, n) = try await duplicate()
+        let originalId = try XCTUnwrap(a.page().first { $0.text == Self.original }?.id)
+        try await b.doc.keepBoth(noteId: n.id, undoManager: nil)
+        a.type(Self.original, Self.copied)
+        try await a.flush()
+        try await rig.settle()
+        XCTAssertEqual(a.doc.aliases[n.paragraphId], originalId, "premise: the copy now aliases the original")
+        try await assertTheOriginalStandsOnce(a, b, originalId)
+        for m in [a, b] {
+            XCTAssertNil(m.doc.maughamNotes().first { $0.status == .settled }, "nothing in Settled on \(m.device)")
+            let stet = try XCTUnwrap(m.doc._opLogMirror.last { $0.kind == .annotationStet })
+            XCTAssertEqual(stet.provenance?.sourceAnnotationId, n.id, "the stet stays in the log")
+            XCTAssertEqual(HistoryRow.maughamNoteKeptLabel(for: stet), "Kept both paragraphs")
+        }
     }
 }

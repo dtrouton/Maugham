@@ -221,7 +221,8 @@ struct ParagraphMembership {
     // The step-2 marks, by id as written; `members()` reads them through
     // the aliases.
     private var markedCreated: Set<String> = []
-    private var removals: [(opId: String, paragraphId: String, witness: String)] = []
+    /// `exact`: Remove This One's, never read through the aliases.
+    private var removals: [(opId: String, paragraphId: String, witness: String, exact: Bool)] = []
     /// Each id's latest `restored` mark (an opId; folded in order).
     private var latestRestore: [String: String] = [:]
     /// Every order line that counts, oldest first, as written.
@@ -263,6 +264,10 @@ struct ParagraphMembership {
         // it starts no lineage, is never held off as typed-on-top, and ends
         // a record only where its `prior` stands (R9).
         let toldRevert = appliesToManuscript && toldRule && op.kind == .claudeAcceptRevert
+        // Remove This One's exact removal of a copy that later history
+        // aliased onto an original (fix round 1, I1): its emptying of the
+        // copy is not read onto the original. Empty for every other line.
+        let exactAliased = Self.exactAliased(op, alias)
 
         if appliesToManuscript {
             for change in op.changes {
@@ -272,6 +277,7 @@ struct ParagraphMembership {
                     known = knownVisible[visibleCursor]
                     visibleCursor += 1
                 }
+                if !exactAliased.isEmpty, exactAliased.contains(change.paragraphId) { continue }
                 var priorVisible: String?
                 if toldRevert, let prior = change.prior {
                     known = noteReplaced(by: change, prior: Deriver.visibleText(prior), in: op.opId,
@@ -306,7 +312,7 @@ struct ParagraphMembership {
         if step2 {
             if let created = op.created { markedCreated.formUnion(created) }
             if let removed = op.removed {
-                for r in removed { removals.append((op.opId, r.paragraphId, r.witness)) }
+                for r in removed { removals.append((op.opId, r.paragraphId, r.witness, r.isExact)) }
             }
             if let restored = op.restored { for pid in restored { latestRestore[pid] = op.opId } }
         }
@@ -503,6 +509,15 @@ struct ParagraphMembership {
 
     private func original(_ id: String) -> String { Self.original(id, alias) }
 
+    /// The ids `op` removes exactly (`Op.Removal.isExact`) that alias onto
+    /// an original: its changes to them are not read onto the original.
+    static func exactAliased(_ op: Op, _ alias: [String: String]) -> Set<String> {
+        guard !alias.isEmpty, let removed = op.removed else { return [] }
+        var out: Set<String> = []
+        for r in removed where r.isExact && alias[r.paragraphId] != nil { out.insert(r.paragraphId) }
+        return out
+    }
+
     private static func original(_ id: String, _ alias: [String: String]) -> String {
         alias.isEmpty ? id : (alias[id] ?? id)
     }
@@ -621,6 +636,10 @@ struct ParagraphMembership {
         }
         var covered: Set<String> = []
         for r in removals {
+            // An exact removal means its id only: once that id aliases onto
+            // an original it removes nothing (the copy is not drawn; the
+            // original stands).
+            if r.exact, alias[r.paragraphId] != nil { continue }
             let pid = original(r.paragraphId)
             if let restore = restoredAt[pid], r.opId <= restore { continue }
             if let k = slot[pid],

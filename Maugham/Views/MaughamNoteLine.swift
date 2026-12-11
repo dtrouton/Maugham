@@ -107,6 +107,14 @@ enum MaughamNoteLine {
 
     /// The sentence for the notes the line stands for, by their kinds.
     static func message(for raised: [MaughamNote], noun: PieceNoun) -> String {
+        let (replaced, duplicates) = kinds(raised)
+        if replaced > 0 && duplicates > 0 { return mixedSentence(noun) }
+        if duplicates > 0 { return duplicates > 1 ? severalDuplicatesSentence : oneDuplicateSentence }
+        return replaced > 1 ? severalSentence : oneSentence
+    }
+
+    /// How many of `raised` are of each kind.
+    static func kinds(_ raised: [MaughamNote]) -> (replaced: Int, duplicates: Int) {
         var replaced = 0, duplicates = 0
         for note in raised {
             switch note.kind {
@@ -114,9 +122,13 @@ enum MaughamNoteLine {
             case .possibleDuplicate: duplicates += 1
             }
         }
-        if replaced > 0 && duplicates > 0 { return mixedSentence(noun) }
-        if duplicates > 0 { return duplicates > 1 ? severalDuplicatesSentence : oneDuplicateSentence }
-        return replaced > 1 ? severalSentence : oneSentence
+        return (replaced, duplicates)
+    }
+
+    /// The line names the piece only when it stands for both kinds.
+    static func namesThePiece(_ raised: [MaughamNote]) -> Bool {
+        let (replaced, duplicates) = kinds(raised)
+        return replaced > 0 && duplicates > 0
     }
 
     /// Show pressed (or the line closed): it goes, and its notes stay
@@ -158,7 +170,8 @@ enum MaughamNoteLine {
         let doc = docId.flatMap { documentStore.document(forDocId: $0) }
         var next = reading(state, docId: doc == nil ? nil : docId, notes: doc?.maughamNotes(),
                            readThrough: readThrough)
-        if let docId, let manifest = documentStore.projectStore?.manifest {
+        // The noun is looked up only for the sentence that names the piece.
+        if namesThePiece(next.raised), let docId, let manifest = documentStore.projectStore?.manifest {
             next.noun = PieceNoun.of(TreeWalk.find(id: docId, in: manifest.structure), in: manifest)
         }
         return next

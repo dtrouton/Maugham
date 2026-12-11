@@ -56,15 +56,28 @@ public struct Op: Codable, Equatable, Sendable {
         public let paragraphId: String
         /// An opId: the change whose text the removal covers.
         public let witness: String
+        /// **This id only** (Remove This One, plan 5 Task 4 fix round 1): a
+        /// removal of a re-mint's unmatched copy that is never read through
+        /// the aliases. If later history aliases the copy onto an original,
+        /// it removes nothing, and its line's change to the copy is not
+        /// read onto the original (`ParagraphMembership`). Written only when
+        /// true (nil otherwise), so every other line's bytes, and what its
+        /// chain and seal cover, are as they were.
+        public let exact: Bool?
+
+        /// The removal means `paragraphId` only.
+        public var isExact: Bool { exact == true }
 
         enum CodingKeys: String, CodingKey {
             case paragraphId = "paragraph_id"
             case witness
+            case exact
         }
 
-        public init(paragraphId: String, witness: String) {
+        public init(paragraphId: String, witness: String, exact: Bool = false) {
             self.paragraphId = paragraphId
             self.witness = witness
+            self.exact = exact ? true : nil
         }
     }
 

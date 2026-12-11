@@ -82,6 +82,10 @@ final class PossibleDuplicateNoteSurfaceTests: XCTestCase {
         XCTAssertEqual(MaughamNoteLine.message(for: [duplicate("mn-d"), replaced("mn-r")], noun: .story),
                        "Maugham has notes on this story.", "the project's own word for the piece")
         XCTAssertEqual(MaughamNoteLine.showTitle, "Show")
+        XCTAssertTrue(MaughamNoteLine.namesThePiece([duplicate("mn-d"), replaced("mn-r")]))
+        XCTAssertFalse(MaughamNoteLine.namesThePiece([duplicate("mn-d"), duplicate("mn-e")]),
+                       "the noun is looked up only for the mixed sentence")
+        XCTAssertFalse(MaughamNoteLine.namesThePiece([replaced("mn-r")]))
     }
 
     /// Show goes to the newest note's row, whichever its kind.
@@ -114,6 +118,8 @@ final class PossibleDuplicateNoteSurfaceTests: XCTestCase {
                        "Couldn't undo Remove This One — the paragraph has changed since.")
         XCTAssertEqual(Document.UndoDecline.removeThisOne.sentence(count: 2),
                        "Couldn't undo Remove This One in 2 paragraphs — they have changed since.")
+        XCTAssertEqual(Document.UndoDecline.removeThisOneMerged.sentence(count: 1),
+                       "Couldn't undo Remove This One — the paragraph's history arrived, and it stands once.")
         XCTAssertEqual(Document.UndoDecline.redoRemoveThisOneText.sentence(count: 1),
                        "Couldn't redo Remove This One — this Mac can't change this text right now.")
         XCTAssertEqual(Document.redoDecline(.removeThisOne, .alreadySettled), .redoRemoveThisOneAnswered)

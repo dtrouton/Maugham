@@ -477,6 +477,12 @@ public final class Document {
     /// saw that change, not the peer's words the merge brought (RULING-68).
     @ObservationIgnored internal var removalWitnesses: [String: String] = [:]
 
+    /// The ids Remove This One took out that the next line removes exactly
+    /// (`Op.Removal.isExact`: that id only, never its original through a
+    /// later alias). Set by the press before its delete; spent when a line
+    /// writes the removal (`noteWritten`).
+    @ObservationIgnored internal var exactRemovals: Set<String> = []
+
     /// A step-2 line this Document wrote: its words are the latest it knows,
     /// its removals are spent, and its order is what the log now holds.
     /// Keyed by the root a copy id means (`aliases`), as the log keys it:
@@ -489,6 +495,7 @@ public final class Document {
             idsGivenText.insert(change.paragraphId)
         }
         for removal in op.removed ?? [] {
+            exactRemovals.remove(removal.paragraphId)
             let root = aliases[removal.paragraphId] ?? removal.paragraphId
             latestChange[root] = nil
             removalWitnesses[root] = nil
@@ -538,7 +545,8 @@ public final class Document {
     ) -> [Op.Removal] {
         Document.removals(
             leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
-            latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses)
+            latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses,
+            exact: exactRemovals)
     }
 
     /// **The one door a manuscript `Op.Removal` is built through** (final
@@ -550,10 +558,15 @@ public final class Document {
     /// merge held (`holdRemovalWitnesses`). A writer that built its removals
     /// by hand once named a copy id's ORIGINAL out of the text (C1, C2).
     /// Census: `TripwireGrepTests.test_manuscriptRemovalsAreBuiltThroughOneDoor`.
+    ///
+    /// `exact`: ids Remove This One took out (plan 5 Task 4 fix round 1). An
+    /// unmatched copy has no alias, so its removal names itself; marked
+    /// exact, it keeps meaning that id alone if later history aliases it
+    /// onto an original (`Op.Removal.isExact`).
     internal nonisolated static func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
         basis: [String], latestChange: [String: String], aliases: [String: String],
-        heldWitnesses: [String: String]
+        heldWitnesses: [String: String], exact: Set<String> = []
     ) -> [Op.Removal] {
         func root(_ id: String) -> String { aliases[id] ?? id }
         let kept = Set(order.map(root))
@@ -568,11 +581,12 @@ public final class Document {
         for id in candidates {
             let r = root(id)
             guard !kept.contains(r), named.insert(r).inserted else { continue }
+            let isExact = r == id && exact.contains(id)
             if changedHere.contains(r) {
-                out.append(.init(paragraphId: r, witness: opId))
+                out.append(.init(paragraphId: r, witness: opId, exact: isExact))
             } else if let witness = heldWitnesses[r] ?? heldWitnesses[id]
                         ?? latestChange[r] ?? latestChange[id] {
-                out.append(.init(paragraphId: r, witness: witness))
+                out.append(.init(paragraphId: r, witness: witness, exact: isExact))
             }
         }
         return out
@@ -784,6 +798,9 @@ public final class Document {
         /// longer settled; Remove This One's on a paragraph back already, or
         /// refused by the text's doors; their ⇧⌘Z, as Use The Other's.
         case keepBoth, removeThisOne, removeThisOneText
+        /// Remove This One's ⌘Z after later history made the copy an alias
+        /// of its original: the paragraph stands once; nothing to bring back.
+        case removeThisOneMerged
         case redoRemoveThisOneText, redoRemoveThisOneMoved, redoRemoveThisOneAnswered
         case redoKeepBoth
 
@@ -842,6 +859,8 @@ public final class Document {
                 "Couldn't undo Remove This One in \(count) paragraphs — they have changed since."
             case .removeThisOneText:
                 "Couldn't undo Remove This One in \(count) paragraphs — this Mac can't change this text right now."
+            case .removeThisOneMerged:
+                "Couldn't undo Remove This One in \(count) paragraphs — their history arrived, and each stands once."
             case .redoRemoveThisOneText:
                 "Couldn't redo Remove This One in \(count) paragraphs — this Mac can't change this text right now."
             case .redoRemoveThisOneMoved:
@@ -903,6 +922,8 @@ public final class Document {
                 "Couldn't undo Remove This One — the paragraph has changed since."
             case .removeThisOneText:
                 "Couldn't undo Remove This One — this Mac can't change this text right now."
+            case .removeThisOneMerged:
+                "Couldn't undo Remove This One — the paragraph's history arrived, and it stands once."
             case .redoRemoveThisOneText:
                 "Couldn't redo Remove This One — this Mac can't change this text right now."
             case .redoRemoveThisOneMoved:
@@ -2313,6 +2334,10 @@ public final class Document {
     /// reload) in the window where `currentFoldBasis` is still the pre-burst op
     /// (#152 I1). Nil in production.
     @ObservationIgnored internal var burstAppendDidLandForTesting: (@MainActor () async throws -> Void)?
+    /// One-shot: Remove This One has saved the writer's unsaved typing and
+    /// not yet looked at the copy again (a merge landing here is "during
+    /// the press").
+    @ObservationIgnored internal var removeThisOneDidSaveTypingForTesting: (@MainActor () async throws -> Void)?
 
     /// Test seam: awaited just before close's chain seal, so a test can hold
     /// one Document at its seal and look at the others (#152 Q5). Nil in

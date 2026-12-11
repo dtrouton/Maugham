@@ -143,15 +143,25 @@ struct ReMintPlan {
         // stays unmatched and says so, never the other way round.
         var removedAt: [Set<String>] = []
         var removedNow: Set<String> = []
+        // Exact removals (Remove This One), kept apart: one names its id
+        // only, so a copy since aliased does not count its original removed.
+        var exactRemovedAt: [Set<String>] = []
+        var exactRemovedNow: Set<String> = []
         sortedOps.withUnsafeBufferPointer { ops in
             for i in ops.indices {
                 if isReMint[i] {
-                    if applies[i] { orderAt.append(current); removedAt.append(removedNow) }
+                    if applies[i] {
+                        orderAt.append(current)
+                        removedAt.append(removedNow)
+                        exactRemovedAt.append(exactRemovedNow)
+                    }
                     continue
                 }
                 if applies[i], ops[i].orderRule != nil {
-                    for x in ops[i].removed ?? [] { removedNow.insert(x.paragraphId) }
-                    for x in ops[i].restored ?? [] { removedNow.remove(x) }
+                    for x in ops[i].removed ?? [] {
+                        if x.isExact { exactRemovedNow.insert(x.paragraphId) } else { removedNow.insert(x.paragraphId) }
+                    }
+                    for x in ops[i].restored ?? [] { removedNow.remove(x); exactRemovedNow.remove(x) }
                 }
                 if applies[i] {
                     for c in ops[i].changes {
@@ -286,6 +296,7 @@ struct ReMintPlan {
             var standingNow: [Bool] = []
             if byWords[r] {
                 let removedRoots = Set(removedAt[r].map(resolve))
+                    .union(exactRemovedAt[r].filter { alias[$0] == nil })
                 standingNow = candidates.indices.map { j in
                     (standing[j] || placedEarlier.contains(candidates[j]))
                         && !removedRoots.contains(candidates[j])

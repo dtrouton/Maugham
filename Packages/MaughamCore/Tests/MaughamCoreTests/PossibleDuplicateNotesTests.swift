@@ -13,14 +13,14 @@ final class PossibleDuplicateNotesTests: XCTestCase {
     private func line(
         _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
         changes: [(String, String)] = [], seq: [String]? = nil,
-        removed: [(String, Int)]? = nil, created: [String]? = nil,
+        removed: [(String, Int)]? = nil, exact: Bool = false, created: [String]? = nil,
         rule: Int = Op.currentOrderRule, provenance: Op.Provenance? = nil
     ) -> Op {
         Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
            device: device, session: "s", kind: kind,
            changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: nil, next: $0.1) },
            sequence: seq, provenance: provenance,
-           removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: u($0.1)) } },
+           removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: u($0.1), exact: exact) } },
            orderRule: kind == .typingBurst || kind == .bootstrap ? rule : nil,
            created: created)
     }
@@ -170,5 +170,95 @@ final class PossibleDuplicateNotesTests: XCTestCase {
         let found = notes(ops)
         XCTAssertEqual(found.map(\.paragraphId), ["aaaa", "xxxx"])
         XCTAssertEqual(found.map(\.kind.name), ["replaced_version", "possible_duplicate"])
+    }
+
+    // MARK: - Remove This One's removal means that id only (fix round 1, I1)
+
+    /// A's line, written before B's press and arriving after it: it gives
+    /// the original the copy's words, so the copy now aliases onto it.
+    private func lateA() -> Op {
+        line(3, changes: [("bbbb", "Bravo, being typ")])
+    }
+
+    /// B's press: the copy's text emptied, its id taken out of the order.
+    private func press(exact: Bool) -> Op {
+        line(4, device: "mac-b", changes: [("xxxx", "")], seq: ["wwww", "bbbb"],
+             removed: [("xxxx", 4)], exact: exact)
+    }
+
+    /// While the copy is unmatched, an exact removal is a plain one.
+    func test_anExactRemovalOfAnIdThatNeverAliasesIsAPlainOne() {
+        let exact = Deriver.derive(ops: [original(), reMint(), press(exact: true)])
+        let plain = Deriver.derive(ops: [original(), reMint(), press(exact: false)])
+        XCTAssertEqual(exact, plain)
+        XCTAssertNil(exact.paragraphs["xxxx"], "the copy is gone")
+        XCTAssertEqual(exact.paragraphs["bbbb"], "Bravo.", "the original stands")
+        XCTAssertEqual(notes([original(), reMint(), press(exact: true)]), [])
+    }
+
+    /// Late history aliases the copy onto the original: the exact removal
+    /// removes nothing, its emptying of the copy is not read onto the
+    /// original, and the original stands once with its words.
+    func test_anExactRemovalOfACopyThatSinceAliasedRemovesNothing() {
+        let ops = [original(), reMint(), lateA(), press(exact: true)]
+        for derive in [Deriver.derive, Deriver.deriveWithSequenceFallback] {
+            let s = derive(ops)
+            XCTAssertEqual(s.aliases["xxxx"], "bbbb", "premise: the late line aliases the copy")
+            XCTAssertEqual(s.paragraphs["bbbb"], "Bravo, being typ", "the original stands, with its words")
+            XCTAssertEqual(s.sequence, ["aaaa", "bbbb"])
+            XCTAssertEqual(s.unmatchedCopies, [])
+        }
+        XCTAssertEqual(notes(ops), [], "no question left to ask")
+        XCTAssertEqual(ParagraphMembership.absences(
+            sortedOps: ops, appliesToManuscript: ops.map { _ in true },
+            isReMint: [false, true, false, false], step2Log: true), [])
+    }
+
+    /// The contrast, unchanged: an ordinary removal of an aliased copy id
+    /// is a removal of its original.
+    func test_aPlainRemovalOfAnAliasedCopyStillRemovesTheOriginal() {
+        let s = Deriver.derive(ops: [original(), reMint(), lateA(), press(exact: false)])
+        XCTAssertEqual(s.aliases["xxxx"], "bbbb")
+        XCTAssertNil(s.paragraphs["bbbb"])
+        XCTAssertEqual(s.sequence, ["aaaa"])
+    }
+
+    /// An exact removal of a copy that since aliased does not count as its
+    /// original removed for a later re-mint's words-only pairing (R-I): a
+    /// repeated line pairs only with originals still standing.
+    func test_aLaterReMintStillPairsWithTheOriginal() {
+        let ops = [
+            original(),
+            line(2, .bootstrap, device: "mac-b", changes: [("wwww", "Alpha."), ("xxxx", "Same.")],
+                 seq: ["wwww", "xxxx"], created: ["wwww", "xxxx"], rule: Op.wordsOnlyReMintRule),
+            line(3, changes: [("bbbb", "Same.")]),
+            line(4, device: "mac-b", changes: [("xxxx", "")], seq: ["wwww", "bbbb"],
+                 removed: [("xxxx", 4)], exact: true),
+            line(5, changes: [("dddd", "Same.")], seq: ["aaaa", "bbbb", "dddd"], created: ["dddd"]),
+            line(6, .bootstrap, device: "mac-c",
+                 changes: [("yyyy", "Alpha."), ("zzzz", "Same."), ("vvvv", "Same.")],
+                 seq: ["yyyy", "zzzz", "vvvv"], created: ["yyyy", "zzzz", "vvvv"], rule: Op.wordsOnlyReMintRule),
+        ]
+        let s = Deriver.derive(ops: ops)
+        XCTAssertEqual(s.aliases["xxxx"], "bbbb", "premise: the late line aliases the first copy")
+        XCTAssertEqual(s.aliases["zzzz"], "bbbb", "the original was never removed: the repeat pairs with it")
+        XCTAssertEqual(s.aliases["vvvv"], "dddd")
+        XCTAssertEqual(s.sequence, ["aaaa", "bbbb", "dddd"])
+        XCTAssertEqual(s.unmatchedCopies, [])
+    }
+
+    /// On the wire: written only when true, so every other line's bytes
+    /// (and what its chain and signature cover) are as they were.
+    func test_theExactMarkIsWrittenOnlyWhenTrue() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let plain = try encoder.encode(Op.Removal(paragraphId: "xxxx", witness: "w"))
+        XCTAssertEqual(String(decoding: plain, as: UTF8.self), #"{"paragraph_id":"xxxx","witness":"w"}"#)
+        XCTAssertEqual(try encoder.encode(Op.Removal(paragraphId: "xxxx", witness: "w", exact: false)), plain)
+        let exact = try encoder.encode(Op.Removal(paragraphId: "xxxx", witness: "w", exact: true))
+        XCTAssertEqual(String(decoding: exact, as: UTF8.self),
+                       #"{"exact":true,"paragraph_id":"xxxx","witness":"w"}"#)
+        XCTAssertEqual(try JSONDecoder().decode(Op.Removal.self, from: exact).isExact, true)
+        XCTAssertEqual(try JSONDecoder().decode(Op.Removal.self, from: plain).isExact, false)
     }
 }

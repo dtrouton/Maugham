@@ -346,6 +346,10 @@ extension Document {
         // What the writer had on the screen, before the save's wait.
         let seen = paragraphs
         if !pending.isEmpty() { try await flushBurstNow() }
+        if let seam = removeThisOneDidSaveTypingForTesting {
+            removeThisOneDidSaveTypingForTesting = nil
+            try await seam()
+        }
         guard mayWriteItsText else {
             throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
         }
@@ -364,12 +368,22 @@ extension Document {
 
         if let um = undoManager, !um.isUndoing, !um.isRedoing { um.removeAllActions() }
         _undoCoherentApplyPending = true
+        // That id only (fix round 1, I1): if later history aliases the copy
+        // onto an original, this removal removes nothing, never the original.
+        exactRemovals.insert(pid)
         deleteParagraph(id: pid)
 
         OpUndoRegistrar.register(
             undoManager, actionName: "Remove This One", target: self,
             workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
             undo: { doc in
+                // Later history made the copy an alias of its original: the
+                // removal removed nothing, and re-adding the id would write
+                // the copy's words onto the original. The page is right.
+                guard doc.aliases[pid] == nil else {
+                    doc.declineUndo(.removeThisOneMerged)
+                    return
+                }
                 guard doc.paragraphs[pid] == nil, !doc.sequence.contains(pid) else {
                     documentLog.error("Remove This One undo: \(pid, privacy: .public) is back already — ignoring")
                     doc.declineUndo(.removeThisOne)
