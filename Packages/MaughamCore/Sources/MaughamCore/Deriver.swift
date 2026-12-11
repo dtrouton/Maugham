@@ -266,6 +266,16 @@ public enum Deriver {
             sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints, step2Log: step2Log)
     }
 
+    /// **The paragraphs a log leaves off the page without anyone removing
+    /// them** — departed for trust (RULING-67) or out of play under an old
+    /// order line — by id: `absences`, read for those two reasons alone.
+    /// Empty for an all-old log. The Mac's safety net asks it
+    /// (`UnexplainedLoss`, RULING-69): such a paragraph leaving is no loss.
+    /// A removal is not here: the net judges it by what its writer saw.
+    public static func departedOrOutOfPlay(ops: [Op]) -> Set<String> {
+        Set(absences(ops: ops).filter { $0.absence != .removed }.map(\.id))
+    }
+
     /// The log sorted by `opOrder`, each op classified once
     /// (`appliesToManuscript`), each later bootstrap marked a re-mint, and
     /// whether any line is a step-2 line.

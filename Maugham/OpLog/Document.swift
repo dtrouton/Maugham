@@ -458,6 +458,18 @@ public final class Document {
     @ObservationIgnored internal var unmatchedCopyWords: [String: String] = [:]
     /// Test-observable: how many times the adoption derived the log.
     @ObservationIgnored internal var adoptionDerivesForTesting = 0
+
+    /// **Where the safety net reports** (RULING-69, design Part 5): words a
+    /// merge or its adoption took off the page with nothing to explain it
+    /// (`UnexplainedLoss`). `DocumentStore.register` hands it the session's
+    /// `UnexplainedLossStore`; with none, the net does not look.
+    @ObservationIgnored internal var unexplainedLossSink: (@MainActor ([UnexplainedLoss.Lost]) -> Void)?
+    /// The lines merges brought in since the last adoption: what the
+    /// adoption's net reads as arrived (`adoptTheLogIfSettled`).
+    @ObservationIgnored internal var arrivedSinceAdoption: [Op] = []
+    /// Test seam: plants a fault in the order a merge or an adoption is about
+    /// to show, so a test can see the net catch it. Nil in production.
+    @ObservationIgnored internal var publishedStateWillChangeForTesting: ((inout [String]) -> Void)?
     /// Test-observable: full derives of the log run ON THE MAIN ACTOR by a
     /// merge, its burst's adoption included (final review F3, I1).
     @ObservationIgnored internal var mainActorDerivesForTesting = 0
@@ -714,6 +726,7 @@ public final class Document {
     internal func adoptTheLogIfSettled() {
         guard _opLogMirror.contains(where: { $0.orderRule != nil }) else {
             _adoptionOwed = false
+            arrivedSinceAdoption = []
             return
         }
         guard pending.isEmpty(), !_orderingChangedSinceLoad else {
@@ -721,20 +734,30 @@ public final class Document {
             return
         }
         _adoptionOwed = false
+        let arrived = arrivedSinceAdoption
+        arrivedSinceAdoption = []
         adoptionDerivesForTesting += 1
         mainActorDerivesForTesting += 1
         let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: _opLogMirror))
         takeIn(state, ops: [])
-        guard state.sequence != sequence || state.paragraphs != paragraphs else { return }
-        let removed = Set(sequence).subtracting(state.sequence)
+        var adopted = state.sequence
+        publishedStateWillChangeForTesting?(&adopted)
+        guard adopted != sequence || state.paragraphs != paragraphs else { return }
+        // The safety net (RULING-69): the page before the adoption, judged
+        // against the page it leaves, in this same turn.
+        let netBefore = pageForTheNet()
+        let removed = Set(sequence).subtracting(adopted)
         paragraphs = state.paragraphs
-        sequence = state.sequence
+        sequence = adopted
         if let reason = SweepReason.externalLog(removed: removed) { flagSweep(reason) }
         // The text moved again under the editor: never a preserved undo.
         _undoCoherentApplyPending = false
         recomputeDisplayText()
         invalidateAnnotationsCache()
         invalidateTasksCache()
+        if let netBefore {
+            watchTheNet(before: netBefore, arrived: arrived, ops: _opLogMirror, departed: [])
+        }
         if rendersOnItsOwnAccount { autosaveScheduler.schedule(()) }
     }
 

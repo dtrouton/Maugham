@@ -668,6 +668,12 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         for (device, page) in pages { XCTAssertEqual(page, ["Beta.", "Gamma."], "premise: the Macs agree: \(device)") }
         XCTAssertEqual(report.violations.filter { $0.kind != .leftThePage }, [], "premise: the Macs agree")
         XCTAssertEqual(settledNotes.mapValues(\.count), pages.mapValues { _ in 0 }, "premise: no note on either Mac")
+        // The safety net (plan 5 Task 7, RULING-69) catches it on A, the Mac
+        // whose page showed those words: B removed the paragraph having seen
+        // only its own version, so the removal does not explain A's.
+        XCTAssertEqual(a.losses.map(\.text), ["Alpha. [a1]"], "the net records A's words, on A")
+        XCTAssertEqual(a.losses.map(\.paragraphId), [alpha])
+        XCTAssertEqual(b.losses, [], "B's page lost nothing B had not removed")
         XCTExpectFailure("RULING-69: a replaced version whose paragraph the other Mac then removes is on no page "
             + "and in no note (the record is dropped when its paragraph leaves the page; plan 2 final review "
             + "I4). Passes when a note can stand without its paragraph.", strict: true)
@@ -754,6 +760,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Noted texts that are also on the settled page, over every history
         /// (`aheadTypedByB`'s included): a note should show what LEFT it.
         var notedOnPage = 0
+        /// The safety net's records over every history (plan 5 Task 7), by
+        /// seed, device-blind: it should never fire.
+        var unexplained: [String] = []
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -773,6 +782,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
         var r = RunResult()
         let checksBefore = Document.keptNoteMemoChecksForTesting
+        let watchesBefore = Document.netWatchesForTesting
         let holdingBefore = Document.keptNoteMemoChecksHoldingRecordsForTesting
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
@@ -814,7 +824,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             if history.endedEarly { r.endedEarly.append(seed) }
             if !history.notesAgree { r.notesDisagree.append(seed) }
             r.notedOnPage += history.notedOnPage
+            r.unexplained += history.unexplained.map { "seed \(seed): \($0.paragraphId) \($0.text)" }
         }
+        XCTAssertEqual(r.unexplained, [], "the safety net recorded words leaving the page (RULING-69)")
+        XCTAssertGreaterThan(Document.netWatchesForTesting - watchesBefore, 0,
+                             "the safety net judged no merge: its silence would be vacuous")
         r.keptMemoChecks = Document.keptNoteMemoChecksForTesting - checksBefore
         r.keptMemoChecksHoldingRecords = Document.keptNoteMemoChecksHoldingRecordsForTesting - holdingBefore
         return r
@@ -888,6 +902,9 @@ private struct History {
     var notesAgree = true
     /// Distinct noted texts that are also on Mac 0's settled page.
     var notedOnPage = 0
+    /// What the safety net recorded on any Mac over the whole history
+    /// (RULING-69, plan 5 Task 7): it should never fire.
+    var unexplained: [UnexplainedLoss.Lost] = []
     /// The suggestions accepted so far and their paragraphs, for `revertAnAccept`.
     var accepted: [(note: String, pid: String)] = []
 
@@ -1020,6 +1037,7 @@ private struct History {
             notedOnPage = replacedNoted.intersection(rig.macs[0].page().map(\.text)).count
             pages = rig.macs.map { "\($0.device): \($0.page().map(\.text))" }
             try await typeOnTheOfferedNotes()
+            unexplained = rig.macs.flatMap(\.losses)
         } catch {
             await rig.closeAll()
             throw error

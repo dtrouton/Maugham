@@ -38,6 +38,10 @@ final class ProjectSession {
     /// The pieces in read-through on this Mac, shared by every window on the
     /// project and never synced (`ReadThroughStore`).
     let readThrough: ReadThroughStore
+    /// Words that left an open page on this Mac with nothing to explain them
+    /// (the safety net, RULING-69): every document the session's
+    /// `DocumentStore` registers reports here (`UnexplainedLossStore`).
+    let unexplainedLosses: UnexplainedLossStore
     let roster: AgentRoster
     /// The figure windows open on this project (report plan 7d): each closes
     /// when the last project window detaches, holding no borrow of its own.
@@ -46,13 +50,15 @@ final class ProjectSession {
 
     private init(url: URL, projectStore: ProjectStore, documentStore: DocumentStore,
                  bible: BibleStore, declaredWorld: DeclaredWorldStore,
-                 readThrough: ReadThroughStore, roster: AgentRoster) {
+                 readThrough: ReadThroughStore, unexplainedLosses: UnexplainedLossStore,
+                 roster: AgentRoster) {
         self.url = url
         self.projectStore = projectStore
         self.documentStore = documentStore
         self.bible = bible
         self.declaredWorld = declaredWorld
         self.readThrough = readThrough
+        self.unexplainedLosses = unexplainedLosses
         self.roster = roster
         // Its read-through gate is the project window's (`ReadThroughModifier
         // .gate`), handed over at each change of the set or the book.
@@ -96,9 +102,12 @@ final class ProjectSession {
         let readThrough = ReadThroughStore(projectRoot: url, device: device)
         // Replace and Replace All leave a piece in read-through as it was.
         s.readThroughPieceIds = { [weak readThrough] in readThrough?.pieceIds ?? [] }
+        let unexplainedLosses = UnexplainedLossStore(projectRoot: url, device: device)
+        ds.unexplainedLosses = unexplainedLosses
         return ProjectSession(url: url, projectStore: s, documentStore: ds,
                               bible: bibleStore, declaredWorld: worldStore,
-                              readThrough: readThrough, roster: AgentRoster())
+                              readThrough: readThrough, unexplainedLosses: unexplainedLosses,
+                              roster: AgentRoster())
     }
 
     // MARK: - The window's attachment

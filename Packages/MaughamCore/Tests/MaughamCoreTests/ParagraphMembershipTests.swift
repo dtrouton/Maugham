@@ -174,6 +174,21 @@ final class ParagraphMembershipTests: XCTestCase {
         }
     }
 
+    /// The safety net's question (`departedOrOutOfPlay`, plan 5 Task 7): a
+    /// paragraph whose creation is not among the handed lines departed
+    /// (rule 2a); a removed one and a member are not named; an all-old log
+    /// answers nothing.
+    func test_departedOrOutOfPlayNamesNeitherARemovalNorAMember() {
+        let removed = [step2Bootstrap(), line(2, seq: ["aaaa"], removed: [("bbbb", 1)])]
+        XCTAssertEqual(Deriver.departedOrOutOfPlay(ops: removed), [])
+        let departed = [step2Bootstrap(),
+                        line(3, device: "mac-b", changes: [("xxxx", "X-ray.")], seq: ["aaaa", "xxxx", "bbbb"])]
+        XCTAssertEqual(Deriver.departedOrOutOfPlay(ops: departed), ["xxxx"])
+        XCTAssertEqual(Deriver.departedOrOutOfPlay(ops: [
+            old(1, .bootstrap, changes: [("aaaa", "Alpha."), ("bbbb", "Bravo.")], seq: ["aaaa", "bbbb"]),
+            old(2, seq: ["aaaa"])]), [])
+    }
+
     /// x's predecessor in the line naming it (bbbb) was removed since: it is
     /// skipped, and x goes after the member before it.
     func test_aPredecessorThatIsNotAMemberIsSkipped() {

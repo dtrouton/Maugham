@@ -1,0 +1,145 @@
+import Foundation
+import MaughamCore
+
+/// **The safety net's judge** (told-not-silent design Part 5, RULING-69):
+/// which paragraphs' words left an open page at a merge with nothing to
+/// explain it. Pure: it reads the page before and after, the lines that
+/// arrived, and — only for a paragraph nothing cheaper explains — the notes
+/// and Core's absences.
+///
+/// It exists to catch faults in the working-out of the page, so it cannot be
+/// worked out from the history: it compares what this Mac showed with what it
+/// shows now, and is local to the Mac that saw it (`UnexplainedLossStore`).
+/// It should never fire; each firing is a defect report as well as a rescue.
+enum UnexplainedLoss {
+
+    /// One paragraph of a page: its id and its visible words.
+    struct Paragraph: Equatable, Sendable {
+        let id: String
+        let text: String
+    }
+
+    /// Words that left the page unexplained: what the writer is told, with
+    /// the words to show or restore and where they stood.
+    struct Lost: Codable, Equatable, Identifiable, Sendable {
+        let id: String
+        let docId: String
+        let paragraphId: String
+        /// The paragraph's visible words as the page showed them.
+        let text: String
+        /// The paragraph before it on the page that still stands (by the id
+        /// it stands under now); nil when nothing before it stands.
+        let afterParagraphId: String?
+        let at: Date
+
+        init(id: String = UUID().uuidString, docId: String, paragraphId: String, text: String,
+             afterParagraphId: String?, at: Date) {
+            self.id = id
+            self.docId = docId
+            self.paragraphId = paragraphId
+            self.text = text
+            self.afterParagraphId = afterParagraphId
+            self.at = at
+        }
+    }
+
+    /// Each paragraph of `before` with words whose words are not explained
+    /// on `after`. A paragraph is explained when any holds:
+    /// - its words stand on `after` under any id (counted by instance, so
+    ///   one of two identical paragraphs leaving is not hidden by the other);
+    /// - an `arrived` line removes it, its writer having had these words on
+    ///   screen: the removal's witness (looked up by `witnessLine`) gave the
+    ///   paragraph these words. Read through `aliases`, or by its own id
+    ///   only where the removal is exact (Remove This One);
+    /// - an `arrived` line changes it (through `aliases`) with `prior` equal
+    ///   to its words: the other writer had them on screen;
+    /// - a Maugham note of either kind holds its words (`notes`);
+    /// - Core leaves it off as departed for trust (RULING-67) or out of play
+    ///   (`absences`), by its id or the original it aliases.
+    /// `notes` and `absences` are asked only when a paragraph is otherwise lost.
+    static func judge(
+        docId: String, before: [Paragraph], after: [Paragraph], arrived: [Op],
+        aliases: [String: String], witnessLine: (String) -> Op?,
+        notes: () -> [MaughamNote], absences: () -> Set<String>, at: Date
+    ) -> [Lost] {
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        func hasWords(_ text: String) -> Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        // Words standing, by instance: first where the same paragraph (through
+        // the aliases) still shows them, then anywhere.
+        var standing: [String: Int] = [:]
+        for p in after { standing[p.text, default: 0] += 1 }
+        let afterById = Dictionary(after.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+        var candidates: [Int] = []
+        var matched = Array(repeating: false, count: before.count)
+        for (i, p) in before.enumerated() where hasWords(p.text) {
+            if afterById[root(p.id)] == p.text || afterById[p.id] == p.text, standing[p.text, default: 0] > 0 {
+                standing[p.text]! -= 1
+                matched[i] = true
+            }
+        }
+        for (i, p) in before.enumerated() where hasWords(p.text) && !matched[i] {
+            if standing[p.text, default: 0] > 0 {
+                standing[p.text]! -= 1
+            } else {
+                candidates.append(i)
+            }
+        }
+        guard !candidates.isEmpty else { return [] }
+
+        // The lines that arrived: a removal by a writer who had these words
+        // on screen (its witness is the change that showed them), or a
+        // change whose writer had them on screen (its `prior`).
+        var removals: [(removal: Op.Removal, line: Op)] = []
+        var seenBy: [String: Set<String>] = [:]
+        for op in arrived {
+            for r in op.removed ?? [] { removals.append((r, op)) }
+            for change in op.changes {
+                if let prior = change.prior {
+                    seenBy[root(change.paragraphId), default: []].insert(Deriver.visibleText(prior))
+                }
+            }
+        }
+        func removedHavingSeen(_ p: Paragraph) -> Bool {
+            removals.contains { r in
+                let names = r.removal.isExact ? r.removal.paragraphId == p.id
+                    : root(r.removal.paragraphId) == root(p.id)
+                guard names else { return false }
+                let witness = r.removal.witness == r.line.opId ? r.line : witnessLine(r.removal.witness)
+                return witness?.changes.contains {
+                    ($0.paragraphId == p.id || root($0.paragraphId) == root(p.id))
+                        && Deriver.visibleText($0.next) == p.text
+                } == true
+            }
+        }
+        candidates.removeAll { i in
+            let p = before[i]
+            return seenBy[root(p.id)]?.contains(p.text) == true || removedHavingSeen(p)
+        }
+        guard !candidates.isEmpty else { return [] }
+
+        let noted = Set(notes().map { note -> String in
+            switch note.kind {
+            case .replacedVersion(let facts): return facts.replacedText
+            case .possibleDuplicate(let facts): return facts.text
+            }
+        })
+        candidates.removeAll { noted.contains(before[$0].text) }
+        guard !candidates.isEmpty else { return [] }
+
+        let absent = absences()
+        candidates.removeAll { absent.contains(before[$0].id) || absent.contains(root(before[$0].id)) }
+
+        let standingIds = Set(after.map(\.id))
+        return candidates.map { i in
+            let p = before[i]
+            let previous = before[..<i].reversed().lazy
+                .map { standingIds.contains(root($0.id)) ? root($0.id) : $0.id }
+                .first { standingIds.contains($0) }
+            return Lost(docId: docId, paragraphId: p.id, text: p.text,
+                        afterParagraphId: previous, at: at)
+        }
+    }
+}

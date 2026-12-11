@@ -1,0 +1,107 @@
+import Foundation
+import Observation
+import MaughamCore
+import os
+
+private let _unexplainedLossLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.maugham.Maugham",
+    category: "UnexplainedLoss")
+
+/// **Words that left an open page on this Mac with nothing to explain them**
+/// (the safety net, told-not-silent design Part 5, RULING-69): each
+/// `UnexplainedLoss.Lost` a merge's net caught, with its words, so the writer
+/// can be shown them and restore them. Held on `ProjectSession`; every
+/// registered `Document` reports to it (`DocumentStore.register`).
+///
+/// **Per device; no other device reads it** (tripwires 17, 24): the file is
+/// `.maugham/unexplained.<deviceSlug>.json`. It cannot be worked out from the
+/// history, because it exists to catch faults in that working-out, so it is
+/// this Mac's own record of what this Mac showed.
+///
+/// **Every change is written at once**, atomic. A failed write says so once,
+/// as a notice. A missing file reads as empty; an unreadable one reads as
+/// empty, is logged, and is left as it is until the next change rewrites it
+/// (tripwire 11). Observable: a view reading `entries(for:)` redraws when an
+/// entry is recorded or removed.
+@MainActor @Observable
+final class UnexplainedLossStore {
+    private(set) var entries: [UnexplainedLoss.Lost] = []
+
+    @ObservationIgnored private let projectRoot: URL
+    @ObservationIgnored private let device: DeviceSlug
+
+    init(projectRoot: URL, device: DeviceSlug) {
+        self.projectRoot = projectRoot
+        self.device = device
+        entries = Self.read(Self.fileURL(projectRoot: projectRoot, device: device)).entries
+    }
+
+    /// `.maugham/unexplained.<slug>.json`. `.raw` is interpolated only here
+    /// (tripwire 24).
+    static func fileURL(projectRoot: URL, device: DeviceSlug) -> URL {
+        projectRoot.appendingPathComponent(".maugham/unexplained.\(device.raw).json") // local-path: this device's own slug
+    }
+
+    /// The losses recorded for `docId`, oldest first.
+    func entries(for docId: String) -> [UnexplainedLoss.Lost] {
+        entries.filter { $0.docId == docId }
+    }
+
+    /// Records `losses`. One already held (the same paragraph, document and
+    /// words) is not recorded twice.
+    func record(_ losses: [UnexplainedLoss.Lost]) {
+        let fresh = losses.filter { loss in
+            !entries.contains {
+                $0.docId == loss.docId && $0.paragraphId == loss.paragraphId && $0.text == loss.text
+            }
+        }
+        guard !fresh.isEmpty else { return }
+        entries += fresh
+        persist()
+    }
+
+    /// Forgets the entry `id` (shown, restored or dismissed). An unknown id
+    /// writes nothing.
+    func remove(id: String) {
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries.remove(at: i)
+        persist()
+    }
+
+    // MARK: - The file
+
+    private struct File: Codable {
+        let entries: [UnexplainedLoss.Lost]
+    }
+
+    private static func read(_ url: URL) -> File {
+        let empty = File(entries: [])
+        guard FileManager.default.fileExists(atPath: url.path) else { return empty }
+        do {
+            let data = try Data(contentsOf: url) // adr-0018-ok: the safety net's per-device record, derived, not manuscript
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(File.self, from: data)
+        } catch {
+            _unexplainedLossLog.error(
+                "unexplained-loss file unreadable, read as empty: \(error.localizedDescription, privacy: .public)")
+            return empty
+        }
+    }
+
+    private func persist() {
+        let url = Self.fileURL(projectRoot: projectRoot, device: device)
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(File(entries: entries)).write(to: url, options: .atomic)
+        } catch {
+            MaughamEvent.postNotice(
+                "Couldn’t keep this Mac’s record of words that left the page — \(error.localizedDescription)",
+                projectURL: projectRoot)
+        }
+    }
+}

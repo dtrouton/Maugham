@@ -16,6 +16,9 @@ final class SyncMac {
     let device: String
     let dir: URL
     var doc: Document!
+    /// What the safety net recorded on this Mac (RULING-69), across reopens:
+    /// every open hands the document this Mac's net.
+    var losses: [UnexplainedLoss.Lost] = []
 
     init(device: String, dir: URL) {
         self.device = device
@@ -28,6 +31,7 @@ final class SyncMac {
         doc = try await Document.load(
             url: url, device: device, session: UUID().uuidString, presenter: nil,
             burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        doc.unexplainedLossSink = { [weak self] in self?.losses += $0 }
     }
 
     /// The writer types: one replacement in the text, as the editor sends it.

@@ -207,6 +207,9 @@ extension Document {
         let mirrorMoved = _opLogMirror.count != mirrorCount || _opLogMirror.last?.opId != mirrorLast
         let state = Document.reconcile(derived: derived)
         let priorSequence = self.sequence
+        // The safety net's "before" (RULING-69): the page as the writer reads
+        // it, unsaved typing included. No suspension from here to its "after".
+        let netBefore = pageForTheNet()
         // A paragraph the writer took out and has not written keeps the
         // witness it had before these lines arrived (#162, RULING-68).
         holdRemovalWitnesses()
@@ -223,6 +226,7 @@ extension Document {
         let sequence: [String]
         let underneath: [String: String]
         var copyStands = false
+        var leftWithTheirLines: Set<String> = []
         // In a step-2 log the deriver aliases a re-mint's copy onto the
         // original ids itself (`ReMintPlan`), so the copy never goes quiet.
         if !ops.contains(where: { $0.orderRule != nil }),
@@ -289,7 +293,7 @@ extension Document {
                 withDeparted = Document.derivedOrder(
                     ops + _opLogMirror.filter { departed.contains($0.opId) })
             }
-            let leftWithTheirLines = departedOps.isEmpty ? [] : Set(withDeparted)
+            leftWithTheirLines = departedOps.isEmpty ? [] : Set(withDeparted)
                 .subtracting(state.sequence)
             sequence = Document.rebasedOrder(
                 base: base, live: live, merged: state.sequence,
@@ -310,6 +314,7 @@ extension Document {
         pending.rebase(onto: underneath)
         self.paragraphs = paragraphs
         self.sequence = sequence
+        publishedStateWillChangeForTesting?(&self.sequence)
         // External op-log changes (cross-Mac sync) can shrink sequence —
         // flag a sweep so any annotations on now-removed paragraphs get
         // auto-archived on the next burst.
@@ -340,6 +345,14 @@ extension Document {
         }
         invalidateAnnotationsCache()
         invalidateTasksCache()   // log merge may have added task ops
+
+        // The safety net (RULING-69): the page now against the page before,
+        // in the same turn. The lines are kept for the adoption this merge's
+        // burst may owe, which is watched too.
+        arrivedSinceAdoption = _adoptionOwed ? arrivedSinceAdoption + newOps : newOps
+        if let netBefore {
+            watchTheNet(before: netBefore, arrived: newOps, ops: ops, departed: leftWithTheirLines)
+        }
 
         // M3 P2 Task 9 — the open half of the cross-device gap. A peer's note
         // merged into a document THIS window has open still reaches no surface

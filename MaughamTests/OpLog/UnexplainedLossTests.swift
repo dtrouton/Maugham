@@ -1,0 +1,155 @@
+import XCTest
+@testable import Maugham
+@testable import MaughamCore
+
+/// **The safety net's judge** (told-not-silent plan 5 Task 7, design Part 5,
+/// RULING-69): a paragraph whose words leave the open page at a merge is
+/// lost unless something explains it. One test per explanation, and one for
+/// none.
+final class UnexplainedLossTests: XCTestCase {
+
+    private typealias P = UnexplainedLoss.Paragraph
+    private let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
+
+    private func line(
+        _ n: Int, changes: [(String, String?, String)] = [], seq: [String]? = nil,
+        removed: [Op.Removal]? = nil
+    ) -> Op {
+        Op(opId: u(n), docId: "d_test", at: at, device: "mac-b", session: "s", kind: .typingBurst,
+           changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
+           sequence: seq, removed: removed, orderRule: Op.currentOrderRule)
+    }
+
+    private let before = [P(id: "aaaa", text: "Alpha."), P(id: "bbbb", text: "Bravo."),
+                          P(id: "cccc", text: "Charlie.")]
+    private let afterWithoutBravo = [P(id: "aaaa", text: "Alpha."), P(id: "cccc", text: "Charlie.")]
+
+    /// The changes that showed each paragraph its words, as a log holds
+    /// them: what a removal's witness names.
+    private lazy var shown: [Op] = [
+        line(1, changes: [("aaaa", nil, "Alpha."), ("bbbb", nil, "Bravo."), ("cccc", nil, "Charlie.")]),
+        line(2, changes: [("qqqq", nil, "Bravo.")]),
+        line(3, changes: [("bbbb", "Bravo.", "Bravo, as the remover saw it.")]),
+    ]
+
+    private func judge(
+        before: [P]? = nil, after: [P]? = nil, arrived: [Op] = [], aliases: [String: String] = [:],
+        notes: [MaughamNote] = [], absences: Set<String> = []
+    ) -> [UnexplainedLoss.Lost] {
+        let log = shown
+        return UnexplainedLoss.judge(
+            docId: "d_test", before: before ?? self.before, after: after ?? afterWithoutBravo,
+            arrived: arrived, aliases: aliases, witnessLine: { id in log.first { $0.opId == id } },
+            notes: { notes }, absences: { absences }, at: at)
+    }
+
+    // MARK: - None
+
+    func test_wordsThatLeaveWithNothingToExplainThemAreLost() {
+        let lost = judge()
+        XCTAssertEqual(lost.count, 1)
+        XCTAssertEqual(lost.first?.docId, "d_test")
+        XCTAssertEqual(lost.first?.paragraphId, "bbbb")
+        XCTAssertEqual(lost.first?.text, "Bravo.")
+        XCTAssertEqual(lost.first?.afterParagraphId, "aaaa", "where Restore puts it back")
+        XCTAssertEqual(lost.first?.at, at)
+    }
+
+    func test_aLostFirstParagraphHasNoneBeforeIt() {
+        let lost = judge(after: [P(id: "bbbb", text: "Bravo."), P(id: "cccc", text: "Charlie.")])
+        XCTAssertEqual(lost.map(\.paragraphId), ["aaaa"])
+        XCTAssertNil(lost.first?.afterParagraphId)
+    }
+
+    func test_anEmptyParagraphLeavingIsNoLoss() {
+        XCTAssertEqual(judge(before: before + [P(id: "dddd", text: "  ")]).count, 1)
+    }
+
+    /// A twin that leaves is lost even though its words stand once.
+    func test_oneOfTwoTwinsLeavingIsALoss() {
+        let lost = judge(before: [P(id: "aaaa", text: "CUT TO:"), P(id: "bbbb", text: "CUT TO:")],
+                         after: [P(id: "aaaa", text: "CUT TO:")])
+        XCTAssertEqual(lost.map(\.paragraphId), ["bbbb"])
+    }
+
+    // MARK: - Each explanation
+
+    func test_wordsStandingUnderAnotherIdAreNoLoss() {
+        XCTAssertEqual(judge(after: afterWithoutBravo + [P(id: "xxxx", text: "Bravo.")]), [])
+    }
+
+    func test_aMaughamNoteOfEitherKindHoldingTheWordsExplainsThem() {
+        let replaced = MaughamNote(
+            id: "mn-1", kind: .replacedVersion(.init(
+                replacedText: "Bravo.", standingText: "Bravo!", replacedBy: u(9), canUseTheOther: true)),
+            paragraphId: "bbbb", createdAt: at, status: .open, answeredAt: nil)
+        XCTAssertEqual(judge(notes: [replaced]), [])
+        let duplicate = MaughamNote(
+            id: "mn-2", kind: .possibleDuplicate(.init(text: "Bravo.", reMintOpId: u(3))),
+            paragraphId: "xxxx", createdAt: at, status: .settled, answeredAt: at)
+        XCTAssertEqual(judge(notes: [duplicate]), [])
+    }
+
+    func test_anArrivedRemovalByAWriterWhoSawTheWordsExplainsTheParagraphsAbsence() {
+        let removal = line(5, seq: ["aaaa", "cccc"], removed: [Op.Removal(paragraphId: "bbbb", witness: u(1))])
+        XCTAssertEqual(judge(arrived: [removal]), [])
+    }
+
+    /// The witness may be the removing line itself.
+    func test_aRemovalWitnessedByItsOwnLineExplainsIt() {
+        let removal = line(5, changes: [("bbbb", "Bravo.", "Bravo.")], seq: ["aaaa", "cccc"],
+                           removed: [Op.Removal(paragraphId: "bbbb", witness: u(5))])
+        XCTAssertEqual(judge(arrived: [removal]), [])
+    }
+
+    /// The remover saw other words (another device's version, which
+    /// replaced these unseen): these words left with nothing to show them.
+    func test_aRemovalByAWriterWhoSawOtherWordsExplainsNothing() {
+        let removal = line(5, seq: ["aaaa", "cccc"], removed: [Op.Removal(paragraphId: "bbbb", witness: u(3))])
+        XCTAssertEqual(judge(arrived: [removal]).map(\.paragraphId), ["bbbb"])
+        let unknown = line(6, seq: ["aaaa", "cccc"], removed: [Op.Removal(paragraphId: "bbbb", witness: u(99))])
+        XCTAssertEqual(judge(arrived: [unknown]).map(\.paragraphId), ["bbbb"])
+    }
+
+    /// The page holds a copy's id; the removal names the original it aliases.
+    func test_aRemovalOfTheOriginalExplainsTheCopyThroughTheAliases() {
+        let removal = line(5, removed: [Op.Removal(paragraphId: "qqqq", witness: u(2))])
+        XCTAssertEqual(judge(arrived: [removal], aliases: ["bbbb": "qqqq"]), [])
+    }
+
+    /// An exact removal (Remove This One) means that id only, never read
+    /// through the aliases.
+    func test_anExactRemovalOfAnotherIdExplainsNothing() {
+        let exact = line(5, removed: [Op.Removal(paragraphId: "qqqq", witness: u(2), exact: true)])
+        XCTAssertEqual(judge(arrived: [exact], aliases: ["bbbb": "qqqq"]).map(\.paragraphId), ["bbbb"])
+        let own = line(6, removed: [Op.Removal(paragraphId: "bbbb", witness: u(1), exact: true)])
+        XCTAssertEqual(judge(arrived: [own], aliases: ["bbbb": "qqqq"]), [])
+    }
+
+    /// The other writer changed the paragraph having those words on screen.
+    func test_anArrivedChangeWhosePriorIsTheWordsExplainsThem() {
+        let after = [P(id: "aaaa", text: "Alpha."), P(id: "bbbb", text: "Bravo, rewritten."),
+                     P(id: "cccc", text: "Charlie.")]
+        let seen = line(5, changes: [("bbbb", "Bravo.", "Bravo, rewritten.")])
+        XCTAssertEqual(judge(after: after, arrived: [seen]), [])
+        let unseen = line(6, changes: [("bbbb", "Bravo earlier.", "Bravo, rewritten.")])
+        XCTAssertEqual(judge(after: after, arrived: [unseen]).map(\.paragraphId), ["bbbb"])
+    }
+
+    /// Core says it departed for trust (RULING-67) or is out of play.
+    func test_coresAbsenceExplainsIt() {
+        XCTAssertEqual(judge(absences: ["bbbb"]), [])
+        XCTAssertEqual(judge(aliases: ["bbbb": "qqqq"], absences: ["qqqq"]), [])
+    }
+
+    /// The costly explanations are asked only when a paragraph is otherwise lost.
+    func test_notesAndAbsencesAreAskedOnlyForACandidate() {
+        var asked = 0
+        _ = UnexplainedLoss.judge(
+            docId: "d_test", before: before, after: before, arrived: [], aliases: [:],
+            witnessLine: { _ in nil }, notes: { asked += 1; return [] }, absences: { asked += 1; return [] }, at: at)
+        XCTAssertEqual(asked, 0)
+    }
+}
