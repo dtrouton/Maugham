@@ -73,11 +73,14 @@ extension Document {
     ///
     /// The writer's unsaved typing is saved first. Asks the text's doors
     /// before it writes: the Document's stamp (`mayWriteItsText`) and the
-    /// window's yield-aware posture (`mayWrite`). Returns the new id.
+    /// window's yield-aware posture (`mayWrite`). `whenInserted` runs the
+    /// moment the words are on the page, before the save, so a save that
+    /// fails never leaves the entry to be restored a second time. Returns
+    /// the new id.
     @discardableResult
     func restoreLostWords(
         _ text: String, at place: UnexplainedLoss.Place, undoManager: UndoManager?,
-        mayWrite: (@MainActor () -> Bool)? = nil
+        mayWrite: (@MainActor () -> Bool)? = nil, whenInserted: (@MainActor () -> Void)? = nil
     ) async throws -> String {
         try requireWritable("restoreLostWords")
         if !pending.isEmpty() { try await flushBurstNow() }
@@ -103,6 +106,7 @@ extension Document {
         if place == .top, sequence.first != pid {
             reorder(sequence: [pid] + sequence.filter { $0 != pid })
         }
+        whenInserted?()
 
         OpUndoRegistrar.register(
             undoManager, actionName: "Restore", target: self,

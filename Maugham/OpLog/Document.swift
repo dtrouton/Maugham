@@ -467,6 +467,10 @@ public final class Document {
     /// The lines merges brought in since the last adoption: what the
     /// adoption's net reads as arrived (`adoptTheLogIfSettled`).
     @ObservationIgnored internal var arrivedSinceAdoption: [Op] = []
+    /// The paragraphs and lines that departed for trust (RULING-67) at the
+    /// merges since the last adoption, carried to the adoption's net with
+    /// `arrivedSinceAdoption` (Task 7/8 fix round, I1 at the adoption).
+    @ObservationIgnored internal var departedSinceAdoption: (ids: Set<String>, lines: [Op]) = ([], [])
     /// Test seam: plants a fault in the order a merge or an adoption is about
     /// to show, so a test can see the net catch it. Nil in production.
     @ObservationIgnored internal var publishedStateWillChangeForTesting: ((inout [String]) -> Void)?
@@ -759,6 +763,7 @@ public final class Document {
         guard _opLogMirror.contains(where: { $0.orderRule != nil }) else {
             _adoptionOwed = false
             arrivedSinceAdoption = []
+            departedSinceAdoption = ([], [])
             return
         }
         guard pending.isEmpty(), !_orderingChangedSinceLoad else {
@@ -767,7 +772,9 @@ public final class Document {
         }
         _adoptionOwed = false
         let arrived = arrivedSinceAdoption
+        let departed = departedSinceAdoption
         arrivedSinceAdoption = []
+        departedSinceAdoption = ([], [])
         adoptionDerivesForTesting += 1
         mainActorDerivesForTesting += 1
         let state = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: _opLogMirror))
@@ -788,7 +795,8 @@ public final class Document {
         invalidateAnnotationsCache()
         invalidateTasksCache()
         if let netBefore {
-            watchTheNet(before: netBefore, arrived: arrived, ops: _opLogMirror, departed: [])
+            watchTheNet(before: netBefore, arrived: arrived, ops: _opLogMirror, departed: departed.ids,
+                        departedLines: departed.lines)
         }
         if rendersOnItsOwnAccount { autosaveScheduler.schedule(()) }
     }

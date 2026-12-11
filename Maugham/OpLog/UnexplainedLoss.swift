@@ -59,6 +59,12 @@ enum UnexplainedLoss {
         return sequence.contains(after) ? .after(after) : .end
     }
 
+    /// Whether `lost`'s words stand on the page again (a later merge brought
+    /// them back): Restore would set them down twice.
+    static func wordsStand(_ lost: Lost, paragraphs: [String: String], sequence: [String]) -> Bool {
+        sequence.contains { paragraphs[$0].map(Deriver.visibleText) == lost.text }
+    }
+
     /// Where Show goes: the paragraph that stood before it while it stands,
     /// else the chapter's top (its first paragraph; nil for an empty page).
     static func showParagraph(_ lost: Lost, sequence: [String]) -> String? {

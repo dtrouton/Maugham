@@ -10,7 +10,8 @@ import MaughamCore
 ///   (`Document.restoreLostWords`): a text write, so only on the piece open
 ///   in the centre (`ResolveVerbGate`), where its posture allows `.writeText`
 ///   (asked of `DocumentStore.posture(forDocId:)`, the one door — tripwire
-///   51) and the piece is not in read-through.
+///   51), the piece is not in read-through, and the words are not on the
+///   page again.
 /// - **Dismiss** forgets the entry: this Mac's own record, never the page,
 ///   so always offered.
 ///
@@ -20,10 +21,13 @@ struct UnexplainedLossRowVerbs: Equatable {
     let restore: Bool
     let dismiss: Bool
 
-    static func decide(posture: Posture, mayAct: Bool, readThrough: Bool) -> UnexplainedLossRowVerbs {
+    /// `wordsStand`: the words are on the open page again
+    /// (`UnexplainedLoss.wordsStand`), so Restore would set them down twice.
+    static func decide(posture: Posture, mayAct: Bool, readThrough: Bool,
+                       wordsStand: Bool) -> UnexplainedLossRowVerbs {
         UnexplainedLossRowVerbs(
             show: true,
-            restore: mayAct && !readThrough && posture.allows(.writeText),
+            restore: mayAct && !readThrough && !wordsStand && posture.allows(.writeText),
             dismiss: true)
     }
 }
@@ -48,6 +52,8 @@ struct UnexplainedLossRow: View {
     static let showTitle = "Show"
     static let restoreTitle = "Restore"
     static let dismissTitle = "Dismiss"
+    /// A Restore pressed after the words came back on their own.
+    static let wordsStandLine = "These words are on the page again."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

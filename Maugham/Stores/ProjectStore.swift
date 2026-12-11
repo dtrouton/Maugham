@@ -477,9 +477,14 @@ public final class ProjectStore {
     @ObservationIgnored var replaceTail: Task<Void, Never>?
     /// **The pieces in read-through on this Mac** — the session's
     /// `ReadThroughStore`, set by `ProjectSession.open` (a weak capture).
-    /// Replace and Replace All leave such a piece as it was; nothing else
-    /// here reads it. Empty for a store no session opened.
+    /// Replace and Replace All leave such a piece as it was, and a recorded
+    /// loss's Restore asks it at the press (`ResolveNoteVerbs`). Empty for a store no session opened.
     @ObservationIgnored var readThroughPieceIds: @MainActor () -> Set<String> = { [] }
+    /// The manifest this store opened with came from its shadow copy
+    /// (missing or unreadable), so it may lag the latest save: the safety
+    /// net's prune at open keeps every entry (`UnexplainedLossStore
+    /// .keptDocumentIds`).
+    @ObservationIgnored var manifestCameFromShadow = false
     /// Test seam: awaited by every search after it has read the text and
     /// before its results land, with the search's query. Nil in production.
     @ObservationIgnored var searchWillLandForTesting: (@MainActor (String) async -> Void)?
@@ -837,6 +842,7 @@ public final class ProjectStore {
         if restoredFromShadow {
             store.manifestRestoredNotice = manifestRestoredSentence
         }
+        store.manifestCameFromShadow = restoredFromShadow || recoveredFromShadow
         // S1: eagerly stamp the durable `role` on legacy (role == nil) palette /
         // craft-intent items BEFORE the window (and any rename affordance) is
         // reachable, so a rename made before the palette wall is ever opened

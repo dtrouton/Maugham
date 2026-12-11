@@ -859,6 +859,7 @@ final class ReadThroughResearchSurfaceTests: XCTestCase {
         "Maugham/Views/BinderTreeSections.swift": 1,    // a research row's verbs offered (closing round A)
         "Maugham/Views/BinderPieceFold.swift": 1,       // a fold row's rename
         "Maugham/Views/Resolve/ResolvePane.swift": 1,   // a recorded loss's Restore (plan 5 Task 8)
+        "Maugham/Views/Resolve/ResolveNoteVerbs.swift": 1, // the same Restore, asked again at the press
     ]
 
     static func readThroughCounts(_ text: String) -> Int {

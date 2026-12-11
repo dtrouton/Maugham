@@ -350,6 +350,9 @@ extension Document {
         // in the same turn. The lines are kept for the adoption this merge's
         // burst may owe, which is watched too.
         arrivedSinceAdoption = _adoptionOwed ? arrivedSinceAdoption + newOps : newOps
+        departedSinceAdoption = _adoptionOwed
+            ? (departedSinceAdoption.ids.union(leftWithTheirLines), departedSinceAdoption.lines + departedOps)
+            : (leftWithTheirLines, departedOps)
         if let netBefore {
             watchTheNet(before: netBefore, arrived: newOps, ops: ops, departed: leftWithTheirLines,
                         departedLines: departedOps)

@@ -45,18 +45,30 @@ final class UnexplainedLossSurfaceTests: XCTestCase {
     }
 
     func test_restoreIsOfferedOnlyWhereTheOpenPiecesTextMayBeWritten_showAndDismissAlways() {
-        let author = UnexplainedLossRowVerbs.decide(posture: .author, mayAct: true, readThrough: false)
+        let author = UnexplainedLossRowVerbs.decide(posture: .author, mayAct: true, readThrough: false, wordsStand: false)
         XCTAssertEqual(author, UnexplainedLossRowVerbs(show: true, restore: true, dismiss: true))
         let showAndDismiss = UnexplainedLossRowVerbs(show: true, restore: false, dismiss: true)
-        XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: .author, mayAct: true, readThrough: true),
+        XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: .author, mayAct: true, readThrough: true, wordsStand: false),
                        showAndDismiss, "read-through: no Restore")
-        XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: posture(.reviewer), mayAct: true, readThrough: false),
+        XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: posture(.reviewer), mayAct: true, readThrough: false, wordsStand: false),
                        showAndDismiss, "a posture that may not write text: no Restore")
         XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: Posture(.unrestricted, yieldingTo: "Sam"),
-                                                      mayAct: true, readThrough: false),
+                                                      mayAct: true, readThrough: false, wordsStand: false),
                        showAndDismiss, "the yield hides it")
-        XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: .author, mayAct: false, readThrough: false),
+        XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: .author, mayAct: false, readThrough: false, wordsStand: false),
                        showAndDismiss, "off the open piece: no Restore")
+        XCTAssertEqual(UnexplainedLossRowVerbs.decide(posture: .author, mayAct: true, readThrough: false,
+                                                      wordsStand: true),
+                       showAndDismiss, "the words are on the page again: no Restore")
+    }
+
+    func test_theWordsStandWhenAParagraphOnThePageShowsThem() {
+        let shown = ["aa11": "Alpha.", "cc33": "Gamma, gone."]
+        XCTAssertTrue(UnexplainedLoss.wordsStand(lost("l1"), paragraphs: shown, sequence: ["aa11", "cc33"]))
+        XCTAssertFalse(UnexplainedLoss.wordsStand(lost("l1"), paragraphs: shown, sequence: ["aa11"]),
+                       "only a paragraph on the page counts")
+        XCTAssertFalse(UnexplainedLoss.wordsStand(lost("l1"), paragraphs: ["aa11": "Gamma, gone, and more."],
+                                                  sequence: ["aa11"]))
     }
 
     // MARK: - Where Show and Restore go
@@ -237,25 +249,33 @@ final class UnexplainedLossSurfaceTests: XCTestCase {
         XCTAssertEqual(page(doc), ["Alpha."])
     }
 
-    /// The verb forgets the entry once the words are back, and keeps it
-    /// when the press is refused.
-    func test_theVerbForgetsTheEntryOnlyOnceTheWordsAreBack() async throws {
+    @MainActor private struct VerbRig {
+        let session: ProjectSession
+        let doc: Document
+        let verbs: ResolveNoteVerbs
+        let gamma: UnexplainedLoss.Lost
+        let delta: UnexplainedLoss.Lost
+        var net: UnexplainedLossStore { session.unexplainedLosses }
+    }
+
+    /// A session, a registered "Alpha. / Beta." piece, two recorded losses
+    /// on it ("Gamma." after Alpha, "Delta." at the top), and the verbs.
+    private func verbRig(undoManager: UndoManager? = nil) async throws -> VerbRig {
         let url = try await ProjectFactory.createNovelProject(
             named: "LossVerb-\(UUID().uuidString.prefix(6))", in: TestTemp.root)
         let session = try await ProjectSession.open(url: url)
-        defer { Task { await session.close() } }
         let (_, docURL) = try makeTestProject(prefix: "LossVerb", initialMd: "Alpha.\n\nBeta.")
         let doc = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
         session.documentStore.register(document: doc, for: "manuscript/c1.md")
-        let entry = UnexplainedLoss.Lost(docId: doc.docId, paragraphId: "cc33", text: "Gamma.",
+        let gamma = UnexplainedLoss.Lost(docId: doc.docId, paragraphId: "cc33", text: "Gamma.",
                                          afterParagraphId: doc.sequence[0], at: t)
-        let kept = UnexplainedLoss.Lost(docId: doc.docId, paragraphId: "dd44", text: "Delta.",
-                                        afterParagraphId: nil, at: t)
-        session.unexplainedLosses.record([entry, kept])
+        let delta = UnexplainedLoss.Lost(docId: doc.docId, paragraphId: "dd44", text: "Delta.",
+                                         afterParagraphId: nil, at: t)
+        session.unexplainedLosses.record([gamma, delta])
         let verbs = ResolveNoteVerbs(
             store: session.projectStore, documentStore: session.documentStore, world: nil,
             userPreferences: UserPreferences(defaults: UserDefaults(suiteName: "loss-\(UUID().uuidString)")!),
-            undoManager: nil, onChoiceOfferChanged: { _ in },
+            undoManager: undoManager, onChoiceOfferChanged: { _ in },
             projectSnapshot: { session.projectStore.listAnnotationsAcrossProject() },
             visibleAnnotations: { _ in [] }, effectiveSelection: { _ in [] },
             staleConfirm: .constant(nil), anchorLostNotice: .constant(nil),
@@ -264,15 +284,95 @@ final class UnexplainedLossSurfaceTests: XCTestCase {
             stetFlourishIds: .constant([]), bulkInFlight: .constant(false),
             selectedIds: .constant([]), bulkNotice: .constant(nil),
             letterLedgerRevision: .constant(0), projectRefreshToken: .constant(0))
+        return VerbRig(session: session, doc: doc, verbs: verbs, gamma: gamma, delta: delta)
+    }
 
-        let refusal = await verbs.restoreLostWords(doc, entry, store: session.unexplainedLosses)
+    private func close(_ rig: VerbRig) async {
+        await rig.doc.close()
+        await rig.session.close()
+    }
+
+    /// The verb forgets the entry once the words are back, and keeps it
+    /// when the press is refused. ⌘Z after Restore takes the words out and
+    /// leaves the record as Restore left it: the row does not come back.
+    func test_theVerbForgetsTheEntryOnceTheWordsAreBack_andUndoDoesNotBringTheRowBack() async throws {
+        let um = UndoManager()
+        let rig = try await verbRig(undoManager: um)
+        let refusal = await rig.verbs.restoreLostWords(rig.doc, rig.gamma, store: rig.net)
         XCTAssertNil(refusal)
-        XCTAssertEqual(page(doc), ["Alpha.", "Gamma.", "Beta."])
-        XCTAssertEqual(session.unexplainedLosses.entries.map(\.id), [kept.id])
+        XCTAssertEqual(page(rig.doc), ["Alpha.", "Gamma.", "Beta."])
+        XCTAssertEqual(rig.net.entries.map(\.id), [rig.delta.id])
 
-        await doc.close()
-        let refused = await verbs.restoreLostWords(doc, kept, store: session.unexplainedLosses)
+        um.undo()
+        await rig.doc.awaitPendingUndoWork()
+        XCTAssertEqual(page(rig.doc), ["Alpha.", "Beta."], "premise: ⌘Z took the words out")
+        XCTAssertEqual(rig.net.entries.map(\.id), [rig.delta.id], "the row does not come back")
+
+        await rig.doc.close()
+        let refused = await rig.verbs.restoreLostWords(rig.doc, rig.delta, store: rig.net)
         XCTAssertNotNil(refused, "a closed piece refuses, in words")
-        XCTAssertEqual(session.unexplainedLosses.entries.map(\.id), [kept.id], "kept: the words are not back")
+        XCTAssertEqual(rig.net.entries.map(\.id), [rig.delta.id], "kept: the words are not back")
+        await rig.session.close()
+    }
+
+    /// A save that fails after the words landed: the entry is gone already,
+    /// so a second press cannot set them down twice.
+    func test_aFailedSaveAfterTheInsertLeavesNoEntryToRestoreAgain() async throws {
+        let rig = try await verbRig()
+        struct SaveFailed: Error {}
+        rig.doc.burstAppendDidLandForTesting = { throw SaveFailed() }
+        let refusal = await rig.verbs.restoreLostWords(rig.doc, rig.gamma, store: rig.net)
+        XCTAssertNotNil(refusal, "premise: the save failed, and said so")
+        XCTAssertEqual(page(rig.doc).filter { $0 == "Gamma." }.count, 1, "the words are on the page once")
+        XCTAssertEqual(rig.net.entries.map(\.id), [rig.delta.id], "nothing left to restore twice")
+        await close(rig)
+    }
+
+    /// The words came back on their own: Restore is refused, in words, and
+    /// sets nothing down; the entry stays for Show and Dismiss.
+    func test_restoreRefusesWordsThatStandAgain() async throws {
+        let rig = try await verbRig()
+        rig.doc.setFullText("Alpha.\n\nGamma.\n\nBeta.")
+        let refusal = await rig.verbs.restoreLostWords(rig.doc, rig.gamma, store: rig.net)
+        XCTAssertEqual(refusal, "These words are on the page again.")
+        XCTAssertEqual(page(rig.doc), ["Alpha.", "Gamma.", "Beta."])
+        XCTAssertEqual(Set(rig.net.entries.map(\.id)), [rig.gamma.id, rig.delta.id])
+        await close(rig)
+    }
+
+    /// Read-through asked at the press, not only when the row was drawn.
+    func test_restoreAsksReadThroughAtThePress() async throws {
+        let rig = try await verbRig()
+        let docId = rig.doc.docId
+        rig.session.projectStore.readThroughPieceIds = { [docId] }
+        let refusal = await rig.verbs.restoreLostWords(rig.doc, rig.gamma, store: rig.net)
+        XCTAssertNotNil(refusal)
+        XCTAssertEqual(page(rig.doc), ["Alpha.", "Beta."])
+        XCTAssertEqual(Set(rig.net.entries.map(\.id)), [rig.gamma.id, rig.delta.id])
+        await close(rig)
+    }
+
+    // MARK: - Pruning at the open
+
+    private func trashed(_ item: StructureItem, unreadable: Bool = false) throws -> TrashEntry {
+        TrashEntry(id: "20261211-000000-\(item.id)", trashedAt: t, originalRelativePath: item.path ?? "",
+                   displayTitle: item.title, itemMetadata: try JSONEncoder().encode(item), isUnreadable: unreadable)
+    }
+
+    func test_pruneKeepsAChapterInTheTrash_andPrunesNothingItCannotJudge() throws {
+        let kept = StructureItem(id: "d_kept", title: "One", type: .document, path: "manuscript/one.md")
+        let binned = StructureItem(id: "d_binned", title: "Two", type: .document, path: "manuscript/two.md")
+        XCTAssertEqual(UnexplainedLossStore.keptDocumentIds(
+            structure: [kept], statements: ["st-1"], trash: [try trashed(binned)], manifestCameFromShadow: false),
+                       ["d_kept", "d_binned", "st-1"], "a chapter in the Trash can come back with its entry")
+        XCTAssertNil(UnexplainedLossStore.keptDocumentIds(
+            structure: [kept], statements: [], trash: [], manifestCameFromShadow: true),
+                     "a manifest from its shadow copy can lag: prune nothing")
+        XCTAssertNil(UnexplainedLossStore.keptDocumentIds(
+            structure: [kept], statements: [], trash: nil, manifestCameFromShadow: false),
+                     "a Trash that would not list: prune nothing")
+        XCTAssertNil(UnexplainedLossStore.keptDocumentIds(
+            structure: [kept], statements: [], trash: [try trashed(binned, unreadable: true)],
+            manifestCameFromShadow: false), "an unreadable Trash entry: prune nothing")
     }
 }

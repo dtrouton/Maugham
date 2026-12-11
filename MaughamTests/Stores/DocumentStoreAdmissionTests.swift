@@ -577,6 +577,55 @@ final class DocumentStoreAdmissionTests: XCTestCase {
         await open.close()
     }
 
+    /// **The same, with the writer typing during the re-read** (Task 7/8
+    /// fix round, I1 at the adoption): typing elsewhere holds the merge's
+    /// adoption owed, so their words leave the page at the adoption, which
+    /// must read the departed lines the merge carried to it.
+    func test_aRevocationWhileTheWriterTypesRecordsNoLossAtTheAdoption() async throws {
+        beThisMac()
+        let store = try await DocumentStore.open(url: projectURL)
+        let net = UnexplainedLossStore(projectRoot: projectURL, device: DeviceSlug.make(from: "net-revoke-typing"))
+        store.unexplainedLosses = net
+        let doc = try await openDocument()
+        store.register(document: doc, for: "manuscript/c1.md")
+        let docId = doc.docId
+        let mine = doc.sequence
+        let hello = try XCTUnwrap(mine.first)
+        await doc.close()
+        let theirs = OpLogStore(projectURL: projectURL, identity: stranger, state: strangerState)
+        try await theirs.append(Op(
+            opId: Self.theirOpId, docId: docId, at: Date(timeIntervalSince1970: 0),
+            device: stranger.deviceId, session: "s", kind: .typingBurst,
+            changes: [.init(paragraphId: hello, prior: "Hello.", next: "Hello, and theirs.")],
+            sequence: mine, orderRule: Op.currentOrderRule))
+        let sealed = try await theirs.sealChain(docId: docId)
+        XCTAssertTrue(sealed)
+        _ = try await store.admit(
+            device: stranger.fingerprint, label: "Denver", ownName: "Denver’s iPhone")
+        let open = try await openDocument()
+        store.register(document: open, for: "manuscript/c1.md")
+        XCTAssertTrue(open.displayText.contains("Hello, and theirs."), "premise: their typing is on the page")
+        var typedInside = false
+        open.externalLogChangeWillBegin = {
+            open.externalLogChangeWillBegin = nil
+            Task { @MainActor in
+                typedInside = true
+                open.setFullText(open.displayText + "\n\nStill typing.")
+            }
+        }
+        let adoptions = open.adoptionDerivesForTesting
+
+        _ = try await store.revoke(person: stranger.fingerprint, keeping: .nothing)
+        try await open.flushBurstNow()
+
+        XCTAssertTrue(typedInside, "premise: typed during the re-read")
+        XCTAssertGreaterThan(open.adoptionDerivesForTesting, adoptions, "premise: the owed adoption ran")
+        XCTAssertFalse(open.displayText.contains("Hello, and theirs."), "premise: their words left")
+        XCTAssertTrue(open.displayText.contains("Still typing."), "premise: the writer's typing stands")
+        XCTAssertEqual(net.entries(for: docId).map(\.text), [], "a departure for trust is no loss, at the adoption too")
+        await open.close()
+    }
+
     func test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves() async throws {
         try await typingInTheirParagraphThenARevocation(during: false)
     }

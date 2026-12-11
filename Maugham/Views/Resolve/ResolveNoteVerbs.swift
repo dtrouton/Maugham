@@ -472,19 +472,30 @@ struct ResolveNoteVerbs {
     }
 
     /// **Restore** a recorded loss (plan 5 Task 8): its words back as a new
-    /// paragraph where `UnexplainedLoss.restorePlace` says, the posture asked
-    /// at the press (`mayWriteText`), then the entry forgotten — only once
-    /// the words are back. ⌘Z takes the paragraph out and does not bring the
-    /// entry back: the words are in History, and the row was answered.
+    /// paragraph where `UnexplainedLoss.restorePlace` says. Asked at the
+    /// press: the words are not on the page again, and the posture
+    /// (`mayWriteText`) and read-through (`ReadThrough.isOn`, the one answer)
+    /// let the text be written. The entry is forgotten the moment the words
+    /// land, so a save that then fails is not a second Restore waiting. ⌘Z
+    /// takes the paragraph out and does not bring the entry back: the words
+    /// are in History, and the row was answered.
     func restoreLostWords(_ document: Document, _ lost: UnexplainedLoss.Lost,
                           store: UnexplainedLossStore?) async -> String? {
-        let mayWrite = mayWriteText(document)
-        let place = UnexplainedLoss.restorePlace(lost, sequence: document.sequence)
-        let refusal = await Self.answering {
-            try await document.restoreLostWords(lost.text, at: place, undoManager: undoManager, mayWrite: mayWrite)
+        guard !UnexplainedLoss.wordsStand(lost, paragraphs: document.paragraphs, sequence: document.sequence) else {
+            return UnexplainedLossRow.wordsStandLine
         }
-        if refusal == nil { store?.remove(id: lost.id) }
-        return refusal
+        let posture = mayWriteText(document)
+        let docId = document.docId
+        let readThroughPieces = self.store.readThroughPieceIds
+        let mayWrite: @MainActor () -> Bool = {
+            posture() && !ReadThrough.isOn(docId, in: readThroughPieces())
+        }
+        let place = UnexplainedLoss.restorePlace(lost, sequence: document.sequence)
+        return await Self.answering {
+            try await document.restoreLostWords(
+                lost.text, at: place, undoManager: undoManager, mayWrite: mayWrite,
+                whenInserted: { store?.remove(id: lost.id) })
+        }
     }
 
     /// **Reopen** a kept note: one reopen line, no text.

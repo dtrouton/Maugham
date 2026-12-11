@@ -136,6 +136,28 @@ final class UnexplainedLossNetTests: XCTestCase {
         XCTAssertEqual(b.losses.first?.text, "Two.")
     }
 
+    /// **The adoption reads what departed at the merges before it** (Task
+    /// 7/8 fix round, I1 at the adoption): words a departed line gave a
+    /// paragraph, leaving at the adoption, are a departure for trust
+    /// (RULING-67), not a loss. The control is the test above.
+    func test_wordsADepartedLineGaveThatLeaveAtTheAdoptionAreNoLoss() async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", prefix: "NetDepartedAdoption")
+        defer { Task { await rig.closeAll() } }
+        let b = rig.macs[1]
+        b.type("Three.", "Three, typed.")
+        try await b.flush()
+        let two = try XCTUnwrap(b.page().first { $0.text == "Two." }?.id)
+        let theirs = Op(opId: "01DEPARTED", docId: b.doc.docId, at: at, device: "their-mac", session: "s",
+                        kind: .typingBurst, changes: [.init(paragraphId: two, prior: nil, next: "Two.")],
+                        orderRule: Op.currentOrderRule)
+        b.doc.departedSinceAdoption = ([two], [theirs])
+        b.doc.publishedStateWillChangeForTesting = { $0.removeAll { $0 == two } }
+        b.doc.adoptTheLogIfSettled()
+        XCTAssertFalse(b.page().contains { $0.id == two }, "premise: the words left at the adoption")
+        XCTAssertEqual(b.losses, [])
+        XCTAssertEqual(b.doc.departedSinceAdoption.lines, [], "spent by the adoption")
+    }
+
     // MARK: - The session holds it and every registered document reports to it
 
     func test_aRegisteredDocumentReportsToTheSessionsStore() async throws {

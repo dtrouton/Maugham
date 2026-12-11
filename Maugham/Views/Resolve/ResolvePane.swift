@@ -1228,7 +1228,10 @@ struct ResolvePane: View {
             lost: lost,
             verbs: UnexplainedLossRowVerbs.decide(
                 posture: documentStore.posture(forDocId: lost.docId), mayAct: acting != nil,
-                readThrough: readThroughGate.refusesEdits(.piece(lost.docId))),
+                readThrough: readThroughGate.refusesEdits(.piece(lost.docId)),
+                wordsStand: acting.map {
+                    UnexplainedLoss.wordsStand(lost, paragraphs: $0.paragraphs, sequence: $0.sequence)
+                } ?? false),
             onShow: { showLoss(lost) },
             onRestore: {
                 guard let acting else { return nil }

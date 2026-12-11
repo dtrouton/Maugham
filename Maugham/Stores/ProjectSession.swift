@@ -103,10 +103,16 @@ final class ProjectSession {
         // Replace and Replace All leave a piece in read-through as it was.
         s.readThroughPieceIds = { [weak readThrough] in readThrough?.pieceIds ?? [] }
         let unexplainedLosses = UnexplainedLossStore(projectRoot: url, device: device)
-        // An entry for a document the book no longer holds could never be
-        // shown or dismissed (Task 7 fix round 1, M2).
-        unexplainedLosses.prune(keeping: UnexplainedLossStore.documentIds(
-            structure: s.manifest.structure, statements: s.manifest.statements.map(\.id)))
+        // An entry for a document gone for good could never be shown or
+        // dismissed (Task 7 fix round 1, M2); one in the Trash can come back
+        // (`keptDocumentIds`). The Trash is listed only when there is an
+        // entry to judge.
+        if !unexplainedLosses.entries.isEmpty,
+           let keep = UnexplainedLossStore.keptDocumentIds(
+            structure: s.manifest.structure, statements: s.manifest.statements.map(\.id),
+            trash: try? await s.trashStore.list(), manifestCameFromShadow: s.manifestCameFromShadow) {
+            unexplainedLosses.prune(keeping: keep)
+        }
         ds.unexplainedLosses = unexplainedLosses
         return ProjectSession(url: url, projectStore: s, documentStore: ds,
                               bible: bibleStore, declaredWorld: worldStore,

@@ -77,6 +77,26 @@ final class UnexplainedLossStore {
         persist()
     }
 
+    /// **What `prune` keeps at the session's open, or nil to prune nothing**
+    /// (Task 7/8 fix round): the book's documents and the Trash's, since a
+    /// chapter in the Trash can come back with its entry. Nil — prune
+    /// nothing — when the manifest came from its shadow copy (it can lag the
+    /// latest save), when the Trash could not be listed, or when any entry in
+    /// it cannot be read: an entry is forgotten only for a document gone for
+    /// good.
+    static func keptDocumentIds(structure: [StructureItem], statements: [String], trash: [TrashEntry]?,
+                                manifestCameFromShadow: Bool) -> Set<String>? {
+        guard !manifestCameFromShadow, let trash else { return nil }
+        var trashed: [StructureItem] = []
+        for entry in trash {
+            guard !entry.isUnreadable,
+                  let item = try? JSONDecoder().decode(StructureItem.self, from: entry.itemMetadata)
+            else { return nil }
+            trashed.append(item)
+        }
+        return documentIds(structure: structure + trashed, statements: statements)
+    }
+
     /// The documents a book holds: every structure item at any depth and
     /// every statement id — what `prune` keeps.
     static func documentIds(structure: [StructureItem], statements: [String]) -> Set<String> {
