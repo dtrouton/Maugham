@@ -27,7 +27,7 @@ import Foundation
 ///    `Op.wordsOnlyReMintRule` and later (RULING-72), `alignByWords`: a copy
 ///    paragraph pairs with an original only when the original ever showed
 ///    its words, and twins pair in order only when both sides hold the same
-///    number of them. Under an older rule (or none), `align`, the alignment
+///    number of them, counted per stretch between unique anchors (R-H). Under an older rule (or none), `align`, the alignment
 ///    the re-mint was derived with, untouched (plan 5, R-B): anchors on texts
 ///    unique on both sides, the longest increasing run of them; leftover
 ///    unique matches; the neighbour extension; the gaps between matched
@@ -276,20 +276,33 @@ struct ReMintPlan {
     /// written under `Op.wordsOnlyReMintRule` or later. A copy paragraph is
     /// the same as an original only when its visible words are one of the
     /// texts that original ever showed (`candidates[j]`, ruling R-C). Never
-    /// by position, neighbourhood or gap: a paragraph whose words no original
-    /// ever had (unflushed text included) stays unmatched, a member under
-    /// its own id that shows twice and says so (the "may appear twice" note).
+    /// by position alone: a paragraph whose words no original ever had
+    /// (unflushed text included) stays unmatched, a member under its own id
+    /// that shows twice and says so (the "may appear twice" note).
     ///
-    /// 1. A text held by exactly one copy paragraph and exactly one
-    ///    candidate pairs them, wherever the two sit (in copy order; a
-    ///    candidate already taken by an earlier text stays taken).
-    /// 2. Twins: for each other text, in order of its first copy paragraph,
-    ///    the copy paragraphs still unmatched holding it and the candidates
-    ///    still untaken that ever held it pair in order, first with first,
-    ///    only when the two numbers are equal; otherwise every one of them
-    ///    stays unmatched (eleven `CUT TO:` against twelve: none pairs).
+    /// 1. **Unique words.** A text held by exactly one copy paragraph and
+    ///    exactly one candidate pairs the two, wherever each sits (in copy
+    ///    order; a candidate already taken by an earlier text stays taken).
+    /// 2. **Anchors.** Of those pairs, the longest run in the same order on
+    ///    both sides (patience, ties to the earliest). A unique pair outside
+    ///    the run (a paragraph that moved) still aliases; it cuts nothing.
+    /// 3. **Stretches** (ruling R-H). The anchors cut both sides into
+    ///    stretches: before the first, between consecutive anchors, after the
+    ///    last. Within one stretch, each repeated text pairs in order, first
+    ///    with first, only when the copy's stretch and the candidates'
+    ///    stretch hold the same number of it (unmatched copy paragraphs
+    ///    against untaken candidates that ever held it); otherwise none of
+    ///    that stretch's copies of it pairs. A scene added on one side leaves
+    ///    only its own stretch unmatched, not every `CUT TO:` in the chapter.
+    /// 4. **Leftovers.** What is still unmatched, over the whole chapter, by
+    ///    the same rule: equal numbers pair in order, unequal ones none (so a
+    ///    chapter with no unique paragraph still pairs equal twins).
     ///
-    /// Deterministic; linear in copy + candidates' texts.
+    /// Order, for determinism: groups are taken in the order of their first
+    /// copy paragraph (stretch by stretch in step 3); a candidate that ever
+    /// held several repeated texts goes to the first group that pairs it,
+    /// and is then taken for the rest. Linear in copy + candidates' texts,
+    /// plus O(a log a) for a anchors.
     static func alignByWords(
         copy: [String], candidates: [Set<String>], cost: DeriveCost?
     ) -> [(Int, Int)] {
@@ -310,24 +323,79 @@ struct ReMintPlan {
         }
         var matchOfCopy = [Int](repeating: -1, count: n)
         var taken = [Bool](repeating: false, count: m)
+        func pair(_ i: Int, _ j: Int) { matchOfCopy[i] = j; taken[j] = true }
 
         // 1. Unique on both sides.
+        var unique: [(i: Int, j: Int)] = []
         for v in textOrder {
             cost?.alignSteps += 1
             guard let c = copiesOf[v], c.count == 1, let h = holders[v], h.count == 1, !taken[h[0]] else { continue }
-            matchOfCopy[c[0]] = h[0]
-            taken[h[0]] = true
+            pair(c[0], h[0])
+            unique.append((c[0], h[0]))
         }
-        // 2. Twins, equal numbers only.
+        unique.sort { $0.i < $1.i }
+
+        // 2. The anchors: the longest run increasing in both.
+        var tails: [Int] = []
+        var previous = [Int](repeating: -1, count: unique.count)
+        for (a, u) in unique.enumerated() {
+            var lo = 0, hi = tails.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if unique[tails[mid]].j < u.j { lo = mid + 1 } else { hi = mid }
+                cost?.alignSteps += 1
+            }
+            if lo > 0 { previous[a] = tails[lo - 1] }
+            if lo == tails.count { tails.append(a) } else { tails[lo] = a }
+        }
+        var anchors: [(i: Int, j: Int)] = []
+        var a = tails.last ?? -1
+        while a >= 0 { anchors.append(unique[a]); a = previous[a] }
+        anchors.reverse()
+
+        // 3. Stretches: each paragraph's stretch is the number of anchors
+        // before it on its own side.
+        var copyStretch = [Int](repeating: 0, count: n)
+        var candidateStretch = [Int](repeating: 0, count: m)
+        var k = 0
+        for i in 0..<n {
+            while k < anchors.count && anchors[k].i < i { k += 1 }
+            copyStretch[i] = k
+        }
+        k = 0
+        for j in 0..<m {
+            while k < anchors.count && anchors[k].j < j { k += 1 }
+            candidateStretch[j] = k
+        }
+        cost?.alignSteps += n + m
+        struct Group: Hashable { let stretch: Int; let text: String }
+        var groupOrder: [Group] = []
+        var rowsOf: [Group: [Int]] = [:]
+        for i in 0..<n where matchOfCopy[i] < 0 {
+            let g = Group(stretch: copyStretch[i], text: copy[i])
+            if rowsOf[g] == nil { groupOrder.append(g) }
+            rowsOf[g, default: []].append(i)
+        }
+        var colsOf: [Group: [Int]] = [:]
+        for (v, h) in holders {
+            for j in h where !taken[j] {
+                let g = Group(stretch: candidateStretch[j], text: v)
+                if rowsOf[g] != nil { colsOf[g, default: []].append(j) }
+            }
+            cost?.alignSteps += h.count
+        }
+        func pairEqual(_ rows: [Int], _ allCols: [Int]) {
+            let cols = allCols.filter { !taken[$0] }
+            cost?.alignSteps += 1 + allCols.count
+            guard !rows.isEmpty, rows.count == cols.count else { return }
+            for (i, j) in zip(rows, cols) { pair(i, j) }
+        }
+        for g in groupOrder { pairEqual(rowsOf[g]!, colsOf[g] ?? []) }
+
+        // 4. The leftovers, over the whole chapter.
         for v in textOrder {
             let rows = (copiesOf[v] ?? []).filter { matchOfCopy[$0] < 0 }
-            let cols = (holders[v] ?? []).filter { !taken[$0] }
-            cost?.alignSteps += 1 + rows.count + (holders[v]?.count ?? 0)
-            guard !rows.isEmpty, rows.count == cols.count else { continue }
-            for (i, j) in zip(rows, cols) {
-                matchOfCopy[i] = j
-                taken[j] = true
-            }
+            pairEqual(rows, holders[v] ?? [])
         }
 
         var out: [(Int, Int)] = []

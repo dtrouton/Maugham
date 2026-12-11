@@ -82,10 +82,12 @@ final class ReMintFuzzTests: XCTestCase {
     /// nothing is lost, and no copy paragraph is aliased onto a paragraph
     /// that never showed its words (so the unflushed paragraph never
     /// aliases). A copy whose words are unique on both sides always finds
-    /// its own root. Measured at this commit over 1,500 histories each:
-    /// shown twice is 27–41% of copies (every `CUT TO:` of a copy shows
-    /// twice once a cut or added scene leaves the two sides holding a
-    /// different number of them) — RULING-72's accepted cost, which the
+    /// its own root. Measured over 1,500 histories each, with repeated
+    /// lines counted per stretch between anchors (ruling R-H), unmatched
+    /// copies (shown twice or deleted back, the unflushed one included) are
+    /// 5% (always), 8% (half), 14% (never) and 13% (twins) of copies;
+    /// counted over the whole chapter they were 30%, 37%, 46% and 39%. The
+    /// rest of what stays unmatched is RULING-72's accepted cost, which the
     /// "may appear twice" note answers.
     func test_wordsOnlyLosesNothingAndNeverAliasesWithoutTheWords() {
         for actions in [Actions.always, .half, .never, .twins] {

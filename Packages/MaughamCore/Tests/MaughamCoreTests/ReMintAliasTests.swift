@@ -580,34 +580,137 @@ final class ReMintAliasTests: XCTestCase {
         }
     }
 
-    /// Twins in unequal number: the copy holds two `CUT TO:`, the original
-    /// three (A added a scene after the copy was taken). None of them pairs,
-    /// not by neighbour, gap or position: each copy `CUT TO:` stays a member
-    /// under its own id, and every original stays.
-    func test_wordsOnly_unequalTwinsAllStayUnmatched() {
+    /// Twins in unequal number over the whole chapter are counted per
+    /// stretch between anchors (ruling R-H): the copy lacks the last scene's
+    /// `CUT TO:`, so only the stretch after Charlie differs (0 against 1);
+    /// the two stretches that agree pair, and the extra original stays.
+    func test_wordsOnly_unequalTwinsPairOnlyWhereTheirStretchAgrees() {
         let ids = ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff"]
         let texts = ["Alpha.", "CUT TO:", "Bravo.", "CUT TO:", "Charlie.", "CUT TO:"]
         let start = line(1, .bootstrap, changes: Array(zip(ids, texts)), seq: ids, created: ids)
         let copy = [("pppp", "Alpha."), ("qqqq", "CUT TO:"), ("rrrr", "Bravo."), ("ssss", "CUT TO:"),
                     ("tttt", "Charlie.")]
-        let ops = [start, wordsReMint(2, copy)]
         for derive in both {
-            let s = derive(ops)
-            XCTAssertEqual(s.aliases, ["pppp": "aaaa", "rrrr": "cccc", "tttt": "eeee"])
-            XCTAssertTrue(Set(s.sequence).isSuperset(of: ids + ["qqqq", "ssss"]), "\(s.sequence)")
-            XCTAssertEqual(s.paragraphs.count, 8)
-            XCTAssertEqual(s.paragraphs["qqqq"], "CUT TO:")
+            let s = derive([start, wordsReMint(2, copy)])
+            XCTAssertEqual(s.aliases, ["pppp": "aaaa", "qqqq": "bbbb", "rrrr": "cccc", "ssss": "dddd",
+                                       "tttt": "eeee"])
+            XCTAssertEqual(s.sequence, ids)
         }
-        // And the other way: the copy holds more than the original.
+        // The copy holds more: after Bravo it has [CUT, Charlie, CUT] (two)
+        // where the original has one, and Charlie, never the original's, is
+        // no anchor. That stretch stays unmatched; the leftovers (copy 2,
+        // original 1) are unequal too.
         let fewer = line(1, .bootstrap, changes: Array(zip(ids.prefix(4), texts.prefix(4))),
                          seq: Array(ids.prefix(4)), created: Array(ids.prefix(4)))
         let more = [("pppp", "Alpha."), ("qqqq", "CUT TO:"), ("rrrr", "Bravo."), ("ssss", "CUT TO:"),
                     ("tttt", "Charlie."), ("uuuu", "CUT TO:")]
         for derive in both {
             let s = derive([fewer, wordsReMint(2, more)])
-            XCTAssertNil(s.aliases["qqqq"]); XCTAssertNil(s.aliases["ssss"]); XCTAssertNil(s.aliases["uuuu"])
-            XCTAssertEqual(s.aliases["pppp"], "aaaa")
-            XCTAssertEqual(s.aliases["rrrr"], "cccc")
+            XCTAssertEqual(s.aliases, ["pppp": "aaaa", "qqqq": "bbbb", "rrrr": "cccc"])
+            XCTAssertEqual(s.paragraphs.count, 7, "ssss, tttt and uuuu stand under their own ids")
+        }
+    }
+
+    /// A screenplay: sixty scenes, each a unique slugline then `CUT TO:`.
+    private func cutToScreenplay(_ scenes: [Int]) -> [(String, String)] {
+        scenes.flatMap { k in [(pid(2 * k), "INT. ROOM \(k) - DAY"), (pid(2 * k + 1), "CUT TO:")] }
+    }
+
+    private func copyIds(_ pairs: [(String, String)]) -> [(String, String)] {
+        pairs.enumerated().map { (pid(5000 + $0.offset), $0.element.1) }
+    }
+
+    /// R-H: A added one scene (its slugline and `CUT TO:`) after the copy was
+    /// taken. Over the whole chapter the `CUT TO:` counts differ (60 against
+    /// 61), but only the stretch holding the added scene does (after ROOM
+    /// 29: one `CUT TO:` in the copy, two in the original, since the added
+    /// slugline has no copy and is no anchor). That one copy `CUT TO:` stays
+    /// unmatched; the other 59 and every slugline alias.
+    func test_wordsOnly_aSceneAddedLeavesOnlyItsOwnStretchUnmatched() {
+        let copied = cutToScreenplay(Array(0..<60))
+        let withAdded = cutToScreenplay(Array(0..<30) + [99] + Array(30..<60))
+        let ids = withAdded.map(\.0)
+        let copy = copyIds(copied)
+        let ops = [line(1, .bootstrap, changes: withAdded, seq: ids, created: ids),
+                   wordsReMint(2, copy)]
+        for derive in both {
+            let s = derive(ops)
+            let unmatched = copy.map(\.0).filter { s.aliases[$0] == nil }
+            XCTAssertEqual(unmatched, [copy[59].0], "only the copy's CUT TO after ROOM 29")
+            XCTAssertEqual(s.sequence.filter { $0 != copy[59].0 }, ids, "the rest of the chapter once")
+        }
+        // The scene added just before the copy was re-minted, inside the copy
+        // instead (B's copy holds a scene A's history never had): only that
+        // stretch's two `CUT TO:` (copy) against one (original) stay unmatched.
+        let copyWithExtra = copyIds(withAdded)
+        let original = copied.map(\.0)
+        let ops2 = [line(1, .bootstrap, changes: copied, seq: original, created: original),
+                    wordsReMint(2, copyWithExtra)]
+        for derive in both {
+            let s = derive(ops2)
+            let unmatched = copyWithExtra.map(\.0).filter { s.aliases[$0] == nil }
+            let texts = unmatched.map { s.paragraphs[$0] ?? "?" }
+            XCTAssertEqual(texts, ["CUT TO:", "INT. ROOM 99 - DAY", "CUT TO:"],
+                           "only the added scene's stretch: \(unmatched)")
+            XCTAssertEqual(s.paragraphs.count, original.count + 3)
+        }
+    }
+
+    /// R-H: a scene A removed after the copy was taken. Its slugline is
+    /// still an anchor (removed roots stay candidates), so every stretch
+    /// agrees and the removed scene stays removed.
+    func test_wordsOnly_aSceneRemovedAfterTheCopyStaysRemoved() {
+        let all = cutToScreenplay(Array(0..<60))
+        let ids = all.map(\.0)
+        let gone = [pid(40), pid(41)]
+        let kept = ids.filter { !gone.contains($0) }
+        let ops = [line(1, .bootstrap, changes: all, seq: ids, created: ids),
+                   line(2, seq: kept, removed: gone.map { ($0, 1) }),
+                   wordsReMint(3, copyIds(all))]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.aliases.count, all.count)
+            XCTAssertEqual(s.sequence, kept)
+        }
+    }
+
+    /// R-H: a repeated line that moved to another stretch is never paired
+    /// across an anchor by the stretch rule. The original has `* * *` after
+    /// One and after Two; the copy has both after Two. Stretch by stretch:
+    /// 0 against 1, then 2 against 1, so none pairs there. The leftover rule
+    /// then pairs them in order only where the chapter's leftovers are equal
+    /// (here 2 against 2); with a third `* * *` on the original side (3
+    /// against 2) none pairs.
+    func test_wordsOnly_aTwinThatMovedStretchPairsOnlyByTheLeftoverRule() {
+        func book(_ t: [String]) -> Op {
+            let ids = t.indices.map { pid(100 + $0) }
+            return line(1, .bootstrap, changes: Array(zip(ids, t)), seq: ids, created: ids)
+        }
+        let copy = copyIds([("", "One."), ("", "Two."), ("", "* * *"), ("", "* * *"), ("", "Three.")])
+        let equal = book(["One.", "* * *", "Two.", "* * *", "Three."])
+        for derive in both {
+            let s = derive([equal, wordsReMint(2, copy)])
+            XCTAssertEqual(s.aliases[copy[2].0], pid(101), "leftovers equal: paired in order")
+            XCTAssertEqual(s.aliases[copy[3].0], pid(103))
+        }
+        let unequal = book(["One.", "* * *", "* * *", "Two.", "* * *", "Three."])
+        for derive in both {
+            let s = derive([unequal, wordsReMint(2, copy)])
+            XCTAssertNil(s.aliases[copy[2].0], "leftovers 2 against 3: none pairs")
+            XCTAssertNil(s.aliases[copy[3].0])
+            XCTAssertEqual(s.aliases[copy[1].0], pid(103), "the anchors still alias")
+        }
+    }
+
+    /// A chapter of nothing but repeated lines, equal in number: no anchor,
+    /// one stretch, paired in order.
+    func test_wordsOnly_aChapterOfOnlyRepeatedLinesPairsInOrder() {
+        let t = ["* * *", "CUT TO:", "* * *", "CUT TO:"]
+        let ids = ["aaaa", "bbbb", "cccc", "dddd"]
+        let ops = [line(1, .bootstrap, changes: Array(zip(ids, t)), seq: ids, created: ids),
+                   wordsReMint(2, Array(zip(["wwww", "xxxx", "yyyy", "zzzz"], t)))]
+        for derive in both {
+            XCTAssertEqual(derive(ops).aliases, ["wwww": "aaaa", "xxxx": "bbbb", "yyyy": "cccc", "zzzz": "dddd"])
         }
     }
 
