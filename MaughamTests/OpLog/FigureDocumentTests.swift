@@ -604,6 +604,52 @@ final class FigureDocumentTests: XCTestCase {
         await doc.close()
     }
 
+    /// **D7 through a grid visit**: the visit's one ⌘Z of a row delete
+    /// revives the merged stream's slice, as the delete's own ⌘Z does; its
+    /// redo deletes the row again only while it holds exactly that.
+    func test_aVisitsUndoOfARowDelete_putsBackAnotherDevicesWriteThatSortsBeforeTheDelete() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let grid = UndoManager()
+        let columns = doc.state.table.columns
+        let row = doc.state.table.rows[1]
+        let key = CellKey(row: row, column: columns[2])
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")), reload: false)
+        XCTAssertTrue(doc.beginVisit(undoManager: grid))
+        try await doc.deleteRow(row, undoManager: grid)
+        let visit = try XCTUnwrap(doc.endVisit())
+        try await doc.reload()
+        XCTAssertNil(doc.state.table.rowIndex(of: row), "precondition: the row is deleted")
+
+        var undone = false
+        var said = await notices { undone = await doc.undoVisit(visit) }
+        XCTAssertTrue(undone)
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(doc.state.table[key], text("theirs"), "the other device's value, not this Mac's older one")
+        let revive = try lastOp(record.id) { $0.figure?.structure == .reviveRow(row) }
+        XCTAssertEqual(revive.figure?.removed, FigureRemovedSlice(cells: [.init(at: key.column.raw, cell: text("theirs"))]))
+
+        let redone = await doc.redoVisit(visit)
+        XCTAssertTrue(redone, "the redo deletes the row the undo put back")
+        XCTAssertNil(doc.state.table.rowIndex(of: row))
+
+        let undoneAgain = await doc.undoVisit(visit)
+        XCTAssertTrue(undoneAgain)
+        let other = CellKey(row: row, column: columns[0])
+        try await doc.setCell(text("later"), at: other, undoManager: nil)
+        let count = try ops(of: record.id).count
+        var redoneAgain = true
+        said = await notices { redoneAgain = await doc.redoVisit(visit) }
+        XCTAssertFalse(redoneAgain)
+        XCTAssertEqual(said, [FigureVisit.changedSentence(redo: true)])
+        XCTAssertEqual(doc.state.table[other], text("later"), "the row stands with the later edit")
+        XCTAssertEqual(try ops(of: record.id).count, count, "nothing was appended")
+        await doc.close()
+    }
+
     /// The column's twin of D7, its width included.
     func test_undoOfAColumnDelete_putsBackAnotherDevicesWriteAndWidthThatSortBeforeTheDelete() async throws {
         let store = try await ProjectStore.load(from: projectURL)
