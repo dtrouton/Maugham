@@ -152,13 +152,48 @@ struct EditorHost: View {
         /// arrived here yet. **Not a failure**: no notice is posted, no
         /// recovery ladder is offered, and the load is re-attempted by itself
         /// when the piece's ops change on disk.
-        case waitingForPiece(docId: String, sentence: String)
+        ///
+        /// **RULING-71's locked chapter rides the same case**: `preview` is
+        /// the chapter's text from the load's one sanctioned read, drawn
+        /// read-only under the sentence, and `mayEditAnyway` offers the one
+        /// way past the wait. Both empty/false in a narrowed book.
+        case waitingForPiece(
+            docId: String, sentence: String,
+            preview: [String] = [], mayEditAnyway: Bool = false)
 
         var sentence: String {
             switch self {
             case .refused(let message): return message
-            case .waitingForPiece(_, let sentence): return sentence
+            case .waitingForPiece(_, let sentence, _, _): return sentence
             }
+        }
+
+        /// The locked chapter's paragraphs, or nothing to draw.
+        var lockedPreview: [String] {
+            guard case .waitingForPiece(_, _, let preview, _) = self else { return [] }
+            return preview
+        }
+
+        /// Whether the pane shows **Edit Anyway** — only over a locked
+        /// chapter whose starter is the one thing in the way (R-D).
+        var offersEditAnyway: Bool {
+            guard case .waitingForPiece(_, _, _, let may) = self else { return false }
+            return may
+        }
+
+        /// **The waiting outcome for a refused load** — the view's one
+        /// decision about what the pane draws, as a value
+        /// (`LockedChapterOutcomeTests`). The sentence is decided by
+        /// `Document.waitingSentence`, which is a permit question.
+        static func waiting(
+            _ error: DocumentLoadError, docId: String, sentence: String
+        ) -> LoadOutcome {
+            guard case .waitingForPiece(_, _, let locked?) = error else {
+                return .waitingForPiece(docId: docId, sentence: sentence)
+            }
+            return .waitingForPiece(
+                docId: docId, sentence: sentence,
+                preview: locked.paragraphs, mayEditAnyway: locked.mayEditAnyway)
         }
 
     }
@@ -501,7 +536,7 @@ struct EditorHost: View {
         .onProjectEvent(.maughamAnnotationsChanged, url: store.url, window: window) { note in
             // (The reference index's own re-read of that piece is the
             // window's: `ReferenceIndexWiring`.)
-            guard case .waitingForPiece(let waitingFor, _) = loadOutcome,
+            guard case .waitingForPiece(let waitingFor, _, _, _) = loadOutcome,
                   note.userInfo?[MaughamEvent.annotationDocIdKey] as? String
                     == waitingFor
             else { return }
@@ -560,9 +595,70 @@ struct EditorHost: View {
             // reloads a document the writer has left.
             DocumentRecoveryPane(model: paneModel)
                 .id(ObjectIdentifier(paneModel))
+        } else if let outcome = loadOutcome,
+                  case .waitingForPiece(let docId, let sentence, _, _) = outcome,
+                  !outcome.lockedPreview.isEmpty || outcome.offersEditAnyway {
+            lockedChapter(
+                docId: docId, sentence: sentence,
+                paragraphs: outcome.lockedPreview,
+                offersEditAnyway: outcome.offersEditAnyway)
         } else {
             placeholder(loadOutcome?.sentence ?? "Loading…")
         }
+    }
+
+    /// **A locked chapter** (RULING-71): the sentence, Edit Anyway where it is
+    /// offered, and the chapter's text under them.
+    ///
+    /// **Read-only and out of every annotation's and Claude's reach, by
+    /// construction:** the paragraphs are plain SwiftUI `Text` with selection
+    /// disabled — no `NSTextView`, no `EditorSurface`, no selection for an
+    /// annotation command to read — and no `Document` exists or is registered
+    /// for this chapter (`document` is nil on this path), which is the only
+    /// thing MCP and every annotation verb act on.
+    private func lockedChapter(
+        docId: String, sentence: String, paragraphs: [String], offersEditAnyway: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "lock")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(sentence)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                if offersEditAnyway {
+                    Button("Edit Anyway") { editAnyway(docId: docId) }
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                        Text(paragraph)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .textSelection(.disabled)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// **Edit Anyway** (RULING-71): remembered for this window and session on
+    /// the store, then the same reload the arrival retry does — this time the
+    /// load mints under `LocalWritePermit.mintingAnyway()`.
+    private func editAnyway(docId: String) {
+        guard case .waitingForPiece(let waitingFor, _, _, true) = loadOutcome,
+              waitingFor == docId else { return }
+        documentStore.editAnyway(docId: docId)
+        loadOutcome = nil
+        loadedItemId = nil
+        Task { await loadDocumentIfNeeded() }
     }
 
     /// The recovery banner, or nothing at all. Extracted from `body` for the
@@ -1619,6 +1715,7 @@ struct EditorHost: View {
                 actor: .author,
                 session: Self.sessionId,
                 presenter: documentStore.presenter,
+                editingAnyway: documentStore.isEditingAnyway(docId: item.id),
                 through: documentStore)
             // Superseded while we were in file I/O — the writer clicked on, or
             // this view went away. Never register it and never write the
@@ -1760,18 +1857,20 @@ struct EditorHost: View {
             // recover, and the writer is owed a sentence rather than an alarm.
             // No notice (a toast says *something happened*, and nothing did),
             // no recovery ladder (its three rungs all propose writing), and
-            // nothing at all is read from the `.md` (tripwire 20): the pane
-            // draws the sentence and the re-attempt below waits for the ops.
+            // nothing is read from the `.md` here (tripwire 20): the pane
+            // draws the sentence — and, for RULING-71's locked chapter, the
+            // preview the load carried from its one sanctioned read — and the
+            // re-attempt below waits for the ops.
             if let waiting = error as? DocumentLoadError,
-               case .waitingForPiece(let docId, _) = waiting {
+               case .waitingForPiece(let docId, _, _) = waiting {
                 recoveryPaneModel = nil
                 // **One more arm on the same outcome** (P3b Task 7). Where
                 // this Mac may write SOME of the book, what it is waiting for
                 // is not a file — it is the root saying this piece is hers.
                 // `Document.waitingSentence` is where that is decided, because
                 // it is a permit question and this is a view.
-                loadOutcome = .waitingForPiece(
-                    docId: docId,
+                loadOutcome = .waiting(
+                    waiting, docId: docId,
                     sentence: Document.waitingSentence(
                         waiting, docId: docId, in: store.url,
                         noun: PieceNoun.of(TreeWalk.find(id: docId, in: store.manifest.structure),

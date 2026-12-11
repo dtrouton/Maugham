@@ -22,7 +22,7 @@ extension TripwireGrepTests {
         "@State priorLoadedPath": "which path the bound Document is, for the husk guard",
         "@State loads": "a plain generation box, never read by body",
         "@State figureCards": "a plain reference like loads; the editor reads it synchronously, body never observes it",
-        "@State loadOutcome": "the one refusal/waiting slot, never text",
+        "@State loadOutcome": "the one refusal/waiting slot; a locked chapter's read-only preview (RULING-71) is drawn as non-selectable Text and never reaches the binding or a Document",
         "@State translatedSurfaceText": "the derived read-only translation surface, recomputed on events only",
         "@State window": "the hosting window, for the scope filter",
         "@State recoveryBannerModel": "unreadable file names and a poll, never text",

@@ -959,4 +959,233 @@ final class DocumentWaitingTests: XCTestCase {
             + "device remembers — not a read failure: "
             + "\(String(describing: thrown))")
     }
+    // MARK: - RULING-71: a book nobody is narrowed in shows the chapter, locked
+
+    /// The words the fixture's `.md` holds, as the locked pane shows them.
+    private static let fixtureParagraphs = ["First paragraph.", "Second paragraph."]
+
+    /// **A chapter another device started, with no history here, in a book
+    /// with a register and nobody narrowed: it waits, carries its text, offers
+    /// Edit Anyway — and writes nothing.** No op-log file, no `bootstrap`
+    /// anywhere, the `.md` byte for byte.
+    func test_anUnNarrowedBooksChapterStartedElsewhereWaitsWithItsTextAndWritesNothing()
+        async throws
+    {
+        let docURL = try makeProject()
+        let root = try makeRoot()
+        try recordStarter(root.deviceId, of: Self.docId)
+        let before = try Data(contentsOf: docURL)
+
+        do {
+            _ = try await Document.load(
+                url: docURL, actor: .author, session: "s", presenter: nil,
+                burstIdle: .seconds(3600), burstMax: .seconds(3600))
+            XCTFail("a chapter Sam started is minted on Sam's Mac")
+        } catch let error as DocumentLoadError {
+            XCTAssertEqual(
+                error,
+                .waitingForPiece(
+                    docId: Self.docId, from: "Sam",
+                    locked: LockedChapter(
+                        paragraphs: Self.fixtureParagraphs,
+                        starter: .somebodyElse(name: "Sam"), mayEditAnyway: true)))
+            XCTAssertTrue(error.mayEditAnyway)
+            XCTAssertEqual(
+                Document.waitingSentence(error, docId: Self.docId, in: projectURL, noun: .chapter),
+                "This chapter's history hasn't arrived from Sam yet.")
+        }
+        XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: Self.docId, in: projectURL).isEmpty,
+                      "not one line was written for this chapter")
+        XCTAssertEqual(try Data(contentsOf: docURL), before, "and the `.md` is untouched")
+    }
+
+    /// **Edit Anyway mints the opening, as today** — under
+    /// `LocalWritePermit.mintingAnyway()`, in this Mac's own author file.
+    func test_editAnywayMintsTheOpeningOfALockedChapter() async throws {
+        let docURL = try makeProject()
+        let root = try makeRoot()
+        try recordStarter(root.deviceId, of: Self.docId)
+
+        let doc = try await Document.load(
+            url: docURL, actor: .author, session: "s", presenter: nil,
+            burstIdle: .seconds(3600), burstMax: .seconds(3600), editingAnyway: true)
+        XCTAssertTrue(doc.displayText.contains("Second paragraph."))
+        XCTAssertTrue(doc.mayWriteItsText)
+        await doc.close()
+        XCTAssertEqual(
+            try ops(of: identities.author).filter { $0.kind == .bootstrap }.count, 1,
+            "the writer chose to write it: the opening is this Mac's")
+    }
+
+    /// **Edit Anyway lifts nothing in a narrowed book** (R-D): the same
+    /// chapter, Sam's, on a Mac Sam has narrowed to some pieces, waits as
+    /// before — no preview, no Edit Anyway, and an override changes nothing.
+    func test_editAnywayLiftsNothingInANarrowedBook() async throws {
+        let docURL = try makeProject()
+        let root = try makeRoot()
+        try narrow(
+            by: root, role: Permit.authorRole, scope: Permit.piecesScope,
+            pieces: [Self.docId])
+        try recordStarter(root.deviceId, of: Self.docId)
+
+        do {
+            _ = try await Document.load(
+                url: docURL, actor: .author, session: "s", presenter: nil,
+                burstIdle: .seconds(3600), burstMax: .seconds(3600), editingAnyway: true)
+            XCTFail("a narrowed book's wait has no way past it")
+        } catch let error as DocumentLoadError {
+            XCTAssertEqual(error, .waitingForPiece(docId: Self.docId, from: "Sam"),
+                           "Option A's wait, word for word")
+            XCTAssertFalse(error.mayEditAnyway)
+        }
+        XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: Self.docId, in: projectURL).isEmpty)
+    }
+
+    /// **When the history arrives, the retry loads it — and this Mac minted
+    /// nothing meanwhile.** Sam's Mac opens the chapter it started (and so
+    /// mints its opening); this Mac's next load — what the editor's retry on
+    /// `.maughamAnnotationsChanged` runs — opens Sam's history, and no
+    /// `bootstrap` of this device exists in the log.
+    func test_whenTheHistoryArrivesTheRetryOpensItAndThisMacMintedNothing() async throws {
+        let docURL = try makeProject()
+        let root = try makeRoot()
+        try recordStarter(root.deviceId, of: Self.docId)
+
+        do {
+            _ = try await Document.load(
+                url: docURL, actor: .author, session: "s1", presenter: nil,
+                burstIdle: .seconds(3600), burstMax: .seconds(3600))
+            XCTFail("premise: it waits first")
+        } catch DocumentLoadError.waitingForPiece {}
+
+        // Sam's Mac, which started it, opens it there.
+        let mine = (identities!, Document.deviceStateForTesting, Document.registryCacheForTesting,
+                    Document.admissionMemoryForTesting)
+        let sams = LocalIdentities.forTesting(author: root)
+        Document.localIdentitiesForTesting = sams
+        Document.deviceStateForTesting = OpLogDeviceState(
+            fileURL: projectURL.appendingPathComponent("sam-state.json"))
+        Document.registryCacheForTesting = RegistryCache(
+            fileURL: projectURL.appendingPathComponent("sam-cache.json"),
+            identity: root.fingerprint)
+        Document.admissionMemoryForTesting = AdmissionMemory(
+            fileURL: projectURL.appendingPathComponent("sam-memory.json"),
+            identity: root.fingerprint)
+        let onSams = try await Document.load(
+            url: docURL, actor: .author, session: "sam", presenter: nil,
+            burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        await onSams.close()
+        XCTAssertEqual(try ops(of: root).filter { $0.kind == .bootstrap }.count, 1,
+                       "premise: the starter minted it")
+
+        // Back on this Mac: the history has arrived.
+        Document.localIdentitiesForTesting = mine.0
+        Document.deviceStateForTesting = mine.1
+        Document.registryCacheForTesting = mine.2
+        Document.admissionMemoryForTesting = mine.3
+        let opened = try await Document.load(
+            url: docURL, actor: .author, session: "s2", presenter: nil,
+            burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        XCTAssertTrue(opened.displayText.contains("First paragraph."))
+        await opened.close()
+        XCTAssertEqual(
+            opsIfAny(of: identities.author).filter { $0.kind == .bootstrap }.count, 0,
+            "this Mac minted no second opening")
+    }
+
+    /// **The three sentences** (RULING-71), each from the permit's placing of
+    /// the starter and in the project's word.
+    func test_theLockedSentenceNamesWhoTheChapterWaitsFor() {
+        XCTAssertEqual(
+            Document.lockedSentence(starter: .anotherOfThisWritersDevices, noun: .chapter),
+            "This chapter's history hasn't arrived from your other device yet.")
+        XCTAssertEqual(
+            Document.lockedSentence(starter: .somebodyElse(name: "Sam"), noun: .chapter),
+            "This chapter's history hasn't arrived from Sam yet.")
+        XCTAssertEqual(
+            Document.lockedSentence(starter: .cannotBePlaced, noun: .chapter),
+            "This chapter's history hasn't arrived yet.")
+        XCTAssertEqual(
+            Document.lockedSentence(starter: .somebodyElse(name: nil), noun: .chapter),
+            "This chapter's history hasn't arrived yet.")
+        XCTAssertEqual(
+            Document.lockedSentence(starter: .cannotBePlaced, noun: PieceNoun.of(nil, in: storyManifest())),
+            "This story's history hasn't arrived yet.",
+            "in the project's own word")
+    }
+
+    private func storyManifest() -> ProjectManifest {
+        ProjectManifest(
+            type: .shortStory, title: "T", author: "A",
+            created: Date(), modified: Date(), structure: [], research: [])
+    }
+
+    /// **This writer's other device** — admitted under her own label — is who
+    /// the chapter waits for, and the load says so through the permit.
+    func test_aChapterHerOtherDeviceStartedWaitsForHerOtherDevice() async throws {
+        let docURL = try makeProject()
+        let root = try makeRoot()
+        let other = LocalIdentities.softwareForTesting()
+        try RegistryWriter.write(
+            DeviceRecord(
+                device: other.author.fingerprint, name: "Denver’s iMac", kind: .mac,
+                actors: [DeviceActor.author.rawValue: other.author.fingerprint],
+                madeAt: Date(timeIntervalSince1970: 2_500)),
+            signedBy: other.author, in: projectURL)
+        try RegistryWriter.write(
+            PersonRecord(
+                person: other.author.fingerprint, label: "Denver",
+                ownName: "Denver’s iMac", role: Permit.authorRole,
+                admittedAt: Date(timeIntervalSince1970: 2_500),
+                admittedBy: root.fingerprint),
+            signedBy: root, in: projectURL)
+        try recordStarter(other.author.deviceId, of: Self.docId)
+
+        do {
+            _ = try await Document.load(
+                url: docURL, actor: .author, session: "s", presenter: nil,
+                burstIdle: .seconds(3600), burstMax: .seconds(3600))
+            XCTFail("her other device started it: it mints there")
+        } catch let error as DocumentLoadError {
+            guard case .waitingForPiece(_, let from, let locked?) = error else {
+                return XCTFail("a locked chapter: \(error)")
+            }
+            XCTAssertNil(from, "she is not waiting for anybody")
+            XCTAssertEqual(locked.starter, .anotherOfThisWritersDevices)
+            XCTAssertTrue(locked.mayEditAnyway)
+            XCTAssertEqual(
+                Document.waitingSentence(error, docId: Self.docId, in: projectURL, noun: .chapter),
+                "This chapter's history hasn't arrived from your other device yet.")
+        }
+    }
+
+    /// **Claude is told the chapter is waiting, and never its words.** The MCP
+    /// annotation tools transient-load as the assistant; the refusal comes
+    /// back as `waiting_for_piece`, and neither its payload nor the error's own
+    /// description carries a word of the preview (the RULING-71 re-decision of
+    /// `test_anAssistantLoadBootstrapsIntoTheAuthorsFile`, which keeps its
+    /// meaning for a chapter with no starter recorded).
+    func test_anAssistantLoadOfAChapterStartedElsewhereWaitsAndCarriesNoWords()
+        async throws
+    {
+        let docURL = try makeProject()
+        let root = try makeRoot()
+        try recordStarter(root.deviceId, of: Self.docId)
+
+        do {
+            _ = try await Document.load(
+                url: docURL, actor: .assistant, session: "mcp-1", presenter: nil,
+                burstIdle: .seconds(3600), burstMax: .seconds(3600))
+            XCTFail("Claude's door mints no opening of Sam's chapter")
+        } catch {
+            let payload = MCPToolsCallHandler.toolErrorPayload(for: error)
+            XCTAssertEqual(payload.error, "waiting_for_piece")
+            let said = String(decoding: payload.encodedJSON(), as: UTF8.self)
+                + "\(error)" + String(reflecting: error) + error.localizedDescription
+            XCTAssertFalse(said.contains("paragraph."),
+                           "no word of the locked chapter reaches Claude or a log: \(said)")
+        }
+        XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: Self.docId, in: projectURL).isEmpty)
+    }
 }
+

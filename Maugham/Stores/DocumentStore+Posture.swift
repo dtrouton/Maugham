@@ -23,6 +23,16 @@ final class PostureBook {
     /// piece, for the session. Never persisted, never synced.
     fileprivate(set) var overridden: Set<String> = []
 
+    /// **Locked chapters this window chose to write before their history
+    /// arrived** (RULING-71): *Edit Anyway* over the waiting pane. A different
+    /// question from `overridden` (that one is a yield to a person; this is a
+    /// wait for a file), so a different set — per store, so per window, per
+    /// chapter, for the session; never persisted, never synced. Asked only by
+    /// the editor's load, and only matters while the chapter has no history:
+    /// once the opening is minted the load never consults it again. Not
+    /// observed: no view's `body` reads it.
+    @ObservationIgnored fileprivate(set) var editedAnyway: Set<String> = []
+
     fileprivate struct Key: Hashable {
         let docId: String
         let actor: DeviceActor
@@ -456,6 +466,22 @@ extension DocumentStore {
     /// on the same book still yields.
     func overrideYield(docId: String) {
         postureBook.overridden.insert(postureYieldPiece(forDocId: docId) ?? docId)
+    }
+
+    // MARK: - A locked chapter's Edit Anyway (RULING-71)
+
+    /// **Edit Anyway over a locked chapter**: write it in this window, for the
+    /// session, before its history arrives. The editor reloads after this; the
+    /// load mints the opening under `LocalWritePermit.mintingAnyway()`, which
+    /// lifts nothing but a starter that is the one obstacle (R-D).
+    func editAnyway(docId: String) {
+        postureBook.editedAnyway.insert(docId)
+    }
+
+    /// Whether this window chose Edit Anyway over `docId` — the editor's load
+    /// passes it to `loadManuscript(editingAnyway:)`.
+    func isEditingAnyway(docId: String) -> Bool {
+        postureBook.editedAnyway.contains(docId)
     }
 
     // MARK: - The hooks DocumentStore.swift calls

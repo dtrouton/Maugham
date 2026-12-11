@@ -172,16 +172,23 @@ extension Document {
     /// suites that predate the actors keep naming a device directly, and
     /// `TripwireGrepTests.test_noDeviceStringAtAProductionDocumentLoad` is what
     /// keeps production out of that door.
+    ///
+    /// `editingAnyway` is the writer's *Edit Anyway* over a locked chapter
+    /// (RULING-71): the opening is minted under `LocalWritePermit
+    /// .mintingAnyway()`, which lifts only a wait whose one obstacle is the
+    /// starter. Only the editor passes it (`DocumentStore.loadManuscript`).
     public static func load(
         url: URL,
         actor: DeviceActor,
         session: String,
-        presenter: NSFilePresenter?
+        presenter: NSFilePresenter?,
+        editingAnyway: Bool = false
     ) async throws -> Document {
         try await load(
             url: url, device: deviceId(for: actor), session: session,
             presenter: presenter,
-            burstIdle: .seconds(30), burstMax: .seconds(90))
+            burstIdle: .seconds(30), burstMax: .seconds(90),
+            editingAnyway: editingAnyway)
     }
 
     /// The actor's recovery-mode door. Reached only after the strict load has
@@ -207,11 +214,13 @@ extension Document {
         session: String,
         presenter: NSFilePresenter?,
         burstIdle: Duration,
-        burstMax: Duration
+        burstMax: Duration,
+        editingAnyway: Bool = false
     ) async throws -> Document {
         try await load(
             url: url, device: deviceId(for: actor), session: session,
-            presenter: presenter, burstIdle: burstIdle, burstMax: burstMax)
+            presenter: presenter, burstIdle: burstIdle, burstMax: burstMax,
+            editingAnyway: editingAnyway)
     }
 
     /// The device string an actor writes under, read from the SAME
@@ -391,7 +400,8 @@ extension Document {
         session: String,
         presenter: NSFilePresenter?,
         burstIdle: Duration,
-        burstMax: Duration
+        burstMax: Duration,
+        editingAnyway: Bool = false
     ) async throws -> Document {
         // Resolve doc-id by looking up the manifest. For tests + initial
         // setup, fall back to a deterministic id derived from the path.
@@ -426,7 +436,7 @@ extension Document {
         // parallel history over the writer's intact one.
         try OpLogStore.verifyOpsDirectoryListable(in: projectURL)
         let logExists = !OpLogStore.opLogFileURLs(forDocId: docId, in: projectURL).isEmpty
-        let storedBytes = (try? String(contentsOf: url, encoding: .utf8)) ?? ""  // adr-0018-ok: sanctioned manuscript site — stored bytes as bootstrap-import / divergence reference; op log is authoritative
+        let storedBytes = (try? String(contentsOf: url, encoding: .utf8)) ?? ""  // adr-0018-ok: sanctioned manuscript site — stored bytes as bootstrap-import / divergence reference, and the waiting preview (RULING-71); op log is authoritative
         // The held-blank rule (E1) is the format's: `DocumentFormat
         // .preservesHeldBlankLines`, the same question Bootstrap and
         // `setFullText` ask. This parse only gates emptiness (`!parsed.isEmpty`
@@ -485,8 +495,16 @@ extension Document {
         let placement = ManifestPlacement(docId: docId, in: projectURL)
         // `forItsOpening`: only a chapter with no history asks who started it
         // (RULING-71) — one with a history pays nothing more.
-        let writePermit = opStore.localWritePermit(
+        //
+        // **Edit Anyway** (RULING-71): the writer chose to write a locked
+        // chapter before its history arrived. `mintingAnyway()` drops only a
+        // starter that is the ONE thing in the way (R-D) and is this permit
+        // unchanged anywhere else; once the opening is minted the log exists,
+        // `needsBootstrap` is false, and the choice is never consulted again.
+        let askedPermit = opStore.localWritePermit(
             placement: placement, forItsOpening: needsBootstrap)
+        let writePermit = editingAnyway && needsBootstrap
+            ? askedPermit.mintingAnyway() : askedPermit
 
         if needsBootstrap {
             // Spec §4.6. A document with no op log usually means a new or
@@ -510,15 +528,31 @@ extension Document {
             guard writePermit.mayMintOpening else {
                 // WHO the wait is for (fix round 1, M2): where the starter
                 // rule bound and this Mac did not start the piece, it is
-                // waiting for the STARTER's ops — named by the starter's label,
-                // or nobody where the starter is this writer's own other Mac.
-                // Otherwise it is this device's permit that refuses, and the
-                // root (never itself) is who would change that.
+                // waiting for the STARTER's ops — named as the permit placed
+                // them (`LocalWritePermit.starter`, the one classifier), or
+                // nobody where the starter is this writer's own other Mac or
+                // cannot be placed. Otherwise it is this device's permit that
+                // refuses, and the root (never itself) is who would change that.
+                //
+                // **RULING-71: a book nobody is narrowed in shows the chapter,
+                // locked.** Its text is the bytes read above, split as they
+                // were split to decide `needsBootstrap` — no second read, no
+                // `Document`, no id minted. A narrowed book keeps Option A's
+                // wait exactly (no preview, no Edit Anyway).
+                let startedElsewhere = writePermit.startedHere == false
+                let locked: LockedChapter? = {
+                    guard startedElsewhere, !writePermit.somebodyIsNarrowed,
+                          let starter = writePermit.starter else { return nil }
+                    return LockedChapter(
+                        paragraphs: parsed.map(\.text), starter: starter,
+                        mayEditAnyway: writePermit.waitsOnlyForItsStarter)
+                }()
                 throw DocumentLoadError.waitingForPiece(
                     docId: docId,
-                    from: writePermit.startedHere == false
-                        ? Document.starterLabelForWaiting(docId: docId, in: projectURL)
-                        : Document.rootLabelForWaiting(in: projectURL))
+                    from: startedElsewhere
+                        ? Document.starterName(writePermit.starter)
+                        : Document.rootLabelForWaiting(in: projectURL),
+                    locked: locked)
             }
             _ = try await Bootstrap.run(
                 projectURL: projectURL, docId: docId,

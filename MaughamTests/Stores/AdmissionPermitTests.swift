@@ -1192,10 +1192,13 @@ final class AdmissionPermitTests: XCTestCase {
             await minted.close()
             XCTFail("Ada minted an opening in a piece Kit started")
         } catch let error as DocumentLoadError {
+            // RULING-71's one classifier (`LocalWritePermit.starter`): a
+            // starter this register cannot yet place is `.cannotBePlaced`,
+            // which names nobody — the locked chapter's "hasn't arrived yet."
+            // Before it, the Mac's own classifier named Kit by his code.
             XCTAssertEqual(
-                error,
-                .waitingForPiece(docId: item.id, from: DeviceCode.short(kit.author.fingerprint)),
-                "and names Kit's Mac by its code: no label is written for him here yet")
+                error, .waitingForPiece(docId: item.id, from: nil),
+                "a Mac this register cannot place yet is named by nobody")
         }
         XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: item.id, in: projectURL).isEmpty)
     }
@@ -1227,6 +1230,200 @@ final class AdmissionPermitTests: XCTestCase {
             id: target.id, newTitle: "New")
         XCTAssertEqual(outcome.linksLeftIn, ["The Orchard"])
         XCTAssertNotNil(outcome.sentence)
+    }
+
+    // MARK: - RULING-71: the bystanders, in a book nobody is narrowed in
+
+    /// This Mac as the root, and Ada admitted as an author of the WHOLE book:
+    /// a register, and nobody narrowed. The window's two stores are wired to
+    /// each other, as a window wires them.
+    private func aRootAndAda() async throws -> (
+        root: Mac, ada: Mac, rootStore: DocumentStore, project: ProjectStore
+    ) {
+        let rootIds = beThisMac()
+        let root = Mac(
+            identities: rootIds, state: try XCTUnwrap(Document.deviceStateForTesting),
+            cache: cache, memory: memory)
+        let rootStore = try await DocumentStore.open(url: projectURL)
+        let adaIds = LocalIdentities.forTesting(author: .softwareForTesting())
+        _ = try await rootStore.admit(
+            device: adaIds.author.fingerprint, label: "Ada", ownName: "Ada’s Mac",
+            permit: .bookAuthor)
+        XCTAssertFalse(
+            TrustTable.resolve(registry: try registry(), mine: rootIds, joinedRoot: nil)
+                .hasNarrowingPermits,
+            "premise: a register, and nobody narrowed")
+        let ada = Mac(
+            identities: adaIds,
+            state: OpLogDeviceState(
+                fileURL: projectURL.appendingPathComponent("ada-state.json")),
+            cache: RegistryCache(
+                fileURL: projectURL.appendingPathComponent("ada-cache.json"),
+                identity: adaIds.author.fingerprint),
+            memory: AdmissionMemory(
+                fileURL: projectURL.appendingPathComponent("ada-memory.json"),
+                identity: adaIds.author.fingerprint))
+        let project = try await ProjectStore.load(from: projectURL)
+        project.documentStore = rootStore
+        rootStore.projectStore = project
+        return (root, ada, rootStore, project)
+    }
+
+    /// A chapter Ada started whose words' render has reached this Mac and
+    /// whose history has not.
+    private func adasChapter(
+        _ words: String, title: String, ada: Mac, in project: ProjectStore
+    ) async throws -> StructureItem {
+        let item = try await project.addStructureItem(
+            parentId: nil, title: title, kind: .document(.markdown))
+        try Data(words.utf8).write(
+            to: projectURL.appendingPathComponent(try XCTUnwrap(item.path)))
+        project.manifest.structure = TreeWalk.mutate(
+            id: item.id, in: project.manifest.structure
+        ) { var node = $0; node.startedBy = ada.identities.author.deviceId; return node }
+        try await project.saveManifest()
+        return try XCTUnwrap(TreeWalk.find(id: item.id, in: project.manifest.structure))
+    }
+
+    /// **Edit Anyway is remembered per window, per chapter, for the session**
+    /// — and is not the starter yield's override, which is another question.
+    func test_editAnywayIsRememberedPerWindowAndApartFromTheYieldOverride() async throws {
+        let (_, _, rootStore, _) = try await aRootAndAda()
+        let otherWindow = try await DocumentStore.open(url: projectURL)
+        XCTAssertFalse(rootStore.isEditingAnyway(docId: "ch-1"))
+        rootStore.editAnyway(docId: "ch-1")
+        XCTAssertTrue(rootStore.isEditingAnyway(docId: "ch-1"))
+        XCTAssertFalse(rootStore.isEditingAnyway(docId: "ch-2"), "per chapter")
+        XCTAssertFalse(otherWindow.isEditingAnyway(docId: "ch-1"), "per window")
+        XCTAssertTrue(rootStore.postureBook.overridden.isEmpty,
+                      "the yield's override is untouched: a different set")
+        await otherWindow.close()
+    }
+
+    /// **The editor's door, with and without Edit Anyway** — through
+    /// `DocumentStore.loadManuscript`, the one door (tripwire 59): without it
+    /// the locked chapter waits with its text; with it the opening is minted
+    /// on this Mac.
+    func test_theLoadDoorWaitsWithTheTextAndEditAnywayMints() async throws {
+        let (_, ada, rootStore, project) = try await aRootAndAda()
+        let chapter = try await adasChapter(
+            "Ada's opening line.\n", title: "Ada's", ada: ada, in: project)
+        let path = try XCTUnwrap(chapter.path)
+        let url = projectURL.appendingPathComponent(path)
+        do {
+            _ = try await DocumentStore.loadManuscript(
+                path: path, url: url, actor: .author, session: "s",
+                presenter: nil, through: rootStore)
+            XCTFail("Ada started it: it waits for her history")
+        } catch let error as DocumentLoadError {
+            guard case .waitingForPiece(_, "Ada", let locked?) = error else {
+                return XCTFail("a locked chapter waiting for Ada: \(error)")
+            }
+            XCTAssertEqual(locked.paragraphs, ["Ada's opening line."])
+            XCTAssertTrue(locked.mayEditAnyway)
+        }
+        XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: chapter.id, in: projectURL).isEmpty)
+
+        rootStore.editAnyway(docId: chapter.id)
+        let doc = try await DocumentStore.loadManuscript(
+            path: path, url: url, actor: .author, session: "s2", presenter: nil,
+            editingAnyway: rootStore.isEditingAnyway(docId: chapter.id),
+            through: rootStore)
+        XCTAssertTrue(doc.displayText.contains("Ada's opening line."))
+        XCTAssertEqual(doc.opLogSnapshot.first?.kind, .bootstrap)
+        await doc.close()
+    }
+
+    /// **The rename sweep names a locked chapter and mints nothing** — its
+    /// pre-check falls through to the load for an empty derived body, and the
+    /// load now waits rather than bootstrapping the copy Ada's history will
+    /// meet.
+    func test_inAnUnNarrowedBookTheRenameSweepNamesALockedChapterAndMintsNothing()
+        async throws
+    {
+        let (_, ada, _, project) = try await aRootAndAda()
+        let target = try await project.addStructureItem(
+            parentId: nil, title: "Old", kind: .document(.markdown))
+        let chapter = try await adasChapter(
+            "See [[Old]].\n", title: "Ada's", ada: ada, in: project)
+
+        let outcome = try await project.renameStructureItem(id: target.id, newTitle: "New")
+        XCTAssertEqual(outcome.linksLeftIn, ["Ada's"])
+        XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: chapter.id, in: projectURL).isEmpty,
+                      "nothing minted")
+    }
+
+    /// **Replace refuses a locked chapter** and mints nothing.
+    func test_inAnUnNarrowedBookReplaceRefusesALockedChapter() async throws {
+        let (_, ada, _, project) = try await aRootAndAda()
+        let chapter = try await adasChapter(
+            "A line to replace.\n", title: "Ada's", ada: ada, in: project)
+        do {
+            let held = try await project.openManuscriptForWriting(
+                path: try XCTUnwrap(chapter.path), title: chapter.title, session: "replace")
+            await held.release()
+            XCTFail("a locked chapter is not Replace's to write")
+        } catch let refused as ProjectStore.ManuscriptReplaceRefused {
+            XCTAssertEqual(refused.titles, ["Ada's"])
+        }
+        XCTAssertTrue(OpLogStore.opLogFileURLs(forDocId: chapter.id, in: projectURL).isEmpty)
+    }
+
+    /// **A copy still mints its opening at creation** (`mintOpenings`): this
+    /// Mac started it, so the starter rule lets it mint, and Ada's Mac opens
+    /// it straight away.
+    func test_inAnUnNarrowedBookACopyStillMintsItsOpeningAtCreation() async throws {
+        let (_, ada, _, project) = try await aRootAndAda()
+        let source = try await project.addStructureItem(
+            parentId: nil, title: "Mine", kind: .document(.markdown))
+        try Data("Words to copy.\n".utf8)
+            .write(to: projectURL.appendingPathComponent(try XCTUnwrap(source.path)))
+        let copy = try await project.duplicateStructureItem(id: source.id)
+        XCTAssertFalse(OpLogStore.opLogFileURLs(forDocId: copy.id, in: projectURL).isEmpty,
+                       "minted at creation, on the starter's Mac")
+        be(ada)
+        let onAdas = try await load(
+            projectURL.appendingPathComponent(try XCTUnwrap(copy.path)), session: "ada")
+        XCTAssertTrue(onAdas.displayText.contains("Words to copy."))
+        await onAdas.close()
+    }
+
+    /// **A restored chapter renders from its history** (`renderRestoredPiece`):
+    /// a piece removed elsewhere is one whose history is here, so its load has
+    /// no opening in question and nothing waits — even where Ada started it.
+    func test_inAnUnNarrowedBookARestoredChapterRendersFromItsHistory() async throws {
+        let (root, ada, rootStore, project) = try await aRootAndAda()
+        let chapter = try await adasChapter(
+            "Ada's kept words.\n", title: "Ada's", ada: ada, in: project)
+        let path = try XCTUnwrap(chapter.path)
+        be(ada)
+        let onAdas = try await load(projectURL.appendingPathComponent(path), session: "ada")
+        await onAdas.close()
+        be(root)
+
+        // An older build's outline without it, adopted by this window.
+        var stale = project.manifest
+        stale.structure = TreeWalk.remove(id: chapter.id, in: stale.structure)
+        try ProjectManifest.makeEncoder().encode(stale).write(to: manifestURL, options: [.atomic])
+        rootStore.presenterDidChangeSubitem(at: manifestURL)
+        XCTAssertNil(TreeWalk.find(id: chapter.id, in: project.manifest.structure))
+        try? FileManager.default.removeItem(at: projectURL.appendingPathComponent(path))
+
+        await project.refreshRemovedElsewhere()
+        try await project.restoreRemovedElsewhere(id: chapter.id)
+        let restored = try XCTUnwrap(TreeWalk.find(id: chapter.id, in: project.manifest.structure))
+        let rendered = try String(
+            contentsOf: projectURL.appendingPathComponent(try XCTUnwrap(restored.path)),
+            encoding: .utf8)
+        XCTAssertTrue(rendered.contains("Ada's kept words."), "rendered from her history")
+        let rootsFiles = OpLogStore.opLogFileURLs(forDocId: chapter.id, in: projectURL)
+            .filter { $0.lastPathComponent.contains(root.identities.author.slug.raw) }
+        for file in rootsFiles {
+            XCTAssertFalse(
+                try String(decoding: Data(contentsOf: file), as: UTF8.self)
+                    .contains("\"bootstrap\""),
+                "this Mac minted no opening of its own")
+        }
     }
 
     /// **A narrowed author duplicating her own piece mints the copy's opening

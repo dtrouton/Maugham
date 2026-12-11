@@ -12704,12 +12704,21 @@ final class TripwireGrepTests: XCTestCase {
 
     static func postureAskExcludeLine(_ line: String) -> Bool {
         if admissionExcludeLine(line) { return true }
-        guard postureDoorAccessors.contains(where: { line.contains($0) }) else { return false }
-        let rest = postureDoorAccessors.reduce(line) {
+        let strippable = postureDoorAccessors + postureAnswerValueNames
+        guard strippable.contains(where: { line.contains($0) }) else { return false }
+        let rest = strippable.reduce(line) {
             $0.replacingOccurrences(of: $1, with: "")
         }
         return !postureAskPatterns.contains(where: { rest.contains($0) })
     }
+
+    /// **A value an answer is spelled in is not an ask** (RULING-71, told,
+    /// not silent P5 Task 2): `LocalWritePermit.Starter` is who started a
+    /// chapter, as the permit already placed them — the locked chapter's
+    /// sentence reads it off the refusing load's error. Naming the type asks
+    /// no table and builds no posture; it is stripped like the door's
+    /// accessors, so a real ask on the same line is still caught.
+    static let postureAnswerValueNames = ["LocalWritePermit.Starter"]
 
     /// Component A — the sharing-role posture P3c retires. Allowed nowhere.
     static let componentAPatterns = [
@@ -12782,6 +12791,8 @@ final class TripwireGrepTests: XCTestCase {
         let smuggledToo = store.translationPosture(forDocId: id).yieldingTo ?? Posture(permit)
         let actedToo = await store.settledTranslationPosture(forDocId: id).allows(.translate)
         let smuggledThree = await store.settledTranslationPosture(forDocId: id) ?? Posture(permit)
+        let who: LocalWritePermit.Starter = .thisDevice
+        let whoAndABuilder: LocalWritePermit.Starter? = LocalWritePermit.unrestricted.starter
         """.write(to: tmp.appendingPathComponent("ASecondPostureTable.swift"),
                   atomically: true, encoding: .utf8)
 
@@ -12795,12 +12806,18 @@ final class TripwireGrepTests: XCTestCase {
         }
 
         let planted = try hits()
-        XCTAssertEqual(planted.ask.count, 12,
+        XCTAssertEqual(planted.ask.count, 13,
             "Self-check: each of the nine ask spellings is caught, plus a real "
-            + "one beside each of the door's three accessors, and neither the comment, "
+            + "one beside each of the door's three accessors and beside the "
+            + "`Starter` value, and neither the comment, "
             + "the posture's own `allows`, `settledPosture(`, "
-            + "`translationPosture(` nor `settledTranslationPosture(` alone. Caught:\n"
+            + "`translationPosture(`, `settledTranslationPosture(` nor "
+            + "`LocalWritePermit.Starter` alone. Caught:\n"
             + planted.ask.joined(separator: "\n"))
+        XCTAssertFalse(planted.ask.contains(where: { $0.contains("let who:") }),
+            "naming the answer's value type is not an ask (RULING-71)")
+        XCTAssertTrue(planted.ask.contains(where: { $0.contains("let whoAndABuilder") }),
+            "a permit built beside it is still caught")
         XCTAssertFalse(planted.ask.contains(where: { $0.contains("let fine") }))
         XCTAssertFalse(planted.ask.contains(where: { $0.contains("let acted") }),
             "the acting door is an ask (P3c Task 3)")
@@ -12822,7 +12839,7 @@ final class TripwireGrepTests: XCTestCase {
         try fm.moveItem(at: tmp.appendingPathComponent("ASecondPostureTable.swift"),
                         to: tmp.appendingPathComponent("Document+Waiting.swift"))
         let asASite = try hits()
-        XCTAssertEqual(asASite.ask.count, 11,
+        XCTAssertEqual(asASite.ask.count, 12,
             "Self-check: Document+Waiting.swift is admitted `localWritePermit` "
             + "alone. Caught:\n" + asASite.ask.joined(separator: "\n"))
         XCTAssertFalse(asASite.ask.contains(where: { $0.contains("let asked") }))
@@ -12833,7 +12850,7 @@ final class TripwireGrepTests: XCTestCase {
         try fm.moveItem(at: tmp.appendingPathComponent("Document+Waiting.swift"),
                         to: tmp.appendingPathComponent("TranslationWritePipeline.swift"))
         let asThePipeline = try hits()
-        XCTAssertEqual(asThePipeline.ask.count, 12,
+        XCTAssertEqual(asThePipeline.ask.count, 13,
             "Self-check: TranslationWritePipeline.swift is admitted no spelling. "
             + "Caught:\n" + asThePipeline.ask.joined(separator: "\n"))
         XCTAssertTrue(asThePipeline.ask.contains(where: { $0.contains("let mine") }),
@@ -12845,7 +12862,7 @@ final class TripwireGrepTests: XCTestCase {
         try fm.moveItem(at: tmp.appendingPathComponent("TranslationWritePipeline.swift"),
                         to: tmp.appendingPathComponent("RulingPerformer.swift"))
         let asThePerformer = try hits()
-        XCTAssertEqual(asThePerformer.ask.count, 12,
+        XCTAssertEqual(asThePerformer.ask.count, 13,
             "Self-check: RulingPerformer.swift is admitted no spelling. Caught:\n"
             + asThePerformer.ask.joined(separator: "\n"))
 
@@ -12855,7 +12872,7 @@ final class TripwireGrepTests: XCTestCase {
         try fm.moveItem(at: tmp.appendingPathComponent("RulingPerformer.swift"),
                         to: tmp.appendingPathComponent("PhonePosture.swift"))
         let asThePhone = try hits()
-        XCTAssertEqual(asThePhone.ask.count, 11,
+        XCTAssertEqual(asThePhone.ask.count, 12,
             "Self-check: PhonePosture.swift is admitted `Posture.settling` "
             + "alone. Caught:\n" + asThePhone.ask.joined(separator: "\n"))
         XCTAssertFalse(asThePhone.ask.contains(where: { $0.contains("let undecided") }))

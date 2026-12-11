@@ -2156,6 +2156,7 @@ public final class DocumentStore {
     static func loadManuscript(
         path: String, title: String? = nil, url: URL, actor: DeviceActor, session: String,
         presenter: NSFilePresenter?, recovery: DocumentRecoveryMode? = nil,
+        editingAnyway: Bool = false,
         through store: DocumentStore?
     ) async throws -> Document {
         if let store, store.isWithdrawnForPromotion(path: path) {
@@ -2167,8 +2168,12 @@ public final class DocumentStore {
             doc = try await Document.load(url: url, actor: actor, session: session,
                                           presenter: presenter, recovery: recovery)
         } else {
+            // `editingAnyway`: the writer's Edit Anyway over a locked chapter
+            // (RULING-71, `DocumentStore.editAnyway(docId:)`). Only the editor
+            // passes it; every other caller waits as before.
             doc = try await Document.load(url: url, actor: actor, session: session,
-                                          presenter: presenter)
+                                          presenter: presenter,
+                                          editingAnyway: editingAnyway)
         }
         guard let store else { return doc }
         if store.isWithdrawnForPromotion(path: path)

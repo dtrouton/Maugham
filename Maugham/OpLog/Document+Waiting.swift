@@ -20,17 +20,62 @@ import MaughamCore
 /// notice is posted, no recovery ladder is offered, and the pane says what is
 /// happening rather than what went wrong.
 ///
-/// **It reads nothing from the `.md`** (tripwire 20). There is no truth there
-/// to show: the file on disk is a derived render of a history this device has
-/// not got.
+/// **It reads nothing from the `.md` as truth** (tripwire 20): the file on
+/// disk is a derived render of a history this device has not got. The one
+/// thing it carries from those bytes is RULING-71's preview (`LockedChapter`),
+/// taken from the load's one sanctioned read and drawn read-only — never a
+/// `Document`, never an annotation target, never a word to Claude.
 public enum DocumentLoadError: Error, Equatable {
     /// This device may not mint this piece's opening, and the piece has no
-    /// history here yet. `from` names who the wait is for: the STARTER's label
-    /// where the piece records a starter and this Mac is not it (P3c plan 2,
-    /// Option A), else the root that would add it to this device's pieces —
-    /// or nobody, where the register cannot name one, where the starter is
-    /// this writer's own other device, and on the root's own Mac.
-    case waitingForPiece(docId: String, from: String?)
+    /// history here yet. `from` names who the wait is for: the STARTER's name
+    /// as the permit places it (`LocalWritePermit.starter`) where the piece
+    /// records a starter and this Mac is not it (P3c plan 2, Option A), else
+    /// the root that would add it to this device's pieces — or nobody, where
+    /// the register cannot name one, where the starter is this writer's own
+    /// other device, and on the root's own Mac.
+    ///
+    /// `locked` is RULING-71's chapter: in a book with a register that nobody
+    /// is narrowed in, a chapter another device started whose history has not
+    /// arrived. Nil everywhere else — a narrowed book keeps Option A's wait,
+    /// its sentences and no way past it.
+    case waitingForPiece(docId: String, from: String?, locked: LockedChapter? = nil)
+
+    /// Whether the pane may offer *Edit Anyway* (R-D): only over a locked
+    /// chapter whose starter is the one thing in the way.
+    public var mayEditAnyway: Bool {
+        guard case .waitingForPiece(_, _, let locked) = self else { return false }
+        return locked?.mayEditAnyway ?? false
+    }
+}
+
+/// **What a locked chapter shows, and who it waits for** (RULING-71).
+///
+/// `paragraphs` is the `.md`'s text, split as the load already split it
+/// (`ParagraphParser`), shown as plain paragraphs under the sentence — a
+/// preview, never truth. **Its own descriptions never print the words**, so an
+/// error interpolated into a log line or an MCP payload's fallback cannot carry
+/// the writer's text out of the pane.
+public struct LockedChapter: Equatable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible {
+    public let paragraphs: [String]
+    /// Who started the chapter, as the permit placed them — the sentence's
+    /// one input (`Document.lockedSentence`), so the Mac keeps no classifier
+    /// of its own.
+    public let starter: LocalWritePermit.Starter
+    /// `LocalWritePermit.waitsOnlyForItsStarter`, asked by the refusing load.
+    public let mayEditAnyway: Bool
+
+    public init(paragraphs: [String], starter: LocalWritePermit.Starter, mayEditAnyway: Bool) {
+        self.paragraphs = paragraphs
+        self.starter = starter
+        self.mayEditAnyway = mayEditAnyway
+    }
+
+    public var description: String {
+        "LockedChapter(\(paragraphs.count) paragraphs, starter: \(starter), "
+            + "mayEditAnyway: \(mayEditAnyway))"
+    }
+    public var debugDescription: String { description }
 }
 
 extension DocumentLoadError: LocalizedError {
@@ -38,7 +83,10 @@ extension DocumentLoadError: LocalizedError {
         switch self {
         // Claude's and the logs' copy, where the project's kind is not to
         // hand; the pane says the project's word (`waitingSentence(noun:)`).
-        case .waitingForPiece(_, let root):
+        // Never the locked chapter's words.
+        case .waitingForPiece(_, _, let locked?):
+            return Document.lockedSentence(starter: locked.starter, noun: .piece)
+        case .waitingForPiece(_, let root, nil):
             return Document.arrivalSentence(root: root, noun: .piece)
         }
     }
@@ -99,7 +147,12 @@ extension Document {
     internal static func waitingSentence(
         _ error: DocumentLoadError, docId: String, in projectURL: URL, noun: PieceNoun
     ) -> String {
-        guard case .waitingForPiece(_, let root) = error else {
+        // RULING-71's locked chapter carries its own answer — who started it,
+        // as the refusing load's permit placed them — so it asks nothing more.
+        if case .waitingForPiece(_, _, let locked?) = error {
+            return lockedSentence(starter: locked.starter, noun: noun)
+        }
+        guard case .waitingForPiece(_, let root, _) = error else {
             return error.localizedDescription
         }
         let opStore = OpLogStore(
@@ -127,33 +180,31 @@ extension Document {
         return Self.waitingToBeToldItIsYours(root: root, noun: noun)
     }
 
-    /// **The label of the Mac that started `docId`, for the waiting sentence**
-    /// (fix round 1, M2) — or nil where the starter is this writer's own other
-    /// device (she is not waiting for anybody) or this register cannot name
-    /// it. Only ever called on the refusing path, where the starter rule bound
-    /// and this Mac did not start the piece.
-    internal static func starterLabelForWaiting(
-        docId: String, in projectURL: URL
-    ) -> String? {
-        starterLabel(
-            ofPiece: docId, in: projectURL,
-            identities: loadIdentities, cache: loadRegistryCache)
+    /// **Who the wait is for, named from the permit's own placing of the
+    /// starter** (fix round 1, M2; RULING-71) — the label of somebody else,
+    /// or nil where the starter is this writer's own other device (she is not
+    /// waiting for anybody) or this register cannot place it. One classifier:
+    /// `LocalWritePermit.starter`, never a second reading of the register here.
+    nonisolated static func starterName(_ starter: LocalWritePermit.Starter?) -> String? {
+        guard case .somebodyElse(let name)? = starter else { return nil }
+        return name
     }
 
-    nonisolated static func starterLabel(
-        ofPiece docId: String, in projectURL: URL,
-        identities: LocalIdentities, cache: RegistryCache
-    ) -> String? {
-        guard let starter = OpLogStore.startedBy(ofPiece: docId, in: projectURL),
-              let registry = try? TrustResolution.verifiedRegistry(
-                projectURL: projectURL, cache: cache) else { return nil }
-        let table = TrustTable.resolve(
-            registry: registry, mine: identities,
-            joinedRoot: cache.joinedRoot(for: projectURL))
-        guard table.starter(ofPieceStartedBy: starter) == .somebodyElse else {
-            return nil
+    /// **RULING-71's words for a locked chapter**, in the project's word:
+    /// "This chapter's history hasn't arrived from your other device yet." —
+    /// from a named somebody else, or from nobody this Mac can place.
+    nonisolated static func lockedSentence(
+        starter: LocalWritePermit.Starter, noun: PieceNoun
+    ) -> String {
+        let opening = "This \(noun.singular)'s history hasn't arrived"
+        switch starter {
+        case .anotherOfThisWritersDevices:
+            return opening + " from your other device yet."
+        case .somebodyElse(let name?):
+            return opening + " from \(name) yet."
+        case .somebodyElse(nil), .cannotBePlaced, .thisDevice:
+            return opening + " yet."
         }
-        return table.label(forDeviceSlug: DeviceSlug.make(from: starter).raw)
     }
 
     /// **Denver's words for a piece that is not hers yet** (P3c plan 2,
