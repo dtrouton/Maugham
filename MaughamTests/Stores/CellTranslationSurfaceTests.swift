@@ -134,6 +134,10 @@ final class CellTranslationSurfaceTests: CellTranslationBookTestCase {
         let (ds, store, figureId) = try await openBook()
         let t = try await table(store, figureId)
         defer { withExtendedLifetime(ds) {} }   // the store holds its DocumentStore weakly
+        // A real orphan (the purge derives again, so a live cell would be skipped).
+        let host = try await ds.openFigure(figureId: figureId)
+        try await host.setCell(Cell(content: .value(.number(5))), at: labels(t).rent)
+        await ds.awaitOpenFigureRenderForTesting()
         let orphan = TranslationCellRows.OrphanRow(id: "x", address: "A2", text: "Alquiler", key: labels(t).rent)
         var notices: [String] = []
         let token = NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription

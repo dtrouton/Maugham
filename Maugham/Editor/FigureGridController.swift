@@ -1128,8 +1128,7 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
     private func reopenDrifted(_ text: String, at cell: CellKey, _ error: FormulaParseError) {
         syncFromHost()
         // A grid turned read-only meanwhile reopens nothing (review M5).
-        if !isFolded, mode.readOnlyReason == nil, case .idle = model.edit,
-           values.table.rowIndex(of: cell.row) != nil, values.table.columnIndex(of: cell.column) != nil {
+        if gridIsFree(for: cell) {
             editSource = .cell
             reopen(text, at: cell, error)
             return
@@ -1150,14 +1149,20 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
             return
         }
         syncFromHost()
-        if !isFolded, mode.readOnlyReason == nil, case .idle = model.edit,
-           values.table.rowIndex(of: cell.row) != nil, values.table.columnIndex(of: cell.column) != nil {
+        if gridIsFree(for: cell) {
             editSource = .cell
             execute(model.reopenEdit(cell: cell, text: text))
             bars.showError(why)
             return
         }
         sayUnwritten(text, at: cell, in: table, why)
+    }
+
+    /// Whether a typed cell may open again: the grid is idle, unfolded, not
+    /// read-only, and the cell is still in the table.
+    private func gridIsFree(for cell: CellKey) -> Bool {
+        !isFolded && mode.readOnlyReason == nil && model.edit == .idle
+            && values.table.rowIndex(of: cell.row) != nil && values.table.columnIndex(of: cell.column) != nil
     }
 
     private static func sentenceWithoutStop(_ sentence: String) -> String {

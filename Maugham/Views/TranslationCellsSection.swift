@@ -95,8 +95,13 @@ enum TranslationCellRows {
         let asked = Set(orphans.compactMap(\.key))
         guard !asked.isEmpty else { return nil }
         do {
+            try TranslationWritePipeline.validate(language: language)   // a refusal is said even when nothing is left to delete
             guard let read = try await documentStore.figureCellTranslations(
-                figureId: figureId, languages: [language])?[language] else { return nil }
+                figureId: figureId, languages: [language])?[language] else {
+                let sentence = "Nothing to remove: this table is in Research, or gone."
+                MaughamEvent.postNotice(sentence, projectURL: projectURL)
+                return sentence
+            }
             let stillOrphaned = Set(orphanRows(read.derived, table: read.table).compactMap(\.key))
             let entries = asked.intersection(stillOrphaned)
                 .sorted { FigureCellTranslationKey.paragraphId(for: $0) < FigureCellTranslationKey.paragraphId(for: $1) }
