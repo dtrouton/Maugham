@@ -1,6 +1,6 @@
 # OpLog — area guide
 
-The manuscript op log, Mac side: the `Document` that appends paragraph-level ops to a per-device, chained, sealed JSONL stream under `.maugham/ops/`; the derivation of text and order from it; the clean `.md` render; checkpoints, rewind and partial restore; the cross-Mac merge; task anchors; and the load seam where the signed op log's register, permits and posture meet the editor. **The op log is the source of truth, and every manuscript load goes through `Document.load`.** The area carries tripwires 17, 20, 23, 24, 35–53 and 56. Why and history: `docs/history/oplog.md`.
+The manuscript op log, Mac side: the `Document` that appends paragraph-level ops to a per-device, chained, sealed JSONL stream under `.maugham/ops/`; the derivation of text and order from it; the clean `.md` render; checkpoints, rewind and partial restore; the cross-Mac merge; task anchors; and the load seam where the signed op log's register, permits and posture meet the editor. **The op log is the source of truth, and every manuscript load goes through `Document.load`.** The area carries tripwires 17, 20, 23, 24, 35–53 and 56.
 
 ## Map
 
@@ -75,10 +75,10 @@ Every file in `Maugham/OpLog/` appears once.
 - **A merge flushes nothing first; bursts wait for it.** Pending text stands over it, rebased (`rebasedOrder`), its `prior` kept.
 - **A same-opId pair with divergent payloads is a corruption signal.** The merge picks a deterministic survivor.
 - **A pipe table is one paragraph, so two devices' edits to it collide whole-table** (ADR 0033 §4). A table figure merges per cell.
-- **`Op.at` is display-only**: resolve by opId, never by a wall-clock comparison in merge or derive.
+- **`Op.at` is display-only**: resolve by opId, never by wall-clock comparison in merge or derive.
 - **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`Op.currentOrderRule`); witnesses come from `Document.removals`, the one door. Bursts carry `sequence` only after an ordering change.
 - **Of two edits to one paragraph one stands; the other is a Maugham note, not an `Annotation`** (RULING-70, the told rule): never add one to `annotations()`. `ToldNotSilentPropertyTests` checks RULING-69.
-- **First bootstrap wins** the order; later ones' changes are kept, aliased onto originals in a step-2 log (`ReMintPlan`, ADR 0019; RULING-72: words only).
+- **First bootstrap wins** the order; later ones' changes are kept, aliased onto originals in a step-2 log (`ReMintPlan`, ADR 0019; RULING-72: words only); an unmatched copy's removal is `exact`.
 
 ### Typing, the pending file and close
 - **Don't bypass `PendingBuffer`**. The pending file carries the live `sequence`.
