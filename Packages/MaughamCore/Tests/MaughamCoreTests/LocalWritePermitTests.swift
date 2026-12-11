@@ -201,6 +201,38 @@ final class LocalWritePermitTests: XCTestCase {
             "a reviewer named as a starter mints nothing")
     }
 
+    /// **Edit Anyway is offered exactly where the starter is the one thing in
+    /// the way** (RULING-71, R-D): this Mac did not start the piece, it may
+    /// write the opening, and nobody in the book is narrowed. `mintingAnyway`
+    /// mints there and is the identity everywhere else.
+    func test_editAnywayIsTheStartersOnlyObstacleAndNothingElse() {
+        func value(
+            _ permit: Permit, here: Bool?, narrowed: Bool = false
+        ) -> LocalWritePermit {
+            LocalWritePermit(
+                permit: permit, actor: .author, documentClass: .piece("p2"),
+                startedHere: here,
+                starter: here.map { $0 ? .thisDevice : .anotherOfThisWritersDevices },
+                somebodyIsNarrowed: narrowed)
+        }
+        let waits = value(.bookAuthor, here: false)
+        XCTAssertTrue(waits.waitsOnlyForItsStarter)
+        XCTAssertFalse(waits.mayMintOpening)
+        XCTAssertTrue(waits.mintingAnyway().mayMintOpening)
+        XCTAssertNil(waits.mintingAnyway().starter)
+
+        for other in [
+            value(.bookAuthor, here: true),
+            value(.bookAuthor, here: nil),
+            value(.bookAuthor, here: false, narrowed: true),
+            value(.reviewer, here: false),
+            value(.author(.pieces(["p1"])), here: false),
+        ] {
+            XCTAssertFalse(other.waitsOnlyForItsStarter, "\(other)")
+            XCTAssertEqual(other.mintingAnyway(), other, "\(other)")
+        }
+    }
+
     /// **The arm widens manuscript text signed by her own hand, and nothing
     /// else** — every kind, every key, against the plain table. A disposition,
     /// a checkpoint, a task or a translation in her unclaimed piece is exactly

@@ -202,15 +202,19 @@ public final class OpLogStore {
     }
 
     /// The same question through ONE manifest read — the class and the
-    /// starter both from `placement` (P3 plan 3 Task 6). Forwards to
+    /// starter both from `placement` (P3 plan 3 Task 6). `forItsOpening` is
+    /// the load's word that the chapter has no history, so its opening is in
+    /// question and the starter binds in every book with a register
+    /// (RULING-71); every other ask leaves it false and pays nothing more. Forwards to
     /// `LocalWritePermitBuilder.permit(as:placement:table:in:)`, which carries
     /// the rule.
     public func localWritePermit(
         as actor: DeviceActor = .author,
-        placement: ManifestPlacement
+        placement: ManifestPlacement,
+        forItsOpening: Bool = false
     ) -> LocalWritePermit {
         LocalWritePermitBuilder.permit(
-            as: actor, placement: placement,
+            as: actor, placement: placement, forItsOpening: forItsOpening,
             table: registerTable(), in: projectURL)
     }
 
@@ -237,10 +241,12 @@ public final class OpLogStore {
     public func localWritePermit(
         as actor: DeviceActor = .author,
         documentClass: () -> DocumentClass,
-        startedBy: ((String) -> String?)? = nil
+        startedBy: ((String) -> String?)? = nil,
+        forItsOpening: Bool = false
     ) -> LocalWritePermit {
         LocalWritePermitBuilder.permit(
             as: actor, documentClass: documentClass, startedBy: startedBy,
+            forItsOpening: forItsOpening,
             table: registerTable(), in: projectURL)
     }
 

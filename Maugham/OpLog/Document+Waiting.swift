@@ -105,8 +105,10 @@ extension Document {
         let opStore = OpLogStore(
             projectURL: projectURL, identities: loadIdentities,
             state: loadDeviceState, cache: loadRegistryCache)
+        // The refusing load asked about the opening, so this asks the same.
         let permit = opStore.localWritePermit(
-            placement: ManifestPlacement(docId: docId, in: projectURL))
+            placement: ManifestPlacement(docId: docId, in: projectURL),
+            forItsOpening: true)
         guard permit.permit.mayStartAPieceOfTheirOwn else {
             return arrivalSentence(root: root, noun: noun)
         }

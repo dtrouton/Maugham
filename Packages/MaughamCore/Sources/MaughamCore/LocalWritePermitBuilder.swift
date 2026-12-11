@@ -28,6 +28,7 @@ public enum LocalWritePermitBuilder {
     static func permit(
         as actor: DeviceActor,
         placement: ManifestPlacement,
+        forItsOpening: Bool = false,
         table: TrustTable?,
         in projectURL: URL
     ) -> LocalWritePermit {
@@ -36,6 +37,7 @@ public enum LocalWritePermitBuilder {
             documentClass: { placement.documentClass },
             startedBy: { placement.startedBy(ofPiece: $0) },
             figuresOfPiece: { placement.figureIds(ofPiece: $0) },
+            forItsOpening: forItsOpening,
             table: table, in: projectURL)
     }
 
@@ -57,13 +59,22 @@ public enum LocalWritePermitBuilder {
     /// answers the starter for a piece id; nil reads it off the manifest on
     /// disk, and a caller holding a live manifest passes its own. It is asked
     /// only in a narrowed book and only for a piece, so a book that has
-    /// narrowed nobody — every book on disk before P3 — pays for none of it
-    /// and answers exactly as before.
+    /// narrowed nobody pays for none of it unless the caller asks about the
+    /// piece's OPENING.
+    ///
+    /// **And in every book with a register, where the opening is asked**
+    /// (RULING-71): `forItsOpening` is the load's word that the chapter has
+    /// no history, so minting its opening is the question. There the starter
+    /// binds whether or not anybody is narrowed — a chapter another device
+    /// started waits for its history rather than minting a second copy. Only
+    /// then is the class and the starter read, so a chapter with a history,
+    /// and every posture a surface asks, costs what it did.
     static func permit(
         as actor: DeviceActor,
         documentClass: () -> DocumentClass,
         startedBy: ((String) -> String?)?,
         figuresOfPiece: ((String) -> [String])? = nil,
+        forItsOpening: Bool = false,
         table: TrustTable?,
         in projectURL: URL
     ) -> LocalWritePermit {
@@ -76,11 +87,28 @@ public enum LocalWritePermitBuilder {
         // `table` is that answer, asked by the door (`OpLogStore.registerTable`).
         let permit = table.map(\.myTimeline.current) ?? .bookAuthor
         guard let table, table.hasNarrowingPermits else {
-            if LocalWritePermit.answersWithoutTheClass(permit, as: actor) {
-                return LocalWritePermit(permit: permit, actor: actor, documentClass: nil)
-            }
+            // The class is resolved only where an answer turns on it: the
+            // actor's row, or the opening's starter question below.
+            let rowNeedsTheClass = !LocalWritePermit.answersWithoutTheClass(permit, as: actor)
+            let asksTheStarter = forItsOpening && table != nil
+            let resolved = rowNeedsTheClass || asksTheStarter ? documentClass() : nil
+            let carried = rowNeedsTheClass ? resolved : nil
+            // **RULING-71: the starter binds in every book with a register,
+            // for the opening.** A book with no register has nothing to place
+            // a starter against and keeps today's rule.
+            let starter: LocalWritePermit.Starter? = {
+                guard let table, forItsOpening, let cls = resolved,
+                      case .piece(let piece) = cls,
+                      let starterId = (startedBy ?? {
+                          ManifestPlacement(docId: $0, in: projectURL).startedBy(ofPiece: $0)
+                      })(piece)
+                else { return nil }
+                return placed(starterId, in: table)
+            }()
             return LocalWritePermit(
-                permit: permit, actor: actor, documentClass: documentClass())
+                permit: permit, actor: actor, documentClass: carried,
+                startedHere: starter.map { $0 == .thisDevice },
+                starter: starter)
         }
         // **A narrowed book: the starter rule binds** — the root's Mac too
         // (OA-2), which is why the class is resolved here even under a permit
@@ -96,7 +124,8 @@ public enum LocalWritePermitBuilder {
         guard let piece = Permit.startersPiece(of: cls),
               let starterId = (startedBy ?? { onDisk?.startedBy(ofPiece: $0) })(piece)
         else {
-            return LocalWritePermit(permit: permit, actor: actor, documentClass: cls)
+            return LocalWritePermit(
+                permit: permit, actor: actor, documentClass: cls, somebodyIsNarrowed: true)
         }
         // **A starter that is GONE binds nothing** (Rulings L (b), M, N): a
         // device the register shows revoked or retired will never mint this
@@ -104,7 +133,8 @@ public enum LocalWritePermitBuilder {
         // unopenable. Every other starter — unknown, a stranger, another
         // root's member, a Mac on no chain — binds: this Mac waits.
         guard table.starterStanding(starterId) != .gone else {
-            return LocalWritePermit(permit: permit, actor: actor, documentClass: cls)
+            return LocalWritePermit(
+                permit: permit, actor: actor, documentClass: cls, somebodyIsNarrowed: true)
         }
         let starter = table.starter(ofPieceStartedBy: starterId)
         // A figure edit claims the piece as a text edit does (ruling R-D4):
@@ -146,15 +176,38 @@ public enum LocalWritePermitBuilder {
         // `startedHere` is about the piece's OPENING (`mayMintOpening`), and a
         // figure has none — its load emits nothing — so a figure keeps nil,
         // today's rule.
-        let startedHere: Bool? = {
-            if case .piece = cls { return starter == .thisDevice }
+        let placedStarter: LocalWritePermit.Starter? = {
+            if case .piece = cls { return placed(starterId, in: table) }
             return nil
         }()
         return LocalWritePermit(
             permit: permit, actor: actor, documentClass: cls,
-            startedHere: startedHere,
+            startedHere: placedStarter.map { $0 == .thisDevice },
             writesAsItsStarter: mine,
-            unsettledStarter: unsettled)
+            unsettledStarter: unsettled,
+            starter: placedStarter,
+            somebodyIsNarrowed: true)
+    }
+
+    /// **Where a recorded starter stands, for the opening** — the one
+    /// classification both branches ask (`TrustTable.starterStanding`, then
+    /// `starter(ofPieceStartedBy:)`). Nil where the starter is GONE — revoked
+    /// or retired binds nothing (Rulings L (b), M, N), today's rule.
+    private static func placed(
+        _ starterId: String, in table: TrustTable
+    ) -> LocalWritePermit.Starter? {
+        let standing = table.starterStanding(starterId)
+        if standing == .gone { return nil }
+        switch table.starter(ofPieceStartedBy: starterId) {
+        case .thisDevice:
+            return .thisDevice
+        case .anotherOfThisWritersDevices:
+            return .anotherOfThisWritersDevices
+        case .somebodyElse:
+            guard standing == .standing else { return .cannotBePlaced }
+            return .somebodyElse(
+                name: table.label(forDeviceSlug: DeviceSlug.make(from: starterId).raw))
+        }
     }
 
     /// **Whose annotation it is, for this document** — the rule

@@ -483,7 +483,10 @@ extension Document {
         // amendment table below, are answers about one file — so one
         // `ManifestPlacement` decodes it once, and only if one is asked.
         let placement = ManifestPlacement(docId: docId, in: projectURL)
-        let writePermit = opStore.localWritePermit(placement: placement)
+        // `forItsOpening`: only a chapter with no history asks who started it
+        // (RULING-71) — one with a history pays nothing more.
+        let writePermit = opStore.localWritePermit(
+            placement: placement, forItsOpening: needsBootstrap)
 
         if needsBootstrap {
             // Spec §4.6. A document with no op log usually means a new or
@@ -499,9 +502,11 @@ extension Document {
             // minted by that Mac alone — the root's included, so the root
             // waits for her new piece rather than putting a root-signed
             // opening in front of the words she is typing. A piece with no
-            // recorded starter, and every un-narrowed book, keep today's rule:
-            // whoever may write its text mints it. The one predicate is
-            // Core's (`LocalWritePermit.mayMintOpening`).
+            // recorded starter, a revoked or retired starter, and a book with
+            // no register keep today's rule: whoever may write its text mints
+            // it. Since RULING-71 the starter binds in an un-narrowed book with
+            // a register too. The one predicate is Core's
+            // (`LocalWritePermit.mayMintOpening`).
             guard writePermit.mayMintOpening else {
                 // WHO the wait is for (fix round 1, M2): where the starter
                 // rule bound and this Mac did not start the piece, it is

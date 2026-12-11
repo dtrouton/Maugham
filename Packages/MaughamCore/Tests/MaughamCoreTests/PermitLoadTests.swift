@@ -3394,10 +3394,14 @@ final class PermitLoadTests: XCTestCase {
         }, 1, "PostureDoor.postureYieldingToItsStarter")
     }
 
-    /// **And the book that has narrowed nobody reads no more than it did** —
-    /// none for the writer's own hand under the whole book (the class is never
-    /// asked), one where the actor's row needs the class, and never a second
-    /// for the starter, which only a narrowed book asks.
+    /// **A chapter with a history costs no extra manifest read in a book
+    /// that has narrowed nobody** (re-decided for RULING-71). The starter is
+    /// read only when the chapter's OPENING is in question — the load asks
+    /// `forItsOpening` only where the chapter has no history — so every
+    /// posture, every re-stamp and the load of a chapter with a history ask
+    /// what they did: none for the writer's own hand under the whole book,
+    /// one where the actor's row needs the class. The opening's own ask reads
+    /// the class and the starter through the one placement, once.
     func test_anUnNarrowedBookReadsNoExtraManifest() throws {
         try writeRootRecord()
         try admitSam()
@@ -3415,6 +3419,144 @@ final class PermitLoadTests: XCTestCase {
             _ = rootStore.localWritePermit(
                 as: .assistant, placement: ManifestPlacement(docId: docId, in: projectURL))
         }, 1, "the assistant's row asks the class, and nothing asks the starter")
+        XCTAssertEqual(manifestReads {
+            let opening = rootStore.localWritePermit(
+                placement: ManifestPlacement(docId: docId, in: projectURL),
+                forItsOpening: true)
+            XCTAssertEqual(opening.startedHere, false, "premise: the starter was read")
+        }, 1, "the opening reads the class and the starter through one placement")
+    }
+
+    // MARK: - RULING-71: the starter binds in every book with a register
+
+    /// The root's OTHER Mac — the same writer by the root's label — admitted
+    /// with nobody narrowed.
+    private func admitRootsOtherMac(
+        _ other: LocalIdentities, revoked: Bool = false, retired: Bool = false
+    ) throws {
+        let fingerprint = other.author.fingerprint
+        try RegistryWriter.write(
+            PersonRecord(
+                person: fingerprint, label: "Denver", ownName: "Denver’s iMac",
+                admittedAt: Date(timeIntervalSince1970: 21), admittedBy: rootPerson,
+                revokedAt: revoked ? Date(timeIntervalSince1970: 60) : nil,
+                revokedBy: revoked ? rootPerson : nil),
+            signedBy: root.author, in: projectURL)
+        try RegistryWriter.write(
+            DeviceRecord(
+                device: fingerprint, name: "Denver’s iMac", kind: .mac,
+                actors: [DeviceActor.author.rawValue: fingerprint],
+                madeAt: Date(timeIntervalSince1970: 6),
+                retiredAt: retired ? Date(timeIntervalSince1970: 70) : nil),
+            signedBy: other.author, in: projectURL)
+    }
+
+    /// The root's Mac asking about this chapter's opening, in a book with a
+    /// register and nobody narrowed.
+    private func openingPermit(on onMac: Mac? = nil) -> LocalWritePermit {
+        store(on: onMac ?? rootsMac).localWritePermit(
+            placement: ManifestPlacement(docId: docId, in: projectURL),
+            forItsOpening: true)
+    }
+
+    /// **Every starter, in a book nobody is narrowed in** (RULING-71). This
+    /// Mac mints what it started; a chapter this writer's other device
+    /// started, somebody else's, and one whose starter cannot be placed all
+    /// wait — and the starter is the one thing in their way, so *Edit
+    /// Anyway* is offered there and mints.
+    func test_inAnUnNarrowedBookOnlyTheStartersMacMintsTheOpening() throws {
+        try writeRootRecord()
+        try admitSam()
+        let other = LocalIdentities.softwareForTesting()
+        try admitRootsOtherMac(other)
+        let stranger = LocalIdentities.softwareForTesting()
+
+        let cases: [(String, String, LocalWritePermit.Starter)] = [
+            ("this Mac", root.author.deviceId, .thisDevice),
+            ("her other Mac", other.author.deviceId, .anotherOfThisWritersDevices),
+            ("somebody else", sam.author.deviceId, .somebodyElse(name: "Sam")),
+            ("a device nobody here names", stranger.author.deviceId, .cannotBePlaced),
+            ("an id that is not a device", "author-not-a-device", .cannotBePlaced),
+        ]
+        for (name, starterId, expected) in cases {
+            try writeManifest(startedBy: starterId)
+            let permit = openingPermit()
+            let here = expected == .thisDevice
+            XCTAssertEqual(permit.starter, expected, name)
+            XCTAssertEqual(permit.startedHere, here, name)
+            XCTAssertEqual(permit.mayMintOpening, here, name)
+            XCTAssertEqual(permit.waitsOnlyForItsStarter, !here, name)
+            XCTAssertFalse(permit.somebodyIsNarrowed, name)
+            XCTAssertTrue(permit.mintingAnyway().mayMintOpening, "\(name): Edit Anyway mints")
+            XCTAssertFalse(permit.mintingAnyway().waitsOnlyForItsStarter, name)
+            if here {
+                XCTAssertEqual(permit.mintingAnyway(), permit, "nothing to drop")
+            } else {
+                XCTAssertNil(permit.mintingAnyway().startedHere, name)
+            }
+        }
+    }
+
+    /// **And it opens as today** where there is nothing to wait for: no
+    /// starter recorded, a starter revoked, a starter retired.
+    func test_inAnUnNarrowedBookAGoneOrMissingStarterMintsAsToday() throws {
+        try writeRootRecord()
+        try writeManifest(startedBy: nil)
+        XCTAssertNil(openingPermit().startedHere, "no starter recorded")
+        XCTAssertTrue(openingPermit().mayMintOpening, "no starter recorded")
+
+        let revoked = LocalIdentities.softwareForTesting()
+        try admitRootsOtherMac(revoked, revoked: true)
+        try writeManifest(startedBy: revoked.author.deviceId)
+        XCTAssertNil(openingPermit().starter, "a revoked starter binds nothing")
+        XCTAssertTrue(openingPermit().mayMintOpening, "a revoked starter binds nothing")
+
+        let retired = LocalIdentities.softwareForTesting()
+        try admitRootsOtherMac(retired, retired: true)
+        try writeManifest(startedBy: retired.author.deviceId)
+        XCTAssertNil(openingPermit().starter, "a retired starter binds nothing")
+        XCTAssertTrue(openingPermit().mayMintOpening, "a retired starter binds nothing")
+    }
+
+    /// **A book with no register keeps today's rule** — nothing to place a
+    /// starter against, so even somebody's recorded starter mints here.
+    func test_aBookWithNoRegisterMintsWhateverItsStarter() throws {
+        try writeManifest(startedBy: sam.author.deviceId)
+        let permit = openingPermit()
+        XCTAssertNil(permit.startedHere)
+        XCTAssertNil(permit.starter)
+        XCTAssertTrue(permit.mayMintOpening)
+        XCTAssertFalse(permit.waitsOnlyForItsStarter)
+    }
+
+    /// **Without the opening in question, nothing changes** — the posture a
+    /// surface asks, and the load of a chapter with a history, carry no
+    /// starter in a book nobody is narrowed in.
+    func test_anUnNarrowedBookAsksTheStarterOnlyForTheOpening() throws {
+        try writeRootRecord()
+        try admitSam()
+        try writeManifest(startedBy: sam.author.deviceId)
+        let permit = store(on: rootsMac).localWritePermit(
+            placement: ManifestPlacement(docId: docId, in: projectURL))
+        XCTAssertNil(permit.startedHere)
+        XCTAssertNil(permit.starter)
+        XCTAssertTrue(permit.mayMintOpening)
+    }
+
+    /// **A narrowed book keeps Option A's wait with no way past it** (R-D):
+    /// the root's Mac waits for a piece Sam started, and Edit Anyway is not
+    /// the starter's one obstacle there.
+    func test_aNarrowedBooksWaitIsNotOnlyForItsStarter() throws {
+        try samIsAnAuthorOfSomePieces()
+        try writeManifest(startedBy: sam.author.deviceId)
+        for permit in [openingPermit(), permit(on: rootsMac)] {
+            XCTAssertEqual(permit.startedHere, false)
+            XCTAssertEqual(permit.starter, .somebodyElse(name: "Sam"))
+            XCTAssertTrue(permit.somebodyIsNarrowed)
+            XCTAssertFalse(permit.mayMintOpening)
+            XCTAssertFalse(permit.waitsOnlyForItsStarter)
+            XCTAssertEqual(permit.mintingAnyway(), permit, "Edit Anyway lifts nothing here")
+        }
     }
 
     /// **The one read answers exactly as the two did**, across the Option A

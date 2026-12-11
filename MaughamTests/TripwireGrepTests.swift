@@ -11390,11 +11390,15 @@ final class TripwireGrepTests: XCTestCase {
     ///   `OpLogClassifier.walk`'s no-table arm, the one verify walk the live
     ///   tail, the unsettled segment and `verificationForPositions` share
     ///   (tripwire 39's doc on the allow-list).
-    /// - `LocalWritePermit(` — the five construction sites of
+    /// - `LocalWritePermit(` — the construction sites of
     ///   `LocalWritePermitBuilder.permit`, the body behind
     ///   `OpLogStore.localWritePermit(as:documentClass:)` (foundations plan 6
-    ///   moved all five out of the store), plus `LocalWritePermit.swift`'s own
-    ///   `.unrestricted` value.
+    ///   moved them out of the store): the un-narrowed book's one value (its
+    ///   starter asked only for the opening, RULING-71), and the narrowed
+    ///   book's no-starter, gone-starter and starter-binds returns. Plus
+    ///   `LocalWritePermit.swift`'s own `.unrestricted` value and
+    ///   `mintingAnyway()` (Edit Anyway: the same permit, its starter
+    ///   question dropped).
     /// - `func localWritePermit(` — the door's two overloads on `OpLogStore`
     ///   (`as:placement:` and `as:documentClass:startedBy:`). A third is a
     ///   second door.
@@ -11405,7 +11409,7 @@ final class TripwireGrepTests: XCTestCase {
     ///   `annotationAmendments` forwarder.
     static let typeAllowanceBounds: [String: [String: Int]] = [
         "trusted: { _ in false }": ["type:OpLogClassifier": 1],
-        "LocalWritePermit(": ["type:LocalWritePermitBuilder": 5, "LocalWritePermit.swift": 1],
+        "LocalWritePermit(": ["type:LocalWritePermitBuilder": 4, "LocalWritePermit.swift": 2],
         "func localWritePermit(": ["type:OpLogStore": 2],
         "LocalWritePermitBuilder.permit(": ["type:OpLogStore": 2],
         "LocalWritePermitBuilder.annotationAmendments(": ["type:OpLogStore": 1],

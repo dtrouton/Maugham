@@ -38,14 +38,53 @@ public struct LocalWritePermit: Equatable, Sendable {
     public let documentClass: DocumentClass?
 
     /// **Whether this Mac started the piece** (P3c plan 2, Option A; rulings
-    /// OA-1 and OA-2) — `true` where this very device is the piece's recorded
-    /// starter, `false` where some other device is, and **nil where the
-    /// starter rule does not bind**: a book in which nobody is narrowed, a
-    /// piece with no starter recorded (made before this build), or a stream
-    /// that is not a piece. Nil is today's rule, exactly.
+    /// OA-1 and OA-2; RULING-71 for a book nobody is narrowed in) — `true`
+    /// where this very device is the piece's recorded starter, `false` where
+    /// some other device is (this writer's other device, somebody else, or a
+    /// device this register cannot place), and **nil where the starter rule
+    /// does not bind**: a book with no register, a piece with no starter
+    /// recorded (made before starters were recorded), a starter the register
+    /// shows revoked or retired, or a stream that is not a piece. Nil is
+    /// today's rule, exactly.
     ///
-    /// Read by `mayMintOpening` alone.
+    /// In a narrowed book it is decided on every ask. In a book with a
+    /// register that nobody is narrowed in it is decided only where the
+    /// caller asks about the piece's OPENING (`forItsOpening`, which the load
+    /// passes when the chapter has no history), so a chapter with a history —
+    /// and every surface that asks a posture — pays no manifest read for it.
+    ///
+    /// Read by `mayMintOpening`, `waitsOnlyForItsStarter` and the Mac's
+    /// waiting sentence.
     public let startedHere: Bool?
+
+    /// **Who started the piece, as this register places them** — set exactly
+    /// where `startedHere` is (nil where it is nil). The one answer a surface
+    /// reads to say who a locked chapter is waiting for (RULING-71); it is
+    /// `TrustTable.starter(ofPieceStartedBy:)` and `starterStanding` asked
+    /// once, here, so no surface classifies a starter of its own.
+    public let starter: Starter?
+
+    /// Whether anybody in this book is narrowed (`TrustTable
+    /// .hasNarrowingPermits`) — Option A's starter rule then binds, and no
+    /// surface offers *Edit Anyway* over it (R-D).
+    public let somebodyIsNarrowed: Bool
+
+    /// Where a piece's recorded starter stands, for the words a locked
+    /// chapter says.
+    public enum Starter: Equatable, Sendable {
+        /// This very device started it: it mints the opening.
+        case thisDevice
+        /// Another of this writer's own devices, still admitted: the chapter
+        /// waits for its history from there.
+        case anotherOfThisWritersDevices
+        /// Somebody else, admitted here — named as the register names them
+        /// (their label, else their four-character code); nil where it cannot.
+        case somebodyElse(name: String?)
+        /// A device this register cannot place: one no record here names yet,
+        /// a stranger, another root's member, a Mac on no chain, a contested
+        /// key, or a key that is not a writer's hand (`StarterStanding.unknown`).
+        case cannotBePlaced
+    }
 
     /// **Option A's arm** (ruling OA-3): an author of some pieces, in a piece
     /// one of her own devices started, which is outside her scope and which
@@ -108,12 +147,15 @@ public struct LocalWritePermit: Equatable, Sendable {
     public init(
         permit: Permit, actor: DeviceActor, documentClass: DocumentClass?,
         startedHere: Bool? = nil, writesAsItsStarter: Bool = false,
-        unsettledStarter: UnsettledStarter? = nil
+        unsettledStarter: UnsettledStarter? = nil,
+        starter: Starter? = nil, somebodyIsNarrowed: Bool = false
     ) {
         self.permit = permit
         self.actor = actor
         self.documentClass = documentClass
         self.startedHere = startedHere
+        self.starter = starter
+        self.somebodyIsNarrowed = somebodyIsNarrowed
         self.writesAsItsStarter = writesAsItsStarter
         self.unsettledStarter = unsettledStarter
     }
@@ -175,12 +217,40 @@ public struct LocalWritePermit: Equatable, Sendable {
     ///   applies her lines when they arrive). And even there only where this
     ///   Mac may write the opening at all, so a reviewer named as a starter
     ///   by an unsigned manifest mints nothing.
-    /// - **No starter recorded, or a book nobody is narrowed in**: today's
-    ///   rule exactly — whoever may write the piece's text mints it.
+    /// - **The same rule in a book nobody is narrowed in** (RULING-71): a
+    ///   chapter another device started waits for its history rather than
+    ///   minting a second copy, where the caller asked about its opening.
+    /// - **No starter recorded, a starter revoked or retired, or no register**:
+    ///   today's rule exactly — whoever may write the piece's text mints it.
     public var mayMintOpening: Bool {
         let opening = allows(.op(.bootstrap)) == .yes
         guard let startedHere else { return opening }
         return startedHere && opening
+    }
+
+    /// **Is the starter the ONE thing in the way of the opening?** (RULING-71,
+    /// R-D) — this Mac did not start the piece, it may otherwise write the
+    /// opening, and nobody in the book is narrowed. Exactly where a surface may
+    /// offer *Edit Anyway* (`mintingAnyway()`); a narrowed book keeps Option
+    /// A's wait with no way past it.
+    public var waitsOnlyForItsStarter: Bool {
+        startedHere == false
+            && allows(.op(.bootstrap)) == .yes
+            && !somebodyIsNarrowed
+    }
+
+    /// **The same permit with the starter question dropped** — *Edit Anyway*
+    /// over a chapter whose history has not arrived (RULING-71): the opening
+    /// is minted as today. Only where `waitsOnlyForItsStarter`; anywhere else
+    /// it is this permit unchanged, so it can never lift a narrowed book's
+    /// wait or widen what the table allows.
+    public func mintingAnyway() -> LocalWritePermit {
+        guard waitsOnlyForItsStarter else { return self }
+        return LocalWritePermit(
+            permit: permit, actor: actor, documentClass: documentClass,
+            startedHere: nil, writesAsItsStarter: writesAsItsStarter,
+            unsettledStarter: unsettledStarter,
+            starter: nil, somebodyIsNarrowed: somebodyIsNarrowed)
     }
 
     /// **May this key start a piece at all?** — the `.startAPiece` verb's
