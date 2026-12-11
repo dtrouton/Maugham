@@ -53,6 +53,12 @@ struct PageOracle {
         /// writer's act put back (see the type's comment), and their texts.
         var staleShown: Int = 0
         var staleTexts: [String] = []
+        /// Of `staleTexts`, the twin instances only the over-count of
+        /// `instancesReplaced` calls stale: one device's own count
+        /// (`instancesSurelyReplaced`) leaves them standing. Each device
+        /// replaced an instance under an id of its own, and whether that was
+        /// one instance or two the text alone cannot say.
+        var undecidedTwins: [String] = []
     }
 
     private struct Typed { let mac: String; let text: String; let act: Int }
@@ -217,6 +223,15 @@ struct PageOracle {
         return min(ids.count, (baseline ?? []).filter { $0 == text }.count)
     }
 
+    /// The instances of a twin `text` surely replaced: the most any one
+    /// device replaced, under its own ids (each one a distinct paragraph
+    /// there), at most as many as the book began with. With
+    /// `instancesReplaced` it bounds the truth from below.
+    private func instancesSurelyReplaced(_ text: String) -> Int {
+        let most = (replacedInstances[text] ?? [:]).values.map(\.count).max() ?? 0
+        return min(most, (baseline ?? []).filter { $0 == text }.count)
+    }
+
     /// A test seam: a typed version no screen ever showed, so a check that
     /// cannot see a loss is caught by `test_aPlantedLossIsReported`.
     mutating func plantTyped(_ text: String, mac: String) {
@@ -293,19 +308,28 @@ struct PageOracle {
         // writer's act to put it there (such an act withdraws the excuse).
         // A twin (a line the book began with k > 1 times) may still stand
         // k minus the instances replaced (`instancesReplaced`).
-        var standing: [String: Int] = [:]
-        for (text, k) in opening where k > 1 {
-            standing[text] = max(k - instancesReplaced(text), 0)
+        func stale(_ replaced: (String) -> Int) -> [String] {
+            var standing: [String: Int] = [:]
+            for (text, k) in opening where k > 1 {
+                standing[text] = max(k - replaced(text), 0)
+            }
+            return page.filter { text in
+                guard seenAndReplaced.contains(text) else { return false }
+                guard let left = standing[text], left > 0 else { return true }
+                standing[text] = left - 1
+                return false
+            }
         }
-        let staleTexts = page.filter { text in
-            guard seenAndReplaced.contains(text) else { return false }
-            guard let left = standing[text], left > 0 else { return true }
-            standing[text] = left - 1
+        let staleTexts = stale(instancesReplaced)
+        var surely = stale(instancesSurelyReplaced)
+        let undecided = staleTexts.filter { text in
+            guard let i = surely.firstIndex(of: text) else { return true }
+            surely.remove(at: i)
             return false
         }
 
         return Report(
             violations: violations, shownTwice: shownTwice,
-            staleShown: staleTexts.count, staleTexts: staleTexts)
+            staleShown: staleTexts.count, staleTexts: staleTexts, undecidedTwins: undecided)
     }
 }

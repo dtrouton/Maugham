@@ -121,16 +121,22 @@ public final class PendingBuffer {
     /// (`Document.copiesReadAsOriginals`, plan 5 Task 5): each entry under a
     /// copy's id becomes the original's, its `prior` (what the writer saw)
     /// and `next` kept, so the next burst writes it under the original and
-    /// Part 2's rule judges it on what the writer had on screen. The copy's
-    /// entry is the one on the screen, so it stands over any older entry
-    /// under the original's id. The durable order is read the same way.
+    /// Part 2's rule judges it on what the writer had on screen.
+    ///
+    /// **Never over an entry already there** (fix round 1). An entry under
+    /// the original's id, or one an earlier copy in `readAs` already moved
+    /// there, is the writer's own typing and stays; a copy that would land
+    /// on it keeps its own id and entry, so no unsaved word is dropped. The
+    /// durable order is read the same way, each id once.
     public func rename(_ readAs: [String: String]) {
         guard !readAs.isEmpty else { return }
-        for (copy, root) in readAs {
-            guard let change = buffer.removeValue(forKey: copy) else { continue }
+        for copy in readAs.keys.sorted() {
+            guard let root = readAs[copy], buffer[root] == nil,
+                  let change = buffer.removeValue(forKey: copy) else { continue }
             buffer[root] = .init(paragraphId: root, prior: change.prior, next: change.next)
         }
-        seq = seq.map { readAs[$0] ?? $0 }
+        var seen: Set<String> = []
+        seq = seq.map { readAs[$0] ?? $0 }.filter { seen.insert($0).inserted }
     }
 
     public func snapshot() -> [Op.ParagraphChange] {

@@ -15170,7 +15170,7 @@ extension TripwireGrepTests {
     /// writers once built their removals by hand (the load's crash recovery,
     /// the accept), named a re-minted copy's ORIGINAL out of the text, and
     /// lost a chapter (C1, C2). Keyed by file, the value the lines it holds.
-    static let removalBuildAllowed: [String: Int] = ["Document.swift": 2]
+    static let removalBuildAllowed: [String: Int] = ["Document.swift": 3]
 
     func test_manuscriptRemovalsAreBuiltThroughOneDoor() throws {
         let hits = try grepSwift(
@@ -15188,8 +15188,9 @@ extension TripwireGrepTests {
         let end = try XCTUnwrap(door.range(of: "\n    }\n", range: start.upperBound..<door.endIndex))
         let body = door[start.lowerBound..<end.upperBound]
         XCTAssertEqual(
-            body.split(separator: "\n").filter { Self.isRemovalBuildLine(String($0)) }.count, 2,
-            "Document.swift's two removal lines are the door's own")
+            body.split(separator: "\n").filter { Self.isRemovalBuildLine(String($0)) }.count, 3,
+            "Document.swift's removal lines are the door's own: a duplicate's exact removal "
+            + "(plan 5 Task 5 fix round 1), a removal witnessed by the line, one by a held witness")
     }
 
     /// CONTROL for the census above: a planted file's three spellings are

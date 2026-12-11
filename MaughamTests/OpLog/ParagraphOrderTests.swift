@@ -563,19 +563,87 @@ final class ParagraphOrderTests: XCTestCase {
     /// the text, so nothing is removed: the original stays, and after the
     /// next burst the paragraph shows once.
     func test_reMint_deletingTheCopyInTheWindowKeepsTheOriginal() async throws {
-        let (_, b, copy, _) = try await theWindow()
-        let removalsBefore = b.doc.opLogSnapshot.filter { !($0.removed ?? []).isEmpty }.count
+        let (_, b, copy, original) = try await theWindow()
+        let copyId = try XCTUnwrap(b.page().first { $0.text == copy }?.id)
+        let originalId = try XCTUnwrap(b.page().first { $0.text == original }?.id)
+        let linesBefore = b.doc.opLogSnapshot.count
         b.doc.setFullText(b.page().map(\.text).filter { $0 != copy }.joined(separator: "\n\n"))
         try await b.flush()
-        XCTAssertEqual(b.doc.opLogSnapshot.filter { !($0.removed ?? []).isEmpty }.count, removalsBefore,
-                       "a duplicate taken out removes nothing")
+        let removals = b.doc.opLogSnapshot.dropFirst(linesBefore).flatMap { $0.removed ?? [] }
+        XCTAssertFalse(removals.contains { $0.paragraphId == originalId }, "the original is not removed: \(removals)")
+        XCTAssertTrue(removals.allSatisfy { $0.paragraphId == copyId && $0.isExact },
+                      "a duplicate taken out removes only itself, exactly: \(removals)")
+        // The page the writer left: the original, as they saw it; the
+        // deleted copy's words, written or not, do not come back onto it.
+        let expected = "Alpha.\n\n\(original)"
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen")
         let lb = try await b.logged()
-        XCTAssertEqual(b.doc.displayText, lb, "screen and folder agree")
-        XCTAssertEqual(lb.components(separatedBy: "\n\n").count, 2, "the paragraph once: \(lb)")
-        XCTAssertTrue(lb.hasPrefix("Alpha."), lb)
+        XCTAssertEqual(lb, expected, "B's folder")
+        XCTAssertEqual(b.doc.maughamNotes(), [], "nothing replaced unseen")
         await b.doc.close()
         try await b.open()
-        XCTAssertEqual(b.doc.displayText, lb, "and on reload")
+        XCTAssertEqual(b.doc.displayText, expected, "and on reload")
+    }
+
+    /// Task 5 fix round 1 (I1): in the window a note on the copy is read on
+    /// the original it aliases onto. The writer takes the original out and
+    /// keeps the copy: the paragraph's words are still on the screen, so
+    /// nothing is removed and the note is not archived; it stands on the
+    /// paragraph that stays, on both devices.
+    func test_reMint_takingTheOriginalOutInTheWindowKeepsTheNoteOnTheCopy() async throws {
+        let (a, b, copy, original) = try await theWindow()
+        let copyId = try XCTUnwrap(b.page().first { $0.text == copy }?.id)
+        let originalId = try XCTUnwrap(b.page().first { $0.text == original }?.id)
+        let noteId = try await b.doc.addAnnotation(kind: .comment, paragraphId: copyId, body: "Tighten this.")
+        let linesBefore = b.doc.opLogSnapshot.count
+        b.doc.setFullText(b.page().map(\.text).filter { $0 != original }.joined(separator: "\n\n"))
+        try await b.flush()
+        let removals = b.doc.opLogSnapshot.dropFirst(linesBefore).flatMap { $0.removed ?? [] }
+        XCTAssertFalse(removals.contains { $0.paragraphId == originalId }, "the original's words stand: \(removals)")
+        let expected = "Alpha.\n\n\(copy)"
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen")
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
+        for m in [a, b] {
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, expected, "\(m.device)'s folder")
+            let n = try XCTUnwrap(m.doc.annotations(filter: AnnotationFilter(statuses: nil)).first { $0.id == noteId },
+                                  "the note on \(m.device)")
+            XCTAssertEqual(n.status, .open, "not archived on \(m.device)")
+        }
+        XCTAssertEqual(a.doc.displayText, expected, "A's screen")
+    }
+
+    /// Task 5 fix round 1 (Critical): in the window B types in the original
+    /// and then deletes the copy, its typing in the copy still unsaved, and a
+    /// merge lands before the burst. The copy's unsaved entry must not be
+    /// read onto the original: the original keeps B's typing and the copy
+    /// stays deleted, on the screen, in the folder and on A.
+    func test_reMint_aMergeInTheWindowKeepsTheTypingInTheOriginalAndTheDeletion() async throws {
+        let (a, b, copy, original) = try await theWindow()
+        let typedOriginal = "Beta, typed on A. R too."
+        b.doc.setFullText(b.page().map { $0.text == original ? typedOriginal : $0.text }.joined(separator: "\n\n"))
+        b.doc.setFullText(b.page().map(\.text).filter { $0 != copy }.joined(separator: "\n\n"))
+        XCTAssertEqual(b.page().map(\.text), ["Alpha.", typedOriginal], "premise: B's screen")
+        a.type("Alpha.", "Alpha, A.")
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        let expected = "Alpha, A.\n\n\(typedOriginal)"
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen right after the merge")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await b.flush()
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, expected, "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, expected, "\(m.device)'s folder")
+        }
     }
 
     /// Fix round 2: the copy and the original both taken out — a lone copy

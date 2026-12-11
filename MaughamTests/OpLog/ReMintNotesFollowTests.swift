@@ -135,10 +135,9 @@ final class ReMintNotesFollowTests: XCTestCase {
     /// on it follows onto the original, open. On neither device does a
     /// sweep archive it.
     ///
-    /// Found here, not this task's to fix: A, whose OWN line makes the
-    /// alias, keeps the copy beside the original on its screen (and so the
-    /// note on the copy) while its folder derives the paragraph once. Only
-    /// a merge adopts the log; A's own burst does not. Pinned strictly.
+    /// And on A, whose OWN line makes the alias (fix round 1, I4): its
+    /// burst adopts what the log derives, so its screen shows the paragraph
+    /// once, as its folder does, and the note reads on the original there too.
     func test_aCommentOnACopyThatAliasesLaterFollowsItOntoTheOriginal() async throws {
         let (a, b) = try await reMint(flushBeta: false) { a in a.type("Beta. A typed.", "Beta. A typed on.") }
         let (noteId, copyId) = try await commentOnTheCopyThenTheHistory(a, b)
@@ -159,11 +158,7 @@ final class ReMintNotesFollowTests: XCTestCase {
         }
         let logged = try await a.logged()
         XCTAssertEqual(logged, "Alpha.\n\nBeta. A typed.\n\nGamma.", "A's folder holds the paragraph once")
-        XCTExpectFailure(
-            "A's own line aliased the copy onto the original; only a merge adopts the log, so A's screen still "
-                + "shows the copy beside it (pre-existing; found by plan 5 Task 5)", strict: true) {
-            XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta. A typed.", "Gamma."], "A's page")
-            XCTAssertEqual(note(a, noteId)?.paragraphId, originalId, "read on the original on A")
-        }
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta. A typed.", "Gamma."], "A's page")
+        XCTAssertEqual(note(a, noteId)?.paragraphId, originalId, "read on the original on A")
     }
 }

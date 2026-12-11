@@ -24,7 +24,7 @@ public enum AnnotationDeriver {
         paragraphs: [String: String],
         amendments: AnnotationAmendments = .honourEverything,
         figureTable: FigureTable? = nil,
-        aliases: [String: String] = [:]
+        aliases: [String: String]
     ) -> [Annotation] {
         let creations = creationOps(in: ops)
         // 1. Index lifecycle ops by sourceAnnotationId; latest wins.

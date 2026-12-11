@@ -59,6 +59,33 @@ final class PendingBufferSequenceTests: XCTestCase {
         XCTAssertTrue(b.isEmpty(), "old JSONL pending must not decode as DiskState")
         XCTAssertEqual(b.sequence, [])
     }
+
+    // MARK: - Copies read as originals (plan 5 Task 5 fix round 1)
+
+    /// `rename` never writes over an entry the original already has, nor
+    /// lands two copies on one original: the later keeps its own id and
+    /// words. The durable order names each id once.
+    func test_rename_neverOverwritesTheOriginalsEntryAndDedupsTheOrder() {
+        let a = PendingBuffer(projectURL: tmpProject(), docId: "doc-1", device: "d")
+        a.recordChange(paragraphId: "rrrr", prior: "R.", next: "R typed.")
+        a.recordChange(paragraphId: "xxxx", prior: "X.", next: "X typed.")
+        a.recordChange(paragraphId: "yyyy", prior: "Y.", next: "Y typed.")
+        a.recordChange(paragraphId: "zzzz", prior: "Z.", next: "Z typed.")
+        a.setSequence(["rrrr", "xxxx", "ssss", "yyyy", "zzzz"])
+        a.rename(["xxxx": "rrrr", "yyyy": "ssss", "zzzz": "ssss"])
+        let byId = Dictionary(uniqueKeysWithValues: a.snapshot().map { ($0.paragraphId, $0.next) })
+        XCTAssertEqual(byId, ["rrrr": "R typed.", "xxxx": "X typed.", "ssss": "Y typed.", "zzzz": "Z typed."])
+        XCTAssertEqual(a.sequence, ["rrrr", "ssss"], "each id once")
+    }
+
+    /// The map itself: an original on the screen or with typing of its own
+    /// takes no copy, and one copy per original, screen first.
+    func test_copiesReadAsOriginals_leaveTheWritersOwnOriginalAndPairOnce() {
+        let aliases = ["xxxx": "rrrr", "yyyy": "ssss", "zzzz": "ssss", "wwww": "tttt", "vvvv": "uuuu"]
+        let readAs = Document.copiesReadAsOriginals(
+            live: ["rrrr", "xxxx", "zzzz"], typed: ["yyyy", "wwww", "tttt"], taken: ["vvvv"], aliases: aliases)
+        XCTAssertEqual(readAs, ["zzzz": "ssss", "vvvv": "uuuu"])
+    }
 }
 
 /// Crash recovery folds the pending buffer into a real op whose `sequence` comes

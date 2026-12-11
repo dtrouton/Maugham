@@ -196,6 +196,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
         XCTAssertEqual(r.notes, 0, "no two edits met, so no note")
         XCTAssertEqual(r.duplicates, 0, "every copy matched by its words: no \"may appear twice\" note")
+        XCTAssertEqual(r.undecidedTwins, 0, "no twin the oracle cannot decide")
     }
 
     /// N1 (design Part 4), the harder form: A's `.md` is AHEAD of its log
@@ -243,15 +244,20 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         // (seeds 8001, 8003, 8005): A deleted one twin after the copy, so the
         // copy holds more of it than A's history, and the copies left
         // unmatched stand again beside it with "may appear twice" notes
-        // (RULING-72; R-I's deleted-back cost). Which copy of the line the
-        // note sits on varies with the lines' clock order, so `unnotedStale`
-        // leaves the twin out (`History.unnotedStale`). Before the twins, plan 5
+        // (RULING-72; R-I's deleted-back cost). Where both devices replaced
+        // an instance of the line under ids of their own, the oracle cannot
+        // tell one instance from two (`PageOracle.Report.undecidedTwins`):
+        // such an instance must be told by a "may appear twice" note on one
+        // of the line's instances, and is not counted unnoted (fix round 1:
+        // seed 8005's was one instance, the page right). Before the twins, plan 5
         // Task 5's merge fix alone took the stale count here from 1 to 0:
         // B's own unsaved deletion of a copy paragraph is now honoured at the
         // merge (seed 8004), where it used to come back.
         XCTAssertEqual(r.aheadTypedByB.shownTwice, 1, "their shown-twice")
         XCTAssertEqual(r.aheadTypedByB.staleShown, 4, "their stale versions")
-        XCTAssertEqual(r.aheadTypedByB.unnotedStale, 0, "their stale versions no note shows, the twin left out")
+        XCTAssertEqual(r.aheadTypedByB.unnotedStale, 0, "their stale versions no note shows")
+        XCTAssertEqual(r.untoldTwins, 0, "an undecided twin with no \"may appear twice\" note on its line")
+        XCTAssertEqual(r.undecidedTwins, 1, "the oracle's undecided twin instances")
         // Plan 5 Task 4: each of those copies carries a "may appear twice"
         // note (an expected failure until it landed), one per copy.
         XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")
@@ -705,6 +711,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         var staleShown = 0
         /// Of those, the ones no note shows (`notedTexts`).
         var unnotedStale = 0
+        /// The oracle's undecided twin instances, over every history
+        /// (`History.undecidedTwins`), and the lines of them no "may appear
+        /// twice" note tells (`History.untoldTwins`).
+        var undecidedTwins = 0
+        var untoldTwins = 0
         /// Appends the notes memo was kept across, each checked against a
         /// cold derive (`Document.checkKeptNoteMemo`).
         var keptMemoChecks = 0
@@ -768,6 +779,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             let macs = shape == .editAnyway || shape == .editAnywayAhead ? 2 : i % 5 == 4 ? 3 : 2
             var history = try await History(seed: seed, macs: macs, shape: shape)
             let report = try await history.play()
+            r.undecidedTwins += history.undecidedTwins
+            r.untoldTwins += history.untoldTwins
             var counted = report.violations
             if history.bTypedAhead {
                 counted = report.violations.filter { $0.kind != .leftThePage }
@@ -850,9 +863,14 @@ private struct History {
     /// `editAnywayAhead`: B typed in a paragraph that was ahead (see
     /// `RunResult.aheadTypedByB`).
     var bTypedAhead = false
-    /// The settled page's stale texts no note shows, the repeated line
-    /// (`twin`) left out.
+    /// The settled page's stale texts no note shows, the oracle's undecided
+    /// twins (`PageOracle.Report.undecidedTwins`) left to `untoldTwins`.
     var unnotedStale = 0
+    /// The oracle's undecided twin instances on the settled page.
+    var undecidedTwins = 0
+    /// Undecided twin lines with no "may appear twice" note on any of their
+    /// instances.
+    var untoldTwins = 0
     /// Maugham's replaced-version notes after the settle, distinct by id
     /// over the Macs.
     var notes = 0
@@ -961,12 +979,31 @@ private struct History {
             try await rig.settle()
             report = try await oracle.check(rig)
             let noted = Set(rig.macs.flatMap(ToldNotSilentPropertyTests.notedTexts))
-            // The repeated line is left out: a twin's instances carry no
-            // identity the oracle can follow across a re-mint, so which copy
-            // the "may appear twice" note sits on (the one B typed in, or
-            // its untyped twin) varies with the lines' clock order between
-            // runs, while the stale count itself does not (plan 5 Task 5).
-            unnotedStale = report.staleTexts.filter { !noted.contains($0) && $0 != Self.twin(seed) }.count
+            // A twin instance the oracle cannot decide (`undecidedTwins`):
+            // each device replaced an instance of the line under an id of its
+            // own, and only one of them may be stale. Seed 8005: A deleted
+            // the first twin and B typed in the first twin of its copy; the
+            // editors' diffs put the two acts on different ids, the typed copy
+            // matched nothing, so the oracle counted two instances replaced
+            // where one was, and the untouched twin standing is right. What
+            // must hold there: a "may appear twice" note is on the page for
+            // one of the line's instances (`untoldTwins`). Every other stale
+            // text needs a note showing it (plan 5 Task 5 fix round 1).
+            var undecided = report.undecidedTwins
+            unnotedStale = report.staleTexts.filter { text in
+                if let i = undecided.firstIndex(of: text) { undecided.remove(at: i); return false }
+                return !noted.contains(text)
+            }.count
+            let duplicateTexts = rig.macs.flatMap { mac in
+                mac.doc.maughamNotes().compactMap { note -> String? in
+                    if case .possibleDuplicate(let facts) = note.kind { return facts.text }
+                    return nil
+                }
+            }
+            untoldTwins = Set(report.undecidedTwins).filter { twin in
+                !duplicateTexts.contains { $0.hasPrefix(twin) }
+            }.count
+            undecidedTwins = report.undecidedTwins.count
             let noteIds = rig.macs.map { Set($0.doc.maughamNotes().map(\.id)) }
             let replacedIds = rig.macs.map {
                 Set(ToldNotSilentPropertyTests.replacedOnly($0.doc.maughamNotes()).map(\.id))

@@ -450,6 +450,12 @@ public final class Document {
     /// A merge's adoption of the log that could not run yet: the next burst
     /// that leaves nothing unwritten runs it (`adoptTheLogIfSettled`).
     @ObservationIgnored internal var _adoptionOwed = false
+    /// The words of each copy a words-only re-mint left unmatched
+    /// (`DerivedState.unmatchedCopies`), as its re-mint wrote them, keyed by
+    /// the copy's id. A copy aliases onto an original only when the original
+    /// shows its words, so a burst giving a paragraph one of these words may
+    /// make an alias of the writer's OWN line (`ownLineMayAlias`).
+    @ObservationIgnored internal var unmatchedCopyWords: [String: String] = [:]
     /// Test-observable: how many times the adoption derived the log.
     @ObservationIgnored internal var adoptionDerivesForTesting = 0
     /// Test-observable: full derives of the log run ON THE MAIN ACTOR by a
@@ -510,6 +516,7 @@ public final class Document {
         latestChange = state.latestChange
         orderTakenIn = state.sequence
         aliases = state.aliases
+        unmatchedCopyWords = Document.copyWords(state.unmatchedCopies, in: _opLogMirror)
         for op in ops { for change in op.changes { idsGivenText.insert(change.paragraphId) } }
         let held = Set(orderTakenIn)
         removalWitnesses = removalWitnesses.filter { held.contains($0.key) }
@@ -578,8 +585,19 @@ public final class Document {
         }
         var named: Set<String> = []
         var out: [Op.Removal] = []
+        let changedIds = Set(changes.map(\.paragraphId)), inOrder = Set(order)
         for id in candidates {
             let r = root(id)
+            // A duplicate taken out while its original stands (the window: a
+            // copy aliased beside its original) removes nothing, but its words
+            // in this line are the deleted paragraph's, never the original's:
+            // an exact removal of the copy keeps them off the original
+            // (`ParagraphMembership.exactAliased`; plan 5 Task 5 fix round 1).
+            if kept.contains(r), r != id, !inOrder.contains(id), changedIds.contains(id),
+               named.insert(id).inserted {
+                out.append(.init(paragraphId: id, witness: opId, exact: true))
+                continue
+            }
             guard !kept.contains(r), named.insert(r).inserted else { continue }
             let isExact = r == id && exact.contains(id)
             if changedHere.contains(r) {
@@ -590,6 +608,85 @@ public final class Document {
             }
         }
         return out
+    }
+
+    /// **The original a deleted duplicate leaves standing, as the writer
+    /// sees it** (plan 5 Task 5 fix round 1). In the window a copy stands
+    /// beside its original; its lines already written are the original's in
+    /// the log. When the writer takes the copy out and keeps the original,
+    /// the line re-writes the original's words as the screen shows them,
+    /// over what the log holds for it (its `prior`, so nothing reads as
+    /// replaced unseen), unless the line already changes it. Without it the
+    /// burst's adoption put the deleted copy's words back on the original.
+    internal func reassertedOriginals(
+        leavingOut order: [String], changes: [Op.ParagraphChange]
+    ) -> [Op.ParagraphChange] {
+        guard !aliases.isEmpty else { return [] }
+        let inOrder = Set(order), changed = Set(changes.map(\.paragraphId))
+        var out: [Op.ParagraphChange] = []
+        var done: Set<String> = []
+        for id in orderTakenIn + changes.map(\.paragraphId) {
+            guard let r = aliases[id], r != id, !inOrder.contains(id), inOrder.contains(r),
+                  !changed.contains(r), done.insert(r).inserted,
+                  let screen = paragraphs[r], let logged = loggedText(of: r), logged != screen
+            else { continue }
+            out.append(.init(paragraphId: r, prior: logged, next: screen))
+        }
+        return out
+    }
+
+    /// The text the log holds for `root` (its latest change, under its own
+    /// id or an alias), read off the mirror.
+    private func loggedText(of root: String) -> String? {
+        guard let opId = latestChange[root],
+              let op = _opLogMirror.last(where: { $0.opId == opId }) else { return nil }
+        return op.changes.last { (aliases[$0.paragraphId] ?? $0.paragraphId) == root }?.next
+    }
+
+    /// **The ids a writer's deletion hands the orphan sweep** (pure; plan 5
+    /// Task 5 fix round 1, I1). A paragraph whose words still stand under
+    /// another id is not removed: in the window a copy stands beside the
+    /// original it aliases onto, a note on either is read on the original,
+    /// and taking one of the two out leaves the other, and the note's
+    /// paragraph, on the screen. The sweep itself trusts the set it is handed
+    /// (M5-AN-042); this decides what goes in it.
+    internal nonisolated static func removedForTheSweep(
+        _ removed: Set<String>, standing: [String], aliases: [String: String]
+    ) -> Set<String> {
+        guard !aliases.isEmpty, !removed.isEmpty else { return removed }
+        let roots = Set(standing.map { aliases[$0] ?? $0 })
+        return removed.filter { !roots.contains(aliases[$0] ?? $0) }
+    }
+
+    /// Each unmatched copy's words, as its re-mint wrote them (visible text).
+    internal nonisolated static func copyWords(
+        _ unmatched: [UnmatchedCopy], in ops: [Op]
+    ) -> [String: String] {
+        guard !unmatched.isEmpty else { return [:] }
+        var out: [String: String] = [:]
+        for copy in unmatched {
+            guard let reMint = ops.last(where: { $0.opId == copy.reMintOpId }),
+                  let words = reMint.changes.last(where: { $0.paragraphId == copy.paragraphId })?.next
+            else { continue }
+            out[copy.paragraphId] = Deriver.visibleText(words)
+        }
+        return out
+    }
+
+    /// **The writer's own line may alias a copy onto its original** (plan 5
+    /// Task 5 fix round 1, I4). A copy left unmatched pairs with an original
+    /// once the original shows its words; a burst that gives some other
+    /// paragraph those words may do that. Only a derive can say, so the
+    /// adoption is owed: it runs once nothing is left unwritten, as a
+    /// merge's does, and the screen then shows the paragraph once, as the
+    /// folder does. Cheap and empty unless an unmatched copy stands.
+    internal func ownLineMayAlias(_ changes: [Op.ParagraphChange]) -> Bool {
+        guard !unmatchedCopyWords.isEmpty, !changes.isEmpty else { return false }
+        let words = Set(unmatchedCopyWords.values)
+        return changes.contains { change in
+            unmatchedCopyWords[change.paragraphId] == nil
+                && words.contains(Deriver.visibleText(change.next))
+        }
     }
 
     /// The ids these changes give text for the first time: the mints a
@@ -1732,7 +1829,8 @@ public final class Document {
         // missing from the next sequence. Flag a sweep so the next burst
         // flush archives annotations anchored to removed paragraphs.
         let removedIds = Set(self.sequence).subtracting(Set(newSequence))
-        if let reason = SweepReason.userTyped(removed: removedIds) {
+        if let reason = SweepReason.userTyped(
+            removed: Document.removedForTheSweep(removedIds, standing: newSequence, aliases: aliases)) {
             flagSweep(reason)
         }
         // Prune `paragraphs` entries whose ids left `sequence` — without
@@ -1896,7 +1994,8 @@ public final class Document {
         paragraphs.removeValue(forKey: id)
         sequence.removeAll { $0 == id }
         markOrderingChanged()
-        if let reason = SweepReason.userTyped(removed: [id]) {
+        if let reason = SweepReason.userTyped(
+            removed: Document.removedForTheSweep([id], standing: sequence, aliases: aliases)) {
             flagSweep(reason)
         }
         // Record deletion as an op with empty next text (consumer-visible
@@ -2059,21 +2158,22 @@ public final class Document {
             // gives text for the first time.
             let opId = ULID.generate()
             let order = emitSequence ? sequence : nil
+            let carried = changes + reassertedOriginals(leavingOut: order ?? sequence, changes: changes)
             let op = Op(
                 opId: opId,
                 docId: docId, at: Date(),
                 device: Document.authorEmissionDevice(loadedAs: device),
                 session: session,
                 kind: .typingBurst,
-                changes: changes,
+                changes: carried,
                 sequence: order,
                 provenance: isTheAnchorSpliceAlone
                     ? Op.Provenance(synthesisSource: .anchorSplice)
                     : nil
             ).markedStepTwo(
                 removed: removals(
-                    leavingOut: order ?? sequence, changes: changes, opId: opId),
-                created: mints(in: changes))
+                    leavingOut: order ?? sequence, changes: carried, opId: opId),
+                created: mints(in: carried))
             try await opStore.append(op)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil
@@ -2125,6 +2225,7 @@ public final class Document {
                 changes, orderingSettled: orderingSettled)
             // A merge's adoption owed since a key landed in its burst: now,
             // with nothing unwritten and no suspension since the forget.
+            if ownLineMayAlias(carried) { _adoptionOwed = true }
             if settled && _adoptionOwed { adoptTheLogIfSettled() }
             let mayWriteFile = mayWriteThePendingFile
             if mayWriteFile && settled {

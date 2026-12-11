@@ -266,7 +266,7 @@ extension Document {
             // Part 2's rule). Read raw, no live predecessor was found for it
             // and it went to the top of the chapter.
             let readAs = Document.copiesReadAsOriginals(
-                live: priorSequence, others: typed.map(\.paragraphId) + orderTakenIn,
+                live: priorSequence, typed: typed.map(\.paragraphId), taken: orderTakenIn,
                 aliases: state.aliases)
             if !readAs.isEmpty {
                 pending.rename(readAs)
@@ -463,24 +463,29 @@ extension Document {
     }
 
     /// **The copies a merge reads as their originals** (pure; plan 5 Task 5):
-    /// each copy id on the screen (`live`), in the unsaved typing or in the
-    /// order taken in (`others`) that the merged log aliases onto an original
-    /// (`DerivedState.aliases`), mapped to it. A copy on the screen whose
-    /// original is on the screen too is left as it is: that is the window in
-    /// which a copy stands beside its original until the burst's adoption
-    /// (`adoptTheLogIfSettled`, a late alias of a "may appear twice" copy),
-    /// and the writer's deletion of one of the two there is theirs to make.
-    /// An unmatched copy is no alias, so it keeps its own id and the place
-    /// the copy's order gives it.
+    /// each copy id on the screen (`live`), in the unsaved typing (`typed`)
+    /// or in the order taken in (`taken`) that the merged log aliases onto an
+    /// original (`DerivedState.aliases`), mapped to it.
+    ///
+    /// **Only where the original is not already the writer's** (fix round 1).
+    /// An original on the screen is the window in which a copy stands beside
+    /// it until the burst's adoption (`adoptTheLogIfSettled`, a late alias of
+    /// a "may appear twice" copy): the copy, on the screen or deleted from it
+    /// with its typing unsaved, is a paragraph of its own there, and reading
+    /// it as the original would put a deleted duplicate's words over the
+    /// writer's typing in the original. An original with unsaved typing of
+    /// its own is left to that typing likewise. And one id per original, the
+    /// first in screen, typing, then taken-in order, so two copies never land
+    /// on one original (the later keeps its own id). An unmatched copy is no
+    /// alias, so it keeps its own id and the place the copy's order gives it.
     internal nonisolated static func copiesReadAsOriginals(
-        live: [String], others: [String], aliases: [String: String]
+        live: [String], typed: [String], taken: [String], aliases: [String: String]
     ) -> [String: String] {
         guard !aliases.isEmpty else { return [:] }
-        let onScreen = Set(live)
+        var claimed = Set(live).union(typed)
         var readAs: [String: String] = [:]
-        for id in live + others {
-            guard let root = aliases[id], root != id,
-                  !(onScreen.contains(id) && onScreen.contains(root)) else { continue }
+        for id in live + typed + taken where readAs[id] == nil {
+            guard let root = aliases[id], root != id, claimed.insert(root).inserted else { continue }
             readAs[id] = root
         }
         return readAs
