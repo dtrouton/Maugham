@@ -77,7 +77,7 @@ final class NarrowingSchemaGateTests: XCTestCase {
 
     /// **Open the book, then put the old number back** as an older Mac's
     /// save would, mid-session. Since told-not-silent plan 4 the open raises
-    /// every book to `toldSchemaVersion` (`DocumentStore.raiseTheToldGate`,
+    /// every book to this build's number (`DocumentStore.raiseToThisBuildsNumber`,
     /// pinned in `ToldSchemaGateTests`); this suite pins the narrowing gate,
     /// its heal and the write door, none of which is about the open, and a
     /// book below the narrowing number under an open store is now reachable

@@ -24,14 +24,25 @@ final class ReMintFuzzTests: XCTestCase {
         var copies = 0, correct = 0, liveToLive = 0, liveToRemoved = 0
         var removedToLive = 0, removedToRemoved = 0, shownTwice = 0, deletedBack = 0
         var lost = 0, unflushed = 0, unflushedTwice = 0
+        /// Aliased onto a paragraph that never showed the copy's words.
+        var wordless = 0
+        /// Words unique on both sides (one copy paragraph, one original
+        /// that ever had them), yet not aliased onto that original.
+        var uniqueMissed = 0
         var description: String {
             "copies \(copies), correct \(correct), live-to-live \(liveToLive), "
                 + "live-to-removed \(liveToRemoved), removed-to-live \(removedToLive), "
                 + "removed-to-removed \(removedToRemoved), shown twice \(shownTwice), "
                 + "deleted back \(deletedBack), lost \(lost); unflushed \(unflushed), "
-                + "of them shown twice \(unflushedTwice)"
+                + "of them shown twice \(unflushedTwice); aliased without its words \(wordless), "
+                + "unique words missed \(uniqueMissed)"
         }
     }
+
+    /// The rule the two tests below were measured under: re-mints aligned
+    /// by words and position (`ReMintPlan.align`), which a log keeps for
+    /// every re-mint written before `Op.wordsOnlyReMintRule`.
+    static let positionRule = Op.wordsOnlyReMintRule - 1
 
     /// The review's targets, over the shape whose truth text and position
     /// can recover: every scene holds unique words (its action), so no two
@@ -65,11 +76,35 @@ final class ReMintFuzzTests: XCTestCase {
         XCTAssertLessThanOrEqual(never.deletedBack, 18, "\(never)")
     }
 
-    enum Actions { case always, half, never }
+    /// **Words only** (RULING-72, re-mints under `Op.wordsOnlyReMintRule`),
+    /// over every shape, twins included (`.twins`: a third of the scenes
+    /// repeat an earlier scene word for word). Two invariants, no ceilings:
+    /// nothing is lost, and no copy paragraph is aliased onto a paragraph
+    /// that never showed its words (so the unflushed paragraph never
+    /// aliases). A copy whose words are unique on both sides always finds
+    /// its own root. Measured at this commit over 1,500 histories each:
+    /// shown twice is 27–41% of copies (every `CUT TO:` of a copy shows
+    /// twice once a cut or added scene leaves the two sides holding a
+    /// different number of them) — RULING-72's accepted cost, which the
+    /// "may appear twice" note answers.
+    func test_wordsOnlyLosesNothingAndNeverAliasesWithoutTheWords() {
+        for actions in [Actions.always, .half, .never, .twins] {
+            let tally = run(actions, rule: Op.wordsOnlyReMintRule, histories: 1500)
+            XCTAssertEqual(tally.lost, 0, "\(actions): \(tally)")
+            XCTAssertEqual(tally.wordless, 0, "\(actions): \(tally)")
+            XCTAssertEqual(tally.unflushedTwice, tally.unflushed, "\(actions): \(tally)")
+            XCTAssertEqual(tally.uniqueMissed, 0, "\(actions): \(tally)")
+        }
+    }
 
-    private func run(_ actions: Actions) -> Tally {
+    enum Actions { case always, half, never, twins }
+
+    private func run(_ actions: Actions, rule: Int = ReMintFuzzTests.positionRule,
+                     histories: Int = 3000) -> Tally {
         var tally = Tally()
-        for seed in 0..<3000 { score(history(seed: UInt64(seed), actions: actions), into: &tally) }
+        for seed in 0..<histories {
+            score(history(seed: UInt64(seed), actions: actions, rule: rule), into: &tally)
+        }
         return tally
     }
 
@@ -83,6 +118,10 @@ final class ReMintFuzzTests: XCTestCase {
         var live: [String] = []
         var text: [String: String] = [:]
         var unflushedCopy: String?
+        /// Every text each id ever had, the copy's own included.
+        var ever: [String: Set<String>] = [:]
+        /// Copy id → its words in the copy.
+        var copyWords: [String: String] = [:]
     }
 
     private static let alphabet = Array("0123456789abcdefghjkmnpqrstvwxyz")
@@ -93,7 +132,7 @@ final class ReMintFuzzTests: XCTestCase {
     }
     private func u(_ n: Int) -> String { "01JF" + String(format: "%022d", n) }
 
-    private func history(seed: UInt64, actions: Actions) -> History {
+    private func history(seed: UInt64, actions: Actions, rule: Int) -> History {
         var rng = MembershipRNG(seed: 0x0162_f2d0 &+ seed &* 0x9E37)
         func pick(_ n: Int) -> Int { Int.random(in: 0..<n, using: &rng) }
         let shared = ["INT. KITCHEN - DAY", "EXT. STREET - NIGHT", "INT. CAR - MOVING"]
@@ -111,19 +150,24 @@ final class ReMintFuzzTests: XCTestCase {
                 sequence: seq,
                 removed: removed.isEmpty ? nil
                     : removed.map { Op.Removal(paragraphId: $0, witness: u(latest[$0]!)) },
-                orderRule: Op.currentOrderRule,
+                orderRule: rule,
                 created: created.isEmpty ? nil : created))
             if device == "mac-a" { for (id, _) in changes { latest[id] = n } }
+            for (id, text) in changes { h.ever[id, default: []].insert(text) }
         }
+        var made: [[String]] = []
         func scene() -> [String] {
             let k = nextScene; nextScene += 1
             var texts = [pick(2) == 0 ? shared[pick(3)] : "INT. ROOM \(k) - DAY"]
             switch actions {
-            case .always: texts.append("Scene \(k) happens here.")
+            case .always, .twins: texts.append("Scene \(k) happens here.")
             case .half: if pick(2) == 0 { texts.append("Scene \(k) happens here.") }
             case .never: break
             }
             texts.append(pick(2) == 0 ? "CUT TO:" : "* * *")
+            // A twin: an earlier scene again, word for word.
+            if actions == .twins, !made.isEmpty, pick(3) == 0 { texts = made[pick(made.count)] }
+            made.append(texts)
             return texts.map { text in
                 let id = pid(nextId); nextId += 1
                 h.text[id] = text
@@ -157,6 +201,7 @@ final class ReMintFuzzTests: XCTestCase {
         let copy = order().map { id -> (String, String) in
             let c = pid(20_000 + nextId); nextId += 1
             h.truth[c] = id
+            h.copyWords[c] = copyText[id]!
             if id == unflushedRoot { h.unflushedCopy = c }
             return (c, copyText[id]!)
         }
@@ -206,6 +251,7 @@ final class ReMintFuzzTests: XCTestCase {
             case t?: tally.correct += 1
             case nil: if tLive { tally.shownTwice += 1 } else { tally.deletedBack += 1 }
             case let a?:
+                if h.ever[a]?.contains(h.copyWords[c]!) != true { tally.wordless += 1 }
                 switch (tLive, live.contains(a)) {
                 case (true, true): tally.liveToLive += 1
                 case (true, false): tally.liveToRemoved += 1
@@ -213,6 +259,15 @@ final class ReMintFuzzTests: XCTestCase {
                 case (false, false): tally.removedToRemoved += 1
                 }
             }
+        }
+        var copyCount: [String: Int] = [:]
+        for w in h.copyWords.values { copyCount[w, default: 0] += 1 }
+        var holders: [String: [String]] = [:]
+        for (id, texts) in h.ever where h.truth[id] == nil {
+            for w in texts where copyCount[w] == 1 { holders[w, default: []].append(id) }
+        }
+        for (c, w) in h.copyWords where copyCount[w] == 1 {
+            if let only = holders[w], only.count == 1, state.aliases[c] != only[0] { tally.uniqueMissed += 1 }
         }
         let shown = Set(state.sequence)
         for t in h.live where !shown.contains(t) || state.paragraphs[t] != h.text[t] {

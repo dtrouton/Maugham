@@ -77,7 +77,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **`Op.at` is display-only**: resolve by opId, never by a wall-clock comparison in merge or derive.
 - **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`Op.currentOrderRule`); witnesses come from `Document.removals`, the one door. Bursts carry `sequence` only after an ordering change.
 - **Of two edits to one paragraph one stands; the other is a Maugham note, not an `Annotation`** (RULING-70, the told rule): never add one to `annotations()`. `ToldNotSilentPropertyTests` checks RULING-69.
-- **First bootstrap wins** the order; later ones' changes are kept, aliased onto the originals in a step-2 log (`ReMintPlan`, ADR 0019).
+- **First bootstrap wins** the order; later ones' changes are kept, aliased onto originals in a step-2 log (`ReMintPlan`, ADR 0019; RULING-72: words only).
 
 ### Typing, the pending file and close
 - **Don't bypass `PendingBuffer`**. The pending file carries the live `sequence`.

@@ -34,8 +34,17 @@ public struct Op: Codable, Equatable, Sendable {
 
     /// The value `orderRule` carries on a line this build writes. Every
     /// non-nil value is a step-2 line to the fold; 3 adds that its changes'
-    /// `prior` is the text the writer saw (`toldOrderRule`).
-    public static let currentOrderRule = 3
+    /// `prior` is the text the writer saw (`toldOrderRule`); 4 adds that a
+    /// re-mint written under it is matched by its words alone
+    /// (`wordsOnlyReMintRule`).
+    public static let currentOrderRule = 4
+
+    /// The first `orderRule` under which a re-mint (a later `.bootstrap`) is
+    /// matched to the original by its words alone, never by position,
+    /// neighbourhood or gap (RULING-72; `ReMintPlan.alignByWords`). A re-mint
+    /// under an older rule keeps the alignment it was derived with
+    /// (`ReMintPlan.align`), so no existing book's page changes on upgrade.
+    public static let wordsOnlyReMintRule = 4
 
     /// The first `orderRule` whose lines may raise a note: on such a line a
     /// typing or accept change whose `prior` is not what stood replaced

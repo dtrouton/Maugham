@@ -2,14 +2,16 @@ import XCTest
 import MaughamCore
 @testable import Maugham
 
-/// **The Mac raises a book to the told rule's number when it opens it, and
-/// keeps it raised** (told-not-silent plan 4, Task 2).
+/// **The Mac raises a book to this build's number when it opens it, and
+/// keeps it raised** (told-not-silent plan 4, Task 2, for 11; plan 5 Task 3,
+/// R-A, for 12).
 ///
-/// An older build does not know order rule 3, so it must refuse a book whose
-/// log can hold told-rule lines rather than reorder its paragraphs silently.
+/// An older build does not know order rule 3 (at 10) or words-only re-mint
+/// matching under order rule 4 (at 11), so it must refuse a book whose log
+/// can hold such lines rather than derive a different page from it.
 /// `ProjectManifest.decodeGuardingSchema` already refuses a number above a
 /// build's own; this suite pins the half that puts the number there
-/// (`DocumentStore.raiseTheToldGate`, awaited in the open) and the half that
+/// (`DocumentStore.raiseToThisBuildsNumber`, awaited in the open) and the half that
 /// keeps it there after an old Mac's save lowers it mid-session (the
 /// adoption keeps the in-memory number, so this Mac's next save carries it).
 ///
@@ -22,6 +24,13 @@ final class ToldSchemaGateTests: XCTestCase {
     /// Written out rather than derived, so the suite fails the day the gate
     /// stops moving anything.
     private let beforeTheTold = 10
+
+    /// The number this build raises a book to (`currentSchemaVersion`),
+    /// written out for the same reason.
+    private let thisBuilds = 12
+
+    /// The number a told-rule build without words-only matching wrote.
+    private let beforeWordsOnly = 11
 
     private var projectURL: URL!
 
@@ -72,29 +81,29 @@ final class ToldSchemaGateTests: XCTestCase {
 
     // MARK: - The open raises
 
-    func test_openingABookAtTenRaisesItToEleven() async throws {
+    func test_openingABookAtTenRaisesItToThisBuildsNumber() async throws {
         try await settleTheBook()
         try writeManifestSchema(beforeTheTold)
         let before = try manifestOnDisk()
 
         let session = try await ProjectSession.open(url: projectURL)
 
-        XCTAssertEqual(numberOnDisk(), ProjectManifest.toldSchemaVersion,
-                       "the open writes the told number before it returns")
+        XCTAssertEqual(numberOnDisk(), thisBuilds,
+                       "the open writes this build's number before it returns")
         var after = try manifestOnDisk()
-        XCTAssertEqual(after.schemaVersion, ProjectManifest.toldSchemaVersion)
+        XCTAssertEqual(after.schemaVersion, thisBuilds)
         after.schemaVersion = before.schemaVersion
         XCTAssertEqual(after, before, "only the number changed")
         XCTAssertEqual(session.projectStore.manifest.schemaVersion,
-                       ProjectManifest.toldSchemaVersion,
+                       thisBuilds,
                        "the live store holds the number it will write")
         await session.close()
     }
 
-    func test_aBookAlreadyAtElevenIsNotRewritten() async throws {
+    func test_aBookAlreadyAtThisBuildsNumberIsNotRewritten() async throws {
         try await settleTheBook()
-        XCTAssertEqual(numberOnDisk(), ProjectManifest.toldSchemaVersion,
-                       "the premise: a new book starts at the told number")
+        XCTAssertEqual(numberOnDisk(), thisBuilds,
+                       "the premise: a new book starts at this build's number")
         let before = try Data(contentsOf: manifestURL)
 
         let session = try await ProjectSession.open(url: projectURL)
@@ -105,14 +114,14 @@ final class ToldSchemaGateTests: XCTestCase {
     }
 
     /// Review Focus 1: an old Mac lowers the number mid-session. The adoption
-    /// writes nothing; this Mac's own next structural save carries 11 and the
-    /// other Mac's rename.
-    func test_aStructuralSaveAfterAdoptingAnOlderManifestWritesEleven() async throws {
+    /// writes nothing; this Mac's own next structural save carries this
+    /// build's number and the other Mac's rename.
+    func test_aStructuralSaveAfterAdoptingAnOlderManifestWritesThisBuildsNumber() async throws {
         try await settleTheBook()
         try writeManifestSchema(beforeTheTold)
         let session = try await ProjectSession.open(url: projectURL)
         let store = session.projectStore
-        XCTAssertEqual(numberOnDisk(), ProjectManifest.toldSchemaVersion)
+        XCTAssertEqual(numberOnDisk(), thisBuilds)
 
         // Another device's save, from a build that writes 10, renaming the
         // first chapter.
@@ -126,15 +135,15 @@ final class ToldSchemaGateTests: XCTestCase {
         XCTAssertEqual(store.manifest.structure.first?.title, "Renamed Elsewhere",
                        "the premise: the other device's manifest was adopted")
         XCTAssertEqual(numberOnDisk(), beforeTheTold, "no write at adoption")
-        XCTAssertEqual(store.manifest.schemaVersion, ProjectManifest.toldSchemaVersion,
-                       "the adopted copy keeps the told number")
+        XCTAssertEqual(store.manifest.schemaVersion, thisBuilds,
+                       "the adopted copy keeps this build's number")
 
         _ = try await store.addStructureItem(
             parentId: nil, title: "Chapter Mine", kind: .document(.markdown))
 
         let disk = try manifestOnDisk()
-        XCTAssertEqual(disk.schemaVersion, ProjectManifest.toldSchemaVersion,
-                       "this Mac's next save writes the told number")
+        XCTAssertEqual(disk.schemaVersion, thisBuilds,
+                       "this Mac's next save writes this build's number")
         XCTAssertEqual(disk.structure.first { $0.id == renamedId }?.title,
                        "Renamed Elsewhere", "and carries the other device's rename")
         await session.close()
@@ -170,7 +179,7 @@ final class ToldSchemaGateTests: XCTestCase {
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o755], ofItemAtPath: projectURL.path)
         let again = try await ProjectSession.open(url: projectURL)
-        XCTAssertEqual(numberOnDisk(), ProjectManifest.toldSchemaVersion,
+        XCTAssertEqual(numberOnDisk(), thisBuilds,
                        "the next open tries again")
         await again.close()
     }
@@ -183,7 +192,7 @@ final class ToldSchemaGateTests: XCTestCase {
 
         let store = try await DocumentStore.open(url: projectURL)
         XCTAssertEqual(try Data(contentsOf: manifestURL), torn, "the open wrote nothing")
-        await store.raiseTheToldGate()
+        await store.raiseToThisBuildsNumber()
         XCTAssertEqual(try Data(contentsOf: manifestURL), torn, "nor does the raise asked again")
         await store.close()
     }
@@ -193,11 +202,37 @@ final class ToldSchemaGateTests: XCTestCase {
         let session = try await ProjectSession.open(url: projectURL)
         let bytes = try Data(contentsOf: manifestURL)
 
-        XCTAssertThrowsError(try ProjectManifest.decodeGuardingSchema(bytes, ceiling: 10)) {
-            XCTAssertEqual($0 as? ProjectManifest.SchemaTooNewError,
-                           .init(found: ProjectManifest.toldSchemaVersion, supported: 10))
+        for ceiling in [beforeTheTold, beforeWordsOnly] {
+            XCTAssertThrowsError(try ProjectManifest.decodeGuardingSchema(bytes, ceiling: ceiling)) {
+                XCTAssertEqual($0 as? ProjectManifest.SchemaTooNewError,
+                               .init(found: thisBuilds, supported: ceiling))
+            }
         }
         await session.close()
+    }
+
+    /// Plan 5, R-A: a book a told-rule build (11) left is raised to 12 at
+    /// open, and only the number changes; the phone's told rule still holds
+    /// there (`holdsTheToldRule` asks for 11).
+    func test_openingABookAtElevenRaisesItToTwelve() async throws {
+        try await settleTheBook()
+        try writeManifestSchema(beforeWordsOnly)
+        let before = try manifestOnDisk()
+
+        let session = try await ProjectSession.open(url: projectURL)
+
+        XCTAssertEqual(numberOnDisk(), thisBuilds)
+        var after = try manifestOnDisk()
+        after.schemaVersion = before.schemaVersion
+        XCTAssertEqual(after, before, "only the number changed")
+        XCTAssertEqual(session.projectStore.manifest.schemaVersion, thisBuilds)
+        XCTAssertTrue(ProjectManifest.holdsTheToldRule(schemaVersion: numberOnDisk()))
+        await session.close()
+    }
+
+    func test_thisBuildsNumberIsTheCurrentSchema() {
+        XCTAssertEqual(thisBuilds, ProjectManifest.currentSchemaVersion)
+        XCTAssertEqual(beforeWordsOnly, ProjectManifest.toldSchemaVersion)
     }
 
     // MARK: - Another device's manifest lands between the read and the write
@@ -228,13 +263,13 @@ final class ToldSchemaGateTests: XCTestCase {
             try? theirBytes.write(to: self.manifestURL, options: .atomic)
         }
 
-        await ds.raiseTheToldGate()
+        await ds.raiseToThisBuildsNumber()
         ds.writeManifestWillWrite = nil
 
         let disk = try manifestOnDisk()
         XCTAssertEqual(disk.title, "Written Elsewhere",
                        "the other device's manifest was not overwritten")
-        XCTAssertEqual(disk.schemaVersion, ProjectManifest.toldSchemaVersion,
+        XCTAssertEqual(disk.schemaVersion, thisBuilds,
                        "and it was raised")
         XCTAssertEqual(session.projectStore.manifest.title, "Written Elsewhere",
                        "it was adopted, not swallowed as this window's own echo")
@@ -253,13 +288,13 @@ final class ToldSchemaGateTests: XCTestCase {
         var writes = 0
         ds.writeManifestWillWrite = { writes += 1 }
 
-        await ds.raiseTheToldGate()
+        await ds.raiseToThisBuildsNumber()
         ds.writeManifestWillWrite = nil
 
         XCTAssertEqual(writes, 1)
         XCTAssertEqual(
             try Data(contentsOf: manifestURL),
-            ProjectManifest.raising(before, toAtLeast: ProjectManifest.toldSchemaVersion))
+            ProjectManifest.raising(before, toAtLeast: thisBuilds))
         await session.close()
     }
 
@@ -281,7 +316,7 @@ final class ToldSchemaGateTests: XCTestCase {
                 .write(to: self.manifestURL, options: .atomic)
         }
 
-        await ds.raiseTheToldGate()
+        await ds.raiseToThisBuildsNumber()
         ds.writeManifestWillWrite = nil
 
         let disk = try manifestOnDisk()
@@ -292,18 +327,19 @@ final class ToldSchemaGateTests: XCTestCase {
         await session.close()
     }
 
-    /// The narrowing gate raises to 9 and never to 11; this gate raises to
-    /// 11. A narrowed book at 9 ends at 11, and the narrowing heal (which
-    /// the open also starts) does not take it anywhere else.
-    func test_aNarrowedBookAtNineIsRaisedToEleven() async throws {
+    /// The narrowing gate raises to 9 and never higher; this gate raises to
+    /// this build's number. A narrowed book at 9 ends there, and the
+    /// narrowing heal (which the open also starts) does not take it anywhere
+    /// else.
+    func test_aNarrowedBookAtNineIsRaisedToThisBuildsNumber() async throws {
         try writeManifestSchema(ProjectManifest.narrowingSchemaVersion)
 
         let session = try await ProjectSession.open(url: projectURL)
-        XCTAssertEqual(numberOnDisk(), ProjectManifest.toldSchemaVersion)
+        XCTAssertEqual(numberOnDisk(), thisBuilds)
 
         await session.documentStore.healTheSchemaGateIfNarrowed()
-        XCTAssertEqual(numberOnDisk(), ProjectManifest.toldSchemaVersion,
-                       "the narrowing heal leaves the told number standing")
+        XCTAssertEqual(numberOnDisk(), thisBuilds,
+                       "the narrowing heal leaves this build's number standing")
         await session.close()
     }
 }

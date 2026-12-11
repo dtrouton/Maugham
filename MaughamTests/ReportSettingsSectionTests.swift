@@ -66,7 +66,7 @@ final class ReportSettingsSectionTests: XCTestCase {
         let url = try await ProjectFactory.createNovelProject(named: "Floor", in: temp.url)
         try ProjectStoreProfileTests.lowerToSchema9(url)
         let (store, ds) = try await open(url)
-        // The open raises every book to the told number (plan 4); this pins
+        // The open raises every book to this build's number (plan 4); this pins
         // the Settings section, so the book goes back to 9 after it.
         try ProjectStoreProfileTests.lowerToSchema9(url)
         try ProjectStoreProfileTests.backdate(url)

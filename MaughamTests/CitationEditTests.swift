@@ -26,8 +26,8 @@ final class CitationEditTests: XCTestCase {
         let ds = try await DocumentStore.open(url: url)
         store.documentStore = ds
         if let onDiskSchema {
-            // Since told-not-silent plan 4 the open raises every book to the
-            // told number, so a lower one on disk under an open store is an
+            // Since told-not-silent plan 4 the open raises every book to
+            // this build's number, so a lower one on disk under an open store is an
             // older Mac's save landing afterwards: written after the open.
             // A book written by an older build: the factory writes this build's number.
             let file = url.appendingPathComponent(ProjectManifest.fileName)

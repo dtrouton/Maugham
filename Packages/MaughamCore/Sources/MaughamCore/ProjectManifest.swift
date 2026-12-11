@@ -208,11 +208,21 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     /// existing book is raised to 11 at
     /// open by the Mac and not by content — `contentSchemaFloor` is unchanged,
     /// so no content makes a book 11. It is a paired Mac + phone release.
-    public static let currentSchemaVersion = 11
+    ///
+    /// 12 is words-only re-mint matching (told-not-silent plan 5, RULING-72,
+    /// the controller's R-A): a re-mint written under order rule 4
+    /// (`Op.wordsOnlyReMintRule`) is matched to the original by its words
+    /// alone, so a build at 11 would alias by position a copy this build
+    /// leaves standing, and this build's "Remove This One" would then remove
+    /// the original there. An existing book is raised to this number at open
+    /// by the Mac (`DocumentStore.raiseToThisBuildsNumber`), as 11 was, and
+    /// not by content. A paired Mac + phone release; the phone's told rule
+    /// still asks only for `toldSchemaVersion`.
+    public static let currentSchemaVersion = 12
 
     /// **The schema the told rule requires** — what a build that knows order
     /// rule 3 writes. Deliberately its own constant, as `narrowingSchemaVersion`
-    /// is: a later bump for unrelated content must not move it.
+    /// is: a later bump for unrelated content must not move it (12 did not).
     public static let toldSchemaVersion = 11
 
     /// The one spelling of "has a told-rule build opened this book": true iff

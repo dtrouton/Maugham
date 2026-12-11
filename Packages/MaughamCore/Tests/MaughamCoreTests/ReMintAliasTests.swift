@@ -20,16 +20,22 @@ final class ReMintAliasTests: XCTestCase {
         _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
         changes: [(String, String)] = [], seq: [String]? = nil,
         removed: [(String, Int)]? = nil, created: [String]? = nil,
-        restored: [String]? = nil, step2: Bool = true
+        restored: [String]? = nil, step2: Bool = true, rule: Int = ReMintAliasTests.positionRule
     ) -> Op {
         Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
            device: device, session: "s", kind: kind,
            changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: nil, next: $0.1) },
            sequence: seq,
            removed: removed.map { $0.map { Op.Removal(paragraphId: $0.0, witness: u($0.1)) } },
-           orderRule: step2 ? Op.currentOrderRule : nil,
+           orderRule: step2 ? rule : nil,
            created: created, restored: restored)
     }
+
+    /// The rule every fixture above the "Words only" mark was written under:
+    /// the last before `Op.wordsOnlyReMintRule`, whose re-mints align by
+    /// words AND position (`ReMintPlan.align`). Those fixtures pin how an
+    /// existing log derives, which RULING-72 does not change (plan 5, R-B).
+    static let positionRule = Op.wordsOnlyReMintRule - 1
 
     private func old(
         _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
@@ -45,9 +51,9 @@ final class ReMintAliasTests: XCTestCase {
     }
 
     /// B's step-2 re-mint of `texts` under fresh ids.
-    private func reMint(_ n: Int, _ pairs: [(String, String)]) -> Op {
+    private func reMint(_ n: Int, _ pairs: [(String, String)], rule: Int = ReMintAliasTests.positionRule) -> Op {
         line(n, .bootstrap, device: "mac-b", changes: pairs, seq: pairs.map(\.0),
-             created: pairs.map(\.0))
+             created: pairs.map(\.0), rule: rule)
     }
 
     private func render(_ s: Deriver.DerivedState) -> [String] {
@@ -517,6 +523,163 @@ final class ReMintAliasTests: XCTestCase {
         }
     }
 
+    // MARK: - Words only (RULING-72; order rule `Op.wordsOnlyReMintRule`)
+
+    /// A re-mint this build writes: matched by its words alone.
+    private func wordsReMint(_ n: Int, _ pairs: [(String, String)], device: String = "mac-b") -> Op {
+        line(n, .bootstrap, device: device, changes: pairs, seq: pairs.map(\.0),
+             created: pairs.map(\.0), rule: Op.wordsOnlyReMintRule)
+    }
+
+    func test_wordsOnly_theRuleIsTheOneThisBuildWrites() {
+        XCTAssertEqual(Op.wordsOnlyReMintRule, 4)
+        XCTAssertGreaterThanOrEqual(Op.currentOrderRule, Op.wordsOnlyReMintRule)
+        XCTAssertEqual(Op.toldOrderRule, 3, "the told rule is still asked as >= 3")
+    }
+
+    /// Texts unique on both sides alias wherever they sit, the copy's order
+    /// reversed included: no longest-run is asked of them.
+    func test_wordsOnly_uniqueTextsAliasRegardlessOfOrder() {
+        let ops = [original(),
+                   wordsReMint(2, [("yyyy", "Charlie."), ("wwww", "Alpha."), ("xxxx", "Bravo.")]),
+                   line(3, device: "mac-b", changes: [("xxxx", "Bravo, typed on B.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.aliases, ["wwww": "aaaa", "xxxx": "bbbb", "yyyy": "cccc"])
+            XCTAssertEqual(s.paragraphs.count, 3, "nothing shown twice")
+            XCTAssertEqual(s.paragraphs["bbbb"], "Bravo, typed on B.")
+        }
+    }
+
+    /// "The same words" is any visible text the original ever had (R-C): a
+    /// copy of an older version still aliases, and the newer words stand.
+    func test_wordsOnly_aCopyOfAnOlderVersionAliases() {
+        let ops = [original(),
+                   line(2, changes: [("bbbb", "Bravo, revised.")]),
+                   wordsReMint(3, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie.")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.aliases["xxxx"], "bbbb")
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo, revised.", "Charlie."])
+        }
+    }
+
+    /// Twins in equal number on both sides pair in order: the first copy
+    /// `CUT TO:` with the first original, the second with the second.
+    func test_wordsOnly_equalTwinsPairInOrder() {
+        let start = line(1, .bootstrap,
+                         changes: [("aaaa", "CUT TO:"), ("bbbb", "Alpha."), ("cccc", "CUT TO:")],
+                         seq: ["aaaa", "bbbb", "cccc"], created: ["aaaa", "bbbb", "cccc"])
+        let ops = [start,
+                   wordsReMint(2, [("wwww", "CUT TO:"), ("xxxx", "Alpha."), ("yyyy", "CUT TO:")]),
+                   line(3, device: "mac-b", changes: [("yyyy", "SMASH CUT TO:")])]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.aliases, ["wwww": "aaaa", "xxxx": "bbbb", "yyyy": "cccc"])
+            XCTAssertEqual(render(s), ["CUT TO:", "Alpha.", "SMASH CUT TO:"])
+        }
+    }
+
+    /// Twins in unequal number: the copy holds two `CUT TO:`, the original
+    /// three (A added a scene after the copy was taken). None of them pairs,
+    /// not by neighbour, gap or position: each copy `CUT TO:` stays a member
+    /// under its own id, and every original stays.
+    func test_wordsOnly_unequalTwinsAllStayUnmatched() {
+        let ids = ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff"]
+        let texts = ["Alpha.", "CUT TO:", "Bravo.", "CUT TO:", "Charlie.", "CUT TO:"]
+        let start = line(1, .bootstrap, changes: Array(zip(ids, texts)), seq: ids, created: ids)
+        let copy = [("pppp", "Alpha."), ("qqqq", "CUT TO:"), ("rrrr", "Bravo."), ("ssss", "CUT TO:"),
+                    ("tttt", "Charlie.")]
+        let ops = [start, wordsReMint(2, copy)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(s.aliases, ["pppp": "aaaa", "rrrr": "cccc", "tttt": "eeee"])
+            XCTAssertTrue(Set(s.sequence).isSuperset(of: ids + ["qqqq", "ssss"]), "\(s.sequence)")
+            XCTAssertEqual(s.paragraphs.count, 8)
+            XCTAssertEqual(s.paragraphs["qqqq"], "CUT TO:")
+        }
+        // And the other way: the copy holds more than the original.
+        let fewer = line(1, .bootstrap, changes: Array(zip(ids.prefix(4), texts.prefix(4))),
+                         seq: Array(ids.prefix(4)), created: Array(ids.prefix(4)))
+        let more = [("pppp", "Alpha."), ("qqqq", "CUT TO:"), ("rrrr", "Bravo."), ("ssss", "CUT TO:"),
+                    ("tttt", "Charlie."), ("uuuu", "CUT TO:")]
+        for derive in both {
+            let s = derive([fewer, wordsReMint(2, more)])
+            XCTAssertNil(s.aliases["qqqq"]); XCTAssertNil(s.aliases["ssss"]); XCTAssertNil(s.aliases["uuuu"])
+            XCTAssertEqual(s.aliases["pppp"], "aaaa")
+            XCTAssertEqual(s.aliases["rrrr"], "cccc")
+        }
+    }
+
+    /// A copy paragraph whose words no original ever had stays unmatched,
+    /// wherever it sits: the unflushed text of a 1:1 interior hole or of the
+    /// paragraph at the end is no longer paired by position (N1 withdrawn).
+    /// Both versions show; nothing is lost.
+    func test_wordsOnly_unflushedTextIsNeverAliasedByPosition() {
+        let interior = wordsReMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo, being typ"), ("yyyy", "Charlie.")])
+        let end = wordsReMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo."), ("yyyy", "Charlie, being typ")])
+        for (name, copy, unflushed, root, flushed) in [
+            ("interior", interior, "xxxx", "bbbb", "Bravo, being typed on."),
+            ("end", end, "yyyy", "cccc", "Charlie, being typed on."),
+        ] {
+            for derive in both {
+                let s = derive([original(), copy, line(3, changes: [(root, flushed)])])
+                XCTAssertNil(s.aliases[unflushed], name)
+                XCTAssertEqual(s.paragraphs[root], flushed, name)
+                XCTAssertEqual(s.paragraphs[unflushed], copy.changes.first { $0.paragraphId == unflushed }!.next, name)
+                XCTAssertTrue(s.sequence.contains(unflushed) && s.sequence.contains(root), "\(name): \(s.sequence)")
+                XCTAssertEqual(s.paragraphs.count, 4, name)
+            }
+        }
+    }
+
+    /// One log holding both kinds: a re-mint under the position rule keeps
+    /// exactly the alignment it was derived with (its unflushed paragraph
+    /// aliased by position), and a later words-only re-mint beside it pairs
+    /// only what its words say.
+    func test_wordsOnly_anOldRuleReMintInTheSameLogDerivesAsBefore() {
+        let oldCopy = reMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo, being typ"), ("yyyy", "Charlie.")])
+        let flushed = line(3, changes: [("bbbb", "Bravo, being typed on.")])
+        let newCopy = wordsReMint(4, [("pppp", "Alpha."), ("qqqq", "Bravo, being typed o"), ("rrrr", "Charlie.")],
+                                  device: "mac-c")
+        let before = [original(), oldCopy, flushed]
+        for derive in both {
+            let was = derive(before)
+            XCTAssertEqual(was.aliases["xxxx"], "bbbb", "premise: the old rule aliases by position")
+            let s = derive(before + [newCopy])
+            for id in ["wwww", "xxxx", "yyyy"] { XCTAssertEqual(s.aliases[id], was.aliases[id], id) }
+            XCTAssertEqual(s.aliases["pppp"], "aaaa")
+            XCTAssertEqual(s.aliases["rrrr"], "cccc")
+            XCTAssertNil(s.aliases["qqqq"], "words-only: no position pairing")
+            XCTAssertEqual(s.paragraphs["bbbb"], "Bravo, being typed on.")
+        }
+    }
+
+    /// Words-only answers are a function of the sorted log alone.
+    func test_wordsOnly_isIndependentOfInputOrder() {
+        let twins = line(1, .bootstrap,
+                         changes: [("aaaa", "CUT TO:"), ("bbbb", "Alpha."), ("cccc", "CUT TO:")],
+                         seq: ["aaaa", "bbbb", "cccc"], created: ["aaaa", "bbbb", "cccc"])
+        let cases: [[Op]] = [
+            [twins, wordsReMint(2, [("wwww", "CUT TO:"), ("xxxx", "Alpha."), ("yyyy", "CUT TO:")]),
+             line(3, device: "mac-b", changes: [("yyyy", "Typed.")])],
+            [twins, wordsReMint(2, [("wwww", "CUT TO:"), ("xxxx", "Alpha.")]),
+             line(3, device: "mac-b", changes: [("wwww", "Typed.")], seq: ["xxxx", "wwww"])],
+            [original(), wordsReMint(2, [("wwww", "Alpha."), ("xxxx", "Bravo, typ"), ("yyyy", "Charlie.")]),
+             reMint(3, [("pppp", "Alpha."), ("qqqq", "Bravo, ty"), ("rrrr", "Charlie.")])],
+        ]
+        var rng = MembershipRNG(seed: 0x0172_0004)
+        for (i, ops) in cases.enumerated() {
+            let want = Deriver.derive(ops: ops)
+            let wantF = Deriver.deriveWithSequenceFallback(ops: ops)
+            for _ in 0..<20 {
+                let shuffled = ops.shuffled(using: &rng)
+                XCTAssertEqual(Deriver.derive(ops: shuffled), want, "case \(i)")
+                XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: shuffled), wantF, "case \(i)")
+            }
+        }
+    }
+
     // MARK: - A log with no step-2 line
 
     func test_anAllOldLogWithAQuietReMintDerivesAsToday() {
@@ -586,8 +749,10 @@ final class ReMintAliasTests: XCTestCase {
         let step2 = longStep2Log()
         let screenplay = repeatedTextLog()
         let chapter = thirtySixRepeatsLog()
+        let byWords = repeatedTextLog(rule: Op.wordsOnlyReMintRule)
         let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops),
-                                      ("repeated", screenplay.ops), ("repeat-36", chapter.ops)]
+                                      ("repeated", screenplay.ops), ("repeat-36", chapter.ops),
+                                      ("repeated, words only", byWords.ops)]
         for (name, log) in logs {
             let (got, cost) = Deriver.deriveWithSequenceFallbackCounting(ops: log)
             let changes = log.reduce(0) { $0 + $1.changes.count }
@@ -607,7 +772,9 @@ final class ReMintAliasTests: XCTestCase {
                 XCTAssertEqual(render(got), chapter.texts)
                 XCTAssertEqual(got.paragraphs.count, chapter.texts.count)
             default:
-                // Every repeated paragraph aliased: the screenplay once, in order.
+                // Every repeated paragraph aliased: the screenplay once, in
+                // order (words only: every twin's numbers are equal, so each
+                // pairs in order).
                 XCTAssertEqual(got.sequence, screenplay.order)
                 XCTAssertEqual(got.paragraphs.count, screenplay.order.count)
             }
@@ -643,7 +810,7 @@ final class ReMintAliasTests: XCTestCase {
 
     /// A screenplay of 330 scenes: a slugline, action, `CUT TO:` on all but
     /// the last 30, a `* * *` every eleventh; then a whole re-mint of it.
-    private func repeatedTextLog() -> (ops: [Op], order: [String]) {
+    private func repeatedTextLog(rule: Int = ReMintAliasTests.positionRule) -> (ops: [Op], order: [String]) {
         var pairs: [(String, String)] = []
         var n = 0
         func add(_ text: String) { pairs.append((pid(n), text)); n += 1 }
@@ -656,7 +823,7 @@ final class ReMintAliasTests: XCTestCase {
         let order = pairs.map(\.0)
         let copy = pairs.enumerated().map { (pid(20_000 + $0.offset), $0.element.1) }
         return ([line(1, .bootstrap, changes: pairs, seq: order, created: order),
-                 reMint(2, copy),
+                 reMint(2, copy, rule: rule),
                  line(3, device: "mac-b", seq: copy.map(\.0))], order)
     }
 

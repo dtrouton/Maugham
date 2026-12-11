@@ -119,11 +119,15 @@ final class ProjectManifestTests: XCTestCase {
         // `profile` and `switches` and every research item's `citation` — an
         // older build's re-save silently drops all three. Only v10 CONTENT
         // raises an existing book (`ProjectManifest.encodeForDisk`).
+        // Told-not-silent plan 4 bumped 10 -> 11 (the told rule) and plan 5
+        // 11 -> 12 (words-only re-mint matching under order rule 4): a build
+        // at 11 would alias a re-mint by position that this build leaves
+        // standing. Both are raised at open, not by content.
         //
         // Deliberately a literal, unlike the gate tests: this is the ledger's
         // assertion, and its whole job is to make a bump a conscious act that
         // sends the next person to `currentSchemaVersion`'s doc comment.
-        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 11)
+        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 12)
     }
 
     func test_codable_roundTrips_withTypographyOverride() throws {

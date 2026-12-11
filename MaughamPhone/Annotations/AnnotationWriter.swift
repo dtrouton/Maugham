@@ -548,9 +548,11 @@ struct AnnotationWriter: Sendable {
 
     /// **The phone marks a line only when it carries words, and only in a
     /// book at schema 11** (whole-branch review, T5 M1; told-not-silent plan 4,
-    /// Task 3). A line with `changes` goes through `Op.markedStepTwo()` (order
-    /// rule 3, no marks: the phone writes into paragraphs it read, mints none
-    /// and removes none), as the Mac's do, so the fold can judge what it
+    /// Task 3). A line with `changes` goes through `Op.markedStepTwo()` (this
+    /// build's order rule, at or above the told rule 3; no marks: the phone
+    /// writes into paragraphs it read, mints none and removes none; it writes
+    /// no bootstrap, so the words-only rule 4 changes nothing it writes), as
+    /// the Mac's do, so the fold can judge what it
     /// replaced. A wordless line (a status-only accept, a comment's Mark
     /// answered, a reopen-only revert, a reject, an archive, a stet) has
     /// nothing to judge and is written plain: marking it would make a log no

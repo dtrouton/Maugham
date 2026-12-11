@@ -186,25 +186,34 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.violations.filter { $0.kind == .leftThePage }, [],
             "N1 (design Part 4): first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
-        // The pin's premise: today one stale version stands in each of seeds
-        // 8002 and 8010, and nowhere else. Stale, noted or not, so this holds
-        // after the note lands too.
-        XCTAssertEqual(r.staleSeeds, [8002, 8010], "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
-        XCTAssertEqual(r.staleShown, 2, "one stale version in each\n\(r.firstStale)")
+        // The pin's premise: stale versions stand in seeds 8002, 8003, 8005,
+        // 8009 and 8010, and nowhere else. Stale, noted or not, so this holds
+        // after the note lands too. Plan 5 Task 3 (RULING-72) raised it from
+        // 8002 and 8010 (2 versions) to these (7): an ahead paragraph's copy
+        // is no longer paired by position, so each one A typed on unflushed
+        // before the copy stands beside A's version, by words a copy, which
+        // the "may appear twice" note (Task 4) is for.
+        XCTAssertEqual(r.staleSeeds, [8002, 8003, 8005, 8009, 8010],
+                       "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
+        XCTAssertEqual(r.staleShown, 7, "the stale versions over them\n\(r.firstStale)")
         XCTAssertEqual(r.notes, 0, "where B did not type in an ahead paragraph, no two edits met: no note")
         XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
         // Where B typed in an ahead paragraph (RULING-70's two edits, kept
         // apart): the counts, recorded exactly so a change is noticed. The
-        // two losses plan 1 recorded here are each shown by a note now.
+        // two losses plan 1 recorded here were each shown by a note in plan
+        // 2; since plan 5 Task 3 (RULING-72) B's copy of an ahead paragraph
+        // is not the original by its words, so B's typing stays on its own
+        // paragraph beside A's version: nothing lost, nothing collides, no
+        // note (the "may appear twice" note, Task 4, is the one owed).
         XCTAssertEqual(r.aheadTypedByB.histories, 7, "histories where B typed in an ahead paragraph")
         XCTAssertEqual(r.aheadTypedByB.lost.count, 0, "their losses: \(r.aheadTypedByB.lost)")
         XCTAssertEqual(r.aheadTypedByB.lost.filter { $0.mac == "opening" }, [], "none is an opening paragraph")
-        XCTAssertEqual(r.aheadTypedByB.notes, 2, "the replaced versions Maugham's notes show")
+        XCTAssertEqual(r.aheadTypedByB.notes, 0, "the replaced versions Maugham's notes show")
         XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page, in any history")
         XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
         XCTAssertEqual(r.aheadTypedByB.staleShown, 1, "their stale versions")
-        XCTExpectFailure("RULING-69 (design Parts 1 and 4): an ahead paragraph whose place changed unflushed "
-            + "before the copy (moved, seed 8002; a paragraph added after it, seed 8010) stands twice after the "
+        XCTExpectFailure("RULING-69 (design Parts 1 and 4): an ahead paragraph A typed on unflushed before the "
+            + "copy (seeds 8002, 8003, 8005, 8009, 8010; words only since RULING-72) stands twice after the "
             + "merge, its copied version beside A's successor, with no note (8002 reduced in "
             + "test_editAnywayAhead_aMovedAheadParagraphStandsTwice).", strict: true)
         XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")

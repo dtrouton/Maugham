@@ -45,10 +45,10 @@ final class ManifestContentFloorTests: XCTestCase {
     func test_aProfileSavedThroughTheCoordinatedDoorReachesDiskAtTen() async throws {
         // A first load mints the project's id and writes it, so the load below
         // writes nothing an open store could adopt (an adoption lifts the live
-        // number to the told one).
+        // number to this build's).
         _ = try await ProjectStore.load(from: projectURL)
         let store = try await DocumentStore.open(url: projectURL)
-        // The open raises every book to the told number (told-not-silent
+        // The open raises every book to this build's number (told-not-silent
         // plan 4); this pins the save door's content floor, so the book goes
         // back to 9 as an older Mac's save would, taken on before any live
         // store is wired.

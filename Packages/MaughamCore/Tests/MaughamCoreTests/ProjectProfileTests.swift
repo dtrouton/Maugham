@@ -174,8 +174,8 @@ final class ProjectProfileTests: XCTestCase {
 
     // MARK: - The gate and the old files
 
-    func test_currentSchemaIsEleven() {
-        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 11)
+    func test_currentSchemaIsTwelveAndTheToldRuleStillAsksEleven() {
+        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 12)
         XCTAssertEqual(ProjectManifest.toldSchemaVersion, 11)
     }
 
@@ -187,9 +187,9 @@ final class ProjectProfileTests: XCTestCase {
         XCTAssertTrue(ProjectManifest.holdsTheToldRule(schemaVersion: 12))
     }
 
-    func test_aDefaultManifestEncodesAtEleven() throws {
+    func test_aDefaultManifestEncodesAtTwelve() throws {
         let bytes = try ProjectManifest.encodeForDisk(manifest(ProjectManifest.currentSchemaVersion))
-        XCTAssertEqual(ProjectManifest.schemaVersion(of: bytes), 11)
+        XCTAssertEqual(ProjectManifest.schemaVersion(of: bytes), 12)
     }
 
     /// The old build's side of the gate, stood in for by a ceiling of 10.
@@ -201,11 +201,22 @@ final class ProjectProfileTests: XCTestCase {
         }
     }
 
-    func test_aSchemaTwelveManifestIsRefused() throws {
+    /// A build at 11 (the told rule, without words-only matching) refuses
+    /// a book this build has opened, stood in for by a ceiling of 11.
+    func test_aCeilingElevenBuildRefusesASchemaTwelveManifest() throws {
         let bytes = try ProjectManifest.makeEncoder().encode(manifest(12))
+        XCTAssertThrowsError(try ProjectManifest.decodeGuardingSchema(bytes, ceiling: 11)) { e in
+            XCTAssertEqual(e as? ProjectManifest.SchemaTooNewError,
+                           ProjectManifest.SchemaTooNewError(found: 12, supported: 11))
+        }
+        XCTAssertNoThrow(try ProjectManifest.decodeGuardingSchema(bytes), "this build reads its own number")
+    }
+
+    func test_aSchemaThirteenManifestIsRefused() throws {
+        let bytes = try ProjectManifest.makeEncoder().encode(manifest(13))
         XCTAssertThrowsError(try ProjectManifest.decodeGuardingSchema(bytes)) { error in
             XCTAssertEqual(error as? ProjectManifest.SchemaTooNewError,
-                           .init(found: 12, supported: 11))
+                           .init(found: 13, supported: 12))
         }
     }
 

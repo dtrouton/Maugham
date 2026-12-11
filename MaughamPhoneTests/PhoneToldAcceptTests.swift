@@ -150,7 +150,7 @@ final class PhoneToldAcceptTests: XCTestCase {
                 appVersion: "0.17.0", osVersion: "iOS 17.4")
         ).markedStepTwo()
         XCTAssertEqual(accept, expected)
-        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
+        XCTAssertEqual(accept.orderRule, Op.currentOrderRule)
         XCTAssertNil(accept.created, "the phone writes into a paragraph it read; it mints none")
         XCTAssertNil(accept.removed)
         XCTAssertNil(accept.restored)
@@ -220,7 +220,7 @@ final class PhoneToldAcceptTests: XCTestCase {
         ])
         let text = try await phoneAccepts()
         XCTAssertFalse(text.changes.isEmpty, "premise: a text accept")
-        XCTAssertEqual(text.orderRule, Op.toldOrderRule)
+        XCTAssertEqual(text.orderRule, Op.currentOrderRule)
     }
 
     /// **The revert reads the paragraph at press time** (whole-branch review
@@ -342,7 +342,7 @@ final class PhoneToldAcceptTests: XCTestCase {
         XCTAssertEqual(revert.changes,
                        [.init(paragraphId: "qqqq", prior: seenMacEdit ? "Two A." : "Two B.", next: "Two.")],
                        "premise: the revert's prior is what the phone held")
-        XCTAssertEqual(revert.orderRule, Op.toldOrderRule, "premise: written under the rule")
+        XCTAssertEqual(revert.orderRule, Op.currentOrderRule, "premise: written under the rule")
         XCTAssertLessThan(macEdit.opId, revert.opId, "premise: the revert sorts last")
 
         try book.writeFile(by: book.root.author, ops: [opening, suggestion(), macEdit])
@@ -398,15 +398,16 @@ final class PhoneToldAcceptTests: XCTestCase {
         try book.setSchemaVersion(11)
         try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
         let accept = try await phoneAccepts()
-        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
+        XCTAssertEqual(accept.orderRule, Op.currentOrderRule)
     }
 
-    /// And at a number above 11 (a later build raised it).
+    /// And at a number above 11: 12, where a words-only build raised it
+    /// (plan 5, R-A); the told rule still holds there.
     func test_inABookAboveElevenTheAcceptIsMarked() async throws {
         try book.setSchemaVersion(12)
         try book.writeFile(by: book.root.author, ops: openingAndSuggestion())
         let accept = try await phoneAccepts()
-        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
+        XCTAssertEqual(accept.orderRule, Op.currentOrderRule)
     }
 
     /// **Review Focus 3.** A book an old Mac's save lowered to 10, whose log
@@ -479,7 +480,7 @@ final class PhoneToldAcceptTests: XCTestCase {
             AnnotationLoading.read(fresh, docId: docId).annotations.first { $0.id == suggestionId })
         let accept = try await w.accept(annotation, verifyingAgainst: fresh)
         XCTAssertEqual(fs.observedStartCalls, 1, "the manifest was asked for before the read")
-        XCTAssertEqual(accept.orderRule, Op.toldOrderRule)
+        XCTAssertEqual(accept.orderRule, Op.currentOrderRule)
     }
 
     func test_theRevertThatPutsWordsBackIsPlainInABookAtTen() async throws {

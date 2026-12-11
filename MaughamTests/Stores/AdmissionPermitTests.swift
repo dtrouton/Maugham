@@ -76,7 +76,7 @@ final class AdmissionPermitTests: XCTestCase {
 
     /// A book written by an older build, so the gate has something to do.
     /// Called AFTER the open: since told-not-silent plan 4 the open raises
-    /// every book to `toldSchemaVersion`, so a book below the narrowing
+    /// every book to this build's number, so a book below the narrowing
     /// number under an open store is one an older Mac's save lowered.
     private func manifestFromAnOlderBuild() throws {
         var manifest = try ProjectManifest.makeDecoder()

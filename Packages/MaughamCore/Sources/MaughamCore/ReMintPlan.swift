@@ -23,11 +23,17 @@ import Foundation
 ///    id that resolves to it through the aliases decided so far. A copy
 ///    paragraph under an id the re-mint did not mint (an original's own id)
 ///    is that original when the original ever had its words.
-/// 4. The alignment (`align`): anchors on texts unique on both sides, the
-///    longest increasing run of them; leftover unique matches; the
-///    neighbour extension; the gaps between matched neighbours (exact LCS
-///    when small, else greedy in order); leftovers and the extension again;
-///    last, unflushed text paired by position where that is unambiguous.
+/// 4. The alignment, by the rule the re-mint was written under. Under
+///    `Op.wordsOnlyReMintRule` and later (RULING-72), `alignByWords`: a copy
+///    paragraph pairs with an original only when the original ever showed
+///    its words, and twins pair in order only when both sides hold the same
+///    number of them. Under an older rule (or none), `align`, the alignment
+///    the re-mint was derived with, untouched (plan 5, R-B): anchors on texts
+///    unique on both sides, the longest increasing run of them; leftover
+///    unique matches; the neighbour extension; the gaps between matched
+///    neighbours (exact LCS when small, else greedy in order); leftovers and
+///    the extension again; last, unflushed text paired by position where
+///    that is unambiguous. A log may hold re-mints of both kinds.
 ///
 /// The fold then reads every line through the final aliases. The answer is a
 /// function of the sorted log alone: arrival order, a later delete and undo,
@@ -66,6 +72,8 @@ struct ReMintPlan {
     init(sortedOps: [Op], applies: [Bool], isReMint: [Bool], cost: DeriveCost?) {
         // The re-mints, their copies, and who minted what.
         var copies: [[(id: String, visible: String)]] = []
+        // Per re-mint: written under the words-only rule.
+        var byWords: [Bool] = []
         var targets: Set<String> = []
         var mintedBy: [String: Int] = [:]
         // A step-2 re-mint marks every id it writes `created`, an anchor it
@@ -88,6 +96,7 @@ struct ReMintPlan {
                 let r = copies.count
                 let copy = Self.copy(of: op).map { (id: $0.id, visible: Deriver.visibleText($0.text)) }
                 copies.append(copy)
+                byWords.append((op.orderRule ?? 0) >= Op.wordsOnlyReMintRule)
                 for item in copy { targets.insert(item.visible) }
                 var reusedHere: Set<String> = []
                 var mints: [String]
@@ -239,8 +248,11 @@ struct ReMintPlan {
             cost?.alignSetup += considered
             cost?.alignSize += aligning.count + considered
 
-            let matches = Self.align(copy: aligning.map(\.visible), candidates: candidates.map(texts(of:)),
-                                     standing: standing, cost: cost)
+            let matches = byWords[r]
+                ? Self.alignByWords(copy: aligning.map(\.visible), candidates: candidates.map(texts(of:)),
+                                    cost: cost)
+                : Self.align(copy: aligning.map(\.visible), candidates: candidates.map(texts(of:)),
+                             standing: standing, cost: cost)
             var matched: Set<Int> = []
             for (i, j) in matches {
                 let id = aligning[i].id, root = candidates[j]
@@ -258,7 +270,72 @@ struct ReMintPlan {
         }
     }
 
-    // MARK: - The alignment
+    // MARK: - The alignment by words (RULING-72)
+
+    /// Pairs (copy index, candidate index) by words alone, for a re-mint
+    /// written under `Op.wordsOnlyReMintRule` or later. A copy paragraph is
+    /// the same as an original only when its visible words are one of the
+    /// texts that original ever showed (`candidates[j]`, ruling R-C). Never
+    /// by position, neighbourhood or gap: a paragraph whose words no original
+    /// ever had (unflushed text included) stays unmatched, a member under
+    /// its own id that shows twice and says so (the "may appear twice" note).
+    ///
+    /// 1. A text held by exactly one copy paragraph and exactly one
+    ///    candidate pairs them, wherever the two sit (in copy order; a
+    ///    candidate already taken by an earlier text stays taken).
+    /// 2. Twins: for each other text, in order of its first copy paragraph,
+    ///    the copy paragraphs still unmatched holding it and the candidates
+    ///    still untaken that ever held it pair in order, first with first,
+    ///    only when the two numbers are equal; otherwise every one of them
+    ///    stays unmatched (eleven `CUT TO:` against twelve: none pairs).
+    ///
+    /// Deterministic; linear in copy + candidates' texts.
+    static func alignByWords(
+        copy: [String], candidates: [Set<String>], cost: DeriveCost?
+    ) -> [(Int, Int)] {
+        let n = copy.count, m = candidates.count
+        guard n > 0, m > 0 else { return [] }
+        // Each text's copy paragraphs, in order, and texts in first-copy order.
+        var copiesOf: [String: [Int]] = [:]
+        var textOrder: [String] = []
+        for (i, v) in copy.enumerated() {
+            if copiesOf[v] == nil { textOrder.append(v) }
+            copiesOf[v, default: []].append(i)
+        }
+        // Text → the candidates that ever had it, in order.
+        var holders: [String: [Int]] = [:]
+        for (j, texts) in candidates.enumerated() {
+            for v in texts where copiesOf[v] != nil { holders[v, default: []].append(j) }
+            cost?.alignSteps += 1 + texts.count
+        }
+        var matchOfCopy = [Int](repeating: -1, count: n)
+        var taken = [Bool](repeating: false, count: m)
+
+        // 1. Unique on both sides.
+        for v in textOrder {
+            cost?.alignSteps += 1
+            guard let c = copiesOf[v], c.count == 1, let h = holders[v], h.count == 1, !taken[h[0]] else { continue }
+            matchOfCopy[c[0]] = h[0]
+            taken[h[0]] = true
+        }
+        // 2. Twins, equal numbers only.
+        for v in textOrder {
+            let rows = (copiesOf[v] ?? []).filter { matchOfCopy[$0] < 0 }
+            let cols = (holders[v] ?? []).filter { !taken[$0] }
+            cost?.alignSteps += 1 + rows.count + (holders[v]?.count ?? 0)
+            guard !rows.isEmpty, rows.count == cols.count else { continue }
+            for (i, j) in zip(rows, cols) {
+                matchOfCopy[i] = j
+                taken[j] = true
+            }
+        }
+
+        var out: [(Int, Int)] = []
+        for i in 0..<n where matchOfCopy[i] >= 0 { out.append((i, matchOfCopy[i])) }
+        return out
+    }
+
+    // MARK: - The alignment by words and position (order rules before 4)
 
     /// Pairs (copy index, candidate index) where the candidate ever had the
     /// copy paragraph's visible text — or, last, a small gap paired by

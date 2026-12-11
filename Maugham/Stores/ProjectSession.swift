@@ -73,10 +73,10 @@ final class ProjectSession {
         // narrowing (P3b Task 3) has to be able to tell the live store what
         // it just wrote to disk. Weak on both sides; the session owns them.
         ds.projectStore = s
-        // `s` was loaded before the open raised the book to the told number
-        // (`DocumentStore.raiseTheToldGate`), so it may still hold the old
-        // one; its next save must carry the raised number.
-        ds.keepTheLiveStoreAtTheToldNumber()
+        // `s` was loaded before the open raised the book to this build's
+        // number (`DocumentStore.raiseToThisBuildsNumber`), so it may still
+        // hold the old one; its next save must carry the raised number.
+        ds.keepTheLiveStoreAtThisBuildsNumber()
         // Every table figure renders once, off the open path (R-6a-11): an
         // outside edit to a closed figure's CSV is overwritten at open.
         ds.renderEveryTableFigureDeferred()

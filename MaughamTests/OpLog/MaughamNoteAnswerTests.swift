@@ -185,7 +185,7 @@ final class MaughamNoteAnswerTests: XCTestCase {
         XCTAssertEqual(a.doc._opLogMirror.count, count + 1)
         let typed = try XCTUnwrap(a.doc._opLogMirror.last)
         XCTAssertEqual(typed.kind, .typingBurst)
-        XCTAssertEqual(typed.orderRule, Op.toldOrderRule)
+        XCTAssertEqual(typed.orderRule, Op.currentOrderRule)
         let change = try XCTUnwrap(typed.changes.first { $0.paragraphId == n.paragraphId })
         XCTAssertEqual(change.prior.map(Deriver.visibleText), n.standingText)
         XCTAssertEqual(Deriver.visibleText(change.next), n.replacedText)
