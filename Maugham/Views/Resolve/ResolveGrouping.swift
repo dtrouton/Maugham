@@ -27,7 +27,9 @@ struct ResolveGroup: Identifiable, Equatable {
         /// One figure's notes, titled by the figure.
         case figure(id: String)
         /// **Maugham's open notes in scope** (told-not-silent plan 2, Task 7),
-        /// titled "From Maugham" — one group, always first, newest first.
+        /// titled "From Maugham" — one group, always first: this Mac's
+        /// recorded losses newest first (plan 5 Task 8), then the notes
+        /// newest first.
         case fromMaugham
     }
 
@@ -43,7 +45,9 @@ struct ResolveGroup: Identifiable, Equatable {
 ///
 /// Order, outermost first:
 /// - Every scope but an edition: From Maugham first, holding every open
-///   Maugham note the snapshot carries, newest first (`createdAt`, then id).
+///   Maugham note the snapshot carries, newest first (`createdAt`, then id),
+///   after every recorded loss (`.unexplainedLoss`), newest first: words
+///   Maugham can't account for are read before the notes it worked out.
 ///   It is a group by SOURCE, the one exception to grouping by place: what
 ///   Maugham tells the writer is read as one list, before anything else.
 /// - `.piece`: the Book's to-dos (a screenplay's Book only), Whole chapter,
@@ -96,6 +100,7 @@ enum ResolveGrouping {
         // One pass: Maugham's notes, the Book's to-dos, each figure's notes,
         // each piece's items.
         var fromMaugham: [ProjectMaughamNote] = []
+        var losses: [UnexplainedLoss.Lost] = []
         var bookItems: [ResolveItem] = []
         var figureOrder: [String] = [], byFigure: [String: [ResolveItem]] = [:]
         var docOrder: [String] = [], byDoc: [String: [ResolveItem]] = [:]
@@ -103,6 +108,8 @@ enum ResolveGrouping {
             let docId = item.docId
             if case .maughamNote(let note) = item {
                 fromMaugham.append(note)
+            } else if case .unexplainedLoss(let lost) = item {
+                losses.append(lost)
             } else if docId == ProjectStore.projectTasksDocId {
                 bookItems.append(item)
             } else if DocumentClass.isFigureDocId(docId) {
@@ -115,9 +122,11 @@ enum ResolveGrouping {
         }
 
         var groups: [ResolveGroup] = []
-        if !fromMaugham.isEmpty {
+        if !fromMaugham.isEmpty || !losses.isEmpty {
+            let lossesNewestFirst = losses.sorted { ($0.at, $0.id) > ($1.at, $1.id) }
             groups.append(ResolveGroup(key: .fromMaugham, title: fromMaughamTitle,
-                                       items: newestFirst(fromMaugham).map(ResolveItem.maughamNote)))
+                                       items: lossesNewestFirst.map(ResolveItem.unexplainedLoss)
+                                           + newestFirst(fromMaugham).map(ResolveItem.maughamNote)))
         }
         if !bookItems.isEmpty {
             groups.append(ResolveGroup(key: .bookLevel, title: "The book",
@@ -301,7 +310,7 @@ enum ResolveGrouping {
             // A Maugham note is placed by `groups` (From Maugham); any that
             // reaches here keeps the reader's order too.
             case .translationChange, .glossaryProposal, .designProposal, .compileProblem,
-                 .figureSourceChanged, .maughamNote:
+                 .figureSourceChanged, .maughamNote, .unexplainedLoss:
                 others.append(item)
             }
         }

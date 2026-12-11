@@ -62,3 +62,75 @@ extension Document {
         sink(lost)
     }
 }
+
+// MARK: - Restore (plan 5 Task 8)
+
+extension Document {
+
+    /// **Restore** a recorded loss's words: a new paragraph at `place`
+    /// (`UnexplainedLoss.restorePlace`) through the ordinary insert, saved at
+    /// once; ⌘Z takes it out again while it still holds those words.
+    ///
+    /// The writer's unsaved typing is saved first. Asks the text's doors
+    /// before it writes: the Document's stamp (`mayWriteItsText`) and the
+    /// window's yield-aware posture (`mayWrite`). Returns the new id.
+    @discardableResult
+    func restoreLostWords(
+        _ text: String, at place: UnexplainedLoss.Place, undoManager: UndoManager?,
+        mayWrite: (@MainActor () -> Bool)? = nil
+    ) async throws -> String {
+        try requireWritable("restoreLostWords")
+        if !pending.isEmpty() { try await flushBurstNow() }
+        guard mayWriteItsText else {
+            throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
+        }
+        try Self.requireYieldAwareWrite(mayWrite, kind: .typingBurst, cause: .textNotPermitted)
+
+        // Use The Other's choreography: the text reaches the editor as an
+        // external replace, so native typing undo is dropped first and the
+        // apply is flagged undo-coherent before the write.
+        if let um = undoManager, !um.isUndoing, !um.isRedoing { um.removeAllActions() }
+        _undoCoherentApplyPending = true
+        let after: String?
+        switch place {
+        case .after(let id): after = sequence.contains(id) ? id : nil
+        case .top, .end: after = nil
+        }
+        let pid = insertParagraph(after: after, text: text)
+        guard !pid.isEmpty else {
+            throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
+        }
+        if place == .top, sequence.first != pid {
+            reorder(sequence: [pid] + sequence.filter { $0 != pid })
+        }
+
+        OpUndoRegistrar.register(
+            undoManager, actionName: "Restore", target: self,
+            workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
+            undo: { doc in
+                guard doc.sequence.contains(pid),
+                      doc.paragraphs[pid].map(Deriver.visibleText) == Deriver.visibleText(text) else {
+                    doc.declineUndo(.restoreLostWords)
+                    return
+                }
+                guard doc.mayWriteItsText, mayWrite?() ?? true else {
+                    doc.declineUndo(.restoreLostWordsText)
+                    return
+                }
+                doc._undoCoherentApplyPending = true
+                doc.deleteParagraph(id: pid)
+                await doc.refusingLoudly { try await doc.flushBurstNow() }
+            },
+            redo: { [weak undoManager] doc in
+                do {
+                    try await doc.restoreLostWords(text, at: place, undoManager: undoManager, mayWrite: mayWrite)
+                } catch is PostureRefusal {
+                    doc.declineUndo(.redoRestoreLostWordsText)
+                } catch {
+                    netLog.error("Restore redo failed: \(error.localizedDescription, privacy: .public)")
+                }
+            })
+        try await flushBurstNow()
+        return pid
+    }
+}

@@ -76,9 +76,11 @@ The iPhone shows these notes too, in a **From Maugham** group above Open in the 
 
 When a note like this appears on the chapter you have open, one line at the top of the editor says *A paragraph here was changed on two devices. One version is waiting.*; **Show** opens To resolve at the note, and the line goes once you press it, answer the note or leave the chapter; in read-through it waits until read-through ends.
 
+Maugham also checks each open chapter as another device's changes arrive. If a paragraph's words leave the page and nothing accounts for it (no one removed it, and no note holds the words), From Maugham says so above its notes: *This paragraph left the page and Maugham can't say why.*, with the words. This should never happen, so each one is also a fault Maugham logs. **Show** goes to where the paragraph was. **Restore** puts the words back as a new paragraph after the one that stood before it, or at the end if that one has gone too; ⌘Z takes it out again. **Dismiss** lets it go. Restore isn't offered in read-through or where you can't change the text. This record is this Mac's only: the iPhone doesn't show it and Claude can't read it. On the chapter you have open, the line at the top says *A paragraph here left the page and Maugham can't say why.*, or *Maugham has notes on this chapter.* when other notes are waiting too.
+
 ### The binder's dots
 
-The last of a binder row's [marks](structure-and-binder.md#the-marks-on-a-row) is a small dot, there when To resolve would list anything for the row: a chapter with an open note, to-do or finding; a Part when a chapter inside it does; the Book for anything in the book. Never a number: the numbers are in the Book's [Status](structure-and-binder.md#the-book-and-its-views). A hollow ring means a chapter Maugham couldn't read.
+The last of a binder row's [marks](structure-and-binder.md#the-marks-on-a-row) is a small dot, there when To resolve would list anything for the row: a chapter with an open note, to-do or finding, or words that left its page; a Part when a chapter inside it does; the Book for anything in the book. Never a number: the numbers are in the Book's [Status](structure-and-binder.md#the-book-and-its-views). A hollow ring means a chapter Maugham couldn't read.
 
 ## Brief (⌘2)
 

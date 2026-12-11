@@ -955,6 +955,10 @@ public final class Document {
         case removeThisOneMerged
         case redoRemoveThisOneText, redoRemoveThisOneMoved, redoRemoveThisOneAnswered
         case redoKeepBoth
+        /// The safety net's Restore (plan 5 Task 8): its ⌘Z on a paragraph
+        /// changed or gone since, or refused by the text's doors; its ⇧⌘Z
+        /// refused by them.
+        case restoreLostWords, restoreLostWordsText, redoRestoreLostWordsText
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -1021,6 +1025,12 @@ public final class Document {
                 "Couldn't redo Remove This One on \(count) notes — they were answered on another device."
             case .redoKeepBoth:
                 "Couldn't redo Keep Both on \(count) notes — they changed on another device."
+            case .restoreLostWords:
+                "Couldn't undo Restore in \(count) paragraphs — they have changed since."
+            case .restoreLostWordsText:
+                "Couldn't undo Restore in \(count) paragraphs — this Mac can't change this text right now."
+            case .redoRestoreLostWordsText:
+                "Couldn't redo Restore in \(count) paragraphs — this Mac can't change this text right now."
             }
         }
 
@@ -1084,6 +1094,12 @@ public final class Document {
                 "Couldn't redo Remove This One — the note was answered on another device."
             case .redoKeepBoth:
                 "Couldn't redo Keep Both — the note changed on another device."
+            case .restoreLostWords:
+                "Couldn't undo Restore — the paragraph has changed since."
+            case .restoreLostWordsText:
+                "Couldn't undo Restore — this Mac can't change this text right now."
+            case .redoRestoreLostWordsText:
+                "Couldn't redo Restore — this Mac can't change this text right now."
             }
         }
     }

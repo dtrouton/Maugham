@@ -13,7 +13,7 @@ Every file in `Maugham/OpLog/` appears once.
 - `Document+ExternalChange.swift` — `handleExternalDiskChange`, `handleExternalLogChange`, `rendersOnItsOwnAccount`, conflict backups and damping.
 - `Document+Annotations.swift` — annotation append and dispositions, their undos and the sweep.
 - `Document+MaughamNotes.swift` — Maugham's notes, worked out and never written, and their answers.
-- `Document+SafetyNet.swift`, `UnexplainedLoss.swift` — the safety net (RULING-69): merges judged, unexplained losses reported.
+- `Document+SafetyNet.swift`, `UnexplainedLoss.swift` — the safety net (RULING-69): merges judged, losses reported, Restore.
 - `Document+Tasks.swift` — task ops, `rebuildTasksCache`, `archiveTask`.
 - `Document+Rewind.swift` — `restoreToOp`, `applyRestore`, the restore door.
 - `Document+RewindUndo.swift` — `restoreToOpUndoable`: one grouped ⌘Z for a whole rewind.

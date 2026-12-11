@@ -27,6 +27,9 @@ enum ResolveRequest: Equatable {
     /// The quiet line's Show (`MaughamNoteLine`): From Maugham, opened and
     /// in view, with this note's row marked.
     case showMaughamNote(docId: String, noteId: String)
+    /// The quiet line's Show when its newest is a recorded loss (plan 5
+    /// Task 8): the same, with that loss's row marked.
+    case showLoss(docId: String, lossId: String)
 }
 
 extension ResolvePane {
@@ -62,6 +65,9 @@ struct ResolveListKey: Equatable {
     let regroup: ResolveRegroupKey
     let openTodos: Int
     var openNotes: Int = 0
+    /// This Mac's recorded losses in scope, by id (plan 5 Task 8): a change
+    /// alone is a `.live` step, which relists them.
+    var losses: [String] = []
 }
 
 /// **A stetted note's flourish** — the old queue's 2.5 seconds. The verbs hold
@@ -225,6 +231,10 @@ struct ResolvePane: View {
     /// open — the dot its row carries — so the two never disagree. Nil where
     /// no tree stands behind the list.
     var presenceMarks: ResolvePresence.Marks? = nil
+    /// **The window's read-through gate** (`ReadThroughGate`): a recorded
+    /// loss on a piece in read-through offers no Restore (plan 5 Task 8).
+    /// `.writing` where no window stands behind the list.
+    var readThroughGate: ReadThroughGate = .writing
 
     @Environment(UserPreferences.self) private var userPreferences
     @Environment(\.undoManager) private var undoManager
@@ -1120,6 +1130,8 @@ struct ResolvePane: View {
                 figureSourceRow(item, figureId: figureId, docId: docId)
             case .maughamNote(let entry):
                 maughamNoteRow(entry, acting: entry.docId == acting?.docId ? acting : nil)
+            case .unexplainedLoss(let lost):
+                lossRow(lost, acting: lost.docId == acting?.docId ? acting : nil)
             case .translationChange, .glossaryProposal, .designProposal, .compileProblem:
                 ResolveEditionRow(item: item, read: editionRead, verbs: editionVerbs ?? ResolveEditionVerbs(),
                                   authorVerbs: editionAuthorVerbs[ResolveEditionItems.authorKey(item)] ?? .none)
@@ -1206,6 +1218,36 @@ struct ResolvePane: View {
                 guard let acting else { return nil }
                 return await verbs.reopenMaughamNote(acting, entry.note)
             })
+    }
+
+    /// **A loss the safety net recorded** (plan 5 Task 8): Restore through
+    /// the open piece's `Document` only (`acting`), where its posture allows
+    /// writing text and it is not in read-through; Show and Dismiss anywhere.
+    private func lossRow(_ lost: UnexplainedLoss.Lost, acting: Document?) -> some View {
+        UnexplainedLossRow(
+            lost: lost,
+            verbs: UnexplainedLossRowVerbs.decide(
+                posture: documentStore.posture(forDocId: lost.docId), mayAct: acting != nil,
+                readThrough: readThroughGate.refusesEdits(.piece(lost.docId))),
+            onShow: { showLoss(lost) },
+            onRestore: {
+                guard let acting else { return nil }
+                return await noteVerbs.restoreLostWords(acting, lost, store: documentStore.unexplainedLosses)
+            },
+            onDismiss: { documentStore.unexplainedLosses?.remove(id: lost.id) })
+    }
+
+    /// Show: the piece, at the paragraph that stood before the words (the
+    /// top when it has gone too).
+    private func showLoss(_ lost: UnexplainedLoss.Lost) {
+        let sequence = documentStore.document(forDocId: lost.docId)?.sequence
+            ?? held.sequences[lost.docId] ?? []
+        let paragraphId = UnexplainedLoss.showParagraph(lost, sequence: sequence)
+        if ResolveNavigation.opensInsideTheFaces(docId: lost.docId, scope: scope) {
+            ResolveNavigation.goInsideTheFaces(toDocId: lost.docId, paragraphId: paragraphId)
+        } else {
+            ResolveNavigation.go(toDocId: lost.docId, paragraphId: paragraphId)
+        }
     }
 
     private func findingRow(_ item: ResolveItem, docId: String, finding: Diagnostic,
@@ -1317,7 +1359,9 @@ struct ResolvePane: View {
         // An edition's own kinds are not the walks': a read keeps the last
         // edition read's (`ResolveEditionItems.replacing`).
         held = scope.translationLanguage == nil
-            ? hold.snapshot : ResolveEditionItems.replacing(hold.snapshot, with: editionItems)
+            ? Self.withLosses(hold.snapshot, Self.lossesInScope(scope: readScope, documentStore: documentStore),
+                              scope: readScope)
+            : ResolveEditionItems.replacing(hold.snapshot, with: editionItems)
         keptStetted = hold.kept
         if step == .read {
             figureCells = walks.annotations?.figureCells ?? [:]

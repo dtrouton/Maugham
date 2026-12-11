@@ -413,7 +413,7 @@ enum ResolveEditionItems {
         switch item {
         case .translationChange, .glossaryProposal: return item.docId
         case .note, .finding, .todo, .designProposal, .compileProblem, .figureSourceChanged,
-             .maughamNote: return ""
+             .maughamNote, .unexplainedLoss: return ""
         }
     }
 
@@ -488,7 +488,7 @@ enum ResolveEditionItems {
         let kept = held.items.filter { item in
             switch item {
             case .translationChange, .glossaryProposal, .designProposal, .compileProblem: return false
-            case .note, .finding, .todo, .figureSourceChanged, .maughamNote: return true
+            case .note, .finding, .todo, .figureSourceChanged, .maughamNote, .unexplainedLoss: return true
             }
         }
         return ResolveSnapshot(items: kept + items, sequences: held.sequences,
@@ -652,7 +652,7 @@ struct ResolveEditionRow: View {
             if let row = read.problemRows[item.id] {
                 EditionProblemRow(row: row, verbs: verbs)
             }
-        case .note, .finding, .todo, .figureSourceChanged, .maughamNote:
+        case .note, .finding, .todo, .figureSourceChanged, .maughamNote, .unexplainedLoss:
             EmptyView()
         }
     }

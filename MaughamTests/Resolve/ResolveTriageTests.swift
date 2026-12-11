@@ -44,7 +44,7 @@ final class ResolveTriageTests: XCTestCase {
         case .todo(let task): return task.id
         case .finding(_, let finding): return finding.id
         case .translationChange, .glossaryProposal, .designProposal, .compileProblem, .figureSourceChanged,
-             .maughamNote:
+             .maughamNote, .unexplainedLoss:
             return item.id
         }
     }

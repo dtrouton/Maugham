@@ -426,7 +426,9 @@ struct RightColumn: View {
             editorControl: editorControl,
             // Whether a piece's SOURCE has something open — the tree's dot,
             // which a piece read in a language's empty list must agree with.
-            presenceMarks: figureTree?.presence)
+            presenceMarks: figureTree?.presence,
+            // A recorded loss on a piece in read-through offers no Restore.
+            readThroughGate: readThrough)
     }
 
     /// **The one write of a piece's pass state from this column** — the pass

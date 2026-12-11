@@ -43,6 +43,29 @@ enum UnexplainedLoss {
         }
     }
 
+    /// **Where Restore puts the words back** (plan 5 Task 8).
+    enum Place: Equatable, Sendable {
+        /// After the paragraph that stood before it, still standing.
+        case after(String)
+        /// First: nothing stood before it.
+        case top
+        /// Last: the paragraph before it has left the page too.
+        case end
+    }
+
+    /// Where Restore puts `lost`'s words on a page of `sequence`.
+    static func restorePlace(_ lost: Lost, sequence: [String]) -> Place {
+        guard let after = lost.afterParagraphId else { return .top }
+        return sequence.contains(after) ? .after(after) : .end
+    }
+
+    /// Where Show goes: the paragraph that stood before it while it stands,
+    /// else the chapter's top (its first paragraph; nil for an empty page).
+    static func showParagraph(_ lost: Lost, sequence: [String]) -> String? {
+        if let after = lost.afterParagraphId, sequence.contains(after) { return after }
+        return sequence.first
+    }
+
     /// Each paragraph of `before` with words whose words are not explained
     /// on `after`. A paragraph is explained when any holds:
     /// - its words stand on `after` under any id (counted by instance, so

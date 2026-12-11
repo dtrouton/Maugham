@@ -34,6 +34,11 @@ import MaughamCore
 /// seeing it, worked out from the log (`MaughamNotes`), never written. It
 /// lasts until the writer answers it (Keep This settles it; Use The Other
 /// makes it cease), and lists only while open, in the From Maugham group.
+///
+/// And the safety net's (told-not-silent plan 5, Task 8): **words that left
+/// the page and Maugham can't say why** (`UnexplainedLoss.Lost`), this Mac's
+/// own record (`UnexplainedLossStore`), listed in From Maugham above the
+/// notes until the writer restores or dismisses it.
 enum ResolveItem: Identifiable, Equatable {
     case note(ProjectAnnotation)
     case finding(docId: String, Diagnostic)
@@ -51,6 +56,8 @@ enum ResolveItem: Identifiable, Equatable {
     case figureSourceChanged(figureId: String, docId: String?, paragraphId: String?)
     /// An OPEN Maugham note on a piece (`ProjectAnnotationsSnapshot.maughamNotes`).
     case maughamNote(ProjectMaughamNote)
+    /// Words the safety net recorded leaving an open page on this Mac.
+    case unexplainedLoss(UnexplainedLoss.Lost)
 
     /// Kind-prefixed and document-qualified, so a note, a finding and a to-do
     /// never collide, nor two kinds' ids minted in two documents.
@@ -73,7 +80,14 @@ enum ResolveItem: Identifiable, Equatable {
         case .figureSourceChanged(let figureId, _, _):
             return "figure-source:\(docId)/\(figureId)"
         case .maughamNote(let note): return Self.maughamNoteId(docId: note.docId, noteId: note.note.id)
+        case .unexplainedLoss(let lost): return Self.lossId(docId: lost.docId, lossId: lost.id)
         }
+    }
+
+    /// A recorded loss's row id — the one spelling, so the quiet line's Show
+    /// finds the row `id` names.
+    static func lossId(docId: String, lossId: String) -> String {
+        "loss:\(docId)/\(lossId)"
     }
 
     /// A Maugham note's row id — the one spelling, so the quiet line's Show
@@ -94,6 +108,7 @@ enum ResolveItem: Identifiable, Equatable {
             return docId
         case .figureSourceChanged(_, let docId?, _): return docId
         case .maughamNote(let note): return note.docId
+        case .unexplainedLoss(let lost): return lost.docId
         case .designProposal, .compileProblem, .figureSourceChanged(_, nil, _):
             return ProjectStore.projectTasksDocId
         }
@@ -108,7 +123,9 @@ enum ResolveItem: Identifiable, Equatable {
         case .translationChange(_, _, _, let departure): return departure.paragraphId
         case .figureSourceChanged(_, _, let paragraphId): return paragraphId
         case .maughamNote(let note): return note.note.paragraphId
-        case .glossaryProposal, .designProposal, .compileProblem: return nil
+        // A loss's paragraph has left the page: it points at none (its Show
+        // goes to its neighbour, `UnexplainedLoss.showParagraph`).
+        case .glossaryProposal, .designProposal, .compileProblem, .unexplainedLoss: return nil
         }
     }
 
@@ -118,7 +135,7 @@ enum ResolveItem: Identifiable, Equatable {
         switch self {
         case .finding: return true
         case .note, .todo, .translationChange, .glossaryProposal, .designProposal,
-             .compileProblem, .figureSourceChanged, .maughamNote: return false
+             .compileProblem, .figureSourceChanged, .maughamNote, .unexplainedLoss: return false
         }
     }
 }

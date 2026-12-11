@@ -471,6 +471,22 @@ struct ResolveNoteVerbs {
         }
     }
 
+    /// **Restore** a recorded loss (plan 5 Task 8): its words back as a new
+    /// paragraph where `UnexplainedLoss.restorePlace` says, the posture asked
+    /// at the press (`mayWriteText`), then the entry forgotten — only once
+    /// the words are back. ⌘Z takes the paragraph out and does not bring the
+    /// entry back: the words are in History, and the row was answered.
+    func restoreLostWords(_ document: Document, _ lost: UnexplainedLoss.Lost,
+                          store: UnexplainedLossStore?) async -> String? {
+        let mayWrite = mayWriteText(document)
+        let place = UnexplainedLoss.restorePlace(lost, sequence: document.sequence)
+        let refusal = await Self.answering {
+            try await document.restoreLostWords(lost.text, at: place, undoManager: undoManager, mayWrite: mayWrite)
+        }
+        if refusal == nil { store?.remove(id: lost.id) }
+        return refusal
+    }
+
     /// **Reopen** a kept note: one reopen line, no text.
     func reopenMaughamNote(_ document: Document, _ note: MaughamNote) async -> String? {
         await Self.answering {

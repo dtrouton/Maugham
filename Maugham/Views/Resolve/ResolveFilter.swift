@@ -56,7 +56,7 @@ enum ResolveFilter {
         // A figure's source moving on is no model's flag and nobody's note:
         // Others, so the margin never ticks it (`MarginMarks`).
         case .figureSourceChanged: return .others
-        case .maughamNote: return .maugham
+        case .maughamNote, .unexplainedLoss: return .maugham
         case .note(let note):
             let annotation = note.annotation
             if annotation.language != nil { return .questions }

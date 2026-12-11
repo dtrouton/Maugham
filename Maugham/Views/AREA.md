@@ -126,10 +126,10 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `Maugham/Views/Review/RunWhenDocumentOpens.swift` — wait for a piece to open, then run its round.
 - `ReviewPassEditorLogic.swift` — pure array transforms behind Project Settings' Review Passes editor.
 - `Maugham/Views/Resolve/ResolveScope.swift`, `ResolveItem.swift`, `ResolveReader.swift`, `ResolveFigureSource.swift`, `ResolvePresence.swift`, `ResolveChunkedWalk.swift` — To resolve's scope, items, loadless reader, changed figures; the tree's marks, walked off-main.
-- `Maugham/Views/Resolve/ResolveGrouping.swift`, `ParagraphOffsets.swift` — grouping by paragraph, scene or piece, after From Maugham; display-text offsets placing a closed screenplay's paragraphs among scenes.
-- `Maugham/Views/Resolve/ResolveFilter.swift`, `ResolveTriage.swift`, `ResolveRefresh.swift` — To resolve's sources and chips, the triage choice (offered while a note carries a mark; ANDs with the chips), density past twelve, the caret's and open groups; its refresh key and its may-be-incomplete notice.
-- `Maugham/Views/Resolve/ResolveVerbGate.swift`, `ResolveNavigation.swift` — act only on the open piece; a row's click goes to its piece and paragraph.
-- `Maugham/Views/Resolve/ResolveNoteVerbs.swift`, `ResolveNoteStatics.swift`, `ResolveDialogs.swift`, `AnnotationRowHost.swift`, `MaughamNoteRow.swift`, `ResolveTaskVerbs.swift`, `NewTaskSheet.swift` — note verbs and sheets, note rows, to-do verbs and sheet.
+- `Maugham/Views/Resolve/ResolveGrouping.swift`, `ParagraphOffsets.swift` — grouping by paragraph, scene or piece, after From Maugham; offsets placing a closed screenplay's paragraphs among scenes.
+- `Maugham/Views/Resolve/ResolveFilter.swift`, `ResolveTriage.swift`, `ResolveRefresh.swift` — To resolve's sources and chips, the triage choice (offered while a note carries a mark; ANDs with the chips), density past twelve, the caret's and open groups; its refresh key and may-be-incomplete notice.
+- `Maugham/Views/Resolve/ResolveVerbGate.swift`, `ResolveNavigation.swift` — act only on the open piece; a row's click opens its piece and paragraph.
+- `Maugham/Views/Resolve/ResolveNoteVerbs.swift`, `ResolveNoteStatics.swift`, `ResolveDialogs.swift`, `AnnotationRowHost.swift`, `MaughamNoteRow.swift`, `UnexplainedLossRow.swift`, `ResolveTaskVerbs.swift`, `NewTaskSheet.swift` — note verbs, sheets and rows, a loss's row, to-do verbs and sheet.
 - `Maugham/Views/Resolve/AnnotationRowWiring.swift`, `FigureRowGate.swift`, `AnnotationsBulkBar.swift` — a row's closures, a figure note's gate, the multiselect bar.
 - `Maugham/Views/Resolve/ResolveHead.swift`, `ResolveHeadStatics.swift`, `ResolveHeadFold.swift` — the head, its fold; letter host, cockpit mount, nudge row.
 - `Maugham/Views/Resolve/ResolvePane.swift`, `ResolveListDecisions.swift`, `ResolveFilterBar.swift`, `ResolveSettledSection.swift` — the list (⌘1), decisions, chips, Settled section.

@@ -13411,6 +13411,11 @@ final class TripwireGrepTests: XCTestCase {
         // `mayWriteItsText` and the window's yield-aware door, asked first.
         "Document+MaughamNotes.swift": ["setParagraph(": 3, "deleteParagraph(": 1, "reorder(sequence:": 1],
         "RecoveredHistorySheet.swift": ["insertParagraph(": 1],
+        // The safety net's Restore (plan 5 Task 8): a recorded loss's words
+        // back as a new paragraph, moved first when nothing stood before
+        // them; its ⌘Z takes the paragraph out. Each behind
+        // `mayWriteItsText` and the window's yield-aware door, asked first.
+        "Document+SafetyNet.swift": ["insertParagraph(": 1, "reorder(sequence:": 1, "deleteParagraph(": 1],
         // History's undoable Rewind, inside the window's `RewindModifier`.
         "type:RewindModifier": ["restoreToOpUndoable(": 1],
         "PartialRestorePicker.swift": [
@@ -13637,6 +13642,7 @@ final class TripwireGrepTests: XCTestCase {
         "reopenMaughamNote": "undoing Keep This is a disposition — requireDispositionPermitted; one annotationReopen, no text",
         "keepBoth": "a disposition — requireDispositionPermitted; one annotationStet, no text (plan 5 Task 4)",
         "removeThisOne": "a text write — asks mayWriteItsText and the window's yield-aware door before deleteParagraph (counted in manuscriptWriterCallSites; plan 5 Task 4)",
+        "restoreLostWords": "a text write — asks mayWriteItsText and the window's yield-aware door before insertParagraph (counted in manuscriptWriterCallSites; plan 5 Task 8)",
         "appendTaskOpInternal": "a task op — the task door",
         "appendTaskRewindCloser": "reached only after the doored restoreToOp",
         "applyMintedAnchors": "the load's own emission, the author's (tripwire 38), gated on mayAnchor",

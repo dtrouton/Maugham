@@ -109,7 +109,30 @@ extension ResolvePane {
                               figureChanges: figureChanges),
                 script: script),
             openTodos: openTodoVersion(scope: scope, documentStore: documentStore),
-            openNotes: openNoteVersion(scope: scope, documentStore: documentStore))
+            openNotes: openNoteVersion(scope: scope, documentStore: documentStore),
+            losses: lossesInScope(scope: scope, documentStore: documentStore).map(\.id))
+    }
+
+    /// This Mac's recorded losses on the scope's pieces
+    /// (`UnexplainedLossStore`, observable: reading it here redraws the list
+    /// when one is recorded, restored or dismissed).
+    static func lossesInScope(scope: ResolveScope, documentStore: DocumentStore) -> [UnexplainedLoss.Lost] {
+        guard scope.translationLanguage == nil, let store = documentStore.unexplainedLosses else { return [] }
+        let docIds = Set(scope.docIds)
+        return store.entries.filter { docIds.contains($0.docId) }
+    }
+
+    /// **`held` with `losses` listed in place of the losses it held** (plan 5
+    /// Task 8): the safety net's rows, which no walk reads. An edition and a
+    /// piece read in a language list none: they are about the source's
+    /// page, as Maugham's notes are. Pure.
+    static func withLosses(_ held: ResolveSnapshot, _ losses: [UnexplainedLoss.Lost],
+                           scope: ResolveScope) -> ResolveSnapshot {
+        let kept = held.items.filter { if case .unexplainedLoss = $0 { return false } else { return true } }
+        let docIds = Set(scope.docIds)
+        let listed = scope.translationLanguage == nil ? losses.filter { docIds.contains($0.docId) } : []
+        return ResolveSnapshot(items: kept + listed.map(ResolveItem.unexplainedLoss), sequences: held.sequences,
+                               paragraphText: held.paragraphText, unreadableDocIds: held.unreadableDocIds)
     }
 
     /// **The key a read leaves behind** (shell p5a closing round B): a read
@@ -123,7 +146,7 @@ extension ResolvePane {
         return ResolveListKey(
             regroup: ResolveRegroupKey(read: read.with(projectTasksVersion: tasksVersionNow),
                                        script: key.regroup.script),
-            openTodos: key.openTodos, openNotes: key.openNotes)
+            openTodos: key.openTodos, openNotes: key.openNotes, losses: key.losses)
     }
 
     /// **Read before regroup.** A read key that moved runs the read (which
@@ -238,8 +261,9 @@ extension ResolvePane {
         func isLive(_ item: ResolveItem) -> Bool {
             switch item {
             case .note, .todo, .maughamNote: return live[item.docId] != nil
+            // A recorded loss is no walk's: `withLosses` lists it.
             case .finding, .translationChange, .glossaryProposal, .designProposal, .compileProblem,
-                 .figureSourceChanged:
+                 .figureSourceChanged, .unexplainedLoss:
                 return false
             }
         }
@@ -398,6 +422,10 @@ extension ResolvePane {
             return showMaughamNote(docId: docId, noteId: noteId, groups: groups, chips: chips,
                                    activePassId: activePassId, dense: dense, selection: selection,
                                    choices: choices, localName: localName)
+        case .showLoss(let docId, let lossId):
+            return showFromMaugham(docId: docId, itemId: ResolveItem.lossId(docId: docId, lossId: lossId),
+                                   groups: groups, chips: chips, activePassId: activePassId, dense: dense,
+                                   selection: selection, choices: choices, localName: localName)
         case .showParagraph(let docId, let paragraphId, let annotationId):
             return showParagraph(docId: docId, paragraphId: paragraphId, annotationId: annotationId,
                                  groups: groups,
@@ -458,7 +486,17 @@ extension ResolvePane {
                                 chips: [ResolveSource], activePassId: String?, dense: Bool,
                                 selection: Set<ResolveSource>, choices: [ResolveGroup.Key: Bool],
                                 localName: String) -> ResolveRequestOutcome {
-        let itemId = ResolveItem.maughamNoteId(docId: docId, noteId: noteId)
+        showFromMaugham(docId: docId, itemId: ResolveItem.maughamNoteId(docId: docId, noteId: noteId),
+                        groups: groups, chips: chips, activePassId: activePassId, dense: dense,
+                        selection: selection, choices: choices, localName: localName)
+    }
+
+    /// One From Maugham row by its item id: a note's, or a recorded loss's
+    /// (`.showLoss`, plan 5 Task 8). Gone since the press: the group in view.
+    static func showFromMaugham(docId: String, itemId: String, groups: [ResolveGroup],
+                                chips: [ResolveSource], activePassId: String?, dense: Bool,
+                                selection: Set<ResolveSource>, choices: [ResolveGroup.Key: Bool],
+                                localName: String) -> ResolveRequestOutcome {
         if groups.contains(where: { $0.items.contains { $0.id == itemId } }) {
             return focusFinding(docId: docId, itemId: itemId, groups: groups, chips: chips,
                                 activePassId: activePassId, dense: dense, selection: selection,
@@ -573,7 +611,7 @@ extension ResolvePane {
             return ResolveFilter.source(of: item, localName: localName) == .checks
                 ? fromTheCheckCaption : nil
         // A Maugham note's row says what it is itself (`MaughamNoteRow`).
-        case .todo, .figureSourceChanged, .maughamNote: return nil
+        case .todo, .figureSourceChanged, .maughamNote, .unexplainedLoss: return nil
         }
     }
 

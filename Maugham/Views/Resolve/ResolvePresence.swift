@@ -104,6 +104,27 @@ enum ResolvePresence {
         return marks
     }
 
+    /// **`marks` with this Mac's recorded losses** (plan 5 Task 8): each
+    /// piece holding one carries the dot, as a piece holding an open
+    /// Maugham note does, and so do its Parts and the Book. A loss is no
+    /// walk's: the window's store adds it here. Pure.
+    static func withLosses(_ marks: Marks, docIds: Set<String>, structure: [StructureItem]) -> Marks {
+        let pieces = Set(TreeWalk.collect(in: structure) {
+            $0.type == .document && $0.pieceKind != .reference && docIds.contains($0.id)
+        }.map(\.id))
+        guard !pieces.subtracting(marks.pieces).isEmpty else { return marks }
+        var next = marks
+        next.pieces.formUnion(pieces)
+        let parts = TreeWalk.collect(in: structure) { $0.type == .group }.map(\.id)
+        for part in parts where partHolds(part, any: pieces, structure: structure) {
+            next.pieces.insert(part)
+        }
+        next.unknown.subtract(next.pieces)
+        next.book = true
+        next.bookUnknown = false
+        return next
+    }
+
     /// Whether the Part `groupId` carries the mark: a piece anywhere under it
     /// does.
     static func partHasMark(_ groupId: String, marks: Marks, structure: [StructureItem]) -> Bool {
@@ -835,8 +856,15 @@ struct ResolvePresenceWatch: View {
                        docIds: docIds, heard: heard)
     }
 
+    /// The pieces this Mac's safety net holds a loss on (observable: a loss
+    /// recorded, restored or dismissed publishes again).
+    private var lossDocIds: Set<String> {
+        Set(documentStore.unexplainedLosses?.entries.map(\.docId) ?? [])
+    }
+
     private func publish() {
-        var marks = reader.marks
+        var marks = ResolvePresence.withLosses(reader.marks, docIds: lossDocIds,
+                                               structure: store.manifest.structure)
         marks.editions = ResolveEditionItems.markedEditions(
             editions: state.editionRows.map { ($0.language, $0.isSource) },
             questionLanguages: ResolveEditionItems.questionLanguages(reader.snapshot),
@@ -895,6 +923,7 @@ struct ResolvePresenceWatch: View {
                 publish()
             }
             .onChange(of: compileProblems) { _, _ in publish() }
+            .onChange(of: lossDocIds) { _, _ in publish() }
             .onChange(of: state.editionRows) { _, _ in publish() }
             .onProjectEvent(.maughamDesignProposalsChanged, url: url, window: window) { _ in
                 editionHeard &+= 1
