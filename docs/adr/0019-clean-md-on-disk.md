@@ -251,6 +251,8 @@ the clean cutover created.
 
 ## Addendum #3 (2026-12-03) — a re-mint aliases onto the original ids (F3, step 2 of #162)
 
+*Superseded for a re-mint written under order rule 4 (2026-12-11, addendum #4): the alignment and the unflushed-text rule below now describe re-mints written under rule 3 and older only.*
+
 F3's first-bootstrap-wins kept a re-mint's text but not its order, which left
 the copy's ids as orphans or, with typing, as a second copy of the chapter
 that pushed the original's ids out. Step 2 made membership explicit (ADR 0016,
@@ -287,3 +289,32 @@ First-bootstrap-wins still decides whose bootstrap order counts. A log with no
 step-2 line keeps the behaviour above (`Document.aReMintWentQuiet` still runs
 for it). The clock-skew caveat above still applies to which bootstrap is first.
 
+## Addendum #4 (2026-12-11) — a new re-mint aliases by identical words only (RULING-72, told-not-silent plan 5)
+
+Addendum #3's alignment let position decide: gap alignment, neighbour
+extension and, for unflushed text, a position rule. A copy paragraph could then
+take an original it did not match in words, and the writer's typing could land
+on the wrong paragraph with nothing to say so. RULING-72 (Denver, 2026-12-04):
+the same paragraph only when the words are the same. So a re-mint written under
+order rule 4 (`Op.wordsOnlyReMintRule`, the rule this build writes) aliases as
+follows, and a re-mint written under rule 3 or older keeps addendum #3's
+alignment byte for byte, so no existing page changes:
+
+- A text held by exactly one copy paragraph and exactly one original pairs
+  wherever each sits. "The same words" is any visible text the original ever
+  had (R-C).
+- The longest in-order run of those pairs is the anchors. Between anchors, a
+  repeated text pairs in order only where both stretches hold the same number
+  of it, and only with originals still standing (R-H, R-I). What is left goes
+  through the same-number rule over the whole chapter.
+- Nothing pairs by position, neighbour or gap, so text the original's history
+  does not yet hold (unflushed typing) is never aliased.
+- A copy paragraph the re-mint minted and could not match stays a member under
+  its own id, placed by the copy's own order line, and the derive records it
+  (`DerivedState.unmatchedCopies`) so that it gets a "may appear twice" note.
+  A paragraph typed after the re-mint gets none (R-G).
+
+Typing not yet saved when the history arrives is read through the new aliases
+before the merge rebases the order, so it keeps the original's place and its
+`prior`, and a note on a copy follows onto the original. The schema number rose
+to 12 so that a build without this matching cannot write beside one that has it.

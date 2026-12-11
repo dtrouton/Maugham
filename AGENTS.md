@@ -20,7 +20,7 @@ These are non-negotiable. Violating one is a regression even if tests pass.
 - **MCP never mutates manuscript text directly.** Claude operates in a parallel annotation layer (`add_note`, annotations against paragraph IDs), or writes into `research/` — never the manuscript itself.
 - **Single-file screenplays.** One `.fountain` per screenplay project. Multi-file compound screenplay is dead (Phase 3d abandonment). The binder's scene rows navigate the sluglines within that file.
 - **⌘S is a labeled checkpoint, not a save.** Saving is autosave (750ms debounce via `DocumentStore`). ⌘S writes a project-scope checkpoint. Keep the muscle-memory flash.
-- **Every manuscript load goes through `Document.load`**, which runs `Bootstrap.run` to mint the `¶id` anchors the op log joins on; never construct `Document` any other way (`BootstrapWiringTests`). In a narrowed book the load mints only where `LocalWritePermit.mayMintOpening` says, and otherwise refuses with `DocumentLoadError.waitingForPiece`. Everything the load emits on its own account is the author actor's, whoever opened the file (tripwire 38). Full text: `Maugham/OpLog/AREA.md`.
+- **Every manuscript load goes through `Document.load`**, which runs `Bootstrap.run` to mint the `¶id` anchors the op log joins on; never construct `Document` any other way (`BootstrapWiringTests`). Where `LocalWritePermit.mayMintOpening` says no (a narrowed book, or a chapter another device started: RULING-71) it refuses with `DocumentLoadError.waitingForPiece`. Everything the load emits on its own account is the author actor's, whoever opened the file (tripwire 38). Full text: `Maugham/OpLog/AREA.md`.
 
 ## Build flow
 
@@ -39,11 +39,11 @@ xcodebuild -project Maugham.xcodeproj -scheme Maugham test CODE_SIGNING_ALLOWED=
 xcodebuild -project Maugham.xcodeproj -scheme MaughamPhone -destination 'platform=iOS Simulator,name=iPhone 17' test CODE_SIGNING_ALLOWED=NO
 ```
 
-- **Run `./scripts/test.sh core` after touching `Packages/MaughamCore`**, and prefer `test.sh` over raw `xcodebuild`: its gates queue behind a machine-global lock, and a bare `swift test` or a raw `xcodebuild test` bypasses it. MaughamCore's package tests belong to no scheme.
+- **Run `./scripts/test.sh core` after touching `Packages/MaughamCore`**, and prefer `test.sh` over raw `xcodebuild`: its gates queue behind a machine-global lock, and a bare `swift test` or raw `xcodebuild test` bypasses it. MaughamCore's package tests belong to no scheme.
 - **Test a MaughamCore change against BOTH schemes** (plus Core's own tests). A simulator "Busy / failed preflight checks" is a flake: re-run; don't `simctl shutdown all`.
 - **Check for other sessions' builds with `pgrep -x xcodebuild`, never `pgrep -f`** — `-f` matches the harness's own shell wrapper and every other waiter.
 - **No wait loop may carry `xcodebuild` in its own command line**: put a loop that must invoke it in a script FILE and run the file.
-- **Run `./gen.sh` after adding any source or test file**, or after editing `project.yml` or `Package.swift`. A stale project runs 0 tests for a new test file with no error.
+- **Run `./gen.sh` after adding any source or test file**, or after editing `project.yml` or `Package.swift`. A stale project runs 0 tests for a new test file, silently.
 - **`Maugham.xcodeproj/` is generated, not tracked.** `project.yml` is the source of truth. Never hand-edit `project.pbxproj`; never commit anything under `Maugham.xcodeproj/`.
 - **`Packages/MaughamCore` is a local SPM package** (Apple system frameworks only; no third-party deps). **WhisperKit** is a remote dep on the Maugham Mac target only.
 - **A new suite that styles text through production typography calls `FontWarmup.ensure()`** in `override class func setUp()`.

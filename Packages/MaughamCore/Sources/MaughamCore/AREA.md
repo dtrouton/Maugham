@@ -114,7 +114,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `AnnotationAggregation.swift` — the ops → annotations walk both surfaces read through, and a figure stream's table for its anchors.
 - `AnnotationInverse.swift` — which compensating op undoes which annotation resolution.
 - `AnnotationOwnership.swift` — whose annotation it is, and who may edit, withdraw, reopen or dispose of it.
-- `MaughamNotes.swift` — Maugham's notes: worked out from `DerivedState.replaced` and the stets naming them, never written; not `Annotation`s.
+- `MaughamNotes.swift` — Maugham's notes: worked out from `DerivedState.replaced`/`unmatchedCopies` and the stets, never written; not `Annotation`s.
 - `SpanAnchor.swift` — a sub-paragraph anchor: quoted span, context and position hint.
 - `SpanAnchorResolver.swift` — stateless re-find of a span anchor in a paragraph's display text.
 - `SpanText.swift` — typography- and whitespace-insensitive canonical form for span matching.

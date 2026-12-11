@@ -341,7 +341,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **Each verb's offer is a pure value pinned in `PostureSurfaceTests`** (`AnnotationRowVerbs.decide`, `AnnotationBulkActions.offers`, `ReviewCardActions.actions(for:isOwn:posture:)`, `PassLadder.offersRulings`, `StatementSurfaceVerbs.offered(under:)`, `TurnClauseOffer.mayFile`, `LessonOffer.mayWriteTheLedger`, `ResolvePane.findingOffers`/`offersNotThis`, `TreeStructureVerbs.decide`, `TaskRowVerbs`, `TranslationAuthorVerbs`, `HistoryPane.offersRevert`).
 - **A queue row asks ITS OWN document's posture**, never the window's selection; a statement asks the statement's own (its piece's, or the book's); the letter asks the destination statement's.
 - **A nil posture draws the fail-closed card**: her own note's Edit and Delete, no disposition.
-- **The standing line is keyed on `reason`, never `isRestricted`**; Edit Anyway is `DocumentStore.overrideYield(docId:)`, per window, per piece, for the session.
+- **The standing line is keyed on `reason`, never `isRestricted`**; Edit Anyway is `DocumentStore.overrideYield(docId:)` (a locked chapter's is `editAnyway(docId:)`, apart), per window, per piece, for the session.
 - **Find asks the posture once per document per body pass** (`ProjectSearchView.ReplaceGate`).
 - **A refused press is said in words, never swallowed with `try?`** (`ResolveNoteVerbs.sayRefused`).
 - **No `static let/var <name>IsAvailable` gate is left standing in production**: a constant gate feeding `.disabled(!…)` is dead code (`TripwireGrepTests.test_noAvailabilityFlagIsLeftStandingInProduction`).
@@ -518,7 +518,7 @@ Checks: `PostureSurfaceTests`, `TripwireGrepTests.test_postureIsAskedOfThePermit
 
 ## Pointers
 - `docs/history/views.md` — the old guide verbatim: each rule's why and origin.
-- ADRs 0035–0038 (the shell: subject, To resolve, Brief, Status and editions); 0021 (window events); 0023 (undo); 0030 (the round report, the reveal); 0032 (posture surfaces).
+- ADRs 0035–0038 (the shell); 0021 (window events); 0023 (undo); 0030 (the round report, the reveal); 0032 (posture surfaces).
 - `docs/tripwires.md` rows 2–7, 9, 14–16, 21, 22, 33, 43, 47, 49–52, 55.
 - Specs: `docs/superpowers/specs/2026-11-16-subject-resolve-brief-shell-design.md`, `docs/superpowers/specs/2026-08-08-shell-finish-design.md`.
 - Neighbouring guides: `Maugham/Editor/AREA.md`, `Maugham/Canvas/AREA.md`, `Maugham/Stores/AREA.md`, `Maugham/OpLog/AREA.md`, `Maugham/Compiler/AREA.md`, `Maugham/Publish/AREA.md`.

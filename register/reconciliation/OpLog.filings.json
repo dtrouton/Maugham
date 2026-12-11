@@ -301,13 +301,53 @@
   "violation_or_enhancement": "neither — born with the fix"
  },
  {
+  "claim_id": "M9-OL-037",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-71",
+  "clause_that_reaches_it": "A chapter another of the writer's devices started, whose history has not reached this Mac, opens locked for reading and says its history has not arrived. It unlocks by itself when the history comes. The writer may choose Edit Anyway. If the history then turns up, nothing is dropped: RULING-72 and RULING-69 apply.",
+  "why_in_scope": "The claim is the ruling's whole statement as built: which chapters wait, what the writer sees while they wait (the text, locked, and what it says), the way out (Edit Anyway), the unlock by itself, and that nothing is minted meanwhile, over the load, the editor, MCP and the rename sweep.",
+  "intent_expressed_when": "contemporaneous — RULING-71 was ruled for this design",
+  "call_path": "EditorHost.loadDocumentIfNeeded → DocumentStore.loadManuscript → Document.load → OpLogStore.localWritePermit(forItsOpening:) → mayMintOpening false → DocumentLoadError.waitingForPiece(locked:) → EditorHost.lockedChapter → Edit Anyway → DocumentStore.editAnyway → load(editingAnyway: true)",
+  "violation_or_enhancement": "neither — born with the fix"
+ },
+ {
+  "claim_id": "M9-OL-038",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-72",
+  "clause_that_reaches_it": "Where a chapter exists twice underneath (a copy made before its history arrived, and the original), Maugham treats a copy's paragraph and an original as the same one for the writer's typing only when their words are identical, never on position alone. A paragraph it cannot match that way shows twice and says so, and the writer removes one. Notes follow RULING-13: they move with the text and are marked stale where the match is uncertain.",
+  "why_in_scope": "The claim is the second half of the ruling as built: a paragraph the re-mint could not match by identical words shows twice and says so, and the writer removes one; and the notes-follow clause (RULING-13) for a comment on a copy or an original.",
+  "intent_expressed_when": "contemporaneous — RULING-72 was ruled for this design",
+  "call_path": "Deriver.derive (ReMintPlan.alignByWords, ParagraphMembership.foldReMint) → DerivedState.unmatchedCopies → MaughamNotes.derive → To resolve's From Maugham row → Document.keepBoth / removeThisOne → Document.removals(exact:)",
+  "violation_or_enhancement": "neither — born with the fix"
+ },
+ {
+  "claim_id": "M9-OL-039",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words. That the words are still in History is not enough on its own. Where Maugham has to guess, it shows something twice before it drops anything. Severity follows: a silent loss from the page on a common path is fixed now; a silent loss on a rare path is a defect ranked by how reachable it is (PRINCIPLE-4); a loss that is told, with a way back, is not a defect.",
+  "why_in_scope": "The claim is the ruling's net: where Maugham has to guess and the guess fails in a way nobody has found, the words that left the page are told, and one step restores them; History alone is not enough.",
+  "intent_expressed_when": "contemporaneous — RULING-69 was ruled for this design",
+  "call_path": "Document.handleExternalLogChange / adoptTheLogIfSettled → Document.watchTheNet → UnexplainedLoss.judge → UnexplainedLossStore.record → To resolve's From Maugham row → ResolveNoteVerbs.restoreLostWords → Document.restoreLostWords",
+  "violation_or_enhancement": "neither — born with the fix"
+ },
+ {
+  "claim_id": "M9-OL-040",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words. That the words are still in History is not enough on its own. Where Maugham has to guess, it shows something twice before it drops anything. Severity follows: a silent loss from the page on a common path is fixed now; a silent loss on a rare path is a defect ranked by how reachable it is (PRINCIPLE-4); a loss that is told, with a way back, is not a defect.",
+  "why_in_scope": "The claim is the ruling's own boundary for a rare shape: words that leave the page are allowed only with a note and a way back, and a window re-write over newer words gives exactly that, a replaced-version note with Use The Other.",
+  "intent_expressed_when": "contemporaneous — RULING-69 was ruled for this design; the limit was accepted by the build controller",
+  "call_path": "Document.handleExternalLogChange (copiesReadAsOriginals) → Document.lineChanges → the merge's burst → ParagraphMembership.noteReplaced → MaughamNotes → To resolve",
+  "violation_or_enhancement": "neither — a known limit, told"
+ },
+ {
   "_summary": {
-   "reached": 28,
-   "complies": 28,
+   "reached": 32,
+   "complies": 32,
    "violates": 0,
    "no_ruling": 4,
-   "total": 32,
-   "coverage": "88%",
+   "total": 36,
+   "coverage": "89%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -340,6 +380,10 @@
     "RULING-68": [
      "M9-OL-031"
     ],
+    "RULING-69": [
+     "M9-OL-039",
+     "M9-OL-040"
+    ],
     "RULING-7": [
      "M9-OL-002",
      "M9-OL-008",
@@ -348,6 +392,12 @@
     "RULING-70": [
      "M9-OL-032",
      "M9-OL-035"
+    ],
+    "RULING-71": [
+     "M9-OL-037"
+    ],
+    "RULING-72": [
+     "M9-OL-038"
     ],
     "RULING-73": [
      "M9-OL-033",

@@ -1429,7 +1429,8 @@
         "provenance_note": "Ruled in conversation from options the agent wrote, with a recommendation, which Denver accepted. The option text and examples are the agent's: RULING-25's weaker basis, not a verbatim ruling. Where this basis is decisive for a new case, ask.",
         "scopes_RULING_24": "RULING-24 protects the work 'at all costs' and says deleting state is not deleting history. This ruling says what is owed for the STATE: the page. History retention alone was being read two ways, as enough and as nothing; reviews on batch 3 treated every constructible loss from the page as top severity whatever its reach.",
         "scope": "The manuscript's visible text under sync, merge, recovery and load. Not the writer's own delete, rewind or revert (their intent, RULING-23's shape), and not a departure for trust (RULING-67), which still leaves.",
-        "status": "Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/."
+        "status": "Built on the Mac as of 2026-12-11 (told-not-silent plan 5, branch `claude/told-not-silent-p5`, unmerged and unreleased). The words that leave a page are told, with a way back: two edits to one paragraph (RULING-70), a copy that may appear twice (RULING-72), and, for the shapes nobody has found, the safety net: a paragraph whose words leave an open chapter at a merge or an adoption, with no line, note or trust departure to account for it, is recorded on that Mac and listed in To resolve with Show, Restore and Dismiss (M9-OL-039). Known limits: the net is this Mac's only (not the phone, not Claude); it watches merges and adoptions into an open chapter, not loads (R-F); it is blind on a log with no told-rule line and does not judge lines from older builds; Restore needs the piece open and restores visible words only; a three-device window re-write over newer words is told by a replaced-version note and not caught by the net (R-K, M9-OL-040).",
+        "calls_made_2026_12_11": "The build controller's, NOT Denver's rulings, for him to confirm: (R-F) the net watches merges and adoptions into an open chapter, not loads; (R-J) a removal explains an absence only when its remover had seen the exact words this page showed, so a replaced version whose paragraph the other device then removes (plan 2's accepted failure) is now caught by the net on the device that lost the words; (R-K) a three-device window re-write over newer words is told by a replaced-version note, a known limit; the net does not judge lines written by older builds; undoing a Restore does not bring the row back."
       },
       "RULING-70": {
         "family": "two edits to one paragraph: the later stands, the other waits (RULING-69's family)",
@@ -1455,9 +1456,10 @@
         "ruled_by": "Denver, in conversation",
         "date": "2026-12-04",
         "provenance_note": "Ruled in conversation from options the agent wrote, with a recommendation, which Denver accepted. The option text and examples are the agent's: RULING-25's weaker basis, not a verbatim ruling. Where this basis is decisive for a new case, ask.",
-        "amends": "The area rule 'nothing here refuses to open a manuscript' (Maugham/OpLog/AREA.md). `DocumentLoadError.waitingForPiece` was its one exception, for a narrowed book; this extends the wait, as a readable state, to every book.",
+        "amends": "The area rule 'nothing here refuses to open a manuscript' (Maugham/OpLog/AREA.md). `DocumentLoadError.waitingForPiece` was its one exception, for a narrowed book; this extends the wait, as a readable state, to every book. Built 2026-12-11: `waitingForPiece` now also ends the un-narrowed case; the area rule in `Maugham/OpLog/AREA.md` names it as the one exception.",
         "unverified": "That `StructureItem.startedBy` is recorded in every un-narrowed book; how a chapter with no starter recorded is told from one in transit; how much of the read-only recovery door the locked view can reuse. The design settles these before anything is built.",
-        "status": "Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/."
+        "status": "Built on the Mac as of 2026-12-11 (told-not-silent plan 5; unmerged and unreleased). In any book that has a register, a chapter whose recorded starter is not this device, whose history has not arrived and whose `.md` is not empty opens locked: its text, \"This chapter's history hasn't arrived from your other device yet.\" (or \"from Sam\", or no name), and Edit Anyway where the starter is the one obstacle; it unlocks by itself when the history lands (M9-OL-037). A narrowed book keeps its waiting state with no preview and no button (R-D). Not built: no poll for a missed arrival (R-E); the phone never mints an opening, so it has no locked chapter.",
+        "calls_made_2026_12_11": "The build controller's, NOT Denver's rulings, for him to confirm: (R-D) Edit Anyway is offered only where the starter is the one obstacle, so a narrowed book keeps today's waiting state; (R-E) nothing polls for a missed arrival: the chapter retries on any change to its history files and when next selected; the permit is asked about the starter only when the load asks about the opening, so a chapter that already has a history costs no extra manifest read; a starter the register cannot place (an unadmitted device) now reads \"…hasn't arrived yet.\" in a narrowed book, where it used to name a four-character code."
       },
       "RULING-72": {
         "family": "the same paragraph only when its words are the same (RULING-20's and RULING-13's family)",
@@ -1471,7 +1473,8 @@
           "twins": "Confirmed by Denver, 2026-12-04 (\"1 to 3 I agree\", the design's decision 3): paragraphs with identical words on both sides (a repeated slugline or scene break) pair in order only when both sides hold the same number of them; otherwise they show twice.",
           "the_branch": "`ReMintPlan`'s position-only pairing of unflushed text (final re-review N1, on claude/hardening-2026-11-30c) is outside this ruling and comes out."
         },
-        "status": "Not built as of 2026-12-04. Until it is, nothing may be filed COMPLIES under this ruling; the design is to follow in docs/superpowers/specs/."
+        "status": "Built as of 2026-12-11 (told-not-silent plan 5; unmerged and unreleased), in Core, on the Mac and on the phone. A re-mint written under order rule 4 aliases a copy paragraph only on identical words; twins pair in order only where their stretch holds equal numbers (R-H, R-I); a copy paragraph it cannot match stays, shows twice and carries \"This paragraph may appear twice.\" with Keep Both and Remove This One (M9-OL-031, M9-OL-038). A re-mint written under rule 3 or older derives as before (R-B). The phone shows the note and answers Keep Both; Remove This One is the Mac's. Project schema 12 (R-A).",
+        "calls_made_2026_12_11": "The build controller's, NOT Denver's rulings, for him to confirm: (R-A) the project schema rises to 12 so an older build cannot write beside the new matching; (R-B) the new matching applies only to a re-mint written under rule 4, so no existing book's page changes on upgrade; (R-C) \"the same words\" is any visible text the original ever had; (R-G) a note is raised only for a paragraph the re-mint itself copied, never for one typed afterwards; (R-H) repeated lines pair per stretch between unique-match anchors, then over the whole chapter, still words only; (R-I) a repeated line pairs only with originals still standing, so a deleted scene's repeated line may come back once with a note rather than a live line vanish silently; Remove This One removes that id exactly and never the original, even if late history aliases the copy; Keep Both followed by late history that proves the copy is the original shows it once, the note gone; Remove This One asks the text door only."
       },
       "RULING-73": {
         "family": "Maugham's notes: worked out from the history, answered by the writer (RULING-69's surface; RULING-5's family)",
@@ -2391,20 +2394,20 @@
         "note": "ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core) + ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack + MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt"
       },
       "RULING-69": {
-        "mechanism": "prose",
-        "note": "Ruled 2026-12-04, not built. No pin yet; the design names them."
+        "mechanism": "test",
+        "note": "UnexplainedLossTests (judge: what explains an absence, and what does not) + UnexplainedLossNetTests (a planted fault through a real Document at the merge and at the adoption; a control; the session's wiring) + ToldNotSilentPropertyTests (every generated shape records nothing, and the net judged and explained a non-zero count) + UnexplainedLossSurfaceTests (the row, Show, Restore, Dismiss, the quiet line) + ReplacedVersionTests / PossibleDuplicateNotesTests (the told half) (M9-OL-032, M9-OL-038, M9-OL-039, M9-OL-040)."
       },
       "RULING-70": {
         "mechanism": "test",
         "note": "ReplacedVersionTests (core: the fold records the version a told-rule change replaced unseen; lapse, R5, R6, the typed-on-top exception, a record following its replacing version through typing that saw it, old logs record nothing) + MergeTypingTests.test_load_typingInAParagraphTheMergeChanged + test_aMergeUnderTypingWritesNothing (the merge keeps the `prior` the writer typed over and writes no line of its own) + ToldNotSilentPropertyTests.test_sameParagraph_isTold (97 notes) + test_typingUnderASync_isTold (77) + test_editAnywayAhead_nothingLeavesThePage (2). + PhoneToldAcceptTests.test_aPhoneAcceptOverAnUnsyncedMacEditIsToldOnBothDevices + test_theAcceptIsTheShapeTheMacPinReads + test_theRevertThatPutsTheWordsBackIsMarkedWithNoMarks + test_aLineIsMarkedOnlyWhenItCarriesWords (phone: an Accept over an unsynced Mac edit is told on both devices; a line is marked only when it carries words) + test_aStalePhoneRevertAfterUseTheOtherLeavesTheNoteOnBothDevices (a revert that had not seen Use The Other leaves the note, R9 corrected 2026-12-09) + PhoneToldAcceptSyncTests.test_aPhoneAcceptOverAnUnsyncedMacEditIsToldOnBothMacs (two open Macs)  + ToldSchemaGateTests (a new Mac raises a book to 11 at open and keeps it there) + PhoneToldAcceptTests (a book at 10 writes plain, at 11 or above marked; a lowered or unreadable number writes plain) (the update gate, 2026-12-10) + AcceptRevertOverUnsavedTypingTests (Accept and Revert save unsaved typing first) (M9-OL-032, M9-OL-035)."
       },
       "RULING-71": {
-        "mechanism": "prose",
-        "note": "Ruled 2026-12-04, not built. No pin yet; the design names them."
+        "mechanism": "test",
+        "note": "PermitLoadTests + LocalWritePermitTests (core: only the starter's Mac mints the opening in a book with a register) + DocumentWaitingTests + AdmissionPermitTests (the load door, Edit Anyway, the rename sweep, Replace, the assistant, the arrival) + LockedChapterOutcomeTests (the pane's outcome) (M9-OL-037)."
       },
       "RULING-72": {
-        "mechanism": "prose",
-        "note": "Ruled 2026-12-04, not built. No pin yet; the design names them."
+        "mechanism": "test",
+        "note": "ReMintAliasTests (`wordsOnly_`) + ReMintFuzzTests.test_wordsOnlyLosesNothingAndNeverAliasesWithoutTheWords (core) + PossibleDuplicateNotesTests + PossibleDuplicateAnswerTests + PossibleDuplicateNoteSurfaceTests + ReMintNotesFollowTests + the phone's MaughamNotePresentationTests and PhoneMaughamNoteAnswerTests + ToldNotSilentPropertyTests (twins and the unmatched copies in the edit-anyway shapes) (M9-OL-031, M9-OL-038)."
       },
       "RULING-73": {
         "mechanism": "test",

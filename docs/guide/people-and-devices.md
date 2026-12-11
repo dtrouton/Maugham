@@ -367,6 +367,14 @@ pressed over there takes in yours. Neither Mac gives way; nobody's book becomes
 a copy of the other's. Until the second Mac presses it, it still sees yours as a
 one of these.
 
+## A chapter whose history hasn't arrived
+
+A chapter is its words and its history, and the two can reach a Mac separately: your laptop lid closed before the history finished uploading, a new Mac is still filling in, or a backup was restored without its history. If a chapter another of your devices started has its words on this Mac but not its history, Maugham doesn't start a second history for it. The chapter opens **locked**: its words are there to read, under *This chapter's history hasn't arrived from your other device yet.* — *from Sam* where somebody else started it, plain *hasn't arrived yet.* where Maugham can't tell — with **Edit Anyway** beside the sentence. A story or a section says *story* or *section*.
+
+Nothing is written while it waits, and it unlocks by itself when the history lands; if it doesn't seem to, select the chapter again. The locked words can't be selected, annotated or sent to Claude, and Find, Replace and a link rename can't change it.
+
+**Edit Anyway** lets you write in it on this Mac now. If the history turns up later nothing is dropped: your typing keeps its place, a paragraph Maugham can't match to the arrived history shows twice and says so (*This paragraph may appear twice.*, in [To Resolve](right-column.md#notes-from-maugham)), and a paragraph whose words differ from what you saw is kept as a note. A book where somebody can write only some pieces keeps the older line (*Waiting for this chapter to arrive from Sam.*) with no preview and no Edit Anyway: it is a different wait (see *Starting a piece of your own*, below). A chapter this Mac started, an imported chapter and a chapter with no starter recorded open as always.
+
 ## What someone may write
 
 Admitting a machine used to mean one thing: it may write anything, anywhere in
