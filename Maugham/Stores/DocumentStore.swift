@@ -860,6 +860,13 @@ public final class DocumentStore {
     /// Document closes without segment rotation (D3, #152 Q4; see
     /// `Document.close(rotatingSegments:)`). Any other close rotates.
     public func close(forQuit: Bool = false) async {
+        await close(rotatingSegments: { !forQuit })
+    }
+
+    /// As `close(forQuit:)`, but each Document asks `rotatingSegments` as it
+    /// closes, after every one's words are on disk: a project close the quit
+    /// overtakes rotates nothing (`ProjectSession.close()`, #167 T6).
+    public func close(rotatingSegments: @MainActor () -> Bool) async {
         // A pending burst is counted, and the trailing edge disarmed, before
         // anything reads the total for the last time.
         settleWordCount()
@@ -896,7 +903,7 @@ public final class DocumentStore {
             await doc.flushForQuit()
         }
         for doc in openDocs {
-            await doc.close(rotatingSegments: !forQuit)
+            await doc.close(rotatingSegments: rotatingSegments())
         }
         // And the figures, the same way and for the same reason (report plan
         // 6a Task 7): each is sealed by its close while the presenter is still

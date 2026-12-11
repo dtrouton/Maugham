@@ -120,16 +120,42 @@ extension ProjectStore {
     /// `willTerminate`), which cannot await: one detached `Task`, every step
     /// inside it under the gate.
     ///
-    /// At quit this close queues behind any load holding the gate, so it may
-    /// not run before the process exits. Nothing is lost by that: the
-    /// `Document`'s pending mirror holds the un-flushed burst on disk, and the
-    /// next load folds it (`Maugham/OpLog/AREA.md`, the pending mirror).
+    /// At quit nothing depends on it: `ProjectSession`'s two quit phases
+    /// (`flushStatementsForQuit`, `closeStatementsForQuit`) have already put
+    /// every open statement's words on disk and closed it, so this finds a
+    /// closed `Document` and only withdraws its registration (#167 T4).
     func releaseStatementDocument(_ document: Document?, id: String?) {
         guard let id else {
             if let document { Task { await document.close() } }
             return
         }
         Task { @MainActor in await closeStatementDocument(document, id: id) }
+    }
+
+    // MARK: - ⌘Q (#167 T4)
+
+    /// **App quit's first phase for the statements**: every statement
+    /// `Document` a pane holds open writes its burst and pending mirror, and
+    /// nothing seals. A statement is in no `DocumentStore` registry, so the
+    /// store's own quit phases never reach it; `ProjectSession.flushForQuit`
+    /// runs this after the store's.
+    func flushStatementsForQuit() async {
+        for document in liveStatementDocuments {
+            await document.flushForQuit()
+        }
+    }
+
+    /// **App quit's second phase for the statements**: every
+    /// `openStatementDocuments` entry closes without segment rotation (D3,
+    /// #152 Q4). Not under the open gate: a load holding it would hold the
+    /// quit, and `Document.close` is idempotent, so the pane's own late
+    /// release finds the close done. The registration stays for that
+    /// release to withdraw.
+    func closeStatementsForQuit() async {
+        for id in openStatementDocuments.keys.sorted() {
+            guard let document = openStatementDocuments[id]?.document else { continue }
+            await document.close(rotatingSegments: false)
+        }
     }
 
     /// Whether a live `Document` other than `own` is registered for `id` —

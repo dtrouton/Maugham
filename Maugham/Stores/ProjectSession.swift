@@ -328,11 +328,22 @@ final class ProjectSession {
     /// each closed figure window's commit and writes are awaited before the
     /// store closes — bounded by `figureWindowsSettleLimit`, so the close
     /// can never hang; one that has not landed by then is logged.
+    ///
+    /// **A close the quit overtakes rotates nothing** (#167 T6): each piece
+    /// asks `isQuitting()` as it closes, after every piece's words are on
+    /// disk, so a window shut just before ⌘Q rotates no segment once the
+    /// quit has begun (D3, #152 Q4).
     func close() async {
         figureWindows.closeAll()
         await settleFigureWindows(within: Self.figureWindowsSettleLimit)
         roster.detachAll()
-        await documentStore.close()
+        await documentStore.close(rotatingSegments: { [isQuitting] in !isQuitting() })
+    }
+
+    /// Whether the app is quitting. `ProjectSessionRegistry` hands it its own
+    /// answer when it installs the session; the default is the app's.
+    @ObservationIgnored var isQuitting: @MainActor () -> Bool = {
+        MaughamAppDelegate.quit?.hasBegun ?? false
     }
 
     /// How long a close waits for the figure windows' last writes.
@@ -344,10 +355,14 @@ final class ProjectSession {
     /// `ProjectSessionRegistry.quitClosers()` runs this for EVERY open
     /// project before any project's `closeForQuit`, so one book's seal never
     /// holds another book's last typing in memory.
+    ///
+    /// **The statements too** (#167 T4): a Brief is in no `DocumentStore`
+    /// registry, so `ProjectStore.flushStatementsForQuit` reaches it here.
     func flushForQuit() async {
         figureWindows.closeAll()
         await settleFigureWindows(within: Self.figureWindowsSettleLimit)
         await documentStore.flushForQuit()
+        await projectStore.flushStatementsForQuit()
     }
 
     /// **The stores' end at app quit, second phase** (`QuitCoordinator`,
@@ -357,8 +372,11 @@ final class ProjectSession {
     /// #152), and the roster is left to `ProjectSessionRegistry
     /// .shutdownAll()` in `willTerminate`, which ends its sessions rather
     /// than detaching them.
+    /// Every open statement closes too, unrotated
+    /// (`ProjectStore.closeStatementsForQuit`, #167 T4).
     func closeForQuit() async {
         await documentStore.close(forQuit: true)
+        await projectStore.closeStatementsForQuit()
     }
 
     /// The figure windows' last writes, awaited within `limit`; logged when
