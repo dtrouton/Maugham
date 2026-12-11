@@ -119,30 +119,36 @@ public enum ListAnnotationsTool: MCPTool {
         "`triage` (do/decline/discuss) and " +
         "stetting are the writer's own marks — Claude never sets either. " +
         "A document's list may END with elements whose `source` is `maugham`: " +
-        "Maugham's own notes about a paragraph that was changed on two devices " +
-        "(`kind` `replaced_version`). Each shows `standing_text` (the version " +
+        "Maugham's own notes about a paragraph. `kind` `replaced_version`: the " +
+        "paragraph was changed on two devices; it shows `standing_text` (the version " +
         "that replaced the other one) and `replaced_text` (the other version), " +
         "and `can_use_the_other`: while true, `standing_text` is what is on " +
-        "the page; when false, the paragraph has changed since. Each carries " +
+        "the page; when false, the paragraph has changed since. `kind` " +
+        "`possible_duplicate`: the paragraph was copied when its piece was " +
+        "opened on a device before its history arrived, and no original has " +
+        "its words, so it may appear twice; it shows `text` (its words on the " +
+        "page). Each carries `paragraph_id`, " +
         "`status` `open` or `settled` (their own words, not the statuses above) and " +
         "`answered_at` when settled. Only the writer answers them; Claude " +
         "cannot, and no tool takes their ids except `get_annotation`. Filters: " +
         "`statuses` `open` selects open notes and any other status selects " +
         "settled ones (so the default, open, lists open notes only); `kinds` " +
-        "naming only ordinary kinds leaves them out, and `replaced_version` " +
-        "selects them; `paragraph_id` applies to them too."
+        "naming only ordinary kinds leaves them out, and `replaced_version` or " +
+        "`possible_duplicate` selects that kind; `paragraph_id` applies to them too."
     public static let inputSchemaJSON =
-        #"{"type":"object","properties":{"project_id":{"type":"string"},"document_id":{"type":"string"},"kinds":{"type":"array","items":{"type":"string"},"description":"comment, suggested_change, query, craft_note, or replaced_version (Maugham's own notes)."},"statuses":{"type":"array","items":{"type":"string"}},"paragraph_id":{"type":"string"},"figure":{"type":"string","description":"A figure name or tbl:name / fig:name label: list that figure's notes (instead of document_id)."}},"required":["project_id"]}"#
+        #"{"type":"object","properties":{"project_id":{"type":"string"},"document_id":{"type":"string"},"kinds":{"type":"array","items":{"type":"string"},"description":"comment, suggested_change, query, craft_note, or replaced_version / possible_duplicate (Maugham's own notes)."},"statuses":{"type":"array","items":{"type":"string"}},"paragraph_id":{"type":"string"},"figure":{"type":"string","description":"A figure name or tbl:name / fig:name label: list that figure's notes (instead of document_id)."}},"required":["project_id"]}"#
 
     @MainActor
     public static func handle(
         paramsJSON: Data?, registry: ProjectRegistry
     ) async throws -> Data {
         let params = try decodeParams(Params.self, from: paramsJSON)
-        // `replaced_version` is not an annotation kind: it selects Maugham's
-        // own notes (`MaughamNoteWire`). Naming only ordinary kinds leaves
-        // them out; naming only it leaves the annotations out.
-        let namesNotes = params.kinds?.contains(MaughamNoteWire.kindName) ?? false
+        // `replaced_version` and `possible_duplicate` are not annotation
+        // kinds: each selects Maugham's own notes of that kind
+        // (`MaughamNoteWire`). Naming only ordinary kinds leaves them out;
+        // naming only note kinds leaves the annotations out.
+        let noteKinds = Set(params.kinds ?? []).intersection(MaughamNoteWire.kindNames)
+        let namesNotes = !noteKinds.isEmpty
         let namesAnnotationKinds = params.kinds?.contains {
             AnnotationKind(rawValue: $0) != nil } ?? false
         let kindFilter: Set<AnnotationKind>? = params.kinds.flatMap { raws in
@@ -192,7 +198,8 @@ public enum ListAnnotationsTool: MCPTool {
                 ? doc.annotations(filter: filter).map { Item($0, figure: nil) } : []
             let notes = includeNotes
                 ? doc.maughamNotes().filter { note in
-                    (params.paragraph_id == nil || note.paragraphId == params.paragraph_id)
+                    MaughamNoteWire.selects(note, kinds: noteKinds)
+                    && (params.paragraph_id == nil || note.paragraphId == params.paragraph_id)
                     && (note.status == .open ? wantsOpenNotes : wantsSettledNotes)
                 }.map { MaughamNoteWire($0) } : []
             return (annotations, notes)
@@ -303,9 +310,10 @@ public enum GetAnnotationTool: MCPTool {
         "under none (filed as the writer's own or another's, never under a " +
         "pass). `triage` (do/decline/discuss) and stetting are the " +
         "writer's own marks — Claude never sets either. An `mn-` id is one of " +
-        "Maugham's own notes (a paragraph changed on two devices): it returns " +
+        "Maugham's own notes (a paragraph changed on two devices, or one " +
+        "that may appear twice): it returns " +
         "that note as `list_annotations` ends its list with it (`source` " +
-        "`maugham`, `standing_text` on the page only while " +
+        "`maugham`, its `kind`; a replaced version's `standing_text` is on the page only while " +
         "`can_use_the_other` is true), plus `history`, the writer's answers " +
         "to it. Only the writer answers them."
     public static let inputSchemaJSON =
@@ -382,41 +390,64 @@ public enum GetAnnotationTool: MCPTool {
     }
 }
 
-/// One of Maugham's own notes on the wire (told-not-silent): worked out by
-/// Maugham about a paragraph changed on two devices, never an annotation, and
-/// answered only by the writer. Its own shape, marked `source: "maugham"`; the
-/// facts with no value emit `null`. `history` (the stet and reopen lines that
-/// name it) is present on `get_annotation` only.
+/// One of Maugham's own notes on the wire (told-not-silent; plan 5): worked
+/// out by Maugham about a paragraph, never an annotation, and answered only by
+/// the writer. Its own shape, marked `source: "maugham"`, with its kind's own
+/// facts: a replaced version's `standing_text`, `replaced_text` and
+/// `can_use_the_other`; a possible duplicate's `text`. The facts with no value
+/// emit `null`. `history` (the stet and reopen lines that name it) is present
+/// on `get_annotation` only.
 public struct MaughamNoteWire: Codable, Equatable {
-    static let kindName = "replaced_version"
+    /// Every kind's wire name: the `kinds` filter's note half.
+    static let kindNames: Set<String> = [
+        MaughamNote.Kind.replacedVersionName, MaughamNote.Kind.possibleDuplicateName,
+    ]
+    /// Whether a `kinds` filter's note half (`kindNames` it named) selects
+    /// `note`: naming none selects every kind.
+    static func selects(_ note: MaughamNote, kinds: Set<String>) -> Bool {
+        kinds.isEmpty || kinds.contains(note.kind.name)
+    }
+
     public let id: String
     public let kind: String
     public let source: String
     public let paragraph_id: String
     public let status: String
-    public let standing_text: String
-    public let replaced_text: String
+    /// A replaced version's.
+    public let standing_text: String?
+    public let replaced_text: String?
     /// The page still shows `standing_text`; false once the paragraph has
-    /// changed since (`MaughamNote.canUseTheOther`).
-    public let can_use_the_other: Bool
+    /// changed since. A replaced version's.
+    public let can_use_the_other: Bool?
+    /// A possible duplicate's words as they stand.
+    public let text: String?
     public let created_at: Date
     public let answered_at: Date?
     public let history: [GetAnnotationTool.Result.HistoryEntry]?
 
     init(_ note: MaughamNote, history: [GetAnnotationTool.Result.HistoryEntry]? = nil) {
-        id = note.id; kind = Self.kindName; source = "maugham"
+        id = note.id; kind = note.kind.name; source = "maugham"
         paragraph_id = note.paragraphId; status = note.status.rawValue
-        standing_text = note.standingText; replaced_text = note.replacedText
-        can_use_the_other = note.canUseTheOther
+        switch note.kind {
+        case .replacedVersion(let facts):
+            standing_text = facts.standingText; replaced_text = facts.replacedText
+            can_use_the_other = facts.canUseTheOther
+            text = nil
+        case .possibleDuplicate(let facts):
+            standing_text = nil; replaced_text = nil; can_use_the_other = nil
+            text = facts.text
+        }
         created_at = note.createdAt; answered_at = note.answeredAt
         self.history = history
     }
 
     enum CodingKeys: String, CodingKey {
         case id, kind, source, paragraph_id, status, standing_text, replaced_text, can_use_the_other
-        case created_at, answered_at, history
+        case text, created_at, answered_at, history
     }
 
+    /// Each kind's facts only: a replaced version's shape is as it was, and a
+    /// possible duplicate's carries `text` in their place.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
@@ -424,9 +455,10 @@ public struct MaughamNoteWire: Codable, Equatable {
         try c.encode(source, forKey: .source)
         try c.encode(paragraph_id, forKey: .paragraph_id)
         try c.encode(status, forKey: .status)
-        try c.encode(standing_text, forKey: .standing_text)
-        try c.encode(replaced_text, forKey: .replaced_text)
-        try c.encode(can_use_the_other, forKey: .can_use_the_other)
+        try c.encodeIfPresent(standing_text, forKey: .standing_text)
+        try c.encodeIfPresent(replaced_text, forKey: .replaced_text)
+        try c.encodeIfPresent(can_use_the_other, forKey: .can_use_the_other)
+        try c.encodeIfPresent(text, forKey: .text)
         try c.encode(created_at, forKey: .created_at)
         try c.encode(answered_at, forKey: .answered_at)
         try c.encodeIfPresent(history, forKey: .history)

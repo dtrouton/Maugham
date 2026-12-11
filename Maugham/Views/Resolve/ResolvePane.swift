@@ -1194,6 +1194,14 @@ struct ResolvePane: View {
                 guard let acting else { return nil }
                 return await verbs.useTheOther(acting, entry.note)
             },
+            onKeepBoth: {
+                guard let acting else { return nil }
+                return await verbs.keepBoth(acting, entry.note)
+            },
+            onRemoveThisOne: {
+                guard let acting else { return nil }
+                return await verbs.removeThisOne(acting, entry.note)
+            },
             onReopen: {
                 guard let acting else { return nil }
                 return await verbs.reopenMaughamNote(acting, entry.note)

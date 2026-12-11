@@ -396,7 +396,7 @@ struct HistoryRow: View {
             // pane's button, the margin card's tooltip, the Edit menu's undo
             // and this row all say it.
             case .annotationStet:
-                return Self.answersAMaughamNote(op) ? Self.maughamNoteKeptLabel : "Note stetted"
+                return Self.answersAMaughamNote(op) ? Self.maughamNoteKeptLabel(for: op) : "Note stetted"
             case .annotationTriage: return "Note triaged"
             case .figureCreate: return "Figure created"
             case .figureCellSet: return "Cell edited"
@@ -492,5 +492,15 @@ extension HistoryRow {
     }
 
     static let maughamNoteKeptLabel = "Kept this version"
+    /// Keep Both's line (plan 5, Part 4): a possible duplicate kept.
+    static let maughamNoteKeptBothLabel = "Kept both paragraphs"
+
+    /// Which answer a stet naming one of Maugham's notes was: the line
+    /// carries its sentence (`MaughamNotes.keptBothResponse` for Keep Both),
+    /// and History has only the line, not the note.
+    static func maughamNoteKeptLabel(for op: Op) -> String {
+        op.provenance?.userResponse == MaughamNotes.keptBothResponse
+            ? maughamNoteKeptBothLabel : maughamNoteKeptLabel
+    }
     static let maughamNoteReopenedLabel = "Reopened a note from Maugham"
 }

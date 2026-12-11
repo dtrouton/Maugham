@@ -13405,8 +13405,11 @@ final class TripwireGrepTests: XCTestCase {
         "OpUndoRegistrar.swift": ["setParagraph(": 2],
         // Use The Other and its ⌘Z (told-not-silent plan 2, Task 4): each
         // types one version back over the other, behind the disposition door
-        // and `mayWriteItsText`, asked before the write.
-        "Document+MaughamNotes.swift": ["setParagraph(": 2],
+        // and `mayWriteItsText`, asked before the write. Remove This One
+        // (plan 5 Task 4) deletes a possible duplicate's copy paragraph, and
+        // its ⌘Z types it back and puts it in its place, each behind
+        // `mayWriteItsText` and the window's yield-aware door, asked first.
+        "Document+MaughamNotes.swift": ["setParagraph(": 3, "deleteParagraph(": 1, "reorder(sequence:": 1],
         "RecoveredHistorySheet.swift": ["insertParagraph(": 1],
         // History's undoable Rewind, inside the window's `RewindModifier`.
         "type:RewindModifier": ["restoreToOpUndoable(": 1],
@@ -13632,6 +13635,8 @@ final class TripwireGrepTests: XCTestCase {
         "keepThis": "a disposition — requireDispositionPermitted; one annotationStet, no text",
         "useTheOther": "a disposition — requireDispositionPermitted, and its text asks mayWriteItsText before setParagraph (counted in manuscriptWriterCallSites)",
         "reopenMaughamNote": "undoing Keep This is a disposition — requireDispositionPermitted; one annotationReopen, no text",
+        "keepBoth": "a disposition — requireDispositionPermitted; one annotationStet, no text (plan 5 Task 4)",
+        "removeThisOne": "a text write — asks mayWriteItsText and the window's yield-aware door before deleteParagraph (counted in manuscriptWriterCallSites; plan 5 Task 4)",
         "appendTaskOpInternal": "a task op — the task door",
         "appendTaskRewindCloser": "reached only after the doored restoreToOp",
         "applyMintedAnchors": "the load's own emission, the author's (tripwire 38), gated on mayAnchor",

@@ -4,7 +4,8 @@ import MaughamCore
 
 /// **The quiet line** (told-not-silent; Denver's decision of 2026-12-06):
 /// when the chapter in the editor gains a note from Maugham — a paragraph
-/// changed on two devices, one version waiting, whichever of them stands — one line at the top of
+/// changed on two devices, one version waiting, whichever of them stands; or
+/// a paragraph that may appear twice (plan 5) — one line at the top of
 /// the editor says so, with **Show**, which opens To resolve at the note. A
 /// chapter that is not open has the binder's dot (`ResolvePresence`).
 ///
@@ -13,13 +14,18 @@ import MaughamCore
 /// the window does (`read`). The window's half is `MaughamNoteLineModifier`.
 ///
 /// **"Already announced" is keyed on note ids.** A note's id never moves
-/// (`MaughamNotes.id` hashes the replacing change, and the record follows the
-/// writer's own later typing without changing it), so an id is the one thing
+/// (`MaughamNotes.id` hashes the replacing change, `duplicateId` the re-mint,
+/// and either follows the writer's own later typing without changing), so an id is the one thing
 /// that names "this note" across flushes, answers and their ⌘Z.
 enum MaughamNoteLine {
 
     static let oneSentence = "A paragraph here was changed on two devices. One version is waiting."
     static let severalSentence = "Paragraphs here were changed on two devices. A version of each is waiting."
+    /// Possible duplicates only (plan 5, Part 4).
+    static let oneDuplicateSentence = "A paragraph here may appear twice."
+    static let severalDuplicatesSentence = "Paragraphs here may appear twice."
+    /// Notes of both kinds, naming the piece by the project's word.
+    static func mixedSentence(_ noun: PieceNoun) -> String { "Maugham has notes on this \(noun.singular)." }
     static let showTitle = "Show"
 
     /// What the window remembers between readings. Held by the modifier,
@@ -43,6 +49,9 @@ enum MaughamNoteLine {
         /// read-through ends if its notes are still open (final review,
         /// controller's ruling for Denver to confirm).
         var readThrough = false
+        /// What the project calls the piece in the editor (`PieceNoun`),
+        /// for the sentence that names it; set by the window's `read`.
+        var noun: PieceNoun = .chapter
     }
 
     /// The line as drawn.
@@ -92,9 +101,22 @@ enum MaughamNoteLine {
         guard !state.readThrough, let docId = state.docId,
               let newest = state.raised.max(by: { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) })
         else { return nil }
-        return Line(docId: docId,
-                    message: state.raised.count > 1 ? severalSentence : oneSentence,
+        return Line(docId: docId, message: message(for: state.raised, noun: state.noun),
                     newestNoteId: newest.id)
+    }
+
+    /// The sentence for the notes the line stands for, by their kinds.
+    static func message(for raised: [MaughamNote], noun: PieceNoun) -> String {
+        var replaced = 0, duplicates = 0
+        for note in raised {
+            switch note.kind {
+            case .replacedVersion: replaced += 1
+            case .possibleDuplicate: duplicates += 1
+            }
+        }
+        if replaced > 0 && duplicates > 0 { return mixedSentence(noun) }
+        if duplicates > 0 { return duplicates > 1 ? severalDuplicatesSentence : oneDuplicateSentence }
+        return replaced > 1 ? severalSentence : oneSentence
     }
 
     /// Show pressed (or the line closed): it goes, and its notes stay
@@ -134,8 +156,12 @@ enum MaughamNoteLine {
     static func read(_ state: State, docId: String?, documentStore: DocumentStore,
                      readThrough: Bool) -> State {
         let doc = docId.flatMap { documentStore.document(forDocId: $0) }
-        return reading(state, docId: doc == nil ? nil : docId, notes: doc?.maughamNotes(),
-                       readThrough: readThrough)
+        var next = reading(state, docId: doc == nil ? nil : docId, notes: doc?.maughamNotes(),
+                           readThrough: readThrough)
+        if let docId, let manifest = documentStore.projectStore?.manifest {
+            next.noun = PieceNoun.of(TreeWalk.find(id: docId, in: manifest.structure), in: manifest)
+        }
+        return next
     }
 }
 

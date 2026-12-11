@@ -3,7 +3,9 @@ import MaughamCore
 
 /// Why an answer to one of Maugham's notes was refused. Nothing is written.
 public enum MaughamNoteError: Error, Equatable {
-    /// No note with this id is worked out from this document's log.
+    /// No note with this id is worked out from this document's log — or none
+    /// of the kind the verb answers (Keep This and Use The Other answer a
+    /// replaced version, Keep Both and Remove This One a possible duplicate).
     case unknownNote
     /// The note is already answered.
     case alreadySettled
@@ -165,6 +167,10 @@ extension Document {
         try requireWritable("keepThis")
         try requireDispositionPermitted(.annotationStet)
         guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
+        switch note.kind {
+        case .replacedVersion: break
+        case .possibleDuplicate: throw MaughamNoteError.unknownNote
+        }
         guard note.status == .open else { throw MaughamNoteError.alreadySettled }
         try await appendLifecycleOp(
             kind: .annotationStet, sourceAnnotationId: id, userResponse: MaughamNotes.keptResponse)
@@ -219,10 +225,15 @@ extension Document {
         guard let note = memo.notes.first(where: { $0.id == id }),
               let replaced = memo.replacedRaw[id]
         else { throw MaughamNoteError.unknownNote }
+        let facts: MaughamNote.Replaced
+        switch note.kind {
+        case .replacedVersion(let replaced): facts = replaced
+        case .possibleDuplicate: throw MaughamNoteError.unknownNote
+        }
         guard note.status == .open else { throw MaughamNoteError.alreadySettled }
         let pid = note.paragraphId
-        guard note.canUseTheOther, let standing = paragraphs[pid],
-              Deriver.visibleText(standing) == note.standingText
+        guard facts.canUseTheOther, let standing = paragraphs[pid],
+              Deriver.visibleText(standing) == facts.standingText
         else { throw MaughamNoteError.pageMovedOn }
 
         // InlineToggleUndo's choreography: the text reaches the editor as an
@@ -287,6 +298,110 @@ extension Document {
         }
     }
 
+    // MARK: - Keep Both (plan 5, Part 4)
+
+    /// **Keep Both**: the copy stays beside the paragraph it may repeat. One
+    /// `annotationStet` naming the note, "Kept both."; ⌘Z writes the
+    /// `annotationReopen` that undoes it. Keep This's doors, word for word.
+    public func keepBoth(noteId id: String, undoManager: UndoManager?) async throws {
+        try requireWritable("keepBoth")
+        try requireDispositionPermitted(.annotationStet)
+        guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
+        switch note.kind {
+        case .possibleDuplicate: break
+        case .replacedVersion: throw MaughamNoteError.unknownNote
+        }
+        guard note.status == .open else { throw MaughamNoteError.alreadySettled }
+        try await appendLifecycleOp(
+            kind: .annotationStet, sourceAnnotationId: id, userResponse: MaughamNotes.keptBothResponse)
+        registerSettlingUndo(undoManager, actionName: "Keep Both", id: id, drifted: .keepBoth,
+                             redo: { doc, um in
+                                 await doc.redoingLoudly(.keepBoth) {
+                                     try await doc.keepBoth(noteId: id, undoManager: um)
+                                 }
+                             })
+    }
+
+    // MARK: - Remove This One (plan 5, Part 4)
+
+    /// **Remove This One**: the copy paragraph leaves the page as an ordinary
+    /// delete (`deleteParagraph`, flushed: a told-rule `typingBurst` whose
+    /// removal is built through the one door, `Document.removals`). An
+    /// unmatched copy is aliased to nothing, so the removal names the copy
+    /// itself and never the original it may repeat. The note then ceases: its
+    /// paragraph is off the page. No stet is written. One ⌘Z puts the
+    /// paragraph back, same id, same place, same words, and the note with it.
+    ///
+    /// Unsaved typing is flushed first, above every guard, and the press is
+    /// refused (`AnnotationAcceptError.paragraphChangedDuringThePress`) if
+    /// that flush's wait let another device's words into the paragraph the
+    /// writer had on the screen. Behind the text's two doors: the stamp
+    /// (`mayWriteItsText`, what `deleteParagraph` asks) and the window's
+    /// yield-aware `mayWrite` (#79), asked again by ⌘Z and ⇧⌘Z.
+    public func removeThisOne(
+        noteId id: String, undoManager: UndoManager?,
+        mayWrite: (@MainActor () -> Bool)? = nil
+    ) async throws {
+        try requireWritable("removeThisOne")
+        // What the writer had on the screen, before the save's wait.
+        let seen = paragraphs
+        if !pending.isEmpty() { try await flushBurstNow() }
+        guard mayWriteItsText else {
+            throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
+        }
+        try Self.requireYieldAwareWrite(mayWrite, kind: .typingBurst, cause: .textNotPermitted)
+        guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
+        switch note.kind {
+        case .possibleDuplicate: break
+        case .replacedVersion: throw MaughamNoteError.unknownNote
+        }
+        guard note.status == .open else { throw MaughamNoteError.alreadySettled }
+        let pid = note.paragraphId
+        guard let text = paragraphs[pid], let at = sequence.firstIndex(of: pid)
+        else { throw MaughamNoteError.unknownNote }
+        try Self.refuseIfChangedDuringThePress(seen: seen[pid], now: text)
+        let before = at > 0 ? sequence[at - 1] : nil
+
+        if let um = undoManager, !um.isUndoing, !um.isRedoing { um.removeAllActions() }
+        _undoCoherentApplyPending = true
+        deleteParagraph(id: pid)
+
+        OpUndoRegistrar.register(
+            undoManager, actionName: "Remove This One", target: self,
+            workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
+            undo: { doc in
+                guard doc.paragraphs[pid] == nil, !doc.sequence.contains(pid) else {
+                    documentLog.error("Remove This One undo: \(pid, privacy: .public) is back already — ignoring")
+                    doc.declineUndo(.removeThisOne)
+                    return
+                }
+                guard doc.mayWriteItsText, mayWrite?() ?? true else {
+                    doc.declineUndo(.removeThisOneText)
+                    return
+                }
+                // Back where it stood: after the paragraph before it, or
+                // first when that one has gone too.
+                var order = doc.sequence
+                order.insert(pid, at: before.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
+                doc._undoCoherentApplyPending = true
+                doc.setParagraph(id: pid, text: text)
+                doc.reorder(sequence: order)
+                await doc.refusingLoudly { try await doc.flushBurstNow() }
+                doc.noteMaughamNotesMoved()
+            },
+            redo: { [weak undoManager] doc in
+                guard doc.paragraphs[pid].map(Deriver.visibleText) == Deriver.visibleText(text) else {
+                    doc.declineUndo(.redoRemoveThisOneMoved)
+                    return
+                }
+                await doc.redoingLoudly(.removeThisOne) {
+                    try await doc.removeThisOne(noteId: id, undoManager: undoManager, mayWrite: mayWrite)
+                }
+            })
+        defer { noteMaughamNotesMoved() }
+        try await flushBurstNow()
+    }
+
     // MARK: - Reopen
 
     /// **Reopen** a settled note: one `annotationReopen` naming it, no text.
@@ -348,7 +463,7 @@ extension Document {
     // MARK: - Said, never swallowed (Task 7)
 
     /// Which answer a ⇧⌘Z repeats, for what its refusal says.
-    enum MaughamNoteRedo { case keepThis, useTheOther, reopen }
+    enum MaughamNoteRedo { case keepThis, useTheOther, keepBoth, removeThisOne, reopen }
 
     /// **A refused ⇧⌘Z of an answer is said** (Task 7, carried from Task 4's
     /// review). `refusingLoudly` says a door's refusal in the disposition's
@@ -360,18 +475,38 @@ extension Document {
         do {
             try await work()
         } catch let refusal as PostureRefusal {
-            declineUndo(refusal.cause == .textNotPermitted ? .redoUseTheOtherText : refusal.undoDecline)
+            declineUndo(refusal.cause == .textNotPermitted ? Self.redoTextDecline(verb) : refusal.undoDecline)
         } catch let error as MaughamNoteError {
             declineUndo(Self.redoDecline(verb, error))
+        } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+            // Remove This One's press refused: another device's words reached
+            // the paragraph while the redo saved typing first.
+            declineUndo(Self.redoDecline(verb, .pageMovedOn))
         } catch {
             documentLog.error("Maugham note redo failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// A ⇧⌘Z the text's doors refused: the verb's own sentence. A verb that
+    /// writes no text is never refused by them; it says the disposition's.
+    static func redoTextDecline(_ verb: MaughamNoteRedo) -> UndoDecline {
+        switch verb {
+        case .useTheOther: return .redoUseTheOtherText
+        case .removeThisOne: return .redoRemoveThisOneText
+        case .keepThis, .keepBoth, .reopen: return .notPermitted
         }
     }
 
     static func redoDecline(_ verb: MaughamNoteRedo, _ error: MaughamNoteError) -> UndoDecline {
         switch verb {
         case .keepThis: return .redoKeepThis
+        case .keepBoth: return .redoKeepBoth
         case .reopen: return .redoReopenMaughamNote
+        case .removeThisOne:
+            switch error {
+            case .alreadySettled: return .redoRemoveThisOneAnswered
+            case .pageMovedOn, .unknownNote, .notSettled, .otherVersionDidNotStand: return .redoRemoveThisOneMoved
+            }
         case .useTheOther:
             switch error {
             case .alreadySettled: return .redoUseTheOtherAnswered
@@ -381,8 +516,8 @@ extension Document {
         }
     }
 
-    /// **Maugham's notes moved under a text write** (Task 7): Use The Other
-    /// and its ⌘Z change them by a typing line alone, whose flush moves
+    /// **Maugham's notes moved under a text write** (Task 7): Use The Other,
+    /// Remove This One and their ⌘Z change them by a typing line alone, whose flush moves
     /// `tasksVersion` always but `annotationsVersion` only where the piece
     /// already holds an annotation line — so the note's own signal is moved
     /// here, once, and the live splice does not lean on the task count.

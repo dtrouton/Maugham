@@ -232,6 +232,9 @@ struct ParagraphMembership {
     /// A re-mint's order, placing only its unmatched paragraphs, and where it
     /// sits among `arrangements` (between `arrangements[at - 1]` and `[at]`).
     private var placements: [(at: Int, line: [String], places: Set<String>)] = []
+    /// Each words-only re-mint's copies left unmatched (`UnmatchedCopy`), in
+    /// fold order; `result` keeps the members.
+    private var unmatched: [UnmatchedCopy] = []
 
     private init(sortedOps: [Op], applies: [Bool], step2Log: Bool, plan: ReMintPlan?, cost: DeriveCost?) {
         self.sortedOps = sortedOps
@@ -549,6 +552,15 @@ struct ParagraphMembership {
             if isNew { places.insert(id) }
         }
         if !places.isEmpty { placements.append((arrangements.count, copy.map(\.id), places)) }
+        // RULING-72: a copy paragraph this re-mint minted and could not
+        // match by its words stays under its own id, and may repeat an
+        // original. Only under the words-only rule (R-B), and only the
+        // re-mint's own paragraphs (R-G).
+        if (op.orderRule ?? 0) >= Op.wordsOnlyReMintRule {
+            for (id, _) in copy where mintedHere.contains(id) && alias[id] == nil {
+                unmatched.append(UnmatchedCopy(paragraphId: id, reMintOpId: op.opId))
+            }
+        }
     }
 
     // MARK: - The result
@@ -579,7 +591,8 @@ struct ParagraphMembership {
         return Deriver.DerivedState(
             paragraphs: paragraphs, sequence: resolveOrder(of: members), latestChange: latestChange,
             aliases: alias, replaced: replaced,
-            paragraphsHoldingReplacedVersions: Set(open.compactMap { $0.value.isEmpty ? nil : ids[$0.key] }))
+            paragraphsHoldingReplacedVersions: Set(open.compactMap { $0.value.isEmpty ? nil : ids[$0.key] }),
+            unmatchedCopies: unmatched.filter { members.contains($0.paragraphId) })
     }
 
     private func members() -> Set<String> {

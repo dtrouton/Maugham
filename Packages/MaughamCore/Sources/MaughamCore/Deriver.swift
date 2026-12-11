@@ -47,6 +47,23 @@ public struct ReplacedVersion: Equatable, Sendable {
     }
 }
 
+/// A paragraph a re-mint written under `Op.wordsOnlyReMintRule` or later
+/// copied from the `.md` and could not match to an original by its words
+/// (RULING-72): it stays on the page under its own id, and may repeat one
+/// there. Only the re-mint's own paragraphs (plan 5, R-G), never one typed
+/// after it.
+public struct UnmatchedCopy: Equatable, Sendable {
+    /// The copy's own id, on the page.
+    public let paragraphId: String
+    /// The re-mint that copied it.
+    public let reMintOpId: String
+
+    public init(paragraphId: String, reMintOpId: String) {
+        self.paragraphId = paragraphId
+        self.reMintOpId = reMintOpId
+    }
+}
+
 /// Folds an op log into the current manuscript state (`paragraphs` + `sequence`)
 /// — the single shared op-replay. The Mac editor (`Document.load`) and the iOS
 /// reader (`AnnotationsListView`) both derive paragraph state through it; the
@@ -81,16 +98,22 @@ public enum Deriver {
         public let paragraphsHoldingReplacedVersions: Set<String>
         /// Whether the fold holds ANY replaced version open.
         public var holdsReplacedVersions: Bool { !paragraphsHoldingReplacedVersions.isEmpty }
+        /// The copies words-only re-mints left unmatched (`UnmatchedCopy`),
+        /// members only; in fold order, then the re-mint's own order. Empty
+        /// for a log with no re-mint at `Op.wordsOnlyReMintRule` or above.
+        public let unmatchedCopies: [UnmatchedCopy]
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
                     replaced: [ReplacedVersion] = [],
-                    paragraphsHoldingReplacedVersions: Set<String>? = nil) {
+                    paragraphsHoldingReplacedVersions: Set<String>? = nil,
+                    unmatchedCopies: [UnmatchedCopy] = []) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
             self.aliases = aliases
             self.replaced = replaced
+            self.unmatchedCopies = unmatchedCopies
             self.paragraphsHoldingReplacedVersions = paragraphsHoldingReplacedVersions
                 ?? Set(replaced.map(\.paragraphId))
         }

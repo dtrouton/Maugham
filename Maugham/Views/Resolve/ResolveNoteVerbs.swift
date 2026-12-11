@@ -456,6 +456,21 @@ struct ResolveNoteVerbs {
         }
     }
 
+    /// **Keep Both** (a possible duplicate): the copy stays; the note settles.
+    func keepBoth(_ document: Document, _ note: MaughamNote) async -> String? {
+        await Self.answering { try await document.keepBoth(noteId: note.id, undoManager: undoManager) }
+    }
+
+    /// **Remove This One** (a possible duplicate): the copy paragraph is
+    /// deleted and the note ceases. Asks the window's yield-aware door, as
+    /// Use The Other does (#79).
+    func removeThisOne(_ document: Document, _ note: MaughamNote) async -> String? {
+        let mayWrite = mayWriteText(document)
+        return await Self.answering {
+            try await document.removeThisOne(noteId: note.id, undoManager: undoManager, mayWrite: mayWrite)
+        }
+    }
+
     /// **Reopen** a kept note: one reopen line, no text.
     func reopenMaughamNote(_ document: Document, _ note: MaughamNote) async -> String? {
         await Self.answering {
@@ -479,6 +494,15 @@ struct ResolveNoteVerbs {
     /// refusal says its own sentence; the note's own refusals say what
     /// moved. `.pageMovedOn` is ruling R4's line, word for word.
     static func maughamNoteRefusal(_ error: Error) -> String {
+        // Remove This One's press, refused because another device's words
+        // reached the paragraph while it saved the writer's typing first: the
+        // paragraph has changed since, and a second press acts on it as it is.
+        if let accept = error as? AnnotationAcceptError {
+            switch accept {
+            case .paragraphChangedDuringThePress: return MaughamNoteRow.changedSinceLine
+            case .suggestionAnchorLost, .suggestionChangedSinceApplied: return notAnsweredLine
+            }
+        }
         guard let error = error as? MaughamNoteError else {
             // A door's refusal (`PostureRefusal`) says its own sentence; a
             // closed document or an I/O error is not the writer's to read.

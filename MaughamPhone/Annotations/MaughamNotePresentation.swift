@@ -69,6 +69,25 @@ struct MaughamNotePresentation: Equatable {
     static func make(_ loaded: LoadedMaughamNote, disposeOffered: Bool) -> MaughamNotePresentation {
         let note = loaded.note
         let open = note.status == .open
+        switch note.kind {
+        case .replacedVersion(let facts):
+            return replaced(facts, open: open, disposeOffered: disposeOffered)
+        case .possibleDuplicate(let facts):
+            // Not listed on the phone yet (`AnnotationLoading.shows`; plan 5
+            // Task 6 draws it): if one is ever handed here, it shows its
+            // words under Core's sentence and offers nothing.
+            return MaughamNotePresentation(
+                rowTitle: MaughamNotes.mayAppearTwiceLine, standingLabel: nil, standingText: nil,
+                rowSubtitle: facts.text, otherLabel: "", otherText: facts.text,
+                showsKeepThis: false, showsReopen: false, answeredSentence: nil,
+                macOnlySentence: nil, changedSinceSentence: nil,
+                rowAccessibilityLabel: "\(MaughamNotes.mayAppearTwiceLine) \(facts.text)")
+        }
+    }
+
+    private static func replaced(
+        _ note: MaughamNote.Replaced, open: Bool, disposeOffered: Bool
+    ) -> MaughamNotePresentation {
         let onThePage = note.canUseTheOther
         let subtitle = onThePage ? note.standingText : note.replacedText
         return MaughamNotePresentation(

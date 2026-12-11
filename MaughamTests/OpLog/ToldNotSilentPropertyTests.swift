@@ -97,6 +97,17 @@ import XCTest
 /// 0 lost, 0 notes. Disable experiment: without Revert's save of the
 /// unsaved typing, the same histories raised 11 notes (red). Suite time
 /// 22.0 s (per-test sum), inside the 24 s budget.
+///
+/// Plan 5 Task 4, 2026-12-11: "This paragraph may appear twice" (RULING-72).
+/// The oracle's `notedTexts` reads both kinds; `notes` counts replaced
+/// versions only ("two edits met"), and `duplicates` the new kind. In
+/// `editAnywayAhead` each of the 7 stale copies (seeds 8002, 8003, 8005,
+/// 8009, 8010) carries one, so its stands-twice pin and the reduced 8002
+/// pin, expected failures until now, pass; where B typed in an ahead
+/// paragraph, 9. `editAnyway`: 0. Every Mac worked out the same notes. The
+/// reduced pin used to read the notes after the documents closed, so its
+/// expected failure held vacuously; it reads them before now. Suite time
+/// 22.0 s (per-test sum), inside the 24 s budget.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -169,6 +180,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
         XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
         XCTAssertEqual(r.notes, 0, "no two edits met, so no note")
+        XCTAssertEqual(r.duplicates, 0, "every copy matched by its words: no \"may appear twice\" note")
     }
 
     /// N1 (design Part 4), the harder form: A's `.md` is AHEAD of its log
@@ -212,20 +224,46 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page, in any history")
         XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
         XCTAssertEqual(r.aheadTypedByB.staleShown, 1, "their stale versions")
-        XCTExpectFailure("RULING-69 (design Parts 1 and 4): an ahead paragraph A typed on unflushed before the "
-            + "copy (seeds 8002, 8003, 8005, 8009, 8010; words only since RULING-72) stands twice after the "
-            + "merge, its copied version beside A's successor, with no note (8002 reduced in "
-            + "test_editAnywayAhead_aMovedAheadParagraphStandsTwice).", strict: true)
+        // Plan 5 Task 4: each of those copies carries a "may appear twice"
+        // note (an expected failure until it landed), one per copy.
         XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")
+        XCTAssertEqual(r.duplicates, 7, "the copies Maugham's \"may appear twice\" notes show")
+        XCTAssertEqual(r.aheadTypedByB.duplicates, 9,
+                       "where B typed in an ahead paragraph: its copies' notes")
     }
 
-    /// The texts the notes on `mac` show (the oracle's `shownByNote`): Part
-    /// 2's "a later edit replaced this version" note, `replacedText` of every
-    /// one of Maugham's notes, open or settled. Part 4's "may appear twice"
-    /// note does not exist yet: when it lands, read it here too, and the
-    /// stands-twice pins start passing.
+    /// The texts the notes on `mac` show (the oracle's `shownByNote`), open
+    /// or settled: Part 2's "a later edit replaced this version" note, its
+    /// `replacedText`; Part 4's "may appear twice" note (plan 5 Task 4), the
+    /// copy's words, which stand on the page beside the version it may repeat.
     nonisolated static func notedTexts(_ mac: SyncMac) -> [String] {
-        MainActor.assumeIsolated { mac.doc?.maughamNotes().map(\.replacedText) ?? [] }
+        MainActor.assumeIsolated { shownTexts(mac.doc?.maughamNotes() ?? []) }
+    }
+
+    /// The texts `notes` show, by kind (`notedTexts`).
+    nonisolated static func shownTexts(_ notes: [MaughamNote]) -> [String] {
+        notes.map { note in
+            switch note.kind {
+            case .replacedVersion(let facts): return facts.replacedText
+            case .possibleDuplicate(let facts): return facts.text
+            }
+        }
+    }
+
+    /// The texts only replaced-version notes show: what LEFT the page. A
+    /// possible duplicate's words are on it by definition.
+    nonisolated static func replacedTexts(_ mac: SyncMac) -> [String] {
+        MainActor.assumeIsolated { replacedOnly(mac.doc?.maughamNotes() ?? []).map(\.replacedText) }
+    }
+
+    /// Maugham's notes of the replaced-version kind ("two edits met").
+    nonisolated static func replacedOnly(_ notes: [MaughamNote]) -> [MaughamNote] {
+        notes.filter { note in
+            switch note.kind {
+            case .replacedVersion: return true
+            case .possibleDuplicate: return false
+            }
+        }
     }
 
     /// The generated shape's stale finding (seed 8002), reduced: A types in
@@ -260,10 +298,16 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         for (_, page) in pages {
             XCTAssertEqual(page.filter { $0 != "Three. [a1]" }, ["Three. [a1] [a2]", "One.", "Two."])
         }
-        let noted = Set(rig.macs.flatMap(Self.notedTexts))
-        XCTExpectFailure("RULING-69 (design Parts 1 and 4): the older copy \"Three. [a1]\" stands beside the "
-            + "newer \"Three. [a1] [a2]\" with no note.", strict: true)
+        // Plan 5 Task 4: the older copy stands beside the newer version, told
+        // by a "may appear twice" note on every Mac (it was an expected
+        // failure until the note landed). Read off the notes taken before
+        // `settleAndCheck` closed the documents: read after, every Mac's
+        // notes were empty, so the expected failure held vacuously.
+        let noted = Set(settledNotes.values.flatMap(Self.shownTexts))
         XCTAssertTrue(Set(report.staleTexts).isSubset(of: noted), "unnoted: \(report.staleTexts)")
+        XCTAssertEqual(settledNotes.mapValues { $0.map(\.kind.name) },
+                       pages.mapValues { _ in [MaughamNote.Kind.possibleDuplicateName] },
+                       "one note on each Mac, a possible duplicate")
     }
 
     /// The reviewer's case 1, as scripted: two adjacent ahead paragraphs,
@@ -647,12 +691,16 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// and stale counts are kept here, apart; their disagreements still go
         /// to `violations`.
         var aheadTypedByB = (
-            histories: 0, lost: [PageOracle.Violation](), shownTwice: 0, staleShown: 0, notes: 0)
+            histories: 0, lost: [PageOracle.Violation](), shownTwice: 0, staleShown: 0, notes: 0,
+            duplicates: 0)
         /// Seeds (outside `aheadTypedByB`) whose settled page shows a stale version.
         var staleSeeds: [UInt64] = []
-        /// Maugham's notes on the settled page, distinct by id over the Macs,
-        /// summed over the histories (`aheadTypedByB`'s counted apart).
+        /// Maugham's replaced-version notes on the settled page, distinct by
+        /// id over the Macs, summed over the histories (`aheadTypedByB`'s
+        /// counted apart).
         var notes = 0
+        /// Its "may appear twice" notes, counted the same way (plan 5 Task 4).
+        var duplicates = 0
         /// Of those, the ones offering Use The Other on Mac 0 at the settle:
         /// the page shows the version that replaced them, as typed on since
         /// by writers who saw it (Denver, 2026-12-06; final review I2).
@@ -701,8 +749,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                 r.aheadTypedByB.shownTwice += report.shownTwice
                 r.aheadTypedByB.staleShown += report.staleShown
                 r.aheadTypedByB.notes += history.notes
+                r.aheadTypedByB.duplicates += history.duplicates
             } else {
                 r.notes += history.notes
+                r.duplicates += history.duplicates
                 r.offered += history.offered
                 r.offeredAfterTypingOn += history.offeredAfterTypingOn
                 if history.typingOnMovedANote { r.typingOnMovedANote.append(seed) }
@@ -774,8 +824,11 @@ private struct History {
     var bTypedAhead = false
     /// The settled page's stale texts no note shows.
     var unnotedStale = 0
-    /// Maugham's notes after the settle, distinct by id over the Macs.
+    /// Maugham's replaced-version notes after the settle, distinct by id
+    /// over the Macs.
     var notes = 0
+    /// Its "may appear twice" notes, the same way (plan 5 Task 4).
+    var duplicates = 0
     /// Of Mac 0's notes, those offering Use The Other (`canUseTheOther`).
     var offered = 0
     /// After Mac 0 types on every paragraph whose note offered it, and the
@@ -800,7 +853,7 @@ private struct History {
     private mutating func typeOnTheOfferedNotes() async throws {
         let mac = rig.macs[0]
         let before = mac.doc.maughamNotes()
-        let paragraphs = Set(before.filter(\.canUseTheOther).map(\.paragraphId))
+        let paragraphs = Set(ToldNotSilentPropertyTests.replacedOnly(before).filter(\.canUseTheOther).map(\.paragraphId))
         guard !paragraphs.isEmpty else { return }
         var paras = mac.doc.displayText.components(separatedBy: "\n\n")
         let page = mac.page()
@@ -812,8 +865,8 @@ private struct History {
         let after = rig.macs.map { $0.doc.maughamNotes() }
         typingOnMovedANote = Set(after.map { Set($0.map(\.id)) }).count > 1
             || Set(after[0].map(\.id)) != Set(before.map(\.id))
-        offeredAfterTypingOn = Set(after.map { Set($0.filter(\.canUseTheOther).map(\.id)) }).count == 1
-            ? after[0].filter(\.canUseTheOther).count : -1
+        let offeredOn = after.map { ToldNotSilentPropertyTests.replacedOnly($0).filter(\.canUseTheOther) }
+        offeredAfterTypingOn = Set(offeredOn.map { Set($0.map(\.id)) }).count == 1 ? offeredOn[0].count : -1
     }
 
     func describe(_ report: PageOracle.Report) -> String {
@@ -852,12 +905,19 @@ private struct History {
             let noted = Set(rig.macs.flatMap(ToldNotSilentPropertyTests.notedTexts))
             unnotedStale = report.staleTexts.filter { !noted.contains($0) }.count
             let noteIds = rig.macs.map { Set($0.doc.maughamNotes().map(\.id)) }
-            notes = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
+            let replacedIds = rig.macs.map {
+                Set(ToldNotSilentPropertyTests.replacedOnly($0.doc.maughamNotes()).map(\.id))
+            }
+            notes = replacedIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
+            duplicates = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - notes
             notesAgree = Set(noteIds).count <= 1
-            offered = rig.macs[0].doc.maughamNotes().filter(\.canUseTheOther).count
+            offered = ToldNotSilentPropertyTests.replacedOnly(rig.macs[0].doc.maughamNotes())
+                .filter(\.canUseTheOther).count
             // Judged on the settled page, before the typing-on step below
-            // changes it (Task A review I1).
-            notedOnPage = noted.intersection(rig.macs[0].page().map(\.text)).count
+            // changes it (Task A review I1). Replaced versions only: a
+            // possible duplicate's words are on the page by definition.
+            let replacedNoted = Set(rig.macs.flatMap(ToldNotSilentPropertyTests.replacedTexts))
+            notedOnPage = replacedNoted.intersection(rig.macs[0].page().map(\.text)).count
             pages = rig.macs.map { "\($0.device): \($0.page().map(\.text))" }
             try await typeOnTheOfferedNotes()
         } catch {

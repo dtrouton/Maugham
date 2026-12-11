@@ -780,6 +780,12 @@ public final class Document {
         /// to undo: this Mac's clock is behind (final review M2).
         case redoUseTheOtherClock
         case redoKeepThis, redoReopenMaughamNote
+        /// A possible duplicate (plan 5, Part 4): Keep Both's ⌘Z on a note no
+        /// longer settled; Remove This One's on a paragraph back already, or
+        /// refused by the text's doors; their ⇧⌘Z, as Use The Other's.
+        case keepBoth, removeThisOne, removeThisOneText
+        case redoRemoveThisOneText, redoRemoveThisOneMoved, redoRemoveThisOneAnswered
+        case redoKeepBoth
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -830,6 +836,20 @@ public final class Document {
                 "Couldn't redo Keep This on \(count) notes — they changed on another device."
             case .redoReopenMaughamNote:
                 "Couldn't redo reopening \(count) notes — they changed on another device."
+            case .keepBoth:
+                "Couldn't undo Keep Both on \(count) notes — they changed on another device."
+            case .removeThisOne:
+                "Couldn't undo Remove This One in \(count) paragraphs — they have changed since."
+            case .removeThisOneText:
+                "Couldn't undo Remove This One in \(count) paragraphs — this Mac can't change this text right now."
+            case .redoRemoveThisOneText:
+                "Couldn't redo Remove This One in \(count) paragraphs — this Mac can't change this text right now."
+            case .redoRemoveThisOneMoved:
+                "Couldn't redo Remove This One in \(count) paragraphs — they have changed since."
+            case .redoRemoveThisOneAnswered:
+                "Couldn't redo Remove This One on \(count) notes — they were answered on another device."
+            case .redoKeepBoth:
+                "Couldn't redo Keep Both on \(count) notes — they changed on another device."
             }
         }
 
@@ -877,6 +897,20 @@ public final class Document {
                 "Couldn't redo Keep This — the note changed on another device."
             case .redoReopenMaughamNote:
                 "Couldn't redo reopening the note — it changed on another device."
+            case .keepBoth:
+                "Couldn't undo Keep Both — the note changed on another device."
+            case .removeThisOne:
+                "Couldn't undo Remove This One — the paragraph has changed since."
+            case .removeThisOneText:
+                "Couldn't undo Remove This One — this Mac can't change this text right now."
+            case .redoRemoveThisOneText:
+                "Couldn't redo Remove This One — this Mac can't change this text right now."
+            case .redoRemoveThisOneMoved:
+                "Couldn't redo Remove This One — the paragraph has changed since."
+            case .redoRemoveThisOneAnswered:
+                "Couldn't redo Remove This One — the note was answered on another device."
+            case .redoKeepBoth:
+                "Couldn't redo Keep Both — the note changed on another device."
             }
         }
     }

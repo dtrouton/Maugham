@@ -138,4 +138,15 @@ final class MaughamNotePresentationTests: XCTestCase {
         XCTAssertTrue(MaughamNotePresentation.showsAnswerSection(
             MaughamNotePresentation.make(loaded(.open), disposeOffered: true), message: nil))
     }
+
+    /// Plan 5 Task 4: a possible duplicate is not listed on the phone yet
+    /// (Task 6 draws it), so nothing shows it as a replaced version.
+    func test_aPossibleDuplicateIsLeftOutOfThePhonesList() {
+        let duplicate = MaughamNote(
+            id: "mn-0123456789abcdef0123456789",
+            kind: .possibleDuplicate(.init(text: "Beta, typed on A.", reMintOpId: "01RM")),
+            paragraphId: "bb22", createdAt: Date(timeIntervalSince1970: 0), status: .open, answeredAt: nil)
+        XCTAssertFalse(AnnotationLoading.shows(duplicate))
+        XCTAssertTrue(AnnotationLoading.shows(loaded(.open).note))
+    }
 }

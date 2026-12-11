@@ -358,7 +358,8 @@ final class ResolveMaughamNotesTests: XCTestCase {
 
     func test_anAuthoringPostureOffersBothAnswersAndAReadOnlyOneNeither() {
         let author = MaughamNoteRowVerbs.decide(posture: .author, mayAct: true)
-        XCTAssertEqual(author, MaughamNoteRowVerbs(keepThis: true, useTheOther: true, reopen: true))
+        XCTAssertEqual(author, MaughamNoteRowVerbs(keepThis: true, useTheOther: true, keepBoth: true,
+                                                   removeThisOne: true, reopen: true))
         XCTAssertEqual(author.otherVersion(for: maugham("mn-a").note), .offered)
 
         let reviewer = MaughamNoteRowVerbs.decide(posture: posture(.reviewer), mayAct: true)

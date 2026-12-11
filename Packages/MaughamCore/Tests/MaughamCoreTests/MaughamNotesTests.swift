@@ -43,7 +43,7 @@ final class MaughamNotesTests: XCTestCase {
         let found = notes(collision())
         XCTAssertEqual(found.count, 1)
         let note = try XCTUnwrap(found.first)
-        XCTAssertEqual(note.kind, .replacedVersion)
+        XCTAssertEqual(note.kind.name, MaughamNote.Kind.replacedVersionName)
         XCTAssertEqual(note.paragraphId, "pppp")
         XCTAssertEqual(note.replacedText, "One A.")
         XCTAssertEqual(note.standingText, "One B.")
