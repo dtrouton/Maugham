@@ -679,7 +679,14 @@ struct ParagraphMembership {
             var seen: String?
             while lo < ops.count && ops[lo].opId == witness {
                 if applies[lo] {
-                    for c in ops[lo].changes where original(c.paragraphId, alias) == pid { seen = c.next }
+                    // A duplicate's exact removal keeps its change off the
+                    // original (`exactAliased`), here as in the fold (plan 5
+                    // Task 5 fix round 2).
+                    let exactAliased = Self.exactAliased(ops[lo], alias)
+                    for c in ops[lo].changes
+                    where original(c.paragraphId, alias) == pid && !exactAliased.contains(c.paragraphId) {
+                        seen = c.next
+                    }
                 }
                 lo += 1
             }

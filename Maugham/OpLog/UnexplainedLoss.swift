@@ -46,7 +46,12 @@ enum UnexplainedLoss {
     /// Each paragraph of `before` with words whose words are not explained
     /// on `after`. A paragraph is explained when any holds:
     /// - its words stand on `after` under any id (counted by instance, so
-    ///   one of two identical paragraphs leaving is not hidden by the other);
+    ///   one of two identical paragraphs leaving is not hidden by the other;
+    ///   a copy and the original it aliases onto, showing the same words, are
+    ///   one instance: the log reads them as one paragraph, and an adoption
+    ///   of a late alias shows it once — plan 5 Task 5 fix round 2);
+    /// - the same paragraph (through `aliases`) holds its words on `after`
+    ///   with more typed around them (fix round 2);
     /// - an `arrived` line removes it, its writer having had these words on
     ///   screen: the removal's witness (looked up by `witnessLine`) gave the
     ///   paragraph these words. Read through `aliases`, or by its own id
@@ -74,13 +79,24 @@ enum UnexplainedLoss {
         let afterById = Dictionary(after.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
         var candidates: [Int] = []
         var matched = Array(repeating: false, count: before.count)
+        var instances: [String: Int] = [:]
+        func instance(_ p: Paragraph) -> String { root(p.id) + "\u{0}" + p.text }
         for (i, p) in before.enumerated() where hasWords(p.text) {
-            if afterById[root(p.id)] == p.text || afterById[p.id] == p.text, standing[p.text, default: 0] > 0 {
+            if instances[instance(p)] != nil {
+                matched[i] = true
+            } else if afterById[root(p.id)] == p.text || afterById[p.id] == p.text, standing[p.text, default: 0] > 0 {
                 standing[p.text]! -= 1
                 matched[i] = true
+                instances[instance(p)] = i
             }
         }
         for (i, p) in before.enumerated() where hasWords(p.text) && !matched[i] {
+            if instances[instance(p)] != nil { continue }
+            instances[instance(p)] = i
+            // Typed on: the same paragraph (through the aliases) still holds
+            // these words, with more around them (fix round 2: a re-write the
+            // fold left unapplied under newer typing that descends from it).
+            if let now = afterById[root(p.id)] ?? afterById[p.id], now.contains(p.text) { continue }
             if standing[p.text, default: 0] > 0 {
                 standing[p.text]! -= 1
             } else {

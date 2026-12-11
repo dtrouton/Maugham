@@ -197,6 +197,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.notes, 0, "no two edits met, so no note")
         XCTAssertEqual(r.duplicates, 0, "every copy matched by its words: no \"may appear twice\" note")
         XCTAssertEqual(r.undecidedTwins, 0, "no twin the oracle cannot decide")
+        XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
+        // A and B each replaced a different twin, counted as two by the
+        // writers' acts, never excused by a bound (fix round 2).
+        XCTAssertEqual(r.twinsReplacedApart, 5, "histories where the devices replaced different twins")
     }
 
     /// N1 (design Part 4), the harder form: A's `.md` is AHEAD of its log
@@ -244,20 +248,24 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         // (seeds 8001, 8003, 8005): A deleted one twin after the copy, so the
         // copy holds more of it than A's history, and the copies left
         // unmatched stand again beside it with "may appear twice" notes
-        // (RULING-72; R-I's deleted-back cost). Where both devices replaced
-        // an instance of the line under ids of their own, the oracle cannot
-        // tell one instance from two (`PageOracle.Report.undecidedTwins`):
-        // such an instance must be told by a "may appear twice" note on one
-        // of the line's instances, and is not counted unnoted (fix round 1:
-        // seed 8005's was one instance, the page right). Before the twins, plan 5
+        // (RULING-72; R-I's deleted-back cost). Which twin each writer acted
+        // on is followed by the acts (`History.twinLabels`), so the oracle
+        // counts the line's replaced instances exactly and every stale
+        // version needs a note showing it; fix round 2 took the count from 4
+        // to 3: seed 8005's plain twin, where A deleted and B typed in the
+        // same (first) twin, stands rightly and is no longer called stale.
+        // The bounds (`PageOracle.Report.undecidedTwins`) are left for a
+        // history that loses the identity, and none does. Before the twins, plan 5
         // Task 5's merge fix alone took the stale count here from 1 to 0:
         // B's own unsaved deletion of a copy paragraph is now honoured at the
         // merge (seed 8004), where it used to come back.
         XCTAssertEqual(r.aheadTypedByB.shownTwice, 1, "their shown-twice")
-        XCTAssertEqual(r.aheadTypedByB.staleShown, 4, "their stale versions")
+        XCTAssertEqual(r.aheadTypedByB.staleShown, 3, "their stale versions")
         XCTAssertEqual(r.aheadTypedByB.unnotedStale, 0, "their stale versions no note shows")
         XCTAssertEqual(r.untoldTwins, 0, "an undecided twin with no \"may appear twice\" note on its line")
-        XCTAssertEqual(r.undecidedTwins, 1, "the oracle's undecided twin instances")
+        XCTAssertEqual(r.undecidedTwins, 0, "the oracle's undecided twin instances")
+        XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
+        XCTAssertEqual(r.twinsReplacedApart, 0, "histories where the devices replaced different twins")
         // Plan 5 Task 4: each of those copies carries a "may appear twice"
         // note (an expected failure until it landed), one per copy.
         XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")
@@ -722,6 +730,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// twice" note tells (`History.untoldTwins`).
         var undecidedTwins = 0
         var untoldTwins = 0
+        /// Histories that lost the twins' identity (`History.twinIdentityLost`).
+        var twinIdentityLost = 0
+        /// Histories where the devices each replaced a twin the other did not
+        /// (`History.twinsReplacedApart`): the shape round 1's bound excused.
+        var twinsReplacedApart = 0
         /// Appends the notes memo was kept across, each checked against a
         /// cold derive (`Document.checkKeptNoteMemo`).
         var keptMemoChecks = 0
@@ -791,6 +804,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             let report = try await history.play()
             r.undecidedTwins += history.undecidedTwins
             r.untoldTwins += history.untoldTwins
+            r.twinIdentityLost += history.identityLost
+            r.twinsReplacedApart += history.twinsReplacedApart
             var counted = report.violations
             if history.bTypedAhead {
                 counted = report.violations.filter { $0.kind != .leftThePage }
@@ -882,6 +897,29 @@ private struct History {
     var unnotedStale = 0
     /// The oracle's undecided twin instances on the settled page.
     var undecidedTwins = 0
+    /// **Which twin a writer acted on** (fix round 2). Two instances of the
+    /// repeated line are one text to the oracle and to the editor's diff
+    /// (which may keep either id for the survivor), but not to the writer:
+    /// an act names a position. Each device's twins carry a label in page
+    /// order (`twinLabels`, nil once unknown), checked against the ids they
+    /// had after the device's last tracked act (`twinIds`): a merge that
+    /// reshaped them makes them unknown. B's labels are A's at the copy.
+    /// The labels an act types in or takes out are replaced, over every
+    /// device (`replacedTwinLabels`); an act on a twin whose labels are
+    /// unknown loses the identity for the history (`twinIdentityLost`), and
+    /// only then does the oracle fall back to its bounds.
+    var twinLabels: [[Int]?] = []
+    var twinIds: [[String]] = []
+    var copiedTwinLabels: [Int]?
+    var replacedTwinLabels: Set<Int> = []
+    /// The labels each device replaced, to see the shape where they each
+    /// replaced a different twin (`twinsReplacedApart`).
+    var replacedTwinLabelsBy: [Int: Set<Int>] = [:]
+    /// 1 where the devices each replaced a twin the other did not.
+    var twinsReplacedApart = 0
+    var twinIdentityLost = false
+    /// 1 where this history lost the twins' identity (`twinIdentityLost`).
+    var identityLost = 0
     /// Undecided twin lines with no "may appear twice" note on any of their
     /// instances.
     var untoldTwins = 0
@@ -974,6 +1012,10 @@ private struct History {
             .joined(separator: "\n\n")
         rig = try await SyncRig.book(md, macs: macs, prefix: "ToldNotSilent")
         heard = Array(repeating: Array(repeating: -1, count: macs), count: macs)
+        if twins {
+            twinLabels = Array(repeating: [0, 1], count: macs)
+            twinIds = (0..<macs).map { m in rig.macs[m].page().filter { $0.text == Self.twin(seed) }.map(\.id) }
+        }
         oracle.begin(rig)
     }
 
@@ -994,33 +1036,43 @@ private struct History {
                 endedEarly = acts < target
             }
             try await rig.settle()
-            report = try await oracle.check(rig)
+            report = try await oracle.check(
+                rig, twinsReplaced: twinLabels.isEmpty || twinIdentityLost
+                    ? [:] : [Self.twin(seed): replacedTwinLabels.count])
             let noted = Set(rig.macs.flatMap(ToldNotSilentPropertyTests.notedTexts))
-            // A twin instance the oracle cannot decide (`undecidedTwins`):
-            // each device replaced an instance of the line under an id of its
-            // own, and only one of them may be stale. Seed 8005: A deleted
-            // the first twin and B typed in the first twin of its copy; the
-            // editors' diffs put the two acts on different ids, the typed copy
-            // matched nothing, so the oracle counted two instances replaced
-            // where one was, and the untouched twin standing is right. What
-            // must hold there: a "may appear twice" note is on the page for
-            // one of the line's instances (`untoldTwins`). Every other stale
-            // text needs a note showing it (plan 5 Task 5 fix round 1).
+            // The repeated line's instances are counted by the writers' acts
+            // (`replacedTwinLabels`), so a stale twin is stale like any text
+            // and needs a note showing it. Seed 8005, which round 1 excused:
+            // A deleted the first twin and B typed in the first twin of its
+            // copy, one instance, and the untouched twin standing is right.
+            // Only where the identity was lost (`twinIdentityLost`) does the
+            // oracle fall back to its bounds (`undecidedTwins`); such an
+            // instance must be told on each device showing it, by a "may
+            // appear twice" note on one of that line's own paragraphs there
+            // (`untoldTwins`), and is not counted unnoted.
             var undecided = report.undecidedTwins
             unnotedStale = report.staleTexts.filter { text in
                 if let i = undecided.firstIndex(of: text) { undecided.remove(at: i); return false }
                 return !noted.contains(text)
             }.count
-            let duplicateTexts = rig.macs.flatMap { mac in
-                mac.doc.maughamNotes().compactMap { note -> String? in
-                    if case .possibleDuplicate(let facts) = note.kind { return facts.text }
-                    return nil
-                }
-            }
             untoldTwins = Set(report.undecidedTwins).filter { twin in
-                !duplicateTexts.contains { $0.hasPrefix(twin) }
+                rig.macs.contains { mac in
+                    guard mac.page().contains(where: { $0.text == twin }) else { return false }
+                    let line = Set(mac.page().filter { $0.text.hasPrefix(twin) }.map(\.id))
+                    return !mac.doc.maughamNotes().contains { note in
+                        if case .possibleDuplicate = note.kind, note.status == .open {
+                            return line.contains(note.paragraphId)
+                        }
+                        return false
+                    }
+                }
             }.count
             undecidedTwins = report.undecidedTwins.count
+            if twinIdentityLost { identityLost = 1 }
+            let by = Array(replacedTwinLabelsBy.values)
+            if by.count > 1, by.contains(where: { mine in by.contains { !$0.isSuperset(of: mine) } }) {
+                twinsReplacedApart = 1
+            }
             let noteIds = rig.macs.map { Set($0.doc.maughamNotes().map(\.id)) }
             let replacedIds = rig.macs.map {
                 Set(ToldNotSilentPropertyTests.replacedOnly($0.doc.maughamNotes()).map(\.id))
@@ -1100,11 +1152,88 @@ private struct History {
         let before = mac.page()
         var paras = mac.doc.displayText.components(separatedBy: "\n\n")
         XCTAssertEqual(paras, before.map(\.text), "premise: the screen is its paragraphs")
+        trackTwins(m, before: before, edit: edit)
         edit(&paras)
         oracle.writerAct(on: mac) { mac.doc.setFullText(paras.joined(separator: "\n\n")) }
+        if !twinLabels.isEmpty, twinLabels[m] != nil { twinIds[m] = twinIdsOn(m) }
         claim(m, before: before)
         script.append("\(mac.device) \(what)")
         acts += 1
+    }
+
+    /// The ids of the repeated line's paragraphs on `m`'s screen, in order.
+    private func twinIdsOn(_ m: Int) -> [String] {
+        rig.macs[m].page().filter { $0.text == Self.twin(seed) }.map(\.id)
+    }
+
+    /// `m`'s twin labels, or nil where a merge reshaped them since its last
+    /// tracked act. A merge that only read the copy's ids as the originals'
+    /// (`Document.aliases`) keeps them: a copy and the original it aliases
+    /// onto are one instance.
+    private mutating func knownTwinLabels(_ m: Int) -> [Int]? {
+        guard !twinLabels.isEmpty, let labels = twinLabels[m] else { return nil }
+        let now = twinIdsOn(m)
+        if twinIds[m] == now { return labels }
+        let aliases = rig.macs[m].doc.aliases
+        guard twinIds[m].map({ aliases[$0] ?? $0 }) == now else { return nil }
+        twinIds[m] = now
+        return labels
+    }
+
+    /// Runs `edit` on stand-in tokens, one per paragraph, to see which twin
+    /// positions it types in or takes out and where the rest end up.
+    private mutating func trackTwins(
+        _ m: Int, before: [(id: String, text: String)], edit: (inout [String]) -> Void
+    ) {
+        guard !twinLabels.isEmpty else { return }
+        let positions = before.indices.filter { before[$0].text == Self.twin(seed) }
+        var tokens = before.indices.map { "\u{1}\($0)\u{1}" }
+        edit(&tokens)
+        let surviving = tokens.compactMap { token -> Int? in
+            guard token.hasPrefix("\u{1}"), token.hasSuffix("\u{1}"), token.count > 2,
+                  let i = Int(token.dropFirst().dropLast()), positions.contains(i) else { return nil }
+            return i
+        }
+        let touched = positions.filter { !surviving.contains($0) }
+        guard let labels = knownTwinLabels(m) else {
+            if !touched.isEmpty { twinIdentityLost = true }
+            twinLabels[m] = nil
+            return
+        }
+        let label = Dictionary(uniqueKeysWithValues: zip(positions, labels))
+        for p in touched {
+            replacedTwinLabels.insert(label[p]!)
+            replacedTwinLabelsBy[m, default: []].insert(label[p]!)
+        }
+        twinLabels[m] = surviving.map { label[$0]! }
+    }
+
+    /// A move on `m`, its twins' labels following their ids.
+    private mutating func reorderTracked(_ m: Int, _ order: [String]) {
+        let mac = rig.macs[m]
+        let labelsBefore = knownTwinLabels(m)
+        oracle.writerAct(on: mac) { mac.doc.reorder(sequence: order) }
+        guard !twinLabels.isEmpty else { return }
+        if let labelsBefore {
+            let label = Dictionary(uniqueKeysWithValues: zip(twinIds[m], labelsBefore))
+            twinLabels[m] = twinIdsOn(m).map { label[$0]! }
+            twinIds[m] = twinIdsOn(m)
+        } else {
+            twinLabels[m] = nil
+        }
+    }
+
+    /// B's re-minted copy holds A's twins as A's page had them at the copy.
+    private mutating func noteTwinsAtTheCopy() {
+        guard !twinLabels.isEmpty else { return }
+        copiedTwinLabels = knownTwinLabels(0)
+    }
+
+    private mutating func adoptCopiedTwins(_ m: Int) {
+        guard !twinLabels.isEmpty else { return }
+        let ids = twinIdsOn(m)
+        twinLabels[m] = copiedTwinLabels.flatMap { $0.count == ids.count ? $0 : nil }
+        twinIds[m] = ids
     }
 
     /// After an act on `m`: every paragraph it changed or made is held by `m` alone.
@@ -1156,7 +1285,7 @@ private struct History {
         let id = s.remove(at: from)
         let to = Int.random(in: 0...s.count, using: &rng)
         s.insert(id, at: to)
-        oracle.writerAct(on: mac) { mac.doc.reorder(sequence: s) }
+        reorderTracked(m, s)
         claim(m, before: before)
         script.append("\(mac.device) moves paragraph \(from) to \(to)")
         acts += 1
@@ -1377,12 +1506,14 @@ private struct History {
         try await a.flush()
         let aPage = a.page().map(\.text)
         let aTexts = Set(aPage)
+        noteTwinsAtTheCopy()
         await a.doc.close()
         // B's folder becomes the re-minted copy of A's, at B's own path.
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
         try await b.open()
+        adoptCopiedTwins(1)
         let copied = b.page().map(\.text)
         try await checkReMint(b, copied: copied)
         countTwins(copied: copied, history: aPage)
@@ -1468,6 +1599,7 @@ private struct History {
         if mdAhead { happened(.mdAheadAtCopy) }
         if !lateOpen, try await loggedSequence(a) != a.doc.sequence { happened(.orderAheadAtCopy) }
         let atCopy = a.page().map(\.text)
+        noteTwinsAtTheCopy()
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
@@ -1545,6 +1677,7 @@ private struct History {
 
     private mutating func openReMinted(_ b: SyncMac, expecting atCopy: [String]) async throws {
         try await b.open()
+        adoptCopiedTwins(1)
         XCTAssertEqual(b.page().map(\.text), atCopy, "premise: B's re-mint shows the copied page (seed \(seed))")
         try await checkReMint(b, copied: atCopy)
     }
@@ -1578,7 +1711,7 @@ private struct History {
         var to = Int.random(in: 0...s.count, using: &rng)
         if to == from { to = (to + 1) % (s.count + 1) }
         s.insert(id, at: to)
-        oracle.writerAct(on: mac) { mac.doc.reorder(sequence: s) }
+        reorderTracked(m, s)
         claim(m, before: before)
         script.append("\(mac.device) moves paragraph \(from) to \(to)")
         acts += 1

@@ -152,4 +152,28 @@ final class UnexplainedLossTests: XCTestCase {
             witnessLine: { _ in nil }, notes: { asked += 1; return [] }, absences: { asked += 1; return [] }, at: at)
         XCTAssertEqual(asked, 0)
     }
+
+    // MARK: - A copy and its original are one instance (plan 5 Task 5 fix round 2)
+
+    /// A copy beside the original it aliases onto, both with the same
+    /// words: the log reads them as one paragraph, and the adoption that
+    /// shows it once loses nothing.
+    func test_aCopyAndItsOriginalWithTheSameWordsAreOneInstance() {
+        let before = [P(id: "aaaa", text: "Alpha."), P(id: "xxxx", text: "Bravo."), P(id: "bbbb", text: "Bravo.")]
+        let after = [P(id: "aaaa", text: "Alpha."), P(id: "bbbb", text: "Bravo.")]
+        XCTAssertEqual(judge(before: before, after: after, aliases: ["xxxx": "bbbb"]), [])
+        // The control: two paragraphs of the same words the log keeps apart.
+        XCTAssertEqual(judge(before: before, after: after).map(\.text), ["Bravo."],
+                       "one of two identical paragraphs leaving is still lost")
+    }
+
+    /// The same paragraph still holds the words, typed on.
+    func test_wordsTypedOnInTheSameParagraphAreNotLost() {
+        let after = [P(id: "aaaa", text: "Alpha."), P(id: "bbbb", text: "Bravo. Typed on."),
+                     P(id: "cccc", text: "Charlie.")]
+        XCTAssertEqual(judge(after: after), [])
+        // The control: the words inside another paragraph explain nothing.
+        let elsewhere = [P(id: "aaaa", text: "Alpha. Bravo."), P(id: "cccc", text: "Charlie.")]
+        XCTAssertEqual(judge(after: elsewhere).map(\.text), ["Bravo."])
+    }
 }

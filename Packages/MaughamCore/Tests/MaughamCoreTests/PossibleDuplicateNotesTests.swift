@@ -261,4 +261,43 @@ final class PossibleDuplicateNotesTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Op.Removal.self, from: exact).isExact, true)
         XCTAssertEqual(try JSONDecoder().decode(Op.Removal.self, from: plain).isExact, false)
     }
+
+    // MARK: - A later removal of the original after a duplicate's exact one (Task 5 fix round 2, I-1)
+
+    /// In the window B typed in the original and in the copy, then took the
+    /// copy out: its line carries both changes (sorted by id, as a burst
+    /// writes them) and the copy's exact removal. B's next line removes the
+    /// original, witnessed by that line. The original is gone, whichever way
+    /// the copy's id sorts against the original's: the copy's change in the
+    /// witness line is not the original's.
+    private func laterRemovalOfTheOriginal(copy: String) -> Deriver.DerivedState {
+        let changes = [("bbbb", "Bravo, being typ. B."), (copy, "Bravo, being typ, on the copy.")]
+            .sorted { $0.0 < $1.0 }
+        let ops = [
+            original(),
+            line(2, .bootstrap, device: "mac-b",
+                 changes: [("wwww", "Alpha."), (copy, "Bravo, being typ")],
+                 seq: ["wwww", copy], created: ["wwww", copy], rule: Op.wordsOnlyReMintRule),
+            lateA(),
+            line(4, device: "mac-b", changes: changes, seq: ["wwww", "bbbb"],
+                 removed: [(copy, 4)], exact: true),
+            line(5, device: "mac-b", seq: ["wwww"], removed: [("bbbb", 4)]),
+        ]
+        return Deriver.derive(ops: ops)
+    }
+
+    func test_aLaterRemovalOfTheOriginalSticks_copyIdSortingAfter() {
+        let s = laterRemovalOfTheOriginal(copy: "xxxx")
+        XCTAssertEqual(s.aliases["xxxx"], "bbbb", "premise")
+        XCTAssertNil(s.paragraphs["bbbb"], "the original is gone: \(s.paragraphs)")
+        XCTAssertEqual(s.sequence, ["aaaa"])
+    }
+
+    func test_aLaterRemovalOfTheOriginalSticks_copyIdSortingBefore() {
+        let s = laterRemovalOfTheOriginal(copy: "abcd")
+        XCTAssertEqual(s.aliases["abcd"], "bbbb", "premise")
+        XCTAssertNil(s.paragraphs["bbbb"], "the original is gone: \(s.paragraphs)")
+        XCTAssertEqual(s.sequence, ["aaaa"])
+    }
 }
+

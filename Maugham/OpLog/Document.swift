@@ -506,14 +506,25 @@ public final class Document {
     /// Keyed by the root a copy id means (`aliases`), as the log keys it:
     /// a later removal of the original is witnessed by the copy's newest
     /// line, not the original's older one (final review R2-1).
+    ///
+    /// A copy this line removes exactly while it aliases onto an original
+    /// (`ParagraphMembership.exactAliased`) is that id alone: its change is
+    /// not the original's newest, and its removal leaves the original, and
+    /// the original's witness, standing (plan 5 Task 5 fix round 2).
     private func noteWritten(_ op: Op) {
         guard op.orderRule != nil else { return }
+        let exactAliased = Deriver.exactAliased(op, aliases: aliases)
         for change in op.changes {
-            latestChange[aliases[change.paragraphId] ?? change.paragraphId] = op.opId
             idsGivenText.insert(change.paragraphId)
+            if exactAliased.contains(change.paragraphId) { continue }
+            latestChange[aliases[change.paragraphId] ?? change.paragraphId] = op.opId
         }
         for removal in op.removed ?? [] {
             exactRemovals.remove(removal.paragraphId)
+            if exactAliased.contains(removal.paragraphId) {
+                removalWitnesses[removal.paragraphId] = nil
+                continue
+            }
             let root = aliases[removal.paragraphId] ?? removal.paragraphId
             latestChange[root] = nil
             removalWitnesses[root] = nil
@@ -622,27 +633,45 @@ public final class Document {
         return out
     }
 
-    /// **The original a deleted duplicate leaves standing, as the writer
-    /// sees it** (plan 5 Task 5 fix round 1). In the window a copy stands
-    /// beside its original; its lines already written are the original's in
-    /// the log. When the writer takes the copy out and keeps the original,
-    /// the line re-writes the original's words as the screen shows them,
-    /// over what the log holds for it (its `prior`, so nothing reads as
-    /// replaced unseen), unless the line already changes it. Without it the
-    /// burst's adoption put the deleted copy's words back on the original.
-    internal func reassertedOriginals(
-        leavingOut order: [String], changes: [Op.ParagraphChange]
+    /// **What a line carries when the writer takes out one of two paragraphs
+    /// the log reads as one** (pure; plan 5 Task 5 fix rounds 1 and 2). In
+    /// the window a copy stands beside the original it aliases onto, and the
+    /// log holds one text for both (`logged`, by root). The writer's line
+    /// leaves `order`; `screen` is what each id on it shows.
+    ///
+    /// - A root taken out while another id keeps it on the screen (Remove
+    ///   This One on the original, round 2): its own changes, the empty text
+    ///   `deleteParagraph` records among them, are not the paragraph's words,
+    ///   which stand under the kept id; the line leaves them out.
+    /// - Either one taken out, the other kept (the copy, round 1, or the
+    ///   root): the kept id's words as the screen shows them are re-written
+    ///   over what the log holds (its `prior`, so nothing reads as replaced
+    ///   unseen) unless the line already changes the kept paragraph. Without
+    ///   it the deleted one's words, written earlier, stood on the paragraph
+    ///   the writer kept. Where newer typing from another device stands, the
+    ///   fold leaves this re-write unapplied, untold: its words are an older
+    ///   version the standing one descends from (`ParagraphMembership`'s
+    ///   typed-on-top lineage; round 2, I-2).
+    internal nonisolated static func lineChanges(
+        _ changes: [Op.ParagraphChange], leavingOut order: [String], taken: [String],
+        aliases: [String: String], screen: [String: String], logged: (String) -> String?
     ) -> [Op.ParagraphChange] {
-        guard !aliases.isEmpty else { return [] }
-        let inOrder = Set(order), changed = Set(changes.map(\.paragraphId))
-        var out: [Op.ParagraphChange] = []
+        guard !aliases.isEmpty else { return changes }
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        let inOrder = Set(order)
+        var keptAs: [String: String] = [:]
+        for id in order where keptAs[root(id)] == nil || id == root(id) { keptAs[root(id)] = id }
+        var out = changes.filter { change in
+            let id = change.paragraphId
+            return inOrder.contains(id) || root(id) != id || keptAs[id] == nil
+        }
+        let typedKept = Set(changes.filter { inOrder.contains($0.paragraphId) }.map { root($0.paragraphId) })
         var done: Set<String> = []
-        for id in orderTakenIn + changes.map(\.paragraphId) {
-            guard let r = aliases[id], r != id, !inOrder.contains(id), inOrder.contains(r),
-                  !changed.contains(r), done.insert(r).inserted,
-                  let screen = paragraphs[r], let logged = loggedText(of: r), logged != screen
-            else { continue }
-            out.append(.init(paragraphId: r, prior: logged, next: screen))
+        for id in taken + changes.map(\.paragraphId) where !inOrder.contains(id) {
+            let r = root(id)
+            guard let kept = keptAs[r], kept != id, !typedKept.contains(r), done.insert(r).inserted,
+                  let words = screen[kept], let was = logged(r), was != words else { continue }
+            out.append(.init(paragraphId: kept, prior: was, next: words))
         }
         return out
     }
@@ -652,7 +681,10 @@ public final class Document {
     private func loggedText(of root: String) -> String? {
         guard let opId = latestChange[root],
               let op = _opLogMirror.last(where: { $0.opId == opId }) else { return nil }
-        return op.changes.last { (aliases[$0.paragraphId] ?? $0.paragraphId) == root }?.next
+        let exactAliased = Deriver.exactAliased(op, aliases: aliases)
+        return op.changes.last {
+            (aliases[$0.paragraphId] ?? $0.paragraphId) == root && !exactAliased.contains($0.paragraphId)
+        }?.next
     }
 
     /// **The ids a writer's deletion hands the orphan sweep** (pure; plan 5
@@ -2181,7 +2213,9 @@ public final class Document {
             // gives text for the first time.
             let opId = ULID.generate()
             let order = emitSequence ? sequence : nil
-            let carried = changes + reassertedOriginals(leavingOut: order ?? sequence, changes: changes)
+            let carried = Document.lineChanges(
+                changes, leavingOut: order ?? sequence, taken: orderTakenIn, aliases: aliases,
+                screen: paragraphs, logged: { self.loggedText(of: $0) })
             let op = Op(
                 opId: opId,
                 docId: docId, at: Date(),

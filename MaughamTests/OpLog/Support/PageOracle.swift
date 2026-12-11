@@ -239,7 +239,10 @@ struct PageOracle {
     }
 
     /// After `rig.settle()`.
-    func check(_ rig: SyncRig) async throws -> Report {
+    /// `twinsReplaced`: for a twin text, how many of its instances writers
+    /// replaced, where the caller knows by the writers' acts; the oracle's
+    /// id-based bounds stand in for any text it leaves out.
+    func check(_ rig: SyncRig, twinsReplaced: [String: Int] = [:]) async throws -> Report {
         var violations: [Violation] = []
         guard let first = rig.macs.first else { return Report(violations: [], shownTwice: 0) }
         let page = first.page().map(\.text)
@@ -320,8 +323,8 @@ struct PageOracle {
                 return false
             }
         }
-        let staleTexts = stale(instancesReplaced)
-        var surely = stale(instancesSurelyReplaced)
+        let staleTexts = stale { twinsReplaced[$0] ?? instancesReplaced($0) }
+        var surely = stale { twinsReplaced[$0] ?? instancesSurelyReplaced($0) }
         let undecided = staleTexts.filter { text in
             guard let i = surely.firstIndex(of: text) else { return true }
             surely.remove(at: i)

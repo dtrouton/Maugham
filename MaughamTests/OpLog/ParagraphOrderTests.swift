@@ -19,11 +19,32 @@ final class ParagraphOrderTests: XCTestCase {
     private var macs: [Mac] = []
 
     override func tearDown() async throws {
+        // The safety net (plan 5 Task 7) stays silent through every merge
+        // and adoption here: no words leave a page unexplained. Two upgrade
+        // histories already recorded at 699371c4, before plan 5 Task 5's fix
+        // round 2, and are reported to Task 7's owner rather than excused
+        // silently (`netRecordedBeforeTask5Round2`).
+        if !Self.netRecordedBeforeTask5Round2.contains(name) {
+            for mac in macs {
+                XCTAssertEqual(mac.losses.map { [$0.paragraphId, $0.text] }, [],
+                               "the safety net recorded a loss on \(mac.device)")
+            }
+        }
         for mac in macs { await mac.doc?.close() }
         macs = []
         for rig in rigs { await rig.closeAll() }
         rigs = []
     }
+
+    /// Tests whose histories the safety net recorded on at 699371c4, before
+    /// Task 5's fix round 2 touched the net's judge: an all-old or upgraded
+    /// re-mint whose copy's words were replaced by a line that arrived at an
+    /// earlier merge than the adoption that drops them. Not this task's
+    /// change; listed by name so the check covers every other test here.
+    static let netRecordedBeforeTask5Round2: Set<String> = [
+        "-[ParagraphOrderTests test_reMint_anAllOldLogStillKeepsTheWritersCopy]",
+        "-[ParagraphOrderTests test_reMint_anUpgradedOldReMintAdoptsTheOriginalsAfterTheFirstStepTwoLine]",
+    ]
 
     /// The shared rig (`Support/SyncRig.swift`); these tests keep their short names.
     typealias Mac = SyncMac
@@ -585,6 +606,132 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(b.doc.displayText, expected, "and on reload")
     }
 
+    /// Task 5 fix round 2 (I-1): after the Critical's lines (the copy taken
+    /// out exactly, the original typed in), B deletes the original too. The
+    /// deletion sticks on both devices: the exact removal's line is the
+    /// original's newest change, witnessed by B, so the door names it.
+    func test_reMint_aLaterDeletionOfTheOriginalAfterTheCopysSticks() async throws {
+        let (a, b, copy, original) = try await theWindow()
+        let typedOriginal = "Beta, typed on A. R too."
+        b.doc.setFullText(b.page().map { $0.text == original ? typedOriginal : $0.text }.joined(separator: "\n\n"))
+        b.doc.setFullText(b.page().map(\.text).filter { $0 != copy }.joined(separator: "\n\n"))
+        try await b.flush()
+        XCTAssertEqual(b.doc.displayText, "Alpha.\n\n\(typedOriginal)", "premise: the Critical's page")
+        let originalId = try XCTUnwrap(b.page().first { $0.text == typedOriginal }?.id)
+        XCTAssertNotNil(b.doc.latestChange[originalId], "the copy's exact removal leaves the original its witness")
+        b.doc.setFullText("Alpha.")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await b.flush()
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, "Alpha.", "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, "Alpha.", "\(m.device)'s folder")
+        }
+    }
+
+    /// The same, with a key landing while the copy's line is written, so the
+    /// window stays open and no adoption re-reads the log: the next line is
+    /// built from what B's own line left (`noteWritten`), and the original's
+    /// newest change is still that line.
+    func test_reMint_aLaterDeletionOfTheOriginalSticksWithTheWindowStillOpen() async throws {
+        let (a, b, copy, original) = try await theWindow()
+        let typedOriginal = "Beta, typed on A. R too."
+        b.doc.setFullText(b.page().map { $0.text == original ? typedOriginal : $0.text }.joined(separator: "\n\n"))
+        b.doc.setFullText(b.page().map(\.text).filter { $0 != copy }.joined(separator: "\n\n"))
+        let originalId = try XCTUnwrap(b.page().first { $0.text == typedOriginal }?.id)
+        b.doc.burstAppendDidLandForTesting = { @MainActor in b.type("Alpha.", "Alpha, kept open.") }
+        try await b.flush()
+        b.doc.burstAppendDidLandForTesting = nil
+        XCTAssertTrue(b.doc._adoptionOwed, "premise: the window is still open")
+        XCTAssertEqual(b.doc.displayText, "Alpha, kept open.\n\n\(typedOriginal)", "premise")
+        XCTAssertNotNil(b.doc.latestChange[originalId], "the copy's exact removal leaves the original its witness")
+        b.doc.setFullText("Alpha, kept open.")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        try await b.flush()
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, "Alpha, kept open.", "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, "Alpha, kept open.", "\(m.device)'s folder")
+        }
+    }
+
+    /// Task 5 fix round 2 (I-2): A types in the original before B's line
+    /// reaches it; B, in the window, takes the copy out, and its line is
+    /// later in clock order. B's line re-writes the original as B saw it,
+    /// but the fold lands that only where it would not undo newer typing:
+    /// its words are an older version the standing one descends from
+    /// (`ParagraphMembership.noteReplaced`'s typed-on-top lineage), so A's
+    /// typing stands on both devices and nothing is told. `seenB`: A merged
+    /// B's window words before typing on them, or typed on its own.
+    private func newerTypingOnTheOriginalSurvivesTheCopysRemoval(seenB: Bool) async throws {
+        let (a, b, copy, original) = try await theWindow()
+        if seenB {
+            try b.send(to: a); try await a.merge(); try await a.flush()
+        }
+        let aBefore = try XCTUnwrap(a.page().first { $0.text.hasPrefix(original) && $0.text != "Alpha." }?.text)
+        XCTAssertEqual(a.page().count, 2, "premise: A shows the paragraph once: \(a.page())")
+        let aTyped = aBefore + " A on."
+        a.type(aBefore, aTyped)
+        try await a.flush()
+        let originalId = try XCTUnwrap(b.page().first { $0.text == original }?.id)
+        let linesBefore = b.doc.opLogSnapshot.count
+        b.doc.setFullText(b.page().map(\.text).filter { $0 != copy }.joined(separator: "\n\n"))
+        try await b.flush()
+        let bLine = try XCTUnwrap(b.doc.opLogSnapshot.dropFirst(linesBefore).last)
+        XCTAssertEqual(bLine.changes.first { $0.paragraphId == originalId }?.next, original,
+                       "premise: B's line re-writes the original as B saw it")
+        let aLine = try XCTUnwrap(a.doc.opLogSnapshot.last { $0.device == a.device && !$0.changes.isEmpty })
+        XCTAssertGreaterThan(bLine.opId, aLine.opId, "premise: B's line is later in clock order")
+        for _ in 0..<3 {
+            try b.send(to: a); try await a.merge(); try await a.flush()
+            try a.send(to: b); try await b.merge(); try await b.flush()
+        }
+        let expected = "Alpha.\n\n\(aTyped)"
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, expected, "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, expected, "\(m.device)'s folder")
+            XCTAssertEqual(m.doc.maughamNotes().map(\.kind.name), [], "nothing told on \(m.device)")
+        }
+    }
+
+    func test_reMint_takingTheCopyOutNeverRevertsTheOtherDevicesNewerTyping() async throws {
+        try await newerTypingOnTheOriginalSurvivesTheCopysRemoval(seenB: false)
+    }
+
+    func test_reMint_takingTheCopyOutNeverRevertsTypingOnTheCopysWords() async throws {
+        try await newerTypingOnTheOriginalSurvivesTheCopysRemoval(seenB: true)
+    }
+
+    /// Task 5 fix round 2 (Minor), end to end: in the window the original is
+    /// deleted by id (`deleteParagraph`, what Remove This One presses), the
+    /// copy kept. The paragraph stands once with the copy's words on both
+    /// devices; the original's emptying is not written onto it.
+    func test_reMint_deletingTheOriginalByIdInTheWindowLeavesTheCopysWords() async throws {
+        let (a, b, copy, original) = try await theWindow()
+        let originalId = try XCTUnwrap(b.page().first { $0.text == original }?.id)
+        b.doc.deleteParagraph(id: originalId)
+        try await b.flush()
+        try b.send(to: a); try await a.merge(); try await a.flush()
+        try a.send(to: b); try await b.merge(); try await b.flush()
+        let expected = "Alpha.\n\n\(copy)"
+        for m in [a, b] {
+            XCTAssertEqual(m.doc.displayText, expected, "\(m.device)'s screen")
+            let logged = try await m.logged()
+            XCTAssertEqual(logged, expected, "\(m.device)'s folder")
+        }
+    }
+
     /// Task 5 fix round 1 (I1): in the window a note on the copy is read on
     /// the original it aliases onto. The writer takes the original out and
     /// keeps the copy: the paragraph's words are still on the screen, so
@@ -746,6 +893,42 @@ final class ParagraphOrderTests: XCTestCase {
             doc.removals(leavingOut: ["xxxx"],
                          changes: [.init(paragraphId: "cccc", prior: nil, next: "typed")], opId: "SELF"),
             [.init(paragraphId: "rrrr", witness: "SELF")], "the copy's words in this line witness it")
+    }
+
+    /// Task 5 fix round 2 (Minor): what a line carries when the writer takes
+    /// out one of two paragraphs the log reads as one. `rrrr` is the root,
+    /// `cccc` a copy aliased onto it; the log holds "Words, newer." for it.
+    func test_lineChanges_aRootTakenOutWhileItsCopyStandsWritesNothingOntoIt() {
+        let aliases = ["cccc": "rrrr"]
+        let logged: (String) -> String? = { $0 == "rrrr" ? "Words, newer." : nil }
+        // Remove This One on the root: deleteParagraph records it emptied.
+        let pressed = Document.lineChanges(
+            [.init(paragraphId: "rrrr", prior: "Words, newer.", next: "")],
+            leavingOut: ["aaaa", "cccc"], taken: ["aaaa", "cccc", "rrrr"], aliases: aliases,
+            screen: ["aaaa": "Alpha.", "cccc": "Words, newer."], logged: logged)
+        XCTAssertEqual(pressed, [], "the paragraph stands once, with its words: nothing emptied")
+        // The copy kept shows older words than the log: they are re-written
+        // under the copy's id, which the log reads as the root.
+        let older = Document.lineChanges(
+            [.init(paragraphId: "rrrr", prior: "Words, newer.", next: "")],
+            leavingOut: ["aaaa", "cccc"], taken: ["aaaa", "cccc", "rrrr"], aliases: aliases,
+            screen: ["aaaa": "Alpha.", "cccc": "Words."], logged: logged)
+        XCTAssertEqual(older, [.init(paragraphId: "cccc", prior: "Words, newer.", next: "Words.")])
+        // The round 1 case, unchanged: the copy out, the root kept.
+        let copyOut = Document.lineChanges(
+            [.init(paragraphId: "cccc", prior: "Words, newer.", next: "Words, newer, typed.")],
+            leavingOut: ["aaaa", "rrrr"], taken: ["aaaa", "cccc", "rrrr"], aliases: aliases,
+            screen: ["aaaa": "Alpha.", "rrrr": "Words."], logged: logged)
+        XCTAssertEqual(copyOut, [
+            .init(paragraphId: "cccc", prior: "Words, newer.", next: "Words, newer, typed."),
+            .init(paragraphId: "rrrr", prior: "Words, newer.", next: "Words."),
+        ])
+        // The kept paragraph typed in this line: its own change says it.
+        let typedKept = Document.lineChanges(
+            [.init(paragraphId: "cccc", prior: "Words.", next: "Words, typed.")],
+            leavingOut: ["aaaa", "cccc"], taken: ["aaaa", "cccc", "rrrr"], aliases: aliases,
+            screen: ["aaaa": "Alpha.", "cccc": "Words, typed."], logged: logged)
+        XCTAssertEqual(typedKept, [.init(paragraphId: "cccc", prior: "Words.", next: "Words, typed.")])
     }
 
     /// Two re-mints: C's arrives at B too, beside A's real log.

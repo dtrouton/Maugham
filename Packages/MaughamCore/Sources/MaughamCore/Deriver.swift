@@ -119,6 +119,15 @@ public enum Deriver {
         }
     }
 
+    /// The ids `op` removes exactly that alias onto an original
+    /// (`Op.Removal.isExact`): each means that copy alone, so its change in
+    /// the line is not the original's and its removal leaves the original
+    /// standing. The fold's rule (`ParagraphMembership.exactAliased`), asked
+    /// by a writer keeping its own state (plan 5 Task 5 fix round 2).
+    public static func exactAliased(_ op: Op, aliases: [String: String]) -> Set<String> {
+        ParagraphMembership.exactAliased(op, aliases)
+    }
+
     /// The one visible transform: a paragraph's text as the clean `.md`
     /// shows it (ADR 0019: anchors stripped). Delegates to the same
     /// `MarkdownDisplayFilter.stripAnchors` the `.md` render goes through,
