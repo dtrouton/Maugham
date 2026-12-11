@@ -64,6 +64,10 @@ struct PageOracle {
 
     private let shownByNote: (SyncMac) -> [String]
     private var seenAndReplaced: Set<String> = []
+    /// Per text, per Mac, the paragraph ids whose copy of it that Mac's
+    /// writer replaced: how many INSTANCES of a twin (a line the book
+    /// began with more than once) were replaced (plan 5 Task 5).
+    private var replacedInstances: [String: [String: Set<String>]] = [:]
     private var typed: [Typed] = []
     private var acts = 0
     /// The texts the book began with: `shownTwice` allows each once without
@@ -166,6 +170,7 @@ struct PageOracle {
         var seen: Set<String> = []
         for p in before.page where afterById[p.id] != p.text {
             seen.insert(p.text)
+            replacedInstances[p.text, default: [:]][mac.device, default: []].insert(p.id)
         }
         seenAndReplaced.formUnion(seen)
         // Typed: on the page after, new or changed since before.
@@ -198,6 +203,18 @@ struct PageOracle {
         // what the act put there: a text merely still showing on an unsynced
         // screen keeps the excuse another writer earned by replacing it.
         seenAndReplaced.subtract(put)
+        for text in put { replacedInstances[text] = nil }
+    }
+
+    /// How many instances of a twin `text` writers replaced: the distinct
+    /// paragraph ids replaced over every Mac, at most as many as the book
+    /// began with. One instance replaced on two Macs under different ids
+    /// (a re-minted copy's and its original's, before the history arrived)
+    /// counts twice, so the check can excuse one twin too many there; it
+    /// never reports a loss that is not one.
+    private func instancesReplaced(_ text: String) -> Int {
+        let ids = (replacedInstances[text] ?? [:]).values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        return min(ids.count, (baseline ?? []).filter { $0 == text }.count)
     }
 
     /// A test seam: a typed version no screen ever showed, so a check that
@@ -239,10 +256,12 @@ struct PageOracle {
         // One with no typed record (a restore makes one, checked above) must
         // stand as often as the book began with it, unless a writer saw and
         // replaced it or a note shows it: each missing copy is a loss.
-        // Keyed by text: an opening text the book holds twice, one copy
-        // watched as a writer changed it and the other vanishing unseen, is
-        // excused whole by the watched one and not reported. No generated
-        // shape reaches it (every book's paragraphs are distinct).
+        // A twin (an opening text the book holds k > 1 times, the
+        // edit-anyway books since plan 5 Task 5) is counted by instance: of
+        // its k copies, those a writer replaced are excused
+        // (`instancesReplaced`), and each other one missing
+        // from the page is a loss, so one watched copy no longer excuses
+        // its twin vanishing unseen.
         var opening: [String: Int] = [:]
         for text in baseline ?? [] { opening[text, default: 0] += 1 }
         let typedTexts = Set(typed.map(\.text))
@@ -251,8 +270,10 @@ struct PageOracle {
         var asked: Set<String> = []
         for text in baseline ?? []
         where asked.insert(text).inserted
-            && !typedTexts.contains(text) && !seenAndReplaced.contains(text) && !byNote.contains(text) {
-            let missing = opening[text, default: 0] - onPageCount[text, default: 0]
+            && !typedTexts.contains(text) && !byNote.contains(text)
+            && (opening[text, default: 0] > 1 || !seenAndReplaced.contains(text)) {
+            let replaced = opening[text, default: 0] > 1 ? instancesReplaced(text) : 0
+            let missing = opening[text, default: 0] - replaced - onPageCount[text, default: 0]
             for _ in 0..<max(missing, 0) {
                 violations.append(Violation(kind: .leftThePage, mac: "opening", text: text, act: -1))
             }
@@ -270,7 +291,18 @@ struct PageOracle {
 
         // Stale shown: what a writer replaced, back on the page with no
         // writer's act to put it there (such an act withdraws the excuse).
-        let staleTexts = page.filter { seenAndReplaced.contains($0) }
+        // A twin (a line the book began with k > 1 times) may still stand
+        // k minus the instances replaced (`instancesReplaced`).
+        var standing: [String: Int] = [:]
+        for (text, k) in opening where k > 1 {
+            standing[text] = max(k - instancesReplaced(text), 0)
+        }
+        let staleTexts = page.filter { text in
+            guard seenAndReplaced.contains(text) else { return false }
+            guard let left = standing[text], left > 0 else { return true }
+            standing[text] = left - 1
+            return false
+        }
 
         return Report(
             violations: violations, shownTwice: shownTwice,

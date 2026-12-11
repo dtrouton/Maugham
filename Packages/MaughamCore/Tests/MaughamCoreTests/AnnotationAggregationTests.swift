@@ -106,7 +106,71 @@ final class AnnotationAggregationTests: XCTestCase {
         let ops = mixedOps()
         let paragraphs = Deriver.deriveWithSequenceFallback(ops: ops).paragraphs
         XCTAssertEqual(
-            AnnotationAggregation.allAnnotations(ops: ops, paragraphs: paragraphs),
+            AnnotationAggregation.allAnnotations(ops: ops, paragraphs: paragraphs, aliases: [:]),
             AnnotationAggregation.allAnnotations(ops: ops))
+    }
+}
+
+/// Plan 5 Task 5 (design Part 4, RULING-13): a note anchored on a re-minted
+/// copy's paragraph is read on the original the copy aliases to, so every
+/// surface (the Mac, the phone, Claude over MCP) shows it on a paragraph that
+/// is on the page. A note on a copy that matches nothing stays on the copy.
+final class AnnotationAliasReadTests: XCTestCase {
+
+    private func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
+
+    private func step2(
+        _ n: Int, _ kind: OpKind, device: String, changes: [(String, String)], seq: [String]?, created: [String]?
+    ) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: device, session: "s", kind: kind,
+           changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: nil, next: $0.1) },
+           sequence: seq, orderRule: Op.wordsOnlyReMintRule, created: created)
+    }
+
+    private func comment(_ n: Int, on pid: String, captured: String) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: "mac-b", session: "s", kind: .claudeComment,
+           changes: [.init(paragraphId: pid, prior: captured, next: "")],
+           provenance: Op.Provenance(sessionId: "s", annotationBody: "Tighten this."))
+    }
+
+    /// A's book, B's re-mint of `bravo` beside A's Alpha, B's comment on the
+    /// copy of Bravo, and then `more`.
+    private func ops(copyOfBravo bravo: String, _ more: [Op] = []) -> [Op] {
+        [step2(1, .bootstrap, device: "mac-a", changes: [("aaaa", "Alpha."), ("bbbb", "Bravo.")],
+               seq: ["aaaa", "bbbb"], created: ["aaaa", "bbbb"]),
+         step2(2, .bootstrap, device: "mac-b", changes: [("wwww", "Alpha."), ("xxxx", bravo)],
+               seq: ["wwww", "xxxx"], created: ["wwww", "xxxx"]),
+         comment(3, on: "xxxx", captured: bravo)] + more
+    }
+
+    func test_aNoteOnAMatchedCopyIsReadOnTheOriginal() throws {
+        let ops = ops(copyOfBravo: "Bravo.")
+        XCTAssertEqual(Deriver.derive(ops: ops).aliases["xxxx"], "bbbb", "premise: the copy aliases")
+        let note = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: ops, amendments: .honourEverything).first)
+        XCTAssertEqual(note.paragraphId, "bbbb")
+        XCTAssertFalse(note.isStale, "the same words under it")
+        let state = Deriver.deriveWithSequenceFallback(ops: ops)
+        XCTAssertEqual(
+            AnnotationAggregation.allAnnotations(
+                ops: ops, paragraphs: state.paragraphs, aliases: state.aliases),
+            AnnotationAggregation.allAnnotations(ops: ops), "both spellings agree")
+    }
+
+    func test_aNoteOnAMatchedCopyWhoseOriginalChangedIsStale() throws {
+        let ops = ops(copyOfBravo: "Bravo.", [
+            step2(4, .typingBurst, device: "mac-a", changes: [("bbbb", "Bravo, typed on.")], seq: nil, created: nil)])
+        let note = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: ops).first)
+        XCTAssertEqual(note.paragraphId, "bbbb")
+        XCTAssertTrue(note.isStale, "the words under it changed (RULING-13's existing rule)")
+    }
+
+    func test_aNoteOnAnUnmatchedCopyStaysOnTheCopy() throws {
+        let ops = ops(copyOfBravo: "Bravo, B's own.")
+        XCTAssertNil(Deriver.derive(ops: ops).aliases["xxxx"], "premise: the copy matches nothing")
+        let note = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: ops).first)
+        XCTAssertEqual(note.paragraphId, "xxxx")
+        XCTAssertFalse(note.isStale)
     }
 }

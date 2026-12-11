@@ -67,7 +67,7 @@ enum RewindImpact {
             .reduce(0, +)
 
         let annotations = AnnotationDeriver.derive(
-            ops: ops, paragraphs: now.paragraphs, amendments: amendments)
+            ops: ops, paragraphs: now.paragraphs, amendments: amendments, aliases: now.aliases)
         var lifecycleBySource: [String: [Op]] = [:]
         // The deriver's own lifecycle rule, asked for rather than restated —
         // this set and `restoreToOp`'s each carried a literal copy until M3 P2,

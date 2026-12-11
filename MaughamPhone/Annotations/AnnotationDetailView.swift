@@ -683,8 +683,9 @@ struct AnnotationDetailView: View {
             return
         }
         loaded = judged
-        paragraphs = Deriver.derive(ops: judged.ops).paragraphs
-        let derived = AnnotationLoading.allAnnotations(judged, paragraphs: paragraphs)
+        let state = Deriver.derive(ops: judged.ops)
+        paragraphs = state.paragraphs
+        let derived = AnnotationLoading.allAnnotations(judged, paragraphs: paragraphs, aliases: state.aliases)
         let fresh = derived.first(where: { $0.id == current.id })
         if let fresh { current = fresh }   // refresh context/status when still present
         if figureTitle != nil, current.kind == .suggestedChange,

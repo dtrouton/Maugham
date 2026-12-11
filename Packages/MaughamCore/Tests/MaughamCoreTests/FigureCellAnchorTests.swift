@@ -47,7 +47,7 @@ final class FigureCellAnchorTests: XCTestCase {
 
     private func derive(_ ops: [Op]) -> [Annotation] {
         AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:], figureTable: AnnotationAggregation.figureTable(in: ops))
+            ops: ops, paragraphs: [:], aliases: [:], figureTable: AnnotationAggregation.figureTable(in: ops))
     }
 
     private func table(_ ops: [Op]) -> FigureTable { FigureDeriver.derive(ops).table }
@@ -78,7 +78,7 @@ final class FigureCellAnchorTests: XCTestCase {
 
     func test_withNoTable_theAnchorIsProjectedButNeverResolved() throws {
         let ops = base() + [comment(row: r3, column: c3)]
-        let note = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:]).first)
+        let note = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:], aliases: [:]).first)
         XCTAssertEqual(note.figureAnchor, FigureCellAnchor(row: r3, column: c3))
         XCTAssertNil(note.figureAddress)
         XCTAssertFalse(note.isStale)

@@ -23,7 +23,8 @@ public enum AnnotationDeriver {
         ops: [Op],
         paragraphs: [String: String],
         amendments: AnnotationAmendments = .honourEverything,
-        figureTable: FigureTable? = nil
+        figureTable: FigureTable? = nil,
+        aliases: [String: String] = [:]
     ) -> [Annotation] {
         let creations = creationOps(in: ops)
         // 1. Index lifecycle ops by sourceAnnotationId; latest wins.
@@ -109,8 +110,14 @@ public enum AnnotationDeriver {
             if withdrawn.contains(op.opId) { continue }
 
             let change = op.changes.first
+            // **Read through the re-mint aliases** (plan 5 Task 5, design
+            // Part 4, RULING-13): a note left on a re-minted copy's paragraph
+            // before the chapter's history arrived is on the original that
+            // copy now means, the paragraph on the page, and its staleness
+            // and span are judged against the original's words. A copy that
+            // matched nothing is no alias, so its notes stay on it.
             let paragraphId: String? = (kind == .craftNote)
-                ? nil : change?.paragraphId
+                ? nil : change.map { aliases[$0.paragraphId] ?? $0.paragraphId }
             let priorText = change?.prior
 
             // Author self-service edit (latest-by-opId) overrides the body and,

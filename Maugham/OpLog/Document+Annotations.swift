@@ -74,7 +74,7 @@ extension Document {
     private func rebuildAnnotationsCache() {
         _annotationsCache = AnnotationDeriver.derive(
             ops: _opLogMirror, paragraphs: paragraphs,
-            amendments: annotationAmendments)
+            amendments: annotationAmendments, aliases: aliases)
         _annotationsCacheValid = true
     }
 

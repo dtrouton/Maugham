@@ -278,9 +278,9 @@ final class PhoneAnnotationOwnershipTests: XCTestCase {
         // And the detail view's re-derive spelling (paragraphs already derived)
         // answers the same.
         let judged = try await book.phoneRead(as: book.samPhone)
-        let paragraphs = Deriver.derive(ops: judged.ops).paragraphs
+        let state = Deriver.derive(ops: judged.ops)
         XCTAssertEqual(
-            AnnotationLoading.allAnnotations(judged, paragraphs: paragraphs)
+            AnnotationLoading.allAnnotations(judged, paragraphs: state.paragraphs, aliases: state.aliases)
                 .first { $0.id == "01KIMA" }?.body,
             "a note")
     }

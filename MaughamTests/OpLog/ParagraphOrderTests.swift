@@ -395,6 +395,99 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(lb, expected, "B's folder")
     }
 
+    /// Plan 5 Task 5 (design Part 4): B's typing is still unsaved in a copy
+    /// paragraph that is NOT the chapter's first when A's log arrives. Its
+    /// copy is the original by its words, so the paragraph takes the
+    /// original's place with B's words, and the unsaved entry is the
+    /// original's: never the top of the chapter.
+    func test_reMint_unsavedTypingInALaterParagraphTakesTheOriginalsPlace() async throws {
+        let a = try await bookWrittenOnA()
+        let b = try reMint(from: a)
+        try await b.open()
+        macs = [b]
+        let copyBeta = b.doc.sequence[1]
+        b.type("Beta. A typed.", "Beta. A typed. B typed.")
+        try a.send(to: b)
+        try await b.merge()
+        let original = try XCTUnwrap(b.doc.aliases[copyBeta], "premise: the copy aliases to A's Beta")
+        let expected = "Alpha.\n\nBeta. A typed. B typed."
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen right after the merge: in place")
+        XCTAssertEqual(b.doc.sequence.last, original, "the paragraph stands under the original's id")
+        XCTAssertEqual(b.doc.sequence.count, 2, "once")
+        // The merge writes the unsaved typing at once, under the original's
+        // id, its prior what B saw.
+        let line = try XCTUnwrap(b.doc.opLogSnapshot.last { $0.device == b.device && !$0.changes.isEmpty })
+        XCTAssertEqual(line.changes.map(\.paragraphId), [original], "the unsaved typing is the original's now")
+        XCTAssertEqual(line.changes.first?.prior, "Beta. A typed.", "its prior is what B saw")
+        try await b.flush()
+        XCTAssertEqual(b.doc.displayText, expected, "B's screen after its burst")
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, expected, "B's folder")
+        XCTAssertEqual(b.doc.maughamNotes(), [], "typed on top of the version B saw: no note")
+    }
+
+    /// The same, where A typed on in Beta after the folder was copied, so
+    /// B's unsaved typing replaces a version B never saw. The paragraph
+    /// takes the original's place, and that version is told by "A later
+    /// edit replaced this version." (Part 2's rule, judged on what B saw).
+    func test_reMint_unsavedTypingOverAnUnseenOriginalVersionIsTold() async throws {
+        let (dirA, _) = try makeTestProject(prefix: "ParagraphOrderReMintUnseen", initialMd: "Alpha.\n\nBeta.")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        a.type("Beta.", "Beta. A typed.")
+        try await a.flush()
+        try await a.doc.performAutosave()
+        let b = try reMint(from: a)
+        a.type("Beta. A typed.", "Beta. A typed on.")
+        try await a.flush()
+        await a.doc.close()
+        try await b.open()
+        macs = [b]
+        let copyBeta = b.doc.sequence[1]
+        b.type("Beta. A typed.", "Beta. A typed. B typed.")
+        try a.send(to: b)
+        try await b.merge()
+        let original = try XCTUnwrap(b.doc.aliases[copyBeta], "premise: the copy aliases to A's Beta")
+        XCTAssertEqual(b.doc.sequence.last, original, "in the original's place")
+        XCTAssertEqual(b.page().map(\.text), ["Alpha.", "Beta. A typed. B typed."], "B's words, in place")
+        try await b.flush()
+        let replaced = b.doc.maughamNotes().compactMap { note -> String? in
+            guard case .replacedVersion(let facts) = note.kind else { return nil }
+            return facts.replacedText
+        }
+        XCTAssertEqual(replaced, ["Beta. A typed on."], "A's unseen version is told")
+    }
+
+    /// Control: the copy B types in matches no original (A's `.md` was ahead
+    /// of its log and A typed on). The copy keeps its own id and the place
+    /// the copy's order gives it; B's unsaved words stay in it.
+    func test_reMint_unsavedTypingInAnUnmatchedCopyStaysWhereTheCopyHadIt() async throws {
+        let (dirA, _) = try makeTestProject(
+            prefix: "ParagraphOrderReMintUnmatched", initialMd: "Alpha.\n\nBeta.\n\nGamma.")
+        let a = Mac(device: "mac-a", dir: dirA)
+        try await a.open()
+        a.type("Beta.", "Beta. A one.")
+        try await a.doc.performAutosave()
+        let b = try reMint(from: a)
+        a.type("Beta. A one.", "Beta. A two.")
+        try await a.flush()
+        await a.doc.close()
+        try await b.open()
+        macs = [b]
+        let copyBeta = b.doc.sequence[1]
+        b.type("Beta. A one.", "Beta. A one. B typed.")
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertNil(b.doc.aliases[copyBeta], "premise: the copy matches nothing")
+        let page = b.page()
+        XCTAssertEqual(page.map(\.text).filter { $0 != "Beta. A two." },
+                       ["Alpha.", "Beta. A one. B typed.", "Gamma."], "the copy's place: \(page)")
+        XCTAssertEqual(page.first { $0.text == "Beta. A one. B typed." }?.id, copyBeta, "under its own id")
+        try await b.flush()
+        let lb = try await b.logged()
+        XCTAssertEqual(lb, b.page().map(\.text).joined(separator: "\n\n"), "B's folder agrees")
+    }
+
     /// Fix round 1, I1: B is typing in its re-minted copy when A's real log
     /// arrives, and a key lands while the merge's own burst is being written.
     /// The screen still comes to show the paragraph once (the adoption the
@@ -420,32 +513,67 @@ final class ParagraphOrderTests: XCTestCase {
         XCTAssertEqual(lb, expected, "B's folder: nothing left the log")
     }
 
+    /// **The window, as it still opens** (plan 5 Task 5). A copy stands
+    /// beside its original only while an adoption is owed and the copy's id
+    /// and its original's are both on the screen. When the history of a
+    /// re-mint arrives, the merge now reads the copy as its original, so it
+    /// shows once at once. What still opens the window is a late alias: a
+    /// copy that matched nothing stands beside its original ("may appear
+    /// twice"), A then gives the original the copy's words, so the copy now
+    /// aliases onto it, and B is typing in the copy as that arrives, a key
+    /// landing while the merge's own burst is written. B's screen shows the
+    /// original (A's words) and the copy (B's) together.
+    private func theWindow() async throws -> (a: Mac, b: Mac, copy: String, original: String) {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "ParagraphOrderWindow")
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        macs = [a, b]
+        await b.doc.close()
+        a.type("Beta.", "Beta, typed on A.")
+        try await a.doc.performAutosave()
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        try await b.open()
+        a.type("Beta, typed on A.", "Beta, typed on A, and on.")
+        try await a.flush()
+        try await rig.settle()
+        let copyId = try XCTUnwrap(b.page().first { $0.text == "Beta, typed on A." }?.id, "premise: the copy stands")
+        let originalId = try XCTUnwrap(b.page().first { $0.text == "Beta, typed on A, and on." }?.id)
+        XCTAssertNil(b.doc.aliases[copyId], "premise: the copy matches nothing yet")
+        a.type("Beta, typed on A, and on.", "Beta, typed on A.")
+        try await a.flush()
+        b.type("Beta, typed on A.", "Beta, typed on A. B too.")
+        try a.send(to: b)
+        b.doc.burstAppendDidLandForTesting = { @MainActor in
+            b.type("Beta, typed on A. B too.", "Beta, typed on A. B too, more.")
+        }
+        try await b.merge()
+        b.doc.burstAppendDidLandForTesting = nil
+        XCTAssertEqual(b.doc.aliases[copyId], originalId, "premise: the copy now aliases onto the original")
+        XCTAssertTrue(b.doc._adoptionOwed, "premise: the adoption is owed")
+        XCTAssertEqual(Set(b.page().map(\.text)), ["Alpha.", "Beta, typed on A.", "Beta, typed on A. B too, more."],
+                       "premise: the window, copy beside original")
+        XCTAssertTrue(b.page().contains { $0.id == copyId }, "premise: the copy's own id: \(b.page())")
+        return (a, b, "Beta, typed on A. B too, more.", "Beta, typed on A.")
+    }
+
     /// Fix round 2: inside that window the screen shows B's copy beside the
     /// original. B deletes the copy, the one with the newest words. The
     /// copy's id means the original in the log, and the original is still in
     /// the text, so nothing is removed: the original stays, and after the
     /// next burst the paragraph shows once.
     func test_reMint_deletingTheCopyInTheWindowKeepsTheOriginal() async throws {
-        let a = try await bookWrittenOnA()
-        let b = try reMint(from: a)
-        try await b.open()
-        macs = [b]
-        b.type("Alpha.", "Alpha typed on B.")
-        try a.send(to: b)
-        b.doc.burstAppendDidLandForTesting = { @MainActor in
-            b.type("Alpha typed on B.", "Alpha typed on B, more.")
-        }
-        try await b.merge()
-        XCTAssertEqual(b.doc.displayText, "Alpha typed on B, more.\n\nAlpha.\n\nBeta. A typed.",
-                       "premise: the window, copy beside original")
-        b.type("Alpha typed on B, more.\n\n", "")
+        let (_, b, copy, _) = try await theWindow()
+        let removalsBefore = b.doc.opLogSnapshot.filter { !($0.removed ?? []).isEmpty }.count
+        b.doc.setFullText(b.page().map(\.text).filter { $0 != copy }.joined(separator: "\n\n"))
         try await b.flush()
-        XCTAssertFalse(b.doc.opLogSnapshot.contains { !($0.removed ?? []).isEmpty },
+        XCTAssertEqual(b.doc.opLogSnapshot.filter { !($0.removed ?? []).isEmpty }.count, removalsBefore,
                        "a duplicate taken out removes nothing")
         let lb = try await b.logged()
         XCTAssertEqual(b.doc.displayText, lb, "screen and folder agree")
         XCTAssertEqual(lb.components(separatedBy: "\n\n").count, 2, "the paragraph once: \(lb)")
-        XCTAssertTrue(lb.hasSuffix("Beta. A typed."), lb)
+        XCTAssertTrue(lb.hasPrefix("Alpha."), lb)
+        await b.doc.close()
         try await b.open()
         XCTAssertEqual(b.doc.displayText, lb, "and on reload")
     }
@@ -454,26 +582,17 @@ final class ParagraphOrderTests: XCTestCase {
     /// deleted. Its id resolves to the original, which the line removes: the
     /// paragraph leaves, and stays gone on reload.
     func test_reMint_deletingALoneCopyRemovesTheOriginal() async throws {
-        let a = try await bookWrittenOnA()
-        let b = try reMint(from: a)
-        try await b.open()
-        macs = [b]
-        b.type("Alpha.", "Alpha typed on B.")
-        try a.send(to: b)
-        b.doc.burstAppendDidLandForTesting = { @MainActor in
-            b.type("Alpha typed on B.", "Alpha typed on B, more.")
-        }
-        try await b.merge()
-        b.type("Alpha typed on B, more.\n\nAlpha.\n\n", "")
-        XCTAssertEqual(b.doc.displayText, "Beta. A typed.", "premise: both copies taken out")
+        let (_, b, _, _) = try await theWindow()
+        b.doc.setFullText("Alpha.")
+        XCTAssertEqual(b.doc.displayText, "Alpha.", "premise: both copies taken out")
         try await b.flush()
         XCTAssertFalse(b.doc._adoptionOwed, "premise: nothing owed after the settled burst")
         let lb = try await b.logged()
-        XCTAssertEqual(lb, "Beta. A typed.", "the paragraph leaves the log")
-        XCTAssertEqual(b.doc.displayText, "Beta. A typed.")
+        XCTAssertEqual(lb, "Alpha.", "the paragraph leaves the log")
+        XCTAssertEqual(b.doc.displayText, "Alpha.")
         await b.doc.close()
         try await b.open()
-        XCTAssertEqual(b.doc.displayText, "Beta. A typed.", "and stays gone on reload")
+        XCTAssertEqual(b.doc.displayText, "Alpha.", "and stays gone on reload")
     }
 
     /// Fix round 2 (re-review N1): an adoption owed from an earlier merge
@@ -1239,28 +1358,19 @@ final class ParagraphOrderTests: XCTestCase {
     /// witness is the copy's newest line (kept under the original's id), so
     /// the deletion holds.
     func test_reMint_deletingBothCopyAndOriginalInTheWindowSticks() async throws {
-        let a = try await bookWrittenOnA()
-        let b = try reMint(from: a)
-        try await b.open()
-        macs = [b]
-        b.type("Alpha.", "Alpha typed on B.")
-        try a.send(to: b)
-        b.doc.burstAppendDidLandForTesting = { @MainActor in
-            b.type("Alpha typed on B.", "Alpha typed on B, more.")
-        }
-        try await b.merge()
-        XCTAssertEqual(b.doc.displayText, "Alpha typed on B, more.\n\nAlpha.\n\nBeta. A typed.",
-                       "premise: the window, copy beside original")
+        let (_, b, copy, _) = try await theWindow()
         // The copy's newest words are written; a key elsewhere keeps the window open.
         b.doc.burstAppendDidLandForTesting = { @MainActor in
-            b.type("Beta. A typed.", "Beta. A typed, B too.")
+            b.type("Alpha.", "Alpha, B too.")
         }
+        b.type(copy, copy + " And more.")
         try await b.flush()
         b.doc.burstAppendDidLandForTesting = nil
         XCTAssertTrue(b.doc._adoptionOwed, "premise: still in the window")
-        b.type("Alpha typed on B, more.\n\nAlpha.\n\n", "")
+        XCTAssertEqual(b.page().count, 3, "premise: copy beside original: \(b.page())")
+        b.doc.setFullText("Alpha, B too.")
         try await b.flush()
-        let expected = "Beta. A typed, B too."
+        let expected = "Alpha, B too."
         XCTAssertEqual(b.doc.displayText, expected)
         let lb = try await b.logged()
         XCTAssertEqual(lb, expected, "the deletion holds in the log")

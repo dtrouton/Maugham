@@ -108,6 +108,21 @@ import XCTest
 /// reduced pin used to read the notes after the documents closed, so its
 /// expected failure held vacuously; it reads them before now. Suite time
 /// 22.0 s (per-test sum), inside the 24 s budget.
+///
+/// Plan 5 Task 5, 2026-12-11: the merge reads a re-minted copy as the
+/// original it now aliases onto, so typing still unsaved when the history
+/// arrives keeps its place: the two unsaved-at-the-top pins pass. The
+/// edit-anyway books hold twins (paragraphs 2 and 5 are one repeated line,
+/// `History.twin`), every re-mint is checked to be written under rule 4,
+/// and in `editAnywayAhead` A deletes one twin after the copy about half
+/// the time. The oracle counts a twin by instance (`instancesReplaced`).
+/// Hits: `editAnyway` twinsAtCopy 6, twinsEqualAtMerge 6; `editAnywayAhead`
+/// twinsAtCopy 8, twinsEqualAtMerge 2, twinsUnequalAtMerge 6. Recorded
+/// (`editAnywayAhead`, histories moved by the new acts): stale in seeds
+/// 8002, 8004, 8008, 8009, 8010 and 8011 (9), duplicates 9, unnoted 0;
+/// where B typed ahead (6): shown-twice 1, stale 4 (all the twin, in seeds
+/// 8001, 8003 and 8005), unnoted 0 with the twin left out, duplicates 13. `editAnyway`: 0 lost, 0 stale, 0 notes. Suite time 22.1 s (per-test
+/// sum), inside the 24 s budget.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -170,7 +185,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// flushed or pending at random: no loss today, so a loss is a finding.
     func test_editAnyway_nothingLeavesThePage() async throws {
         let r = try await run(.editAnyway, histories: Self.histories)
-        assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping])
+        assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping, .twinsAtCopy, .twinsEqualAtMerge])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs agree with each other\n\(firstFailure)")
@@ -189,7 +204,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_editAnywayAhead_nothingLeavesThePage() async throws {
         let r = try await run(.editAnywayAhead, histories: 12)
         assertCovered(
-            r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint, .aheadTypedByB])
+            r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint, .aheadTypedByB,
+                .twinsAtCopy, .twinsEqualAtMerge, .twinsUnequalAtMerge])
         XCTAssertEqual(
             r.violations.filter { $0.kind != .leftThePage }, [],
             "the Macs agree with each other, in every history\n\(firstFailure)")
@@ -198,16 +214,17 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.violations.filter { $0.kind == .leftThePage }, [],
             "N1 (design Part 4): first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
-        // The pin's premise: stale versions stand in seeds 8002, 8003, 8005,
-        // 8009 and 8010, and nowhere else. Stale, noted or not, so this holds
-        // after the note lands too. Plan 5 Task 3 (RULING-72) raised it from
-        // 8002 and 8010 (2 versions) to these (7): an ahead paragraph's copy
-        // is no longer paired by position, so each one A typed on unflushed
-        // before the copy stands beside A's version, by words a copy, which
-        // the "may appear twice" note (Task 4) is for.
-        XCTAssertEqual(r.staleSeeds, [8002, 8003, 8005, 8009, 8010],
+        // Stale versions stand in these seeds and nowhere else, each told by
+        // a "may appear twice" note (`unnotedStale` below). Plan 5 Task 3
+        // (RULING-72): an ahead paragraph's copy is no longer paired by
+        // position, so each one A typed on unflushed before the copy stands
+        // beside A's version. Plan 5 Task 5 gave the book twins and A a twin
+        // deletion after the copy, which moved the histories (re-recorded):
+        // where the copy holds more of the repeated line than A's history,
+        // the extra copies stand unmatched beside it, noted (Part 4).
+        XCTAssertEqual(r.staleSeeds, [8002, 8004, 8008, 8009, 8010, 8011],
                        "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
-        XCTAssertEqual(r.staleShown, 7, "the stale versions over them\n\(r.firstStale)")
+        XCTAssertEqual(r.staleShown, 9, "the stale versions over them\n\(r.firstStale)")
         XCTAssertEqual(r.notes, 0, "where B did not type in an ahead paragraph, no two edits met: no note")
         XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
         // Where B typed in an ahead paragraph (RULING-70's two edits, kept
@@ -217,18 +234,29 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         // is not the original by its words, so B's typing stays on its own
         // paragraph beside A's version: nothing lost, nothing collides, no
         // note (the "may appear twice" note, Task 4, is the one owed).
-        XCTAssertEqual(r.aheadTypedByB.histories, 7, "histories where B typed in an ahead paragraph")
+        XCTAssertEqual(r.aheadTypedByB.histories, 6, "histories where B typed in an ahead paragraph")
         XCTAssertEqual(r.aheadTypedByB.lost.count, 0, "their losses: \(r.aheadTypedByB.lost)")
         XCTAssertEqual(r.aheadTypedByB.lost.filter { $0.mac == "opening" }, [], "none is an opening paragraph")
         XCTAssertEqual(r.aheadTypedByB.notes, 0, "the replaced versions Maugham's notes show")
         XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page, in any history")
-        XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
-        XCTAssertEqual(r.aheadTypedByB.staleShown, 1, "their stale versions")
+        // Their shown-twice and stale versions are all the repeated line
+        // (seeds 8001, 8003, 8005): A deleted one twin after the copy, so the
+        // copy holds more of it than A's history, and the copies left
+        // unmatched stand again beside it with "may appear twice" notes
+        // (RULING-72; R-I's deleted-back cost). Which copy of the line the
+        // note sits on varies with the lines' clock order, so `unnotedStale`
+        // leaves the twin out (`History.unnotedStale`). Before the twins, plan 5
+        // Task 5's merge fix alone took the stale count here from 1 to 0:
+        // B's own unsaved deletion of a copy paragraph is now honoured at the
+        // merge (seed 8004), where it used to come back.
+        XCTAssertEqual(r.aheadTypedByB.shownTwice, 1, "their shown-twice")
+        XCTAssertEqual(r.aheadTypedByB.staleShown, 4, "their stale versions")
+        XCTAssertEqual(r.aheadTypedByB.unnotedStale, 0, "their stale versions no note shows, the twin left out")
         // Plan 5 Task 4: each of those copies carries a "may appear twice"
         // note (an expected failure until it landed), one per copy.
         XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")
-        XCTAssertEqual(r.duplicates, 7, "the copies Maugham's \"may appear twice\" notes show")
-        XCTAssertEqual(r.aheadTypedByB.duplicates, 9,
+        XCTAssertEqual(r.duplicates, 9, "the copies Maugham's \"may appear twice\" notes show")
+        XCTAssertEqual(r.aheadTypedByB.duplicates, 13,
                        "where B typed in an ahead paragraph: its copies' notes")
     }
 
@@ -315,14 +343,14 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// reads [X, H2*, H1*, Y] where A's log stands at [X, H1, H2, Y]. B types
     /// in H1* after the re-mint and its typing is still unsaved when A's
     /// history arrives. The copy is paired correctly (every copy id aliases
-    /// to its own original); the merge's `rebasedOrder` places the pending
-    /// paragraph after its nearest live predecessor in the merged order, and
-    /// under a re-mint no predecessor is (all are copy ids), so it goes first.
+    /// to its own original). Until plan 5 Task 5 the merge read the screen
+    /// raw, found no live predecessor for the pending copy id in the merged
+    /// order and put it first (a strict expected failure here); it now reads
+    /// the copy as its original, so the paragraph keeps H1's place.
     func test_editAnywayAhead_anAdjacentSwapOfTwoAheadParagraphs() async throws {
         let (report, pages) = try await adjacentSwap(.bPending)
         let expected = ["Ex.", "Aitch two. [a2]", "Aitch one. [a1] [b1]", "Why."]
         assertOnlyMisplaced("Aitch one. [a1] [b1]", report, pages, expected)
-        XCTExpectFailure(Self.unsavedAtTheTop, strict: true)
         for (_, page) in pages { XCTAssertEqual(page, expected) }
     }
 
@@ -368,11 +396,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// (unflushed), the folder is copied, then A moves Y in front of H and
     /// adds New between X and Y ([X, New, Y, H]) and flushes; only then does
     /// B open the copy [X, H*, Y] and type in H*, still unsaved at the merge.
+    /// Since plan 5 Task 5, H* takes H's place, last, as A's order has it.
     func test_editAnywayAhead_aLateOpenWithAMoveAndAnAdd() async throws {
         let (report, pages) = try await lateOpen(bFlushes: false)
         let expected = ["Ex.", "New [a2].", "Why.", "Aitch. [a1] [b1]"]
         assertOnlyMisplaced("Aitch. [a1] [b1]", report, pages, expected)
-        XCTExpectFailure(Self.unsavedAtTheTop, strict: true)
         for (_, page) in pages { XCTAssertEqual(page, expected) }
     }
 
@@ -385,15 +413,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         for (_, page) in pages { XCTAssertEqual(page, ["Ex.", "New [a2].", "Why.", "Aitch. [a1] [b1]"]) }
     }
 
-    private static let unsavedAtTheTop = "UNEXPECTED: typing still unsaved when the history arrives is placed at "
-        + "the top of the chapter: the pending paragraph is under its re-minted copy id, which the merged order "
-        + "does not name (it aliases to the original), and `rebasedOrder` finds no live predecessor in the "
-        + "merged order to place it after. No words are lost."
-
-    /// Outside a jump-to-the-top pin: the Macs agree, nothing is lost or
-    /// stale, the page holds exactly the expected texts, every paragraph but
-    /// `moved` stands in the expected order, and `moved` stands first (the
-    /// pin's stated cause: when the fix lands, drop that line with the pin).
+    /// The Macs agree, nothing is lost or stale, the page holds exactly the
+    /// expected texts, and every paragraph but `moved` stands in the expected
+    /// order. Until plan 5 Task 5 this also pinned `moved` first (the
+    /// unsaved paragraph jumped to the top of the chapter); the line went
+    /// with the pin, and each caller now asserts the whole expected page.
     private func assertOnlyMisplaced(
         _ moved: String, _ report: PageOracle.Report, _ pages: [String: [String]], _ expected: [String],
         file: StaticString = #filePath, line: UInt = #line
@@ -403,7 +427,6 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         for (_, page) in pages {
             XCTAssertEqual(page.sorted(), expected.sorted(), file: file, line: line)
             XCTAssertEqual(page.filter { $0 != moved }, expected.filter { $0 != moved }, file: file, line: line)
-            XCTAssertEqual(page.first, moved, "today: the unsaved paragraph is placed at the top", file: file, line: line)
         }
     }
 
@@ -664,6 +687,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         case rewindChangedText, acceptApplied, revertApplied, revertOverUnsavedTyping
         case historyAfterTyping, historyAfterPendingTyping
         case mdAheadAtCopy, aheadStructureChanged, bReshaped, orderAheadAtCopy, lateReMint, aheadTypedByB
+        /// Plan 5 Task 5: the edit-anyway books hold twins (a repeated line,
+        /// `History.twin`). The copy B re-mints holds them; at the merge the
+        /// copy and A's history hold the same number of them, or not.
+        case twinsAtCopy, twinsEqualAtMerge, twinsUnequalAtMerge
     }
 
     struct RunResult {
@@ -692,7 +719,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// to `violations`.
         var aheadTypedByB = (
             histories: 0, lost: [PageOracle.Violation](), shownTwice: 0, staleShown: 0, notes: 0,
-            duplicates: 0)
+            duplicates: 0, unnotedStale: 0)
         /// Seeds (outside `aheadTypedByB`) whose settled page shows a stale version.
         var staleSeeds: [UInt64] = []
         /// Maugham's replaced-version notes on the settled page, distinct by
@@ -750,6 +777,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                 r.aheadTypedByB.staleShown += report.staleShown
                 r.aheadTypedByB.notes += history.notes
                 r.aheadTypedByB.duplicates += history.duplicates
+                r.aheadTypedByB.unnotedStale += history.unnotedStale
             } else {
                 r.notes += history.notes
                 r.duplicates += history.duplicates
@@ -822,7 +850,8 @@ private struct History {
     /// `editAnywayAhead`: B typed in a paragraph that was ahead (see
     /// `RunResult.aheadTypedByB`).
     var bTypedAhead = false
-    /// The settled page's stale texts no note shows.
+    /// The settled page's stale texts no note shows, the repeated line
+    /// (`twin`) left out.
     var unnotedStale = 0
     /// Maugham's replaced-version notes after the settle, distinct by id
     /// over the Macs.
@@ -845,6 +874,30 @@ private struct History {
     var accepted: [(note: String, pid: String)] = []
 
     private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
+
+    /// The repeated line of an edit-anyway book (plan 5 Task 5).
+    static func twin(_ seed: UInt64) -> String { "He waited, seed \(seed)." }
+
+    /// B's re-mint is written under order rule 4 (words only, RULING-72),
+    /// and the copy holds the book's twins as the copied page had them.
+    private mutating func checkReMint(_ b: SyncMac, copied: [String]) async throws {
+        let ops = try await b.doc.opLog()
+        let reMint = ops.last { $0.device == b.device && $0.kind == .bootstrap }
+        XCTAssertEqual(reMint?.orderRule, Op.wordsOnlyReMintRule, "premise: B re-mints under rule 4 (seed \(seed))")
+        if copied.filter({ $0 == Self.twin(seed) }).count > 1 { happened(.twinsAtCopy) }
+    }
+
+    /// At the merge: the copy's twins against A's history's.
+    private mutating func countTwins(copied: [String], history: [String]) {
+        let twin = Self.twin(seed)
+        let (inCopy, inHistory) = (copied.filter { $0 == twin }.count, history.filter { $0 == twin }.count)
+        if inCopy != inHistory {
+            happened(.twinsUnequalAtMerge)
+        } else if inCopy > 1 {
+            happened(.twinsEqualAtMerge)
+        }
+        script.append("twins at the merge: \(inCopy) in the copy, \(inHistory) in A's history")
+    }
 
     /// After the settle and the oracle: Mac 0's writer, holding every line,
     /// types on each paragraph whose note offers Use The Other; the Macs
@@ -878,7 +931,12 @@ private struct History {
         self.seed = seed
         self.shape = shape
         rng = HistoryRNG(seed: seed)
-        let md = (1...6).map { "Paragraph \($0) of seed \(seed)." }.joined(separator: "\n\n")
+        // The edit-anyway books hold twins (plan 5 Task 5): paragraphs 2 and
+        // 5 are the same line, so words-only matching meets identical words
+        // on both sides, in equal numbers or not.
+        let twins = shape == .editAnyway || shape == .editAnywayAhead
+        let md = (1...6).map { twins && ($0 == 2 || $0 == 5) ? Self.twin(seed) : "Paragraph \($0) of seed \(seed)." }
+            .joined(separator: "\n\n")
         rig = try await SyncRig.book(md, macs: macs, prefix: "ToldNotSilent")
         heard = Array(repeating: Array(repeating: -1, count: macs), count: macs)
         oracle.begin(rig)
@@ -903,7 +961,12 @@ private struct History {
             try await rig.settle()
             report = try await oracle.check(rig)
             let noted = Set(rig.macs.flatMap(ToldNotSilentPropertyTests.notedTexts))
-            unnotedStale = report.staleTexts.filter { !noted.contains($0) }.count
+            // The repeated line is left out: a twin's instances carry no
+            // identity the oracle can follow across a re-mint, so which copy
+            // the "may appear twice" note sits on (the one B typed in, or
+            // its untyped twin) varies with the lines' clock order between
+            // runs, while the stale count itself does not (plan 5 Task 5).
+            unnotedStale = report.staleTexts.filter { !noted.contains($0) && $0 != Self.twin(seed) }.count
             let noteIds = rig.macs.map { Set($0.doc.maughamNotes().map(\.id)) }
             let replacedIds = rig.macs.map {
                 Set(ToldNotSilentPropertyTests.replacedOnly($0.doc.maughamNotes()).map(\.id))
@@ -1257,13 +1320,17 @@ private struct History {
         await b.doc.close()
         for _ in 0..<Int.random(in: 1...3, using: &rng) { typeApart(0) }
         try await a.flush()
-        let aTexts = Set(a.page().map(\.text))
+        let aPage = a.page().map(\.text)
+        let aTexts = Set(aPage)
         await a.doc.close()
         // B's folder becomes the re-minted copy of A's, at B's own path.
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
         try await b.open()
+        let copied = b.page().map(\.text)
+        try await checkReMint(b, copied: copied)
+        countTwins(copied: copied, history: aPage)
         script.append("\(a.device) closes; \(b.device) opens the .md without its history (re-mint)")
 
         let n = b.page().count
@@ -1373,6 +1440,15 @@ private struct History {
             try await a.flush()
             if changed { happened(.aheadStructureChanged) }
         }
+        // About half: A deletes one of the twins after the copy, so the copy
+        // holds more of the repeated line than A's history (plan 5 Task 5).
+        let twin = Self.twin(seed)
+        if Bool.random(using: &rng), a.page().filter({ $0.text == twin }).count > 1,
+           let k = free.firstIndex(of: twin) {
+            free.remove(at: k)
+            if deleteText(0, twin) { happened(.aheadStructureChanged) }
+            try await a.flush()
+        }
         if lateOpen {
             try await openReMinted(b, expecting: atCopy)
             let aLast = try await a.doc.opLog().filter { $0.device == a.device }.map(\.at).max()
@@ -1406,14 +1482,16 @@ private struct History {
             try await b.flush()
             script.append("\(b.device) flushes")
         }
+        countTwins(copied: atCopy, history: a.page().map(\.text))
         try a.send(to: b)
         try await b.merge()
         script.append("\(a.device)'s history arrives; \(b.device) merges")
     }
 
-    private func openReMinted(_ b: SyncMac, expecting atCopy: [String]) async throws {
+    private mutating func openReMinted(_ b: SyncMac, expecting atCopy: [String]) async throws {
         try await b.open()
         XCTAssertEqual(b.page().map(\.text), atCopy, "premise: B's re-mint shows the copied page (seed \(seed))")
+        try await checkReMint(b, copied: atCopy)
     }
 
     /// The paragraph order A's log holds, read cold from its folder.

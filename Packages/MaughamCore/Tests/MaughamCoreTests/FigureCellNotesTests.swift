@@ -53,7 +53,7 @@ final class FigureCellNotesTests: XCTestCase {
     private func cellNotes(_ ops: [Op]) -> FigureCellNotes {
         let table = AnnotationAggregation.figureTable(in: ops)
         return FigureCellNotes(
-            notes: AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:], figureTable: table),
+            notes: AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:], aliases: [:], figureTable: table),
             table: table)
     }
 
@@ -117,7 +117,7 @@ final class FigureCellNotesTests: XCTestCase {
 
     func test_noTable_noNotes() {
         let ops = base() + [comment(row: r1, column: c1)]
-        let notes = FigureCellNotes(notes: AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:]),
+        let notes = FigureCellNotes(notes: AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:], aliases: [:]),
                                     table: nil)
         XCTAssertEqual(notes, .none)
     }

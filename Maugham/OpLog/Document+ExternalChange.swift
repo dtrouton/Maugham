@@ -218,7 +218,7 @@ extension Document {
         // assignment, and flushed below. Newest wins; the order keeps both
         // hands' changes, so the burst that carries it does not drop a
         // paragraph the peer has just added.
-        let typed = pending.snapshot()
+        var typed = pending.snapshot()
         var paragraphs: [String: String]
         let sequence: [String]
         let underneath: [String: String]
@@ -253,8 +253,28 @@ extension Document {
             // by every line it has written since), read through the aliases;
             // the same basis its removals are measured from. In a log with no
             // step-2 line, the order lines alone answer it cheaply.
+            //
+            // **Read through the aliases these lines make** (plan 5 Task 5,
+            // design Part 4). When the history of a chapter this Mac re-minted
+            // arrives, the copy's ids alias onto the originals the merged
+            // order names. The screen, the order taken in and the unsaved
+            // typing are all still under the copy's ids, so each is read as
+            // the original it now means before the order is rebased: a
+            // paragraph matched to an original takes the original's place,
+            // with the writer's unsaved words, and its unsaved entry becomes
+            // the original's (its `prior`, what the writer saw, kept for
+            // Part 2's rule). Read raw, no live predecessor was found for it
+            // and it went to the top of the chapter.
+            let readAs = Document.copiesReadAsOriginals(
+                live: priorSequence, others: typed.map(\.paragraphId) + orderTakenIn,
+                aliases: state.aliases)
+            if !readAs.isEmpty {
+                pending.rename(readAs)
+                typed = pending.snapshot()
+            }
+            let live = Document.throughAliases(priorSequence, readAs)
             let base = _opLogMirror.contains(where: { $0.orderRule != nil })
-                ? Document.throughAliases(orderTakenIn, aliases)
+                ? Document.throughAliases(orderTakenIn, aliases.merging(readAs) { known, _ in known })
                 : Document.derivedOrder(_opLogMirror)
             // RULING-67 (Denver, 2026-12-02, "It leaves"): a paragraph that
             // left because its lines departed (a revocation, a retirement, a
@@ -272,7 +292,7 @@ extension Document {
             let leftWithTheirLines = departedOps.isEmpty ? [] : Set(withDeparted)
                 .subtracting(state.sequence)
             sequence = Document.rebasedOrder(
-                base: base, live: priorSequence, merged: state.sequence,
+                base: base, live: live, merged: state.sequence,
                 edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
             underneath = state.paragraphs
             paragraphs = state.paragraphs
@@ -440,6 +460,30 @@ extension Document {
             let root = aliases[id] ?? id
             return seen.insert(root).inserted ? root : nil
         }
+    }
+
+    /// **The copies a merge reads as their originals** (pure; plan 5 Task 5):
+    /// each copy id on the screen (`live`), in the unsaved typing or in the
+    /// order taken in (`others`) that the merged log aliases onto an original
+    /// (`DerivedState.aliases`), mapped to it. A copy on the screen whose
+    /// original is on the screen too is left as it is: that is the window in
+    /// which a copy stands beside its original until the burst's adoption
+    /// (`adoptTheLogIfSettled`, a late alias of a "may appear twice" copy),
+    /// and the writer's deletion of one of the two there is theirs to make.
+    /// An unmatched copy is no alias, so it keeps its own id and the place
+    /// the copy's order gives it.
+    internal nonisolated static func copiesReadAsOriginals(
+        live: [String], others: [String], aliases: [String: String]
+    ) -> [String: String] {
+        guard !aliases.isEmpty else { return [:] }
+        let onScreen = Set(live)
+        var readAs: [String: String] = [:]
+        for id in live + others {
+            guard let root = aliases[id], root != id,
+                  !(onScreen.contains(id) && onScreen.contains(root)) else { continue }
+            readAs[id] = root
+        }
+        return readAs
     }
 
     /// **The order after a merge, with the writer's own changes since `base`

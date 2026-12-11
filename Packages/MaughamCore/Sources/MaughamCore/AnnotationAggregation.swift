@@ -25,8 +25,9 @@ public enum AnnotationAggregation {
     public static func allAnnotations(
         ops: [Op], amendments: AnnotationAmendments = .honourEverything
     ) -> [Annotation] {
-        allAnnotations(
-            ops: ops, paragraphs: Deriver.derive(ops: ops).paragraphs,
+        let state = Deriver.derive(ops: ops)
+        return allAnnotations(
+            ops: ops, paragraphs: state.paragraphs, aliases: state.aliases,
             amendments: amendments, figureTable: figureTable(in: ops))
     }
 
@@ -41,14 +42,18 @@ public enum AnnotationAggregation {
     /// `figureTable` is the figure's table when `ops` is a figure's stream
     /// (report plan 9c-1): the caller derives it from the same ops with
     /// `figureTable(in:)`, and a figure note's anchor resolves against it.
+    ///
+    /// `aliases` is the same derive's `DerivedState.aliases`, required so no
+    /// caller forgets it (plan 5 Task 5): a note on a re-minted copy is read
+    /// on the original the copy aliases onto. A figure's stream has none.
     public static func allAnnotations(
-        ops: [Op], paragraphs: [String: String],
+        ops: [Op], paragraphs: [String: String], aliases: [String: String],
         amendments: AnnotationAmendments = .honourEverything,
         figureTable: FigureTable? = nil
     ) -> [Annotation] {
         AnnotationDeriver.derive(
             ops: ops, paragraphs: paragraphs, amendments: amendments,
-            figureTable: figureTable)
+            figureTable: figureTable, aliases: aliases)
     }
 
     /// **The figure table a stream's figure ops fold to** (report plan 9c-1),

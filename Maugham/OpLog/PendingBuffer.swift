@@ -117,6 +117,22 @@ public final class PendingBuffer {
         }
     }
 
+    /// A merge read re-minted copies as the originals they alias onto
+    /// (`Document.copiesReadAsOriginals`, plan 5 Task 5): each entry under a
+    /// copy's id becomes the original's, its `prior` (what the writer saw)
+    /// and `next` kept, so the next burst writes it under the original and
+    /// Part 2's rule judges it on what the writer had on screen. The copy's
+    /// entry is the one on the screen, so it stands over any older entry
+    /// under the original's id. The durable order is read the same way.
+    public func rename(_ readAs: [String: String]) {
+        guard !readAs.isEmpty else { return }
+        for (copy, root) in readAs {
+            guard let change = buffer.removeValue(forKey: copy) else { continue }
+            buffer[root] = .init(paragraphId: root, prior: change.prior, next: change.next)
+        }
+        seq = seq.map { readAs[$0] ?? $0 }
+    }
+
     public func snapshot() -> [Op.ParagraphChange] {
         // Sort by paragraphId for deterministic output.
         return buffer.values.sorted { $0.paragraphId < $1.paragraphId }

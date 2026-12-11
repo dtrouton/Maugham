@@ -85,7 +85,7 @@ extension FigureDocument {
     /// shows: every status, withdrawn notes left out.
     public func annotations() -> [Annotation] {
         AnnotationAggregation.allAnnotations(
-            ops: _ops, paragraphs: [:], amendments: annotationAmendments, figureTable: state.table)
+            ops: _ops, paragraphs: [:], aliases: [:], amendments: annotationAmendments, figureTable: state.table)
     }
 
     /// The note `id` as it stands, or why it cannot be answered: withdrawn

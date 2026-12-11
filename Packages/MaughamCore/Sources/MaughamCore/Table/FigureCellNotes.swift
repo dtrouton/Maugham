@@ -101,7 +101,7 @@ public struct FigureNotesRead: Sendable {
             amendmentPermits: amendmentPermits)
         let table = AnnotationAggregation.figureTable(in: ops)
         let notes = AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:],
+            ops: ops, paragraphs: [:], aliases: [:],
             amendments: .judged(
                 by: trust, permits: amendmentPermits.resolved,
                 insideTheUnsignedSnapshot: amendmentPermits.resolvedInsideTheUnsignedSnapshot,
