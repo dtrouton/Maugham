@@ -358,6 +358,13 @@
    "outcome_of_the_undo_half": "VIOLATES→COMPLIES",
    "note": "The ⌘Z half of RULING-26's headline case was a violation the original filing did not see: the re-accept survived the undo, leaving an .accepted note on a removed paragraph instead of the .archived status it had before the travel. Found by the reverse-stranding whole-branch review; fixed by a re-archive loop in restoreToOpUndoable.",
    "pinned_by": "MaughamTests/Integration/RewindReturningAcceptTests.swift: test_undoOfAForwardTravel_reArchivesWhatStep9Reaccepted"
+  },
+  "amendment_2026_12_11": {
+   "commit": "53f76e93",
+   "date": "2026-12-11",
+   "authorised_by": "RULING-26; D5 (hardening batch A)",
+   "pinned_by": "RewindReturningAcceptTests.test_aGuardedAcceptArchivedWithItsParagraph_returnsAcceptedOnAForwardTravel",
+   "note": "#153 S2 fix round (review I2): step 9's accepted branch reads the moment's held accept through the shared travel rule, so a guarded-only note archived with its paragraph returns accepted on a forward travel. Before it, the branch required a changes-carrying accept and left such a note archived over its own words. Filed already fixed; never carried a VIOLATES filing."
   }
  },
  {
