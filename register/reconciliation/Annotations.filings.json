@@ -597,6 +597,13 @@
    "authorised_by": "RULING-58 — Denver 2026-11-11, structured question, recommended option accepted",
    "pinned_by": "FigureRestoreNotePlanTests (core), FigureReturningAcceptTests, FigureAnnotationDispositionTests restore pins",
    "note": "Filed already fixed: found in the figures review (#136), never carried a VIOLATES filing. Before it a figure revert left a reverted accept open over its returned value and reopened a note on a cell it did not write."
+  },
+  "amendment_2026_12_11": {
+   "commit": "830238da",
+   "date": "2026-12-11",
+   "authorised_by": "RULING-58 / RULING-57; D5 (hardening batch A)",
+   "pinned_by": "FigureRestoreNotePlanTests.test_theNamedHistoriesGiveTheirVerdictsOnAFigure, TravelNoteRuleTests.test_everyNamedHistoryGivesItsVerdict, TripwireGrepTests.test_bothTravelWalksAskTheOneTravelRule",
+   "note": "#153 S2: the figure walk now asks the shared TravelNoteRule (raw pointer as the cut, a cell-writing accept as its carrying accept); its classes are unchanged. A .rewind annotationReopen now also counts as taking the change out, which a figure stream never holds."
   }
  },
  {

@@ -431,6 +431,13 @@
    "authorised_by": "RULING-57",
    "pinned_by": "MaughamTests/Integration/RewindReturningAcceptTests.swift: test_aTickOnARestoreOp_returnsNothingItsMomentHadOpen, test_momentEnd_extendsOverTheLinesARestoreWroteAndNoFurther",
    "note": "Fix round 2 (re-review): the status at the target was read at the restore op itself, before the status lines that same restore wrote behind it, so a tick on a restore op judged a pre-travel status against post-travel text. VIOLATES→COMPLIES with RewindImpact.momentEnd. The run was then held to the restore's own device and session, and an undo's closer to a sequence-free marker (the tail commit after it)."
+  },
+  "amendment_2026_12_11": {
+   "commit": "830238da",
+   "date": "2026-12-11",
+   "authorised_by": "RULING-57; D5 (hardening batch A, made on Denver's behalf: the figure walk's semantics win)",
+   "pinned_by": "MaughamTests/Integration/RewindReturningAcceptTests.swift: test_aGuardedAcceptRevertedSinceTheCheckpoint_returnsByItsAnchor; MaughamTests/Views/PartialRestoreStrandedAcceptTests.swift: test_aGuardedAcceptRevertedSinceTheCheckpointReturnsByItsAnchor; TripwireGrepTests.test_bothTravelWalksAskTheOneTravelRule",
+   "note": "#153 S2, D5: the returning class is the shared TravelNoteRule's. A suggestion typed and accepted status only before the target, Reverted since and edited away, stayed open over its own returned words (the manuscript required a text-carrying accept at the target); it now returns to accepted where the suggestion stands in its paragraph as the return leaves it. Filed already fixed: found in issue #153, never carried a VIOLATES filing."
   }
  },
  {
@@ -472,6 +479,13 @@
    "authorised_by": "RULING-26",
    "pinned_by": "MaughamTests/Integration/RewindReturningAcceptTests.swift: test_aTickOnARestoreOp_strandsAnAcceptMadeSince, test_momentEnd_extendsOverTheLinesARestoreWroteAndNoFurther",
    "note": "Fix round 2 (re-review): the status at the target was read at the restore op itself, before the status lines that same restore wrote behind it, so a tick on a restore op judged a pre-travel status against post-travel text. VIOLATES→COMPLIES with RewindImpact.momentEnd. The run was then held to the restore's own device and session, and an undo's closer to a sequence-free marker (the tail commit after it)."
+  },
+  "amendment_2026_12_11": {
+   "commit": "830238da",
+   "date": "2026-12-11",
+   "authorised_by": "RULING-26 / RULING-28; D5 (hardening batch A, made on Denver's behalf: the figure walk's semantics win)",
+   "pinned_by": "MaughamTests/Integration/RewindReturningAcceptTests.swift: test_aGuardedAcceptAfterTheCheckpoint_isStrandedByItsAnchor, test_aGuardedAcceptOverWordsTheCheckpointHeld_staysAccepted; MaughamTests/Views/PartialRestoreStrandedAcceptTests.swift: test_aGuardedAcceptAfterTheCheckpointIsReopenedByItsAnchor; TripwireGrepTests.test_bothTravelWalksAskTheOneTravelRule",
+   "note": "#153 S2, D5: 'accepted at the target' is any accept there (the figure's F2 semantics), and an accepted note with no text-carrying accept past the target is judged by its anchor. Accept → Revert → checkpoint → typed and accepted → restore left the note accepted over text the restore took its words out of, and the sheet said nothing; it is now reopened and promised. Filed already fixed: found in issue #153, never carried a VIOLATES filing."
   }
  },
  {
