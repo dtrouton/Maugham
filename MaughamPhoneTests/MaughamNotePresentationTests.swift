@@ -139,14 +139,35 @@ final class MaughamNotePresentationTests: XCTestCase {
             MaughamNotePresentation.make(loaded(.open), disposeOffered: true), message: nil))
     }
 
-    /// Plan 5 Task 4: a possible duplicate is not listed on the phone yet
-    /// (Task 6 draws it), so nothing shows it as a replaced version.
-    func test_aPossibleDuplicateIsLeftOutOfThePhonesList() {
-        let duplicate = MaughamNote(
-            id: "mn-0123456789abcdef0123456789",
-            kind: .possibleDuplicate(.init(text: "Beta, typed on A.", reMintOpId: "01RM")),
-            paragraphId: "bb22", createdAt: Date(timeIntervalSince1970: 0), status: .open, answeredAt: nil)
-        XCTAssertFalse(AnnotationLoading.shows(duplicate))
-        XCTAssertTrue(AnnotationLoading.shows(loaded(.open).note))
+    private func duplicate(_ status: MaughamNote.Status) -> LoadedMaughamNote {
+        LoadedMaughamNote(
+            note: MaughamNote(
+                id: "mn-0123456789abcdef0123456789",
+                kind: .possibleDuplicate(.init(text: "Beta, typed on A.", reMintOpId: "01RM")),
+                paragraphId: "bb22", createdAt: Date(timeIntervalSince1970: 0), status: status,
+                answeredAt: status == .open ? nil : Date(timeIntervalSince1970: 5)),
+            docId: "doc-0f677d7e", chapterTitle: "One")
+    }
+
+    /// Plan 5 Task 6: a possible duplicate is listed, says it may appear
+    /// twice, shows the words, offers Keep Both and points at the Mac to remove.
+    func test_anOpenPossibleDuplicateIsShownWithKeepBothAndTheMacPointer() {
+        let p = MaughamNotePresentation.make(duplicate(.open), disposeOffered: true)
+        XCTAssertEqual(p.rowTitle, "May appear twice")
+        XCTAssertEqual(p.bodySentence, "This paragraph may appear twice.")
+        XCTAssertEqual(p.otherText, "Beta, typed on A.")
+        XCTAssertEqual(p.rowSubtitle, "Beta, typed on A.")
+        XCTAssertTrue(p.showsKeepBoth)
+        XCTAssertFalse(p.showsKeepThis)
+        XCTAssertEqual(p.macOnlySentence, "To remove this one, open this on a Mac.")
+        XCTAssertFalse(MaughamNotePresentation.make(duplicate(.open), disposeOffered: false).showsKeepBoth)
+    }
+
+    func test_aSettledPossibleDuplicateSaysKeptBothAndOffersReopen() {
+        let p = MaughamNotePresentation.make(duplicate(.settled), disposeOffered: true)
+        XCTAssertEqual(p.answeredSentence, "Kept both.")
+        XCTAssertTrue(p.showsReopen)
+        XCTAssertFalse(p.showsKeepBoth)
+        XCTAssertNil(p.macOnlySentence)
     }
 }

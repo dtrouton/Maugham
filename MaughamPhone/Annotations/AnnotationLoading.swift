@@ -166,19 +166,7 @@ enum AnnotationLoading {
         let annotations = allAnnotations(judged, paragraphs: state.paragraphs, aliases: state.aliases)
         let notes = MaughamNotes.derive(
             ops: judged.ops, state: state, docId: docId, amendments: judged.amendments)
-            .filter(shows)
         return (annotations, notes)
-    }
-
-    /// **Which of Maugham's notes the phone lists.** A replaced version; not
-    /// yet a possible duplicate (plan 5 Task 4 left it out here: its rows and
-    /// answers on the phone are Task 6's), so nothing draws one as a replaced
-    /// version meanwhile.
-    nonisolated static func shows(_ note: MaughamNote) -> Bool {
-        switch note.kind {
-        case .replacedVersion: return true
-        case .possibleDuplicate: return false
-        }
     }
 
     /// Every annotation in a judged read — the production spelling.

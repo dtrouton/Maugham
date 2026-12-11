@@ -16,6 +16,9 @@ struct MaughamNotePresentation: Equatable {
     static let keepThisTitle = "Keep This"
     static let reopenTitle = "Reopen"
     static let macOnlyText = "To use the other version, open this on a Mac."
+    static let duplicateRowTitleText = "May appear twice"
+    static let keepBothTitle = "Keep Both"
+    static let removeMacOnlyText = "To remove this one, open this on a Mac."
 
     let rowTitle: String
     /// The "On the page" section: nil when the paragraph has changed since
@@ -33,6 +36,12 @@ struct MaughamNotePresentation: Equatable {
     let showsKeepThis: Bool
     /// Drawn only for a SETTLED note whose piece offers the reopen verb.
     let showsReopen: Bool
+    /// Drawn only for an OPEN possible duplicate whose piece offers the dispose
+    /// verb. The same press as Keep This (`.keepNote`), the other sentence.
+    let showsKeepBoth: Bool
+    /// Core's sentence for a possible duplicate (the Mac's row says the same),
+    /// above the paragraph's words; nil for a replaced version.
+    let bodySentence: String?
     /// How the note was answered, for a settled note: Core's kept sentence.
     let answeredSentence: String?
     /// The pointer to the Mac, present only while the note is open and the
@@ -61,7 +70,7 @@ struct MaughamNotePresentation: Equatable {
     nonisolated static func showsAnswerSection(
         _ p: MaughamNotePresentation, message: String?
     ) -> Bool {
-        p.showsKeepThis || p.showsReopen || p.macOnlySentence != nil || p.changedSinceSentence != nil
+        p.showsKeepThis || p.showsKeepBoth || p.showsReopen || p.macOnlySentence != nil || p.changedSinceSentence != nil
             || message != nil
     }
 
@@ -73,15 +82,15 @@ struct MaughamNotePresentation: Equatable {
         case .replacedVersion(let facts):
             return replaced(facts, open: open, disposeOffered: disposeOffered)
         case .possibleDuplicate(let facts):
-            // Not listed on the phone yet (`AnnotationLoading.shows`; plan 5
-            // Task 6 draws it): if one is ever handed here, it shows its
-            // words under Core's sentence and offers nothing.
             return MaughamNotePresentation(
-                rowTitle: MaughamNotes.mayAppearTwiceLine, standingLabel: nil, standingText: nil,
+                rowTitle: duplicateRowTitleText, standingLabel: nil, standingText: nil,
                 rowSubtitle: facts.text, otherLabel: "", otherText: facts.text,
-                showsKeepThis: false, showsReopen: false, answeredSentence: nil,
-                macOnlySentence: nil, changedSinceSentence: nil,
-                rowAccessibilityLabel: "\(MaughamNotes.mayAppearTwiceLine) \(facts.text)")
+                showsKeepThis: false, showsReopen: !open && disposeOffered,
+                showsKeepBoth: open && disposeOffered,
+                bodySentence: MaughamNotes.mayAppearTwiceLine,
+                answeredSentence: open ? nil : MaughamNotes.keptBothResponse,
+                macOnlySentence: open ? removeMacOnlyText : nil, changedSinceSentence: nil,
+                rowAccessibilityLabel: "\(duplicateRowTitleText). \(facts.text)")
         }
     }
 
@@ -99,6 +108,7 @@ struct MaughamNotePresentation: Equatable {
             otherText: note.replacedText,
             showsKeepThis: open && disposeOffered,
             showsReopen: !open && disposeOffered,
+            showsKeepBoth: false, bodySentence: nil,
             answeredSentence: open ? nil : MaughamNotes.keptResponse,
             macOnlySentence: open && onThePage ? macOnlyText : nil,
             changedSinceSentence: open && !onThePage ? MaughamNotes.changedSinceLine : nil,

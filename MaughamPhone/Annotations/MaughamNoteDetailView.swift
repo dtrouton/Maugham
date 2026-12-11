@@ -30,8 +30,15 @@ struct MaughamNoteDetailView: View {
                     Text(standing).textSelection(.enabled)
                 }
             }
-            Section(header: Text(p.otherLabel)) {
-                Text(p.otherText).textSelection(.enabled)
+            if let sentence = p.bodySentence {
+                Section {
+                    Text(sentence)
+                    Text(p.otherText).textSelection(.enabled)
+                }
+            } else {
+                Section(header: Text(p.otherLabel)) {
+                    Text(p.otherText).textSelection(.enabled)
+                }
             }
             if let answered = p.answeredSentence {
                 Section { Text(answered).foregroundStyle(.secondary) }
@@ -40,6 +47,12 @@ struct MaughamNoteDetailView: View {
                 Section {
                     if p.showsKeepThis {
                         Button(MaughamNotePresentation.keepThisTitle) {
+                            run(.keepNote)
+                        }
+                        .disabled(working)
+                    }
+                    if p.showsKeepBoth {
+                        Button(MaughamNotePresentation.keepBothTitle) {
                             run(.keepNote)
                         }
                         .disabled(working)
@@ -113,7 +126,12 @@ struct MaughamNoteDetailView: View {
         switch verb {
         case .keepNote:
             guard standing == .open else { throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id) }
-            try await writer.keepThis(noteId: note.note.id, docId: note.docId)
+            switch note.note.kind {
+            case .replacedVersion:
+                try await writer.keepThis(noteId: note.note.id, docId: note.docId)
+            case .possibleDuplicate:
+                try await writer.keepBoth(noteId: note.note.id, docId: note.docId)
+            }
         case .reopenNote:
             guard standing == .settled else { throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id) }
             try await writer.reopenMaughamNote(noteId: note.note.id, docId: note.docId)

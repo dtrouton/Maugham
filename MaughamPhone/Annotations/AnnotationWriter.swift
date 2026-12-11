@@ -360,6 +360,17 @@ struct AnnotationWriter: Sendable {
             userResponse: MaughamNotes.keptResponse)
     }
 
+    /// **Keep Both**, the line the Mac's `Document.keepBoth` appends: the same
+    /// stet as Keep This, carrying `MaughamNotes.keptBothResponse`.
+    func makeKeepBoth(noteId: String, docId: String) throws -> Op {
+        guard docId == self.docId, MaughamNotes.isNoteId(noteId) else {
+            throw WriteError.noteChanged(noteId: noteId)
+        }
+        return makeLifecycleOp(
+            sourceId: noteId, kind: .annotationStet, changes: [],
+            userResponse: MaughamNotes.keptBothResponse)
+    }
+
     /// The reopen of a settled note: Core's `AnnotationInverse.reopenOp` for a
     /// stet (the Mac's `reopenMaughamNote` writes the same kind, same id, no
     /// response), so the decision of what undoes a stet stays in one place.
@@ -492,6 +503,12 @@ struct AnnotationWriter: Sendable {
     @discardableResult
     func keepThis(noteId: String, docId: String) async throws -> Op {
         try await append(makeKeepThis(noteId: noteId, docId: docId))
+    }
+
+    /// Answer a possible duplicate with Keep Both. See `makeKeepBoth`.
+    @discardableResult
+    func keepBoth(noteId: String, docId: String) async throws -> Op {
+        try await append(makeKeepBoth(noteId: noteId, docId: docId))
     }
 
     /// Reopen a note this phone or another device answered. See

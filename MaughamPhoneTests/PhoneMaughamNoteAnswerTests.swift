@@ -70,6 +70,16 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
         XCTAssertNil(op.sequence)
     }
 
+    func test_keepBothIsTheSameStetCarryingTheKeptBothSentence() async throws {
+        let note = try await theNote()
+        let op = try await writer().keepBoth(noteId: note.id, docId: docId)
+        XCTAssertEqual(op.kind, .annotationStet)
+        XCTAssertEqual(op.provenance?.sourceAnnotationId, note.id)
+        XCTAssertEqual(op.provenance?.userResponse, MaughamNotes.keptBothResponse)
+        XCTAssertEqual(MaughamNotes.keptBothResponse, "Kept both.")
+        XCTAssertTrue(op.changes.isEmpty)
+    }
+
     func test_theLineIsChainedAndSealedLikeArchives() async throws {
         let note = try await theNote()
         let before = try phoneFileLines()
