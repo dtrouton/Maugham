@@ -719,22 +719,32 @@ public final class FigureDocument {
     }
 
     /// Delete a row. The op carries what the row held (ruling P-2), so ⌘Z
-    /// revives it in its own slot with its cells and pins — declined once
-    /// another device has revived it since; the redo declines once the
-    /// revived row holds anything the undo did not put back.
+    /// revives it in its own slot — declined once another device has
+    /// revived it since. The revive puts back what the MERGED stream says
+    /// the row held at the delete (`FigureState.sliceAtDelete`, decision D7),
+    /// so another device's write sorting before the delete comes back too;
+    /// the redo declines once the revived row holds anything the undo did
+    /// not put back.
     public func deleteRow(_ id: RowID, undoManager: UndoManager? = nil) async throws {
         try await requireWritable("deleteRow")
         try requireTable()
         guard state.table.rowIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that row is gone") }
-        let slice = state.removedSlice(row: id)
-        let op = try await commit(.figureStructure, FigureOpPayload(structure: .deleteRow(id), removed: slice))
+        let op = try await commit(
+            .figureStructure, FigureOpPayload(structure: .deleteRow(id), removed: state.removedSlice(row: id)))
+        let putBack = PutBackSlice()
         registerFigureUndo(
             undoManager, actionName: "Delete Row", forward: op,
             stillAsWritten: { d in d.rowIsDeleted(id) },
+            inversesAtUndo: { d in
+                guard let merged = FigureState.sliceAtDelete(op.opId, in: d._ops) else { return nil }
+                putBack.slice = merged
+                return [.init(kind: .figureStructure, payload: FigureOpPayload(structure: .reviveRow(id), removed: merged))]
+            },
             redo: { [weak undoManager] d in
                 // Only while the row holds exactly what the undo put back: a
                 // cell another device typed into it since is not deleted again.
-                guard d.state.table.rowIndex(of: id) != nil, d.state.removedSlice(row: id) == slice else {
+                guard d.state.table.rowIndex(of: id) != nil, let slice = putBack.slice,
+                      d.state.removedSlice(row: id) == slice else {
                     return d.decline(.drifted)
                 }
                 await d.redoing { try await d.deleteRow(id, undoManager: undoManager) }
@@ -746,13 +756,20 @@ public final class FigureDocument {
         try await requireWritable("deleteColumn")
         try requireTable()
         guard state.table.columnIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that column is gone") }
-        let slice = state.removedSlice(column: id)
-        let op = try await commit(.figureStructure, FigureOpPayload(structure: .deleteColumn(id), removed: slice))
+        let op = try await commit(
+            .figureStructure, FigureOpPayload(structure: .deleteColumn(id), removed: state.removedSlice(column: id)))
+        let putBack = PutBackSlice()
         registerFigureUndo(
             undoManager, actionName: "Delete Column", forward: op,
             stillAsWritten: { d in d.columnIsDeleted(id) },
+            inversesAtUndo: { d in
+                guard let merged = FigureState.sliceAtDelete(op.opId, in: d._ops) else { return nil }
+                putBack.slice = merged
+                return [.init(kind: .figureStructure, payload: FigureOpPayload(structure: .reviveColumn(id), removed: merged))]
+            },
             redo: { [weak undoManager] d in
-                guard d.state.table.columnIndex(of: id) != nil, d.state.removedSlice(column: id) == slice else {
+                guard d.state.table.columnIndex(of: id) != nil, let slice = putBack.slice,
+                      d.state.removedSlice(column: id) == slice else {
                     return d.decline(.drifted)
                 }
                 await d.redoing { try await d.deleteColumn(id, undoManager: undoManager) }
@@ -1765,11 +1782,17 @@ public final class FigureDocument {
     ///    registrar has already put `redo` on the redo stack). A failed append
     ///    runs `unrestoring` (the file back to what the op log names) and
     ///    says so (`.notRecorded`).
+    ///
+    /// `inversesAtUndo`, where given, replaces the payload's inverses with
+    /// ones computed at undo time, after the guard (a row or column delete's
+    /// revive carries the merged stream's slice, decision D7); nil from it
+    /// declines as drifted.
     func registerFigureUndo(
         _ undoManager: UndoManager?, actionName: String, forward: Op, alongside: [Op] = [],
         stillAsWritten: @escaping @MainActor (FigureDocument) -> Bool,
         restoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
         unrestoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
+        inversesAtUndo: (@MainActor (FigureDocument) -> [FigureReturnDiff.Change]?)? = nil,
         redo: @escaping @MainActor (FigureDocument) async -> Void
     ) {
         // An accept carries its note's id beside the payload, so its inverse
@@ -1797,7 +1820,7 @@ public final class FigureDocument {
             undo: { [weak undoManager] d in
                 await d.appendCompensation(
                     inverses, stillAsWritten: stillAsWritten, restoring: restoring, unrestoring: unrestoring,
-                    recordingFor: undoManager)
+                    recordingFor: undoManager, resolving: inversesAtUndo)
             },
             redo: redo)
     }
@@ -1814,7 +1837,8 @@ public final class FigureDocument {
         restoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
         unrestoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
         recordingFor manager: UndoManager? = nil,
-        drifted: FigureUndoDecline = .drifted
+        drifted: FigureUndoDecline = .drifted,
+        resolving: (@MainActor (FigureDocument) -> [FigureReturnDiff.Change]?)? = nil
     ) async -> Bool {
         guard !isClosed else { return false }
         guard await mayEditHere() else { decline(.notPermitted); return false }
@@ -1827,6 +1851,11 @@ public final class FigureDocument {
         // and the append. A parked figure folds nothing (ruling P-5).
         guard state.parked == nil else { decline(.parked(state.kind)); return false }
         guard stillAsWritten(self) else { decline(drifted); return false }
+        var ops = ops
+        if let resolving {
+            guard let resolved = resolving(self) else { decline(drifted); return false }
+            ops = resolved
+        }
         do { try await restoring?(self) } catch {
             documentLog.error("figure undo could not restore \(self.figureId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             decline(.pictureNotKept)
@@ -2232,4 +2261,12 @@ public final class FigureDocument {
         guard let i = state.table.columnSlotIndex(of: id) else { return nil }
         return .some(i == 0 ? nil : state.table.columnSlots[i - 1].id)
     }
+}
+
+/// **What a row or column delete's ⌘Z put back** (decision D7): the merged
+/// stream's slice, known only at undo time, which the redo then checks the
+/// row or column still holds exactly.
+@MainActor
+private final class PutBackSlice {
+    var slice: FigureRemovedSlice?
 }

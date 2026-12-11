@@ -401,4 +401,29 @@ extension FigureState {
         }
         return FigureRemovedSlice(cells: Array(at.values), width: table.columnWidths[id])
     }
+
+    /// **What the merged stream says a row or column delete took** (#157 G5,
+    /// decision D7): the figure-folding ops (`FigureOpPayload.folds`) that
+    /// precede `deleteOpId` in `ops`' merged order, folded, then
+    /// `removedSlice(row:)` or `removedSlice(column:)` for the row or column
+    /// it deletes. Another device's write that sorts before the delete is in
+    /// it though the deleting Mac never saw it; one that sorts after is not
+    /// (delete beats edit, spec §11.5). Nil when `ops` does not hold the op,
+    /// or it is not a row or column delete.
+    public static func sliceAtDelete(_ deleteOpId: String, in ops: [Op]) -> FigureRemovedSlice? {
+        var state = FigureState()
+        for op in ops where FigureOpPayload.folds(op) {
+            guard op.opId == deleteOpId else {
+                FigureDeriver.fold(op, into: &state)
+                continue
+            }
+            guard op.kind == .figureStructure else { return nil }
+            switch op.figure?.structure {
+            case let .deleteRow(id)?: return state.removedSlice(row: id)
+            case let .deleteColumn(id)?: return state.removedSlice(column: id)
+            default: return nil
+            }
+        }
+        return nil
+    }
 }

@@ -505,6 +505,43 @@ final class FigureDeriverTests: XCTestCase {
         XCTAssertTrue(s.removedSlice(column: ColumnID("nowhere0")).isEmpty)
     }
 
+    // MARK: - The slice at a delete, by the merged stream (#157 G5, D7)
+
+    /// **What the merged stream says a row held at its delete**: another
+    /// device's cell set sorting before the delete is in it even though the
+    /// deleting Mac's payload slice never saw it; one sorting after it is not.
+    func test_sliceAtDelete_ofARow_foldsWhatSortsBeforeTheDelete() {
+        let mine = set(key(r1, c1), num(1))
+        let theirs = set(key(r1, c2), num(2), device: "macB")
+        let delete = structure(.deleteRow(r1), removed: FigureRemovedSlice(cells: [.init(at: c1.raw, cell: num(1))]))
+        let late = set(key(r1, c1), num(9), device: "macB")
+        let ops = base() + [mine, theirs, delete, late]
+        XCTAssertEqual(FigureState.sliceAtDelete(delete.opId, in: ops), FigureRemovedSlice(cells: [
+            .init(at: c1.raw, cell: num(1)), .init(at: c2.raw, cell: num(2)),
+        ]), "the payload's slice lacked their cell; the merged one has it, and not the late write")
+    }
+
+    /// The column's twin, its width included.
+    func test_sliceAtDelete_ofAColumn_carriesItsWidth() {
+        let theirs = set(key(r2, c2), num(5), device: "macB")
+        let width = op(.figureSettings, FigureOpPayload(settings: .columnWidth(c2, 120, prior: nil)))
+        let delete = structure(.deleteColumn(c2), removed: FigureRemovedSlice())
+        let ops = base() + [theirs, width, delete]
+        XCTAssertEqual(FigureState.sliceAtDelete(delete.opId, in: ops), FigureRemovedSlice(
+            cells: [.init(at: r2.raw, cell: num(5))], width: 120))
+    }
+
+    /// Nil for an op id the stream does not hold, and for an op that is not
+    /// a row or column delete.
+    func test_sliceAtDelete_isNilForAnUnknownOpOrANonDelete() {
+        let edit = set(key(r1, c1), num(1))
+        let insert = insRow(r3, after: r2)
+        let ops = base() + [edit, insert]
+        XCTAssertNil(FigureState.sliceAtDelete("op-nowhere", in: ops))
+        XCTAssertNil(FigureState.sliceAtDelete(edit.opId, in: ops))
+        XCTAssertNil(FigureState.sliceAtDelete(insert.opId, in: ops))
+    }
+
     // MARK: - Odd input
 
     func test_createSeenTwice_firstWins_withADiagnostic() {
