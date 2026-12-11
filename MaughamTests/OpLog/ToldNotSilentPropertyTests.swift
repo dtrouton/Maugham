@@ -791,11 +791,16 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         }
     }
 
+    /// Shapes whose acts across devices only append typing: no words leave a
+    /// page for the net to explain beyond the words check (`run`).
+    static let shapesThatOnlyTypeOn: Set<Shape> = [.apart, .crash, .editAnyway]
+
     func run(_ shape: Shape, histories: Int) async throws -> RunResult {
         let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
         var r = RunResult()
         let checksBefore = Document.keptNoteMemoChecksForTesting
         let watchesBefore = Document.netWatchesForTesting
+        let explainedBefore = Document.netExplainedForTesting
         let holdingBefore = Document.keptNoteMemoChecksHoldingRecordsForTesting
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
@@ -844,6 +849,14 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.unexplained, [], "the safety net recorded words leaving the page (RULING-69)")
         XCTAssertGreaterThan(Document.netWatchesForTesting - watchesBefore, 0,
                              "the safety net judged no merge: its silence would be vacuous")
+        // Where words leave a page by another device's act (a deletion, a
+        // replacing edit, a rewind, an accept), the net must have explained
+        // some by a line, a note or Core. The shapes named here only type on
+        // (append) across devices, which the words check itself explains.
+        if !Self.shapesThatOnlyTypeOn.contains(shape) {
+            XCTAssertGreaterThan(Document.netExplainedForTesting - explainedBefore, 0,
+                                 "no paragraph left the page by a line, a note or Core: the net's silence was never tested")
+        }
         r.keptMemoChecks = Document.keptNoteMemoChecksForTesting - checksBefore
         r.keptMemoChecksHoldingRecords = Document.keptNoteMemoChecksHoldingRecordsForTesting - holdingBefore
         return r

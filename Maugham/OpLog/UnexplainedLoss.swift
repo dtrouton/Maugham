@@ -58,15 +58,35 @@ enum UnexplainedLoss {
     ///   only where the removal is exact (Remove This One);
     /// - an `arrived` line changes it (through `aliases`) with `prior` equal
     ///   to its words: the other writer had them on screen;
+    /// - an `arrived` line written under a rule older than `Op.toldOrderRule`
+    ///   (an older build's) changes it: such a line says nothing of what its
+    ///   writer saw and Core raises no note for it, so later wins untold, as
+    ///   that build wrote it (Task 7 fix round 1);
+    /// - a line that departed for trust (`departedLines`: a revocation, a
+    ///   retirement, a registry Restore) gave it these words (RULING-67;
+    ///   fix round 1, I1);
     /// - a Maugham note of either kind holds its words (`notes`);
     /// - Core leaves it off as departed for trust (RULING-67) or out of play
     ///   (`absences`), by its id or the original it aliases.
     /// `notes` and `absences` are asked only when a paragraph is otherwise lost.
     static func judge(
-        docId: String, before: [Paragraph], after: [Paragraph], arrived: [Op],
+        docId: String, before: [Paragraph], after: [Paragraph], arrived: [Op], departedLines: [Op],
         aliases: [String: String], witnessLine: (String) -> Op?,
         notes: () -> [MaughamNote], absences: () -> Set<String>, at: Date
     ) -> [Lost] {
+        judgeCounting(
+            docId: docId, before: before, after: after, arrived: arrived, departedLines: departedLines,
+            aliases: aliases, witnessLine: witnessLine, notes: notes, absences: absences, at: at).lost
+    }
+
+    /// `judge`, also telling how many paragraphs survived the words check
+    /// and were then explained (by a line, a note or Core): the property
+    /// suite's proof that its silence was judged, not vacuous.
+    static func judgeCounting(
+        docId: String, before: [Paragraph], after: [Paragraph], arrived: [Op], departedLines: [Op],
+        aliases: [String: String], witnessLine: (String) -> Op?,
+        notes: () -> [MaughamNote], absences: () -> Set<String>, at: Date
+    ) -> (lost: [Lost], explained: Int) {
         func root(_ id: String) -> String { aliases[id] ?? id }
         func hasWords(_ text: String) -> Bool {
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -103,19 +123,30 @@ enum UnexplainedLoss {
                 candidates.append(i)
             }
         }
-        guard !candidates.isEmpty else { return [] }
+        guard !candidates.isEmpty else { return ([], 0) }
+        let surviving = candidates.count
 
         // The lines that arrived: a removal by a writer who had these words
         // on screen (its witness is the change that showed them), or a
         // change whose writer had them on screen (its `prior`).
         var removals: [(removal: Op.Removal, line: Op)] = []
         var seenBy: [String: Set<String>] = [:]
+        var changedUntold: Set<String> = []
         for op in arrived {
             for r in op.removed ?? [] { removals.append((r, op)) }
+            let told = (op.orderRule ?? 0) >= Op.toldOrderRule
             for change in op.changes {
+                if !told { changedUntold.insert(root(change.paragraphId)) }
                 if let prior = change.prior {
                     seenBy[root(change.paragraphId), default: []].insert(Deriver.visibleText(prior))
                 }
+            }
+        }
+        // Words a line that departed for trust gave the paragraph (RULING-67).
+        var departedGave: [String: Set<String>] = [:]
+        for op in departedLines {
+            for change in op.changes {
+                departedGave[root(change.paragraphId), default: []].insert(Deriver.visibleText(change.next))
             }
         }
         func removedHavingSeen(_ p: Paragraph) -> Bool {
@@ -132,9 +163,10 @@ enum UnexplainedLoss {
         }
         candidates.removeAll { i in
             let p = before[i]
-            return seenBy[root(p.id)]?.contains(p.text) == true || removedHavingSeen(p)
+            return seenBy[root(p.id)]?.contains(p.text) == true || changedUntold.contains(root(p.id))
+                || departedGave[root(p.id)]?.contains(p.text) == true || removedHavingSeen(p)
         }
-        guard !candidates.isEmpty else { return [] }
+        guard !candidates.isEmpty else { return ([], surviving) }
 
         let noted = Set(notes().map { note -> String in
             switch note.kind {
@@ -143,13 +175,13 @@ enum UnexplainedLoss {
             }
         })
         candidates.removeAll { noted.contains(before[$0].text) }
-        guard !candidates.isEmpty else { return [] }
+        guard !candidates.isEmpty else { return ([], surviving) }
 
         let absent = absences()
         candidates.removeAll { absent.contains(before[$0].id) || absent.contains(root(before[$0].id)) }
 
         let standingIds = Set(after.map(\.id))
-        return candidates.map { i in
+        let lost = candidates.map { i in
             let p = before[i]
             let previous = before[..<i].reversed().lazy
                 .map { standingIds.contains(root($0.id)) ? root($0.id) : $0.id }
@@ -157,5 +189,6 @@ enum UnexplainedLoss {
             return Lost(docId: docId, paragraphId: p.id, text: p.text,
                         afterParagraphId: previous, at: at)
         }
+        return (lost, surviving - lost.count)
     }
 }

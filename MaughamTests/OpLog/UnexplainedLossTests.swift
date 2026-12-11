@@ -15,11 +15,11 @@ final class UnexplainedLossTests: XCTestCase {
 
     private func line(
         _ n: Int, changes: [(String, String?, String)] = [], seq: [String]? = nil,
-        removed: [Op.Removal]? = nil
+        removed: [Op.Removal]? = nil, rule: Int? = Op.currentOrderRule
     ) -> Op {
         Op(opId: u(n), docId: "d_test", at: at, device: "mac-b", session: "s", kind: .typingBurst,
            changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
-           sequence: seq, removed: removed, orderRule: Op.currentOrderRule)
+           sequence: seq, removed: removed, orderRule: rule)
     }
 
     private let before = [P(id: "aaaa", text: "Alpha."), P(id: "bbbb", text: "Bravo."),
@@ -35,13 +35,14 @@ final class UnexplainedLossTests: XCTestCase {
     ]
 
     private func judge(
-        before: [P]? = nil, after: [P]? = nil, arrived: [Op] = [], aliases: [String: String] = [:],
-        notes: [MaughamNote] = [], absences: Set<String> = []
+        before: [P]? = nil, after: [P]? = nil, arrived: [Op] = [], departed: [Op] = [],
+        aliases: [String: String] = [:], notes: [MaughamNote] = [], absences: Set<String> = []
     ) -> [UnexplainedLoss.Lost] {
         let log = shown
         return UnexplainedLoss.judge(
             docId: "d_test", before: before ?? self.before, after: after ?? afterWithoutBravo,
-            arrived: arrived, aliases: aliases, witnessLine: { id in log.first { $0.opId == id } },
+            arrived: arrived, departedLines: departed, aliases: aliases,
+            witnessLine: { id in log.first { $0.opId == id } },
             notes: { notes }, absences: { absences }, at: at)
     }
 
@@ -138,6 +139,40 @@ final class UnexplainedLossTests: XCTestCase {
         XCTAssertEqual(judge(after: after, arrived: [unseen]).map(\.paragraphId), ["bbbb"])
     }
 
+    /// Fix round 1 (I1): a revocation, a retirement or a registry Restore
+    /// takes a collaborator's line out, and the paragraph it typed in goes
+    /// back to the earlier words. The words that left came from a departed
+    /// line (RULING-67): no loss. Words no departed line gave are still lost.
+    func test_wordsADepartedLineGaveExplainTheirLeaving() {
+        let after = [P(id: "aaaa", text: "Alpha."), P(id: "bbbb", text: "Bravo, earlier."),
+                     P(id: "cccc", text: "Charlie.")]
+        let theirs = line(7, changes: [("bbbb", "Bravo, earlier.", "Bravo.")])
+        XCTAssertEqual(judge(after: after, departed: [theirs]), [])
+        let throughAlias = line(8, changes: [("qqqq", nil, "Bravo.")])
+        XCTAssertEqual(judge(after: after, departed: [throughAlias], aliases: ["bbbb": "qqqq"]), [])
+        let other = line(9, changes: [("bbbb", nil, "Bravo, some other version.")])
+        XCTAssertEqual(judge(after: after, departed: [other]).map(\.paragraphId), ["bbbb"])
+    }
+
+    /// Fix round 1: a change written under a rule older than
+    /// `Op.toldOrderRule` (an older build's) says nothing of what its writer
+    /// saw, and Core raises no note for it: later wins, as that build wrote it.
+    /// Its replacing the words is no fault of the working-out.
+    func test_anOlderBuildsChangeToTheParagraphExplainsIt() {
+        let after = [P(id: "aaaa", text: "Alpha."), P(id: "bbbb", text: "Bravo again."),
+                     P(id: "cccc", text: "Charlie.")]
+        let old = line(7, changes: [("bbbb", nil, "Bravo again.")], rule: nil)
+        XCTAssertEqual(judge(after: after, arrived: [old]), [])
+        let ruleTwo = line(8, changes: [("bbbb", nil, "Bravo again.")], rule: 2)
+        XCTAssertEqual(judge(after: after, arrived: [ruleTwo]), [])
+        let told = line(9, changes: [("bbbb", nil, "Bravo again.")])
+        XCTAssertEqual(judge(after: after, arrived: [told]).map(\.paragraphId), ["bbbb"],
+                       "a told line that did not see the words explains nothing")
+        let elsewhere = line(10, changes: [("cccc", nil, "Charlie.")], rule: nil)
+        XCTAssertEqual(judge(after: after, arrived: [elsewhere]).map(\.paragraphId), ["bbbb"],
+                       "an older build's change to another paragraph explains nothing")
+    }
+
     /// Core says it departed for trust (RULING-67) or is out of play.
     func test_coresAbsenceExplainsIt() {
         XCTAssertEqual(judge(absences: ["bbbb"]), [])
@@ -148,7 +183,7 @@ final class UnexplainedLossTests: XCTestCase {
     func test_notesAndAbsencesAreAskedOnlyForACandidate() {
         var asked = 0
         _ = UnexplainedLoss.judge(
-            docId: "d_test", before: before, after: before, arrived: [], aliases: [:],
+            docId: "d_test", before: before, after: before, arrived: [], departedLines: [], aliases: [:],
             witnessLine: { _ in nil }, notes: { asked += 1; return [] }, absences: { asked += 1; return [] }, at: at)
         XCTAssertEqual(asked, 0)
     }

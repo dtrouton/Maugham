@@ -68,6 +68,29 @@ final class UnexplainedLossStore {
         persist()
     }
 
+    /// Forgets every entry whose document is not in `docIds`: one for a
+    /// document the book no longer holds can never be shown or dismissed.
+    func prune(keeping docIds: Set<String>) {
+        let kept = entries.filter { docIds.contains($0.docId) }
+        guard kept.count != entries.count else { return }
+        entries = kept
+        persist()
+    }
+
+    /// The documents a book holds: every structure item at any depth and
+    /// every statement id — what `prune` keeps.
+    static func documentIds(structure: [StructureItem], statements: [String]) -> Set<String> {
+        var ids = Set(statements)
+        func walk(_ items: [StructureItem]) {
+            for item in items {
+                ids.insert(item.id)
+                walk(item.children ?? [])
+            }
+        }
+        walk(structure)
+        return ids
+    }
+
     // MARK: - The file
 
     private struct File: Codable {

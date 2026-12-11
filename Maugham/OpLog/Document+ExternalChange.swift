@@ -351,7 +351,8 @@ extension Document {
         // burst may owe, which is watched too.
         arrivedSinceAdoption = _adoptionOwed ? arrivedSinceAdoption + newOps : newOps
         if let netBefore {
-            watchTheNet(before: netBefore, arrived: newOps, ops: ops, departed: leftWithTheirLines)
+            watchTheNet(before: netBefore, arrived: newOps, ops: ops, departed: leftWithTheirLines,
+                        departedLines: departedOps)
         }
 
         // M3 P2 Task 9 — the open half of the cross-device gap. A peer's note

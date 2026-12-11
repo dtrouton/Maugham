@@ -20,6 +20,9 @@ extension Document {
     /// Test-observable: how many pages the net has judged, so a suite that
     /// asserts it recorded nothing can show it looked.
     static var netWatchesForTesting = 0
+    /// Test-observable: paragraphs whose words left the page in a way only a
+    /// line, a note or Core explained (they survived the words check).
+    static var netExplainedForTesting = 0
 
     /// The page as the writer reads it now, for the net; nil when nothing
     /// is listening, so a Document with no sink pays nothing.
@@ -32,12 +35,14 @@ extension Document {
     /// `ops` this Document now holds; `departed` are paragraphs that left
     /// with their lines (RULING-67). Records and logs what it finds.
     func watchTheNet(
-        before: [UnexplainedLoss.Paragraph], arrived: [Op], ops: [Op], departed: Set<String>
+        before: [UnexplainedLoss.Paragraph], arrived: [Op], ops: [Op], departed: Set<String>,
+        departedLines: [Op] = []
     ) {
         guard let sink = unexplainedLossSink, let after = pageForTheNet() else { return }
         Document.netWatchesForTesting += 1
-        let lost = UnexplainedLoss.judge(
-            docId: docId, before: before, after: after, arrived: arrived, aliases: aliases,
+        let (lost, explained) = UnexplainedLoss.judgeCounting(
+            docId: docId, before: before, after: after, arrived: arrived,
+            departedLines: departedLines, aliases: aliases,
             witnessLine: { id in ops.last { $0.opId == id } },
             notes: { self.maughamNotes() },
             absences: {
@@ -48,6 +53,7 @@ extension Document {
                 return Deriver.departedOrOutOfPlay(ops: ops).union(departed)
             },
             at: Date())
+        Document.netExplainedForTesting += explained
         guard !lost.isEmpty else { return }
         for loss in lost {
             netLog.fault(

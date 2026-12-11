@@ -103,6 +103,10 @@ final class ProjectSession {
         // Replace and Replace All leave a piece in read-through as it was.
         s.readThroughPieceIds = { [weak readThrough] in readThrough?.pieceIds ?? [] }
         let unexplainedLosses = UnexplainedLossStore(projectRoot: url, device: device)
+        // An entry for a document the book no longer holds could never be
+        // shown or dismissed (Task 7 fix round 1, M2).
+        unexplainedLosses.prune(keeping: UnexplainedLossStore.documentIds(
+            structure: s.manifest.structure, statements: s.manifest.statements.map(\.id)))
         ds.unexplainedLosses = unexplainedLosses
         return ProjectSession(url: url, projectStore: s, documentStore: ds,
                               bible: bibleStore, declaredWorld: worldStore,

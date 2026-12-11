@@ -57,6 +57,32 @@ final class UnexplainedLossNetTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), Data("not json".utf8))
     }
 
+    /// Fix round 1 (M2): an entry for a document the book no longer holds
+    /// can never be shown or dismissed, so the session's open forgets it.
+    /// Manuscript pieces and statements are kept.
+    func test_theSessionsOpenForgetsEntriesForDocumentsTheBookNoLongerHolds() async throws {
+        let url = try await ProjectFactory.createNovelProject(
+            named: "NetPrune-\(UUID().uuidString.prefix(6))", in: TestTemp.root)
+        let manifest = try await ProjectStore.load(from: url).manifest
+        let piece = try XCTUnwrap(UnexplainedLossStore.documentIds(
+            structure: manifest.structure, statements: []).sorted().first)
+        let device = DeviceIdentity.author.slug
+        UnexplainedLossStore(projectRoot: url, device: device)
+            .record([lost(piece, "aaaa", "Alpha."), lost("d_gone", "bbbb", "Bravo.")])
+        let session = try await ProjectSession.open(url: url)
+        defer { Task { await session.close() } }
+        XCTAssertEqual(session.unexplainedLosses.entries.map(\.docId), [piece])
+        XCTAssertEqual(UnexplainedLossStore(projectRoot: url, device: device).entries.map(\.docId), [piece],
+                       "and the file is rewritten without it")
+    }
+
+    func test_documentIdsAreEveryPieceAtAnyDepthAndEveryStatement() {
+        let child = StructureItem(id: "d_child", title: "Child", type: .document, path: "manuscript/c.md")
+        let folder = StructureItem(id: "g_part", title: "Part", type: .group, children: [child])
+        let ids = UnexplainedLossStore.documentIds(structure: [folder], statements: ["s_brief"])
+        XCTAssertEqual(ids, ["d_child", "g_part", "s_brief"])
+    }
+
     // MARK: - A planted fault through a real Document
 
     /// A merge that drops a paragraph nobody removed records its words.

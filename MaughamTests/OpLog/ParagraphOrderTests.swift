@@ -20,31 +20,18 @@ final class ParagraphOrderTests: XCTestCase {
 
     override func tearDown() async throws {
         // The safety net (plan 5 Task 7) stays silent through every merge
-        // and adoption here: no words leave a page unexplained. Two upgrade
-        // histories already recorded at 699371c4, before plan 5 Task 5's fix
-        // round 2, and are reported to Task 7's owner rather than excused
-        // silently (`netRecordedBeforeTask5Round2`).
-        if !Self.netRecordedBeforeTask5Round2.contains(name) {
-            for mac in macs {
-                XCTAssertEqual(mac.losses.map { [$0.paragraphId, $0.text] }, [],
-                               "the safety net recorded a loss on \(mac.device)")
-            }
+        // and adoption here: no words leave a page unexplained. (The two
+        // upgrade histories once excused here recorded an older build's
+        // untold change; Task 7 fix round 1 explains it.)
+        for mac in macs {
+            XCTAssertEqual(mac.losses.map { [$0.paragraphId, $0.text] }, [],
+                           "the safety net recorded a loss on \(mac.device)")
         }
         for mac in macs { await mac.doc?.close() }
         macs = []
         for rig in rigs { await rig.closeAll() }
         rigs = []
     }
-
-    /// Tests whose histories the safety net recorded on at 699371c4, before
-    /// Task 5's fix round 2 touched the net's judge: an all-old or upgraded
-    /// re-mint whose copy's words were replaced by a line that arrived at an
-    /// earlier merge than the adoption that drops them. Not this task's
-    /// change; listed by name so the check covers every other test here.
-    static let netRecordedBeforeTask5Round2: Set<String> = [
-        "-[ParagraphOrderTests test_reMint_anAllOldLogStillKeepsTheWritersCopy]",
-        "-[ParagraphOrderTests test_reMint_anUpgradedOldReMintAdoptsTheOriginalsAfterTheFirstStepTwoLine]",
-    ]
 
     /// The shared rig (`Support/SyncRig.swift`); these tests keep their short names.
     typealias Mac = SyncMac

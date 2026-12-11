@@ -536,6 +536,47 @@ final class DocumentStoreAdmissionTests: XCTestCase {
         await open.close()
     }
 
+    /// **The safety net and a revocation** (plan 5 Task 7 fix round 1, I1).
+    /// Their device typed in the writer's own paragraph; the revocation takes
+    /// that line out and the paragraph goes back to the writer's words. Their
+    /// words leaving is a departure for trust (RULING-67), never recorded as
+    /// a loss — and the net was listening (the store is the session's kind,
+    /// handed over by `register`).
+    func test_aRevocationThatTakesTheirTypingOutOfMyParagraphRecordsNoLoss() async throws {
+        beThisMac()
+        let store = try await DocumentStore.open(url: projectURL)
+        let net = UnexplainedLossStore(projectRoot: projectURL, device: DeviceSlug.make(from: "net-revoke"))
+        store.unexplainedLosses = net
+        let doc = try await openDocument()
+        store.register(document: doc, for: "manuscript/c1.md")
+        let docId = doc.docId
+        let mine = doc.sequence
+        let hello = try XCTUnwrap(mine.first)
+        await doc.close()
+        let theirs = OpLogStore(projectURL: projectURL, identity: stranger, state: strangerState)
+        try await theirs.append(Op(
+            opId: Self.theirOpId, docId: docId, at: Date(timeIntervalSince1970: 0),
+            device: stranger.deviceId, session: "s", kind: .typingBurst,
+            changes: [.init(paragraphId: hello, prior: "Hello.", next: "Hello, and theirs.")],
+            sequence: mine, orderRule: Op.currentOrderRule))
+        let sealed = try await theirs.sealChain(docId: docId)
+        XCTAssertTrue(sealed)
+        _ = try await store.admit(
+            device: stranger.fingerprint, label: "Denver", ownName: "Denver’s iPhone")
+        let open = try await openDocument()
+        store.register(document: open, for: "manuscript/c1.md")
+        XCTAssertTrue(open.displayText.contains("Hello, and theirs."), "premise: their typing is on the page")
+        let watched = Document.netWatchesForTesting
+
+        _ = try await store.revoke(person: stranger.fingerprint, keeping: .nothing)
+
+        XCTAssertFalse(open.displayText.contains("Hello, and theirs."), "premise: their words left")
+        XCTAssertTrue(open.displayText.contains("Hello."), "premise: the paragraph stands with mine")
+        XCTAssertGreaterThan(Document.netWatchesForTesting, watched, "premise: the net judged the re-read")
+        XCTAssertEqual(net.entries(for: docId).map(\.text), [], "a departure for trust is no loss")
+        await open.close()
+    }
+
     func test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves() async throws {
         try await typingInTheirParagraphThenARevocation(during: false)
     }
