@@ -199,6 +199,24 @@ final class AcceptNotReemittedTests: XCTestCase {
         try await assertAll("Alpha.", .open, beta: "Beta.\n\nTyped new.")
     }
 
+    /// #164: a paragraph typed new, a suggestion in it accepted inside the
+    /// autosave window, then a crash (no close, no autosave): the paragraph
+    /// comes back in its place with the accepted words.
+    func test_acceptInABrandNewParagraphThenACrashKeepsIt() async throws {
+        try await open()
+        doc.setFullText("Alpha.\n\nBeta.\n\nNew.\n\nLast.")
+        let newId = doc.sequence[2]
+        note = try await doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: newId, body: "b", suggestedText: "New SUGGESTED.")
+        try await doc.acceptAnnotation(id: note)
+        let reloaded = try await Document.load(
+            url: doc.url, device: "m", session: "crash", presenter: nil)
+        XCTAssertEqual(reloaded.displayText, "Alpha.\n\nBeta.\n\nNew SUGGESTED.\n\nLast.",
+            "the new paragraph is in place with the accepted words")
+        XCTAssertEqual(reloaded.sequence, doc.sequence, "in place, under its own id")
+        await reloaded.close()
+    }
+
     /// Accepted over a paragraph no burst has carried yet: its text is the
     /// accept's, and its place is still the ordering's to carry.
     func test_acceptOverAParagraphNoBurstCarried_keepsItsPlace() async throws {

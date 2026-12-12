@@ -2172,14 +2172,63 @@ public final class Document {
     /// timer, ⌘S, a compiler check or a close, would carry the order from
     /// before the merge and, being newest, take the other Mac's new paragraphs
     /// out of the text on every Mac. The merge's own flush is `emitBurst`.
+    ///
+    /// **One flush at a time** (#167 T5). A caller that arrives while a burst
+    /// is being written waits for it, then writes once more only if something
+    /// is still unwritten (typing made during that append). Two at once would
+    /// each emit the buffer as they found it: the second line carries the
+    /// paragraph's old `prior` over the first's words (a told-rule note about
+    /// the writer's own typing), and the two forgets leave an entry whose
+    /// before equals its after. The merge wait is asked again after each wait,
+    /// since a merge can begin while this one waits for the flight.
     public func flushBurstNow() async throws {
-        await awaitNoMergeInFlight()
+        var waited = false
+        while true {
+            await awaitNoMergeInFlight()
+            guard burstInFlight else { break }
+            waited = true
+            await awaitBurstLanded()
+        }
+        if waited && pending.isEmpty() && !_orderingChangedSinceLoad { return }
         try await emitBurst()
     }
 
-    /// The burst itself: `flushBurstNow` without the wait. Called directly only
-    /// from inside the merge, which is what the wait waits for.
+    /// The burst itself: `flushBurstNow` without the merge wait. Called
+    /// directly only from inside the merge, which is what the wait waits for.
+    /// It joins the one flight all the same: a merge that began during a
+    /// flush's append writes after that append, never beside it.
     internal func emitBurst() async throws {
+        var waited = false
+        while burstInFlight {
+            waited = true
+            await awaitBurstLanded()
+        }
+        if waited && pending.isEmpty() && !_orderingChangedSinceLoad { return }
+        // The flight runs in this caller, inline: an uncontended flush
+        // suspends exactly where it always did (an unstructured Task here
+        // moved every caller's next step a hop later). No suspension between
+        // the check above and this line, so no second flight can start.
+        burstInFlight = true
+        defer {
+            burstInFlight = false
+            let waiters = burstWaiters
+            burstWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        try await emitBurstOnce()
+    }
+
+    /// Parks until the burst in flight has landed (or failed). A waiter
+    /// re-checks `burstInFlight` on waking: another waiter may have started
+    /// the next flight first.
+    private func awaitBurstLanded() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            burstWaiters.append(waiter)
+        }
+    }
+
+    /// One burst, as it always was: what `emitBurst` runs in its flight.
+    private func emitBurstOnce() async throws {
         // Everything below this line appends ops, clears the pending buffer or
         // sweeps annotations — writes, every one. `close()` calls it while the
         // doc is still writable, so the normal path is unaffected; this rejects
@@ -2571,6 +2620,12 @@ public final class Document {
 
     /// Non-nil while `flushForQuit` runs; a close awaits it before its own.
     @ObservationIgnored private var quitFlush: Task<Void, Never>?
+
+    /// True while a burst is being written (#167 T5); `emitBurst` and
+    /// `flushBurstNow` park in `burstWaiters` until it lands, and the flight
+    /// resumes them all as it ends, thrown or not.
+    @ObservationIgnored private var burstInFlight = false
+    @ObservationIgnored private var burstWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Everything a close must have on disk before it seals, in order: the
     /// in-flight undo hop, the detached task-op appends, the burst (once more
