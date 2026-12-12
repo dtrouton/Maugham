@@ -4,7 +4,7 @@ Shared by the Mac app and the phone (tripwire 19: anything both surfaces touch i
 
 ## Map
 
-Every `.swift` file in this folder and in `Inbox/` appears once. `DocBudgetTests.test_everyCoreSourceFileIsOnTheCoreMap` fails when a file is missing.
+Every `.swift` file here and in `Inbox/` appears once (`DocBudgetTests.test_everyCoreSourceFileIsOnTheCoreMap`).
 
 ### The op log (storage, chain, seals)
 Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity and seals", "The load seam", "A foreign stream that got shorter", "Sealed segments and cost"); read them before editing here.
@@ -88,6 +88,8 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 ### Text model and parsing
 - `ParagraphID.swift` — the four-character paragraph id, its alphabet and `mintUnique(excluding:)` (tripwires 8, 23).
 - `ParagraphParser.swift` — splits anchored Markdown into paragraphs by blank lines; the per-keystroke hot path.
+- `ParagraphSpans.swift` — that split, with UTF-16 ranges.
+- `ParagraphEditIdentity.swift` — chooses paragraph ids from committed edits, never by words.
 - `MarkdownBlockParser.swift` — `MarkdownBlock` and the one block-level Markdown parser every surface shares.
 - `ManuscriptBlocks.swift` — the report block layer over that parser: labelled headings, captioned tables, figures, footnote definitions.
 - `FigureLineSeparation.swift` — a figure line keeps its own paragraph: the rule the editor applies to each edit, over the lines around it.
@@ -252,7 +254,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `BackupRestore.swift` — lists and restores backup generations.
 
 ## Rules
-- **The op log, trust, permit and person-key files here are governed by `Maugham/OpLog/AREA.md` → Rules**, which owns their rules because the Mac is where they bind. Before editing a file under the Map headings "The op log", "Trust and the register", "Permits and posture" or "The person key", read the OpLog Rules sections that heading names. The bullets below name each census; the OpLog guide gives the why.
+- **The op log, trust, permit and person-key files here are governed by `Maugham/OpLog/AREA.md` → Rules** (the Mac is where they bind). Before editing a file under the headings "The op log", "Trust and the register", "Permits and posture" or "The person key", read the Rules sections that heading names. Below: each census; OpLog gives the why.
 - Shared by both surfaces means implemented here once; the phone never re-implements the Mac (tripwire 19, `TripwirePhoneGrepTest`; `docs/superpowers/notes/cross-surface-contracts.md`).
 - Imports are Foundation, CryptoKit, Security and `os` only. No AppKit, UIKit or SwiftUI; no third-party packages.
 - Cross-module API is `public`; let the build say what needs it.
