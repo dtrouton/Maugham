@@ -570,14 +570,10 @@ extension ProjectStore {
             try Data(csv.utf8).write(to: file)
             item = try await createResearchAsset(scope: scope, fromURL: file)
         case .image:
-            guard let image = state.image else {
+            guard state.image != nil else {
                 throw FigureEditInvalid(reason: "this picture has no file to send")
             }
-            let file: URL
-            do {
-                file = try SafeRelativePath.resolveFile(
-                    named: image.filename, in: Self.figuresFolder, under: url)
-            } catch {
+            guard let file = FigureImageFile.url(of: state, under: url) else {
                 throw FigureEditInvalid(reason: "this figure's file name is not a file in figures/")
             }
             item = try await createResearchAsset(scope: scope, fromURL: file)

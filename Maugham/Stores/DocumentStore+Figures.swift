@@ -513,6 +513,29 @@ extension DocumentStore {
         return state.parked?.itemId
     }
 
+    /// **The picture file of image figure `figureId`** — the one its op log
+    /// names inside `figures/` (`FigureImageFile`, never the record's path),
+    /// read from an open host's state, else the figure cache's, as
+    /// `figureParkedItemId` reads. Nil for an id the registry does not list,
+    /// a stream that will not read, a figure with no picture or one whose
+    /// name is not a plain file. The file need not exist yet.
+    func figureImageFile(_ figureId: String) async -> URL? {
+        guard let manifest = projectStore?.manifest,
+              manifest.figures?.contains(where: { $0.id == figureId && $0.kind == .image }) == true
+        else { return nil }
+        let state: FigureState
+        if let open = openFigure(forId: figureId) {
+            state = open.state
+        } else {
+            guard let trust = try? await figureTrust(),
+                  let read = try? figureCache.state(
+                    forFigureId: figureId, in: projectURL, trust: trust, facts: DocumentClass.Facts(manifest))
+            else { return nil }
+            state = read
+        }
+        return FigureImageFile.url(of: state, under: projectURL)
+    }
+
     /// **The unparked figures made from a Research item** (report plan 8b
     /// Task 9): the registry's figures whose stream records `itemId` as its
     /// source (`FigureState.source`) — an open host's fold, else the figure

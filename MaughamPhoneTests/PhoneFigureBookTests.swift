@@ -90,7 +90,8 @@ final class PhoneFigureBookTests: XCTestCase {
     /// card shows 12345.6 only if the formula computed. Optionally an image
     /// figure and a publish config naming the book's language.
     private func fixture(language: String? = nil, sumFormat: CellFormat = CellFormat(),
-                         withImage: Bool = false) async throws -> (URL, ProjectManifest) {
+                         withImage: Bool = false,
+                         imageRecordPath: String = "figures/map.png") async throws -> (URL, ProjectManifest) {
         let root = TestTemp.root.appendingPathComponent("PhoneFigureBook-\(UUID().uuidString)")
         var skeleton = [op(tableId, .figureCreate, FigureOpPayload(kind: .table))]
         var after: RowID?
@@ -123,7 +124,7 @@ final class PhoneFigureBookTests: XCTestCase {
                                 image: FigureImageRef(filename: "map.png", contentHash: "h")))],
                             docId: imageId, in: root)
             records.append(FigureRecord(id: imageId, name: "map", kind: .image, piece: nil,
-                                        path: "figures/map.png"))
+                                        path: imageRecordPath))
         }
         if let language {
             let config = BookLanguage.configURL(in: root)
@@ -470,6 +471,18 @@ final class PhoneFigureBookTests: XCTestCase {
         XCTAssertEqual(book.imageURL(forLinePath: "../research/shot.jpg", documentPath: docPath)?
             .pathComponents.suffix(2), ["research", "shot.jpg"])
         XCTAssertNil(book.imageURL(forLinePath: "../../outside.png", documentPath: docPath))
+    }
+
+    /// #157 G4: the picture is the one the op log names, in `figures/`; a
+    /// registry path naming another file is only the line's address.
+    func test_aRegisteredImageShowsThePictureItsOpLogNames_notTheRecordsPath() async throws {
+        let (root, manifest) = try await fixture(
+            withImage: true, imageRecordPath: "research/elsewhere.png")
+        let book = loader()
+        await book.load(manifest: manifest, projectURL: root)
+        let url = try XCTUnwrap(
+            book.imageURL(forLinePath: "../research/elsewhere.png", documentPath: docPath))
+        XCTAssertEqual(url.pathComponents.suffix(2), ["figures", "map.png"])
     }
 }
 

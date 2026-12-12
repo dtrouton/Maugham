@@ -716,28 +716,27 @@ final class FigureCentreGridTests: FigureGridMountedTestCase {
             .representation(using: .png, properties: [:]))
         try data.write(to: png)
         let record = try await m.store.createImageFigure(fromURL: png, piece: nil)
-        let url = try XCTUnwrap(FigureImageSubject.fileURL(of: record, in: m.store.url))
+        // #157 G4: the picture is the one the op log names, never the record's path.
+        let ds = try XCTUnwrap(m.store.documentStore)
+        var elsewhere = record
+        elsewhere.path = "research/elsewhere.png"
+        let resolved = await ds.figureImageFile(record.id)
+        let url = try XCTUnwrap(resolved)
+        XCTAssertEqual(url.pathComponents.suffix(2).first, "figures")
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the figure's own file")
-        XCTAssertEqual(FigureSubjectSurface.shows(record, projectURL: m.store.url, hasFigureWindows: true),
+        XCTAssertEqual(FigureSubjectSurface.shows(record, hasFigureWindows: true, pictureURL: url),
                        .image(url), "an image shows its picture")
-        var outside = record
-        outside.path = "../elsewhere.png"
-        XCTAssertNil(FigureImageSubject.fileURL(of: outside, in: m.store.url), "never outside the book")
-        XCTAssertEqual(FigureSubjectSurface.shows(outside, projectURL: m.store.url, hasFigureWindows: true),
-                       .nameAndNumber)
+        XCTAssertEqual(FigureSubjectSurface.shows(elsewhere, hasFigureWindows: true, pictureURL: url),
+                       .image(url), "whatever the record's path says")
+        XCTAssertEqual(FigureSubjectSurface.shows(record, hasFigureWindows: true, pictureURL: nil),
+                       .nameAndNumber, "no resolved picture shows the name and number")
         var later = record
         later.kind = .unknown("chart")
-        XCTAssertEqual(FigureSubjectSurface.shows(later, projectURL: m.store.url, hasFigureWindows: true),
+        XCTAssertEqual(FigureSubjectSurface.shows(later, hasFigureWindows: true, pictureURL: url),
                        .nameAndNumber, "a kind from a later build keeps the name and number")
-        XCTAssertEqual(FigureSubjectSurface.shows(m.figure, projectURL: m.store.url, hasFigureWindows: true), .grid)
-
-        // M5: resolved once per path, never per body pass.
-        let urls = FigureImageURLCache()
-        XCTAssertEqual(urls.url(of: record, in: m.store.url), url)
-        XCTAssertEqual(urls.url(of: record, in: m.store.url), url)
-        XCTAssertEqual(urls.resolutions, 1, "a second pass resolves nothing")
-        XCTAssertNil(urls.url(of: outside, in: m.store.url), "a new path is resolved again")
-        XCTAssertEqual(urls.resolutions, 2)
+        XCTAssertEqual(FigureSubjectSurface.shows(m.figure, hasFigureWindows: true, pictureURL: nil), .grid)
+        let none = await ds.figureImageFile(try XCTUnwrap(m.figure?.id))
+        XCTAssertNil(none, "a table figure has no picture")
 
         let windows = FigureWindows()
         let centre = try centre(m, windows: windows, figureId: record.id)

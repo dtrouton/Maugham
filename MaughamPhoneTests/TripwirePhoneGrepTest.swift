@@ -904,6 +904,49 @@ final class TripwirePhoneGrepTest: XCTestCase {
             "reading where a record lives is not writing one")
     }
 
+    // MARK: - The phone's picture is the op log's (#157 G4, tripwire 19)
+
+    /// A registered image figure's picture is `FigureImageFile`'s, the file its
+    /// op log names in `figures/`; a figure record's `path` is only the line's
+    /// address. The Mac census counts `FigureImageFile.url(`'s callers; this is
+    /// its phone twin, banning a record-path resolve under `MaughamPhone/`.
+    private func recordPathPictureOffender(_ line: String) -> Bool {
+        line.range(of: #"SafeRelativePath\.resolve\(\s*(record|figure|rec|figureRecord)\.path\b"#,
+                   options: .regularExpression) != nil
+    }
+
+    func test_thePhoneNeverResolvesAFigureRecordsPathAsAPicture() throws {
+        let here = URL(fileURLWithPath: #filePath)
+        let sourceDir = here.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("MaughamPhone", isDirectory: true)
+        let offenders = try grepSwiftDir(
+            in: sourceDir, patterns: [], excludeLine: admissionExcludeLine,
+            extraOffender: recordPathPictureOffender)
+        XCTAssertTrue(offenders.isEmpty,
+            "A phone source resolves a figure record's path as a picture; ask "
+            + "`FigureImageFile.url(of:under:)`. Offenders:\n" + offenders.joined(separator: "\n"))
+    }
+
+    func test_thePhonePictureCensusFiresOnAPlantedOffender() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root
+            .appendingPathComponent("phone-picture-selfcheck-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try """
+        // A comment may name SafeRelativePath.resolve(record.path, under: root).
+        let a = try? SafeRelativePath.resolve(record.path, under: projectURL)
+        let b = try? SafeRelativePath.resolve(target, under: projectURL)
+        """.write(to: tmp.appendingPathComponent("PhonePicture.swift"),
+                  atomically: true, encoding: .utf8)
+        let offenders = try grepSwiftDir(
+            in: tmp, patterns: [], excludeLine: admissionExcludeLine,
+            extraOffender: recordPathPictureOffender)
+        XCTAssertEqual(offenders.count, 1,
+            "Self-check: only the record-path resolve. Caught:\n" + offenders.joined(separator: "\n"))
+    }
+
     // MARK: - The phone never mints a person key (#102 SW5)
 
     /// The spellings that create a person key. The phone FINDS one

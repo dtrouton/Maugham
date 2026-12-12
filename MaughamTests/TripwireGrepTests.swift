@@ -11256,6 +11256,91 @@ final class TripwireGrepTests: XCTestCase {
             + "the same commit, or put the call back. Found: \(found.sorted(by: { $0.key < $1.key }))")
     }
 
+    // MARK: - An image figure's picture has one answer (#157 G4, tripwire 19)
+
+    /// **The production callers of `FigureImageFile.url(`**, a count per file or
+    /// type: `read_figure`, the Mac's picture read (`figureImageFile`), the
+    /// send-to-Research arm, the phone's card. A figure record's `path` is
+    /// the registry's address for the line, never the picture: it can name a
+    /// file anywhere in the book, while the op log names the one the writer saw.
+    static let figureImageFileCallers: [String: Int] = [
+        "type:ReadFigureTool": 1,
+        "type:DocumentStore": 1,
+        "type:ProjectStore": 1,
+        "PhoneFigureBook.swift": 1,
+    ]
+
+    private func figureImageFileCallerCounts(in roots: [URL]) throws -> [(hit: SourceTree.Hit, value: Int)] {
+        var counts: [(hit: SourceTree.Hit, value: Int)] = []
+        for root in roots {
+            for hit in try grepSwift(
+                in: root, patterns: ["FigureImageFile.url("], allowed: [],
+                excludeLine: Self.admissionExcludeLine) {
+                counts.append((try XCTUnwrap(SourceTree.Hit(offender: hit)), 1))
+            }
+        }
+        return counts
+    }
+
+    /// A Mac or phone file resolving a figure record's `path` as a picture.
+    private func recordPathPictureOffenders(in roots: [URL]) throws -> [String] {
+        let pattern = try NSRegularExpression(
+            pattern: #"SafeRelativePath\.resolve\(\s*(record|figure|rec|figureRecord)\.path\b"#)
+        var offenders: [String] = []
+        for root in roots {
+            offenders += try grepSwift(
+                in: root, patterns: [], allowed: [], excludeLine: Self.admissionExcludeLine,
+                extraOffender: { line in
+                    pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+                })
+        }
+        return offenders
+    }
+
+    func test_theFigureImageFileCallersAreExactlyTheNamedList() throws {
+        let (found, unresolved) = SourceTree.foldingIntoTypeKeys(
+            try figureImageFileCallerCounts(in: admissionRoots),
+            keyedLike: Self.figureImageFileCallers.keys, in: admissionRoots, combine: +)
+        XCTAssertTrue(unresolved.isEmpty, "figureImageFileCallers: \(unresolved)")
+        XCTAssertEqual(found, Self.figureImageFileCallers,
+            "The readers of an image figure's picture moved. Every one asks "
+            + "`FigureImageFile.url(of:under:)`, the file the op log names; a "
+            + "site that disappeared reads a picture some other way, and one "
+            + "that appeared is a new reader to name. Update `figureImageFileCallers` "
+            + "with the reason in the same commit. Found: \(found.sorted(by: { $0.key < $1.key }))")
+    }
+
+    func test_noFileResolvesAFigureRecordsPathAsAPicture() throws {
+        let roots = [sourceDir, repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)]
+        let offenders = try recordPathPictureOffenders(in: roots)
+        XCTAssertEqual(offenders, [],
+            "a figure record's `path` is not the picture; ask `FigureImageFile.url(of:under:)`:\n"
+            + offenders.joined(separator: "\n"))
+    }
+
+    /// The controls: a planted file is counted and does not match the list, and
+    /// a planted record-path resolve is caught while a comment and another
+    /// resolve are not.
+    func test_theFigureImageFileCensusesFireOnPlantedOffenders() throws {
+        let dir = TestTemp.root.appendingPathComponent("figure-image-file-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try """
+        // A comment may name FigureImageFile.url( and SafeRelativePath.resolve(record.path, under: root).
+        let a = FigureImageFile.url(of: state, under: root)
+        let b = FigureImageFile.url(of: other, under: root)
+        let c = try? SafeRelativePath.resolve(record.path, under: root)
+        let d = try? SafeRelativePath.resolve(item.path, under: root)
+        """.write(to: dir.appendingPathComponent("APlantedReader.swift"),
+                  atomically: true, encoding: .utf8)
+        let counted = Self.byFile(try figureImageFileCallerCounts(in: [dir]), combine: +)
+        XCTAssertEqual(counted, ["APlantedReader.swift": 2], "\(counted)")
+        XCTAssertNotEqual(counted, Self.figureImageFileCallers, "and so would fail the census it feeds")
+        let offenders = try recordPathPictureOffenders(in: [dir])
+        XCTAssertEqual(offenders.compactMap { SourceTree.Hit(offender: $0)?.line }, [4],
+                       "only the record-path resolve: \(offenders)")
+    }
+
     // MARK: - The unsigned holder is spelled once (P3b Task 2)
 
     /// **The one file that may spell the unsigned holder, and the one that may
