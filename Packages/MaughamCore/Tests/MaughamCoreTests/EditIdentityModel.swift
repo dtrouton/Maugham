@@ -1,106 +1,287 @@
 import Foundation
 @testable import MaughamCore
 
-/// An independent model of `ParagraphEditIdentity.choose`, for the generated
-/// suite. It shares no code with `choose` or `ParagraphSpans`, and it never
-/// compares words: it carries an identity tag on every UTF-16 unit, applies
-/// the edits to the tagged units, re-splits the result with the real
-/// `ParagraphParser`, and reads each paragraph's identity off its tags.
+/// An independent model of `ParagraphEditIdentity.choose` and its `Memory`,
+/// for the generated suite. It shares no code with `choose` or
+/// `ParagraphSpans`, and it never compares words to decide who is who: it
+/// carries an identity tag on every UTF-16 unit, applies the edits to the
+/// tagged units, re-splits the result with the real `ParagraphParser`, and
+/// reads each paragraph's identity off its tags. Where `choose` keeps
+/// compact records, the model keeps whole tagged states.
 ///
-/// Conventions (the design's, with the decisions this task had to make
-/// marked DECIDED):
+/// Conventions (the design's, with the decisions marked DECIDED):
 /// 1. Every unit inside a paragraph before the delivery carries that
-///    paragraph's tag; units between paragraphs carry none.
+///    paragraph's id as its tag; units between paragraphs carry none.
 /// 2. The edits apply in order, to the tagged units, inside one delivery;
 ///    tags persist across the edits of a delivery and the text is re-split
 ///    once, at the end.
-/// 3. Inserted units carry no tag. DECIDED: a replacement of a non-empty
-///    range is the exception: its units carry the first tag among the units
-///    it replaces, so typing over a whole paragraph keeps it (spike a2), and
-///    a selection that starts in the upper paragraph keeps the upper one
-///    (spike d1, d2).
-/// 4. Each paragraph after, in order, takes the first tag among its units
-///    that no earlier paragraph took. That makes the first half of a split
-///    keep the id, the upper paragraph of a join survive, and the first of
-///    two claimants keep an identity; no id appears twice. A paragraph with
-///    no tag left to take is new. DECIDED: a paragraph whose first tag was
-///    taken earlier takes its next untaken tag (a paragraph made of a split's
-///    tail and a whole following paragraph keeps the following paragraph's
-///    id), and a pure insertion made in front of a paragraph's words in the
-///    same delivery (`A\n\n` pasted at its start) is new, while the words
-///    keep the id.
-/// 5. A before identity no paragraph took is absorbed into the first
-///    paragraph holding one of its units (that paragraph always kept an id,
-///    by 4), or removed when none of its units survive (it is then absent
-///    from the outcome).
-/// 6. A new paragraph holding any tagged unit is a split from the identity
-///    of its first tagged unit.
-/// 7. When every edit is `.inPlace` and the paragraph count is unchanged,
-///    identity is positional: paragraph i keeps paragraph i's id.
-///    DECIDED: with a changed count, `.inPlace` edits follow 1–6.
-/// Every other act (`.undo`, `.redo`, `.paste`, `.cut`) follows 1–6 in this
-/// build.
-enum EditIdentityModel {
+/// 3. Inserted units carry no tag. DECIDED (ruled 2026-12-12): a
+///    replacement of a non-empty range carries the first tag among the
+///    units it replaces (a2, d1, d2).
+/// 4. Each paragraph after, in order, takes the first tag among its strong
+///    units that no earlier paragraph took; then each paragraph still
+///    without one takes the first untaken tag among all its units. No tag
+///    left → new. Without a burst every tag is strong and this is Task 1's
+///    rule: the first half of a split keeps the id, the upper paragraph of a
+///    join survives, the first of two claimants keeps an identity, no id
+///    appears twice. A paragraph pasted whole at another's start is new
+///    (ruled 2026-12-12).
+/// 5. A before id no paragraph took is absorbed into the first paragraph
+///    holding one of its units, when that paragraph took an id; with none of
+///    its units left it is removed (absent from the outcome).
+/// 6. A new paragraph holding any tagged unit is a split from the id of its
+///    first tagged unit.
+/// 7. All edits `.inPlace` and the paragraph count unchanged → positional.
+///    DECIDED: with a changed count `.inPlace` follows 1–6.
+/// The facts a range does not carry, on tags:
+/// 8. Undo/redo. The model keeps every state a delivery left (its units and
+///    its paragraphs' ids, so its tags), newest last, at most
+///    `Memory.undoRecordLimit` deliveries back. An undo restores the tags of
+///    the newest earlier state whose units equal the undone text, and the
+///    state it undid becomes the redo; a redo restores the tags of the state
+///    the last undo left; with no such state, `.staleBaseline`. An ordinary
+///    delivery clears redo. Slots are that state's ids (`.returned` for ids
+///    not in `before`); a before id gone is absorbed into the paragraph its
+///    units now stand in; there are no splits; an undo or redo ends the
+///    burst. A delivery mixing undo or redo with other acts is
+///    `.unsupportedAct`.
+/// 9. Cut. A delivery that is one `.cut(token:)` edit parks, under the
+///    token, the ids and texts of the paragraphs whose units it removed
+///    entirely. The first delivery with a `.paste(token:)` edit of that
+///    token takes the parked list (matched or not): each paragraph of the
+///    pasted text, in order, whose text is a parked paragraph's (first
+///    unused) gets that id as a strong tag on its units, unless the id is in
+///    `before`. At most `Memory.cutLimit` tokens, oldest dropped.
+/// 10. Held line. A delivery that is one `.typing` edit with an empty
+///    replacement whose range is exactly a before paragraph's units parks
+///    that id at the edit's offset. The next delivery always unparks it; if
+///    its first edit is a `.typing` or `.paste` insertion of text exactly at
+///    that offset, the inserted units carry the id as a strong tag (unless it
+///    is in `before`). `release` unparks it.
+/// 11. Burst. `noteBurstStart(text:)` marks every unit pre-burst; a unit
+///    inserted while the burst runs is burst-typed, and stays so through
+///    later deliveries until `noteBurstEnd`. A burst-typed unit's tag is
+///    weak; an inherited tag (3) is weak while a burst runs. DECIDED: the
+///    lead's "burst-typed ones have none" holds for the split decision only:
+///    a weak tag still lets a paragraph made only of burst text keep its id
+///    from keystroke to keystroke (b3 typed in one burst), and gives way only
+///    to a paragraph holding the same id's pre-burst units (b4).
+/// 12. A failed delivery and `reseed` forget all of 8–11; so does a delivery
+///    whose text or ids are not the state the last one left.
+struct EditIdentityModel {
     typealias Paragraph = ParagraphEditIdentity.Paragraph
     typealias Outcome = ParagraphEditIdentity.Outcome
+    typealias Reason = IdentityFallback.Reason
 
-    /// The outcome the conventions give, or nil when the input is not one
-    /// the model reads (the paragraphs before do not match the text, or an
-    /// edit does not fit, or the edits do not reproduce `afterText`).
+    struct State {
+        var units: [UInt16]
+        /// The paragraphs' ids; nil for one minted after this state was
+        /// left (filled from the next delivery's `before`).
+        var ids: [String?]
+    }
+    struct Tag: Equatable {
+        var id: String
+        var weak: Bool
+    }
+
+    var history: [State] = []
+    var redo: [State] = []
+    var cuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
+    var held: (id: String, position: Int)?
+    var burstTyped: [Bool]?
+
+    // MARK: - the Task 1 surface: one delivery, no memory
+
     static func expected(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
                          afterText: String, held: Bool) -> Outcome? {
+        var model = EditIdentityModel()
+        return try? model.deliver(before: before, beforeText: beforeText, edits: edits,
+                                  afterText: afterText, heldBlanks: held).get()
+    }
+
+    // MARK: - the memory's calls
+
+    mutating func reseed() { self = EditIdentityModel() }
+    mutating func noteBurstStart(text: String) { burstTyped = [Bool](repeating: false, count: text.utf16.count) }
+    mutating func noteBurstEnd() { burstTyped = nil }
+    mutating func release() { held = nil }
+
+    // MARK: - one delivery
+
+    mutating func deliver(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
+                          afterText: String, heldBlanks: Bool) -> Result<Outcome, Reason> {
+        let result = deliverOrFail(before: before, beforeText: beforeText, edits: edits,
+                                   afterText: afterText, heldBlanks: heldBlanks)
+        if case .failure = result { self = EditIdentityModel() }
+        return result
+    }
+
+    private mutating func deliverOrFail(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
+                                        afterText: String, heldBlanks: Bool) -> Result<Outcome, Reason> {
         var units = Array(beforeText.utf16)
-        guard let beforeRanges = locate(ParagraphParser.parse(beforeText, preservesHeldBlankLines: held).map(\.text),
-                                        in: units),
-              beforeRanges.count == before.count else { return nil }
-        for (k, r) in beforeRanges.enumerated() where Array(units[r]) != Array(before[k].text.utf16) { return nil }
+        let beforeIds = before.map(\.id)
+        if var top = history.last {
+            if top.units == units, top.ids.count == beforeIds.count,
+               zip(top.ids, beforeIds).allSatisfy({ $0 == nil || $0 == $1 }) {
+                top.ids = beforeIds
+                history[history.count - 1] = top
+            } else {
+                self = EditIdentityModel()
+            }
+        }
+        guard let beforeRanges = Self.locate(ParagraphParser.parse(beforeText, preservesHeldBlankLines: heldBlanks)
+                                                .map(\.text), in: units),
+              beforeRanges.count == before.count else { return .failure(.staleBaseline) }
+        for (k, r) in beforeRanges.enumerated() where Array(units[r]) != Array(before[k].text.utf16) {
+            return .failure(.staleBaseline)
+        }
+        guard !edits.isEmpty else {
+            return units == Array(afterText.utf16)
+                ? .success(Outcome(slots: beforeIds.map { .kept($0) }, absorbed: [], split: []))
+                : .failure(.noReport)
+        }
+        let undoing = edits.contains { $0.act == .undo }, redoing = edits.contains { $0.act == .redo }
+        if undoing || redoing {
+            guard !(undoing && redoing), edits.allSatisfy({ $0.act == (undoing ? .undo : .redo) }) else {
+                return .failure(.unsupportedAct)
+            }
+            burstTyped = nil
+        }
+        if let flags = burstTyped, flags.count != units.count { burstTyped = nil }
+        if history.isEmpty { history = [State(units: units, ids: beforeIds)] }
+        let bursting = burstTyped != nil
+        let parked = held
+        held = nil
+        let inBefore = Set(beforeIds)
 
-        var tags = [Int?](repeating: nil, count: units.count)
-        for (k, r) in beforeRanges.enumerated() { for u in r { tags[u] = k } }
-
-        for edit in edits {
+        var tags = [Tag?](repeating: nil, count: units.count)
+        for (k, r) in beforeRanges.enumerated() {
+            for u in r { tags[u] = Tag(id: before[k].id, weak: burstTyped?[u] ?? false) }
+        }
+        var flags = burstTyped
+        for (k, edit) in edits.enumerated() {
             guard edit.range.lowerBound >= 0, edit.range.upperBound <= units.count,
-                  edit.range.lowerBound <= edit.range.upperBound else { return nil }
-            let inherited = tags[edit.range].first { $0 != nil } ?? nil
+                  edit.range.lowerBound <= edit.range.upperBound else { return .failure(.inconsistent) }
             let inserted = Array(edit.replacement.utf16)
+            let inherited = tags[edit.range].compactMap { $0 }.first.map { Tag(id: $0.id, weak: bursting) }
+            var insertedTags = [Tag?](repeating: inherited, count: inserted.count)
+            var takesHeld = edit.act == .typing
+            if case .paste = edit.act { takesHeld = true }
+            if k == 0, let parked, takesHeld, edit.range.isEmpty, edit.range.lowerBound == parked.position,
+               !inserted.isEmpty, !inBefore.contains(parked.id) {
+                insertedTags = [Tag?](repeating: Tag(id: parked.id, weak: false), count: inserted.count)
+            }
+            if case .paste(let token?) = edit.act, let i = cuts.firstIndex(where: { $0.token == token }) {
+                var pool = cuts.remove(at: i).paragraphs
+                let texts = ParagraphParser.parse(edit.replacement, preservesHeldBlankLines: heldBlanks).map(\.text)
+                if let ranges = Self.locate(texts, in: inserted) {
+                    for (text, r) in zip(texts, ranges) {
+                        guard let m = pool.firstIndex(where: { Array($0.text.utf16) == Array(text.utf16) }) else { continue }
+                        let id = pool.remove(at: m).id
+                        guard !inBefore.contains(id) else { continue }
+                        for u in r { insertedTags[u] = Tag(id: id, weak: false) }
+                    }
+                }
+            }
             units.replaceSubrange(edit.range, with: inserted)
-            tags.replaceSubrange(edit.range, with: [Int?](repeating: inherited, count: inserted.count))
+            tags.replaceSubrange(edit.range, with: insertedTags)
+            flags?.replaceSubrange(edit.range, with: [Bool](repeating: true, count: inserted.count))
         }
-        guard units == Array(afterText.utf16) else { return nil }
+        guard units == Array(afterText.utf16) else { return .failure(.inconsistent) }
+        let afterTexts = ParagraphParser.parse(afterText, preservesHeldBlankLines: heldBlanks).map(\.text)
+        guard let afterRanges = Self.locate(afterTexts, in: units) else { return .failure(.parserDisagrees) }
 
-        let afterTexts = ParagraphParser.parse(afterText, preservesHeldBlankLines: held).map(\.text)
-        guard let afterRanges = locate(afterTexts, in: units) else { return nil }
-
-        if !edits.isEmpty, edits.allSatisfy({ $0.act == .inPlace }), afterRanges.count == before.count {
-            return Outcome(slots: before.map { .kept($0.id) }, absorbed: [], split: [])
+        if undoing || redoing {
+            let restored: State
+            if undoing {
+                guard history.count >= 2,
+                      let k = history.indices.dropLast().last(where: { history[$0].units == units })
+                else { return .failure(.staleBaseline) }
+                restored = history[k]
+                redo.append(history.last!)
+                history.removeSubrange((k + 1)...)
+            } else {
+                guard let top = redo.last, top.units == units else { return .failure(.staleBaseline) }
+                restored = top
+                redo.removeLast()
+                history.append(top)
+            }
+            let ids = restored.ids.compactMap { $0 }
+            guard ids.count == afterRanges.count, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
+            var absorbed: [ParagraphEditIdentity.Join] = []
+            for id in beforeIds where !ids.contains(id) {
+                guard let j = afterRanges.firstIndex(where: { r in tags[r].contains { $0?.id == id } }) else { continue }
+                absorbed.append(.init(from: id, into: ids[j]))
+            }
+            trim()
+            return .success(Outcome(slots: ids.map { inBefore.contains($0) ? .kept($0) : .returned($0) },
+                                    absorbed: absorbed, split: []))
         }
 
-        var taken = Set<Int>()
-        var owner: [Int?] = []
-        var firstTag: [Int?] = []
-        var holds: [Set<Int>] = []
+        burstTyped = flags
+        func leave(_ ids: [String?], _ outcome: Outcome) -> Result<Outcome, Reason> {
+            redo.removeAll()
+            history.append(State(units: units, ids: ids))
+            trim()
+            return .success(outcome)
+        }
+        if edits.allSatisfy({ $0.act == .inPlace }), afterRanges.count == before.count {
+            return leave(beforeIds, Outcome(slots: beforeIds.map { .kept($0) }, absorbed: [], split: []))
+        }
+
+        var strong: [[String]] = [], all: [[String]] = []
         for r in afterRanges {
-            var ordered: [Int] = []
-            var seen = Set<Int>()
-            for u in r { if let t = tags[u], !seen.contains(t) { seen.insert(t); ordered.append(t) } }
-            let claim = ordered.first { !taken.contains($0) }
-            if let claim { taken.insert(claim) }
-            owner.append(claim)
-            firstTag.append(ordered.first)
-            holds.append(seen)
+            var s: [String] = [], a: [String] = []
+            for t in tags[r].compactMap({ $0 }) {
+                if !a.contains(t.id) { a.append(t.id) }
+                if !t.weak, !s.contains(t.id) { s.append(t.id) }
+            }
+            strong.append(s)
+            all.append(a)
         }
-        let slots: [ParagraphEditIdentity.Slot] = owner.map { $0.map { .kept(before[$0].id) } ?? .new }
+        var taken = Set<String>()
+        var owner = [String?](repeating: nil, count: afterRanges.count)
+        for j in afterRanges.indices {
+            if let id = strong[j].first(where: { !taken.contains($0) }) { owner[j] = id; taken.insert(id) }
+        }
+        for j in afterRanges.indices where owner[j] == nil {
+            if let id = all[j].first(where: { !taken.contains($0) }) { owner[j] = id; taken.insert(id) }
+        }
+        let slots: [ParagraphEditIdentity.Slot] = owner.map { id in
+            guard let id else { return .new }
+            return inBefore.contains(id) ? .kept(id) : .returned(id)
+        }
         var absorbed: [ParagraphEditIdentity.Join] = []
-        for k in before.indices where !taken.contains(k) {
-            guard let j = holds.firstIndex(where: { $0.contains(k) }) else { continue }
-            guard let into = owner[j] else { return nil }   // convention 4 says this cannot happen
-            absorbed.append(.init(from: before[k].id, into: before[into].id))
+        for id in beforeIds where !taken.contains(id) {
+            guard let j = all.firstIndex(where: { $0.contains(id) }), let into = owner[j] else { continue }
+            absorbed.append(.init(from: id, into: into))
         }
         var split: [ParagraphEditIdentity.Split] = []
         for j in afterRanges.indices where owner[j] == nil {
-            if let t = firstTag[j] { split.append(.init(from: before[t].id, newIndex: j)) }
+            if let first = all[j].first { split.append(.init(from: first, newIndex: j)) }
         }
-        return Outcome(slots: slots, absorbed: absorbed, split: split)
+
+        if edits.count == 1 {
+            let r = edits[0].range
+            if case .cut(let token) = edits[0].act {
+                cuts.removeAll { $0.token == token }
+                let whole = beforeRanges.indices.filter {
+                    beforeRanges[$0].lowerBound >= r.lowerBound && beforeRanges[$0].upperBound <= r.upperBound
+                }
+                if !whole.isEmpty { cuts.append((token, whole.map { (before[$0].id, before[$0].text) })) }
+                if cuts.count > ParagraphEditIdentity.Memory.cutLimit { cuts.removeFirst() }
+            }
+            if edits[0].act == .typing, edits[0].replacement.isEmpty,
+               let k = beforeRanges.firstIndex(of: r), !taken.contains(before[k].id) {
+                held = (before[k].id, r.lowerBound)
+            }
+        }
+        return leave(owner, Outcome(slots: slots, absorbed: absorbed, split: split))
+    }
+
+    private mutating func trim() {
+        let limit = ParagraphEditIdentity.Memory.undoRecordLimit + 1
+        if history.count > limit { history.removeFirst(history.count - limit) }
     }
 
     /// Each paragraph's units, found in order: the first occurrence of its

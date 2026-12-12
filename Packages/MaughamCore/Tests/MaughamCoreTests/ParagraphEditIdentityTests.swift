@@ -294,3 +294,377 @@ final class ParagraphEditIdentityTests: XCTestCase {
                                                           memory: &memory).get())
     }
 }
+
+// MARK: - Memory (Task 2): the facts a range alone does not carry
+
+extension ParagraphEditIdentityTests {
+
+    /// A document under edit with one `Memory` across deliveries, as the
+    /// editor keeps one. Each delivery returns the result; new paragraphs
+    /// get fresh ids.
+    struct MemoryRun {
+        var run: Run
+        var memory = ParagraphEditIdentity.Memory()
+        var results: [Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason>] = []
+
+        init(_ paragraphs: [String], held: Bool = false) {
+            run = Run(paragraphs, held: held)
+        }
+        var text: String { run.text }
+        var labels: [String] { run.labels }
+        var last: ParagraphEditIdentity.Outcome? { try? results.last?.get() }
+
+        @discardableResult
+        mutating func deliver(_ edits: [CommittedEdit]) -> Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason> {
+            var units = Array(run.text.utf16)
+            for e in edits { units.replaceSubrange(e.range, with: Array(e.replacement.utf16)) }
+            let after = String(decoding: units, as: UTF16.self)
+            let result = ParagraphEditIdentity.choose(before: run.paragraphs, beforeText: run.text, edits: edits,
+                                                      afterText: after, preservesHeldBlankLines: run.held,
+                                                      memory: &memory)
+            results.append(result)
+            let parsed = ParagraphParser.parse(after, preservesHeldBlankLines: run.held)
+            switch result {
+            case .success(let outcome):
+                run.outcomes.append(outcome)
+                run.paragraphs = zip(parsed, outcome.slots).map { p, slot in
+                    switch slot {
+                    case .kept(let id), .returned(let id): return .init(id: id, text: p.text)
+                    case .new: run.minted += 1; return .init(id: "n\(String(format: "%03d", run.minted))", text: p.text)
+                    }
+                }
+            case .failure:
+                run.paragraphs = parsed.map { p in
+                    run.minted += 1
+                    return .init(id: "f\(String(format: "%03d", run.minted))", text: p.text)
+                }
+                memory.reseed(run.paragraphs)
+            }
+            run.text = after
+            return result
+        }
+        @discardableResult
+        mutating func edit(_ range: Range<Int>, _ s: String, _ act: CommittedEdit.Act = .typing)
+            -> Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason> {
+            deliver([CommittedEdit(range: range, replacement: s, act: act)])
+        }
+        mutating func type(_ s: String, at offset: Int) {
+            var at = offset
+            for c in s { edit(at..<at, String(c)); at += String(c).utf16.count }
+        }
+        /// The editor's ⌘Z/⇧⌘Z: one proposal taking the text to `target`.
+        @discardableResult
+        mutating func undo(to target: String, act: CommittedEdit.Act = .undo)
+            -> Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason> {
+            deliver([EditIdentityGeneratedTests.diffEdit(from: run.text, to: target, act: act)!])
+        }
+        func offset(of needle: String, occurrence: Int = 1, end: Bool = false) -> Int {
+            run.offset(of: needle, occurrence: occurrence, end: end)
+        }
+        func returned(_ id: String) -> Bool { last?.slots.contains(.returned(id)) ?? false }
+    }
+
+    // f1/f2/f2b: delete a paragraph, ⌘Z, ⇧⌘Z, ⌘Z.
+    func test_f1_f2_f2b_undoAndRedoOfADeletedParagraph() {
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        let from = r.offset(of: "Charlie"), to = r.offset(of: "Delta")
+        r.edit(from..<to, "")
+        let deleted = r.text
+        XCTAssertEqual(r.labels, ["1", "2", "4", "5"])
+        r.undo(to: start)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"], "f1")
+        XCTAssertTrue(r.returned("a003"))
+        r.undo(to: deleted, act: .redo)
+        XCTAssertEqual(r.labels, ["1", "2", "4", "5"], "f2")
+        r.undo(to: start)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"], "f2b")
+        XCTAssertTrue(r.returned("a003"))
+    }
+
+    // f3: split a paragraph with Return ×2, then ⌘Z until the text is back.
+    func test_f3_undoOfASplit() {
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        let at = r.offset(of: "Bravo five", end: true)
+        r.edit(at..<at, "\n")
+        let afterOne = r.text
+        r.edit((at + 1)..<(at + 1), "\n")
+        XCTAssertEqual(r.labels, ["1", "2", "new", "3", "4", "5"])
+        r.undo(to: afterOne)
+        r.undo(to: start)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"])
+    }
+
+    // f4: Backspace joins 3 into 2; ⌘Z brings 3 back as itself.
+    func test_f4_undoOfAJoin() {
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        let at = r.offset(of: "Charlie")
+        r.edit((at - 1)..<at, "")
+        XCTAssertEqual(r.labels, ["1", "2", "4", "5"])
+        r.undo(to: start)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"])
+        XCTAssertTrue(r.returned("a003"))
+    }
+
+    // f5: typing in 1 and 4, deleting 2, then ⌘Z step by step to the start.
+    func test_f5_severalUndosAcrossDeliveries() {
+        var r = MemoryRun(Self.prose)
+        var states = [r.text]
+        var at = r.offset(of: "four", end: true)
+        for c in " abc" { r.edit(at..<at, String(c)); at += 1; states.append(r.text) }
+        at = r.offset(of: "fourteen", end: true)
+        for c in " def" { r.edit(at..<at, String(c)); at += 1; states.append(r.text) }
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        r.edit(from..<to, "")
+        XCTAssertEqual(r.labels, ["1", "3", "4", "5"])
+        for state in states.reversed() { r.undo(to: state) }
+        XCTAssertEqual(r.text, states[0])
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"])
+        XCTAssertEqual(r.results.filter { (try? $0.get()) == nil }.count, 0)
+    }
+
+    // f6: a typing run with a split in it, undone as ONE proposal.
+    func test_f6_aCoalescedRunUndoneAsOneProposal() {
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        var at = r.offset(of: "eight.", end: true)
+        for c in " and more\n\nTail." { r.edit(at..<at, String(c)); at += String(c).utf16.count }
+        XCTAssertEqual(r.labels, ["1", "2", "new", "3", "4", "5"])
+        let edit = EditIdentityGeneratedTests.diffEdit(from: r.text, to: start, act: .undo)!
+        XCTAssertEqual(edit.range.count, 16)
+        r.deliver([edit])
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"])
+        // The run's paragraph is gone with its words: removed, not absorbed.
+        XCTAssertEqual(r.last?.absorbed, [])
+        XCTAssertEqual(r.last?.slots, r.run.original.map { .kept($0) })
+    }
+
+    // a1: six CUT TO:, Backspace ×7 on the 4th, type FADE OUT: — the
+    // emptied line is held and comes back as itself.
+    func test_a1_anEmptiedLineRetypedReturns() {
+        for held in [false, true] {
+            var r = MemoryRun(Self.sixCuts, held: held)
+            var at = r.offset(of: "CUT TO:", occurrence: 4, end: true)
+            for _ in 0..<7 { r.edit((at - 1)..<at, ""); at -= 1 }
+            XCTAssertEqual(r.labels, ["1", "2", "3", "5", "6"], "held=\(held)")
+            r.type("FADE OUT:", at: at)
+            XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5", "6"], "held=\(held)")
+            XCTAssertEqual(r.run.outcomes[7].slots[3], .returned("a004"), "the first letter brings it back")
+        }
+    }
+
+    func test_aHeldLineIsDroppedByAnyOtherDeliveryAndByRelease() {
+        var r = MemoryRun(Self.sixCuts)
+        var at = r.offset(of: "CUT TO:", occurrence: 4, end: true)
+        for _ in 0..<7 { r.edit((at - 1)..<at, ""); at -= 1 }
+        let end = r.text.utf16.count
+        r.edit(end..<end, "!")            // typing elsewhere: the caret left
+        r.type("FADE OUT:", at: at)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "new", "5", "6"])
+
+        var released = MemoryRun(Self.sixCuts)
+        at = released.offset(of: "CUT TO:", occurrence: 4, end: true)
+        for _ in 0..<7 { released.edit((at - 1)..<at, ""); at -= 1 }
+        released.memory.release(reason: .caretLeft)
+        released.type("F", at: at)
+        XCTAssertEqual(released.labels, ["1", "2", "3", "new", "5", "6"])
+    }
+
+    // b4: in a burst, words typed at a paragraph's start and then split off
+    // are the new paragraph; the earlier words keep the id.
+    func test_b4_wordsTypedAtTheStartThenSplitOff() {
+        var r = MemoryRun(Self.prose)
+        r.memory.noteBurstStart(text: r.text)
+        let at = r.offset(of: "Charlie")
+        r.type("Inserted.", at: at)
+        let split = at + 9
+        r.edit(split..<split, "\n")
+        r.edit((split + 1)..<(split + 1), "\n")
+        XCTAssertEqual(r.labels, ["1", "2", "new", "3", "4", "5"])
+        XCTAssertEqual(r.run.paragraphs[2].text, "Inserted.")
+        XCTAssertEqual(r.last?.split, [.init(from: "a003", newIndex: 2)])
+        // Without the burst record the convention gives the first half the id.
+        var plain = MemoryRun(Self.prose)
+        plain.type("Inserted.", at: at)
+        plain.edit(split..<split, "\n")
+        plain.edit((split + 1)..<(split + 1), "\n")
+        XCTAssertEqual(plain.labels, ["1", "2", "3", "new", "4", "5"])
+    }
+
+    func test_b3_aNewParagraphTypedInABurstKeepsItsIdAcrossKeystrokes() {
+        var r = MemoryRun(Self.prose)
+        r.memory.noteBurstStart(text: r.text)
+        let at = r.offset(of: "eight.", end: true)
+        r.edit(at..<at, "\n")
+        r.edit((at + 1)..<(at + 1), "\n")
+        r.type("New words.", at: at + 2)
+        XCTAssertEqual(r.labels, ["1", "2", "new", "3", "4", "5"])
+        XCTAssertEqual(r.run.paragraphs[2].id, "n001")
+    }
+
+    // e1: cut paragraph 2 with a one-use token, paste it before 5.
+    func test_e1_aCutAndPasteMovesTheParagraph() {
+        var r = MemoryRun(Self.prose)
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        let clip = (r.text as NSString).substring(with: NSRange(location: from, length: to - from))
+        r.edit(from..<to, "", .cut(token: "cut-1"))
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, clip, .paste(token: "cut-1"))
+        XCTAssertEqual(r.labels, ["1", "3", "4", "2", "5"])
+        XCTAssertTrue(r.returned("a002"))
+    }
+
+    // e2: cut, type elsewhere, then paste.
+    func test_e2_aCutThenTypingElsewhereThenPaste() {
+        var r = MemoryRun(Self.prose)
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        let clip = (r.text as NSString).substring(with: NSRange(location: from, length: to - from))
+        r.edit(from..<to, "", .cut(token: "cut-1"))
+        r.type(" more", at: r.offset(of: "four", end: true))
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, clip, .paste(token: "cut-1"))
+        XCTAssertEqual(r.labels, ["1", "3", "4", "2", "5"])
+    }
+
+    // e3: the same clipboard pasted twice: the first is the move, the
+    // second a copy.
+    func test_e3_pasteTwice() {
+        var r = MemoryRun(Self.prose)
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        let clip = (r.text as NSString).substring(with: NSRange(location: from, length: to - from))
+        r.edit(from..<to, "", .cut(token: "cut-1"))
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, clip, .paste(token: "cut-1"))
+        r.edit(0..<0, clip, .paste(token: "cut-1"))
+        XCTAssertEqual(r.labels, ["new", "1", "3", "4", "2", "5"])
+    }
+
+    func test_aSecondPasteOfACutIsACopy() {
+        var r = MemoryRun(Self.sixCuts)
+        let from = r.offset(of: "CUT TO:", occurrence: 2), to = r.offset(of: "CUT TO:", occurrence: 3)
+        r.edit(from..<to, "", .cut(token: "t"))
+        let end = r.text.utf16.count
+        r.edit(end..<end, "\n\nCUT TO:", .paste(token: "t"))
+        XCTAssertEqual(r.labels, ["1", "3", "4", "5", "6", "2"])
+        r.edit(0..<0, "CUT TO:\n\n", .paste(token: "t"))
+        XCTAssertEqual(r.labels, ["new", "1", "3", "4", "5", "6", "2"])
+        XCTAssertEqual(r.last?.split, [])
+        // A paste with no token, or another token, is a copy too.
+        r.edit(0..<0, "CUT TO:\n\n", .paste(token: nil))
+        XCTAssertEqual(r.labels.first, "new")
+    }
+
+    func test_reseedForgetsEverything() {
+        var r = MemoryRun(Self.sixCuts)
+        // An undo record, a cut marker, a held line and a burst, all live.
+        let start = r.text
+        let from = r.offset(of: "CUT TO:", occurrence: 2), to = r.offset(of: "CUT TO:", occurrence: 3)
+        r.edit(from..<to, "", .cut(token: "t"))
+        var at = r.offset(of: "CUT TO:", occurrence: 3, end: true)
+        for _ in 0..<7 { r.edit((at - 1)..<at, ""); at -= 1 }
+        r.memory.noteBurstStart(text: r.text)
+        r.memory.reseed(r.run.paragraphs)
+        // The held line: retyping is new.
+        r.type("F", at: at)
+        XCTAssertEqual(r.run.outcomes.last?.slots.filter { $0 == .new }.count, 1)
+        // The cut: its paste is a copy.
+        r.edit(0..<0, "CUT TO:\n\n", .paste(token: "t"))
+        XCTAssertEqual(r.labels.first, "new")
+        // The burst: typing at a start then splitting gives the convention.
+        let c = r.offset(of: "F")
+        let fId = r.run.paragraphs.first { $0.text == "F" }!.id
+        r.memory.noteBurstStart(text: r.text)
+        r.memory.reseed(r.run.paragraphs)
+        r.type("X", at: c)
+        r.edit((c + 1)..<(c + 1), "\n\n")
+        XCTAssertEqual(r.run.paragraphs.first { $0.text == "X" }?.id, fId, "the first half keeps the id")
+        // The undo memory: nothing to go back to.
+        r.memory.reseed(r.run.paragraphs)
+        XCTAssertEqual(r.undo(to: start), .failure(.staleBaseline))
+    }
+
+    // Review focus 2: ⌘Z after a merge that kept the undo stack returns a
+    // text no delivery produced.
+    func test_undoAfterAChangeOutsideTheDoorFallsBackAsStale() {
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        let from = r.offset(of: "Charlie"), to = r.offset(of: "Delta")
+        r.edit(from..<to, "")
+        // A merge changes paragraph 1 underneath; the door reseeds.
+        r.run.text = r.text.replacingOccurrences(of: "Alpha", with: "Alpha!")
+        r.run.paragraphs[0].text = "Alpha! one two three four."
+        r.memory.reseed(r.run.paragraphs)
+        // The editor's kept stack undoes the deletion on top of the merge.
+        let inverse = EditIdentityGeneratedTests.diffEdit(from: start.replacingOccurrences(of: "Charlie nine ten eleven twelve.\n\n", with: ""),
+                                                          to: start, act: .undo)!
+        let shifted = CommittedEdit(range: (inverse.range.lowerBound + 1)..<(inverse.range.upperBound + 1),
+                                    replacement: inverse.replacement, act: .undo)
+        XCTAssertEqual(r.deliver([shifted]), .failure(.staleBaseline))
+        // Even without the reseed, the length check notices the change.
+        var s = MemoryRun(Self.prose)
+        s.edit(from..<to, "")
+        s.run.text = s.text.replacingOccurrences(of: "Alpha", with: "Alpha!")
+        s.run.paragraphs[0].text = "Alpha! one two three four."
+        XCTAssertEqual(s.deliver([shifted]), .failure(.staleBaseline))
+    }
+
+    func test_anUndoMixedWithTypingIsUnsupported() {
+        var r = MemoryRun(Self.prose)
+        r.edit(0..<0, "x")
+        XCTAssertEqual(r.deliver([CommittedEdit(range: 0..<1, replacement: "", act: .undo),
+                                  CommittedEdit(range: 0..<0, replacement: "y", act: .typing)]),
+                       .failure(.unsupportedAct))
+    }
+
+    func test_aRedoWithNothingUndoneFallsBack() {
+        var r = MemoryRun(Self.prose)
+        r.edit(0..<0, "x")
+        XCTAssertEqual(r.deliver([CommittedEdit(range: 0..<1, replacement: "", act: .redo)]), .failure(.staleBaseline))
+    }
+
+    // The undo bound: an undo reaching past the oldest record kept falls
+    // back; one within it returns.
+    func test_anUndoPastTheBoundFallsBackAndOneWithinItReturns() {
+        let limit = ParagraphEditIdentity.Memory.undoRecordLimit
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        var at = r.offset(of: "eight.", end: true)
+        var states: [String] = []
+        for _ in 0..<(limit + 5) { states.append(r.text); r.edit(at..<at, "z"); at += 1 }
+        var within = r
+        within.undo(to: states[states.count - 10])
+        XCTAssertNoThrow(try within.results.last!.get())
+        XCTAssertEqual(r.undo(to: start), .failure(.staleBaseline))
+    }
+
+    func test_aBurstPastItsRangeLimitFallsBackUntilItEnds() {
+        let limit = ParagraphEditIdentity.Memory.burstRangeLimit
+        var r = MemoryRun([String(repeating: "ab", count: limit + 2)])
+        r.memory.noteBurstStart(text: r.text)
+        // One run fewer than the limit, then insertions that each land
+        // between two pre-burst characters, so no two runs merge.
+        r.memory.burst?.typed = (0..<(limit - 1)).map { (2 * $0 + 1)..<(2 * $0 + 2) }
+        XCTAssertNoThrow(try r.edit((2 * limit + 1)..<(2 * limit + 1), "x").get())
+        XCTAssertNoThrow(try r.edit((2 * limit + 3)..<(2 * limit + 3), "x").get())
+        XCTAssertEqual(r.memory.burst?.overflowed, true)
+        XCTAssertEqual(r.edit(0..<0, "y"), .failure(.staleBaseline))
+        r.memory.noteBurstStart(text: r.text)
+        XCTAssertNoThrow(try r.edit(0..<0, "y").get())
+    }
+
+    // A returned id is never one already on the page.
+    func test_aCutPastedAfterItsUndoIsACopy() {
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        let clip = (r.text as NSString).substring(with: NSRange(location: from, length: to - from))
+        r.edit(from..<to, "", .cut(token: "cut-1"))
+        r.undo(to: start)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"])
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, clip, .paste(token: "cut-1"))
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "new", "5"])
+    }
+}

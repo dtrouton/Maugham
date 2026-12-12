@@ -272,3 +272,365 @@ final class EditIdentityGeneratedTests: XCTestCase {
         return (0xD800...0xDBFF).contains(units[offset]) ? offset + 2 : offset + 1
     }
 }
+
+// MARK: - Sessions with memory (Task 2)
+
+/// Generated sessions in which one `Memory` lives across deliveries, as the
+/// editor's does: undo/redo chains (several in a row, and coalesced typing
+/// runs undone as one proposal), cut → other edits → paste, paste twice,
+/// a line emptied and retyped, typing at a paragraph's start then splitting
+/// it off in a burst, `reseed` at random points (sometimes with the
+/// editor's undo stack kept, as `applyExternalText(preserveUndoStack:)`
+/// does), `release` and burst starts and ends at random. `choose` must equal
+/// the stateful `EditIdentityModel` at every delivery, success or failure,
+/// and every success must keep ids unique with every `.returned` id absent
+/// from `before`.
+extension EditIdentityGeneratedTests {
+
+    enum SessionAct: String, CaseIterable {
+        case ordinary, undo, redo, cutPaste, pasteTwice, emptyRetype, typeAtStartThenSplit, reseed
+    }
+
+    /// The editor side of a session: the text, its ids, the editor's own
+    /// undo and redo stacks (groups of whole texts, as NSUndoManager undoes
+    /// a group to the text before it), and the memory and model under test.
+    struct Session {
+        var doc: Doc
+        let held: Bool
+        var memory = ParagraphEditIdentity.Memory()
+        var model = EditIdentityModel()
+        var undoGroups: [(base: String, after: String, deliveries: Int, epoch: Int)] = []
+        var redoGroups: [(base: String, after: String, deliveries: Int, epoch: Int)] = []
+        /// Bumped whenever the memory is reseeded (a fallback, a change
+        /// outside the door, a fresh document): a group made within the
+        /// current epoch, undone or redone in order, must never fall back.
+        var epoch = 0
+        var recordsInEpoch = 0
+        var lastWasTyping = false
+        var counts: [String: Int] = [:]
+        var deliveries = 0
+        var failures: [IdentityFallback.Reason: Int] = [:]
+        var returnedBy: [String: Int] = [:]
+        var problem: String?
+
+        mutating func count(_ key: String) { counts[key, default: 0] += 1 }
+
+        /// One delivery through both `choose` and the model.
+        @discardableResult
+        mutating func deliver(_ edits: [CommittedEdit], label: String, group: Bool = true,
+                              coalesce: Bool = false) -> Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason>? {
+            guard problem == nil else { return nil }
+            let startEpoch = epoch
+            let beforeText = doc.text
+            var units = Array(beforeText.utf16)
+            for e in edits {
+                guard e.range.lowerBound >= 0, e.range.upperBound <= units.count else { return nil }
+                units.replaceSubrange(e.range, with: Array(e.replacement.utf16))
+            }
+            let afterText = String(decoding: units, as: UTF16.self)
+            guard Array(afterText.utf16) == units else { return nil }   // never split a surrogate pair
+            let modelResult = model.deliver(before: doc.paragraphs, beforeText: beforeText, edits: edits,
+                                            afterText: afterText, heldBlanks: held)
+            let got = ParagraphEditIdentity.choose(before: doc.paragraphs, beforeText: beforeText, edits: edits,
+                                                   afterText: afterText, preservesHeldBlankLines: held,
+                                                   memory: &memory)
+            deliveries += 1
+            if got != modelResult {
+                problem = "choose ≠ model at \(label): before=\(beforeText.debugDescription) ids=\(doc.paragraphs.map(\.id)) edits=\(edits)\n got \(got)\n want \(modelResult)"
+                return got
+            }
+            switch got {
+            case .success(let outcome):
+                let beforeIds = Set(doc.paragraphs.map(\.id))
+                var seen = Set<String>()
+                for slot in outcome.slots {
+                    switch slot {
+                    case .kept(let id):
+                        if !seen.insert(id).inserted { problem = "id twice at \(label)" }
+                        if !beforeIds.contains(id) { problem = "kept id not in before at \(label)" }
+                    case .returned(let id):
+                        if !seen.insert(id).inserted { problem = "id twice at \(label)" }
+                        if beforeIds.contains(id) { problem = "returned id \(id) is in before at \(label)" }
+                        returnedBy[label, default: 0] += 1
+                    case .new: break
+                    }
+                }
+                doc = doc.advanced(to: afterText, by: outcome, held: held)
+            case .failure(let reason):
+                failures[reason, default: 0] += 1
+                // The door's fallback: fresh ids, and the memory reseeded.
+                let parsed = ParagraphParser.parse(afterText, preservesHeldBlankLines: held)
+                doc.text = afterText
+                doc.paragraphs = parsed.map { p in
+                    doc.mintCounter += 1
+                    return .init(id: Doc.id(doc.mintCounter), text: p.text)
+                }
+                memory.reseed(doc.paragraphs)
+                model.reseed()
+                epoch += 1
+                recordsInEpoch = 0
+                lastWasTyping = false
+            }
+            if group, case .success = got { recordsInEpoch += 1 }
+            if group {
+                redoGroups.removeAll()
+                if coalesce, lastWasTyping, let last = undoGroups.last, last.after == beforeText, last.epoch == startEpoch {
+                    undoGroups[undoGroups.count - 1].after = afterText
+                    undoGroups[undoGroups.count - 1].deliveries += 1
+                } else {
+                    undoGroups.append((beforeText, afterText, 1, startEpoch))
+                }
+            }
+            return got
+        }
+
+        mutating func type(_ s: String, at offset: Int, label: String, coalesce: Bool) {
+            var at = offset
+            for c in s {
+                let piece = String(c)
+                deliver([CommittedEdit(range: at..<at, replacement: piece, act: .typing)], label: label,
+                        coalesce: coalesce)
+                lastWasTyping = coalesce
+                at += piece.utf16.count
+            }
+        }
+
+        var ranges: [Range<Int>] {
+            EditIdentityModel.locate(doc.paragraphs.map(\.text), in: Array(doc.text.utf16)) ?? []
+        }
+    }
+
+    /// The one edit taking `from` to `to`: common prefix and suffix cut
+    /// away, never splitting a surrogate pair.
+    static func diffEdit(from: String, to: String, act: CommittedEdit.Act) -> CommittedEdit? {
+        let a = Array(from.utf16), b = Array(to.utf16)
+        guard a != b else { return nil }
+        var p = 0
+        while p < a.count, p < b.count, a[p] == b[p] { p += 1 }
+        var s = 0
+        while s < a.count - p, s < b.count - p, a[a.count - 1 - s] == b[b.count - 1 - s] { s += 1 }
+        func isLow(_ u: UInt16) -> Bool { (0xDC00...0xDFFF).contains(u) }
+        while p > 0, (p < a.count && isLow(a[p])) || (p < b.count && isLow(b[p])) { p -= 1 }
+        while s > 0, (isLow(a[a.count - s])) || (isLow(b[b.count - s])) { s -= 1 }
+        return CommittedEdit(range: p..<(a.count - s),
+                             replacement: String(decoding: b[p..<(b.count - s)], as: UTF16.self), act: act)
+    }
+
+    func test_chooseWithMemoryEqualsTheModelOverGeneratedSessions() {
+        let started = Date()
+        var counts: [String: Int] = [:]
+        var failures: [IdentityFallback.Reason: Int] = [:]
+        var returnedBy: [String: Int] = [:]
+        var deliveries = 0
+        for held in [false, true] {
+            for seed in 0..<50 {
+                var rng = SplitMix64(seed: 0x7A5C_2000 &+ UInt64(seed) &* 104_729 &+ (held ? 1 : 0))
+                var session = Session(doc: Self.freshDocument(&rng, held: held), held: held)
+                for _ in 0..<60 {
+                    if session.doc.paragraphs.count < 3 || session.doc.paragraphs.count > 14 {
+                        session.doc = Self.freshDocument(&rng, held: held)
+                        session.memory.reseed(session.doc.paragraphs)
+                        session.model.reseed()
+                        session.undoGroups = []; session.redoGroups = []
+                        session.epoch += 1; session.recordsInEpoch = 0; session.lastWasTyping = false
+                    }
+                    Self.sessionStep(&session, &rng)
+                    if let problem = session.problem {
+                        XCTFail("seed=\(seed) held=\(held): \(problem)"); return
+                    }
+                }
+                deliveries += session.deliveries
+                counts.merge(session.counts, uniquingKeysWith: +)
+                failures.merge(session.failures, uniquingKeysWith: +)
+                returnedBy.merge(session.returnedBy, uniquingKeysWith: +)
+            }
+        }
+        let required = [
+            "undo×1", "undo×2", "undo×3", "redo×1", "redo×2", "undo of a coalesced run",
+            "cutPaste@start", "cutPaste@middle", "cutPaste@end", "cutPaste after other edits",
+            "pasteTwice", "emptyRetype@start", "emptyRetype@middle", "emptyRetype@end",
+            "typeAtStartThenSplit@start", "typeAtStartThenSplit@middle", "typeAtStartThenSplit@end",
+            "reseed keeping the undo stack", "reseed clearing the undo stack", "undo after reseed",
+            "release", "burstStart", "burstEnd", "undo within the memory",
+        ] + Act.allCases.flatMap { a in Position.allCases.map { "\(a.rawValue)@\($0.rawValue)" } }
+        for key in required { XCTAssertGreaterThan(counts[key, default: 0], 0, "\(key) never ran") }
+        for label in ["undo", "redo", "paste", "retype"] {
+            XCTAssertGreaterThan(returnedBy[label, default: 0], 0, "no paragraph ever came back by \(label)")
+        }
+        XCTAssertGreaterThan(failures[.staleBaseline, default: 0], 0, "no undo ever fell back as stale")
+        XCTAssertGreaterThan(deliveries, 5000)
+        let summary = required.map { "\($0)=\(counts[$0, default: 0])" }.joined(separator: " ")
+        print("EditIdentitySessions: \(deliveries) deliveries in \(String(format: "%.2f", Date().timeIntervalSince(started))) s; returned by \(returnedBy); fallbacks \(failures); \(summary)")
+    }
+
+    static func sessionStep(_ s: inout Session, _ rng: inout SplitMix64) {
+        func roll(_ n: UInt64) -> Int { Int(rng.next() % n) }
+        // The burst and the held line come and go at random, as the
+        // settle and the caret do.
+        if roll(12) == 0 {
+            if roll(2) == 0 {
+                s.memory.noteBurstStart(text: s.doc.text); s.model.noteBurstStart(text: s.doc.text); s.count("burstStart")
+            } else {
+                s.memory.noteBurstEnd(); s.model.noteBurstEnd(); s.count("burstEnd")
+            }
+        }
+        if roll(15) == 0 {
+            s.memory.release(reason: .caretLeft); s.model.release(); s.count("release")
+        }
+        let act = SessionAct.allCases[[0, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7][roll(12)]]
+        let position = Position.allCases[roll(3)]
+        let ranges = s.ranges
+        guard !ranges.isEmpty else { return }
+        let p = roll(UInt64(ranges.count))
+        switch act {
+        case .ordinary:
+            let ordinary = Act.allCases[roll(UInt64(Act.allCases.count))]
+            let deliveries = deliveries(act: ordinary, position: position, doc: s.doc, rng: &rng)
+            guard !deliveries.isEmpty else { return }
+            s.count("\(ordinary.rawValue)@\(position.rawValue)")
+            let typing = ordinary == .type || ordinary == .deleteBack || ordinary == .return1
+            for edits in deliveries { s.deliver(edits, label: "ordinary", coalesce: typing && roll(2) == 0) }
+            s.lastWasTyping = typing
+        case .undo:
+            let n = 1 + roll(3)
+            var done = 0
+            for _ in 0..<n {
+                guard let group = s.undoGroups.popLast() else { break }
+                let edit: CommittedEdit?
+                if group.after == s.doc.text {
+                    edit = diffEdit(from: group.after, to: group.base, act: .undo)
+                } else if let inverse = diffEdit(from: group.after, to: group.base, act: .undo),
+                          inverse.range.upperBound <= s.doc.text.utf16.count {
+                    edit = inverse   // the editor's stack outlived a change it never saw
+                    s.count("undo after reseed")
+                } else {
+                    edit = nil
+                }
+                s.redoGroups.append(group)
+                guard let edit else { continue }
+                if group.deliveries > 1 { s.count("undo of a coalesced run") }
+                let mustReturn = group.epoch == s.epoch && group.after == s.doc.text && s.recordsInEpoch < 200
+                let result = s.deliver([edit], label: "undo", group: false)
+                if mustReturn, case .failure(let reason)? = result {
+                    s.problem = "an undo within the memory fell back (\(reason))"
+                }
+                if mustReturn { s.count("undo within the memory") }
+                s.lastWasTyping = false
+                done += 1
+            }
+            if done > 0 { s.count("undo×\(done)") }
+        case .redo:
+            let n = 1 + roll(2)
+            var done = 0
+            for _ in 0..<n {
+                guard let group = s.redoGroups.popLast() else { break }
+                s.undoGroups.append(group)
+                guard group.base == s.doc.text, let edit = diffEdit(from: group.base, to: group.after, act: .redo)
+                else { continue }
+                let mustReturn = group.epoch == s.epoch && s.recordsInEpoch < 200
+                let result = s.deliver([edit], label: "redo", group: false)
+                if mustReturn, case .failure(let reason)? = result {
+                    s.problem = "a redo within the memory fell back (\(reason))"
+                }
+                done += 1
+            }
+            if done > 0 { s.count("redo×\(done)") }
+        case .cutPaste, .pasteTwice:
+            // Cut a whole paragraph with the blank line after it (or before
+            // it, for the last), maybe edit elsewhere, then paste it.
+            let r = ranges[p]
+            let units = Array(s.doc.text.utf16)
+            let cutRange: Range<Int>
+            if p + 1 < ranges.count { cutRange = r.lowerBound..<ranges[p + 1].lowerBound }
+            else if p > 0 { cutRange = ranges[p - 1].upperBound..<r.upperBound }
+            else { return }
+            let clip = String(decoding: units[cutRange], as: UTF16.self)
+            let token = "cut-\(s.deliveries)"
+            s.deliver([CommittedEdit(range: cutRange, replacement: "", act: .cut(token: token))], label: "cut")
+            if act == .cutPaste, roll(2) == 0 {
+                let other = Act.allCases[roll(4)]
+                for edits in deliveries(act: other, position: Position.allCases[roll(3)], doc: s.doc, rng: &rng) {
+                    s.deliver(edits, label: "ordinary")
+                }
+                s.count("cutPaste after other edits")
+            }
+            let times = act == .pasteTwice ? 2 : 1
+            for _ in 0..<times {
+                let now = s.ranges
+                guard !now.isEmpty else { return }
+                let target = now[roll(UInt64(now.count))]
+                let at: Int
+                switch position {
+                case .start: at = target.lowerBound
+                case .end: at = target.upperBound
+                case .middle: at = characterBoundary(in: s.doc.text, near: target.lowerBound + target.count / 2)
+                }
+                let text = position == .end ? "\n\n" + clip.trimmingCharacters(in: .newlines) : clip
+                s.deliver([CommittedEdit(range: at..<at, replacement: text, act: .paste(token: token))], label: "paste")
+            }
+            s.count(act == .pasteTwice ? "pasteTwice" : "cutPaste@\(position.rawValue)")
+        case .emptyRetype:
+            // Backspace from the paragraph's end until it is gone, then type
+            // where it stood: at once (start), after a release (middle), or
+            // after an edit elsewhere (end).
+            var end = ranges[p].upperBound
+            let begin = ranges[p].lowerBound
+            while end > begin {
+                let from = previousCharacter(in: s.doc.text, before: end)
+                s.deliver([CommittedEdit(range: from..<end, replacement: "", act: .typing)], label: "empty", coalesce: true)
+                end = from
+            }
+            switch position {
+            case .start: break
+            case .middle: s.memory.release(reason: .caretLeft); s.model.release()
+            case .end:
+                if let edits = deliveries(act: .type, position: .end, doc: s.doc, rng: &rng).first,
+                   let e = edits.first, e.range.lowerBound > begin {
+                    s.deliver(edits, label: "ordinary")
+                }
+            }
+            s.type("FADE OUT:", at: begin, label: "retype", coalesce: true)
+            s.count("emptyRetype@\(position.rawValue)")
+        case .typeAtStartThenSplit:
+            // b4 in a burst: words typed at a paragraph's start (or middle,
+            // or end), then Return twice.
+            let r = ranges[p]
+            let at: Int
+            switch position {
+            case .start: at = r.lowerBound
+            case .end: at = r.upperBound
+            case .middle: at = characterBoundary(in: s.doc.text, near: r.lowerBound + r.count / 2)
+            }
+            s.memory.noteBurstStart(text: s.doc.text); s.model.noteBurstStart(text: s.doc.text)
+            s.type("Inserted.", at: at, label: "burst", coalesce: true)
+            let split = at + "Inserted.".utf16.count
+            s.deliver([CommittedEdit(range: split..<split, replacement: "\n", act: .typing)], label: "burst", coalesce: true)
+            s.deliver([CommittedEdit(range: (split + 1)..<(split + 1), replacement: "\n", act: .typing)],
+                      label: "burst", coalesce: true)
+            if roll(2) == 0 { s.memory.noteBurstEnd(); s.model.noteBurstEnd() }
+            s.count("typeAtStartThenSplit@\(position.rawValue)")
+        case .reseed:
+            // A change outside the door (a merge): one character replaced,
+            // ids reminted by the fallback, the memory reseeded; the editor's
+            // undo stack kept or cleared.
+            var units = Array(s.doc.text.utf16)
+            let i = roll(UInt64(max(units.count, 1)))
+            if i < units.count, !(0xD800...0xDFFF).contains(units[i]) { units[i] = 0x2A }   // "*"
+            let text = String(decoding: units, as: UTF16.self)
+            s.doc.text = text
+            s.doc.paragraphs = ParagraphParser.parse(text, preservesHeldBlankLines: s.held).map { p in
+                s.doc.mintCounter += 1
+                return .init(id: Doc.id(s.doc.mintCounter), text: p.text)
+            }
+            s.memory.reseed(s.doc.paragraphs)
+            s.model.reseed()
+            s.epoch += 1; s.recordsInEpoch = 0; s.lastWasTyping = false
+            if roll(2) == 0 {
+                s.count("reseed keeping the undo stack")
+            } else {
+                s.undoGroups = []; s.redoGroups = []
+                s.count("reseed clearing the undo stack")
+            }
+        }
+    }
+}

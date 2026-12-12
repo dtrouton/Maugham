@@ -95,14 +95,230 @@ public enum ParagraphEditIdentity {
         }
     }
 
-    /// What earlier deliveries left for later ones (undo/redo, cut markers,
-    /// held lines). Empty in this build.
+    // MARK: - Memory
+
+    /// What earlier deliveries leave for later ones: the facts a range alone
+    /// does not carry. One per editor buffer, owned by its caller (Task 4:
+    /// the document's door). `choose` reads and writes it; it is never
+    /// shared between buffers.
+    ///
+    /// Bounds, and what happens past them (never a wrong choice): undo keeps
+    /// at most `undoRecordLimit` deliveries and `undoUnitLimit` stored units
+    /// and ids (oldest dropped first; an undo reaching past them finds no
+    /// state and falls back with `.staleBaseline`); redo keeps at most
+    /// `redoLimit` groups (oldest dropped, same fallback); at most
+    /// `cutLimit` cut markers (oldest dropped: its paste is a copy); a burst
+    /// tracks at most `burstRangeLimit` typed runs, past which every delivery
+    /// of that burst falls back with `.staleBaseline` until `noteBurstEnd()`
+    /// or `reseed`.
+    ///
+    /// Every fact below is dropped by `reseed` and by a `choose` that fails
+    /// (the caller then reseeds from the fallback's answer). A merge or
+    /// `applyExternalText` changes the text outside the door, so the caller
+    /// reseeds after it; if it forgets, the length/count check at the next
+    /// `choose` drops everything. A crash loses the memory (it is not
+    /// persisted): the next session starts from `init()`, so an undo of a
+    /// pre-crash edit falls back.
     public struct Memory: Sendable {
         public init() {}
+
+        public enum ReleaseReason: String, Sendable, CaseIterable {
+            case caretLeft
+            case burstEnded
+        }
+
+        public static let undoRecordLimit = 256
+        public static let undoUnitLimit = 1_000_000
+        public static let redoLimit = 256
+        public static let cutLimit = 16
+        public static let burstRangeLimit = 4096
+
+        /// Freshness. Created and replaced by every `choose` that succeeds
+        /// (the text length and paragraph count it left) and by `reseed`
+        /// (the count only). Read at the start of the next `choose`: a
+        /// mismatch means the text changed outside the door with no `reseed`,
+        /// and everything is dropped.
+        var expectedLength: Int?
+        var expectedCount: Int?
+
+        /// One delivery as the inverse needs it: in the text, `removedUnits`
+        /// at `textLo` became `insertedUnitCount` units; in the paragraph
+        /// order, `removedIds` at `idLo` became `insertedIdCount` paragraphs.
+        struct Record: Sendable {
+            var textLo: Int
+            var removedUnits: [UInt16]
+            var insertedUnitCount: Int
+            var idLo: Int
+            var removedIds: [String]
+            var insertedIdCount: Int
+            var size: Int { removedUnits.count + removedIds.count }
+        }
+
+        /// Undo memory. Created: a `Record` per successful ordinary delivery
+        /// (and one per redo, standing for the redone group). Ended: an undo
+        /// that returns to the state before the newest k records moves them
+        /// to `redo` as one group; the bounds drop the oldest; `reseed` and a
+        /// failed `choose` drop all. An undo whose text is no state these
+        /// records lead back to (after `applyExternalText(preserveUndoStack:)`,
+        /// past the bounds, part of a group) falls back with `.staleBaseline`.
+        var undo: [Record] = []
+        var undoSize = 0
+
+        /// A group an undo took back: from `before` (the text at `textLo`
+        /// and the ids at `idLo` now) to `after` (as they stood before the
+        /// undo). Created by an undo; ended by the redo that replays it (it
+        /// returns to `undo` as one record), by any ordinary delivery (which
+        /// clears it, as the editor's redo stack is cleared), by `reseed` and
+        /// by a failed `choose`.
+        struct RedoEntry: Sendable {
+            var textLo: Int
+            var before: [UInt16]
+            var after: [UInt16]
+            var idLo: Int
+            var beforeIds: [String]
+            var afterIds: [String]
+        }
+        var redo: [RedoEntry] = []
+
+        /// Cut markers: the paragraphs a cut wholly removed, by its one-use
+        /// token. Created by `noteCut` (which `choose` calls for a delivery
+        /// that is one `.cut(token:)` edit). Ended by the first delivery
+        /// with a `.paste(token:)` edit of that token, matched or not (a
+        /// second paste is a copy); by `cutLimit` (oldest first); by
+        /// `reseed`; by a failed `choose`. Other deliveries leave it alone,
+        /// so a cut, then typing elsewhere, then the paste still moves.
+        var cuts: [(token: String, paragraphs: [Paragraph])] = []
+
+        /// The held emptied line: the paragraph a single Backspace/Delete
+        /// emptied in place (the edit removed exactly its text), held at the
+        /// offset where its text stood. Created by that delivery. Ended by
+        /// the very next delivery, whatever it is: if its first edit inserts
+        /// text exactly at the held offset, those characters carry the held
+        /// id and the paragraph comes back `.returned`; otherwise the hold is
+        /// simply dropped, so it can never land on another position after
+        /// other edits shift the text. Also ended by `release(reason:)` (the
+        /// caret left the line, or the burst ended), `reseed` and a failed
+        /// `choose`. While held the paragraph is absent from the page: a
+        /// burst flush in that state records its removal like any other
+        /// (a later return comes back under the same id).
+        struct Held: Sendable {
+            var id: String
+            var position: Int
+        }
+        var held: Held?
+
+        /// Burst additions: the runs of text typed since `noteBurstStart`,
+        /// as UTF-16 ranges of the current text, kept sorted and merged and
+        /// moved through every edit (a run before an edit stays, after it
+        /// shifts by the edit's length change, inside it is cut away; the
+        /// edit's own insertion is added). Characters in a run still belong
+        /// to their paragraph, but weakly: a paragraph holding a paragraph's
+        /// pre-burst characters takes its id before one holding only
+        /// characters typed in the burst (b4). Created by
+        /// `noteBurstStart(text:)`. Ended by `noteBurstEnd()` (Task 4 calls
+        /// it at the settle), by an undo or redo delivery, by a text whose
+        /// length no longer matches (`length`), by `reseed` and by a failed
+        /// `choose`.
+        struct Burst: Sendable {
+            var typed: [Range<Int>]
+            var length: Int
+            var overflowed = false
+
+            mutating func apply(_ range: Range<Int>, insertedCount n: Int) {
+                let l = range.lowerBound, e = range.upperBound, delta = n - range.count
+                var next: [Range<Int>] = []
+                next.reserveCapacity(typed.count + 1)
+                for r in typed {
+                    if r.upperBound <= l { next.append(r); continue }
+                    if r.lowerBound >= e { next.append((r.lowerBound + delta)..<(r.upperBound + delta)); continue }
+                    if r.lowerBound < l { next.append(r.lowerBound..<l) }
+                    if r.upperBound > e { next.append((e + delta)..<(r.upperBound + delta)) }
+                }
+                if n > 0 {
+                    // Still sorted: every run kept lies before `l` or after
+                    // the insertion.
+                    let at = next.firstIndex { $0.lowerBound >= l } ?? next.count
+                    next.insert(l..<(l + n), at: at)
+                }
+                var merged: [Range<Int>] = []
+                for r in next {
+                    if let last = merged.last, r.lowerBound <= last.upperBound {
+                        merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
+                    } else {
+                        merged.append(r)
+                    }
+                }
+                typed = merged
+            }
+        }
+        var burst: Burst?
+
+        /// Drops everything: call after any text change that did not come
+        /// through the door (a merge, `applyExternalText`, a fallback).
+        public mutating func reseed(_ paragraphs: [Paragraph]) {
+            self = Memory()
+            expectedCount = paragraphs.count
+        }
+
+        /// Records the paragraphs a cut wholly removed under its token. A
+        /// later `.paste(token:)` paragraph whose text is one of them brings
+        /// it back once. `choose` calls this itself for a delivery that is
+        /// one `.cut(token:)` edit.
+        public mutating func noteCut(token: String, paragraphs: [Paragraph]) {
+            cuts.removeAll { $0.token == token }
+            guard !paragraphs.isEmpty else { return }
+            cuts.append((token, paragraphs))
+            if cuts.count > Self.cutLimit { cuts.removeFirst(cuts.count - Self.cutLimit) }
+        }
+
+        /// Marks every character of `text` (the text before the burst's
+        /// first edit) as pre-burst. Restarts a burst already running.
+        public mutating func noteBurstStart(text: String) {
+            burst = Burst(typed: [], length: text.utf16.count)
+        }
+
+        /// Ends the burst record (the settle).
+        public mutating func noteBurstEnd() {
+            burst = nil
+        }
+
+        /// Lets go of a held emptied line.
+        public mutating func release(reason: ReleaseReason) {
+            held = nil
+        }
+
+        mutating func dropAll() {
+            self = Memory()
+        }
+
+        mutating func takeCut(_ token: String) -> [Paragraph]? {
+            guard let i = cuts.firstIndex(where: { $0.token == token }) else { return nil }
+            return cuts.remove(at: i).paragraphs
+        }
+
+        mutating func pushUndo(_ record: Record) {
+            guard record.size <= Self.undoUnitLimit else {
+                undo.removeAll()
+                undoSize = 0
+                return
+            }
+            undo.append(record)
+            undoSize += record.size
+            while undo.count > Self.undoRecordLimit || undoSize > Self.undoUnitLimit {
+                undoSize -= undo.removeFirst().size
+            }
+        }
+
+        mutating func popUndo(_ k: Int) {
+            for r in undo.suffix(k) { undoSize -= r.size }
+            undo.removeLast(k)
+        }
     }
 
+    // MARK: - choose
+
     /// The one function that chooses paragraph identity from the edits the
-    /// writer made; it never compares words.
+    /// writer made; it never compares words to decide who is who.
     ///
     /// `before` must be the paragraphs of `beforeText`, in order; `edits`,
     /// applied in order to `beforeText`, must give `afterText` exactly, or
@@ -118,9 +334,14 @@ public enum ParagraphEditIdentity {
     /// new one holding another's words is a `split` from it. When every edit
     /// is `.inPlace` and the count is unchanged, identity is positional.
     /// Several edits in one delivery compose in order, and the text is
-    /// re-split once. Cost: one pass over each text to find paragraph
-    /// boundaries and check the edits; all identity work scales with the
-    /// edited window.
+    /// re-split once. `memory` adds what the range cannot carry: an undo or
+    /// redo returns the paragraphs of the state it restores (`.returned` for
+    /// those not in `before`); a paste of a cut brings back what it cut; a
+    /// line emptied and retyped returns; characters typed in a burst give way
+    /// to the paragraph's earlier ones at a split. Cost: one pass over each
+    /// text to find paragraph boundaries and check the edits; all identity
+    /// work scales with the edited window (an undo also with the records it
+    /// walks back through).
     public static func choose(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
                               afterText: String, preservesHeldBlankLines: Bool,
                               memory: inout Memory) -> Result<Outcome, IdentityFallback.Reason> {
@@ -134,24 +355,68 @@ public enum ParagraphEditIdentity {
     typealias WindowSplitter = ([UInt16], Range<Int>, Bool) -> [ParagraphSpans.Span]
 
     static func choose(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
-                       afterText: String, preservesHeldBlankLines held: Bool,
+                       afterText: String, preservesHeldBlankLines heldBlanks: Bool,
                        memory: inout Memory, windowSplitter: WindowSplitter) -> Result<Outcome, IdentityFallback.Reason> {
+        let result = chooseAndRemember(before: before, beforeText: beforeText, edits: edits, afterText: afterText,
+                                       heldBlanks: heldBlanks, memory: &memory, windowSplitter: windowSplitter)
+        if case .failure = result { memory.dropAll() }
+        return result
+    }
+
+    /// A unit's owner: `code` >= 0 is an index into `before`; <= -2 an id
+    /// that is not in `before` (`foreign[-2 - code]`: a held line or a cut
+    /// coming back); -1 none. `weak` marks characters typed in the burst.
+    private struct Tag {
+        var code: Int32
+        var weak: Bool
+        static let none = Tag(code: -1, weak: false)
+    }
+
+    private static func chooseAndRemember(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
+                                          afterText: String, heldBlanks: Bool, memory: inout Memory,
+                                          windowSplitter: WindowSplitter) -> Result<Outcome, IdentityFallback.Reason> {
         let old = Array(beforeText.utf16)
         let new = Array(afterText.utf16)
-        let spans = ParagraphSpans.spans(old, in: 0..<old.count, preservesHeldBlankLines: held, makingText: false)
+        if let length = memory.expectedLength, length != old.count { memory.dropAll() }
+        if let count = memory.expectedCount, count != before.count { memory.dropAll() }
+        let spans = ParagraphSpans.spans(old, in: 0..<old.count, preservesHeldBlankLines: heldBlanks, makingText: false)
         guard spans.count == before.count else { return .failure(.staleBaseline) }
         let keptAll = Outcome(slots: before.map { .kept($0.id) }, absorbed: [], split: [])
         guard !edits.isEmpty else { return old == new ? .success(keptAll) : .failure(.noReport) }
 
+        let undoing = edits.contains { $0.act == .undo }
+        let redoing = edits.contains { $0.act == .redo }
+        if undoing || redoing {
+            let act: CommittedEdit.Act = undoing ? .undo : .redo
+            guard !(undoing && redoing), edits.allSatisfy({ $0.act == act }) else { return .failure(.unsupportedAct) }
+            memory.burst = nil
+        }
+        if let burst = memory.burst, burst.length != old.count { memory.burst = nil }
+        if memory.burst?.overflowed == true { return .failure(.staleBaseline) }
+        let bursting = memory.burst != nil
+        let heldLine = memory.held
+        memory.held = nil
+
+        var foreign: [String] = []
+        func foreignCode(_ id: String) -> Int32 {
+            if let i = foreign.firstIndex(of: id) { return -2 - Int32(i) }
+            foreign.append(id)
+            return -1 - Int32(foreign.count)
+        }
+        var beforeIdSet: Set<String>?
+        func inBefore(_ id: String) -> Bool {
+            if beforeIdSet == nil { beforeIdSet = Set(before.map(\.id)) }
+            return beforeIdSet!.contains(id)
+        }
+        func idOf(_ code: Int32) -> String { code >= 0 ? before[Int(code)].id : foreign[Int(-2 - code)] }
+
         // Rule 0: compose the edits in order inside one dirty region, never
         // copying the text outside it. The region is `old[bLo..<bHi]`
-        // replaced by `region`; `regionTags` carries, per unit, the index of
-        // the paragraph before that owned it (-1: none; inserted units carry
-        // none, a replacement carries the first tag it replaced).
-        let owner = TagReader(spans: spans)
+        // replaced by `region`; `regionTags` carries each unit's owner.
+        let owner = TagReader(spans: spans, typed: memory.burst?.typed ?? [])
         var bLo = 0, bHi = 0, started = false
-        var region: [UInt16] = [], regionTags: [Int32] = []
-        for edit in edits {
+        var region: [UInt16] = [], regionTags: [Tag] = []
+        for (k, edit) in edits.enumerated() {
             let currentLength = old.count - (bHi - bLo) + region.count
             let l = edit.range.lowerBound, e = edit.range.upperBound
             guard l >= 0, l <= e, e <= currentLength else { return .failure(.inconsistent) }
@@ -169,10 +434,24 @@ public enum ParagraphEditIdentity {
                 bHi += grow
             }
             let a = l - bLo, b = e - bLo
-            let inherited = regionTags[a..<b].first { $0 >= 0 } ?? -1
             let inserted = Array(edit.replacement.utf16)
+            let inherited = regionTags[a..<b].first { $0.code != -1 }.map { Tag(code: $0.code, weak: bursting) } ?? .none
+            var insertedTags = [Tag](repeating: inherited, count: inserted.count)
+            if k == 0, let h = heldLine, edit.range.isEmpty, l == h.position, !inserted.isEmpty,
+               edit.act.mayTakeAHeldLine, !inBefore(h.id) {
+                insertedTags = [Tag](repeating: Tag(code: foreignCode(h.id), weak: false), count: inserted.count)
+            }
+            if case .paste(let token?) = edit.act, var pool = memory.takeCut(token) {
+                for piece in ParagraphSpans.spans(inserted, in: 0..<inserted.count, preservesHeldBlankLines: heldBlanks) {
+                    guard let m = pool.firstIndex(where: { $0.text.utf16.elementsEqual(piece.text.utf16) }) else { continue }
+                    let id = pool.remove(at: m).id
+                    guard !inBefore(id) else { continue }
+                    let code = foreignCode(id)
+                    for u in piece.range { insertedTags[u] = Tag(code: code, weak: false) }
+                }
+            }
             region.replaceSubrange(a..<b, with: inserted)
-            regionTags.replaceSubrange(a..<b, with: repeatElement(inherited, count: inserted.count))
+            regionTags.replaceSubrange(a..<b, with: insertedTags)
         }
         guard new.count == old.count - (bHi - bLo) + region.count,
               sameUnits(new, 0, old, 0, bLo),
@@ -204,62 +483,247 @@ public enum ParagraphEditIdentity {
         }
         let window = Array(old[lo..<bLo]) + region + Array(old[bHi..<hi])
         let windowTags = owner.tags(lo..<bLo) + regionTags + owner.tags(bHi..<hi)
-        let pieces = windowSplitter(window, 0..<window.count, held)
+        let pieces = windowSplitter(window, 0..<window.count, heldBlanks)
         let reference = ParagraphParser.parse(String(decoding: window, as: UTF16.self),
-                                              preservesHeldBlankLines: held)
+                                              preservesHeldBlankLines: heldBlanks)
         guard reference.map(\.text) == pieces.map(\.text) else { return .failure(.parserDisagrees) }
 
         let prefix = lowIdx
         let suffix = count == 0 ? 0 : count - 1 - highIdx
-        if edits.allSatisfy({ $0.act == .inPlace }), prefix + pieces.count + suffix == count {
-            return .success(keptAll)
+        let windowIndices: ClosedRange<Int>? = count > 0 ? lowIdx...highIdx : nil
+
+        // Which owners each new paragraph in the window holds, in order.
+        var strongOrdered: [[Int32]] = [], allOrdered: [[Int32]] = [], holds: [Set<Int32>] = []
+        for piece in pieces {
+            var strong: [Int32] = [], all: [Int32] = []
+            var seenStrong = Set<Int32>(), seenAll = Set<Int32>()
+            for t in windowTags[piece.range] where t.code != -1 {
+                if seenAll.insert(t.code).inserted { all.append(t.code) }
+                if !t.weak, seenStrong.insert(t.code).inserted { strong.append(t.code) }
+            }
+            strongOrdered.append(strong)
+            allOrdered.append(all)
+            holds.append(seenAll)
         }
 
-        // Rules 2 and 5: each paragraph in the window takes the first
-        // paragraph-before among its units that no earlier one took (the
-        // first half of a split, the upper paragraph of a join); one with
-        // none left is new.
-        var taken = Set<Int32>()
-        var claims: [Int32?] = []
-        var firstTags: [Int32?] = []
-        var holds: [Set<Int32>] = []
-        for piece in pieces {
-            var seen = Set<Int32>()
-            var ordered: [Int32] = []
-            for t in windowTags[piece.range] where t >= 0 && !seen.contains(t) {
-                seen.insert(t)
-                ordered.append(t)
+        if undoing || redoing {
+            return undoOrRedo(undoing: undoing, before: before, old: old, edit: (bLo, bHi - bLo, region),
+                              pieces: pieces.count, prefix: prefix, suffix: suffix, windowIndices: windowIndices,
+                              holds: holds, newCount: new.count, memory: &memory)
+        }
+
+        let record = Memory.Record(textLo: bLo, removedUnits: Array(old[bLo..<bHi]), insertedUnitCount: region.count,
+                                   idLo: prefix, removedIds: windowIndices.map { before[$0].map(\.id) } ?? [],
+                                   insertedIdCount: pieces.count)
+        func remember(_ outcome: Outcome) -> Result<Outcome, IdentityFallback.Reason> {
+            memory.redo.removeAll()
+            memory.pushUndo(record)
+            if var burst = memory.burst {
+                for edit in edits { burst.apply(edit.range, insertedCount: edit.replacement.utf16.count) }
+                burst.length = new.count
+                if burst.typed.count > Memory.burstRangeLimit { burst.overflowed = true }
+                memory.burst = burst
             }
-            let claim = ordered.first { !taken.contains($0) }
-            if let claim { taken.insert(claim) }
-            claims.append(claim)
-            firstTags.append(ordered.first)
-            holds.append(seen)
+            memory.expectedLength = new.count
+            memory.expectedCount = outcome.slots.count
+            return .success(outcome)
+        }
+
+        if edits.allSatisfy({ $0.act == .inPlace }), prefix + pieces.count + suffix == count {
+            return remember(keptAll)
+        }
+
+        // Rules 2 and 5: each paragraph in the window takes the first owner
+        // among its pre-burst units that no earlier one took (the first half
+        // of a split, the upper paragraph of a join), then, if it has none,
+        // the first among all its units; one with nothing left is new.
+        func usable(_ code: Int32) -> Bool { code >= 0 || !inBefore(idOf(code)) }
+        var taken = Set<Int32>()
+        var claims = [Int32?](repeating: nil, count: pieces.count)
+        for j in pieces.indices {
+            if let c = strongOrdered[j].first(where: { usable($0) && !taken.contains($0) }) {
+                claims[j] = c
+                taken.insert(c)
+            }
+        }
+        for j in pieces.indices where claims[j] == nil {
+            if let c = allOrdered[j].first(where: { usable($0) && !taken.contains($0) }) {
+                claims[j] = c
+                taken.insert(c)
+            }
         }
         var slots: [Slot] = before[0..<prefix].map { .kept($0.id) }
-        slots += claims.map { $0.map { .kept(before[Int($0)].id) } ?? .new }
+        slots += claims.map { claim in
+            guard let claim else { return .new }
+            return claim >= 0 ? .kept(before[Int(claim)].id) : .returned(idOf(claim))
+        }
         if suffix > 0 { slots += before[(highIdx + 1)...].map { .kept($0.id) } }
 
         var absorbed: [Join] = []
-        if count > 0 {
-            for k in Int32(lowIdx)...Int32(highIdx) where !taken.contains(k) {
+        if let windowIndices {
+            for k in windowIndices where !taken.contains(Int32(k)) {
                 // A paragraph holding an untaken one's units always took a
                 // paragraph itself (it could have taken this one).
-                guard let j = holds.firstIndex(where: { $0.contains(k) }), let into = claims[j] else { continue }
-                absorbed.append(Join(from: before[Int(k)].id, into: before[Int(into)].id))
+                guard let j = holds.firstIndex(where: { $0.contains(Int32(k)) }), let into = claims[j] else { continue }
+                absorbed.append(Join(from: before[k].id, into: idOf(into)))
             }
         }
         var split: [Split] = []
         for (j, claim) in claims.enumerated() where claim == nil {
-            if let t = firstTags[j] { split.append(Split(from: before[Int(t)].id, newIndex: prefix + j)) }
+            if let t = allOrdered[j].first { split.append(Split(from: idOf(t), newIndex: prefix + j)) }
         }
-        return .success(Outcome(slots: slots, absorbed: absorbed, split: split))
+
+        // What this delivery leaves for later ones.
+        if edits.count == 1, let windowIndices {
+            let r = edits[0].range
+            if case .cut(let token) = edits[0].act {
+                memory.noteCut(token: token, paragraphs: windowIndices.filter {
+                    spans[$0].range.lowerBound >= r.lowerBound && spans[$0].range.upperBound <= r.upperBound
+                }.map { before[$0] })
+            }
+            if edits[0].act == .typing, edits[0].replacement.isEmpty,
+               let i = windowIndices.first(where: { spans[$0].range == r }), !taken.contains(Int32(i)) {
+                memory.held = Memory.Held(id: before[i].id, position: r.lowerBound)
+            }
+        }
+        return remember(Outcome(slots: slots, absorbed: absorbed, split: split))
+    }
+
+    /// An undo returns the paragraphs of the state before the newest records
+    /// whose inverse it is; a redo returns those of the group the last undo
+    /// took back. Anything else is a text no delivery left: `.staleBaseline`.
+    private static func undoOrRedo(undoing: Bool, before: [Paragraph], old: [UInt16],
+                                   edit: (lo: Int, length: Int, units: [UInt16]),
+                                   pieces: Int, prefix: Int, suffix: Int, windowIndices: ClosedRange<Int>?,
+                                   holds: [Set<Int32>], newCount: Int,
+                                   memory: inout Memory) -> Result<Outcome, IdentityFallback.Reason> {
+        let currentIds = before.map(\.id)
+        var ids: [String]
+        var changed: Range<Int>   // the indices in `before` the restored order replaced
+        if undoing {
+            var found: (k: Int, text: Restored<UInt16>, order: Restored<String>)?
+            for k in stride(from: 1, through: memory.undo.count, by: 1) {
+                let records = memory.undo.suffix(k)
+                guard let text = Restored(records.map { ($0.textLo, $0.removedUnits, $0.insertedUnitCount) },
+                                          current: old),
+                      samePatch(old, (text.lo, text.currentCount, text.base), edit)
+                else { continue }
+                guard let order = Restored(records.map { ($0.idLo, $0.removedIds, $0.insertedIdCount) },
+                                           current: currentIds)
+                else { return .failure(.staleBaseline) }
+                found = (k, text, order)
+                break
+            }
+            guard let found else { return .failure(.staleBaseline) }
+            ids = Array(currentIds[0..<found.order.lo]) + found.order.base
+                + Array(currentIds[(found.order.lo + found.order.currentCount)...])
+            changed = found.order.lo..<(found.order.lo + found.order.currentCount)
+            memory.popUndo(found.k)
+            memory.redo.append(Memory.RedoEntry(
+                textLo: found.text.lo, before: found.text.base,
+                after: Array(old[found.text.lo..<(found.text.lo + found.text.currentCount)]),
+                idLo: found.order.lo, beforeIds: found.order.base,
+                afterIds: Array(currentIds[found.order.lo..<(found.order.lo + found.order.currentCount)])))
+            if memory.redo.count > Memory.redoLimit { memory.redo.removeFirst(memory.redo.count - Memory.redoLimit) }
+        } else {
+            guard let entry = memory.redo.last,
+                  entry.textLo + entry.before.count <= old.count,
+                  sameUnits(old, entry.textLo, entry.before, 0, entry.before.count),
+                  entry.idLo + entry.beforeIds.count <= currentIds.count,
+                  Array(currentIds[entry.idLo..<(entry.idLo + entry.beforeIds.count)]) == entry.beforeIds,
+                  samePatch(old, (entry.textLo, entry.before.count, entry.after), edit)
+            else { return .failure(.staleBaseline) }
+            ids = Array(currentIds[0..<entry.idLo]) + entry.afterIds
+                + Array(currentIds[(entry.idLo + entry.beforeIds.count)...])
+            changed = entry.idLo..<(entry.idLo + entry.beforeIds.count)
+            memory.redo.removeLast()
+            memory.pushUndo(Memory.Record(textLo: entry.textLo, removedUnits: entry.before,
+                                          insertedUnitCount: entry.after.count, idLo: entry.idLo,
+                                          removedIds: entry.beforeIds, insertedIdCount: entry.afterIds.count))
+        }
+        guard ids.count == prefix + pieces + suffix, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
+        let beforeSet = Set(currentIds)
+        let afterSet = Set(ids)
+        let slots: [Slot] = ids.map { beforeSet.contains($0) ? .kept($0) : .returned($0) }
+        // A paragraph that leaves gives way to the one its words now stand
+        // in: inside the window, the piece holding its units; outside it,
+        // where nothing moved, the paragraph at its own place.
+        var absorbed: [Join] = []
+        let lookedAt = Set(changed).union(windowIndices.map { Set($0) } ?? [])
+        for k in lookedAt.sorted() where !afterSet.contains(before[k].id) {
+            if let windowIndices, windowIndices.contains(k) {
+                guard let j = holds.firstIndex(where: { $0.contains(Int32(k)) }) else { continue }
+                absorbed.append(Join(from: before[k].id, into: ids[prefix + j]))
+            } else {
+                let at = k < prefix ? k : k - before.count + ids.count
+                absorbed.append(Join(from: before[k].id, into: ids[at]))
+            }
+        }
+        memory.held = nil
+        memory.burst = nil
+        memory.expectedLength = newCount
+        memory.expectedCount = ids.count
+        return .success(Outcome(slots: slots, absorbed: absorbed, split: []))
+    }
+
+    /// The text (or order) as it stood before some records, over the one
+    /// region they changed: `base` there then, `currentCount` elements of
+    /// the current sequence at `lo` now. Built from the records' removed
+    /// elements alone: the bounds forward, then the content backward from
+    /// the current sequence.
+    private struct Restored<T: Equatable> {
+        var lo: Int
+        var base: [T]
+        var currentCount: Int
+
+        init?(_ records: [(lo: Int, removed: [T], insertedCount: Int)], current: [T]) {
+            guard let first = records.first else { return nil }
+            var lo = first.lo, baseCount = 0, currentCount = 0
+            var started = false
+            for r in records {
+                let l = r.lo, e = r.lo + r.removed.count
+                if !started {
+                    lo = l; baseCount = e - l; currentCount = e - l; started = true
+                } else {
+                    if l < lo { baseCount += lo - l; currentCount += lo - l; lo = l }
+                    if e > lo + currentCount {
+                        let grow = e - (lo + currentCount)
+                        baseCount += grow; currentCount += grow
+                    }
+                }
+                currentCount += r.insertedCount - r.removed.count
+            }
+            guard lo >= 0, currentCount >= 0, lo + currentCount <= current.count else { return nil }
+            var content = Array(current[lo..<(lo + currentCount)])
+            for r in records.reversed() {
+                let offset = r.lo - lo
+                guard offset >= 0, offset + r.insertedCount <= content.count else { return nil }
+                content.replaceSubrange(offset..<(offset + r.insertedCount), with: r.removed)
+            }
+            guard content.count == baseCount else { return nil }
+            self.lo = lo
+            self.base = content
+            self.currentCount = currentCount
+        }
+    }
+
+    /// Whether two patches of `old` (each: `length` units at `lo` replaced
+    /// by `units`) give the same text.
+    private static func samePatch(_ old: [UInt16], _ a: (lo: Int, length: Int, units: [UInt16]),
+                                  _ b: (lo: Int, length: Int, units: [UInt16])) -> Bool {
+        guard a.units.count - a.length == b.units.count - b.length else { return false }
+        let x = min(a.lo, b.lo), y = max(a.lo + a.length, b.lo + b.length)
+        guard x >= 0, y <= old.count else { return false }
+        func patched(_ p: (lo: Int, length: Int, units: [UInt16])) -> [UInt16] {
+            Array(old[x..<p.lo]) + p.units + Array(old[(p.lo + p.length)..<y])
+        }
+        return patched(a) == patched(b)
     }
 
     /// `a[aFrom..<aFrom+n] == b[bFrom..<bFrom+n]`, unit for unit.
     private static func sameUnits(_ a: [UInt16], _ aFrom: Int, _ b: [UInt16], _ bFrom: Int, _ n: Int) -> Bool {
         guard n > 0 else { return true }
-        guard aFrom + n <= a.count, bFrom + n <= b.count else { return false }
+        guard aFrom >= 0, bFrom >= 0, aFrom + n <= a.count, bFrom + n <= b.count else { return false }
         return a.withUnsafeBufferPointer { pa in
             b.withUnsafeBufferPointer { pb in
                 memcmp(pa.baseAddress! + aFrom, pb.baseAddress! + bFrom, n * MemoryLayout<UInt16>.stride) == 0
@@ -267,9 +731,11 @@ public enum ParagraphEditIdentity {
         }
     }
 
-    /// Which paragraph before owns a unit of the text before.
+    /// Which paragraph before owns a unit of the text before, and whether
+    /// it was typed in the burst.
     private struct TagReader {
         let spans: [ParagraphSpans.Span]
+        let typed: [Range<Int>]
 
         /// The first paragraph ending at or after `offset`.
         func firstEnding(atOrAfter offset: Int) -> Int? {
@@ -291,8 +757,8 @@ public enum ParagraphEditIdentity {
             return lo > 0 ? lo - 1 : nil
         }
 
-        func tags(_ r: Range<Int>) -> [Int32] {
-            var out = [Int32](repeating: -1, count: r.count)
+        func tags(_ r: Range<Int>) -> [Tag] {
+            var out = [Tag](repeating: .none, count: r.count)
             guard !r.isEmpty else { return out }
             var lo = 0, hi = spans.count
             while lo < hi {
@@ -302,10 +768,34 @@ public enum ParagraphEditIdentity {
             var i = lo
             while i < spans.count, spans[i].range.lowerBound < r.upperBound {
                 let s = max(spans[i].range.lowerBound, r.lowerBound), e = min(spans[i].range.upperBound, r.upperBound)
-                for p in s..<e { out[p - r.lowerBound] = Int32(i) }
+                for p in s..<e { out[p - r.lowerBound].code = Int32(i) }
                 i += 1
             }
+            // The typed runs are sorted and disjoint: start at the first
+            // one ending after the range begins.
+            lo = 0; hi = typed.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if typed[mid].upperBound > r.lowerBound { hi = mid } else { lo = mid + 1 }
+            }
+            var t = lo
+            while t < typed.count, typed[t].lowerBound < r.upperBound {
+                for p in max(typed[t].lowerBound, r.lowerBound)..<min(typed[t].upperBound, r.upperBound) {
+                    out[p - r.lowerBound].weak = true
+                }
+                t += 1
+            }
             return out
+        }
+    }
+}
+
+extension CommittedEdit.Act {
+    /// Whether text this act inserts at a held emptied line takes it back.
+    var mayTakeAHeldLine: Bool {
+        switch self {
+        case .typing, .paste: return true
+        case .undo, .redo, .cut, .inPlace: return false
         }
     }
 }
