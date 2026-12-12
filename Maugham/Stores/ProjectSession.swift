@@ -63,6 +63,11 @@ final class ProjectSession {
         // Its read-through gate is the project window's (`ReadThroughModifier
         // .gate`), handed over at each change of the set or the book.
         self.figureWindows = FigureWindows()
+        // A statement's close asks this session's answer, which the
+        // registry replaces at the install (final review M1).
+        projectStore.isQuitting = { [weak self] in
+            self?.isQuitting() ?? (MaughamAppDelegate.quit?.hasBegun ?? false)
+        }
     }
 
     /// Opens the project's stores at `url` — no service is configured and no
@@ -356,13 +361,16 @@ final class ProjectSession {
     /// project before any project's `closeForQuit`, so one book's seal never
     /// holds another book's last typing in memory.
     ///
-    /// **The statements too** (#167 T4): a Brief is in no `DocumentStore`
-    /// registry, so `ProjectStore.flushStatementsForQuit` reaches it here.
+    /// **The statements too, first** (#167 T4, final review M2): a Brief is
+    /// in no `DocumentStore` registry, so `ProjectStore.flushStatementsForQuit`
+    /// reaches it here — before the pieces, so a book with many open pieces
+    /// cannot use up `QuitCoordinator`'s bound ahead of the Brief's newest
+    /// typing.
     func flushForQuit() async {
         figureWindows.closeAll()
         await settleFigureWindows(within: Self.figureWindowsSettleLimit)
-        await documentStore.flushForQuit()
         await projectStore.flushStatementsForQuit()
+        await documentStore.flushForQuit()
     }
 
     /// **The stores' end at app quit, second phase** (`QuitCoordinator`,
@@ -372,11 +380,11 @@ final class ProjectSession {
     /// #152), and the roster is left to `ProjectSessionRegistry
     /// .shutdownAll()` in `willTerminate`, which ends its sessions rather
     /// than detaching them.
-    /// Every open statement closes too, unrotated
-    /// (`ProjectStore.closeStatementsForQuit`, #167 T4).
+    /// Every open statement closes too, unrotated and first
+    /// (`ProjectStore.closeStatementsForQuit`, #167 T4, final review M2).
     func closeForQuit() async {
-        await documentStore.close(forQuit: true)
         await projectStore.closeStatementsForQuit()
+        await documentStore.close(forQuit: true)
     }
 
     /// The figure windows' last writes, awaited within `limit`; logged when

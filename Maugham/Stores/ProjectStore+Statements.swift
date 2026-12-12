@@ -105,13 +105,21 @@ extension ProjectStore {
     /// deliberately: a close that has not finished flushing is exactly when a
     /// second `Document` must not open. No timer guesses at "too long"; a
     /// hung close is a defect in the close, not something to route around.
+    ///
+    /// **A close ⌘Q overtakes rotates no segment** (final review M1): the
+    /// close asks `isQuitting` when it reaches its seal, not when it was
+    /// asked, and the quit's close phase joins it (`closingStatementDocuments`).
     func closeStatementDocument(_ document: Document?, id: String) async {
         await lockStatementOpen(id)
         if document == nil || openStatementDocuments[id]?.document === document {
             forgetStatementDocument(id: id)
         }
         onStatementGateEvent?(.closing(id))
-        if let document { await document.close() }
+        if let document {
+            closingStatementDocuments[ObjectIdentifier(document)] = document
+            await document.close(rotatingSegments: { [isQuitting] in !isQuitting() })
+            closingStatementDocuments[ObjectIdentifier(document)] = nil
+        }
         onStatementGateEvent?(.closed(id))
         unlockStatementOpen(id)
     }
@@ -138,7 +146,7 @@ extension ProjectStore {
     /// `Document` a pane holds open writes its burst and pending mirror, and
     /// nothing seals. A statement is in no `DocumentStore` registry, so the
     /// store's own quit phases never reach it; `ProjectSession.flushForQuit`
-    /// runs this after the store's.
+    /// runs this before the store's (final review M2).
     func flushStatementsForQuit() async {
         for document in liveStatementDocuments {
             await document.flushForQuit()
@@ -150,10 +158,14 @@ extension ProjectStore {
     /// #152 Q4). Not under the open gate: a load holding it would hold the
     /// quit, and `Document.close` is idempotent, so the pane's own late
     /// release finds the close done. The registration stays for that
-    /// release to withdraw.
+    /// release to withdraw. A close a pane began before ⌘Q
+    /// (`closingStatementDocuments`) is joined, so the quit waits for it.
     func closeStatementsForQuit() async {
         for id in openStatementDocuments.keys.sorted() {
             guard let document = openStatementDocuments[id]?.document else { continue }
+            await document.close(rotatingSegments: false)
+        }
+        for document in closingStatementDocuments.values {
             await document.close(rotatingSegments: false)
         }
     }

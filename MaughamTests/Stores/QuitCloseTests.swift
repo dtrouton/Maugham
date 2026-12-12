@@ -310,4 +310,90 @@ final class QuitCloseTests: XCTestCase {
         XCTAssertTrue(doc.isClosed, "the freshly built session was closed")
         XCTAssertEqual(registry.openCount, 0, "nothing was installed")
     }
+
+    // MARK: - Final review M1, M2: the statements at ⌘Q
+
+    /// A Brief open in `lease`'s session, typed into and not yet flushed.
+    private func openBrief(
+        _ lease: ProjectSessionRegistry.Lease, typing: String
+    ) async throws -> (Document, Statement) {
+        let store = lease.session.projectStore
+        let statement = try await store.createStatement(kind: .intent, scope: .project)
+        let brief = try await Document.load(
+            url: projectURL.appendingPathComponent(statement.path), device: DeviceIdentity.author.deviceId,
+            session: "brief", presenter: lease.session.documentStore.presenter,
+            burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        store.noteStatementDocumentOpened(brief, id: statement.id)
+        brief.setFullText(typing)
+        return (brief, statement)
+    }
+
+    /// **The statements go first in both quit phases** (M2): a Brief's last
+    /// typing is on disk before any piece's quit flush begins, and the Brief
+    /// is closed before any piece's close, so a slow store cannot use up the
+    /// quit's bound ahead of it.
+    func test_theQuitPhasesReachTheStatementsBeforeThePieces() async throws {
+        let registry = ProjectSessionRegistry()
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let chapter = try await loadRegistered("a.md", in: lease.session.documentStore)
+        chapter.setParagraph(id: chapter.sequence[0], text: "A chapter's last words.")
+        let typed = "The Brief's last words."
+        let (brief, _) = try await openBrief(lease, typing: typed)
+        var briefOnDiskAtTheChaptersFlush: Bool?
+        chapter.quitFlushWillRunForTesting = { [weak self] in
+            briefOnDiskAtTheChaptersFlush = self?.isOnDisk(typed, docId: brief.docId)
+        }
+        var briefClosedAtTheChaptersClose: Bool?
+        chapter.closeBodyWillRun = { briefClosedAtTheChaptersClose = brief.isClosed }
+
+        await lease.session.flushForQuit()
+        XCTAssertEqual(briefOnDiskAtTheChaptersFlush, true, "the Brief was flushed before the chapter")
+        await lease.session.closeForQuit()
+        XCTAssertEqual(briefClosedAtTheChaptersClose, true, "the Brief was closed before the chapter")
+        XCTAssertTrue(chapter.isClosed)
+        await registry.release(lease)
+    }
+
+    /// **A Brief's close that ⌘Q overtakes rotates no segment** (M1): a
+    /// pane let go of its Brief (`closeStatementDocument`) and the quit
+    /// began while that close ran. The close asks whether to rotate when it
+    /// gets there, as a project close does (#167 T6).
+    func test_aStatementCloseTheQuitOvertakesDoesNotRotate() async throws {
+        let registry = ProjectSessionRegistry()
+        var quitting = false
+        registry.isQuitting = { quitting }
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let (brief, statement) = try await openBrief(lease, typing: "Grown past the threshold.")
+        try await brief.flushBurstNow()
+        Document.segmentSealThresholdForTesting = 1
+        brief.closeBodyWillRun = { quitting = true }   // ⌘Q lands while the close is under way
+
+        await lease.session.projectStore.closeStatementDocument(brief, id: statement.id)
+
+        XCTAssertTrue(quitting, "precondition: the quit began mid-close")
+        XCTAssertTrue(brief.isClosed)
+        XCTAssertEqual(brief.segmentRotationsForTesting, 0, "a close the quit overtook rotates no segment (D3)")
+        await registry.release(lease)
+    }
+
+    /// The control: a Brief's close with no quit rotates as before.
+    func test_aStatementCloseWithNoQuitStillRotates() async throws {
+        let registry = ProjectSessionRegistry()
+        registry.isQuitting = { false }
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let (brief, statement) = try await openBrief(lease, typing: "Grown past the threshold.")
+        try await brief.flushBurstNow()
+        Document.segmentSealThresholdForTesting = 1
+
+        await lease.session.projectStore.closeStatementDocument(brief, id: statement.id)
+
+        XCTAssertEqual(brief.segmentRotationsForTesting, 1)
+        await registry.release(lease)
+    }
 }

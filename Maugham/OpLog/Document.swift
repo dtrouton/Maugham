@@ -2487,6 +2487,15 @@ public final class Document {
     /// a piece switch, a project close — rotates as before. A caller that
     /// joins a close already running gets that close, flag and all.
     public func close(rotatingSegments: Bool = true) async {
+        await close(rotatingSegments: { rotatingSegments })
+    }
+
+    /// **As `close(rotatingSegments:)`, but the close asks whether to rotate
+    /// when it gets there**, after every suspension before the seal: a close
+    /// that ⌘Q overtakes passes `{ !isQuitting() }` and rotates nothing
+    /// (final review M1, as `DocumentStore.close(rotatingSegments:)` does
+    /// for a project's pieces, #167 T6).
+    public func close(rotatingSegments: @escaping @MainActor () -> Bool) async {
         guard !isClosed else { return }
         if closeWaiters != nil {
             await withCheckedContinuation { closeWaiters?.append($0) }
@@ -2723,7 +2732,7 @@ public final class Document {
         return burstFlushSucceeded
     }
 
-    private func performClose(rotatingSegments: Bool) async {
+    private func performClose(rotatingSegments: @MainActor () -> Bool) async {
         closeBodyRuns += 1
         await closeBodyWillRun?()
         // Idempotent: a closed doc is already husked and its disk truth written,
@@ -2778,7 +2787,7 @@ public final class Document {
         // else. AFTER `sealChain` above, for its reason: a segment must end on
         // a seal line.
         // Not at quit (D3): see `close(rotatingSegments:)`.
-        if rotatingSegments, let mine = opStore.identities.identity(forDeviceId: device) {
+        if rotatingSegments(), let mine = opStore.identities.identity(forDeviceId: device) {
             segmentRotationsForTesting += 1
             do {
                 _ = try await opStore.sealTailIfNeeded(
