@@ -910,6 +910,27 @@ final class ParagraphReturnTests: XCTestCase {
         XCTAssertEqual(cold.sequence, ids)
     }
 
+    /// Flushes run one at a time (main's #167 T5): a flush that waited for the
+    /// flight skips only when nothing is unwritten, and a return marked during
+    /// that flight is unwritten even with no words in the buffer. The waiter
+    /// writes it, so the return is in the log when the flush it awaited ends.
+    func test_aFlushQueuedBehindAFlightWritesAReturnMadeDuringIt() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        doc.setFullText("Alpha!\n\nBeta.\n\nGamma.")
+        final class Box { var waiter: Task<Void, Error>? }
+        let box = Box()
+        doc.burstAppendDidLandForTesting = { [doc] in
+            XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."), "standing: marked only")
+            box.waiter = Task { @MainActor in try await doc.flushBurstNow() }
+        }
+        try await doc.flushBurstNow()
+        try await XCTUnwrap(box.waiter).value
+        let fetched = try await doc.opLog().last { $0.kind == .typingBurst }
+        XCTAssertEqual(fetched?.restored, [ids[1]], "the waiting flush wrote the return")
+        XCTAssertEqual(doc.pending.returnedIds, [])
+    }
+
     /// The return lands in the middle of a burst whose line carried the very
     /// entry it records (the paragraph had come back, left again, and the
     /// burst took its words out with a removal): the buffer spends the equal

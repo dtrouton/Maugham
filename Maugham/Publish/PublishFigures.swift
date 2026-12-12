@@ -24,7 +24,7 @@ public struct PublishFigures: Sendable {
     /// whose sources would not read is absent.
     public var pinStatus: [String: [String: PinStatus]]
     /// The figures whose own Research source has changed or is gone
-    /// (`FigureSource.hasChanged(currentHash:)`).
+    /// (`FigureSource.hasChanged(currentHash:seen:)`).
     public var sourceChanged: Set<String>
     /// The figures parked in Research.
     public var parked: Set<String>

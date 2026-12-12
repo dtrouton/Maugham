@@ -181,7 +181,7 @@ enum AnnotationLoading {
     ) -> [Annotation] {
         AnnotationAggregation.allAnnotations(
             ops: judged.ops, paragraphs: paragraphs, aliases: aliases, amendments: judged.amendments,
-            figureTable: AnnotationAggregation.figureTable(in: judged.ops))
+            figure: AnnotationAggregation.figureState(in: judged.ops))
     }
 
     /// **The figure's table in a judged read of a figure's stream** (report
@@ -189,7 +189,7 @@ enum AnnotationLoading {
     /// which the detail reads a suggestion's cells off. Nil for a document's
     /// stream.
     static func figureTable(_ judged: JudgedOps) -> FigureTable? {
-        AnnotationAggregation.figureTable(in: judged.ops)
+        AnnotationAggregation.figureState(in: judged.ops)?.table
     }
 
     /// Open annotations only — the triage subset. Kept as the thin filter over

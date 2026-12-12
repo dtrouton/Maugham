@@ -72,7 +72,7 @@ final class CellTranslationSurfaceTests: CellTranslationBookTestCase {
         XCTAssertEqual(orphans.map(\.text), ["Alquiler"])
 
         let refusal = await TranslationCellRows.purge(
-            orphans, figureId: figureId, language: "es", table: read.table, projectURL: projectURL,
+            orphans, figureId: figureId, language: "es", documentStore: ds, projectURL: projectURL,
             identities: try XCTUnwrap(Document.localIdentitiesForTesting),
             deviceState: try XCTUnwrap(Document.deviceStateForTesting))
         XCTAssertNil(refusal)
@@ -83,6 +83,50 @@ final class CellTranslationSurfaceTests: CellTranslationBookTestCase {
         await ds.closeFigure(figureId: figureId)
     }
 
+    /// **The purge derives again at the press** (#157 G7): the pane listed two
+    /// orphans; before Remove All, another device revived one's row. The
+    /// revived cell's translation stays, the still-orphaned one goes, and
+    /// nothing is said for the revived one.
+    func test_aPurgeOverAStaleListKeepsARowRevivedSinceItLoaded() async throws {
+        let (ds, store, figureId) = try await openBook()
+        let t = try await table(store, figureId)
+        let (item, rent) = labels(t)
+        try await write([.init(key: item, text: "Concepto"), .init(key: rent, text: "Alquiler")],
+                        figureId: figureId, table: t)
+        let host = try await ds.openFigure(figureId: figureId)
+        let slice = host.state.removedSlice(row: rent.row)
+        try await host.setCell(Cell(content: .value(.number(5))), at: item)   // item: a number now
+        try await host.deleteRow(rent.row)
+        await ds.awaitOpenFigureRenderForTesting()
+
+        let before = try await ds.figureCellTranslations(figureId: figureId, languages: ["es"])
+        let read = try XCTUnwrap(before?["es"])
+        let stale = TranslationCellRows.orphanRows(read.derived, table: read.table)
+        XCTAssertEqual(Set(stale.compactMap(\.key)), [item, rent], "premise: both listed as orphans")
+
+        try await host.reviveRow(rent.row, removed: slice, undoManager: nil)   // another device's revive, merged in
+        await ds.awaitOpenFigureRenderForTesting()
+
+        var notices: [String] = []
+        let token = NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
+            forName: .maughamDocumentNotice, object: nil, queue: nil) { note in
+            if let message = note.userInfo?[MaughamEvent.noticeMessageKey] as? String { notices.append(message) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        let refusal = await TranslationCellRows.purge(
+            stale, figureId: figureId, language: "es", documentStore: ds, projectURL: projectURL,
+            identities: try XCTUnwrap(Document.localIdentitiesForTesting),
+            deviceState: try XCTUnwrap(Document.deviceStateForTesting))
+        XCTAssertNil(refusal)
+        XCTAssertEqual(notices, [])
+        let after = try await ds.figureCellTranslations(figureId: figureId, languages: ["es"])
+        let now = try XCTUnwrap(after?["es"])
+        XCTAssertTrue(now.derived.orphans.isEmpty, "the still-orphaned translation is gone")
+        XCTAssertEqual(now.derived.entries.compactMap(\.translatedText), ["Alquiler"],
+                       "the revived cell keeps its translation")
+        await ds.closeFigure(figureId: figureId)
+    }
+
     /// **A refused purge is said**: its sentence comes back and goes to the
     /// window's notice line (`MaughamEvent.postNotice`), and nothing is
     /// written.
@@ -90,6 +134,10 @@ final class CellTranslationSurfaceTests: CellTranslationBookTestCase {
         let (ds, store, figureId) = try await openBook()
         let t = try await table(store, figureId)
         defer { withExtendedLifetime(ds) {} }   // the store holds its DocumentStore weakly
+        // A real orphan (the purge derives again, so a live cell would be skipped).
+        let host = try await ds.openFigure(figureId: figureId)
+        try await host.setCell(Cell(content: .value(.number(5))), at: labels(t).rent)
+        await ds.awaitOpenFigureRenderForTesting()
         let orphan = TranslationCellRows.OrphanRow(id: "x", address: "A2", text: "Alquiler", key: labels(t).rent)
         var notices: [String] = []
         let token = NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
@@ -98,12 +146,35 @@ final class CellTranslationSurfaceTests: CellTranslationBookTestCase {
         }
         defer { NotificationCenter.default.removeObserver(token) }
         let refusal = await TranslationCellRows.purge(
-            [orphan], figureId: figureId, language: "not a tag", table: t, projectURL: projectURL,
+            [orphan], figureId: figureId, language: "not a tag", documentStore: ds, projectURL: projectURL,
             identities: try XCTUnwrap(Document.localIdentitiesForTesting),
             deviceState: try XCTUnwrap(Document.deviceStateForTesting))
         let sentence = try XCTUnwrap(refusal)
         XCTAssertEqual(notices, [sentence])
         XCTAssertTrue(TranslationStore.languages(forDocId: figureId, in: projectURL).isEmpty, "nothing written")
+    }
+
+    /// **A purge with no table to read says which** (final review M6): a
+    /// figure that is gone says it is in Research or gone; one whose table
+    /// will not read (here, a picture) says it could not be read, never that
+    /// it is in Research.
+    func test_aPurgeWithNoTableSaysWhetherItIsGoneOrUnread() async throws {
+        let (ds, store, figureId) = try await openBook()
+        let t = try await table(store, figureId)
+        defer { withExtendedLifetime(ds) {} }   // the store holds its DocumentStore weakly
+        let orphan = TranslationCellRows.OrphanRow(id: "x", address: "A2", text: "Alquiler", key: labels(t).rent)
+        func purge(_ id: String) async throws -> String? {
+            await TranslationCellRows.purge(
+                [orphan], figureId: id, language: "es", documentStore: ds, projectURL: projectURL,
+                identities: try XCTUnwrap(Document.localIdentitiesForTesting),
+                deviceState: try XCTUnwrap(Document.deviceStateForTesting))
+        }
+        let gone = try await purge("no-such-figure")
+        XCTAssertEqual(gone, TranslationCellRows.nothingToRemoveSentence)
+        let picture = try await store.createFigure(kind: .image, name: "photo", piece: nil)
+        let unread = try await purge(picture.id)
+        XCTAssertEqual(unread, TranslationCellRows.couldNotReadSentence)
+        XCTAssertNotEqual(TranslationCellRows.couldNotReadSentence, TranslationCellRows.nothingToRemoveSentence)
     }
 
     /// **The inspector's Translations lines**: one per language the book is

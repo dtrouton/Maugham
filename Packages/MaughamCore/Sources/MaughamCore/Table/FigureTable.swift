@@ -17,6 +17,21 @@ public struct FigureTable: Equatable, Codable, Sendable {
     public var hasTotalRow: Bool
     public var columnWidths: [ColumnID: Double]
 
+    /// **The widest a column may be, in points** (#157 G8): the fold clamps a
+    /// `columnWidth` and a column revive's width to it, so no op line can
+    /// make a column the grid or the card cannot lay out.
+    public static let maxColumnWidth: Double = 4096
+
+    /// **A width as a table keeps it** (#157 G8, final review M3): at most
+    /// `maxColumnWidth`; a width that is not finite is the automatic width
+    /// (nil). The fold keeps every width this way, and so does whatever
+    /// writes one for the fold to keep: a Research table's own width, and a
+    /// figure's width refreshed or brought back from one.
+    public static func keptColumnWidth(_ width: Double?) -> Double? {
+        guard let width, width.isFinite else { return nil }
+        return min(width, maxColumnWidth)
+    }
+
     /// Id → slot index and id → live position for each axis, so every id lookup is a
     /// dictionary read. Derived from the slots: never encoded, rebuilt on decode, and
     /// rebuilt by the slots' `didSet` on every insert, delete and move (each already O(n)).

@@ -1149,20 +1149,6 @@ final class ResearchTableHost: FigureGridHost {
         return id
     }
 
-    func deleteRow(_ id: RowID, undoManager: UndoManager?) async throws {
-        try edit("Delete Row", undoManager: undoManager) { table in
-            guard table.rowIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that row is gone") }
-            table.deleteRow(id)
-        }
-    }
-
-    func deleteColumn(_ id: ColumnID, undoManager: UndoManager?) async throws {
-        try edit("Delete Column", undoManager: undoManager) { table in
-            guard table.columnIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that column is gone") }
-            table.deleteColumn(id)
-        }
-    }
-
     func moveRow(_ id: RowID, after: RowID?, undoManager: UndoManager?) async throws {
         try edit("Move Row", undoManager: undoManager) { table in
             guard table.rowIndex(of: id) != nil, after != id else {
@@ -1207,7 +1193,9 @@ final class ResearchTableHost: FigureGridHost {
     func setColumnWidth(_ column: ColumnID, _ width: Double?, undoManager: UndoManager?) async throws {
         try edit("Column Width", undoManager: undoManager) { table in
             guard table.columnIndex(of: column) != nil else { throw FigureEditInvalid(reason: "that column is gone") }
-            table.columnWidths[column] = width
+            // As a figure keeps it, so a figure refreshed from this table
+            // never writes a width its fold cannot hold (final review M3).
+            table.columnWidths[column] = FigureTable.keptColumnWidth(width)
         }
     }
 

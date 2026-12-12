@@ -400,6 +400,10 @@ struct FigureInspector: View {
                     usedInSection(row)
                     Divider()
                     researchSection
+                    if let snapshot = snapshotChange {
+                        Divider()
+                        snapshotSection(row, snapshot)
+                    }
                     if !model.translations.isEmpty {
                         Divider()
                         translationsSection(row)
@@ -541,6 +545,78 @@ struct FigureInspector: View {
             if !model.sources.isEmpty {
                 Button("Compare\u{2026}") { showsCompare = true }
             }
+        }
+    }
+
+    /// **The snapshot's own source changed** (RULING-66), as the tree's
+    /// cards say it (never read in this body): whether its Research item is
+    /// still there to refresh from. Nil while it has not changed.
+    struct SnapshotChange: Equatable {
+        let sourceInResearch: Bool
+    }
+
+    private var snapshotChange: SnapshotChange? {
+        guard let cards = figureTree?.figureCards, let card = cards.model(forFigureId: figureId),
+              card.kind != .parked, card.sourceChanged else { return nil }
+        return SnapshotChange(sourceInResearch: !cards.sourceGone(figureId: figureId))
+    }
+
+    /// The changed-source line, and Refresh from Source and Keep This Copy
+    /// under it where this Mac may edit the figure; otherwise the refusal.
+    @ViewBuilder
+    private func snapshotSection(_ row: FigureListing.Row, _ change: SnapshotChange) -> some View {
+        let mayEdit = actions.mayEdit(figureId)
+        let refusal = Self.snapshotRefusal(kind: row.kind, mayEdit: mayEdit, reach: actions.gridReach(figureId),
+                                           readThrough: actions.readThroughRefusal(of: figureId))
+        VStack(alignment: .leading, spacing: 4) {
+            Text(change.sourceInResearch ? Self.sourceChangedLine : Self.sourceGoneLine)
+                .fixedSize(horizontal: false, vertical: true)
+            if mayEdit {
+                let title = row.caption.isEmpty ? row.name : row.caption
+                HStack(spacing: 6) {
+                    if change.sourceInResearch {
+                        // Refresh re-copies a table through its grid: greyed
+                        // until one is open. Keep writes no cell and acts with
+                        // none (Task 7 fix I1); the caption names Refresh alone.
+                        Button(ResolveFigureSourceRow.refreshTitle) {
+                            model.message = nil
+                            actions.refreshSnapshot(figureId, title: title)
+                        }
+                        .disabled(refusal == FigureActions.openTheTableToRefresh)
+                    }
+                    Button(ResolveFigureSourceRow.keepTitle) {
+                        model.message = nil
+                        actions.keepSnapshot(figureId, title: title,
+                                             shownHash: figureTree?.figureCards.shownSourceHash(figureId: figureId))
+                    }
+                }
+            }
+            if let refusal {
+                Text(refusal).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// To resolve's own words ("Table 2's source data changed", Task 7 fix m4).
+    static let sourceChangedLine = "This figure\u{2019}s source data changed in Research."
+    static let sourceGoneLine = "This figure\u{2019}s source data is no longer in Research."
+
+    /// **The caption under Refresh from Source and Keep This Copy**, nil
+    /// when both can act (RULING-66). Where this Mac may not edit the figure,
+    /// the refusal names it, for both verbs. Otherwise only a table's Refresh
+    /// waits, for the table open in this window, and the line names Refresh
+    /// alone: Keep writes no cell and acts with no grid (final review M5). A
+    /// picture's verbs act on its host, so where a grid is open does not
+    /// matter to them.
+    static func snapshotRefusal(kind: FigureKind, mayEdit: Bool, reach: FigureActions.GridReach,
+                                readThrough: ReadThroughRefusal?) -> String? {
+        guard mayEdit else { return refusal(mayEdit: false, reach: reach, readThrough: readThrough) }
+        guard kind == .table else { return nil }
+        switch reach {
+        case .here: return nil
+        case .none: return FigureActions.openTheTableToRefresh
+        case .inAnotherWindow: return FigureActions.refreshInThatWindow
         }
     }
 
@@ -733,10 +809,12 @@ struct FigureInspector: View {
 
     /// **A note's line in the inspector** (report plan 9c-1 Task 7): where it
     /// points first — the live address, "cells deleted" when its row or
-    /// column is gone, nothing for the whole figure — then its kind and status.
+    /// column is gone, "waiting for its cells" when its row or column has not
+    /// arrived yet (#157 G9), nothing for the whole figure — then its kind
+    /// and status.
     static func noteHeading(_ note: Annotation) -> String {
-        let where_: String? = note.figureOrphaned
-            ? SuggestionDisplay.cellsDeleted : note.figureAddress
+        let where_: String? = note.figureOrphaned ? SuggestionDisplay.cellsDeleted
+            : note.figureWaiting ? SuggestionDisplay.cellsWaiting : note.figureAddress
         let kindAndStatus = "\(kindTitle(note.kind)) \u{00B7} \(note.status.rawValue)"
         return where_.map { "\($0) \u{00B7} \(kindAndStatus)" } ?? kindAndStatus
     }

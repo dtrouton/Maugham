@@ -431,8 +431,15 @@ public final class DocumentStore {
     /// reads this back to decide anything; it is the sentence a human
     /// recognises their own machine by.
     static var thisMacsName: String {
-        Host.current().localizedName ?? "This Mac"
+        thisMacsNameForTesting ?? Host.current().localizedName ?? "This Mac"
     }
+
+    /// A fixed name for `thisMacsName`, so a fixture a test dumps never holds
+    /// the host's real names (`MacFigureFixtureDump`). Nil in production.
+    static var thisMacsNameForTesting: String?
+
+    /// `thisMacsNameForTesting`'s twin for `thisWritersName`.
+    static var thisWritersNameForTesting: String?
 
     /// The writer's own name, as a DISPLAY string — "Denver", the label a first
     /// root record carries for the person who wrote it (P2 smoke find 2).
@@ -445,7 +452,7 @@ public final class DocumentStore {
     /// People & Devices say the same words in three rows over one Mac.
     /// `RegistryPresence.rootLabel` falls back to the machine's name when an
     /// account has none.
-    static var thisWritersName: String { NSFullUserName() }
+    static var thisWritersName: String { thisWritersNameForTesting ?? NSFullUserName() }
 
     /// **Why this Mac's person claim could not be made or written at the
     /// last open**, or nil (your devices are you, Task 6; Task 3's carry).
@@ -860,6 +867,13 @@ public final class DocumentStore {
     /// Document closes without segment rotation (D3, #152 Q4; see
     /// `Document.close(rotatingSegments:)`). Any other close rotates.
     public func close(forQuit: Bool = false) async {
+        await close(rotatingSegments: { !forQuit })
+    }
+
+    /// As `close(forQuit:)`, but each Document asks `rotatingSegments` as it
+    /// closes, after every one's words are on disk: a project close the quit
+    /// overtakes rotates nothing (`ProjectSession.close()`, #167 T6).
+    public func close(rotatingSegments: @MainActor () -> Bool) async {
         // A pending burst is counted, and the trailing edge disarmed, before
         // anything reads the total for the last time.
         settleWordCount()
@@ -896,7 +910,7 @@ public final class DocumentStore {
             await doc.flushForQuit()
         }
         for doc in openDocs {
-            await doc.close(rotatingSegments: !forQuit)
+            await doc.close(rotatingSegments: rotatingSegments())
         }
         // And the figures, the same way and for the same reason (report plan
         // 6a Task 7): each is sealed by its close while the presenter is still

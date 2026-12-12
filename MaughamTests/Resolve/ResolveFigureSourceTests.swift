@@ -239,6 +239,48 @@ final class ResolveFigureSourceTests: XCTestCase {
         XCTAssertFalse(offers(snapshot, docId: "doc-a").compare, "no pin moved: nothing to compare")
     }
 
+    /// **A changed snapshot's two answers** (RULING-66): Refresh from Source
+    /// and Keep This Copy where the snapshot's source changed, this Mac may
+    /// edit the figure and it is not parked; a source gone offers Keep
+    /// alone; a parked figure neither; a change of pins alone only Compare.
+    func test_aChangedSnapshotOffersRefreshAndKeepOnlyWhereTheyCanAct() {
+        func snapshot(inResearch: Bool, pins: Bool = false) -> ResolveFigureChange {
+            ResolveFigureChange(figureId: Self.cash, number: "Table 2", title: "Cash", pinsChanged: pins,
+                                placements: [Self.use("doc-a", 2)], sourceChanged: true,
+                                sourceInResearch: inResearch)
+        }
+        func offers(_ change: ResolveFigureChange, parked: Bool = false, mayEdit: Bool = true,
+                    hasTree: Bool = true) -> ResolveFigureSourceOffers {
+            ResolveFigureSourceOffers.of(change: change, figureId: Self.cash, docId: "doc-a", hasTree: hasTree,
+                                         drawsFigure: true, atFigureScope: false, parked: parked, mayEdit: mayEdit)
+        }
+        let both = offers(snapshot(inResearch: true))
+        XCTAssertTrue(both.refresh); XCTAssertTrue(both.keep)
+        XCTAssertFalse(both.compare, "no pin moved: nothing to compare")
+
+        let gone = offers(snapshot(inResearch: false))
+        XCTAssertFalse(gone.refresh, "a source gone has nothing to refresh from")
+        XCTAssertTrue(gone.keep, "gone: Keep only")
+
+        let parked = offers(snapshot(inResearch: true), parked: true)
+        XCTAssertFalse(parked.refresh); XCTAssertFalse(parked.keep)
+
+        let refused = offers(snapshot(inResearch: true), mayEdit: false)
+        XCTAssertFalse(refused.refresh); XCTAssertFalse(refused.keep)
+
+        let pinsOnly = offers(Self.change(Self.cash, placements: [Self.use("doc-a", 2)]))
+        XCTAssertEqual([pinsOnly.compare, pinsOnly.refresh, pinsOnly.keep], [true, false, false],
+                       "a pins-only change: Compare only")
+
+        // The cards decide: a gone source is known by the fill.
+        let listing = [Self.row(Self.cash, "cash", number: "Table 2", uses: [Self.use("doc-a", 2)])]
+        let card = FigureCardModel(kind: .table, fromResearchSource: true, sourceChanged: true)
+        XCTAssertEqual(ResolveFigureChange.of(listing: listing, card: { _ in card }, sourceGone: { _ in true })
+                        .map(\.sourceInResearch), [false])
+        XCTAssertEqual(ResolveFigureChange.of(listing: listing, card: { _ in card }, sourceGone: { _ in false })
+                        .map(\.sourceInResearch), [true])
+    }
+
     // MARK: - The tree's mark
 
     private var temp: TempDirectory!
@@ -611,8 +653,19 @@ final class ResolveFigureSourceTests: XCTestCase {
          "compare: { comparing = ResolveFigureCompare(figureId: figureId) },", "Compare… raises the sheet"),
         ("Maugham/Views/Resolve/ResolvePane.swift", ".sheet(item: $comparing)", "the sheet is mounted"),
         ("Maugham/Views/Resolve/ResolvePane.swift",
-         "open: { ResolveFigureSourceVerbs.open(figureId, reveal: revealFigure, travel: onTravel) })",
+         "open: { ResolveFigureSourceVerbs.open(figureId, reveal: revealFigure, travel: onTravel) },",
          "Open travels"),
+        // A changed snapshot's answers (RULING-66): through the window's
+        // figure helper, offered by the figure's door.
+        ("Maugham/Views/Resolve/ResolvePane.swift",
+         ".refreshSnapshot(figureId, title: change?.title ?? figureId)", "Refresh from Source acts"),
+        ("Maugham/Views/Resolve/ResolvePane.swift",
+         ".keepSnapshot(figureId, title: change?.title ?? figureId, shownHash: change?.sourceHash)",
+         "Keep This Copy acts"),
+        ("Maugham/Views/Resolve/ResolvePane.swift",
+         "report: sayFigureRefusal).mayEdit(figureId) } ?? false,", "the figure's door decides the offers"),
+        ("Maugham/Views/Resolve/ResolvePane.swift",
+         "report: sayFigureRefusal).gridReach(figureId) == .none", "Refresh is drawn only where a grid can take it"),
         ("Maugham/Views/Resolve/ResolvePane.swift", "paragraphOfLine: paragraphOfLine)",
          "the sentence's fallback finds the line"),
         ("Maugham/Views/Resolve/ResolvePane.swift", "ResolveFigureSourceVerbs.go(to: place)",
@@ -659,7 +712,9 @@ final class ResolveFigureSourceTests: XCTestCase {
             "// figureChanges: figureTree?.figureSourceChanges ?? [])")
         XCTAssertEqual(Self.missing(in: planted), [
             "To resolve's key carries them", "each draws its row", "Compare… raises the sheet",
-            "the sheet is mounted", "Open travels", "the sentence's fallback finds the line",
+            "the sheet is mounted", "Open travels", "Refresh from Source acts", "Keep This Copy acts",
+            "the figure's door decides the offers", "Refresh is drawn only where a grid can take it",
+            "the sentence's fallback finds the line",
             "the sentence goes there", "Refresh reports to the sheet, under the window's share",
             "the sheet offers Open the Table where the tree has a row", "Open the Table reveals, then shows"])
         planted = sources

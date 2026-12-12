@@ -41,6 +41,7 @@ final class FigureGridControllerTests: XCTestCase {
             fileURL: projectURL.appendingPathComponent("admission-memory.json"),
             identity: identities.author.fingerprint)
         renders = []
+        otherMac = nil
         DocumentStore.figureHostAppendedForTesting = { [weak self] id in self?.renders.append(id) }
     }
 
@@ -438,6 +439,78 @@ final class FigureGridControllerTests: XCTestCase {
         XCTAssertEqual(e.text, "5")
     }
 
+    private struct DiskFull: LocalizedError {
+        var errorDescription: String? { "The disk is full." }
+    }
+
+    /// **A write that throws after the edit closed never drops the typing**
+    /// (#157 G2): the grid is idle, so the edit opens again on its cell
+    /// holding "12", the error's sentence shown, and no notice is posted.
+    func test_aThrownWriteReopensTheEditHoldingTheText() async throws {
+        let (_, c) = try await openGrid()
+        let b3 = key(c, "B3")
+        FigureDocument.beforeCommitAppendForTesting = { _ in throw DiskFull() }
+        defer { FigureDocument.beforeCommitAppendForTesting = nil }
+        c.handle(.click(b3, extend: false))
+        c.handle(.type("1"))
+        c.handle(.editTextChanged("12"))
+        let said = await notices {
+            c.handle(.returnKey(backward: false))
+            await c.settleWrites()
+        }
+        XCTAssertNil(c.host.state.table[b3], "nothing written")
+        XCTAssertEqual(c.model.edit, .editing(FigureGridEdit(cell: b3, text: "12", inCell: true)))
+        XCTAssertEqual(c.gridView.cellEditor.stringValue, "12")
+        XCTAssertEqual(c.bars.errorMessage, "The disk is full")
+        XCTAssertEqual(said, [])
+    }
+
+    /// The same throw while the writer is already editing another cell: the
+    /// open edit is left alone and exactly one notice carries the text and
+    /// its address.
+    func test_aThrownWriteWhileEditingElsewhereIsOneNoticeWithTheText() async throws {
+        let (_, c) = try await openGrid()
+        FigureDocument.beforeCommitAppendForTesting = { _ in throw DiskFull() }
+        defer { FigureDocument.beforeCommitAppendForTesting = nil }
+        FigureGridController.writeTurnForTesting = {
+            c.handle(.click(self.key(c, "A5"), extend: false))
+            c.handle(.type("5"))
+        }
+        c.handle(.click(key(c, "B3"), extend: false))
+        c.handle(.type("1"))
+        c.handle(.editTextChanged("12"))
+        let said = await notices {
+            c.handle(.returnKey(backward: false))
+            await c.settleWrites()
+        }
+        XCTAssertEqual(said, ["Couldn't write “12” in B3 — The disk is full."])
+        guard case .editing(let e) = c.model.edit else { return XCTFail("the writer's edit was taken: \(c.model.edit)") }
+        XCTAssertEqual(e.text, "5")
+    }
+
+    /// **A door's refusal after the await** (the figure parked): said once,
+    /// by the unwritten notice carrying the text, and the gate is asked again.
+    func test_aDoorRefusalIsOneNoticeCarryingTheText_andAsksTheGateAgain() async throws {
+        let (_, c) = try await openGrid()
+        let figureId = c.figureId
+        let store = try XCTUnwrap(projectStore)
+        var asked = 0
+        c.onAccessMayHaveChanged = { asked += 1 }
+        FigureGridController.writeTurnForTesting = {
+            _ = try? await store.sendToResearch(figureId: figureId, scope: .shared)
+        }
+        c.handle(.click(key(c, "B3"), extend: false))
+        c.handle(.type("1"))
+        c.handle(.editTextChanged("12"))
+        let said = await notices {
+            c.handle(.returnKey(backward: false))
+            await c.settleWrites()
+        }
+        XCTAssertEqual(said.count, 1, "said once: \(said)")
+        XCTAssertTrue(said.first?.contains("“12”") == true && said.first?.contains("B3") == true, "\(said)")
+        XCTAssertGreaterThanOrEqual(asked, 1)
+    }
+
     /// **A drift while the grid turned read-only** (final review M5): the
     /// commit is not reopened in a grid that may not be changed; a notice
     /// carries the text.
@@ -516,6 +589,169 @@ final class FigureGridControllerTests: XCTestCase {
         await c.host.awaitPendingUndoWork()
         XCTAssertEqual(c.host.state.table.rows, before.rows, "one ⌘Z brings all three back")
         XCTAssertEqual(c.host.state.table.cells, before.cells, "with their cells")
+    }
+
+    // MARK: - The grid's delete revives the merged stream's slice (#157 G5, D7)
+
+    /// The other Mac `theirOp` writes as, admitted once per test.
+    private var otherMac: LocalIdentities?
+
+    /// Another Mac's op on `figureId`, appended and sealed under its own
+    /// identity, that Mac admitted as a whole-book author first (so its line
+    /// is honoured, not held); the host has not read it until it reloads.
+    @discardableResult
+    private func theirOp(_ store: DocumentStore, _ figureId: String, _ kind: OpKind,
+                         _ payload: FigureOpPayload) async throws -> Op {
+        let other: LocalIdentities
+        if let otherMac { other = otherMac } else {
+            other = LocalIdentities.softwareForTesting()
+            _ = try await store.admit(device: other.author.fingerprint, label: "Ada", ownName: "Ada\u{2019}s Mac",
+                                      permit: .author(.book))
+            await store.postureSettled()
+            otherMac = other
+        }
+        let theirs = OpLogStore(
+            projectURL: projectURL, identities: other,
+            state: OpLogDeviceState(fileURL: projectURL.appendingPathComponent("other-\(UUID().uuidString).json")))
+        let op = Op(
+            opId: ULID.generate(), docId: figureId, at: Date(), device: other.author.deviceId,
+            session: "x", kind: kind, changes: [], figure: payload)
+        try await theirs.append(op)
+        _ = try await theirs.sealChain(docId: figureId)
+        return op
+    }
+
+    /// The newest op in `figureId`'s stream that `match` picks.
+    private func lastOp(_ figureId: String, _ match: (Op) -> Bool) throws -> Op? {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = JSONLAppendStore<Op>.dateDecoding
+        return try OpLogStore.opLogFileURLs(forDocId: figureId, in: projectURL).flatMap { url in
+            try Data(contentsOf: url).split(separator: UInt8(0x0A)).compactMap { line -> Op? in
+                let data = Data(line)
+                return OpLogChain.isSealLine(data) ? nil : try? dec.decode(Op.self, from: data)
+            }
+        }.sorted { $0.opId < $1.opId }.last(where: match)
+    }
+
+    private func text(_ s: String) -> Cell { Cell(content: .value(.text(s))) }
+
+    /// **D7 on the path a writer deletes by** (final review C1): the grid's
+    /// Delete Row and its ⌘Z. Another device's write into the row that sorts
+    /// BEFORE the delete, not read here when the writer deleted, comes back
+    /// with the row: the merged stream's slice, not this Mac's older one.
+    func test_theGridsRowDeleteUndo_putsBackAnotherDevicesWriteThatSortsBeforeTheDelete() async throws {
+        let (store, c) = try await openGrid()
+        let host = try XCTUnwrap(c.host as? FigureDocument)
+        let c2 = key(c, "C2")
+        try await host.setCell(text("mine"), at: c2, undoManager: nil)
+        await c.hostSync?.value
+        let theirs = try await theirOp(
+            store, c.figureId, .figureCellSet, FigureOpPayload(cell: c2, next: text("theirs"), prior: text("mine")))
+        c.handle(.click(c2, extend: false))
+        c.performTableCommand(.deleteRows)
+        await c.settleWrites()
+        XCTAssertNil(host.state.table.rowIndex(of: c2.row), "premise: the grid deleted the row")
+        XCTAssertEqual(um.undoActionName, "Delete Row")
+        let delete = try XCTUnwrap(try lastOp(c.figureId) { $0.figure?.structure == .deleteRow(c2.row) })
+        XCTAssertLessThan(theirs.opId, delete.opId, "premise: their write sorts before the delete")
+        XCTAssertEqual(delete.figure?.removed, FigureRemovedSlice(cells: [.init(at: c2.column.raw, cell: text("mine"))]),
+                       "premise: the delete carries this Mac's older slice")
+        try await host.reload()
+        await c.hostSync?.value
+
+        let said = await notices { um.undo(); await host.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertNotNil(host.state.table.rowIndex(of: c2.row), "revived")
+        XCTAssertEqual(host.state.table[c2], text("theirs"), "the other device's words, not this Mac's older ones")
+        let revive = try XCTUnwrap(try lastOp(c.figureId) { $0.figure?.structure == .reviveRow(c2.row) })
+        XCTAssertEqual(revive.figure?.removed, FigureRemovedSlice(cells: [.init(at: c2.column.raw, cell: text("theirs"))]),
+                       "the revive carries what it really put back")
+    }
+
+    /// The control: a write sorting AFTER the grid's delete stays dropped
+    /// (delete beats edit, spec §11.5), and ⌘Z revives this Mac's slice.
+    func test_theGridsRowDeleteUndo_leavesAWriteThatSortsAfterTheDeleteDropped() async throws {
+        let (store, c) = try await openGrid()
+        let host = try XCTUnwrap(c.host as? FigureDocument)
+        let c2 = key(c, "C2")
+        try await host.setCell(text("mine"), at: c2, undoManager: nil)
+        await c.hostSync?.value
+        c.handle(.click(c2, extend: false))
+        c.performTableCommand(.deleteRows)
+        await c.settleWrites()
+        let late = try await theirOp(
+            store, c.figureId, .figureCellSet, FigureOpPayload(cell: c2, next: text("theirs"), prior: text("mine")))
+        let delete = try XCTUnwrap(try lastOp(c.figureId) { $0.figure?.structure == .deleteRow(c2.row) })
+        XCTAssertGreaterThan(late.opId, delete.opId, "premise: their write sorts after the delete")
+        try await host.reload()
+        await c.hostSync?.value
+
+        let said = await notices { um.undo(); await host.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(host.state.table[c2], text("mine"), "this Mac's slice; the late write stays dropped")
+    }
+
+    /// The grid's redo deletes the row the undo put back again, and declines
+    /// once the row holds anything the undo did not put back.
+    func test_theGridsRowDeleteRedo_followsTheMergedSlice_andDeclinesAfterAFurtherEdit() async throws {
+        let (store, c) = try await openGrid()
+        let host = try XCTUnwrap(c.host as? FigureDocument)
+        let a2 = key(c, "A2"), c2 = key(c, "C2")
+        try await host.setCell(text("mine"), at: c2, undoManager: nil)
+        await c.hostSync?.value
+        try await theirOp(
+            store, c.figureId, .figureCellSet, FigureOpPayload(cell: c2, next: text("theirs"), prior: text("mine")))
+        c.handle(.click(c2, extend: false))
+        c.performTableCommand(.deleteRows)
+        await c.settleWrites()
+        try await host.reload()
+        um.undo()
+        await host.awaitPendingUndoWork()
+        XCTAssertEqual(host.state.table[c2], text("theirs"), "premise: the undo put back the merged slice")
+
+        var said = await notices { um.redo(); await host.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertNil(host.state.table.rowIndex(of: c2.row), "the redo deletes it again")
+
+        um.undo()
+        await host.awaitPendingUndoWork()
+        XCTAssertEqual(host.state.table[c2], text("theirs"), "premise: back again")
+        try await host.setCell(text("later"), at: a2, undoManager: nil)
+        let count = try ops(of: c.figureId)
+        said = await notices { um.redo(); await host.awaitPendingUndoWork() }
+        XCTAssertEqual(said, ["Couldn't undo the change to the figure — it has changed since."])
+        XCTAssertNotNil(host.state.table.rowIndex(of: c2.row), "the row stands")
+        XCTAssertEqual(host.state.table[a2], text("later"), "with the later edit")
+        XCTAssertEqual(try ops(of: c.figureId), count, "nothing was appended")
+    }
+
+    /// The column's twin, through the grid's Delete Column: another device's
+    /// cell and width, both sorting before the delete, come back with ⌘Z.
+    func test_theGridsColumnDeleteUndo_putsBackAnotherDevicesWriteAndWidthThatSortBeforeTheDelete() async throws {
+        let (store, c) = try await openGrid()
+        let host = try XCTUnwrap(c.host as? FigureDocument)
+        let b1 = key(c, "B1")
+        try await host.setCell(text("mine"), at: b1, undoManager: nil)
+        await c.hostSync?.value
+        try await theirOp(
+            store, c.figureId, .figureCellSet, FigureOpPayload(cell: b1, next: text("theirs"), prior: text("mine")))
+        try await theirOp(
+            store, c.figureId, .figureSettings, FigureOpPayload(settings: .columnWidth(b1.column, 90, prior: nil)))
+        c.handle(.click(b1, extend: false))
+        c.performTableCommand(.deleteColumns)
+        await c.settleWrites()
+        XCTAssertNil(host.state.table.columnIndex(of: b1.column), "premise: the grid deleted the column")
+        XCTAssertEqual(um.undoActionName, "Delete Column")
+        let delete = try XCTUnwrap(try lastOp(c.figureId) { $0.figure?.structure == .deleteColumn(b1.column) })
+        XCTAssertEqual(delete.figure?.removed, FigureRemovedSlice(cells: [.init(at: b1.row.raw, cell: text("mine"))]),
+                       "premise: the delete carries this Mac's older slice, no width")
+        try await host.reload()
+        await c.hostSync?.value
+
+        let said = await notices { um.undo(); await host.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(host.state.table[b1], text("theirs"))
+        XCTAssertEqual(host.state.table.columnWidths[b1.column], 90, "their width comes back with it")
     }
 
     /// **A delete of several rows whose append fails part way** says what

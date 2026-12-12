@@ -375,7 +375,9 @@ public final class PendingBuffer {
     ) -> Bool {
         for change in emitted {
             guard let current = buffer[change.paragraphId] else { continue }
-            if current == change {
+            // An entry left whose before equals its after (#167 T5) changes
+            // nothing: written, it is a line with no change in it.
+            if current == change || current.next == change.next {
                 buffer.removeValue(forKey: change.paragraphId)
             } else {
                 buffer[change.paragraphId] = .init(

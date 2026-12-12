@@ -16,7 +16,7 @@ At the same time, figures and tables are part of the document, not scratch mater
 |---|---|
 | F1 | A table is an object, like a figure. Its data lives in its own file; the text holds one line that points at it. |
 | F2 | A new **Figures** area, separate from Research. Research is the workbench and is never published. Figures holds what is in the document. |
-| F3 | Moving Research → Figures ("Use in document") takes a **snapshot**, with a visible "Research has changed — refresh?" note. Never a live link. |
+| F3 | Moving Research → Figures ("Use in document") takes a **snapshot**, with a visible "Research has changed — refresh?" note. Never a live link. The note offers *Refresh from Source* and *Keep This Copy* (RULING-66). |
 | F4 | Figures → Research ("Send to Research") is supported. The line leaves the text, and references to it show a warning. Using it again restores the same name, so references reconnect. |
 | F5 | Formulas: a set kept explicit and small (§5). Excel-compatible, including its quirks. |
 | F6 | Formulas may reference other tables in the document (live), and cells in Research (pinned, with a visible warning). |

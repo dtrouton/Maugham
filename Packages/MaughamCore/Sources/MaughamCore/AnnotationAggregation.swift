@@ -18,8 +18,8 @@ public enum AnnotationAggregation {
     /// are absent from the projection by the deriver's own rule.
     ///
     /// Derives the paragraph text itself and, on a figure's stream, the
-    /// figure's table its notes' cell anchors resolve against
-    /// (`figureTable(in:)`). A caller that already has the derived paragraphs
+    /// figure's state its notes' cell anchors resolve against and its
+    /// accepts are judged by (`figureState(in:)`). A caller that already has the derived paragraphs
     /// in hand should use the overload below rather than pay for a second
     /// walk of the stream.
     public static func allAnnotations(
@@ -28,7 +28,7 @@ public enum AnnotationAggregation {
         let state = Deriver.derive(ops: ops)
         return allAnnotations(
             ops: ops, paragraphs: state.paragraphs, aliases: state.aliases,
-            amendments: amendments, figureTable: figureTable(in: ops))
+            amendments: amendments, figure: figureState(in: ops))
     }
 
     /// Same projection, over paragraphs the caller already derived.
@@ -39,9 +39,11 @@ public enum AnnotationAggregation {
     /// The two derives differ only in how they recover a missing `sequence`;
     /// `paragraphs` is identical, so both spellings of `allAnnotations` agree.
     ///
-    /// `figureTable` is the figure's table when `ops` is a figure's stream
-    /// (report plan 9c-1): the caller derives it from the same ops with
-    /// `figureTable(in:)`, and a figure note's anchor resolves against it.
+    /// `figure` is the figure's folded state when `ops` is a figure's stream
+    /// (report plan 9c-1; #157 G6): the caller derives it from the same ops
+    /// with `figureState(in:)`. A figure note's anchor resolves against its
+    /// table, and an accept its fold did not apply is not the note's
+    /// lifecycle line (`FigureState.didNotApply`).
     ///
     /// `aliases` is the same derive's `DerivedState.aliases`, required so no
     /// caller forgets it (plan 5 Task 5): a note on a re-minted copy is read
@@ -49,23 +51,25 @@ public enum AnnotationAggregation {
     public static func allAnnotations(
         ops: [Op], paragraphs: [String: String], aliases: [String: String],
         amendments: AnnotationAmendments = .honourEverything,
-        figureTable: FigureTable? = nil
+        figure: FigureState? = nil
     ) -> [Annotation] {
         AnnotationDeriver.derive(
             ops: ops, paragraphs: paragraphs, amendments: amendments,
-            figureTable: figureTable, aliases: aliases)
+            figure: figure, aliases: aliases)
     }
 
-    /// **The figure table a stream's figure ops fold to** (report plan 9c-1),
-    /// for resolving its notes' cell anchors — nil when the stream holds no
-    /// figure op (a manuscript's, a research note's). Folds what folds onto
-    /// the table only (`FigureOpPayload.folds`: the figure kinds and an
-    /// accept's cell), as `FigureDocument` does, so the stream's other
-    /// annotation ops add no diagnostics.
-    public static func figureTable(in ops: [Op]) -> FigureTable? {
+    /// **The figure state a stream's figure ops fold to** (report plan 9c-1;
+    /// #157 G6, G9), for resolving its notes' cell anchors and judging its
+    /// accepts — nil when the stream holds no figure op (a manuscript's, a
+    /// research note's). Folds what folds onto the table only
+    /// (`FigureOpPayload.folds`: the figure kinds and an accept's cell), as
+    /// `FigureDocument` does, so the stream's other annotation ops add no
+    /// diagnostics. Its `unapplied` keeps the ops the fold dropped or still
+    /// holds, which the walk reads.
+    public static func figureState(in ops: [Op]) -> FigureState? {
         let figureOps = ops.filter(FigureOpPayload.folds)
         guard !figureOps.isEmpty else { return nil }
-        return FigureDeriver.derive(figureOps).table
+        return FigureDeriver.derive(figureOps)
     }
 
     /// Open annotations only — the triage subset. Kept as the thin filter over

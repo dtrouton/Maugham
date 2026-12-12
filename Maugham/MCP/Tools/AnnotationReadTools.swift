@@ -42,19 +42,24 @@ public enum ListAnnotationsTool: MCPTool {
         /// listing would be payload for a fact that says nothing.
         public let lesson_heading: String?
         /// A figure note's anchor (`tbl:x!C4` by current positions, or the
-        /// label alone for a whole-figure note or an orphaned one); absent on
-        /// a manuscript note, so paragraph output is byte-identical.
+        /// label alone for a whole-figure note, an orphaned one or a waiting
+        /// one); absent on a manuscript note, so paragraph output is
+        /// byte-identical.
         let figure_anchor: String?
         /// Figure notes only: true when the anchor's row or column was deleted.
         let orphaned: Bool?
         /// A figure suggestion's proposed cell, in `read_figure`'s shapes.
         let suggested_cell: FigureNoteReading.SuggestedCell?
+        /// Figure notes only: true when the note is on cells whose row or
+        /// column has not arrived from another device yet (#157 G9), so its
+        /// anchor has no address yet — a cell note, never a whole-figure one.
+        var waiting: Bool? = nil
 
         enum CodingKeys: String, CodingKey {
             case id, kind, paragraph_id, body, suggested_text, status
             case user_response, created_at, resolved_at, is_stale
             case triage, review_pass_id, lesson_heading
-            case figure_anchor, orphaned, suggested_cell
+            case figure_anchor, orphaned, suggested_cell, waiting
         }
 
         // Hand-written so the two M3 P3 fields emit JSON `null` rather than
@@ -80,6 +85,7 @@ public enum ListAnnotationsTool: MCPTool {
             try c.encodeIfPresent(lesson_heading, forKey: .lesson_heading)
             try c.encodeIfPresent(figure_anchor, forKey: .figure_anchor)
             try c.encodeIfPresent(orphaned, forKey: .orphaned)
+            try c.encodeIfPresent(waiting, forKey: .waiting)
             try c.encodeIfPresent(suggested_cell, forKey: .suggested_cell)
         }
     }
@@ -101,7 +107,9 @@ public enum ListAnnotationsTool: MCPTool {
         "`document_id`, on a figure — a table or an image). A document's list also carries the notes " +
         "on the figures its text uses; a figure note has `figure_anchor` " +
         "(`tbl:x!C4` by current positions, or the label alone), `orphaned` " +
-        "(its row or column was deleted) and, for a suggestion, `suggested_cell` " +
+        "(its row or column was deleted), `waiting` (a cell note whose row or column " +
+        "has not arrived from another device yet, so it has no address yet) and, " +
+        "for a suggestion, `suggested_cell` " +
         "({value, formula?, raw} as `read_figure` shows a cell). " +
         "Defaults to status=open. Filter by " +
         "`kinds` (any of comment/suggested_change/query/craft_note), `statuses` " +
@@ -254,11 +262,12 @@ public enum GetAnnotationTool: MCPTool {
         /// See `ListAnnotationsTool.Item.lesson_heading` — the same field
         /// under the same rule, so the pair cannot disagree about a note.
         public let lesson_heading: String?
-        /// See `ListAnnotationsTool.Item.figure_anchor`, `.orphaned`, `.suggested_cell`.
+        /// See `ListAnnotationsTool.Item.figure_anchor`, `.orphaned`, `.suggested_cell`, `.waiting`.
         let figure_anchor: String?
         let orphaned: Bool?
         let suggested_cell: FigureNoteReading.SuggestedCell?
         public let history: [HistoryEntry]
+        var waiting: Bool? = nil
 
         public struct HistoryEntry: Codable, Equatable {
             public let op_id: String
@@ -271,7 +280,7 @@ public enum GetAnnotationTool: MCPTool {
             case id, kind, paragraph_id, body, suggested_text, prior_text
             case status, user_response, created_at, resolved_at, is_stale
             case triage, review_pass_id, lesson_heading, history
-            case figure_anchor, orphaned, suggested_cell
+            case figure_anchor, orphaned, suggested_cell, waiting
         }
 
         // `ListAnnotationsTool.Item.encode`'s reasoning, applied to the
@@ -294,6 +303,7 @@ public enum GetAnnotationTool: MCPTool {
             try c.encodeIfPresent(lesson_heading, forKey: .lesson_heading)
             try c.encodeIfPresent(figure_anchor, forKey: .figure_anchor)
             try c.encodeIfPresent(orphaned, forKey: .orphaned)
+            try c.encodeIfPresent(waiting, forKey: .waiting)
             try c.encodeIfPresent(suggested_cell, forKey: .suggested_cell)
             try c.encode(history, forKey: .history)
         }
@@ -303,7 +313,7 @@ public enum GetAnnotationTool: MCPTool {
         "Return a full annotation record including its lifecycle history " +
         "(creation + accept/reject/archive/stet ops). A note on a figure " +
         "(pass `figure`, or the figure's id as `document_id`) also has " +
-        "`figure_anchor`, `orphaned` and, for a suggestion, `suggested_cell`; " +
+        "`figure_anchor`, `orphaned`, `waiting` and, for a suggestion, `suggested_cell`; " +
         "a document's id also finds a note on a figure its text uses. " +
         "`review_pass_id` is the " +
         "review pass the note was written under, or null for a note written " +
@@ -480,7 +490,7 @@ extension GetAnnotationTool.Result {
             lesson_heading: ann.lessonHeading,
             figure_anchor: view?.anchor, orphaned: view?.orphaned,
             suggested_cell: view?.suggested,
-            history: history)
+            history: history, waiting: view?.waiting)
     }
 }
 
@@ -496,7 +506,7 @@ extension ListAnnotationsTool.Item {
             triage: ann.triage?.rawValue, review_pass_id: ann.reviewPassId,
             lesson_heading: ann.lessonHeading,
             figure_anchor: view?.anchor, orphaned: view?.orphaned,
-            suggested_cell: view?.suggested)
+            suggested_cell: view?.suggested, waiting: view?.waiting)
     }
 }
 
@@ -521,6 +531,9 @@ enum FigureNoteReading {
         let anchor: String
         let orphaned: Bool
         let suggested: SuggestedCell?
+        /// Its row or column has not arrived yet (#157 G9): a cell note
+        /// with no address yet, never a whole-figure note.
+        let waiting: Bool
     }
 
     /// One figure and what is needed to show its notes.
@@ -535,7 +548,7 @@ enum FigureNoteReading {
             let label = record.referenceLabel?.reference ?? record.name
             let anchor = ann.figureAddress.map { label + "!" + $0 } ?? label
             return View(anchor: anchor, orphaned: ann.figureOrphaned,
-                        suggested: suggestedCell(of: ann))
+                        suggested: suggestedCell(of: ann), waiting: ann.figureWaiting)
         }
 
         private func suggestedCell(of ann: Annotation) -> SuggestedCell? {

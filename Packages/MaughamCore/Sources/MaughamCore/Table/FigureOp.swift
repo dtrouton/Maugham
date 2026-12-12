@@ -65,7 +65,8 @@ public enum FigureKind: Codable, Equatable, Hashable, Sendable {
 ///   `prior` the cell it replaced (nil = was empty).
 /// - `figureStructure` — `structure`. A delete may carry `removed`, what it
 ///   took (ruling P-2); a revive must carry the slice it puts back.
-/// - `figureSettings` — `settings`.
+/// - `figureSettings` — `settings`, or `sourceSeen` (the writer kept this
+///   copy of a changed source, RULING-66), or both.
 /// - `figureImageSet` — `image`; `priorImage` is the one it replaced.
 /// - `figurePinSet` — `cell` and `pin`; `priorPin` is the pin from the same
 ///   source cell it replaced (nil = the cell held none), so its undo is
@@ -119,6 +120,12 @@ public struct FigureOpPayload: Codable, Equatable, Sendable {
     /// back at once) folds none of its content ops (`FigureDeriver`). Optional
     /// on the wire; `validate` does not ask for it.
     public var returnOf: String?
+    /// **The source change the writer has seen** (RULING-66, decision D2), on
+    /// a `figureSettings` whose `settings` may be absent: *Keep This Copy*'s
+    /// line, and *Refresh from Source*'s. Additive on the wire: an older
+    /// build decodes the payload, finds no `settings`, and its fold drops the
+    /// line with a diagnostic, so it goes on showing the old "changed" mark.
+    public var sourceSeen: FigureSourceSeen?
 
     enum CodingKeys: String, CodingKey {
         case kind, cell, next, prior, structure, settings, image
@@ -132,6 +139,7 @@ public struct FigureOpPayload: Codable, Equatable, Sendable {
         case removed
         case source
         case returnOf = "return_of"
+        case sourceSeen = "source_seen"
     }
 
     public init(
@@ -146,7 +154,8 @@ public struct FigureOpPayload: Codable, Equatable, Sendable {
         parkedFrontier: [String: String]? = nil,
         removed: FigureRemovedSlice? = nil,
         source: FigureSource? = nil,
-        returnOf: String? = nil
+        returnOf: String? = nil,
+        sourceSeen: FigureSourceSeen? = nil
     ) {
         self.kind = kind
         self.cell = cell
@@ -165,6 +174,7 @@ public struct FigureOpPayload: Codable, Equatable, Sendable {
         self.removed = removed
         self.source = source
         self.returnOf = returnOf
+        self.sourceSeen = sourceSeen
     }
 
     /// The nine figure op kinds, in the order `OpKind` declares them.
@@ -226,7 +236,8 @@ public struct FigureOpPayload: Codable, Equatable, Sendable {
             case nil: return false
             default: return true
             }
-        case .figureSettings: return payload.settings != nil
+        // A setting, or the writer's seen source change (RULING-66), or both.
+        case .figureSettings: return payload.settings != nil || payload.sourceSeen != nil
         case .figureImageSet: return payload.image != nil
         case .figurePinSet: return payload.cell != nil && payload.pin != nil
         case .figurePinClear: return payload.cell != nil
@@ -466,6 +477,29 @@ public struct FigureSource: Codable, Equatable, Hashable, Sendable {
         self.researchItemId = researchItemId
         self.path = path
         self.contentHash = contentHash
+    }
+}
+
+/// **A source change the writer has seen** (RULING-66, decision D2): the
+/// content hash of the Research item's file the writer kept this copy
+/// against (*Keep This Copy*) or refreshed from (*Refresh from Source*), and
+/// the hash the copy answered to before. A nil hash is a source that was
+/// gone when seen (`contentHash`), or before (`priorContentHash`). Its
+/// inverse swaps the two, so ⌘Z puts the mark back.
+///
+/// On the wire: `{"content_hash": "…", "prior_content_hash": "…"}`.
+public struct FigureSourceSeen: Codable, Equatable, Hashable, Sendable {
+    public var contentHash: String?
+    public var priorContentHash: String?
+
+    enum CodingKeys: String, CodingKey {
+        case contentHash = "content_hash"
+        case priorContentHash = "prior_content_hash"
+    }
+
+    public init(contentHash: String?, priorContentHash: String?) {
+        self.contentHash = contentHash
+        self.priorContentHash = priorContentHash
     }
 }
 

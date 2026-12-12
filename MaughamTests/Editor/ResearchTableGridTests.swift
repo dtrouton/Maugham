@@ -243,6 +243,22 @@ final class ResearchTableGridTests: XCTestCase {
         await store.releaseResearchTable(host)
     }
 
+    /// **A Research table's column is no wider than a figure's** (final
+    /// review M3): a width past `FigureTable.maxColumnWidth` is kept as that
+    /// ceiling, so a figure refreshed from the table never writes what its
+    /// fold cannot hold.
+    func test_aColumnWidthPastTheCeilingIsKeptAtIt() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await researchTable("q3.csv", "Quarter,Revenue\nQ3,10\n", in: projectStore)
+        let host = try await store.openResearchTable(itemId: item.id)
+        let column = host.state.table.columns[1]
+        try await host.setColumnWidth(column, 5000, undoManager: nil)
+        XCTAssertEqual(host.state.table.columnWidths[column], FigureTable.maxColumnWidth)
+        try await host.setColumnWidth(column, .infinity, undoManager: nil)
+        XCTAssertNil(host.state.table.columnWidths[column], "a width that is not finite is the automatic width")
+        await store.releaseResearchTable(host)
+    }
+
     /// **A sidecar that fails to write is said, and the next save writes the pair
     /// again** (#133): the reopened table keeps its header row.
     func test_aFailedSidecarWriteIsSaidAndTheNextSaveRetriesIt() async throws {

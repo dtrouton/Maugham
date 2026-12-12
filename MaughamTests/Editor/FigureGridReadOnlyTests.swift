@@ -311,7 +311,8 @@ final class FigureGridReadOnlyTests: FigureGridMountedTestCase {
             c.handle(.returnKey(backward: false))
             await c.settleWrites()
         }
-        XCTAssertEqual(said, [FigureEditRefused(site: "setCell").localizedDescription])
+        XCTAssertEqual(said, ["Couldn't write “5” in B2 — \(FigureEditRefused(site: "setCell").localizedDescription)."],
+                       "one notice carries the typing")
         XCTAssertNil(c.host.state.table[b2], "nothing written")
         XCTAssertEqual(c.figureGridDisplay(at: b2), "", "the cell shows what the host holds")
         assertReadOnly(c, .notYours)
@@ -331,7 +332,7 @@ final class FigureGridReadOnlyTests: FigureGridMountedTestCase {
             c.handle(.returnKey(backward: false))
             await c.settleWrites()
         }
-        XCTAssertEqual(said, ["This table is in Research."])
+        XCTAssertEqual(said, ["Couldn't write “5” in B2 — This table is in Research."])
         XCTAssertNil(c.host.state.table[cellKey(c, 2, 2)])
         assertReadOnly(c, .parked)
     }

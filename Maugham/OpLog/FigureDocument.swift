@@ -116,6 +116,9 @@ public enum FigureRestoreOutcome: Equatable, Sendable {
 /// first) and the one that puts them back with the same ids (`redo`).
 struct FigureVisit: Equatable {
     let ops: [FigureReturnDiff.Change]
+    /// Each of `ops`' op id, where the visit recorded it: what a row or
+    /// column delete's undo asks the merged stream (`sliceAtDelete`, D7).
+    let opIds: [String?]
     let undo: [FigureReturnDiff.Change]
     let redo: [FigureReturnDiff.Change]
 
@@ -135,9 +138,10 @@ struct FigureVisit: Equatable {
     /// A suggestion accepted in the visit carries its note's id
     /// (`Change.sourceAnnotationId`), and so do its inverses: the visit's undo
     /// reopens the note as it puts the cell back, and its redo accepts again.
-    init(ops: [FigureReturnDiff.Change]) {
+    init(ops: [FigureReturnDiff.Change], opIds: [String?] = []) {
         let undo = FigureInverse.compensating(ops)
         self.ops = ops
+        self.opIds = opIds
         self.undo = undo
         self.redo = FigureInverse.compensating(undo)
     }
@@ -325,6 +329,15 @@ public final class FigureDocument {
 
     /// The open grid visit's ops, in order (`beginVisit`); nil between visits.
     @ObservationIgnored private var visitRecord: [FigureReturnDiff.Change]?
+    /// `visitRecord`'s op ids, one per entry.
+    @ObservationIgnored private var visitOpIds: [String?] = []
+    /// **What a visit's undo put back for each delete it revived**, by the
+    /// delete's op id (D7): its redo deletes again only over exactly this.
+    @ObservationIgnored private var visitPutBack: [String: FigureRemovedSlice] = [:]
+    /// **The delete a visit's redo last wrote**, by the visit's original
+    /// delete op id: the next undo reads the merged stream at it (D7).
+    /// Both maps are tiny and are forgotten at `close`.
+    @ObservationIgnored private var visitLatestDelete: [String: String] = [:]
     /// The undo manager whose writes the open visit records (the grid's own).
     @ObservationIgnored private weak var visitManager: UndoManager?
 
@@ -490,6 +503,8 @@ public final class FigureDocument {
     public func close() async {
         guard !isClosed else { return }
         isClosed = true
+        visitPutBack = [:]
+        visitLatestDelete = [:]
         reloadSettled(reloadGeneration)
         if let imageUndoFolder { try? FileManager.default.removeItem(at: imageUndoFolder) }
         imageUndoFolder = nil
@@ -718,47 +733,6 @@ public final class FigureDocument {
         return id
     }
 
-    /// Delete a row. The op carries what the row held (ruling P-2), so ⌘Z
-    /// revives it in its own slot with its cells and pins — declined once
-    /// another device has revived it since; the redo declines once the
-    /// revived row holds anything the undo did not put back.
-    public func deleteRow(_ id: RowID, undoManager: UndoManager? = nil) async throws {
-        try await requireWritable("deleteRow")
-        try requireTable()
-        guard state.table.rowIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that row is gone") }
-        let slice = state.removedSlice(row: id)
-        let op = try await commit(.figureStructure, FigureOpPayload(structure: .deleteRow(id), removed: slice))
-        registerFigureUndo(
-            undoManager, actionName: "Delete Row", forward: op,
-            stillAsWritten: { d in d.rowIsDeleted(id) },
-            redo: { [weak undoManager] d in
-                // Only while the row holds exactly what the undo put back: a
-                // cell another device typed into it since is not deleted again.
-                guard d.state.table.rowIndex(of: id) != nil, d.state.removedSlice(row: id) == slice else {
-                    return d.decline(.drifted)
-                }
-                await d.redoing { try await d.deleteRow(id, undoManager: undoManager) }
-            })
-    }
-
-    /// Delete a column; the column's twin of `deleteRow`, its width carried too.
-    public func deleteColumn(_ id: ColumnID, undoManager: UndoManager? = nil) async throws {
-        try await requireWritable("deleteColumn")
-        try requireTable()
-        guard state.table.columnIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that column is gone") }
-        let slice = state.removedSlice(column: id)
-        let op = try await commit(.figureStructure, FigureOpPayload(structure: .deleteColumn(id), removed: slice))
-        registerFigureUndo(
-            undoManager, actionName: "Delete Column", forward: op,
-            stillAsWritten: { d in d.columnIsDeleted(id) },
-            redo: { [weak undoManager] d in
-                guard d.state.table.columnIndex(of: id) != nil, d.state.removedSlice(column: id) == slice else {
-                    return d.decline(.drifted)
-                }
-                await d.redoing { try await d.deleteColumn(id, undoManager: undoManager) }
-            })
-    }
-
     /// **Bring a deleted row back in its own slot** with `removed` (ruling
     /// P-1) — an undone insert's redo, with an empty slice. Its own undo
     /// deletes it again, and only while the row still holds exactly what
@@ -884,8 +858,12 @@ public final class FigureDocument {
             })
     }
 
-    /// A column's width; nil is the automatic width.
+    /// A column's width; nil is the automatic width. Written as the fold
+    /// keeps it (#157 G8): at most `FigureTable.maxColumnWidth`, a
+    /// non-finite width as the automatic one, so the op, the table and the
+    /// ⌘Z drift guard all read the same width.
     public func setColumnWidth(_ column: ColumnID, _ width: Double?, undoManager: UndoManager? = nil) async throws {
+        let width = width.flatMap { $0.isFinite ? min($0, FigureTable.maxColumnWidth) : nil }
         try await requireWritable("setColumnWidth")
         try requireTable()
         guard state.table.columnIndex(of: column) != nil else { throw FigureEditInvalid(reason: "that column is gone") }
@@ -1181,18 +1159,34 @@ public final class FigureDocument {
         }
         guard let first = written.first else { throw failure ?? FigureEditInvalid(reason: "nothing was written") }
         await documentStore?.figureHostAppended(figureId)
-        let visit = written.compactMap { op in op.figure.map { (op.kind, $0) } }
-        let undo = FigureInverse.compensating(visit: visit)
+        // Each written op beside its id: a delete's ⌘Z asks the merged
+        // stream what the row or column held at that op (D7).
+        let landed = written.compactMap { op in
+            op.figure.map { (FigureReturnDiff.Change(kind: op.kind, payload: $0), Optional(op.opId)) }
+        }
+        let batch = landed.map(\.0), batchIds = landed.map(\.1)
+        let undo = FigureInverse.compensating(visit: batch.map { ($0.kind, $0.payload) })
         let redo = FigureInverse.compensating(visit: undo)
             .map { FigureReturnDiff.Change(kind: $0.0, payload: $0.1) }
         let undoChanges = undo.map { FigureReturnDiff.Change(kind: $0.0, payload: $0.1) }
+        let putBack = PutBackSlices()
         registerFigureUndo(
             undoManager, actionName: actionName, forward: first, alongside: Array(written.dropFirst()),
-            stillAsWritten: { d in FigureReturnDiff.applied(undoChanges, onto: d.state) != nil },
+            stillAsWritten: { d in
+                guard let undo = d.undoAtUndoTime(undoChanges, of: batch, opIds: batchIds) else { return false }
+                return FigureReturnDiff.applied(undo, onto: d.state) != nil
+            },
+            inversesAtUndo: { d in
+                d.undoAtUndoTime(undoChanges, of: batch, opIds: batchIds, putBack: { putBack.slices[$0] = $1 })
+            },
             redo: { [weak undoManager] d in
-                guard FigureReturnDiff.applied(redo, onto: d.state) != nil else { return d.decline(.drifted) }
+                // A delete again only over exactly what the undo put back: a
+                // cell another device typed into the row since is not taken.
+                guard let again = Self.redoAtRedoTime(redo, of: batch, opIds: batchIds,
+                                                      putBack: { putBack.slices[$0] }),
+                      FigureReturnDiff.applied(again, onto: d.state) != nil else { return d.decline(.drifted) }
                 await d.redoing {
-                    try await d.applyChanges(redo, expecting: d.state, actionName: actionName, undoManager: undoManager)
+                    try await d.applyChanges(again, expecting: d.state, actionName: actionName, undoManager: undoManager)
                 }
             })
         if let failure { throw failure }
@@ -1234,6 +1228,25 @@ public final class FigureDocument {
     /// written through its coordinated door.
     public func setImage(fromURL source: URL, undoManager: UndoManager? = nil) async throws {
         try await requireWritable("setImage")
+        _ = try await replacePicture(
+            fromURL: source, seen: nil, site: "setImage", actionName: "Replace Picture",
+            undoManager: undoManager,
+            again: { [weak undoManager] d, kept in try await d.setImage(fromURL: kept, undoManager: undoManager) })
+    }
+
+    /// **`setImage`'s body, and *Refresh from Source*'s for a picture**
+    /// (RULING-66, decision D3): the file replaced through the window's
+    /// coordinated door, then one `figureImageSet` — and, with `seen`, the
+    /// seen line after it, the two one ⌘Z (`registerFigureUndo`'s
+    /// `alongside:`). The door (`site`) is asked again after the file's
+    /// awaits, before anything is replaced. `again` is the redo's body,
+    /// handed the kept copy of the new picture. Answers false — writing
+    /// nothing — when the picture is the one the figure already shows.
+    private func replacePicture(
+        fromURL source: URL, seen: FigureSourceSeen?, site: StaticString, actionName: String,
+        undoManager: UndoManager?,
+        again: @escaping @MainActor (FigureDocument, URL) async throws -> Void
+    ) async throws -> Bool {
         guard state.kind == .image else {
             throw FigureEditInvalid(reason: "this figure is not an image")
         }
@@ -1270,7 +1283,16 @@ public final class FigureDocument {
             throw FigureEditInvalid(reason: "this figure's file name is not a file in figures/")
         }
         let hash = try await Task.detached { try FigureImageResolver.contentHash(of: copyable.url) }.value
-        guard hash != prior?.contentHash else { return }
+        guard hash != prior?.contentHash else { return false }
+        // The reads awaited: the door is asked again, and the figure must
+        // still show the picture this replaces, before anything changes.
+        try await requireWritable(site)
+        guard state.image == prior else {
+            throw FigureEditInvalid(reason: "the picture changed while the new one was being read")
+        }
+        if let seen, let source = state.source, source.answeredHash(seen: state.sourceSeen) != seen.priorContentHash {
+            throw FigureEditInvalid(reason: "the figure's source changed while the new picture was being read")
+        }
 
         // Both pictures kept before anything changes, so ⌘Z and redo can put
         // either back; the prior one only if it is still on disk.
@@ -1298,9 +1320,19 @@ public final class FigureDocument {
             try await documentStore.projectStore?.recordFigureImagePath(
                 figureId: figureId, path: "\(ProjectStore.figuresFolder)/\(filename)")
         }
+        // The seen line rides the picture's ⌘Z. One that fails to append
+        // leaves the picture's own step, and says so.
+        var alongside: [Op] = []
+        var seenFailure: Error?
+        if let seen, seen.contentHash != seen.priorContentHash {
+            do { alongside.append(try await commit(.figureSettings, FigureOpPayload(sourceSeen: seen))) } catch {
+                seenFailure = error
+            }
+        }
+        let wroteSeen = alongside.isEmpty ? nil : seen
         registerFigureUndo(
-            undoManager, actionName: "Replace Picture", forward: op,
-            stillAsWritten: { d in d.state.image == next },
+            undoManager, actionName: actionName, forward: op, alongside: alongside,
+            stillAsWritten: { d in d.state.image == next && (wroteSeen == nil || d.state.sourceSeen == wroteSeen) },
             restoring: { d in
                 guard let keptPrior, let store = d.documentStore else {
                     throw FigureEditInvalid(reason: "the replaced picture is no longer kept")
@@ -1310,10 +1342,12 @@ public final class FigureDocument {
             unrestoring: { d in
                 try await d.documentStore?.replaceFigureImage(at: destination, withCopyOf: keptNext)
             },
-            redo: { [weak undoManager] d in
+            redo: { d in
                 guard d.state.image == prior else { return d.decline(.drifted) }
-                await d.redoing { try await d.setImage(fromURL: keptNext, undoManager: undoManager) }
+                await d.redoing { try await again(d, keptNext) }
             })
+        if let seenFailure { throw seenFailure }
+        return true
     }
 
     /// **An image figure's picture takes a new file name** — its rename's
@@ -1477,6 +1511,101 @@ public final class FigureDocument {
         if let failure { throw failure }
     }
 
+    // MARK: - A changed snapshot (RULING-66, #157 G1)
+
+    /// **Keep This Copy** (RULING-66, decision D2): the writer has seen that
+    /// the Research item this figure was made from changed (or went), and
+    /// keeps the figure as it is. One `figureSettings` carrying `sourceSeen`
+    /// — `currentHash`, the source's hash now (nil: gone), over the hash the
+    /// copy answered to — so the "changed" mark clears until the source
+    /// changes again (`FigureSource.hasChanged(currentHash:seen:)`).
+    ///
+    /// - **This figure's door** (`.editFigure`, through `requireWritable`);
+    ///   refused while parked.
+    /// - Nothing is written when the copy already answers to `currentHash`.
+    /// - **One ⌘Z** (`registerFigureUndo`): the inverse swaps the hashes, so
+    ///   the mark comes back; its drift guard is `sourceSeen` as written.
+    ///   `actionName` is the step's name (a picture refreshed to the bytes
+    ///   it already shows records only this line, as Refresh from Source).
+    public func keepThisCopy(
+        currentHash: String?, actionName: String = "Keep This Copy", undoManager: UndoManager? = nil
+    ) async throws {
+        try await requireWritable("keepThisCopy")
+        guard let source = state.source else {
+            throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+        }
+        let prior = source.answeredHash(seen: state.sourceSeen)
+        guard prior != currentHash else { return }
+        let seen = FigureSourceSeen(contentHash: currentHash, priorContentHash: prior)
+        let op = try await commit(.figureSettings, FigureOpPayload(sourceSeen: seen))
+        registerFigureUndo(
+            undoManager, actionName: actionName, forward: op,
+            stillAsWritten: { d in d.state.sourceSeen == seen },
+            redo: { [weak undoManager] d in
+                guard let source = d.state.source, source.answeredHash(seen: d.state.sourceSeen) == prior else {
+                    return d.decline(.drifted)
+                }
+                await d.redoing {
+                    try await d.keepThisCopy(currentHash: currentHash, actionName: actionName, undoManager: undoManager)
+                }
+            })
+    }
+
+    /// **Refresh from Source** (RULING-66, decision D3): the figure becomes
+    /// what its Research item reads as now (`read`, from
+    /// `ProjectStore.readFigureSourceToRefresh`), and the seen line records
+    /// the hash it was refreshed from, so the "changed" mark clears.
+    ///
+    /// - **A table**: the changes that make the figure's table the source's
+    ///   (`FigureReturnDiff.changes` with the figure as both base and
+    ///   current), so a row or column that matches keeps its id and the
+    ///   notes and translations on it stay anchored; the cells come out as
+    ///   *Use in Document* would make them now. The seen line rides the same
+    ///   visit (`applyChanges`): one door check, one ⌘Z for both.
+    /// - **A picture**: the picture replaced and the seen line, one ⌘Z
+    ///   (`replacePicture`); the same bytes again record the seen line alone.
+    /// - **This figure's door** (`.editFigure`), asked before and again
+    ///   after every await; refused while parked. A read of another item, or
+    ///   of another kind, is refused (`FigureEditInvalid`).
+    func refreshFromSource(_ read: FigureSourceRead, undoManager: UndoManager? = nil) async throws {
+        try await requireWritable("refreshFromSource")
+        guard let source = state.source, source.researchItemId == read.source.researchItemId else {
+            throw FigureEditInvalid(reason: "this figure was not made from that Research item")
+        }
+        let prior = source.answeredHash(seen: state.sourceSeen)
+        let seen = FigureSourceSeen(contentHash: read.source.contentHash, priorContentHash: prior)
+        let actionName = "Refresh from Source"
+        switch (state.kind, read.content) {
+        case (.table?, .table(let table)):
+            var used = Set(state.table.rowSlots.map(\.id.raw)).union(state.table.columnSlots.map(\.id.raw))
+            var changes = FigureReturnDiff.changes(
+                from: state, onto: state, to: table.read,
+                sidecar: table.sidecar, sidecarPositions: .copy,
+                names: table.names, problems: table.problems,
+                mintRow: { let id = TableID.mint(excluding: used); used.insert(id); return RowID(id) },
+                mintColumn: { let id = TableID.mint(excluding: used); used.insert(id); return ColumnID(id) }).ops
+            if prior != seen.contentHash {
+                changes.append(FigureReturnDiff.Change(kind: .figureSettings, payload: FigureOpPayload(sourceSeen: seen)))
+            }
+            guard !changes.isEmpty else { return }
+            try await applyChanges(changes, expecting: state, actionName: actionName, undoManager: undoManager)
+        case (.image?, .picture(let file)):
+            let wrote = try await replacePicture(
+                fromURL: file, seen: seen, site: "refreshFromSource", actionName: actionName,
+                undoManager: undoManager,
+                again: { [weak undoManager] d, kept in
+                    try await d.refreshFromSource(FigureSourceRead(source: read.source, content: .picture(kept)),
+                                                  undoManager: undoManager)
+                })
+            if !wrote {
+                try await keepThisCopy(currentHash: read.source.contentHash, actionName: actionName,
+                                       undoManager: undoManager)
+            }
+        default:
+            throw FigureEditInvalid(reason: "its source is no longer the kind of item this figure was made from")
+        }
+    }
+
     /// **Bring this figure back from Research** (spec §4.2 "Coming back",
     /// ruling P-7) — `ProjectStore.bringBack`'s op: a `figureResumed`, then
     /// `changes` (`FigureReturnDiff`'s, for a table whose copy changed), then,
@@ -1587,8 +1716,8 @@ public final class FigureDocument {
     /// or throw before its first op. RULING-28's BEFORE half: the revert
     /// sheet counts it, from the preparation the restore itself runs
     /// (`FigureCheckpointRestore.notesPreview`).
-    func restoreNotesPreview(through pointer: String) async -> FigureRestoreNotes? {
-        await checkpointRestore.notesPreview(through: pointer)
+    func restoreNotesPreview(_ checkpointId: String, through pointer: String) async -> FigureRestoreNotes? {
+        await checkpointRestore.notesPreview(checkpointId, through: pointer)
     }
 
     /// **The notes the last `restoreToCheckpoint` answered** (RULING-28's
@@ -1596,7 +1725,8 @@ public final class FigureDocument {
     var lastRestoreNotes: FigureRestoreNotes { checkpointRestore.lastNotes }
 
     /// Test seam: runs in `restoreToCheckpoint` between one landed op and the
-    /// next — where another device's reload is put. Nil in production.
+    /// next (a cell change, a note line or the picture) — where another
+    /// device's reload is put. Nil in production.
     static var betweenRestoreOpsForTesting: (@MainActor (FigureDocument) async -> Void)? {
         get { FigureCheckpointRestore.betweenOpsForTesting }
         set { FigureCheckpointRestore.betweenOpsForTesting = newValue }
@@ -1765,29 +1895,37 @@ public final class FigureDocument {
     ///    registrar has already put `redo` on the redo stack). A failed append
     ///    runs `unrestoring` (the file back to what the op log names) and
     ///    says so (`.notRecorded`).
+    ///
+    /// `inversesAtUndo`, where given, replaces the payload's inverses with
+    /// ones computed at undo time, after the guard (a row or column delete's
+    /// revive carries the merged stream's slice, decision D7); nil from it
+    /// declines as drifted.
     func registerFigureUndo(
         _ undoManager: UndoManager?, actionName: String, forward: Op, alongside: [Op] = [],
         stillAsWritten: @escaping @MainActor (FigureDocument) -> Bool,
         restoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
         unrestoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
+        inversesAtUndo: (@MainActor (FigureDocument) -> [FigureReturnDiff.Change]?)? = nil,
         redo: @escaping @MainActor (FigureDocument) async -> Void
     ) {
         // An accept carries its note's id beside the payload, so its inverse
         // reopens the note as it puts the cell back (report plan 9c-1); an
         // accept that wrote no cell (ruling R-B) is its note's status-only
         // line, whose inverse reopens the note alone.
-        let visit = ([forward] + alongside).compactMap { op -> FigureReturnDiff.Change? in
+        let recorded = ([forward] + alongside).compactMap { op -> (FigureReturnDiff.Change, String)? in
             let note = op.provenance?.sourceAnnotationId
             guard let payload = op.figure else {
                 guard op.kind == .claudeAccept, let note else { return nil }
-                return .statusOnly(op.kind, annotationId: note)
+                return (.statusOnly(op.kind, annotationId: note), op.opId)
             }
-            return FigureReturnDiff.Change(kind: op.kind, payload: payload, sourceAnnotationId: note)
+            return (FigureReturnDiff.Change(kind: op.kind, payload: payload, sourceAnnotationId: note), op.opId)
         }
+        let visit = recorded.map(\.0)
         // A write handed the open visit's manager joins the visit — before
         // the guard, so one with no inverse is in it and says so at its end.
         if isVisitManager(undoManager) {
             visitRecord?.append(contentsOf: visit)
+            visitOpIds.append(contentsOf: recorded.map { Optional($0.1) })
         }
         let inverses = FigureInverse.compensating(visit)
         guard visit.count == alongside.count + 1, !inverses.isEmpty else { return }
@@ -1797,7 +1935,7 @@ public final class FigureDocument {
             undo: { [weak undoManager] d in
                 await d.appendCompensation(
                     inverses, stillAsWritten: stillAsWritten, restoring: restoring, unrestoring: unrestoring,
-                    recordingFor: undoManager)
+                    recordingFor: undoManager, resolving: inversesAtUndo)
             },
             redo: redo)
     }
@@ -1814,7 +1952,9 @@ public final class FigureDocument {
         restoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
         unrestoring: (@MainActor (FigureDocument) async throws -> Void)? = nil,
         recordingFor manager: UndoManager? = nil,
-        drifted: FigureUndoDecline = .drifted
+        drifted: FigureUndoDecline = .drifted,
+        resolving: (@MainActor (FigureDocument) -> [FigureReturnDiff.Change]?)? = nil,
+        committed: (@MainActor (FigureDocument, Int, Op) -> Void)? = nil
     ) async -> Bool {
         guard !isClosed else { return false }
         guard await mayEditHere() else { decline(.notPermitted); return false }
@@ -1827,6 +1967,11 @@ public final class FigureDocument {
         // and the append. A parked figure folds nothing (ruling P-5).
         guard state.parked == nil else { decline(.parked(state.kind)); return false }
         guard stillAsWritten(self) else { decline(drifted); return false }
+        var ops = ops
+        if let resolving {
+            guard let resolved = resolving(self) else { decline(drifted); return false }
+            ops = resolved
+        }
         do { try await restoring?(self) } catch {
             documentLog.error("figure undo could not restore \(self.figureId, privacy: .public): \(error.localizedDescription, privacy: .public)")
             decline(.pictureNotKept)
@@ -1842,10 +1987,14 @@ public final class FigureDocument {
             // after the run.
             let renders = ops.contains { !$0.isStatusOnly }
             for (i, change) in ops.enumerated() {
-                try await commit(
+                let op = try await commit(
                     change.kind, change.isStatusOnly ? nil : change.payload, provenance: noteProvenance(change),
                     render: renders && i == ops.count - 1)
-                if isVisitManager(manager) { visitRecord?.append(change) }
+                if isVisitManager(manager) {
+                    visitRecord?.append(change)
+                    visitOpIds.append(op.opId)
+                }
+                committed?(self, i, op)
             }
             if ops.contains(where: { $0.sourceAnnotationId != nil }) {
                 MaughamEvent.postAnnotationsChanged(docId: figureId, projectURL: projectURL)
@@ -1885,6 +2034,7 @@ public final class FigureDocument {
             return false
         }
         visitRecord = []
+        visitOpIds = []
         visitManager = undoManager
         return true
     }
@@ -1893,9 +2043,9 @@ public final class FigureDocument {
     /// visit holding an op with no inverse comes back with `isUndoable`
     /// false and its `reason`, never dropped.
     func endVisit() -> FigureVisit? {
-        defer { visitRecord = nil; visitManager = nil }
+        defer { visitRecord = nil; visitOpIds = []; visitManager = nil }
         guard let ops = visitRecord, !ops.isEmpty else { return nil }
-        return FigureVisit(ops: ops)
+        return FigureVisit(ops: ops, opIds: visitOpIds)
     }
 
     /// **Stop recording the visit `manager` owns**: as `endVisit()`, but
@@ -1921,12 +2071,91 @@ public final class FigureDocument {
     func undoVisit(_ visit: FigureVisit) async -> Bool {
         guard visit.isUndoable else { decline(.visitHasNoUndo); return false }
         return await appendCompensation(visit.undo,
-                                 stillAsWritten: {
-                                     FigureReturnDiff.applied(
-                                         visit.undo, onto: $0.state, noteCells: $0.noteCells(for: visit.undo)) != nil
-                                         && $0.notesStillAnswer(visit.undo)
+                                 stillAsWritten: { d in
+                                     guard let undo = d.visitUndoAtUndoTime(visit) else { return false }
+                                     return FigureReturnDiff.applied(
+                                         undo, onto: d.state, noteCells: d.noteCells(for: undo)) != nil
+                                         && d.notesStillAnswer(undo)
                                  },
-                                 drifted: .visitChanged(redo: false))
+                                 drifted: .visitChanged(redo: false),
+                                 resolving: { d in d.visitUndoAtUndoTime(visit, recording: true) })
+    }
+
+    /// **A visit's undo with each delete's revive carrying the merged
+    /// stream's slice at that delete** (`undoAtUndoTime`, D7): the delete now
+    /// in effect is the visit's own or its redo's latest. With `recording`,
+    /// what each revive puts back is kept for the redo's check.
+    private func visitUndoAtUndoTime(_ visit: FigureVisit, recording: Bool = false) -> [FigureReturnDiff.Change]? {
+        undoAtUndoTime(visit.undo, of: visit.ops, opIds: visit.opIds,
+                       deleteNow: { self.visitLatestDelete[$0] ?? $0 },
+                       putBack: recording ? { id, slice in self.visitPutBack[id] = slice } : nil)
+    }
+
+    /// **A visit's redo with each delete again naming exactly what the undo
+    /// put back** (`redoAtRedoTime`, D7).
+    private func visitRedoAtRedoTime(_ visit: FigureVisit) -> [FigureReturnDiff.Change]? {
+        Self.redoAtRedoTime(visit.redo, of: visit.ops, opIds: visit.opIds, putBack: { visitPutBack[$0] })
+    }
+
+    /// **An undo of `ops` whose revives carry what the MERGED stream says
+    /// each row or column held at its delete** (`FigureState.sliceAtDelete`,
+    /// decision D7), not the slice the deleting Mac had folded: another
+    /// device's write sorting before the delete comes back too; one sorting
+    /// after stays dropped (delete beats edit). The one rule for every
+    /// figure delete's ⌘Z: a batch's (`applyChanges`, which the grid's Delete
+    /// Rows and a Refresh write through) and a grid visit's.
+    ///
+    /// `undo` is `FigureInverse.compensating` of `ops`, one for one, last
+    /// first; `opIds[n]` is `ops[n]`'s op id. `deleteNow` maps a delete's id
+    /// to the delete now in effect (a visit's redo wrote a later one);
+    /// `putBack` is told what each revive puts back, by the original delete's
+    /// id. Nil when a delete is not in the stream as this host folds it (a
+    /// reload's read held or refused it): the caller declines.
+    private func undoAtUndoTime(
+        _ undo: [FigureReturnDiff.Change], of ops: [FigureReturnDiff.Change], opIds: [String?],
+        deleteNow: (String) -> String = { $0 },
+        putBack: ((String, FigureRemovedSlice) -> Void)? = nil
+    ) -> [FigureReturnDiff.Change]? {
+        var undo = undo
+        for i in undo.indices {
+            switch undo[i].payload.structure {
+            case .reviveRow?, .reviveColumn?: break
+            default: continue
+            }
+            // `undo[i]` inverts `ops[n - 1 - i]`: the delete it revives.
+            let forward = ops.count - 1 - i
+            guard opIds.indices.contains(forward), let deleteId = opIds[forward],
+                  let merged = FigureState.sliceAtDelete(deleteNow(deleteId), in: _ops)
+            else { return nil }
+            var payload = undo[i].payload
+            payload.removed = merged
+            undo[i] = .init(kind: undo[i].kind, payload: payload, sourceAnnotationId: undo[i].sourceAnnotationId)
+            putBack?(deleteId, merged)
+        }
+        return undo
+    }
+
+    /// **A redo of `ops` with each delete again naming exactly what the undo
+    /// put back** (D7): `FigureReturnDiff.applied` then declines it unless
+    /// the row or column holds just that. Nil when the undo put nothing back.
+    /// `redo[j]` writes `ops[j]` again.
+    private static func redoAtRedoTime(
+        _ redo: [FigureReturnDiff.Change], of ops: [FigureReturnDiff.Change], opIds: [String?],
+        putBack: (String) -> FigureRemovedSlice?
+    ) -> [FigureReturnDiff.Change]? {
+        var redo = redo
+        for j in redo.indices {
+            guard ops.indices.contains(j), ops[j].kind == .figureStructure else { continue }
+            switch ops[j].payload.structure {
+            case .deleteRow?, .deleteColumn?: break
+            default: continue
+            }
+            guard opIds.indices.contains(j), let deleteId = opIds[j], let slice = putBack(deleteId) else { return nil }
+            var payload = redo[j].payload
+            payload.removed = slice
+            redo[j] = .init(kind: redo[j].kind, payload: payload, sourceAnnotationId: redo[j].sourceAnnotationId)
+        }
+        return redo
     }
 
     /// **Put an undone visit back**, the same ids again (an insert's row
@@ -1936,12 +2165,24 @@ public final class FigureDocument {
     func redoVisit(_ visit: FigureVisit) async -> Bool {
         guard visit.isUndoable else { decline(.visitHasNoUndo); return false }
         return await appendCompensation(visit.redo,
-                                 stillAsWritten: {
-                                     FigureReturnDiff.applied(
-                                         visit.redo, onto: $0.state, noteCells: $0.noteCells(for: visit.redo)) != nil
-                                         && $0.notesStillAnswer(visit.redo)
+                                 stillAsWritten: { d in
+                                     guard let redo = d.visitRedoAtRedoTime(visit) else { return false }
+                                     return FigureReturnDiff.applied(
+                                         redo, onto: d.state, noteCells: d.noteCells(for: redo)) != nil
+                                         && d.notesStillAnswer(redo)
                                  },
-                                 drifted: .visitChanged(redo: true))
+                                 drifted: .visitChanged(redo: true),
+                                 resolving: { d in d.visitRedoAtRedoTime(visit) },
+                                 committed: { d, j, op in
+                                     // `redo[j]` re-writes `ops[j]`: a delete's next undo reads this one.
+                                     switch visit.ops[j].payload.structure {
+                                     case .deleteRow?, .deleteColumn?:
+                                         if visit.opIds.indices.contains(j), let original = visit.opIds[j] {
+                                             d.visitLatestDelete[original] = op.opId
+                                         }
+                                     default: break
+                                     }
+                                 })
     }
 
     /// Await the last undo/redo's async hop — a test's wait, and what the
@@ -2232,4 +2473,13 @@ public final class FigureDocument {
         guard let i = state.table.columnSlotIndex(of: id) else { return nil }
         return .some(i == 0 ? nil : state.table.columnSlots[i - 1].id)
     }
+}
+
+/// **What a batch's ⌘Z put back for each delete it revived**, by the
+/// delete's op id (decision D7): the merged stream's slice, known only at
+/// undo time, which the redo then checks the row or column still holds
+/// exactly.
+@MainActor
+private final class PutBackSlices {
+    var slices: [String: FigureRemovedSlice] = [:]
 }

@@ -200,8 +200,12 @@ final class RewindReturningAcceptTests: XCTestCase {
     /// retyped to the accepted text since is not written by the restore, so
     /// the note is left as the writer left it.
     func test_aParagraphTheRestoreDoesNotWrite_staysOpen() async throws {
-        let (doc, id, checkpoint) = try await acceptCheckpointRevert()
-        let pid = try XCTUnwrap(doc.sequence.first)
+        let h = try await makeHarness()
+        let doc = h.doc, pid = h.pid
+        let id = try await acceptFirst(doc, pid)
+        try await doc.revertAcceptedAnnotation(id: id)
+        let checkpoint = try await tip(doc)
+        XCTAssertFalse(doc.materialize().contains("improved"), "premise: the Revert took it out")
         doc.setParagraph(id: pid, text: "First, improved.")
         doc.setFullText(doc.displayText + "\n\nLater.")
         try await doc.flushBurstNow()
@@ -298,6 +302,212 @@ final class RewindReturningAcceptTests: XCTestCase {
         XCTAssertTrue(r.reopenedAnnotationOpIds.isEmpty)
         XCTAssertTrue(h.doc.materialize().contains("First, improved."), "the change is still in the text")
         XCTAssertEqual(status(h.doc, id), .accepted, "so the note stays accepted")
+    }
+
+    // MARK: - A guarded accept, judged by its anchor (#153 S2, D5)
+    //
+    // The manuscript twin of `TravelNoteRuleTests.histories` (Core), whose
+    // figure twin is `FigureRestoreNotePlanTests
+    // .test_theNamedHistoriesGiveTheirVerdictsOnAFigure`. These run the
+    // histories `carryRevertCutGuarded` (case a) and `guardedCutRevert`
+    // (case b) through the real document; `carryCutRevertCarry`,
+    // `carryRevertCut` and `carryCutRevertStet` are the controls above
+    // (`test_aNoteAcceptedAgainSinceTheCheckpoint_staysAccepted`,
+    // `test_aRevertBeforeTheCheckpoint_staysOpen`,
+    // `test_aStetOrArchiveAfterTheCheckpoint_stands`).
+
+    /// Case (a): accept → Revert → checkpoint → the writer types the
+    /// suggestion and accepts it (status only: the accept guard) → rewind to
+    /// the checkpoint. The rewind takes the typed words out, so the note is
+    /// stranded: step 8 reopens it, and the sheet promises it.
+    func test_aGuardedAcceptAfterTheCheckpoint_isStrandedByItsAnchor() async throws {
+        let h = try await makeHarness()
+        let doc = h.doc, pid = h.pid
+        let id = try await acceptFirst(doc, pid)
+        try await doc.revertAcceptedAnnotation(id: id)
+        let checkpoint = try await tip(doc)
+        XCTAssertFalse(doc.materialize().contains("improved"), "premise: the Revert took it out")
+        doc.setParagraph(id: pid, text: "First, improved.")
+        try await doc.flushBurstNow()
+        try await doc.acceptAnnotation(id: id, userResponse: "typed")
+        try await doc.flushBurstNow()
+        let afterGuard = try await doc.opLog()
+        let guarded = try XCTUnwrap(afterGuard.last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertTrue(guarded.changes.isEmpty, "premise: the accept was status only")
+        XCTAssertEqual(status(doc, id), .accepted, "premise")
+
+        let p = RewindImpact.preview(ops: try await doc.opLog(), cursorOpId: checkpoint,
+                                     amendments: doc.annotationAmendments)
+        let r = try await doc.restoreToOp(opId: checkpoint)
+
+        XCTAssertFalse(doc.materialize().contains("improved"), "precondition: the typed words are out")
+        XCTAssertEqual(status(doc, id), .open, "so the accept is stranded and reopened")
+        XCTAssertEqual(r.reopenedAnnotationOpIds, [id])
+        XCTAssertEqual(p.acceptsToReopen, 1, "and the sheet promised it")
+    }
+
+    /// Case (b): the writer types the suggestion and accepts it (status
+    /// only) → checkpoint → Revert (status only) → an edit takes the words
+    /// out → rewind to the checkpoint. The rewind writes the words back, so
+    /// the note returns to accepted (step 8b), and the sheet promises it.
+    func test_aGuardedAcceptRevertedSinceTheCheckpoint_returnsByItsAnchor() async throws {
+        let h = try await makeHarness()
+        let id = try await h.doc.addAnnotation(kind: .suggestedChange, paragraphId: h.pid,
+                                               body: "b", suggestedText: "First, improved.")
+        h.doc.setParagraph(id: h.pid, text: "First, improved.")
+        try await h.doc.flushBurstNow()
+        try await h.doc.acceptAnnotation(id: id, userResponse: "typed")
+        let checkpoint = try await tip(h.doc)
+        try await h.doc.revertAcceptedAnnotation(id: id)
+        h.doc.setParagraph(id: h.pid, text: "First, edited.")
+        try await h.doc.flushBurstNow()
+        let log = try await h.doc.opLog()
+        XCTAssertFalse(log.contains {
+            $0.provenance?.sourceAnnotationId == id && !$0.changes.isEmpty
+                && ($0.kind == .claudeAccept || $0.kind == .claudeAcceptRevert)
+        }, "premise: the accept and the Revert were both status only")
+        XCTAssertEqual(status(h.doc, id), .open, "premise")
+
+        let p = RewindImpact.preview(ops: log, cursorOpId: checkpoint,
+                                     amendments: h.doc.annotationAmendments)
+        let r = try await h.doc.restoreToOp(opId: checkpoint)
+
+        XCTAssertTrue(h.doc.materialize().contains("First, improved."), "precondition: the words are back")
+        XCTAssertEqual(status(h.doc, id), .accepted, "so the note returns to accepted")
+        XCTAssertEqual(r.returnedAcceptAnnotationIds, [id])
+        XCTAssertEqual(p.acceptsToRestore, 1, "and the sheet promised it")
+        let after = try await h.doc.opLog()
+        let reaccept = try XCTUnwrap(after.last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertEqual(reaccept.provenance?.userResponse, "typed", "the writer's reply is kept")
+    }
+
+    /// A guarded accept whose words the rewind does NOT take out (the
+    /// checkpoint's text already held them) is not stranded: the control on
+    /// case (a)'s anchor arm.
+    func test_aGuardedAcceptOverWordsTheCheckpointHeld_staysAccepted() async throws {
+        let h = try await makeHarness("First.\n\nSecond.")
+        let p2 = try XCTUnwrap(h.doc.sequence.last)
+        let id = try await h.doc.addAnnotation(kind: .suggestedChange, paragraphId: h.pid,
+                                               body: "b", suggestedText: "First, improved.")
+        h.doc.setParagraph(id: h.pid, text: "First, improved.")
+        try await h.doc.flushBurstNow()
+        let checkpoint = try await tip(h.doc)
+        try await h.doc.acceptAnnotation(id: id)
+        h.doc.setParagraph(id: p2, text: "Second, since.")
+        try await h.doc.flushBurstNow()
+
+        let p = RewindImpact.preview(ops: try await h.doc.opLog(), cursorOpId: checkpoint)
+        let r = try await h.doc.restoreToOp(opId: checkpoint)
+
+        XCTAssertNotNil(r.restoreOp, "precondition: the restore did something")
+        XCTAssertTrue(h.doc.materialize().contains("First, improved."), "precondition")
+        XCTAssertEqual(status(h.doc, id), .accepted)
+        XCTAssertEqual(p.acceptsToReopen, 0)
+        XCTAssertTrue(r.reopenedAnnotationOpIds.isEmpty)
+    }
+
+    /// RULING-26 over an archive the anchor arm made (fix round, I2): a new
+    /// paragraph after the checkpoint, the suggestion typed into it and
+    /// accepted (status only) → rewind to the checkpoint: the paragraph is
+    /// gone, so step 8 archives the note, and the sheet says so → travel
+    /// forward to the tip: the paragraph and its words are back, so step 9
+    /// returns the note to accepted, as it was at that moment.
+    func test_aGuardedAcceptArchivedWithItsParagraph_returnsAcceptedOnAForwardTravel() async throws {
+        let h = try await makeHarness()
+        let early = try await tip(h.doc)
+        h.doc.setFullText("First.\n\nSecond.\n")
+        try await h.doc.flushBurstNow()
+        let p2 = try XCTUnwrap(h.doc.sequence.last)
+        let id = try await h.doc.addAnnotation(kind: .suggestedChange, paragraphId: p2,
+                                               body: "b", suggestedText: "Second, improved.")
+        h.doc.setParagraph(id: p2, text: "Second, improved.")
+        try await h.doc.flushBurstNow()
+        try await h.doc.acceptAnnotation(id: id, userResponse: "typed")
+        let later = try await tip(h.doc)
+        let log = try await h.doc.opLog()
+        XCTAssertFalse(log.contains {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id && !$0.changes.isEmpty
+        }, "premise: the only accept was status only")
+
+        let back = RewindImpact.preview(ops: log, cursorOpId: early)
+        _ = try await h.doc.restoreToOp(opId: early)
+        XCTAssertEqual(status(h.doc, id), .archived, "premise: archived with its paragraph")
+        XCTAssertEqual(back.annotationsToArchive, 1, "premise: and the sheet said so")
+
+        let forward = RewindImpact.preview(ops: try await h.doc.opLog(), cursorOpId: later)
+        let r = try await h.doc.restoreToOp(opId: later)
+
+        XCTAssertTrue(h.doc.materialize().contains("Second, improved."), "precondition: the words are back")
+        XCTAssertEqual(status(h.doc, id), .accepted, "so the note returns to accepted")
+        XCTAssertEqual(r.travelReacceptedAnnotationIds, [id])
+        XCTAssertEqual(forward.acceptsToRestore, 1, "and the sheet promised it")
+        let after = try await h.doc.opLog()
+        let reaccept = try XCTUnwrap(after.last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertEqual(reaccept.provenance?.userResponse, "typed", "the writer's reply is kept")
+    }
+
+    /// The undo of a rewind that returned a note writes ONE revert for it
+    /// (fix round, M1): the compensating restore's step 8 leaves the anchor
+    /// arms to the undo's own choreography.
+    func test_theUndoOfARewindThatReturnedANoteWritesOneRevert() async throws {
+        let h = try await makeHarness()
+        let id = try await h.doc.addAnnotation(kind: .suggestedChange, paragraphId: h.pid,
+                                               body: "b", suggestedText: "First, improved.")
+        h.doc.setParagraph(id: h.pid, text: "First, improved.")
+        try await h.doc.flushBurstNow()
+        try await h.doc.acceptAnnotation(id: id)
+        let checkpoint = try await tip(h.doc)
+        try await h.doc.revertAcceptedAnnotation(id: id)
+        h.doc.setParagraph(id: h.pid, text: "First, edited.")
+        try await h.doc.flushBurstNow()
+        let um = UndoManager()
+        _ = try await h.doc.restoreToOpUndoable(opId: checkpoint, undoManager: um)
+        XCTAssertEqual(status(h.doc, id), .accepted, "premise: returned by its anchor")
+        let before = try await h.doc.opLog().count
+
+        um.undo(); await h.doc.awaitPendingUndoWork()
+
+        XCTAssertEqual(status(h.doc, id), .open)
+        let added = try await h.doc.opLog().dropFirst(before)
+        XCTAssertEqual(added.filter {
+            $0.kind == .claudeAcceptRevert && $0.provenance?.sourceAnnotationId == id }.count, 1,
+            "one revert, the undo's")
+    }
+
+    /// ⌘Z answers a note another device accepted after the rewind (fix
+    /// round 2, N1): the rewind writes the suggestion's words back, a peer's
+    /// status-only accept lands, and the undo takes the words out again. The
+    /// undo's own lines never list that note, so its compensating restore's
+    /// step 8 must answer it: reopened, never left accepted over text without
+    /// its words.
+    func test_theUndoAnswersANoteAPeerAcceptedAfterTheRewind() async throws {
+        let (dir, url) = try makeTestProject(prefix: "RRA-peer", initialMd: "First.\n")
+        let doc = try await Document.load(url: url, device: "test", session: "s", presenter: nil)
+        let pid = try XCTUnwrap(doc.sequence.first)
+        let id = try await doc.addAnnotation(kind: .suggestedChange, paragraphId: pid,
+                                             body: "b", suggestedText: "First, improved.")
+        doc.setParagraph(id: pid, text: "First, improved.")
+        let checkpoint = try await tip(doc)
+        doc.setParagraph(id: pid, text: "First.")
+        try await doc.flushBurstNow()
+        let um = UndoManager()
+        _ = try await doc.restoreToOpUndoable(opId: checkpoint, undoManager: um)
+        XCTAssertTrue(doc.materialize().contains("First, improved."), "premise: the rewind wrote the words")
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: doc.docId, at: Date(),
+            device: "peer-mac", session: "peer-session", kind: .claudeAccept, changes: [], sequence: nil,
+            provenance: Op.Provenance(sessionId: "peer-session", sourceAnnotationId: id)))
+        try await doc.handleExternalLogChange()
+        XCTAssertEqual(status(doc, id), .accepted, "premise: the peer's status-only accept landed")
+
+        um.undo(); await doc.awaitPendingUndoWork()
+
+        XCTAssertFalse(doc.materialize().contains("improved"), "precondition: the undo took the words out")
+        XCTAssertEqual(status(doc, id), .open, "so the note is answered, not left accepted")
+        await doc.close()
     }
 
     // MARK: - The reject control

@@ -51,10 +51,10 @@ final class FigureCellNotesTests: XCTestCase {
     }
 
     private func cellNotes(_ ops: [Op]) -> FigureCellNotes {
-        let table = AnnotationAggregation.figureTable(in: ops)
+        let figure = AnnotationAggregation.figureState(in: ops)
         return FigureCellNotes(
-            notes: AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:], aliases: [:], figureTable: table),
-            table: table)
+            notes: AnnotationAggregation.allAnnotations(ops: ops, paragraphs: [:], aliases: [:], figure: figure),
+            table: figure?.table)
     }
 
     private func key(_ r: RowID, _ c: ColumnID) -> CellKey { CellKey(row: r, column: c) }

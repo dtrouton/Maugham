@@ -422,6 +422,24 @@ public enum SuggestionSplice {
         return false
     }
 
+    /// **Does this paragraph hold the suggestion?** The text's reading, asked
+    /// by the manuscript's travel walk (`RewindImpact.travelStatusChanges`)
+    /// for a note judged by its anchor (`TravelNoteRule`'s `ByAnchor`
+    /// verdicts: a guarded accept, which carried no change to read).
+    /// - No span, or an empty quote: the paragraph IS the bare text.
+    /// - A span: the replacement stands where the anchor resolves
+    ///   (`spanAlreadyApplied`), or the anchor's context with the replacement
+    ///   in place (`prefix + bare + suffix`, at least one side non-empty)
+    ///   occurs in the paragraph — a replacement that does not contain its
+    ///   own quote ("dark" → "black") leaves the quote unresolvable once
+    ///   applied.
+    public static func stands(suggestion bare: String, span: SpanAnchor?, in paragraph: String) -> Bool {
+        guard let span, !span.quote.isEmpty else { return paragraph == bare }
+        if spanAlreadyApplied(suggestion: bare, span: span, paragraph: paragraph) { return true }
+        guard !(span.prefix.isEmpty && span.suffix.isEmpty) else { return false }
+        return paragraph.contains(span.prefix + bare + span.suffix)
+    }
+
     /// The newest `claudeAccept` for this note, status-only or not (newest by
     /// opId, so every caller agrees after an out-of-order merge). Its reply is
     /// the one the note shows; whether it carried text decides what its ⌘Z

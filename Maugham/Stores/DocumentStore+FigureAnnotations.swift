@@ -21,12 +21,16 @@ enum FigureAnnotationWriteError: LocalizedError, Equatable {
     /// the figure changed between the caller reading it and this append. The
     /// MCP tools turn it into their own orphaned-anchor refusal.
     case orphanedAnchor(rows: Int, columns: Int)
+    /// The op's anchor names a row or column the open figure has no slot for
+    /// yet: its insert is still on its way from another device (#157 G9).
+    case waitingAnchor
 
     var errorDescription: String? {
         switch self {
         case .unknownFigure(let id): "There is no figure \(id) in this book."
         case .notANoteCreation(let kind): "A \(kind.rawValue) op is not a note on a figure."
         case .orphanedAnchor: "The note's cell is no longer in the figure."
+        case .waitingAnchor: "The note’s row or column hasn’t arrived from another device yet."
         }
     }
 }
@@ -76,11 +80,16 @@ extension DocumentStore {
             }
             // The figure may have changed since the caller built the anchor
             // (a row deleted through this host after the snapshot): a note
-            // already orphaned is never appended.
-            if let anchor = FigureCellAnchor(provenance: op.provenance),
-               anchor.resolve(in: host.state.table) == .orphaned {
+            // already orphaned, or naming a row or column this host has no
+            // slot for (`.waiting`), is never appended.
+            switch FigureCellAnchor(provenance: op.provenance)?.resolve(in: host.state.table) {
+            case .orphaned?:
                 throw FigureAnnotationWriteError.orphanedAnchor(
                     rows: host.state.table.rows.count, columns: host.state.table.columns.count)
+            case .waiting?:
+                throw FigureAnnotationWriteError.waitingAnchor
+            case .live?, nil:
+                break
             }
             try await host.adoptNoteCreation(op)
         } else {

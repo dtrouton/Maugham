@@ -167,6 +167,32 @@ final class FigureAnnotationReadTests: XCTestCase {
         XCTAssertNotNil(items.first?["suggested_cell"])
     }
 
+    /// **A waiting note reads as a cell note, not a whole-figure one** (#157
+    /// G9 fix round 1): its row has not arrived, so it has no address yet,
+    /// and `waiting: true` says so; it is neither orphaned nor stale.
+    func test_aWaitingNoteReadsWaitingTrue_notAsAWholeFigureNote() async throws {
+        let book = try await openBook()
+        let t = try await book.ds.withFigureHost(book.figure.id) { $0.state.table }
+        let op = try FigureAnnotationOps.creation(
+            kind: .suggestedChange, anchor: FigureCellAnchor(row: RowID("r9zzzzzz"), column: t.columns[0]),
+            body: "Early", suggestedCell: Cell(content: .value(.number(5))), prior: nil,
+            author: AnnotationAuthor(sourceKind: .claude, displayName: "Claude"),
+            stamp: .init(figureId: book.figure.id, device: Document.loadIdentities[.assistant].deviceId))
+        try await book.ds.addFigureAnnotation(op)
+
+        let items = try await list(book, #""figure":"tbl:cash""#)
+        XCTAssertEqual(items.first?["waiting"] as? Bool, true)
+        XCTAssertEqual(items.first?["orphaned"] as? Bool, false)
+        XCTAssertEqual(items.first?["is_stale"] as? Bool, false)
+        XCTAssertEqual(items.first?["figure_anchor"] as? String, "tbl:cash", "no address yet")
+        let one = try await get(book, #""figure":"tbl:cash","annotation_id":"\#(op.opId)""#)
+        XCTAssertEqual(one["waiting"] as? Bool, true)
+
+        let whole = try await make(AddCommentTool.self, book, #""figure":"tbl:cash","body":"Whole""#)
+        let wholeRead = try await get(book, #""figure":"tbl:cash","annotation_id":"\#(whole)""#)
+        XCTAssertEqual(wholeRead["waiting"] as? Bool, false, "a whole-figure note does not wait")
+    }
+
     func test_statusAfterAcceptIsAccepted() async throws {
         let book = try await openBook()
         let id = try await make(AddSuggestedChangeTool.self, book,

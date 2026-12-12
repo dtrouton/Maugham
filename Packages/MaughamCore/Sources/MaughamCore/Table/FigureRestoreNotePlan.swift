@@ -27,13 +27,22 @@ public enum FigureNoteLifecycle {
 /// figure-only arm archives one whose cell is gone then. Three classes, one
 /// walk — the figure twin of the manuscript's
 /// `RewindImpact.travelStatusChanges` (`strandedAccepts(_:revertedBy:)`,
-/// `returningAccepts`); the two rules are kept in step by tests that name
-/// each other, not by shared code.
+/// `returningAccepts`). The rule is SHARED: both walks ask
+/// `TravelNoteRule.verdict` (#153 S2, D5), and `TripwireGrepTests
+/// .test_bothTravelWalksAskTheOneTravelRule` fails if either restates it.
+/// Each keeps its own cut (here the raw pointer), its own carrying accept
+/// (one that wrote a cell) and its own anchor judgement (below).
 ///
 /// A cell the restore **writes** is one a `figureCellSet` sets, or one a
 /// row or column revive puts back (the revive's cells ride in its `removed`
 /// slice, with no cell set of their own) — written to the value the pointer
-/// held there. Values are compared by content, never format.
+/// held there. Values are compared by content, never format. A cell an
+/// **earlier run of the same checkpoint** wrote, and that still holds what
+/// it wrote, counts as written too (`writtenByAnEarlierRun`, #153 S3, D6):
+/// a run stopped after its cell changes and before its status lines finds
+/// those cells already at the checkpoint's values, and a re-run still
+/// answers their notes. A cell typed back by hand carries no stamp, so it
+/// is not counted (R-A).
 ///
 /// **Accepted at the pointer** means the note's latest honoured lifecycle
 /// line at the pointer is an accept, whether or not that accept wrote a cell
@@ -102,91 +111,82 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
     }
 
     /// The plan for a restore whose table `changes` take the figure — whose
-    /// stream is `ops`, judged by `amendments`, and whose table stands now as
-    /// `table` — back to `target`, the figure at op `pointer`.
+    /// stream is `ops`, judged by `amendments`, and which stands now as
+    /// `current` (its fold, `unapplied` included) — back to `target`, the
+    /// figure at op `pointer`, restoring
+    /// checkpoint `checkpointId` (whose earlier runs' writes count as
+    /// written: `writtenByAnEarlierRun`).
     public static func plan(
         changes: [FigureReturnDiff.Change],
         ops: [Op], amendments: AnnotationAmendments,
-        table: FigureTable,
-        target: FigureState, above pointer: String,
+        current: FigureState,
+        target: FigureState, above pointer: String, checkpointId: String,
         mayDispose: Bool
     ) -> FigureRestoreNotePlan {
+        let table = current.table
         // The notes as the host shows them: resolved against the table as it
         // stands, withdrawn notes left out (`FigureDocument.annotations()`).
         let shown = AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:], aliases: [:], amendments: amendments, figureTable: table)
+            ops: ops, paragraphs: [:], aliases: [:], amendments: amendments, figure: current)
         let accepted = Set(shown.filter { $0.status == .accepted }.map(\.id))
         // Each one-cell suggestion's anchor and suggested content.
         let suggestions = Dictionary(shown.compactMap { note in
             FigureReturnDiff.NoteCell(suggestion: note).map { (note.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
         let open = Set(shown.filter { $0.status == .open }.map(\.id))
-        // Per note: the latest HONOURED lifecycle line, now and at the pointer
-        // (final review M3: a reopen the fold does not honour never happened
-        // as far as the note's status goes, so it must not stand as the latest
-        // line and hide the accept it follows), and the newest accept that
-        // carries a cell, now and at the pointer. The pointer is the raw op
-        // id: the figure walk does not adopt the manuscript's `momentEnd`.
-        var latest: [String: Op] = [:], latestAtPointer: [String: Op] = [:]
-        var cellAccept: [String: Op] = [:], cellAcceptAtPointer: [String: Op] = [:]
-        func newer(_ op: Op, than held: Op?) -> Bool { held.map { op.opId > $0.opId } ?? true }
-        for op in ops {
-            guard let id = op.provenance?.sourceAnnotationId,
-                  accepted.contains(id) || open.contains(id) else { continue }
-            let atPointer = op.opId <= pointer
-            if op.kind == .claudeAccept, op.figure?.cell != nil {
-                if newer(op, than: cellAccept[id]) { cellAccept[id] = op }
-                if atPointer, newer(op, than: cellAcceptAtPointer[id]) { cellAcceptAtPointer[id] = op }
-            }
-            if FigureNoteLifecycle.kinds.contains(op.kind),
-               AnnotationDeriver.isHonouredLifecycleOp(op, amendments: amendments) {
-                if newer(op, than: latest[id]) { latest[id] = op }
-                if atPointer, newer(op, than: latestAtPointer[id]) { latestAtPointer[id] = op }
-            }
-        }
+        // **An accept or revert the fold did not apply is no line** (#157
+        // G6, D8): left out of the travel walk — its carrying accept and its
+        // latest line, now and at the pointer — as the walk above leaves it
+        // out of the status, so the restore and the inspector agree. And
+        // every op the fold did not apply is left out of the earlier run's
+        // writes, since it wrote nothing.
+        let landed = ops.filter { !AnnotationDeriver.figureFoldDidNotApply($0, current) }
+        let applied = ops.filter { !FigureOpPayload.folds($0) || !current.didNotApply($0.opId) }
+        // Per note, the one travel rule (`TravelNoteRule`, shared with the
+        // manuscript's `RewindImpact.travelStatusChanges`): the latest
+        // HONOURED lifecycle line, now and at the pointer (final review M3: a
+        // reopen the fold does not honour never happened as far as the
+        // note's status goes), and the newest accept that carries a cell.
+        // The cut is the raw pointer: the figure walk does not adopt the
+        // manuscript's `momentEnd`. Only the notes the host shows.
+        let travel = TravelNoteRule.lines(
+            in: landed, cut: pointer, amendments: amendments,
+            carries: { $0.figure?.cell != nil },
+            considering: { accepted.contains($0) || open.contains($0) })
         var stranded: [(id: String, cell: CellKey, value: CellContent?, acceptOpId: String)] = []
         // `statusOnly`: accepted at the pointer without writing its cell
         // (R-B), so it returns by a status line and never takes a cell change.
         var returning: [(id: String, cell: CellKey, value: CellContent?, statusOnly: Bool)] = []
-        for id in latest.keys.sorted() {
-            guard let now = latest[id] else { continue }
-            // Accepted at the pointer: its latest honoured line there is an
-            // accept — one that wrote its cell, or a guarded one over a cell
-            // that already held the suggestion (R-B; final review F2). Such a
-            // note is never stranded, however many Reverts, re-accepts and
-            // cell edits came before or since (the manuscript's
-            // `acceptedAtTarget`, `RewindImpact.travelStatusChanges`).
-            let acceptedAtPointer = latestAtPointer[id]?.kind == .claudeAccept
-            // Stranded: the latest line is ANY accept — a status-only
-            // re-accept (a stet's or archive's ⌘Z) included, standing in for
-            // the cell-writing accept it put back — judged against the newest
-            // accept for that note that CARRIES a cell (N1).
-            if accepted.contains(id), now.kind == .claudeAccept, !acceptedAtPointer {
-                if let written = cellAccept[id], written.opId > pointer, let cell = written.figure?.cell {
+        for id in travel.keys.sorted() {
+            guard let line = travel[id] else { continue }
+            switch TravelNoteRule.verdict(line, cut: pointer) {
+            case .stranded(let written)? where accepted.contains(id):
+                // Its newest cell-carrying accept is past the pointer.
+                if let cell = written.figure?.cell {
                     stranded.append((id, cell, written.figure?.next?.content, written.opId))
-                } else if let note = suggestions[id] {
-                    // Accepted without a cell-carrying accept past the
-                    // pointer — a suggestion accepted over a cell that
-                    // already held it (ruling R-B): judged by its anchor cell
-                    // and its suggested content (coordinator's ruling on
-                    // hardening 11-11 Task 4).
-                    stranded.append((id, note.cell, note.content, now.opId))
                 }
-            }
-            // Returning: the line that took the accepted cell out — the
-            // writer's Revert, or a restore's own status-only revert — is
-            // past the pointer, and the pointer held the accept. (The
-            // manuscript's second "took the change out" arm, a `.rewind`
-            // `annotationReopen`, is left out on purpose: a figure has no
-            // rewind, so no such line is ever written on its stream.)
-            if open.contains(id), now.kind == .claudeAcceptRevert, now.opId > pointer, acceptedAtPointer {
-                if let then = cellAcceptAtPointer[id], let cell = then.figure?.cell {
+            case .strandedByAnchor? where accepted.contains(id):
+                // Accepted without a cell-carrying accept past the pointer —
+                // a suggestion accepted over a cell that already held it
+                // (ruling R-B): judged by its anchor cell and its suggested
+                // content (coordinator's ruling on hardening 11-11 Task 4).
+                if let note = suggestions[id] {
+                    stranded.append((id, note.cell, note.content, line.latest.opId))
+                }
+            case .returning(let then)? where open.contains(id):
+                // The line that took the accepted cell out is past the
+                // pointer, and the pointer held the cell-carrying accept.
+                if let cell = then.figure?.cell {
                     returning.append((id, cell, then.figure?.next?.content, false))
-                } else if let note = suggestions[id] {
-                    // No cell-carrying accept at the pointer (a guarded
-                    // accept): its anchor cell and suggested content (F2).
+                }
+            case .returningByAnchor? where open.contains(id):
+                // No cell-carrying accept at the pointer (a guarded
+                // accept): its anchor cell and suggested content (F2).
+                if let note = suggestions[id] {
                     returning.append((id, note.cell, note.content, true))
                 }
+            default:
+                break
             }
         }
         // The cells a revive puts back, at the value the pointer held: every
@@ -214,8 +214,25 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
             guard change.kind == .figureCellSet, let cell = change.payload.cell else { return nil }
             return (cell, change.payload.next?.content)
         }, uniquingKeysWith: { _, last in last })
-        func writtenValue(_ cell: CellKey) -> CellContent?? { cellSets[cell] ?? revived[cell] }
-        stranded.removeAll { note in writtenValue(note.cell).map { $0 == note.value } ?? false }
+        // A cell an earlier run of THIS checkpoint wrote, and that still
+        // holds what it wrote, counts as written by this one (D6): a run
+        // stopped after its cell changes and before its note lines finishes
+        // its notes when run again, though its cells need no change now.
+        // The writer's later word wins (RULING-20, review I1): a note
+        // answers to an earlier run's write only while it has no lifecycle
+        // line after that write. A run stopped before its note lines always
+        // passes; a completed run whose note the writer (or any hand) has
+        // answered since never does.
+        let earlierWrites = earlierRunWrites(of: checkpointId, ops: applied, table: table, after: pointer)
+        func earlier(_ cell: CellKey, for id: String) -> CellContent?? {
+            guard let write = earlierWrites[cell],
+                  (travel[id]?.latest.opId ?? "") < write.opId else { return nil }
+            return .some(write.content)
+        }
+        func writtenValue(_ cell: CellKey, for id: String) -> CellContent?? {
+            cellSets[cell] ?? revived[cell] ?? earlier(cell, for: id)
+        }
+        stranded.removeAll { note in writtenValue(note.cell, for: note.id).map { $0 == note.value } ?? false }
         var notes = FigureRestoreNotes()
         let answered = changes.map { change -> FigureReturnDiff.Change in
             guard change.kind == .figureCellSet, let cell = change.payload.cell else { return change }
@@ -243,7 +260,10 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         for note in returning {
             // A guarded note's cell may be written by a cell set too: the
             // set stays a plain cell set, since its accept never wrote one.
-            guard let value = note.statusOnly ? writtenValue(note.cell) : revived[note.cell],
+            // A carrying note's own cell set became its accept above, so
+            // only a revive, this run's or an earlier one's, is left.
+            guard let value = note.statusOnly ? writtenValue(note.cell, for: note.id)
+                    : cellSets[note.cell] == nil ? revived[note.cell] ?? earlier(note.cell, for: note.id) : nil,
                   value == note.value else { continue }
             notes.reaccepted.append(note.id)
             lines.append(StatusLine(kind: .claudeAccept, annotationId: note.id))
@@ -251,11 +271,87 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         for note in stranded {
             let live = target.table.rowIndex(of: note.cell.row) != nil
                 && target.table.columnIndex(of: note.cell.column) != nil
-            guard writtenValue(note.cell) != nil || !live else { continue }
+            guard writtenValue(note.cell, for: note.id) != nil || !live else { continue }
             let kind: OpKind = live || !mayDispose ? .claudeAcceptRevert : .claudeArchive
             if kind == .claudeArchive { notes.archived.append(note.id) } else { notes.reopened.append(note.id) }
             lines.append(StatusLine(kind: kind, annotationId: note.id))
         }
         return FigureRestoreNotePlan(changes: answered, statusLines: lines, notes: notes)
+    }
+
+    /// **The cells an earlier run of this checkpoint's restore wrote, still
+    /// holding what it wrote** (#153 S3, decision D6), at that content. A
+    /// cell's latest write past `pointer` decides: a cell-writing op (a
+    /// `figureCellSet`, or a `claudeAccept`/`claudeAcceptRevert` carrying a
+    /// cell) sets it, and a row or column revive sets every live cell along
+    /// it to what its slice put back (an empty one to empty). The cell is
+    /// counted when that latest write is stamped
+    /// `provenance.sourceCheckpoint == checkpointId` and the cell, live in
+    /// `table`, still holds its content. A cell the writer typed back to the
+    /// checkpoint's value by hand carries no stamp, so it is not counted
+    /// (R-A); nor is one an earlier run wrote and the writer has typed over
+    /// since, even back to the same value. A revive writes only the cells
+    /// along it that were there when it landed: a column (or row) that
+    /// arrived after it is not its write.
+    public static func writtenByAnEarlierRun(
+        of checkpointId: String, ops: [Op], table: FigureTable, after pointer: String
+    ) -> [CellKey: CellContent?] {
+        earlierRunWrites(of: checkpointId, ops: ops, table: table, after: pointer).mapValues(\.content)
+    }
+
+    /// `writtenByAnEarlierRun`, with each cell's stamped write's op id: the
+    /// plan answers a note through it only while the note has no lifecycle
+    /// line after that write (RULING-20, the writer's later word wins).
+    static func earlierRunWrites(
+        of checkpointId: String, ops: [Op], table: FigureTable, after pointer: String
+    ) -> [CellKey: (content: CellContent?, opId: String)] {
+        // When each row or column last came into the table (an insert or a
+        // revive), so a revive is not credited with a slot that arrived later.
+        var arrivedRow: [RowID: String] = [:], arrivedColumn: [ColumnID: String] = [:]
+        for op in ops {
+            switch op.figure?.structure {
+            case let .insertRow(row, _)?, let .reviveRow(row)?:
+                if arrivedRow[row].map({ $0 < op.opId }) ?? true { arrivedRow[row] = op.opId }
+            case let .insertColumn(column, _)?, let .reviveColumn(column)?:
+                if arrivedColumn[column].map({ $0 < op.opId }) ?? true { arrivedColumn[column] = op.opId }
+            default: break
+            }
+        }
+        var latest: [CellKey: (stamped: Bool, content: CellContent?, opId: String)] = [:]
+        for op in ops.filter({ $0.opId > pointer }).sorted(by: { $0.opId < $1.opId }) {
+            guard let payload = op.figure else { continue }
+            let stamped = op.provenance?.sourceCheckpoint == checkpointId
+            switch FigureOpPayload.foldKind(op.kind, payload: payload) {
+            case .figureCellSet?:
+                if let cell = payload.cell { latest[cell] = (stamped, payload.next?.content, op.opId) }
+            case .figureStructure?:
+                let slice = Dictionary((payload.removed?.cells ?? []).map { ($0.at, $0.cell?.content) },
+                                       uniquingKeysWith: { first, _ in first })
+                switch payload.structure {
+                case let .reviveRow(row)?:
+                    for column in table.columns where (arrivedColumn[column] ?? "") <= op.opId {
+                        latest[CellKey(row: row, column: column)] = (stamped, slice[column.raw] ?? nil, op.opId)
+                    }
+                case let .reviveColumn(column)?:
+                    for row in table.rows where (arrivedRow[row] ?? "") <= op.opId {
+                        latest[CellKey(row: row, column: column)] = (stamped, slice[row.raw] ?? nil, op.opId)
+                    }
+                case let .deleteRow(row)?:
+                    latest = latest.filter { $0.key.row != row }
+                case let .deleteColumn(column)?:
+                    latest = latest.filter { $0.key.column != column }
+                default:
+                    break
+                }
+            default:
+                break
+            }
+        }
+        return latest.reduce(into: [:]) { out, entry in
+            let (cell, write) = entry
+            guard write.stamped, table.rowIndex(of: cell.row) != nil, table.columnIndex(of: cell.column) != nil,
+                  table[cell]?.content == write.content else { return }
+            out[cell] = (write.content, write.opId)
+        }
     }
 }

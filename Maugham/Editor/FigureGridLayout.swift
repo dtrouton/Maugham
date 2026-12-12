@@ -170,9 +170,12 @@ struct FigureGridLayout: Equatable {
         return best?.column
     }
 
-    /// The width column `c` takes when its right edge is dragged to `x` (view space).
+    /// The width column `c` takes when its right edge is dragged to `x` (view
+    /// space): above the floor, and at most the ceiling the fold keeps
+    /// (`FigureTable.maxColumnWidth`, #157 G8), so the drag shows what lands.
     func width(ofColumn c: Int, draggedTo x: CGFloat) -> CGFloat {
-        max(Self.minColumnWidth, (x - (gutterWidth + columnX(c) - scroll.x)).rounded())
+        min(CGFloat(FigureTable.maxColumnWidth),
+            max(Self.minColumnWidth, (x - (gutterWidth + columnX(c) - scroll.x)).rounded()))
     }
 
     /// **The scroll that brings cell (row, column) wholly into view**, moving

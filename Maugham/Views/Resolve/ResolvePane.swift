@@ -1527,7 +1527,13 @@ struct ResolvePane: View {
             detail: change?.detail,
             offers: ResolveFigureSourceOffers.of(
                 change: change, figureId: figureId, docId: docId, hasTree: figureTree != nil,
-                drawsFigure: drawsFigure(figureId), atFigureScope: atFigureScope),
+                drawsFigure: drawsFigure(figureId), atFigureScope: atFigureScope,
+                parked: figureTree?.parkedFigureIds.contains(figureId) ?? false,
+                mayEdit: figureTree.map { figureActions(tree: $0, report: sayFigureRefusal).mayEdit(figureId) } ?? false,
+                tableWithNoGrid: figureTree.map {
+                    store.manifest.figures?.first { $0.id == figureId }?.kind == .table
+                        && figureActions(tree: $0, report: sayFigureRefusal).gridReach(figureId) == .none
+                } ?? false),
             goToTheLine: {
                 if let place = ResolveFigureSourceVerbs.place(of: item, change: change, scope: scope,
                                                               paragraphOfLine: paragraphOfLine) {
@@ -1535,7 +1541,24 @@ struct ResolvePane: View {
                 }
             },
             compare: { comparing = ResolveFigureCompare(figureId: figureId) },
-            open: { ResolveFigureSourceVerbs.open(figureId, reveal: revealFigure, travel: onTravel) })
+            open: { ResolveFigureSourceVerbs.open(figureId, reveal: revealFigure, travel: onTravel) },
+            refresh: {
+                guard let tree = figureTree else { return }
+                figureActions(tree: tree, report: sayFigureRefusal)
+                    .refreshSnapshot(figureId, title: change?.title ?? figureId)
+            },
+            keep: {
+                guard let tree = figureTree else { return }
+                figureActions(tree: tree, report: sayFigureRefusal)
+                    .keepSnapshot(figureId, title: change?.title ?? figureId, shownHash: change?.sourceHash)
+            })
+    }
+
+    /// A changed snapshot's Refresh or Keep refused or failed (RULING-66):
+    /// said as the window's notice, the line every figure refusal outside a
+    /// sheet takes.
+    private func sayFigureRefusal(_ sentence: String) {
+        MaughamEvent.postNotice(sentence, projectURL: store.url)
     }
 
     /// The paragraph a figure's line is in now (`FigureUseTravel.destination`).

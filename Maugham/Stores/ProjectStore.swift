@@ -360,6 +360,16 @@ public final class ProjectStore {
     /// A test's view of the gate's order (`StatementGateEvent`); nil in
     /// production.
     @ObservationIgnored internal var onStatementGateEvent: ((StatementGateEvent) -> Void)?
+    /// Whether the app is quitting, asked by a statement's close as it
+    /// reaches its seal (final review M1). `ProjectSession` hands it its own
+    /// answer; the default is the app's.
+    @ObservationIgnored var isQuitting: @MainActor () -> Bool = {
+        MaughamAppDelegate.quit?.hasBegun ?? false
+    }
+    /// The statement `Document`s whose close is running, withdrawn from the
+    /// registry but not yet closed: the quit's close phase joins them
+    /// (`closeStatementsForQuit`), so none is left mid-close at exit.
+    @ObservationIgnored internal var closingStatementDocuments: [ObjectIdentifier: Document] = [:]
 
     /// **The Research items whose files a structural verb is moving now**
     /// (#142 T2), counted, so two verbs over one item each hold it until

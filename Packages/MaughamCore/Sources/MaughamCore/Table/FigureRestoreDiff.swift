@@ -19,7 +19,8 @@ import Foundation
 /// - Live at the checkpoint and unknown now (a stream that lost ops) → inserted.
 /// - Order → moves (`FigureReturnDiff.place`, shared); cells (content, format,
 ///   alignment) → cell sets with `prior`; header rows, total row, widths →
-///   settings; pins → pin set / clear; a different picture → one image change
+///   settings; the hash the copy answers to (`FigureSource.answeredHash`,
+///   RULING-66) → one seen line; pins → pin set / clear; a different picture → one image change
 ///   (whether its bytes still exist is the caller's question), compared by
 ///   content hash and kept under the file name it has now — a rename is a
 ///   registry act the restore leaves alone. A picture set since a checkpoint
@@ -110,6 +111,17 @@ public enum FigureRestoreDiff {
             let now = sim.state.table.columnWidths[column], wanted = goal.columnWidths[column]
             guard now != wanted else { continue }
             sim.emit(.figureSettings, FigureOpPayload(settings: .columnWidth(column, wanted, prior: now)))
+        }
+
+        // MARK: The seen source change (RULING-66) — by the hash the copy
+        // answers to, so a restore puts the "changed" mark back as it was.
+        if let source = sim.state.source {
+            let now = source.answeredHash(seen: sim.state.sourceSeen)
+            let wanted = source.answeredHash(seen: target.sourceSeen)
+            if now != wanted {
+                sim.emit(.figureSettings, FigureOpPayload(
+                    sourceSeen: FigureSourceSeen(contentHash: wanted, priorContentHash: now)))
+            }
         }
 
         // MARK: Pins

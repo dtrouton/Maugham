@@ -338,6 +338,10 @@ func addFigureNote(
         // append: the same refusal as an address that never resolved.
         throw orphanedFigureAnchor(
             cells: parsed.cells ?? "", name: record.name, rows: rows, columns: columns)
+    } catch FigureAnnotationWriteError.waitingAnchor {
+        throw MCPError.invalidArgument(
+            "'\(parsed.cells ?? "")' names a row or column of '\(record.name)' that hasn’t arrived "
+            + "from another device yet; read the figure again and try when it has.")
     } catch let error as FigureParkedRefused {
         throw MCPError.invalidArgument(
             "Figure '\(record.name)' is parked in Research (\(error.localizedDescription)).")

@@ -672,7 +672,7 @@ final class FigureRestoreTests: XCTestCase {
             if let id = note.userInfo?[MaughamEvent.annotationDocIdKey] as? String { announced.append(id) }
         }
 
-        let preview = await host.restoreNotesPreview(through: pointer)
+        let preview = await host.restoreNotesPreview(Self.checkpoint, through: pointer)
 
         NotificationCenter.default.removeObserver(token)
         let notes = try XCTUnwrap(preview)
@@ -712,7 +712,7 @@ final class FigureRestoreTests: XCTestCase {
         try await parkedHost.parkInResearch(
             path: "research/parked.csv", hash: "h", itemId: "item-1", expecting: parkedHost.state, alongside: {})
         let parkedBefore = try streamBytes(of: parked.id)
-        let parkedPreview = await parkedHost.restoreNotesPreview(through: parkedPointer)
+        let parkedPreview = await parkedHost.restoreNotesPreview(Self.checkpoint, through: parkedPointer)
         XCTAssertNil(parkedPreview, "parked")
         XCTAssertEqual(try streamBytes(of: parked.id), parkedBefore, "parked: nothing appended")
         await store.closeFigure(figureId: parked.id)
@@ -723,7 +723,7 @@ final class FigureRestoreTests: XCTestCase {
         _ = try await projectStore.bringBack(researchItemId: copy.id, piece: nil)
         let back = try await store.openFigure(figureId: went.id)
         let wentBefore = try streamBytes(of: went.id)
-        let wentPreview = await back.restoreNotesPreview(through: wentPointer)
+        let wentPreview = await back.restoreNotesPreview(Self.checkpoint, through: wentPointer)
         XCTAssertNil(wentPreview, "went to Research since")
         XCTAssertEqual(try streamBytes(of: went.id), wentBefore, "went: nothing appended")
         await store.closeFigure(figureId: went.id)
@@ -737,7 +737,7 @@ final class FigureRestoreTests: XCTestCase {
         let mayAnswer = await yieldedHost.mayHere(.acceptOrReject)
         XCTAssertFalse(mayAnswer, "premise: this Mac may not answer the yielded figure's notes")
         let yieldedBefore = try streamBytes(of: yielded.id)
-        let yieldedPreview = await yieldedHost.restoreNotesPreview(through: yieldedPointer)
+        let yieldedPreview = await yieldedHost.restoreNotesPreview(Self.checkpoint, through: yieldedPointer)
         XCTAssertNil(yieldedPreview, "yielded")
         XCTAssertEqual(try streamBytes(of: yielded.id), yieldedBefore, "yielded: nothing appended")
         await store.closeFigure(figureId: yielded.id)
@@ -791,7 +791,7 @@ final class FigureRestoreTests: XCTestCase {
         let pointer = try mark(record.id)
         try await host.setCell(number(9), at: key)
 
-        let preview = await host.restoreNotesPreview(through: pointer)
+        let preview = await host.restoreNotesPreview(Self.checkpoint, through: pointer)
         let outcome = try await host.restoreToCheckpoint(Self.checkpoint, through: pointer)
 
         XCTAssertEqual(outcome, .restored(opCount: 1))
@@ -822,7 +822,7 @@ final class FigureRestoreTests: XCTestCase {
         XCTAssertEqual(host.annotations().first { $0.id == id }?.status, .open, "premise: ⌘Z reopened it")
         try await host.setCell(number(7), at: key)
 
-        let preview = await host.restoreNotesPreview(through: pointer)
+        let preview = await host.restoreNotesPreview(Self.checkpoint, through: pointer)
         let outcome = try await host.restoreToCheckpoint(Self.checkpoint, through: pointer)
 
         XCTAssertEqual(outcome, .restored(opCount: 2), "the cell, then the note's status line")

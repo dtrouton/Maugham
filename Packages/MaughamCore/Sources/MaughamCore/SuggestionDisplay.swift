@@ -96,16 +96,23 @@ extension SuggestionDisplay {
 
     /// **Where a figure note points, in words**: "C3 · Table: Sales" for a
     /// live cell or range, "cells deleted · Table: Sales" when its row or
-    /// column is gone, and the figure's title alone for a note on the whole
-    /// figure. `figureTitle` is the registry's `FigureRecord.listTitle`.
+    /// column is gone, "waiting for its cells · Table: Sales" when its row or
+    /// column has not arrived from another device yet (#157 G9), and the
+    /// figure's title alone for a note on the whole figure. `figureTitle` is
+    /// the registry's `FigureRecord.listTitle`.
     public static func figureAnchorLine(for annotation: Annotation, figureTitle: String) -> String {
         if annotation.figureOrphaned { return "\(Self.cellsDeleted) \u{00B7} \(figureTitle)" }
+        if annotation.figureWaiting { return "\(Self.cellsWaiting) \u{00B7} \(figureTitle)" }
         if let address = annotation.figureAddress { return "\(address) \u{00B7} \(figureTitle)" }
         return figureTitle
     }
 
     /// What an orphaned anchor says in place of its address.
     public static let cellsDeleted = "cells deleted"
+
+    /// What a waiting anchor says in place of its address (#157 G9): its row
+    /// or column has not arrived from another device yet.
+    public static let cellsWaiting = "waiting for its cells"
 }
 
 /// **The assistant-note colour**, as sRGB components: the terracotta the

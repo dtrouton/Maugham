@@ -82,6 +82,12 @@ final class FigureCardCache {
     /// The figures whose formulas read Research — a Research table or a
     /// parked figure, pinned or not — as of the last fill.
     private var researchReaders: Set<String> = []
+    /// The figures whose Research source is gone, as of the last fill
+    /// (`FigureCardInputs.sourceGone`).
+    private var sourcesGone: Set<String> = []
+    /// Each snapshot's source hash as of the last fill
+    /// (`FigureCardInputs.sourceHashes`).
+    private var sourceHashes: [String: String] = [:]
     /// The registry as of the last fill: line lookups resolve against it, so
     /// what a line shows moves only with `version`.
     private var records: [FigureRecord] = []
@@ -120,6 +126,8 @@ final class FigureCardCache {
         dirty = false
         models.removeAll()
         researchReaders.removeAll()
+        sourcesGone.removeAll()
+        sourceHashes.removeAll()
         records.removeAll()
         departed.removeAll()
         index = FigureLineResolution.Index([])
@@ -169,6 +177,20 @@ final class FigureCardCache {
     func readsFromResearch(figureId: String) -> Bool? {
         guard hasFilled, models[figureId] != nil else { return nil }
         return researchReaders.contains(figureId)
+    }
+
+    /// **Is the Research item figure `figureId` was made from gone** (or its
+    /// file unreadable), as of the last fill? What To resolve's Refresh from
+    /// Source asks (RULING-66). False before the first fill. Memory only.
+    func sourceGone(figureId: String) -> Bool {
+        sourcesGone.contains(figureId)
+    }
+
+    /// **The source hash the card was judged against**, as of the last fill:
+    /// what Keep This Copy records the writer was shown (nil: gone, or not
+    /// a snapshot). Memory only.
+    func shownSourceHash(figureId: String) -> String? {
+        sourceHashes[figureId]
     }
 
     /// **The card under a figure line**, resolved here so no caller resolves
@@ -247,7 +269,8 @@ final class FigureCardCache {
         let after = Dictionary(inputs.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let parkedNow = built.parkedLabels
         let moved = next != models || after != before || readers != researchReaders
-            || parkedNow != parkedLabels
+            || parkedNow != parkedLabels || inputs.sourceGone != sourcesGone
+            || inputs.sourceHashes != sourceHashes
         let first = !hasFilled
         for record in records where after[record.id] == nil {
             departed.append((record, models[record.id]))
@@ -258,6 +281,8 @@ final class FigureCardCache {
         }
         models = next
         researchReaders = readers
+        sourcesGone = inputs.sourceGone
+        sourceHashes = inputs.sourceHashes
         parkedLabels = parkedNow
         records = inputs.records
         index = FigureLineResolution.Index(inputs.records)

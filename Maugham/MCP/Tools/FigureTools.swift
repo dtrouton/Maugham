@@ -433,16 +433,12 @@ public enum ReadFigureTool: MCPTool {
         // The picture is the one its op log names, inside `figures/`; a figure
         // whose log names none has no picture to read (no fallback to the
         // record's synced path, which could name a file outside `figures/`).
-        guard let image = state?.image else {
+        guard let state, state.image != nil else {
             throw MCPError.invalidArgument("Figure '\(record.name)' has no picture file on this Mac yet.")
         }
-        let abs: URL
-        do {
-            abs = try SafeRelativePath.resolveFile(
-                named: image.filename, in: FigurePathRule.figuresFolder, under: projectURL)
-        } catch {
+        guard let abs = FigureImageFile.url(of: state, under: projectURL) else {
             throw MCPError.invalidArgument(
-                "Figure '\(record.name)' has an unsafe path: \(error.localizedDescription)")
+                "Figure '\(record.name)' has an unsafe path: its picture is not a plain file in figures/.")
         }
         guard FileManager.default.fileExists(atPath: abs.path) else {
             throw MCPError.invalidArgument("Figure '\(record.name)' has no picture file on this Mac yet.")

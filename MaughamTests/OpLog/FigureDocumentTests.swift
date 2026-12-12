@@ -297,6 +297,29 @@ final class FigureDocumentTests: XCTestCase {
         await doc.close()
     }
 
+    /// **A width set past the ceiling is written at it, so ⌘Z puts the prior
+    /// back** (#157 G8 fix round 1): the op carries the width the fold keeps,
+    /// so the undo's drift guard finds it as written. Was: the op carried
+    /// 5000, the fold kept 4096, and ⌘Z declined as drifted.
+    func test_aWidthPastTheCeilingIsWrittenAtIt_andUndoesToThePrior() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let um = UndoManager()
+        let column = doc.state.table.columns[1]
+        try await doc.setColumnWidth(column, 120, undoManager: nil)
+
+        try await doc.setColumnWidth(column, 5000, undoManager: um)
+        XCTAssertEqual(doc.state.table.columnWidths[column], 4096)
+        XCTAssertEqual(try ops(of: record.id).last?.figure?.settings, .columnWidth(column, 4096, prior: 120),
+                       "the op carries the width the fold keeps")
+
+        let said = await notices { um.undo(); await doc.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [], "the undo is not declined")
+        XCTAssertEqual(doc.state.table.columnWidths[column], 120, "⌘Z restores the prior width")
+        await doc.close()
+    }
+
     /// **A delete undoes to a revive** (ruling P-2): the column returns in its
     /// own slot with its cell and its width; redo deletes it again, and the
     /// redo's own undo brings it back again.
@@ -486,18 +509,231 @@ final class FigureDocumentTests: XCTestCase {
 
     /// Another device's op on this figure, appended and sealed under its own
     /// identity, then read into `doc`.
+    /// With `reload: false` the op is on disk but `doc` has not read it yet.
+    @discardableResult
     private func theirOp(
-        _ doc: FigureDocument, _ kind: OpKind, _ payload: FigureOpPayload
-    ) async throws {
+        _ doc: FigureDocument, _ kind: OpKind, _ payload: FigureOpPayload, reload: Bool = true
+    ) async throws -> Op {
         let other = LocalIdentities.softwareForTesting()
         let theirs = OpLogStore(
             projectURL: projectURL, identities: other,
             state: OpLogDeviceState(fileURL: projectURL.appendingPathComponent("other-\(UUID().uuidString).json")))
-        try await theirs.append(Op(
+        let op = Op(
             opId: ULID.generate(), docId: doc.figureId, at: Date(), device: other.author.deviceId,
-            session: "x", kind: kind, changes: [], figure: payload))
+            session: "x", kind: kind, changes: [], figure: payload)
+        try await theirs.append(op)
         _ = try await theirs.sealChain(docId: doc.figureId)
+        if reload { try await doc.reload() }
+        return op
+    }
+
+    // MARK: - A delete's undo puts back the merged stream's slice (#157 G5, D7)
+
+    /// The last op in the stream's files that `match` picks.
+    private func lastOp(_ figureId: String, _ match: (Op) -> Bool) throws -> Op {
+        try XCTUnwrap(try ops(of: figureId).last(where: match))
+    }
+
+    /// **D7**: another device's cell write sorting BEFORE this Mac's row
+    /// delete, which this Mac had not read when it deleted, comes back with
+    /// ⌘Z — the merged stream's slice, not the deleting Mac's older one.
+    func test_undoOfARowDelete_putsBackAnotherDevicesWriteThatSortsBeforeTheDelete() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let um = UndoManager()
+        let row = doc.state.table.rows[1]
+        let key = CellKey(row: row, column: doc.state.table.columns[2])
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        let theirs = try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")), reload: false)
+        try await doc.deleteRow(row, undoManager: um)
+        let delete = try lastOp(record.id) { $0.figure?.structure == .deleteRow(row) }
+        XCTAssertLessThan(theirs.opId, delete.opId, "precondition: their write sorts before the delete")
+        XCTAssertEqual(delete.figure?.removed, FigureRemovedSlice(cells: [.init(at: key.column.raw, cell: text("mine"))]),
+                       "precondition: the delete's payload carries this Mac's older slice")
         try await doc.reload()
+        XCTAssertNil(doc.state.table.rowIndex(of: row), "precondition: the row is deleted")
+
+        let said = await notices { um.undo(); await doc.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertNotNil(doc.state.table.rowIndex(of: row), "revived")
+        XCTAssertEqual(doc.state.table[key], text("theirs"), "the other device's value, not this Mac's older one")
+        let revive = try lastOp(record.id) { $0.figure?.structure == .reviveRow(row) }
+        XCTAssertEqual(revive.figure?.removed, FigureRemovedSlice(cells: [.init(at: key.column.raw, cell: text("theirs"))]),
+                       "the revive carries what it really put back")
+        let reread = try await load(record.id)
+        XCTAssertEqual(reread.state.table[key], text("theirs"), "the same from disk")
+        await reread.close()
+        await doc.close()
+    }
+
+    /// The control: a write sorting AFTER the delete stays dropped (delete
+    /// beats edit, spec §11.5); ⌘Z revives this Mac's slice.
+    func test_undoOfARowDelete_leavesAWriteThatSortsAfterTheDeleteDropped() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let um = UndoManager()
+        let row = doc.state.table.rows[1]
+        let key = CellKey(row: row, column: doc.state.table.columns[2])
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        try await doc.deleteRow(row, undoManager: um)
+        let late = try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")))
+        let delete = try lastOp(record.id) { $0.figure?.structure == .deleteRow(row) }
+        XCTAssertGreaterThan(late.opId, delete.opId, "precondition: their write sorts after the delete")
+
+        let said = await notices { um.undo(); await doc.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(doc.state.table[key], text("mine"), "this Mac's slice; the late write stays dropped")
+        await doc.close()
+    }
+
+    /// The redo deletes the row the undo put back again, and declines once
+    /// the row holds anything else.
+    func test_redoOfARowDelete_followsTheMergedSlice_andDeclinesAfterAFurtherEdit() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let um = UndoManager()
+        let rows = doc.state.table.rows, columns = doc.state.table.columns
+        let row = rows[1]
+        let key = CellKey(row: row, column: columns[2])
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")), reload: false)
+        try await doc.deleteRow(row, undoManager: um)
+        try await doc.reload()
+        um.undo()
+        await doc.awaitPendingUndoWork()
+        XCTAssertEqual(doc.state.table[key], text("theirs"), "precondition: the undo put back the merged slice")
+
+        var said = await notices { um.redo(); await doc.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertNil(doc.state.table.rowIndex(of: row), "the redo deletes it again")
+
+        um.undo()
+        await doc.awaitPendingUndoWork()
+        XCTAssertEqual(doc.state.table[key], text("theirs"), "precondition: back again")
+        let other = CellKey(row: row, column: columns[0])
+        try await doc.setCell(text("later"), at: other, undoManager: nil)
+        let count = try ops(of: record.id).count
+        said = await notices { um.redo(); await doc.awaitPendingUndoWork() }
+        XCTAssertEqual(said, ["Couldn't undo the change to the figure — it has changed since."])
+        XCTAssertNotNil(doc.state.table.rowIndex(of: row), "the row stands")
+        XCTAssertEqual(doc.state.table[other], text("later"))
+        XCTAssertEqual(try ops(of: record.id).count, count, "nothing was appended")
+        await doc.close()
+    }
+
+    /// **D7 through a grid visit**: the visit's one ⌘Z of a row delete
+    /// revives the merged stream's slice, as the delete's own ⌘Z does; its
+    /// redo deletes the row again only while it holds exactly that.
+    func test_aVisitsUndoOfARowDelete_putsBackAnotherDevicesWriteThatSortsBeforeTheDelete() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let grid = UndoManager()
+        let columns = doc.state.table.columns
+        let row = doc.state.table.rows[1]
+        let key = CellKey(row: row, column: columns[2])
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")), reload: false)
+        XCTAssertTrue(doc.beginVisit(undoManager: grid))
+        try await doc.deleteRow(row, undoManager: grid)
+        let visit = try XCTUnwrap(doc.endVisit())
+        try await doc.reload()
+        XCTAssertNil(doc.state.table.rowIndex(of: row), "precondition: the row is deleted")
+
+        var undone = false
+        var said = await notices { undone = await doc.undoVisit(visit) }
+        XCTAssertTrue(undone)
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(doc.state.table[key], text("theirs"), "the other device's value, not this Mac's older one")
+        let revive = try lastOp(record.id) { $0.figure?.structure == .reviveRow(row) }
+        XCTAssertEqual(revive.figure?.removed, FigureRemovedSlice(cells: [.init(at: key.column.raw, cell: text("theirs"))]))
+
+        let redone = await doc.redoVisit(visit)
+        XCTAssertTrue(redone, "the redo deletes the row the undo put back")
+        XCTAssertNil(doc.state.table.rowIndex(of: row))
+
+        let undoneAgain = await doc.undoVisit(visit)
+        XCTAssertTrue(undoneAgain)
+        let other = CellKey(row: row, column: columns[0])
+        try await doc.setCell(text("later"), at: other, undoManager: nil)
+        let count = try ops(of: record.id).count
+        var redoneAgain = true
+        said = await notices { redoneAgain = await doc.redoVisit(visit) }
+        XCTAssertFalse(redoneAgain)
+        XCTAssertEqual(said, [FigureVisit.changedSentence(redo: true)])
+        XCTAssertEqual(doc.state.table[other], text("later"), "the row stands with the later edit")
+        XCTAssertEqual(try ops(of: record.id).count, count, "nothing was appended")
+        await doc.close()
+    }
+
+    /// **D7 one cycle later**: after a visit's undo and redo, the next undo
+    /// reads the merged stream at the REDO's delete, so another device's
+    /// write sorting between the revive and that delete comes back too.
+    func test_aVisitsSecondUndo_putsBackAWriteThatSortsBeforeTheRedosDelete() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let grid = UndoManager()
+        let row = doc.state.table.rows[1]
+        let key = CellKey(row: row, column: doc.state.table.columns[2])
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        XCTAssertTrue(doc.beginVisit(undoManager: grid))
+        try await doc.deleteRow(row, undoManager: grid)
+        let visit = try XCTUnwrap(doc.endVisit())
+        let undone = await doc.undoVisit(visit)
+        XCTAssertTrue(undone)
+        XCTAssertEqual(doc.state.table[key], text("mine"), "precondition: the first undo")
+        let theirs = try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")), reload: false)
+        let redone = await doc.redoVisit(visit)
+        XCTAssertTrue(redone, "precondition: this Mac had not read their write, so the redo deletes")
+        let redoDelete = try lastOp(record.id) { $0.figure?.structure == .deleteRow(row) }
+        XCTAssertLessThan(theirs.opId, redoDelete.opId, "precondition: their write sorts before the redo's delete")
+        try await doc.reload()
+        XCTAssertNil(doc.state.table.rowIndex(of: row), "precondition: deleted")
+
+        var undoneAgain = false
+        let said = await notices { undoneAgain = await doc.undoVisit(visit) }
+        XCTAssertTrue(undoneAgain)
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(doc.state.table[key], text("theirs"), "their write comes back with the second undo")
+        await doc.close()
+    }
+
+    /// The column's twin of D7, its width included.
+    func test_undoOfAColumnDelete_putsBackAnotherDevicesWriteAndWidthThatSortBeforeTheDelete() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let um = UndoManager()
+        let column = doc.state.table.columns[1]
+        let key = CellKey(row: doc.state.table.rows[0], column: column)
+        try await doc.setCell(text("mine"), at: key, undoManager: nil)
+        try await theirOp(
+            doc, .figureCellSet, FigureOpPayload(cell: key, next: text("theirs"), prior: text("mine")), reload: false)
+        try await theirOp(
+            doc, .figureSettings, FigureOpPayload(settings: .columnWidth(column, 90, prior: nil)), reload: false)
+        try await doc.deleteColumn(column, undoManager: um)
+        let delete = try lastOp(record.id) { $0.figure?.structure == .deleteColumn(column) }
+        XCTAssertEqual(delete.figure?.removed, FigureRemovedSlice(cells: [.init(at: key.row.raw, cell: text("mine"))]),
+                       "precondition: the payload carries this Mac's older slice, no width")
+        try await doc.reload()
+
+        let said = await notices { um.undo(); await doc.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [])
+        XCTAssertEqual(doc.state.table[key], text("theirs"))
+        XCTAssertEqual(doc.state.table.columnWidths[column], 90, "their width comes back with it")
+        let revive = try lastOp(record.id) { $0.figure?.structure == .reviveColumn(column) }
+        XCTAssertEqual(revive.figure?.removed, FigureRemovedSlice(
+            cells: [.init(at: key.row.raw, cell: text("theirs"))], width: 90))
+        await doc.close()
     }
 
     /// **Ruling R-6a-13 (Review Focus 5)**: the inverse of an insert is a
@@ -762,8 +998,6 @@ final class FigureDocumentTests: XCTestCase {
             ("setCell", { try await doc.setCell(self.text("x"), at: key, undoManager: um) }),
             ("insertRow", { _ = try await doc.insertRow(after: nil, undoManager: um) }),
             ("insertColumn", { _ = try await doc.insertColumn(after: nil, undoManager: um) }),
-            ("deleteRow", { try await doc.deleteRow(key.row) }),
-            ("deleteColumn", { try await doc.deleteColumn(key.column) }),
             ("reviveRow", { try await doc.reviveRow(key.row, removed: FigureRemovedSlice(), undoManager: um) }),
             ("reviveColumn", {
                 try await doc.reviveColumn(key.column, removed: FigureRemovedSlice(), undoManager: um)

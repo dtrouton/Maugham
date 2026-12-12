@@ -26,7 +26,7 @@ public struct FigureCardModel: Equatable, Sendable {
     /// The figure was made from a Research item (*Use in document*).
     public var fromResearchSource: Bool
     /// The Research item the figure was made from has changed since (or is gone):
-    /// `FigureSource.hasChanged(currentHash:)` (report plan 8b Task 1, spec §4.1).
+    /// `FigureSource.hasChanged(currentHash:seen:)` (report plan 8b Task 1, spec §4.1; RULING-66).
     public var sourceChanged: Bool
     /// **The figure has an open note anchored to a live cell** (report plan 9c-2,
     /// `FigureCellNotes.hasLive`), shown on the card or not: the in-place grid reserves
@@ -75,7 +75,7 @@ public struct FigureCardModel: Equatable, Sendable {
     ///   consulted only for stored literal text cells (`FigureTextCells.isTextCell`) and only when
     ///   non-nil — the Mac's translation review passes the language's fresh labels (plan 9e-1 Task 7).
     /// - `pinChanged`: the caller's answer from `PinStatus` (any `.sourceChanged`).
-    /// - `sourceChanged`: the caller's answer from `FigureSource.hasChanged(currentHash:)` for
+    /// - `sourceChanged`: the caller's answer from `FigureSource.hasChanged(currentHash:seen:)` for
     ///   `state.source`; a picture's placeholder carries it too.
     /// - `openCellNotes`: the figure's open live cell notes, against this `state`'s table
     ///   (`FigureCache.cellNotes`); they mark a table card only.
@@ -175,9 +175,21 @@ public enum FigureCardLayout {
 extension FigureSource {
     /// **Has the Research item this figure was made from moved on?** (report plan 8b Task 1,
     /// spec §4.1: a snapshot shows the same "changed" note a pin does.) `currentHash` is the
-    /// `ContentHash` of the item's file now, or nil when the item or its file is gone — gone
-    /// is changed. One rule for every surface that asks (tripwire 19).
-    public func hasChanged(currentHash: String?) -> Bool {
-        currentHash != contentHash
+    /// `ContentHash` of the item's file now, or nil when the item or its file is gone.
+    /// `seen` is the figure's `FigureState.sourceSeen` (RULING-66): the hash the copy
+    /// answers to is the one the writer last kept or refreshed from — nil there meaning
+    /// gone — else the one it was made from. Changed iff the current hash differs from it,
+    /// so a gone source is changed until the writer keeps the copy. One rule for every
+    /// surface that asks (tripwire 19).
+    public func hasChanged(currentHash: String?, seen: FigureSourceSeen?) -> Bool {
+        currentHash != answeredHash(seen: seen)
+    }
+
+    /// **The source hash the copy answers to** (RULING-66): `seen`'s, where the writer
+    /// has kept or refreshed it (nil: kept while the source was gone), else
+    /// `contentHash`. What a seen line's `priorContentHash` records.
+    public func answeredHash(seen: FigureSourceSeen?) -> String? {
+        guard let seen else { return contentHash }
+        return seen.contentHash
     }
 }
