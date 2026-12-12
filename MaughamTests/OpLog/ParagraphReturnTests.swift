@@ -255,6 +255,241 @@ final class ParagraphReturnTests: XCTestCase {
         XCTAssertEqual(fetched7, Self.three)
     }
 
+    // MARK: - Fix round 1, C1: a return over another device's newer words
+
+    /// A's return of Beta, made one of two ways, after B (not yet merged with
+    /// A's deletion) changed Beta and flushed; both lines then meet.
+    private enum ReturnWay { case direct, undo }
+
+    private func returnBeta(_ a: SyncMac, _ ids: [String], _ way: ReturnWay) {
+        switch way {
+        case .direct: XCTAssertTrue(a.doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."))
+        case .undo: undoBeta(a.doc)
+        }
+        XCTAssertEqual(a.doc.sequence, ids, "premise: A has Beta back")
+    }
+
+    private func meetAfterAReturn(
+        _ way: ReturnWay, prefix: String, onB: (SyncMac) -> Void
+    ) async throws -> (a: SyncMac, b: SyncMac, ids: [String]) {
+        let rig = try await SyncRig.book(Self.three, prefix: prefix)
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        deleteBeta(a.doc)
+        try await a.flush()
+        onB(b)
+        try await b.flush()
+        returnBeta(a, ids, way)
+        try await a.flush()
+        try await rig.settle()
+        return (a, b, ids)
+    }
+
+    /// B typed on top of the words A saw when it took Beta out; A's return
+    /// restates those words. The told rule's existing answer for a change
+    /// whose words the standing version was typed on top of (RULING-70
+    /// amended, R7): B's words stand, on both Macs, and nothing is replaced.
+    private func checkBsRevisionStands(_ way: ReturnWay, prefix: String) async throws {
+        let (a, b, ids) = try await meetAfterAReturn(way, prefix: prefix) { b in
+            b.type("Beta.", "Beta, revised.")
+        }
+        for mac in [a, b] {
+            XCTAssertEqual(mac.doc.sequence, ids, "\(mac.device): Beta stands, as itself")
+            XCTAssertEqual(mac.doc.paragraphs[ids[1]], "Beta, revised.", "\(mac.device): B's revision stands")
+            let logged = try await mac.logged()
+            XCTAssertEqual(logged, "Alpha.\n\nBeta, revised.\n\nGamma.", "\(mac.device)")
+        }
+    }
+
+    func test_aDirectReturnNeverOverwritesAnotherDevicesNewerWords() async throws {
+        try await checkBsRevisionStands(.direct, prefix: "return-c1-direct")
+    }
+
+    func test_anUndoneDeletionNeverOverwritesAnotherDevicesNewerWords() async throws {
+        try await checkBsRevisionStands(.undo, prefix: "return-c1-undo")
+    }
+
+    /// B deleted Beta too, before A's return reached it. A's `restored` is
+    /// the later act, so neither removal covers Beta (RULING-68, the
+    /// `restored` mark): it stands on both Macs with the words A put back,
+    /// which are the words both removals witnessed, so nothing is replaced.
+    private func checkTheLaterReturnStands(_ way: ReturnWay, prefix: String) async throws {
+        let (a, b, ids) = try await meetAfterAReturn(way, prefix: prefix) { b in
+            b.type("\n\nBeta.", "")
+        }
+        for mac in [a, b] {
+            XCTAssertEqual(mac.doc.sequence, ids, "\(mac.device): the later return stands")
+            XCTAssertEqual(mac.doc.paragraphs[ids[1]], "Beta.", "\(mac.device)")
+            XCTAssertEqual(mac.doc.maughamNotes().count, 0, "\(mac.device): nothing was replaced")
+        }
+    }
+
+    func test_aDirectReturnAfterAnotherDevicesDeletionStands() async throws {
+        try await checkTheLaterReturnStands(.direct, prefix: "return-c1-redelete-direct")
+    }
+
+    func test_anUndoneDeletionAfterAnotherDevicesDeletionStands() async throws {
+        try await checkTheLaterReturnStands(.undo, prefix: "return-c1-redelete-undo")
+    }
+
+    /// The return's change says what this Mac saw: the words its removal
+    /// witnessed, the editor's way (no emptied text) and `deleteParagraph`'s
+    /// (the emptied text it logged).
+    func test_aReturnsPriorIsTheWordsThisMacLastLogged() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        deleteBeta(doc)
+        try await doc.flushBurstNow()
+        undoBeta(doc)
+        try await doc.flushBurstNow()
+        let fetched = try await doc.opLog().last { $0.kind == .typingBurst }
+        let editors = try XCTUnwrap(fetched?.changes.first { $0.paragraphId == ids[1] })
+        XCTAssertEqual(editors.prior, "Beta.")
+
+        doc.deleteParagraph(id: ids[2])
+        try await doc.flushBurstNow()
+        XCTAssertTrue(doc.returnParagraph(id: ids[2], after: ids[1], text: "Gamma."))
+        try await doc.flushBurstNow()
+        let fetched2 = try await doc.opLog().last { $0.kind == .typingBurst }
+        let direct = try XCTUnwrap(fetched2?.changes.first { $0.paragraphId == ids[2] })
+        XCTAssertEqual(direct.prior, "", "deleteParagraph logged the emptied text")
+        XCTAssertEqual(doc.sequence, ids)
+        let cold = try await derived(doc)
+        XCTAssertEqual(cold.sequence, ids)
+    }
+
+    // MARK: - Fix round 1, M1: a reopen any load or merge completes
+
+    /// The Mac dies after the return's line lands and before its reopen: the
+    /// next open reopens it, once.
+    func test_aCrashBetweenTheReturnAndItsReopenIsCompletedAtTheNextOpen() async throws {
+        let rig = try await SyncRig.book(Self.three, macs: 1, prefix: "return-m1-crash")
+        self.rig = rig
+        let a = rig.macs[0]
+        let ids = a.doc.sequence
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        deleteBeta(a.doc)
+        try await a.flush()
+        XCTAssertEqual(status(a.doc, note), .archived, "premise")
+        undoBeta(a.doc)
+        struct Died: Error {}
+        a.doc.burstAppendDidLandForTesting = { throw Died() }
+        do { try await a.flush(); XCTFail("premise: the Mac died") } catch is Died {}
+
+        try await a.crash()
+        let lines = try await a.doc.opLog()
+        let landed = lines.filter { $0.restored == [ids[1]] && $0.provenance?.synthesisSource != .pendingRecovery }
+        XCTAssertEqual(landed.count, 1, "premise: the return's own line landed before the Mac died")
+        XCTAssertEqual(a.doc.sequence, ids)
+        XCTAssertEqual(status(a.doc, note), .open, "the open completes the reopen")
+        try await a.crash()
+        let after = try await reopens(a.doc, of: note)
+        XCTAssertEqual(after.count, 1, "and a second open writes nothing")
+    }
+
+    /// B read A's deletion line before A's sweep archived the note, and
+    /// merged it only after A's reopen, so B's own sweep archive sorts after
+    /// that reopen: A, the Mac that brought Beta back, completes the reopen at
+    /// its merge; B writes none; both converge.
+    func test_anArchiveLaterThanTheReopenIsAnsweredByTheReturningMac() async throws {
+        let rig = try await SyncRig.book(Self.three, prefix: "return-m1-late")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        try a.send(to: b)
+        try await b.merge()
+        deleteBeta(a.doc)
+        a.doc.burstAppendDidLandForTesting = { try a.send(to: b) }
+        try await a.flush()            // the deletion reaches B's folder before A's archive…
+        undoBeta(a.doc)
+        try await a.flush()            // …A brings Beta back and reopens…
+        XCTAssertEqual(status(a.doc, note), .open, "premise")
+        try await b.merge()            // …and B, merging only now, archives later.
+        XCTAssertEqual(status(b.doc, note), .archived, "premise: B's sweep archived it")
+        let bArchives = try await b.doc.opLog().filter {
+            $0.kind == .claudeArchive && $0.device == b.device && $0.provenance?.sourceAnnotationId == note
+        }
+        let aReopens = try await reopens(a.doc, of: note)
+        XCTAssertEqual(bArchives.count, 1, "premise: B's own sweep archive")
+        XCTAssertGreaterThan(bArchives.first?.opId ?? "", aReopens.first?.opId ?? "~", "premise: sorting after A's reopen")
+
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.doc.sequence, ids, "\(mac.device)")
+            XCTAssertEqual(status(mac.doc, note), .open, "\(mac.device): the note is open again")
+        }
+        let reopenLines = try await reopens(a.doc, of: note)
+        XCTAssertEqual(reopenLines.count, 2, "the burst's, and the completion's")
+        XCTAssertEqual(Set(reopenLines.map(\.device)).count, 1, "B wrote none")
+        try await rig.settle()
+        let again = try await reopens(a.doc, of: note)
+        XCTAssertEqual(again.count, 2, "a second pass writes nothing")
+    }
+
+    /// The completion never answers the writer's own archive, made after the
+    /// return, nor a rewind's.
+    func test_theCompletionLeavesTheWritersAndARewindsArchivesAlone() async throws {
+        let rig = try await SyncRig.book(Self.three, macs: 1, prefix: "return-m1-own")
+        self.rig = rig
+        let a = rig.macs[0]
+        let ids = a.doc.sequence
+        let mine = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "mine")
+        let rewound = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "rewound")
+        deleteBeta(a.doc)
+        try await a.flush()
+        undoBeta(a.doc)
+        try await a.flush()
+        XCTAssertEqual(status(a.doc, mine), .open, "premise")
+        try await a.doc.archiveAnnotation(id: mine)
+        try await a.doc.appendLifecycleOp(kind: .claudeArchive, sourceAnnotationId: rewound, userResponse: nil,
+                                          synthesisSource: .rewind, automation: true)
+        try await a.crash()
+        XCTAssertEqual(status(a.doc, mine), .archived)
+        XCTAssertEqual(status(a.doc, rewound), .archived)
+    }
+
+    // MARK: - Fix round 1, M2: a return a merge reads as its original
+
+    /// B re-minted the chapter (its `.md` arrived before the log), took its
+    /// copy of Beta out and flushed, then brought it back with ⌘Z; before B
+    /// flushed again, A's history arrived and aliased B's copy onto A's Beta.
+    /// The return follows the paragraph onto the original's id, so the page
+    /// and the other Mac agree that Beta stands.
+    func test_aReturnAMergeReadsAsItsOriginalIsStillWritten() async throws {
+        let (dirA, _) = try makeTestProject(prefix: "return-m2", initialMd: Self.three)
+        let a = SyncMac(device: "mac-a", dir: dirA)
+        try await a.open()
+        let rig = SyncRig()
+        self.rig = rig
+        try await a.flush()
+        try await a.doc.performAutosave()
+        let b = try rig.reMintedCopy(of: a, device: "mac-b")
+        try await b.open()
+        defer { Task { @MainActor in await a.doc?.close(); await b.doc?.close() } }
+        let original = a.doc.sequence
+        XCTAssertNotEqual(b.doc.sequence[1], original[1], "premise: B's Beta is a copy")
+        deleteBeta(b.doc)
+        try await b.flush()
+        undoBeta(b.doc)
+        XCTAssertEqual(b.doc.pending.returnedIds, [b.doc.sequence[1]], "premise: the return is marked")
+
+
+        try a.send(to: b)
+        try await b.merge()
+
+        XCTAssertEqual(b.doc.sequence[1], original[1], "premise: B's copy is read as A's Beta")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+
+        XCTAssertEqual(b.page().map(\.text), ["Alpha.", "Beta.", "Gamma."], "B's page")
+        let bLogged = try await b.logged()
+        XCTAssertEqual(bLogged, Self.three, "B's log agrees with B's page")
+        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma."], "and A agrees")
+    }
+
     // MARK: - Review Focus 3: a crash between the return and the flush
 
     func test_aReturnSurvivesACrashBeforeTheFlush() async throws {
@@ -379,7 +614,7 @@ final class ParagraphReturnTests: XCTestCase {
         let fetched = try await doc.opLog().last { $0.kind == .typingBurst }
         let burst = try XCTUnwrap(fetched)
         XCTAssertEqual(burst.restored, [ids[1]])
-        XCTAssertEqual(burst.changes, [.init(paragraphId: ids[1], prior: nil, next: "Beta.")])
+        XCTAssertEqual(burst.changes, [.init(paragraphId: ids[1], prior: "Beta.", next: "Beta.")])
         XCTAssertEqual(doc.pending.returnedIds, [], "and the mark is spent by the burst")
         let cold = try await derived(doc)
         XCTAssertEqual(cold.sequence, ids)

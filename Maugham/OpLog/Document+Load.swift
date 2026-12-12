@@ -988,11 +988,9 @@ extension Document {
         if divergedAtLoad && doc.rendersOnItsOwnAccount {
             doc.autosaveScheduler.schedule(())
         }
-        // A return the crash interrupted brings its notes back, as the burst
-        // would have once its line landed (`reopenNotesArchivedAtDeparture`).
-        if !restoredAtRecovery.isEmpty {
-            await doc.reopenNotesArchivedAtDeparture(of: restoredAtRecovery)
-        }
+        // A return whose reopen no line wrote yet (a crash after its line, a
+        // recovery that wrote it just now) brings its notes back here.
+        await doc.reopenNotesOwedToReturns()
         return doc
     }
 }

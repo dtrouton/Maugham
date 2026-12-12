@@ -450,6 +450,9 @@ extension Document {
             }
             _pendingSweep = nil
         }
+        // A return's reopen another Mac's later archive undid, or a crash
+        // left unwritten, is completed by the Mac that brought it back.
+        await reopenNotesOwedToReturns()
 
         // What was typed before and during the merge, in the log now, with the
         // order rebased above: the pending file an autosave wrote meanwhile has

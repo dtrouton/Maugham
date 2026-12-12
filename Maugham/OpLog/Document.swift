@@ -694,6 +694,31 @@ public final class Document {
         }?.next
     }
 
+    /// **The words this Mac last saw for a paragraph that left: a return's
+    /// `prior`** (recorded, not guessed, plan 1 Task 5 fix round 1, C1). The
+    /// change its latest removal by this Mac witnessed (the editor's deletion
+    /// writes no emptied text, so those are the words it took out;
+    /// `deleteParagraph`'s line logged the emptied text and is its own
+    /// witness), else the text the log holds for it; nil for a paragraph the
+    /// log never held. With it the told rule judges a return as it judges any
+    /// change: over words another device wrote since, the return is never a
+    /// silent overwrite (`ParagraphMembership.noteReplaced`).
+    internal func wordsLastSeen(of id: String) -> String? {
+        let root = aliases[id] ?? id
+        let mine = [device, Document.authorEmissionDevice(loadedAs: device)]
+        var witness: (opId: String, of: String)?
+        for op in _opLogMirror where mine.contains(op.device) {
+            for removal in op.removed ?? [] where (aliases[removal.paragraphId] ?? removal.paragraphId) == root {
+                if witness.map({ op.opId > $0.opId }) ?? true { witness = (op.opId, removal.witness) }
+            }
+        }
+        if let witness, let op = _opLogMirror.last(where: { $0.opId == witness.of }),
+           let change = op.changes.last(where: { (aliases[$0.paragraphId] ?? $0.paragraphId) == root }) {
+            return change.next
+        }
+        return loggedText(of: root)
+    }
+
     /// **The ids a writer's deletion hands the orphan sweep** (pure; plan 5
     /// Task 5 fix round 1, I1). A paragraph whose words still stand under
     /// another id is not removed: in the window a copy stands beside the
@@ -1992,12 +2017,18 @@ public final class Document {
         // text so the on-disk .md keeps its anchors across the round-trip.
         var changes: [Op.ParagraphChange] = []
         var newSequence: [String] = []
+        var returnedHere: Set<String> = []
+        for case .returned(let id) in lastIdentityOutcome?.slots ?? [] { returnedHere.insert(id) }
         for pair in pairs {
             let id = pair.id
             newSequence.append(id)
             let restored = alignment.restoredById[id] ?? pair.text
-            let prior = priorById[id]
-            if prior != restored {
+            // A paragraph the door brought back (`.returned`) was not on the
+            // page: its `prior` is what this Mac last saw of it, and its words
+            // are recorded even where they are those words.
+            let onPage = priorById[id]
+            let prior = onPage ?? (returnedHere.contains(id) ? wordsLastSeen(of: id) : nil)
+            if onPage == nil || prior != restored {
                 changes.append(.init(paragraphId: id, prior: prior, next: restored))
                 pending.recordChange(
                     paragraphId: id, prior: prior, next: restored)
@@ -2188,7 +2219,9 @@ public final class Document {
     /// `ParagraphMembership`), and marks it returned (`PendingBuffer
     /// .markReturned`): the next burst writes `restored: [id]` beside its
     /// words, and once that line lands reopens the notes the deletion sweep
-    /// archived on it (`reopenNotesArchivedAtDeparture`).
+    /// archived on it (`reopenNotesOwedToReturns`). The change's `prior` is
+    /// what this Mac last saw of it (`wordsLastSeen`), so the told rule
+    /// judges it.
     ///
     /// - `id` already on the page (the door's delivery has placed it, with its
     ///   words): nothing moves, nothing is written twice, its words stand;
@@ -2220,7 +2253,7 @@ public final class Document {
         paragraphs[id] = text
         sequence.insert(id, at: index)
         markOrderingChanged()
-        pending.recordChange(paragraphId: id, prior: nil, next: text)
+        pending.recordChange(paragraphId: id, prior: wordsLastSeen(of: id), next: text)
         pending.markReturned(id)
         burstScheduler.recordActivity()
         autosaveScheduler.schedule(())
@@ -2423,7 +2456,9 @@ public final class Document {
             let standing = Set(order ?? sequence)
             let carriedIds = Set(carried.map(\.paragraphId))
             for id in returnMarks.keys.sorted() where standing.contains(id) && !carriedIds.contains(id) {
-                if let words = paragraphs[id] { carried.append(.init(paragraphId: id, prior: nil, next: words)) }
+                if let words = paragraphs[id] {
+                    carried.append(.init(paragraphId: id, prior: wordsLastSeen(of: id), next: words))
+                }
             }
             let restored = carried.map(\.paragraphId).filter {
                 returnMarks[$0] != nil && standing.contains($0)
@@ -2582,7 +2617,7 @@ public final class Document {
             // Before the sweep: a paragraph back on the page gets its notes
             // back; one that left again since is the sweep's.
             if !restoredByThisLine.isEmpty {
-                await reopenNotesArchivedAtDeparture(of: restoredByThisLine)
+                await reopenNotesOwedToReturns()
             }
             if let reason = _pendingSweep {
                 if let gone = pendingSweepLessWhatStands(reason) {

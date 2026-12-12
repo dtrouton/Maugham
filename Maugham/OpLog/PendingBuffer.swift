@@ -137,6 +137,14 @@ public final class PendingBuffer {
         }
         var seen: Set<String> = []
         seq = seq.map { readAs[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        // A return follows its paragraph onto the original, as the order
+        // does (fix round 1, M2): spent under the copy's id, the original's
+        // words went out with no `restored`, and the removal its copy's
+        // line made covered it everywhere but this page.
+        for copy in readAs.keys.sorted() {
+            guard let root = readAs[copy], let serial = returned.removeValue(forKey: copy) else { continue }
+            returned[root] = max(returned[root] ?? 0, serial)
+        }
     }
 
     public func snapshot() -> [Op.ParagraphChange] {
@@ -165,9 +173,11 @@ public final class PendingBuffer {
     ///   the serials it read. A burst that throws before it finishes spends
     ///   nothing, and the next writes the mark again (a second `restored`
     ///   beside words already in the log brings nothing new).
-    /// - A merge (`rebase`, `rename`) leaves the marks: a mark whose entry the
-    ///   merge dropped is spent unwritten by the next burst, the merged log
-    ///   already holding those words. `applyExternalText` does not reach here.
+    /// - A merge's `rebase` leaves the marks; its `rename` moves a copy's mark
+    ///   onto the original the copy is read as (a burst that read the copy's
+    ///   serial then spends nothing, and the next writes it again). A marked
+    ///   paragraph still on the page is written with its standing words.
+    ///   `applyExternalText` does not reach here.
     /// - A crash: `flushToDisk` writes them (`DiskState.returned`), so the
     ///   recovery burst marks them again (`Document.load`); a file from before
     ///   the field loads none. `clear` and `clearInMemoryOnly` drop them with

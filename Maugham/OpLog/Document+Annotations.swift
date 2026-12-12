@@ -1965,23 +1965,49 @@ extension Document {
     }
 
     /// **The notes come back with the paragraph** (recorded, not guessed,
-    /// plan 1 Task 5; design part 3, call 8). For each id in `returned` still
-    /// on the page, every archived note whose latest honoured lifecycle line
-    /// is the deletion sweep's (`.claudeArchive` stamped `.paragraphDeleted`)
-    /// is reopened by Maugham's own `.annotationReopen`, stamped the same:
-    /// RULING-25's return journey (`restoreToOp` step 9) for a departure. The
-    /// writer's own archives carry no stamp and stay archived (RULING-23); a
-    /// rewind's (`.rewind`) are the rewind's to answer.
+    /// plan 1 Task 5; design part 3, call 8). An archived note on a paragraph
+    /// on the page is reopened by Maugham's own `.annotationReopen`, stamped
+    /// `.paragraphDeleted` (RULING-25's return journey, `restoreToOp` step 9,
+    /// for a departure), when:
+    /// - its latest honoured lifecycle line is the deletion sweep's (a
+    ///   `.claudeArchive` stamped `.paragraphDeleted`): the writer's own
+    ///   archives carry no stamp and stay archived (RULING-23), and a
+    ///   rewind's (`.rewind`) are the rewind's to answer;
+    /// - and this Mac wrote a `restored` mark for its paragraph later than the
+    ///   removal that archive answered (the latest removal older than the
+    ///   archive; under clock skew, the oldest).
     ///
-    /// Called once the line bringing the paragraph back has landed: by the
-    /// burst that wrote its `restored` mark, and by the load whose crash
-    /// recovery wrote it. Like the sweep it is the app's tidying, signed with
-    /// the author key and not done where this device may not answer notes.
-    internal func reopenNotesArchivedAtDeparture(of returned: [String]) async {
-        let back = Set(returned).intersection(sequence)
-        guard !back.isEmpty else { return }
-        let archived = annotations(filter: AnnotationFilter(statuses: [.archived]))
-            .filter { $0.paragraphId.map(back.contains) ?? false }
+    /// **Any load or merge completes it, not only the burst that wrote the
+    /// mark** (fix round 1, M1): a crash between that line and its reopen, or
+    /// another Mac's sweep archive sorting after the reopen, leaves the note
+    /// archived until the next pass here. Only the Mac whose mark brought the
+    /// paragraph back answers, so two Macs never both write a reopen for one
+    /// return; once it lands the latest lifecycle line is a reopen and a
+    /// second pass writes nothing. Called by the burst that wrote a mark,
+    /// after each merge, and at the end of each load. Like the sweep it is
+    /// the app's tidying, signed with the author key whoever opened the file
+    /// (`automation`), and not done where this device may not answer notes.
+    internal func reopenNotesOwedToReturns() async {
+        guard _hasAnyAnnotationOps else { return }
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        let mine: Set<String> = [device, Document.authorEmissionDevice(loadedAs: device)]
+        var restoredAt: [String: [String]] = [:]
+        var removedAt: [String: [String]] = [:]
+        for op in _opLogMirror {
+            if let restored = op.restored, mine.contains(op.device) {
+                for pid in restored { restoredAt[root(pid), default: []].append(op.opId) }
+            }
+            for removal in op.removed ?? [] {
+                let pid = removal.isExact ? removal.paragraphId : root(removal.paragraphId)
+                removedAt[pid, default: []].append(op.opId)
+            }
+        }
+        guard !restoredAt.isEmpty else { return }
+        let onPage = Set(sequence.map(root))
+        let archived = annotations(filter: AnnotationFilter(statuses: [.archived])).filter {
+            guard let pid = $0.paragraphId.map(root) else { return false }
+            return onPage.contains(pid) && restoredAt[pid] != nil
+        }
         guard !archived.isEmpty else { return }
         let amendments = annotationAmendments
         var latest: [String: Op] = [:]
@@ -1994,7 +2020,11 @@ extension Document {
         var reopened = 0
         for note in archived.sorted(by: { $0.id < $1.id }) {
             guard let last = latest[note.id], last.kind == .claudeArchive,
-                  last.provenance?.synthesisSource == .paragraphDeleted else { continue }
+                  last.provenance?.synthesisSource == .paragraphDeleted,
+                  let pid = note.paragraphId.map(root) else { continue }
+            let removals = (removedAt[pid] ?? []).sorted()
+            guard let answered = removals.last(where: { $0 < last.opId }) ?? removals.first,
+                  (restoredAt[pid] ?? []).contains(where: { $0 > answered }) else { continue }
             do {
                 try await appendLifecycleOp(
                     kind: .annotationReopen,
@@ -2005,9 +2035,9 @@ extension Document {
                     announcing: false)
                 reopened += 1
             } catch is AutomationNotPermitted {
-                documentLog.debug("reopenNotesArchivedAtDeparture: this Mac may not reopen \(note.id, privacy: .public) here")
+                documentLog.debug("reopenNotesOwedToReturns: this Mac may not reopen \(note.id, privacy: .public) here")
             } catch {
-                documentLog.error("reopenNotesArchivedAtDeparture: reopen append failed for \(note.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                documentLog.error("reopenNotesOwedToReturns: reopen append failed for \(note.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
         if reopened > 0 { announceAnnotationsChanged() }
