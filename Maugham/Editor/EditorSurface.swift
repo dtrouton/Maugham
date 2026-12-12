@@ -1248,8 +1248,52 @@ final class MaughamTextView: NSTextView {
             coordinator.reportingEdits(as: mayMoveFromHere ? .unreportable : .paste(token: nil)) {
                 performed = coordinator.asNotTyping { super.performDragOperation(sender) }
             }
+            if mayMoveFromHere && performed { droppedHereAwaitingSessionEnd = true }
             return performed
         }
+    }
+
+    /// **A move within this view awaits its session's end** (recorded, not
+    /// guessed): AppKit inserts the dropped text at the drop
+    /// (`performDragOperation`) and deletes the dragged source only when the
+    /// session ends — `-[NSTextView draggingSession:endedAtPoint:operation:]`
+    /// enumerates the dragged ranges (kept current across the drop by
+    /// `_fixDragAndDropCharRangesForChangeInRanges:`) and deletes each with
+    /// `_NSDoUserDeleteForCharRange`, a user delete through the delegate,
+    /// synchronously (read from AppKit's disassembly on macOS 27.2; the test
+    /// host has no drag session to observe it). That deletion is the
+    /// move's source half, which no delegate call can tie to the drop, so it
+    /// is unreportable too and falls back rather than deleting the moved
+    /// paragraph's id exactly.
+    /// - Created: by a drop from this view, that may move, that AppKit
+    ///   performed.
+    /// - Ended: by the session's end, whatever its operation (a cancelled
+    ///   drag, or one dropped elsewhere, which then deletes the source as the
+    ///   paragraph leaving this page: reported exactly, never armed here).
+    ///   Read nowhere else, so a later ordinary edit never sees it; the view
+    ///   goes with its document's mount. A merge, a flush or a crash do not
+    ///   touch it.
+    private var droppedHereAwaitingSessionEnd = false
+
+    /// AppKit's end of a drag session this view started (see
+    /// `droppedHereAwaitingSessionEnd`).
+    override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                                  operation: NSDragOperation) {
+        draggingSessionEnded(operation: operation) {
+            super.draggingSession(session, endedAt: screenPoint, operation: operation)
+        }
+    }
+
+    /// The session's end, around AppKit's work (`appKit`): under a move
+    /// dropped in this view, the edits it makes are unreportable; otherwise
+    /// (dropped elsewhere: the source leaving this page) they are reported
+    /// as the deletions they are. Disarms whatever the operation.
+    func draggingSessionEnded(operation: NSDragOperation, appKit: () -> Void) {
+        let droppedHere = droppedHereAwaitingSessionEnd
+        droppedHereAwaitingSessionEnd = false
+        guard let coordinator else { return appKit() }
+        guard droppedHere else { return coordinator.asNotTyping { appKit() } }
+        coordinator.reportingEdits(as: .unreportable) { coordinator.asNotTyping { appKit() } }
     }
 
     /// Grows the frame to hold a trailing figure's room when it falls short

@@ -149,8 +149,9 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// and drop around AppKit's own call; ended by the same call's return
     /// (restored to what it was, so a nested one unwinds). Nothing else sets
     /// it: an undo or redo is read off the undo manager, every other edit is
-    /// typing.
-    var editActInFlight: EditActInFlight?
+    /// typing. A merge, a flush or a crash cannot meet it: it lives only
+    /// inside one synchronous AppKit call, and nothing persists it.
+    private(set) var editActInFlight: EditActInFlight?
 
     /// **The delivery being made** — what the edits reported since the last
     /// `textDidChange` tell about AppKit's undo step. Created by the first
@@ -181,20 +182,27 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// opens one. Read and zeroed by `settleEditDelivery`; zeroed by
     /// `abandonEditDelivery`. The observer is installed when the surface is
     /// wired (`onEditIdentityNote` set) and removed by `detach` and `deinit`.
+    /// A merge reaches the view through `applyExternalText`, which zeroes
+    /// it; a flush or autosave registers no undo and leaves it alone; a
+    /// crash loses it with the view (never persisted), and the next
+    /// session's first delivery starts a group anyway.
     private var undoGroupsOpened = 0
     private var undoGroupObserver: NSObjectProtocol?
     /// The previous delivery was typing: the door's burst (the typing run)
     /// is running. Set by `settleEditDelivery`; cleared by an undo or redo,
-    /// `applyExternalText` and `detach`.
+    /// `applyExternalText` (so by every merge that reaches the view) and
+    /// `detach`. A flush leaves it; a crash loses it (never persisted).
     private var lastDeliveryWasTyping = false
     /// Where the previous delivery's last edit ended (the caret a typing run
     /// continues from). Set by `settleEditDelivery`; cleared by
-    /// `applyExternalText` and `detach`.
+    /// `applyExternalText` (every merge that reaches the view) and `detach`.
+    /// A flush leaves it; a crash loses it (never persisted).
     private var lastDeliveredEditEnd: Int?
     /// The caret `textDidChange` left: a selection change away from it, with
     /// no edit in flight, is the caret leaving (`.caretLeft`). Set by
     /// `textDidChange`, cleared by the first move away, `applyExternalText`
-    /// and `detach`.
+    /// (every merge that reaches the view) and `detach`. A flush leaves it;
+    /// a crash loses it (never persisted).
     private var lastPostEditSelection: NSRange?
     /// How many edits this coordinator has reported: `reportingEdits(as:)`
     /// reads it to tell whether its body committed anything.

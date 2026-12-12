@@ -513,6 +513,23 @@ final class EditIdentityEditorTests: XCTestCase {
         await rig.tearDown()
     }
 
+    /// Cut, ⌘Z of the cut, then the paste with its token: the undo puts the
+    /// paragraph back, so the paste is a copy. No id is ever held twice.
+    func test_e5_cutUndoneThenPastedLeavesNoDuplicateId() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        rig.cut(); rig.check(["1", "3", "4", "5"])
+        rig.undoOnce()
+        XCTAssertEqual(rig.string, Self.prose)
+        XCTAssertEqual(rig.choice, ["1", "↩2", "3", "4", "5"])
+        rig.caret(rig.startOf("Echo"))
+        rig.paste()
+        XCTAssertEqual(Set(rig.ids).count, rig.ids.count, "no id twice: \(rig.labels)")
+        XCTAssertEqual(rig.labels.count, 6)
+        XCTAssertEqual(rig.labels.filter { $0 == "new" }.count, 2, "the return (minted until Task 5) and the copy")
+        await rig.tearDown()
+    }
+
     /// e4: a copy pasted above its original is the new one.
     func test_e4_aCopyPastedAboveItsOriginalIsNew() async throws {
         let rig = try await mount(Self.prose)
@@ -653,15 +670,78 @@ final class EditIdentityEditorTests: XCTestCase {
 
     // MARK: (g) drag and drop
 
-    /// g1: a drag-move within the view. Its source range reaches no delegate
-    /// call (AppKit deletes the source at the drag's end, which a test
-    /// cannot produce), so the drop falls back `.unsupportedAct`, never
-    /// guessed.
+    /// g1: a drag-move within the view. The drop is an insertion whose
+    /// source range reaches no delegate call, so it falls back
+    /// `.unsupportedAct`, never guessed; AppKit deletes the source later, at
+    /// the session's end (`test_g1s_…`).
     func test_g1_aDragMoveWithinTheViewFallsBack() async throws {
         let rig = try await mount(Self.prose)
         try drop(rig, mask: [.move, .copy, .generic])
         rig.check(["1", "2", "3", "4", "new", "5"], fallbacks: ["unsupportedAct": 1], chosen: false)
         await rig.tearDown()
+    }
+
+    /// g1s: the same move's source half. AppKit deletes the dragged range
+    /// when the session ends (`-[NSTextView draggingSession:endedAtPoint:
+    /// operation:]` → `_NSDoUserDeleteForCharRange`, a user delete through
+    /// the delegate); under a drop from this view it falls back too, never
+    /// an exact deletion of paragraph 2's id. The session's end disarms it:
+    /// the next ordinary edit is chosen.
+    func test_g1s_theSourceHalfOfAMoveWithinTheViewFallsBackAtTheSessionsEnd() async throws {
+        let rig = try await mount(Self.prose)
+        try drop(rig, mask: [.move, .copy, .generic])
+        rig.check(["1", "2", "3", "4", "new", "5"], fallbacks: ["unsupportedAct": 1], chosen: false)
+        let source = rig.range(of: "Bravo five six seven eight.\n\n")
+        endDragSession(rig, operation: .move, deleting: source)
+        XCTAssertEqual(rig.string.components(separatedBy: "Bravo").count, 2, "the source is gone, the drop stays")
+        XCTAssertEqual(rig.fallbacks, ["unsupportedAct": 2], "the source deletion fell back too")
+        XCTAssertNil(rig.document.lastIdentityOutcome)
+        rig.caret(rig.endOf("Alpha"))
+        rig.type("x")
+        XCTAssertEqual(rig.fallbacks, ["unsupportedAct": 2], "disarmed: the next edit is chosen")
+        XCTAssertNotNil(rig.document.lastIdentityOutcome)
+        await rig.tearDown()
+    }
+
+    /// A drag from this view dropped elsewhere with a move: there is no drop
+    /// here, so the source deletion is the paragraph leaving this page, an
+    /// exact deletion; and a cancelled drag deletes nothing. Neither leaves
+    /// anything armed.
+    func test_g1e_aMoveDroppedElsewhereOrACancelledDragArmsNothing() async throws {
+        let rig = try await mount(Self.prose)
+        endDragSession(rig, operation: [], deleting: nil)   // cancelled
+        let source = rig.range(of: "Bravo five six seven eight.\n\n")
+        endDragSession(rig, operation: .move, deleting: source)   // dropped in another window
+        rig.check(["1", "3", "4", "5"])
+        rig.caret(rig.endOf("Alpha"))
+        rig.type("x")
+        rig.check(["1", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    /// AppKit reaches the view's own end-of-session handler: the selector is
+    /// overridden at the Objective-C level.
+    func test_theDragSessionsEndReachesTheViewsOwnHandler() {
+        let sel = NSSelectorFromString("draggingSession:endedAtPoint:operation:")
+        XCTAssertTrue(MaughamTextView.instancesRespond(to: sel))
+        XCTAssertNotEqual(class_getMethodImplementation(MaughamTextView.self, sel),
+                          class_getMethodImplementation(NSTextView.self, sel))
+    }
+
+    /// Ends a drag session the view started, as AppKit's
+    /// `draggingSession:endedAtPoint:operation:` does: with a move, the
+    /// source range is deleted as `_NSDoUserDeleteForCharRange` deletes it
+    /// (the delegate asked, the storage edited, `didChangeText`). The test
+    /// host has no drag session, so AppKit's own deletion stands in.
+    private func endDragSession(_ rig: EditIdentityRig, operation: NSDragOperation, deleting source: NSRange?) {
+        rig.event {
+            rig.textView.draggingSessionEnded(operation: operation) {
+                guard let source, operation.contains(.move) else { return }
+                guard rig.textView.shouldChangeText(in: source, replacementString: "") else { return }
+                rig.textView.textStorage?.replaceCharacters(in: source, with: "")
+                rig.textView.didChangeText()
+            }
+        }
     }
 
     /// g2: a copy-only drag within the view is a paste of a copy.
@@ -745,8 +825,7 @@ final class EditIdentityEditorTests: XCTestCase {
             }
             XCTAssertEqual(rig.document.displayText, Self.prose, "no delivery while the text is marked")
             rig.event { rig.textView.insertText("é", replacementRange: NSRange(location: NSNotFound, length: 0)) }
-            XCTAssertEqual(rig.deliveries.count, before + 1 + (rig.deliveries.count - before - 1),
-                           "the commit delivers")
+            XCTAssertEqual(rig.deliveries.count, before + 1, "the commit is the one delivery, carrying the mark's edits")
             XCTAssertTrue(rig.string.contains("Bravoé"))
             rig.check(Self.five, "i1")
             await rig.tearDown()
