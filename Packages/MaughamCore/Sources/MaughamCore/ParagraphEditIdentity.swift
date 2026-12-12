@@ -299,6 +299,18 @@ public enum ParagraphEditIdentity {
         }
         var burst: Burst?
 
+        /// **Holds nothing a `reseed` would drop**: no undo or redo record,
+        /// no cut, no held line, no burst, no group state, and no freshness
+        /// a `choose` left. At most the paragraph count a `reseed` left,
+        /// which drops nothing when it misses. Read off the state itself,
+        /// so a caller that skips a reseed on a blank memory can never be
+        /// told "blank" by a flag that went stale: anything written to the
+        /// memory (a burst, a cut, a boundary, a choice) makes it false.
+        public var isBlank: Bool {
+            undo.isEmpty && redo.isEmpty && cuts.isEmpty && held == nil && burst == nil
+                && !groupOpen && !groupBroken && expectedLength == nil && expectedWindow == nil
+        }
+
         /// Drops everything: call after any text change that did not come
         /// through the door (a merge, `applyExternalText`, a fallback).
         public mutating func reseed(_ paragraphs: [Paragraph]) {

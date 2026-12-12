@@ -892,9 +892,10 @@ public final class Document {
     /// markers, a held emptied line, a burst's typed runs): the one
     /// `ParagraphEditIdentity.Memory` of this document's editor buffer.
     /// - Created: `init()` with the document; grown by every `choose` that
-    ///   succeeds.
-    /// - Ended (reseeded, everything dropped; skipped while
-    ///   `_identityMemoryIsBlank`): by `choose` itself on any failure; by
+    ///   succeeds and by the editor's notes (`noteEditIdentity`: a burst's
+    ///   start, a boundary, a release).
+    /// - Ended (reseeded, everything dropped; skipped while it holds
+    ///   nothing to drop, `Memory.isBlank`): by `choose` itself on any failure; by
     ///   every fallback, `.noReport` included; by
     ///   `noteTextChangedOutsideTheDoor()`, which
     ///   `recomputeDisplayText()` calls whenever the page it renders is not
@@ -908,6 +909,12 @@ public final class Document {
     ///   render, which already reseeded it, so an undo the text view still
     ///   holds from before falls back as `.staleBaseline`. A crash loses it:
     ///   the next session starts from `init()`.
+    ///
+    /// Read and written in `Document+EditIdentity.swift` only
+    /// (`EditIdentityEditorTests.test_theDoorsMemoryIsTouchedInOneFileOnly`):
+    /// a stored property cannot be private to an extension's file, so the
+    /// census holds it. Whether it holds anything a reseed would drop is
+    /// read off the memory itself (`Memory.isBlank`), never a flag.
     @ObservationIgnored internal var _identityMemory = ParagraphEditIdentity.Memory()
 
     /// The order the door last stood on: set by every `setFullText` and by
@@ -923,14 +930,6 @@ public final class Document {
     /// `noteTextChangedOutsideTheDoor()`. Never persisted; a crash, a merge
     /// and `applyExternalText` leave nothing behind.
     @ObservationIgnored internal var lastIdentityOutcome: ParagraphEditIdentity.Outcome?
-
-    /// Whether `_identityMemory` holds nothing a reseed would drop (only, at
-    /// most, a stale paragraph count, which drops nothing when it misses).
-    /// Set by every reseed and by a `choose` that failed; cleared by every
-    /// `choose` that succeeded. Lets the `.noReport` path skip a reseed it
-    /// does not need on every keystroke. Anything that writes the memory
-    /// (Task 4's pass-throughs) must clear it.
-    @ObservationIgnored internal var _identityMemoryIsBlank = true
 
     /// This document's project folder as `IdentityFallbackCounter` keys it,
     /// computed at the first fallback: where every fallback is counted,

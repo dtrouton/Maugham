@@ -30,17 +30,15 @@ extension Document {
     /// memory; plain unobserved storage like `recordCommittedEdit`. Each
     /// lands before the delivery it is about (the editor tells it in
     /// `textDidChange`, before the binding is set), so `displayText` is the
-    /// text that delivery's edits begin from. Only a burst's start writes
-    /// anything a reseed would drop; boundaries, releases and a burst's end
-    /// on a blank memory change nothing, so `_identityMemoryIsBlank` stays
-    /// true to its meaning.
+    /// text that delivery's edits begin from. Whatever it writes, the next
+    /// render that changes the page reseeds it: blankness is the memory's
+    /// own (`Memory.isBlank`), so no write can leave a stale "blank".
     func noteEditIdentity(_ note: EditIdentityNote) {
         switch note {
         case .undoGroupBoundary:
             _identityMemory.noteUndoGroupBoundary()
         case .typingRunStarted:
             _identityMemory.noteBurstStart(text: displayText)
-            _identityMemoryIsBlank = false
         case .typingRunEnded:
             _identityMemory.noteBurstEnd()
         case .caretLeft:
@@ -67,13 +65,13 @@ extension Document {
     }
 
     /// Drops what the memory holds. Skipped when it holds nothing a reseed
-    /// would drop (`_identityMemoryIsBlank`): a stale paragraph count left
-    /// in a blank memory makes the next `choose` drop nothing, so the
-    /// `.noReport` path builds no paragraph list per keystroke.
+    /// would drop (`Memory.isBlank`, read off the memory itself): a stale
+    /// paragraph count left in a blank memory makes the next `choose` drop
+    /// nothing, so the `.noReport` path builds no paragraph list per
+    /// keystroke.
     private func reseedIdentityMemory(_ paragraphs: @autoclosure () -> [ParagraphEditIdentity.Paragraph]) {
-        guard !_identityMemoryIsBlank else { return }
+        guard !_identityMemory.isBlank else { return }
         _identityMemory.reseed(paragraphs())
-        _identityMemoryIsBlank = true
     }
 
     /// Counts one fallback in this document's project's counter, found by
@@ -139,11 +137,9 @@ extension Document {
         let outcome: ParagraphEditIdentity.Outcome
         switch chosen {
         case .failure(let reason):
-            _identityMemoryIsBlank = true   // `choose` dropped it
             return fallBack(reason, displayParsed: displayParsed, priorByIdStripped: priorByIdStripped)
         case .success(let answer):
             outcome = answer
-            _identityMemoryIsBlank = false
         }
         // `choose` re-splits with `ParagraphSpans`, which agrees with the
         // parser on every input; a slot count that differs says it did not.
@@ -207,7 +203,7 @@ extension Document {
             displayParsed: displayParsed,
             cache: _shingleSetCache,
             neverMinting: idsGivenText)
-        if _identityMemoryIsBlank || (keepingMemoryIfIdsStand && pairs.map(\.id) == sequence) { return pairs }
+        if _identityMemory.isBlank || (keepingMemoryIfIdsStand && pairs.map(\.id) == sequence) { return pairs }
         reseedIdentityMemory(pairs.map { .init(id: $0.id, text: $0.text) })
         return pairs
     }

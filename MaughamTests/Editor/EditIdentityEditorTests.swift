@@ -874,6 +874,43 @@ final class EditIdentityEditorTests: XCTestCase {
         await rig.tearDown()
     }
 
+    /// **A burst noted, then an equal-length change outside the door**: the
+    /// render reseeds the memory (it is not blank: blankness is the
+    /// memory's own), so the next delivery's split does not read the stale
+    /// burst. With it, `Inserted.` would count as typed in the burst and
+    /// split off as the new paragraph (b4's answer); without it the stated
+    /// convention holds, and the leading half keeps. Driven through the
+    /// Document's own door, as the editor drives it.
+    func test_aBurstNotedBeforeAnEqualLengthOutsideChangeIsNotUsed() async throws {
+        let rig = try await mount(Self.prose)
+        let document = rig.document
+        XCTAssertTrue(document._identityMemory.isBlank)
+        // The editor's typing run: `Inserted.` typed at Charlie's start.
+        document.noteEditIdentity(.typingRunStarted)
+        let at = (document.displayText as NSString).range(of: "Charlie").location
+        document.recordCommittedEdit(CommittedEdit(range: at..<at, replacement: "Inserted.", act: .typing))
+        document.setFullText((document.displayText as NSString).replacingCharacters(
+            in: NSRange(location: at, length: 0), with: "Inserted."))
+        XCTAssertEqual(rig.choice, Self.five)
+        XCTAssertFalse(document._identityMemory.isBlank, "the burst and the choice are held")
+        // Paragraph 5 changes outside the door, keeping the page's length,
+        // the paragraph count and the window the choice re-split (2–4), so
+        // nothing but the reseed can tell the memory it is stale.
+        let length = (document.displayText as NSString).length
+        document.setParagraph(id: rig.initialIds[4], text: "Echo fifteen sixteem.")
+        XCTAssertEqual((document.displayText as NSString).length, length)
+        XCTAssertTrue(document._identityMemory.isBlank, "the render reseeded the memory")
+        // The next delivery: Return twice after `Inserted.`.
+        let split = at + 9
+        document.recordCommittedEdit(CommittedEdit(range: split..<split, replacement: "\n", act: .typing))
+        document.recordCommittedEdit(CommittedEdit(range: split + 1..<split + 1, replacement: "\n", act: .typing))
+        document.setFullText((document.displayText as NSString).replacingCharacters(
+            in: NSRange(location: split, length: 0), with: "\n\n"))
+        XCTAssertEqual(rig.choice, ["1", "2", "3", "+", "4", "5"], "the leading half keeps: no stale burst")
+        XCTAssertEqual(rig.fallbacks, [:])
+        await rig.tearDown()
+    }
+
     /// Review Focus 2: an external apply that keeps the undo stack leaves a
     /// ⌘Z whose inverse lands on a page no delivery produced; the door says
     /// so (`.staleBaseline`) and the words decide.
@@ -1005,6 +1042,46 @@ final class EditIdentityEditorTests: XCTestCase {
         let host = try SourceTree.read("Maugham/Views/EditorHost.swift")
         XCTAssertTrue(host.contains("onCommittedEdit: { doc.recordCommittedEdit($0) }"))
         XCTAssertTrue(host.contains("onEditIdentityNote: { doc.noteEditIdentity($0) }"))
+    }
+
+    /// **The door's memory is touched in one file** (the blank-memory skip
+    /// is unforgeable only if every write goes through the door): every
+    /// production reference to `Document._identityMemory` is in
+    /// `Document+EditIdentity.swift`, but for its declaration in
+    /// `Document.swift`. Read over comment- and string-masked code.
+    func test_theDoorsMemoryIsTouchedInOneFileOnly() throws {
+        var found: [String: Int] = [:]
+        for root in SourceTree.productionRoots {
+            for file in try SourceTree.swiftFiles(under: root) {
+                let masked = String(decoding: try SourceTree.checkedMask(try SourceTree.read(file), path: file),
+                                    as: UTF8.self)
+                let n = Self.memoryTouches(in: masked)
+                if n > 0 { found[file] = n }
+            }
+        }
+        XCTAssertEqual(Set(found.keys), ["Maugham/OpLog/Document+EditIdentity.swift", "Maugham/OpLog/Document.swift"],
+                       "the door's memory is read or written outside Document+EditIdentity.swift: \(found)")
+        XCTAssertEqual(found["Maugham/OpLog/Document.swift"], 1, "Document.swift only declares it")
+    }
+
+    /// The census sees a planted write and not a comment, a string or a
+    /// longer name.
+    func test_theMemoryCensusFiresOnAPlantedOffender() {
+        let planted = """
+        extension Document {
+            func offender() { _identityMemory.noteBurstStart(text: displayText) }
+            // _identityMemory.reseed([])
+            let note = "_identityMemory"
+            var _identityMemoryShadow: Int { 0 }
+        }
+        """
+        let masked = String(decoding: SourceTree.mask(planted), as: UTF8.self)
+        XCTAssertEqual(Self.memoryTouches(in: masked), 1)
+    }
+
+    static let memoryReference = try! NSRegularExpression(pattern: #"\b_identityMemory\b"#)
+    static func memoryTouches(in masked: String) -> Int {
+        memoryReference.numberOfMatches(in: masked, range: NSRange(masked.startIndex..., in: masked))
     }
 
     /// **Every storage mutation the editor makes itself is proposed first**
