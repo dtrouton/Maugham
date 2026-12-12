@@ -517,4 +517,45 @@ final class FigureReturningAcceptTests: XCTestCase {
         XCTAssertEqual(doc.lastRestoreNotes, FigureRestoreNotes())
         await doc.close()
     }
+
+    /// **The writer's later word wins over an earlier run** (fix round 1,
+    /// review I1, RULING-20): the guarded note on a revived row is returned
+    /// to accepted by a restore that runs to the end; then another hand
+    /// reopens it (the author's status-only revert, landing from the log).
+    /// Running the same checkpoint again finds the cells as they were then
+    /// and the stamped revive still the cell's latest write, but the note
+    /// has a line after it: the sheet counts nothing, the restore writes
+    /// nothing, and the note stays open.
+    func test_aReRunAfterACompletedRestore_leavesANoteReopenedSinceOpen() async throws {
+        let (record, doc, b2) = try await makeTable()
+        let g = CellKey(row: doc.state.table.rows[2], column: doc.state.table.columns[1])
+        try await doc.setCell(text("was"), at: g)
+        let guarded = try await suggest(number(42), at: g, on: doc)
+        try await doc.setCell(number(42), at: g)
+        let um = UndoManager()
+        try await doc.acceptSuggestion(id: guarded, undoManager: um)
+        let pointer = try XCTUnwrap(try ops(of: record.id).last?.opId)
+        await press(true, um, doc)
+        try await doc.setCell(text("since"), at: b2)
+        try await doc.deleteRow(g.row)
+        let first = try await doc.restoreToCheckpoint(Self.checkpoint, through: pointer)
+        XCTAssertEqual(first, .restored(opCount: 3), "premise: revive, B2 back, the note's accept")
+        XCTAssertEqual(status(guarded, in: doc), .accepted, "premise")
+        let reopen = FigureAnnotationOps.statusOnlyRevert(annotationId: guarded, stamp: .init(
+            figureId: record.id, device: Document.loadIdentities[.author].deviceId))
+        try await Document.makeLoadOpStore(projectURL: projectURL, presenter: nil).append(reopen)
+        try await doc.reload()
+        XCTAssertEqual(status(guarded, in: doc), .open, "premise: reopened after the restore")
+        let before = try ops(of: record.id).count
+
+        let preview = await doc.restoreNotesPreview(Self.checkpoint, through: pointer)
+        let again = try await doc.restoreToCheckpoint(Self.checkpoint, through: pointer)
+
+        XCTAssertEqual(preview, FigureRestoreNotes(), "the sheet counts nothing")
+        XCTAssertEqual(again, .unchanged)
+        XCTAssertEqual(try ops(of: record.id).count, before, "zero ops")
+        XCTAssertEqual(status(guarded, in: doc), .open)
+        XCTAssertEqual(doc.lastRestoreNotes, FigureRestoreNotes())
+        await doc.close()
+    }
 }

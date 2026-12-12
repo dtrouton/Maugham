@@ -829,4 +829,72 @@ final class FigureRestoreNotePlanTests: XCTestCase {
         XCTAssertEqual(FigureRestoreNotePlan.writtenByAnEarlierRun(
             of: "cp-2", ops: h.ops, table: h.state.table, after: pointer), [:])
     }
+
+    // MARK: - Fix round 1 (review I1, m1, m2)
+
+    /// **The writer's later word wins** (review I1, RULING-20): a restore of
+    /// the checkpoint ran to the end (the guarded note accepted again by its
+    /// status line), then another hand reopened that note. Running the same
+    /// checkpoint again finds the revive it stamped still the cell's latest
+    /// write, but the note has a line after it, so the earlier run's write
+    /// does not answer it: no line, and the note stays open.
+    func test_aReRunAfterACompletedRunLeavesANoteReopenedSince() throws {
+        var (h, key) = table()
+        let (_, _, guarded, pointer) = try strandedPairAndReturningGuarded(&h, key)
+        let (_, whole) = plan(h, to: pointer)
+        land(whole, in: &h)
+        h.append(FigureAnnotationOps.statusOnlyRevert(annotationId: guarded, stamp: h.stamp))
+        XCTAssertNotNil(FigureRestoreNotePlan.writtenByAnEarlierRun(
+            of: Self.checkpoint, ops: h.ops, table: h.state.table, after: pointer)[CellKey(row: r2, column: c1)],
+            "premise: the stamped revive is still the cell's latest write")
+
+        let (changes, again) = plan(h, to: pointer)
+
+        XCTAssertEqual(changes, [], "premise: nothing to write")
+        XCTAssertEqual(again.statusLines, [])
+        XCTAssertEqual(again.notes, FigureRestoreNotes())
+    }
+
+    /// **A returning note whose accept carried its cell** (review m2): the
+    /// suggestion accepted (writing 42) before the checkpoint, reverted
+    /// since and its row deleted. A run that revived the row and stopped
+    /// before its status line leaves the note open; the re-run reads the
+    /// earlier run's revive and accepts it status only.
+    func test_aReRunAcceptsACarryingReturningNoteOnARowAnEarlierRunRevived() throws {
+        var (h, key) = table()
+        let id = try suggest(number(42), at: key, in: &h)
+        accept(id, number(42), at: key, in: &h)
+        let pointer = h.pointer
+        revert(id, to: text("old"), at: key, in: &h)
+        deleteRow(r1, in: &h)
+        let (_, whole) = plan(h, to: pointer)
+        XCTAssertEqual(whole.statusLines, [.init(kind: .claudeAccept, annotationId: id)], "premise")
+        land(whole, lines: 0, in: &h)
+
+        let (changes, again) = plan(h, to: pointer)
+
+        XCTAssertEqual(changes, [], "premise: the row stands as the checkpoint held it")
+        XCTAssertEqual(again.statusLines, [.init(kind: .claudeAccept, annotationId: id)])
+        XCTAssertEqual(again.notes, FigureRestoreNotes(reaccepted: [id]))
+    }
+
+    /// **A revive writes only the cells there when it landed** (review m1):
+    /// a column inserted after the stamped revive is not its write, so that
+    /// column's empty cell is not counted.
+    func test_aColumnInsertedAfterAStampedReviveIsNotItsWrite() throws {
+        var (h, _) = table()
+        h.emit(.figureStructure, FigureOpPayload(structure: .insertRow(r2, after: r1)))
+        let second = CellKey(row: r2, column: c1)
+        h.set(second, number(5))
+        let pointer = h.pointer
+        deleteRow(r2, in: &h)
+        let (_, whole) = plan(h, to: pointer)
+        land(whole, in: &h)
+        let c3 = ColumnID("c3aaaaaa")
+        h.emit(.figureStructure, FigureOpPayload(structure: .insertColumn(c3, after: c1)))
+
+        XCTAssertEqual(FigureRestoreNotePlan.writtenByAnEarlierRun(
+            of: Self.checkpoint, ops: h.ops, table: h.state.table, after: pointer),
+            [second: number(5).content])
+    }
 }

@@ -1630,7 +1630,8 @@ public final class FigureDocument {
     var lastRestoreNotes: FigureRestoreNotes { checkpointRestore.lastNotes }
 
     /// Test seam: runs in `restoreToCheckpoint` between one landed op and the
-    /// next — where another device's reload is put. Nil in production.
+    /// next (a cell change, a note line or the picture) — where another
+    /// device's reload is put. Nil in production.
     static var betweenRestoreOpsForTesting: (@MainActor (FigureDocument) async -> Void)? {
         get { FigureCheckpointRestore.betweenOpsForTesting }
         set { FigureCheckpointRestore.betweenOpsForTesting = newValue }

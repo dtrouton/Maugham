@@ -218,9 +218,21 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         // holds what it wrote, counts as written by this one (D6): a run
         // stopped after its cell changes and before its note lines finishes
         // its notes when run again, though its cells need no change now.
-        let earlier = writtenByAnEarlierRun(of: checkpointId, ops: applied, table: table, after: pointer)
-        func writtenValue(_ cell: CellKey) -> CellContent?? { cellSets[cell] ?? revived[cell] ?? earlier[cell] }
-        stranded.removeAll { note in writtenValue(note.cell).map { $0 == note.value } ?? false }
+        // The writer's later word wins (RULING-20, review I1): a note
+        // answers to an earlier run's write only while it has no lifecycle
+        // line after that write. A run stopped before its note lines always
+        // passes; a completed run whose note the writer (or any hand) has
+        // answered since never does.
+        let earlierWrites = earlierRunWrites(of: checkpointId, ops: applied, table: table, after: pointer)
+        func earlier(_ cell: CellKey, for id: String) -> CellContent?? {
+            guard let write = earlierWrites[cell],
+                  (travel[id]?.latest.opId ?? "") < write.opId else { return nil }
+            return .some(write.content)
+        }
+        func writtenValue(_ cell: CellKey, for id: String) -> CellContent?? {
+            cellSets[cell] ?? revived[cell] ?? earlier(cell, for: id)
+        }
+        stranded.removeAll { note in writtenValue(note.cell, for: note.id).map { $0 == note.value } ?? false }
         var notes = FigureRestoreNotes()
         let answered = changes.map { change -> FigureReturnDiff.Change in
             guard change.kind == .figureCellSet, let cell = change.payload.cell else { return change }
@@ -250,8 +262,8 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
             // set stays a plain cell set, since its accept never wrote one.
             // A carrying note's own cell set became its accept above, so
             // only a revive, this run's or an earlier one's, is left.
-            guard let value = note.statusOnly ? writtenValue(note.cell)
-                    : cellSets[note.cell] == nil ? revived[note.cell] ?? earlier[note.cell] : nil,
+            guard let value = note.statusOnly ? writtenValue(note.cell, for: note.id)
+                    : cellSets[note.cell] == nil ? revived[note.cell] ?? earlier(note.cell, for: note.id) : nil,
                   value == note.value else { continue }
             notes.reaccepted.append(note.id)
             lines.append(StatusLine(kind: .claudeAccept, annotationId: note.id))
@@ -259,7 +271,7 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         for note in stranded {
             let live = target.table.rowIndex(of: note.cell.row) != nil
                 && target.table.columnIndex(of: note.cell.column) != nil
-            guard writtenValue(note.cell) != nil || !live else { continue }
+            guard writtenValue(note.cell, for: note.id) != nil || !live else { continue }
             let kind: OpKind = live || !mayDispose ? .claudeAcceptRevert : .claudeArchive
             if kind == .claudeArchive { notes.archived.append(note.id) } else { notes.reopened.append(note.id) }
             lines.append(StatusLine(kind: kind, annotationId: note.id))
@@ -278,28 +290,51 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
     /// `table`, still holds its content. A cell the writer typed back to the
     /// checkpoint's value by hand carries no stamp, so it is not counted
     /// (R-A); nor is one an earlier run wrote and the writer has typed over
-    /// since, even back to the same value.
+    /// since, even back to the same value. A revive writes only the cells
+    /// along it that were there when it landed: a column (or row) that
+    /// arrived after it is not its write.
     public static func writtenByAnEarlierRun(
         of checkpointId: String, ops: [Op], table: FigureTable, after pointer: String
     ) -> [CellKey: CellContent?] {
-        var latest: [CellKey: (stamped: Bool, content: CellContent?)] = [:]
+        earlierRunWrites(of: checkpointId, ops: ops, table: table, after: pointer).mapValues(\.content)
+    }
+
+    /// `writtenByAnEarlierRun`, with each cell's stamped write's op id: the
+    /// plan answers a note through it only while the note has no lifecycle
+    /// line after that write (RULING-20, the writer's later word wins).
+    static func earlierRunWrites(
+        of checkpointId: String, ops: [Op], table: FigureTable, after pointer: String
+    ) -> [CellKey: (content: CellContent?, opId: String)] {
+        // When each row or column last came into the table (an insert or a
+        // revive), so a revive is not credited with a slot that arrived later.
+        var arrivedRow: [RowID: String] = [:], arrivedColumn: [ColumnID: String] = [:]
+        for op in ops {
+            switch op.figure?.structure {
+            case let .insertRow(row, _)?, let .reviveRow(row)?:
+                if arrivedRow[row].map({ $0 < op.opId }) ?? true { arrivedRow[row] = op.opId }
+            case let .insertColumn(column, _)?, let .reviveColumn(column)?:
+                if arrivedColumn[column].map({ $0 < op.opId }) ?? true { arrivedColumn[column] = op.opId }
+            default: break
+            }
+        }
+        var latest: [CellKey: (stamped: Bool, content: CellContent?, opId: String)] = [:]
         for op in ops.filter({ $0.opId > pointer }).sorted(by: { $0.opId < $1.opId }) {
             guard let payload = op.figure else { continue }
             let stamped = op.provenance?.sourceCheckpoint == checkpointId
             switch FigureOpPayload.foldKind(op.kind, payload: payload) {
             case .figureCellSet?:
-                if let cell = payload.cell { latest[cell] = (stamped, payload.next?.content) }
+                if let cell = payload.cell { latest[cell] = (stamped, payload.next?.content, op.opId) }
             case .figureStructure?:
                 let slice = Dictionary((payload.removed?.cells ?? []).map { ($0.at, $0.cell?.content) },
                                        uniquingKeysWith: { first, _ in first })
                 switch payload.structure {
                 case let .reviveRow(row)?:
-                    for column in table.columns {
-                        latest[CellKey(row: row, column: column)] = (stamped, slice[column.raw] ?? nil)
+                    for column in table.columns where (arrivedColumn[column] ?? "") <= op.opId {
+                        latest[CellKey(row: row, column: column)] = (stamped, slice[column.raw] ?? nil, op.opId)
                     }
                 case let .reviveColumn(column)?:
-                    for row in table.rows {
-                        latest[CellKey(row: row, column: column)] = (stamped, slice[row.raw] ?? nil)
+                    for row in table.rows where (arrivedRow[row] ?? "") <= op.opId {
+                        latest[CellKey(row: row, column: column)] = (stamped, slice[row.raw] ?? nil, op.opId)
                     }
                 case let .deleteRow(row)?:
                     latest = latest.filter { $0.key.row != row }
@@ -316,7 +351,7 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
             let (cell, write) = entry
             guard write.stamped, table.rowIndex(of: cell.row) != nil, table.columnIndex(of: cell.column) != nil,
                   table[cell]?.content == write.content else { return }
-            out[cell] = write.content
+            out[cell] = (write.content, write.opId)
         }
     }
 }
