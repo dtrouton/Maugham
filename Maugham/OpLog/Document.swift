@@ -968,7 +968,7 @@ public final class Document {
     /// - Replaced: by a report from another view (a second window on this
     ///   document, or a view mounted after the first went), which first
     ///   drops that stack from the memory and the undelivered edits; and by
-    ///   every write from outside the editor (`recordWritersEdits`, a
+    ///   every write from outside the editor (`takeTheWritersReport`, a
     ///   reporter of its own each call that no view ever matches), so the
     ///   editor's next report drops whatever that write left in the memory.
     /// - Never cleared: a reseed leaves no stack to own, and a stale owner
@@ -1955,10 +1955,16 @@ public final class Document {
     }
 
     // === Mutation API (Task 6) ===
+    /// `reporting` is the one way a writer outside an editor view tells the
+    /// identity door what it did, in the same call as the write
+    /// (`WriterReport`; `TripwireGrepTests.test_everySetFullTextCallerNamesItsAct`):
+    /// nil only from an editor's binding, whose view reports its own edits
+    /// through the side channel.
     public func setFullText(
         _ text: String,
         preEditCursor: Int? = nil,
-        postEditCursor: Int? = nil
+        postEditCursor: Int? = nil,
+        reporting report: WriterReport? = nil
     ) {
         // A closed doc is husked + abandoned; a late binding write (e.g. a
         // still-referenced zombie) must no-op rather than resurrect the husk
@@ -1971,6 +1977,7 @@ public final class Document {
             _recordedEditsUnreportable = false
             return
         }
+        if let report { takeTheWritersReport(report) }
         // Parse-once keystroke path (perf fix B). The prior stored state is
         // already in hand as `paragraphs`/`sequence` — the load path and this
         // method's own orphan-prune below enforce `paragraphs.keys ⊆ sequence`,

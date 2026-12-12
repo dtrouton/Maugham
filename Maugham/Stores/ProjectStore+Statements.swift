@@ -802,8 +802,7 @@ extension ProjectStore {
             }
             let before = document.displayText
             let after = try transform(before)
-            document.recordWritersEdits(describe?(before, after) ?? [])
-            document.setFullText(after)
+            document.setFullText(after, reporting: describe?(before, after).map(WriterReport.edits) ?? .unreported)
         }
     }
 

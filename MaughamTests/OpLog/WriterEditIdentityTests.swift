@@ -6,7 +6,7 @@ import XCTest
 /// plan 1 Task 6): project Replace and Replace All, the wiki-link rename,
 /// a figure's relabel and its unwrite, a statement's append and the
 /// statement editor's deposit hand the identity door the edits they made
-/// (`Document.recordWritersEdits`), so their deliveries are chosen from the
+/// (`Document.setFullText(_:reporting:)`), so their deliveries are chosen from the
 /// edits and never matched by words. "Chosen" is read as the door reads it:
 /// the delivery's outcome is non-nil and the fallback counter did not move.
 @MainActor
@@ -181,15 +181,59 @@ final class WriterEditIdentityTests: XCTestCase {
                                           burstIdle: .seconds(3600), burstMax: .seconds(3600))
         let ids = doc.sequence
 
-        doc.recordWritersEdits([CommittedEdit(range: 0..<3, replacement: "Uno", act: .inPlace)])
-        doc.setFullText("Uno here.\n\nTwo here.\n\nThree.")
+        doc.setFullText("Uno here.\n\nTwo here.\n\nThree.",
+                        reporting: .edits([CommittedEdit(range: 0..<3, replacement: "Uno", act: .inPlace)]))
         XCTAssertEqual(doc.sequence, ids)
         XCTAssertNotNil(doc.lastIdentityOutcome, "control: an in-place rewrite that keeps the count is chosen")
         XCTAssertEqual(counter.counts, [:])
 
-        doc.recordWritersEdits([CommittedEdit(range: 3..<4, replacement: "\n\n", act: .inPlace)])
-        doc.setFullText("Uno\n\nhere.\n\nTwo here.\n\nThree.")
+        doc.setFullText("Uno\n\nhere.\n\nTwo here.\n\nThree.",
+                        reporting: .edits([CommittedEdit(range: 3..<4, replacement: "\n\n", act: .inPlace)]))
         XCTAssertNil(doc.lastIdentityOutcome, "a boundary moved under an in-place claim is not chosen")
+        XCTAssertEqual(counter.counts, ["inconsistent": 1])
+    }
+
+    /// An in-place claim that splits one paragraph and joins two others
+    /// keeps the count, so the count alone would take it positionally; the
+    /// door refuses it, counted `.inconsistent`: once where the edits carry
+    /// line breaks, once where they carry none but empty a line (a split)
+    /// and write into a blank one (a join).
+    func test_anInPlaceClaimThatSplitsAndJoinsAtAnEqualCountFallsBack() async throws {
+        let (dir, url) = try makeTestProject(prefix: "writer-inplace-equal",
+                                             initialMd: "One.\n\nTwo.\n\nThree four.")
+        countIn(dir)
+        let doc = try await Document.load(url: url, device: "test", session: "s", presenter: nil,
+                                          burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        XCTAssertEqual(doc.sequence.count, 3)
+        // Join One. and Two. (their blank line becomes a space), split Three
+        // four. (a space becomes a blank line): three paragraphs still.
+        let space = ("One. Two.\n\nThree" as NSString).length   // in the text after the join
+        doc.setFullText("One. Two.\n\nThree\n\nfour.", reporting: .edits([
+            CommittedEdit(range: 4..<6, replacement: " ", act: .inPlace),
+            CommittedEdit(range: space..<(space + 1), replacement: "\n\n", act: .inPlace),
+        ]))
+        XCTAssertEqual(doc.displayText, "One. Two.\n\nThree\n\nfour.")
+        XCTAssertEqual(doc.sequence.count, 3, "premise: the count is unchanged")
+        XCTAssertNil(doc.lastIdentityOutcome, "line breaks under an in-place claim are refused")
+        XCTAssertEqual(counter.counts, ["inconsistent": 1])
+
+        // No line break in any edit: `x` emptied off its own line splits
+        // Five from Six; an empty line given a word joins Seven and Eight.
+        let (dir2, url2) = try makeTestProject(prefix: "writer-inplace-blank",
+                                               initialMd: "Five\nx\nSix.\n\nSeven.\n\nEight.")
+        countIn(dir2)
+        let doc2 = try await Document.load(url: url2, device: "test", session: "s", presenter: nil,
+                                           burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        XCTAssertEqual(doc2.displayText, "Five\nx\nSix.\n\nSeven.\n\nEight.", "premise: the text as written")
+        XCTAssertEqual(doc2.sequence.count, 3, "premise: Five/x/Six, Seven., Eight.")
+        let blank = ("Five\nx\nSix.\n\nSeven.\n" as NSString).length
+        doc2.setFullText("Five\n\nSix.\n\nSeven.\ny\nEight.", reporting: .edits([
+            CommittedEdit(range: blank..<blank, replacement: "y", act: .inPlace),
+            CommittedEdit(range: 5..<6, replacement: "", act: .inPlace),
+        ]))
+        XCTAssertEqual(doc2.displayText, "Five\n\nSix.\n\nSeven.\ny\nEight.", "premise: the edits reproduce")
+        XCTAssertEqual(doc2.sequence.count, 3, "premise: Five, Six., Seven./y/Eight.")
+        XCTAssertNil(doc2.lastIdentityOutcome, "an emptied line and a written blank one are refused")
         XCTAssertEqual(counter.counts, ["inconsistent": 1])
     }
 

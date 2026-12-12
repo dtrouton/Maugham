@@ -87,9 +87,10 @@ struct EditorSurfaceConfiguration {
         var onPostEditCursor: ((Int) -> Void)? = nil
         /// The identity door (recorded, not guessed): every edit the view
         /// committed, and the facts beside them, for the document's next
-        /// delivery (`EditorCoordinator.onCommittedEdit`). Only the
-        /// manuscript editor wires them (`EditorHost`); a surface whose text
-        /// is not its document's whole text (a statement) leaves them nil.
+        /// delivery (`EditorCoordinator.onCommittedEdit`). The manuscript
+        /// editor (`EditorHost`) and the statement editor
+        /// (`StatementEditorHost`, whose essay is a verbatim prefix of its
+        /// document's text, so its offsets are the document's) wire them.
         /// Each comes with the reporting view (`EditIdentityReporter`).
         var onCommittedEdit: ((CommittedEdit, EditIdentityReporter) -> Void)? = nil
         var onEditIdentityNote: ((EditIdentityNote, EditIdentityReporter) -> Void)? = nil

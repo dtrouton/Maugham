@@ -29,27 +29,26 @@ extension Document {
         _recordedEdits.append(edit)
     }
 
-    /// **A writer outside the editor names what it did** (plan 1 Task 6):
-    /// the edits it is about to hand `setFullText`, in order, each against
-    /// the text before it (as `recordCommittedEdit` takes them), or none from
-    /// a writer that cannot say exactly (its delivery then falls back,
-    /// counted `.noReport`). Call it immediately before the `setFullText` it
-    /// describes; `TripwireGrepTests.test_everySetFullTextCallerNamesItsAct`
-    /// holds every caller to a named act.
+    /// **A writer outside the editor names what it did** (plan 1 Task 6),
+    /// handed in by `setFullText(_:reporting:)` before it chooses: the
+    /// write's own report and nothing else, so no edit can be left between a
+    /// report and its write.
     ///
-    /// Every call is a reporter of its own, never an editor view's: the
+    /// Every report is a reporter of its own, never an editor view's: the
     /// editor's undo, redo, burst and held line and any edits it left
     /// undelivered are dropped first, so the write is never judged against
     /// them, and an editor's later ⌘Z meets no record of the write's (it
     /// falls back, `.staleBaseline`, never judged against the wrong record).
     /// No state outlives the call but the stack owner it leaves (see
-    /// `_identityStackOwner`'s lifecycle), which the editor's next report
-    /// replaces.
-    func recordWritersEdits(_ edits: [CommittedEdit]) {
+    /// `_identityStackOwner`'s lifecycle), which the next report replaces.
+    func takeTheWritersReport(_ report: WriterReport) {
         _recordedEditsUnreportable = false
         _identityMemory.forgetTheEditorsStack()
         _identityStackOwner = EditIdentityReporter()
-        _recordedEdits = edits
+        switch report {
+        case .edits(let edits): _recordedEdits = edits
+        case .unreported: _recordedEdits = []
+        }
     }
 
     /// What the editor says beside its edits (Task 4), handed to the door's
@@ -177,11 +176,14 @@ extension Document {
         }
         // A writer that says its rewrite kept every paragraph where it was
         // (`.inPlace`: a link rename, a figure relabel) is taken at its word
-        // only while the paragraph count agrees. One that changed the count
-        // described its rewrite wrongly, so the words decide, counted as
-        // `.inconsistent` (its report does not describe the text after);
-        // `choose` itself would read such edits by the typing rules.
-        if displayParsed.count != sequence.count, edits.allSatisfy({ $0.act == .inPlace }) {
+        // only where the claim is checked: the paragraph count agrees, and no
+        // edit could move a boundary (`inPlaceEditsKeepEveryLine`). A claim
+        // that fails described its rewrite wrongly, so the words decide,
+        // counted as `.inconsistent`: here the reason also means "an in-place
+        // claim changed the count or could move a boundary". (`choose` itself
+        // would read a changed count by the typing rules; it is never asked.)
+        if edits.allSatisfy({ $0.act == .inPlace }),
+           displayParsed.count != sequence.count || !Self.inPlaceEditsKeepEveryLine(edits, in: displayText) {
             return fallBack(.inconsistent, displayParsed: displayParsed, priorByIdStripped: priorByIdStripped)
         }
         var before: [ParagraphEditIdentity.Paragraph] = []
@@ -251,6 +253,42 @@ extension Document {
         }
     }
 
+    /// **Whether in-place edits can move no paragraph boundary.** A boundary
+    /// moves only where a line ends, becomes blank or stops being blank, or
+    /// becomes or stops being a `<!-- ¶id -->` anchor line (`ParagraphSpans`'s
+    /// rule). So each edit, applied in order: neither the units it replaces
+    /// nor its replacement holds a member of `CharacterSet.newlines`
+    /// (U+000A–U+000D, U+0085, U+2028, U+2029: every line terminator the
+    /// parser ends a line on, and the vertical tab and form feed it trims as
+    /// newlines), and the one line it is inside is written (holds a character
+    /// outside `CharacterSet.whitespaces`, as the parser's blank test reads
+    /// it) and is not an anchor-looking line (`<!--` first), before and after.
+    /// Stricter than the parser by design: a Fountain held blank, an emptied
+    /// line or a comment line refuses. Cost: each edit's line, and one copy
+    /// of the text per edit; asked only of all-`.inPlace` deliveries.
+    static func inPlaceEditsKeepEveryLine(_ edits: [CommittedEdit], in before: String) -> Bool {
+        func isNewline(_ u: UInt16) -> Bool { (0x0A...0x0D).contains(u) || u == 0x85 || u == 0x2028 || u == 0x2029 }
+        func lineIsWrittenProse(_ text: [UInt16], around at: Int) -> Bool {
+            var lo = at, hi = at
+            while lo > 0, !isNewline(text[lo - 1]) { lo -= 1 }
+            while hi < text.count, !isNewline(text[hi]) { hi += 1 }
+            let line = String(decoding: text[lo..<hi], as: UTF16.self)
+            return line.unicodeScalars.contains { !CharacterSet.whitespaces.contains($0) }
+                && !line.trimmingCharacters(in: .whitespaces).hasPrefix("<!--")
+        }
+        var text = Array(before.utf16)
+        for edit in edits {
+            let l = edit.range.lowerBound, e = edit.range.upperBound
+            guard l >= 0, l <= e, e <= text.count else { return false }
+            let inserted = Array(edit.replacement.utf16)
+            guard !text[l..<e].contains(where: isNewline), !inserted.contains(where: isNewline),
+                  lineIsWrittenProse(text, around: l) else { return false }
+            text.replaceSubrange(l..<e, with: inserted)
+            guard lineIsWrittenProse(text, around: l) else { return false }
+        }
+        return true
+    }
+
     /// The words decide (`RenderFilter.restorePairs`, unchanged), and the
     /// memory starts again from its answer. `reason` is counted; nil (a
     /// delivery that changed nothing) is not. `keepingMemoryIfIdsStand`
@@ -273,7 +311,7 @@ extension Document {
     }
 }
 
-/// **What a writer outside the editor hands `Document.recordWritersEdits`**:
+/// **What a writer outside the editor hands `setFullText(_:reporting:)`**:
 /// the edits it made, built from what it knows, never read off a diff of the
 /// two texts (a diff cannot tell look-alike lines apart, so its ranges would
 /// be a guess reported as a fact).
@@ -310,4 +348,17 @@ extension CommittedEdit {
         }
         return undone.reversed()
     }
+}
+
+/// **What a writer outside an editor view tells the identity door with its
+/// write** (`Document.setFullText(_:reporting:)`; plan 1 Task 6). The act is
+/// in the edits themselves (`.inPlace` is checked by the door), so the one
+/// thing a caller decides is whether it can say exactly what it did.
+public enum WriterReport {
+    /// The edits it made, in order, each against the text before it, built
+    /// from what it knows (`CommittedEdit.insertion`, `.inverse`, a match's
+    /// range), never from a diff of the two texts.
+    case edits([CommittedEdit])
+    /// It cannot say exactly: the words decide, counted `.noReport`.
+    case unreported
 }

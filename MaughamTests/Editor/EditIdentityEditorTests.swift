@@ -64,8 +64,7 @@ final class EditIdentityRig {
 
     final class Box { weak var rig: EditIdentityRig? }
 
-    /// `wired: false` mounts a surface no host wired for the door (the
-    /// statement editor's configuration).
+    /// `wired: false` mounts a surface no host wired for the door.
     static func mount(_ text: String, screenplay: Bool = false, wired: Bool = true) async throws -> EditIdentityRig {
         let tempDir = TempDirectory()
         let name = "EIE-\(UUID().uuidString.prefix(8))"
@@ -151,7 +150,7 @@ final class EditIdentityRig {
         configuration.callbacks.onPostEditCursor = { document.recordPostEditCursor($0) }
         if wired {
             // As `EditorHost.makeSurfaceConfiguration` wires them
-            // (`test_theManuscriptEditorIsTheOneSurfaceWiredToTheDoor`).
+            // (`test_theManuscriptAndStatementEditorsAreTheSurfacesWiredToTheDoor`).
             configuration.callbacks.onCommittedEdit = {
                 box.rig?.trace.append("edit \($0.range) \($0.replacement.debugDescription) \($0.act)")
                 document.recordCommittedEdit($0, from: $1)
@@ -1218,8 +1217,8 @@ final class EditIdentityEditorTests: XCTestCase {
         await rig.tearDown()
     }
 
-    /// The statement editor's surface (and any surface no host wired) reports
-    /// nothing: its deliveries are the matcher's, counted `.noReport`.
+    /// A surface no host wired reports nothing: its deliveries are the
+    /// matcher's, counted `.noReport`.
     func test_anUnwiredSurfaceReportsNothing() async throws {
         let rig = try await EditIdentityRig.mount(Self.prose, wired: false)
         rig.caret(rig.endOf("Bravo"))
@@ -1312,10 +1311,11 @@ final class EditIdentityEditorTests: XCTestCase {
         try census.test_theEditorBindingSetterCallsOnlyTheAllowListedFunctions()
     }
 
-    /// Only the manuscript editor's host wires the door: the configuration
-    /// callbacks are set in `EditorHost.makeSurfaceConfiguration` and nowhere
-    /// else in production (the statement editor stays unwired).
-    func test_theManuscriptEditorIsTheOneSurfaceWiredToTheDoor() throws {
+    /// Two hosts wire the door, each by name: the manuscript editor's
+    /// (`EditorHost.makeSurfaceConfiguration`) and the statement editor's
+    /// (`StatementEditorHost.makeSurfaceConfiguration`, plan 1 Task 6), and
+    /// no other production file.
+    func test_theManuscriptAndStatementEditorsAreTheSurfacesWiredToTheDoor() throws {
         var wiring: [String] = []
         for root in SourceTree.productionRoots {
             for file in try SourceTree.swiftFiles(under: root) {
@@ -1326,11 +1326,17 @@ final class EditIdentityEditorTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(wiring.sorted(), ["EditorHost.swift", "EditorHost.swift"])
+        XCTAssertEqual(wiring.sorted(), ["EditorHost.swift", "EditorHost.swift",
+                                         "StatementEditorHost.swift", "StatementEditorHost.swift"])
         let host = try SourceTree.read("Maugham/Views/EditorHost.swift")
         XCTAssertTrue(host.contains("onCommittedEdit: { doc.recordCommittedEdit($0, from: $1) }"))
         XCTAssertTrue(host.contains("onEditIdentityNote: { doc.noteEditIdentity($0, from: $1) }"))
         XCTAssertTrue(host.contains("editIdentityDocument: ObjectIdentifier(doc)"))
+        let statement = try SourceTree.read("Maugham/Views/StatementEditorHost.swift")
+        XCTAssertTrue(statement.contains(
+            "onCommittedEdit: { [target] in target.document?.recordCommittedEdit($0, from: $1) }"))
+        XCTAssertTrue(statement.contains(
+            "onEditIdentityNote: { [target] in target.document?.noteEditIdentity($0, from: $1) }"))
     }
 
     /// **The door's memory is touched in one file** (the blank-memory skip

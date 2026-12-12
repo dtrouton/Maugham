@@ -1079,8 +1079,7 @@ extension ProjectStore {
                     if change.siteMissing != nil { missing = true }
                     continue
                 }
-                held.doc.recordWritersEdits(edits)
-                held.doc.setFullText(text)
+                held.doc.setFullText(text, reporting: .edits(edits))
                 if held.doc.displayText != before {
                     written.append((held.doc, before, edits))
                 } else {
@@ -1099,14 +1098,18 @@ extension ProjectStore {
         }
 
         /// Put each written manuscript back as it was, last first, each
-        /// reporting the inverse of the edits it was written with (nothing
-        /// can have landed between: the verb is synchronous). A removed
+        /// reporting the inverse of the edits it was written with. A caller
+        /// may await between `write()` and this (`renameFigure`'s image
+        /// rename, `sendToResearch`'s park), so the text may have changed
+        /// meanwhile: the inverse then no longer reproduces the delivery, and
+        /// the door's check makes it fall back, counted `.inconsistent`,
+        /// never a choice on the wrong text. A removed
         /// figure line put back is a new paragraph, as it was before the
         /// door: only `returnParagraph` brings one back as itself.
         @MainActor static func unwrite(_ written: Written) {
             for each in written.reversed() {
-                each.doc.recordWritersEdits(CommittedEdit.inverse(of: each.edits, from: each.before) ?? [])
-                each.doc.setFullText(each.before)
+                let inverse = CommittedEdit.inverse(of: each.edits, from: each.before)
+                each.doc.setFullText(each.before, reporting: inverse.map(WriterReport.edits) ?? .unreported)
             }
         }
 
@@ -1411,8 +1414,7 @@ extension ProjectStore {
         let newText = ns as String
 
         // Commit through the same path normal typing uses.
-        doc.recordWritersEdits(edits)
-        doc.setFullText(newText)
+        doc.setFullText(newText, reporting: .edits(edits))
     }
 
     /// Find all occurrence ranges of `query` in `text` according to `options`.

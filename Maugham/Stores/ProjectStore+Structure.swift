@@ -697,8 +697,7 @@ extension ProjectStore {
 
             // Commit through the same path normal typing uses (appends an op),
             // naming each link rewritten for the identity door.
-            resolved.recordWritersEdits(linkEdits)
-            resolved.setFullText(rewritten)
+            resolved.setFullText(rewritten, reporting: .edits(linkEdits))
 
             // Refresh per-doc word-count cache since the body changed. A
             // burst pending for this piece holds the text before the rewrite;
@@ -773,8 +772,7 @@ extension ProjectStore {
                     if case let (rewritten, linkEdits)? = WikiLinkRewriter.rewriteAllReporting(
                         body: document.displayText, pairs: pairs) {
                         guard document.mayWriteItsText else { throw SweepRefused() }
-                        document.recordWritersEdits(linkEdits)
-                        document.setFullText(rewritten)
+                        document.setFullText(rewritten, reporting: .edits(linkEdits))
                     }
                 }
             } catch is SweepRefused {

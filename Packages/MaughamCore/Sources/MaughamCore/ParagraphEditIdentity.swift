@@ -15,7 +15,11 @@ public struct CommittedEdit: Equatable, Sendable {
         case paste(token: String?)
         case cut(token: String)
         /// A rewrite that keeps every paragraph where it was. With an equal
-        /// paragraph count before and after, identity is positional.
+        /// paragraph count before and after, identity is positional. The
+        /// Mac's door checks the claim before asking (`Document
+        /// .chooseIdentities`: an equal count, and no edit that could move a
+        /// boundary), falling back as `.inconsistent` otherwise, so the
+        /// changed-count branch below is not reached from production.
         case inPlace
     }
 
@@ -33,7 +37,9 @@ public enum IdentityFallback {
         /// The text changed and no edit was reported.
         case noReport
         /// The edits, applied in order to the text before, do not reproduce
-        /// the text after (or a range lies outside the text it applies to).
+        /// the text after (or a range lies outside the text it applies to);
+        /// or (the Mac's door) an all-`.inPlace` report changed the paragraph
+        /// count or holds an edit that could move a boundary.
         case inconsistent
         /// The paragraphs before do not describe the text before.
         case staleBaseline

@@ -61,8 +61,8 @@ public enum TestApplyEditTool: MCPTool {
             return CommittedEdit(range: edit.location..<(edit.location + edit.length),
                                  replacement: edit.replacement, act: .typing)
         }
-        doc.recordWritersEdits(edits)
-        doc.setFullText(p.new_text, postEditCursor: p.cursor)
+        doc.setFullText(p.new_text, postEditCursor: p.cursor,
+                        reporting: p.edits == nil ? .unreported : .edits(edits))
         // Second half of the editor binding: word-count/session bookkeeping.
         ds.recordEditorTextWrite(
             documentId: p.doc_id,
