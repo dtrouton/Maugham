@@ -2189,8 +2189,24 @@ public final class Document {
             waited = true
             await awaitBurstLanded()
         }
-        if waited && pending.isEmpty() && !_orderingChangedSinceLoad { return }
+        if waited && nothingUnwritten { return }
         try await emitBurst()
+    }
+
+    /// **Nothing is waiting to be written**: no paragraph change pending and
+    /// no ordering change since the load. The one predicate behind both
+    /// waiters' skips (`flushBurstNow`, `emitBurst`) and `emitBurstOnce`'s
+    /// emit gate, so a waiter skips only what that gate would not write.
+    ///
+    /// A skipping waiter also skips the flight's seal, its orphan sweep and
+    /// its summary: the flight it waited for ran all three. One overlap is
+    /// older than the single flight and not widened by it (final review
+    /// D-b): `emitBurstOnce` clears `_pendingSweep` after awaiting its own
+    /// sweep, so a sweep flagged by another restore inside that await is
+    /// cleared unrun — an open note left over a removed paragraph, no words
+    /// lost.
+    private var nothingUnwritten: Bool {
+        pending.isEmpty() && !_orderingChangedSinceLoad
     }
 
     /// The burst itself: `flushBurstNow` without the merge wait. Called
@@ -2203,7 +2219,7 @@ public final class Document {
             waited = true
             await awaitBurstLanded()
         }
-        if waited && pending.isEmpty() && !_orderingChangedSinceLoad { return }
+        if waited && nothingUnwritten { return }
         // The flight runs in this caller, inline: an uncontended flush
         // suspends exactly where it always did (an unstructured Task here
         // moved every caller's next step a hop later). No suspension between
@@ -2253,8 +2269,8 @@ public final class Document {
         // every open/close cycle. `_orderingChangedSinceLoad` inits FALSE and
         // flips true only on a genuine delete / reorder / insert, so this arm
         // fires only when ordering actually changed with nothing in `pending`.
-        let emitOrderingOnly = !hadPending && _orderingChangedSinceLoad
-        if hadPending || emitOrderingOnly {
+        // Together: `!nothingUnwritten`, the waiters' skip negated.
+        if !nothingUnwritten {
             let changes = hadPending ? pending.snapshot() : []
             // Keyframed sequence emission (ADR 0016 / growth spec §4.1):
             // attach `sequence` only when this writer changed the ordering
