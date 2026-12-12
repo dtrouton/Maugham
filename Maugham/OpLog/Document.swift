@@ -2172,14 +2172,79 @@ public final class Document {
     /// timer, ⌘S, a compiler check or a close, would carry the order from
     /// before the merge and, being newest, take the other Mac's new paragraphs
     /// out of the text on every Mac. The merge's own flush is `emitBurst`.
+    ///
+    /// **One flush at a time** (#167 T5). A caller that arrives while a burst
+    /// is being written waits for it, then writes once more only if something
+    /// is still unwritten (typing made during that append). Two at once would
+    /// each emit the buffer as they found it: the second line carries the
+    /// paragraph's old `prior` over the first's words (a told-rule note about
+    /// the writer's own typing), and the two forgets leave an entry whose
+    /// before equals its after. The merge wait is asked again after each wait,
+    /// since a merge can begin while this one waits for the flight.
     public func flushBurstNow() async throws {
-        await awaitNoMergeInFlight()
+        var waited = false
+        while true {
+            await awaitNoMergeInFlight()
+            guard burstInFlight else { break }
+            waited = true
+            await awaitBurstLanded()
+        }
+        if waited && nothingUnwritten { return }
         try await emitBurst()
     }
 
-    /// The burst itself: `flushBurstNow` without the wait. Called directly only
-    /// from inside the merge, which is what the wait waits for.
+    /// **Nothing is waiting to be written**: no paragraph change pending and
+    /// no ordering change since the load. The one predicate behind both
+    /// waiters' skips (`flushBurstNow`, `emitBurst`) and `emitBurstOnce`'s
+    /// emit gate, so a waiter skips only what that gate would not write.
+    ///
+    /// A skipping waiter also skips the flight's seal, its orphan sweep and
+    /// its summary: the flight it waited for ran all three. One overlap is
+    /// older than the single flight and not widened by it (final review
+    /// D-b): `emitBurstOnce` clears `_pendingSweep` after awaiting its own
+    /// sweep, so a sweep flagged by another restore inside that await is
+    /// cleared unrun — an open note left over a removed paragraph, no words
+    /// lost.
+    private var nothingUnwritten: Bool {
+        pending.isEmpty() && !_orderingChangedSinceLoad
+    }
+
+    /// The burst itself: `flushBurstNow` without the merge wait. Called
+    /// directly only from inside the merge, which is what the wait waits for.
+    /// It joins the one flight all the same: a merge that began during a
+    /// flush's append writes after that append, never beside it.
     internal func emitBurst() async throws {
+        var waited = false
+        while burstInFlight {
+            waited = true
+            await awaitBurstLanded()
+        }
+        if waited && nothingUnwritten { return }
+        // The flight runs in this caller, inline: an uncontended flush
+        // suspends exactly where it always did (an unstructured Task here
+        // moved every caller's next step a hop later). No suspension between
+        // the check above and this line, so no second flight can start.
+        burstInFlight = true
+        defer {
+            burstInFlight = false
+            let waiters = burstWaiters
+            burstWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        try await emitBurstOnce()
+    }
+
+    /// Parks until the burst in flight has landed (or failed). A waiter
+    /// re-checks `burstInFlight` on waking: another waiter may have started
+    /// the next flight first.
+    private func awaitBurstLanded() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            burstWaiters.append(waiter)
+        }
+    }
+
+    /// One burst, as it always was: what `emitBurst` runs in its flight.
+    private func emitBurstOnce() async throws {
         // Everything below this line appends ops, clears the pending buffer or
         // sweeps annotations — writes, every one. `close()` calls it while the
         // doc is still writable, so the normal path is unaffected; this rejects
@@ -2204,8 +2269,8 @@ public final class Document {
         // every open/close cycle. `_orderingChangedSinceLoad` inits FALSE and
         // flips true only on a genuine delete / reorder / insert, so this arm
         // fires only when ordering actually changed with nothing in `pending`.
-        let emitOrderingOnly = !hadPending && _orderingChangedSinceLoad
-        if hadPending || emitOrderingOnly {
+        // Together: `!nothingUnwritten`, the waiters' skip negated.
+        if !nothingUnwritten {
             let changes = hadPending ? pending.snapshot() : []
             // Keyframed sequence emission (ADR 0016 / growth spec §4.1):
             // attach `sequence` only when this writer changed the ordering
@@ -2438,6 +2503,15 @@ public final class Document {
     /// a piece switch, a project close — rotates as before. A caller that
     /// joins a close already running gets that close, flag and all.
     public func close(rotatingSegments: Bool = true) async {
+        await close(rotatingSegments: { rotatingSegments })
+    }
+
+    /// **As `close(rotatingSegments:)`, but the close asks whether to rotate
+    /// when it gets there**, after every suspension before the seal: a close
+    /// that ⌘Q overtakes passes `{ !isQuitting() }` and rotates nothing
+    /// (final review M1, as `DocumentStore.close(rotatingSegments:)` does
+    /// for a project's pieces, #167 T6).
+    public func close(rotatingSegments: @escaping @MainActor () -> Bool) async {
         guard !isClosed else { return }
         if closeWaiters != nil {
             await withCheckedContinuation { closeWaiters?.append($0) }
@@ -2572,6 +2646,12 @@ public final class Document {
     /// Non-nil while `flushForQuit` runs; a close awaits it before its own.
     @ObservationIgnored private var quitFlush: Task<Void, Never>?
 
+    /// True while a burst is being written (#167 T5); `emitBurst` and
+    /// `flushBurstNow` park in `burstWaiters` until it lands, and the flight
+    /// resumes them all as it ends, thrown or not.
+    @ObservationIgnored private var burstInFlight = false
+    @ObservationIgnored private var burstWaiters: [CheckedContinuation<Void, Never>] = []
+
     /// Everything a close must have on disk before it seals, in order: the
     /// in-flight undo hop, the detached task-op appends, the burst (once more
     /// if its own append left changes unsettled, H1), and the trailing
@@ -2668,7 +2748,7 @@ public final class Document {
         return burstFlushSucceeded
     }
 
-    private func performClose(rotatingSegments: Bool) async {
+    private func performClose(rotatingSegments: @MainActor () -> Bool) async {
         closeBodyRuns += 1
         await closeBodyWillRun?()
         // Idempotent: a closed doc is already husked and its disk truth written,
@@ -2723,7 +2803,7 @@ public final class Document {
         // else. AFTER `sealChain` above, for its reason: a segment must end on
         // a seal line.
         // Not at quit (D3): see `close(rotatingSegments:)`.
-        if rotatingSegments, let mine = opStore.identities.identity(forDeviceId: device) {
+        if rotatingSegments(), let mine = opStore.identities.identity(forDeviceId: device) {
             segmentRotationsForTesting += 1
             do {
                 _ = try await opStore.sealTailIfNeeded(

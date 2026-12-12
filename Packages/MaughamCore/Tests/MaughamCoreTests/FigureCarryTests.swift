@@ -256,6 +256,22 @@ final class FigureCarryTests: XCTestCase {
         XCTAssertNil(ops.last?.figure?.priorImage)
     }
 
+    /// **A kept snapshot stays kept in the new book** (RULING-66, Task 7
+    /// fix I2): a figure made from Research whose writer chose Keep This Copy
+    /// carries its seen source change, so it is not "changed" after a promotion.
+    func test_aKeptSnapshotsSeenSourceChangeIsCarried() {
+        var h = History()
+        let source = FigureSource(researchItemId: "res-map", path: "research/map.png", contentHash: "h1")
+        h.emit(.figureCreate, FigureOpPayload(kind: .image, source: source))
+        h.emit(.figureImageSet, FigureOpPayload(image: FigureImageRef(filename: "map.png", contentHash: "p1")))
+        h.emit(.figureSettings, FigureOpPayload(sourceSeen: FigureSourceSeen(contentHash: "h2", priorContentHash: "h1")))
+        XCTAssertFalse(source.hasChanged(currentHash: "h2", seen: h.state.sourceSeen), "premise: kept")
+        let (made, _) = assertRecreates(h.state, record: record("fig-k3m9q2zt", "map", .image, piece: nil))
+        XCTAssertEqual(made.sourceSeen, h.state.sourceSeen, "the seen fact is carried")
+        XCTAssertFalse(source.hasChanged(currentHash: "h2", seen: made.sourceSeen),
+                       "not changed in the new book")
+    }
+
     /// Q-6: a parked table is re-created, then parked again naming the same
     /// working copy, with what the parker had read — the new stream's own
     /// last op — so a return there diffs against the re-created table.

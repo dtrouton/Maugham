@@ -859,10 +859,7 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
                         undoManager: gridUndo
                     ) { state in
                         rows = block.rows.filter { state.table.rowIndex(of: $0) != nil }
-                        return rows.map { row in
-                            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
-                                structure: .deleteRow(row), removed: state.removedSlice(row: row)))
-                        }
+                        return Self.rowDeletes(rows, in: state)
                     }
                 } catch {
                     let deleted = Self.deletedBeforeFailure(rows, error) { host.state.table.rowIndex(of: $0) == nil }
@@ -879,10 +876,7 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
                         undoManager: gridUndo
                     ) { state in
                         columns = block.columns.filter { state.table.columnIndex(of: $0) != nil }
-                        return columns.map { column in
-                            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
-                                structure: .deleteColumn(column), removed: state.removedSlice(column: column)))
-                        }
+                        return Self.columnDeletes(columns, in: state)
                     }
                 } catch {
                     let deleted = Self.deletedBeforeFailure(columns, error) {
@@ -924,6 +918,26 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
             }
         default:
             break
+        }
+    }
+
+    /// **The grid's delete of `rows`, planned against `state`**: one
+    /// `deleteRow` change each, carrying what this Mac's fold holds there.
+    /// The host's ⌘Z of it revives what the merged stream held at each
+    /// delete instead (`FigureDocument.applyChanges`, decision D7). The one
+    /// spelling of a row delete: no host has a single-row delete verb.
+    static func rowDeletes(_ rows: [RowID], in state: FigureState) -> [FigureReturnDiff.Change] {
+        rows.map { row in
+            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
+                structure: .deleteRow(row), removed: state.removedSlice(row: row)))
+        }
+    }
+
+    /// The column's twin of `rowDeletes`, each column's width carried too.
+    static func columnDeletes(_ columns: [ColumnID], in state: FigureState) -> [FigureReturnDiff.Change] {
+        columns.map { column in
+            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
+                structure: .deleteColumn(column), removed: state.removedSlice(column: column)))
         }
     }
 
@@ -1094,7 +1108,13 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
                 let table = host.state.table
                 switch FigureCellEntry.cell(from: text, prior: table[cell], table: table, names: names, locale: locale) {
                 case .success(let next):
-                    try await host.setCell(next, at: cell, undoManager: gridUndo)
+                    do {
+                        try await host.setCell(next, at: cell, undoManager: gridUndo)
+                    } catch {
+                        // The write threw (a door, a disk): the typing is
+                        // never dropped — open again or carried by a notice.
+                        self?.reopenRefused(text, at: cell, in: table, error)
+                    }
                 case .failure(let error):
                     // The table changed under it (a column it names deleted
                     // elsewhere): the typing is never dropped (R7c-8).
@@ -1122,13 +1142,56 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
     private func reopenDrifted(_ text: String, at cell: CellKey, _ error: FormulaParseError) {
         syncFromHost()
         // A grid turned read-only meanwhile reopens nothing (review M5).
-        if !isFolded, mode.readOnlyReason == nil, case .idle = model.edit,
-           values.table.rowIndex(of: cell.row) != nil, values.table.columnIndex(of: cell.column) != nil {
+        if gridIsFree(for: cell) {
             editSource = .cell
             reopen(text, at: cell, error)
             return
         }
         sayUnwritten(text, at: cell, error.message)
+    }
+
+    /// **A write that threw after the edit closed**: the typing comes back
+    /// open on its cell with the error's sentence when the grid is free, and
+    /// otherwise is carried by one notice (`table` is the one the cell was
+    /// in). A door's refusal is always the notice, and also reloads the grid
+    /// and asks the gate again, as `refused(_:)` does.
+    private func reopenRefused(_ text: String, at cell: CellKey, in table: FigureTable, _ error: Error) {
+        let why = Self.sentenceWithoutStop(error.localizedDescription)
+        if Self.isDoorRefusal(error) {
+            doorRefused()
+            sayUnwritten(text, at: cell, in: table, why)
+            return
+        }
+        syncFromHost()
+        if gridIsFree(for: cell) {
+            editSource = .cell
+            execute(model.reopenEdit(cell: cell, text: text))
+            bars.showError(why)
+            return
+        }
+        sayUnwritten(text, at: cell, in: table, why)
+    }
+
+    /// Whether a typed cell may open again: the grid is idle, unfolded, not
+    /// read-only, and the cell is still in the table.
+    private func gridIsFree(for cell: CellKey) -> Bool {
+        !isFolded && mode.readOnlyReason == nil && model.edit == .idle
+            && values.table.rowIndex(of: cell.row) != nil && values.table.columnIndex(of: cell.column) != nil
+    }
+
+    private static func sentenceWithoutStop(_ sentence: String) -> String {
+        var s = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+
+    private static func isDoorRefusal(_ error: Error) -> Bool {
+        error is FigureEditRefused || error is FigureParkedRefused || error is DocumentNotWritableError
+    }
+
+    private func doorRefused() {
+        gridView.reloadData()
+        onAccessMayHaveChanged?()
     }
 
     /// A notice that carries typing the grid could not write, so it is never
@@ -1343,6 +1406,57 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
         return writes
     }
 
+    // MARK: A changed snapshot (RULING-66, #157 G1)
+
+    /// **Refresh from Source** through the grid open on a table figure: the
+    /// source read (`reading`, handed the figure's `FigureSource`), then the
+    /// host's `refreshFromSource` — one step on THIS grid's stack, in turn
+    /// behind every write asked before it, as Refresh from Research is. An
+    /// open edit is committed first; a read-only grid answers with its
+    /// reason. Answers the write, nil when nothing was asked.
+    @discardableResult
+    func refreshSnapshotFromSource(
+        reading: @escaping @MainActor (FigureSource) async throws -> FigureSourceRead
+    ) -> Task<Void, Never>? {
+        syncFromHost()
+        if let reason = mode.readOnlyReason {
+            answer(reason)
+            return nil
+        }
+        guard let figure = host as? FigureDocument, !isFolded, commitOpenEdit() else { return nil }
+        enqueue { [gridUndo] in
+            guard let source = figure.state.source else {
+                throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+            }
+            let read = try await reading(source)
+            try await figure.refreshFromSource(read, undoManager: gridUndo)
+        }
+        return writes
+    }
+
+    /// **Keep This Copy** through the grid open on a table figure: the
+    /// source's hash now (`currentHash`, handed the figure's source), then
+    /// the host's `keepThisCopy`, one step on this grid's stack.
+    @discardableResult
+    func keepSnapshotCopy(
+        currentHash: @escaping @MainActor (FigureSource) async throws -> String?
+    ) -> Task<Void, Never>? {
+        syncFromHost()
+        if let reason = mode.readOnlyReason {
+            answer(reason)
+            return nil
+        }
+        guard let figure = host as? FigureDocument, !isFolded, commitOpenEdit() else { return nil }
+        enqueue { [gridUndo] in
+            guard let source = figure.state.source else {
+                throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+            }
+            let hash = try await currentHash(source)
+            try await figure.keepThisCopy(currentHash: hash, undoManager: gridUndo)
+        }
+        return writes
+    }
+
     // MARK: Import from CSV (plan 7d Task 4)
 
     /// Shows the open panel and answers the chosen file (nil: cancelled). A
@@ -1492,10 +1606,8 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
         say(error)
         // A note's answer refused: whether this Mac may answer is asked again.
         if error is FigureNoteError { askWhetherNotesMayBeAnswered() }
-        guard error is FigureEditRefused || error is FigureParkedRefused || error is DocumentNotWritableError
-        else { return }
-        gridView.reloadData()
-        onAccessMayHaveChanged?()
+        guard Self.isDoorRefusal(error) else { return }
+        doorRefused()
     }
 
     /// **The figure's drawn posture, observed** (the window's door, read as

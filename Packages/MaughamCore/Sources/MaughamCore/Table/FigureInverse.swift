@@ -17,7 +17,8 @@ public enum FigureInverse {
     ///   empty row or column as if it had held nothing;
     /// - a revive becomes a delete carrying the same slice;
     /// - a move becomes a move back to `priorAfter`;
-    /// - a setting swaps its value and prior;
+    /// - a setting swaps its value and prior, and a seen source change
+    ///   (RULING-66) its hash and prior hash;
     /// - an image set swaps to `priorImage` — nil when there was none, since
     ///   no op clears an image;
     /// - a pin set swaps to `priorPin`, or — for a cell that held no pin from
@@ -62,14 +63,20 @@ public enum FigureInverse {
             return (.figureStructure, FigureOpPayload(structure: back, removed: removed))
 
         case .figureSettings:
-            guard let change = payload.settings else { return nil }
-            let back: FigureSettingsChange
-            switch change {
-            case let .headerRows(rows, prior): back = .headerRows(prior, prior: rows)
-            case let .totalRow(total, prior): back = .totalRow(prior, prior: total)
-            case let .columnWidth(column, width, prior): back = .columnWidth(column, prior, prior: width)
+            var back = FigureOpPayload()
+            switch payload.settings {
+            case let .headerRows(rows, prior)?: back.settings = .headerRows(prior, prior: rows)
+            case let .totalRow(total, prior)?: back.settings = .totalRow(prior, prior: total)
+            case let .columnWidth(column, width, prior)?: back.settings = .columnWidth(column, prior, prior: width)
+            case nil: break
             }
-            return (.figureSettings, FigureOpPayload(settings: back))
+            // A seen source change (RULING-66) swaps its hashes: ⌘Z puts
+            // back the hash the copy answered to, so the mark returns.
+            if let seen = payload.sourceSeen {
+                back.sourceSeen = FigureSourceSeen(contentHash: seen.priorContentHash,
+                                                   priorContentHash: seen.contentHash)
+            }
+            return (.figureSettings, back)
 
         case .figureImageSet:
             guard let prior = payload.priorImage else { return nil }

@@ -54,8 +54,6 @@ protocol FigureGridHost: AnyObject {
     func setCells(_ edits: [CellKey: Cell?], actionName: String, undoManager: UndoManager?) async throws
     func insertRow(after: RowID?, undoManager: UndoManager?) async throws -> RowID
     func insertColumn(after: ColumnID?, undoManager: UndoManager?) async throws -> ColumnID
-    func deleteRow(_ id: RowID, undoManager: UndoManager?) async throws
-    func deleteColumn(_ id: ColumnID, undoManager: UndoManager?) async throws
     func moveRow(_ id: RowID, after: RowID?, undoManager: UndoManager?) async throws
     func moveColumn(_ id: ColumnID, after: ColumnID?, undoManager: UndoManager?) async throws
     func sortRows(by column: ColumnID, ascending: Bool, values: (CellKey) -> CellValue,

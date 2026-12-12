@@ -1156,7 +1156,7 @@ final class TranslatorEnvironmentTests: XCTestCase {
             return ["ProjectSession.close() never calls roster.detachAll() — a closed "
                     + "window's services would keep their sessions and the stores alive"]
         }
-        guard let closeStore = code.range(of: "documentStore.close()") else {
+        guard let closeStore = code.range(of: "documentStore.close(") else {
             return ["ProjectSession.close() never closes its DocumentStore"]
         }
         if closeStore.lowerBound < detach.lowerBound {

@@ -64,27 +64,38 @@ struct FigureSubjectSurface: View {
     let readThrough: ReadThroughGate
     let window: NSWindow?
 
-    /// The image figure's file, resolved once per path, never per body pass.
-    @State private var imageURLs = FigureImageURLCache()
+    /// The image figure's picture, resolved by a `.task` (the op log names it,
+    /// `FigureImageFile`), never in a body pass (tripwire 4); tagged with the
+    /// figure it was resolved for, so another figure never shows it.
+    @State private var picture: ResolvedPicture?
 
-    /// What a figure subject shows: pure over the record, the book and
-    /// whether the window has figure windows.
+    struct ResolvedPicture: Equatable {
+        let figureID: String
+        let url: URL?
+    }
+
+    /// One resolution per figure and per move of the figures' state.
+    private struct PictureKey: Equatable {
+        let figureID: String
+        let revision: Int
+        let isImage: Bool
+    }
+
+    /// What a figure subject shows: pure over the record, whether the window
+    /// has figure windows and the resolved picture (nil until the task lands).
     enum Shows: Equatable {
         case grid
         case image(URL)
         case nameAndNumber
     }
 
-    static func shows(_ record: FigureRecord?, projectURL: URL, hasFigureWindows: Bool,
-                      resolve: (FigureRecord, URL) -> URL? = FigureImageSubject.fileURL(of:in:)) -> Shows {
+    static func shows(_ record: FigureRecord?, hasFigureWindows: Bool, pictureURL: URL?) -> Shows {
         switch record?.kind {
         case .table?:
             return hasFigureWindows ? .grid : .nameAndNumber
         case .image?:
-            guard let record, let url = resolve(record, projectURL) else {
-                return .nameAndNumber
-            }
-            return .image(url)
+            guard let pictureURL else { return .nameAndNumber }
+            return .image(pictureURL)
         case .unknown?, nil:
             return .nameAndNumber
         }
@@ -92,43 +103,51 @@ struct FigureSubjectSurface: View {
 
     var body: some View {
         let record = store.manifest.figures?.first(where: { $0.id == figureID })
-        switch Self.shows(record, projectURL: store.url, hasFigureWindows: figureWindows != nil,
-                          resolve: imageURLs.url(of:in:)) {
-        case .grid:
-            if let figureWindows {
-                FigureCentreGrid(
-                    figureId: figureID, store: store, documentStore: documentStore,
-                    figureWindows: figureWindows, presence: presence, listing: listing,
-                    typography: control.typography,
-                    // One of the figure's pieces in read-through: the gate's one rule.
-                    readThrough: readThrough.refusal(.figure(figureID)),
-                    shareIsReadOnly: control.shareIsReadOnly, window: window)
-                    .id(figureID)
-            }
-        case .image(let url):
-            if let record {
-                FigureImageSubject(record: record, fileURL: url, listing: listing)
+        let pictureURL = picture?.figureID == figureID ? picture?.url : nil
+        let isImage = record?.kind == .image
+        // Only a picture watches the figures' state; a grid never re-asks. The
+        // key is the revision, not the image hash: the hash is in the folded
+        // state, which only the async read holds, so a bump costs one cached read.
+        let revision = isImage ? documentStore.figureRevision : 0
+        Group {
+            switch Self.shows(record, hasFigureWindows: figureWindows != nil, pictureURL: pictureURL) {
+            case .grid:
+                if let figureWindows {
+                    FigureCentreGrid(
+                        figureId: figureID, store: store, documentStore: documentStore,
+                        figureWindows: figureWindows, presence: presence, listing: listing,
+                        typography: control.typography,
+                        // One of the figure's pieces in read-through: the gate's one rule.
+                        readThrough: readThrough.refusal(.figure(figureID)),
+                        shareIsReadOnly: control.shareIsReadOnly, window: window)
+                        .id(figureID)
+                }
+            case .image(let url):
+                if let record {
+                    FigureImageSubject(record: record, fileURL: url, listing: listing)
+                        .task(id: figureID) { figureWindows?.dropPendingCell(for: figureID) }
+                }
+            case .nameAndNumber:
+                // No grid will mount: a travel's cell waits for nothing (final review I2).
+                FigureSubjectPlaceholder(figureID: figureID, listing: listing)
                     .task(id: figureID) { figureWindows?.dropPendingCell(for: figureID) }
             }
-        case .nameAndNumber:
-            // No grid will mount: a travel's cell waits for nothing (final review I2).
-            FigureSubjectPlaceholder(figureID: figureID, listing: listing)
-                .task(id: figureID) { figureWindows?.dropPendingCell(for: figureID) }
+        }
+        .task(id: PictureKey(figureID: figureID, revision: revision, isImage: isImage)) {
+            guard isImage else { return }
+            let url = await documentStore.figureImageFile(figureID)
+            if Task.isCancelled { return }
+            picture = ResolvedPicture(figureID: figureID, url: url)
         }
     }
 }
 
 /// **An image figure, large** (read-only): the picture, then its number and
-/// name. The file is the record's synced path, resolved inside the book.
+/// name. The file is the one its op log names (`FigureImageFile`).
 struct FigureImageSubject: View {
     let record: FigureRecord
     let fileURL: URL
     let listing: FigureListingModel
-
-    /// The image's file, or nil when the record's path would leave the book.
-    static func fileURL(of record: FigureRecord, in projectURL: URL) -> URL? {
-        try? SafeRelativePath.resolve(record.path, under: projectURL)
-    }
 
     var body: some View {
         let number = listing.row(forFigureId: record.id)?.number ?? FigureListing.unusedNumber
@@ -139,26 +158,6 @@ struct FigureImageSubject: View {
                 .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// **An image figure's file, resolved once per record path** (final review
-/// M5): `SafeRelativePath.resolve` touches the disk (the root's symlinks),
-/// so a body pass asks this, which resolves again only when the record's
-/// path or the book moved. Memory only after that.
-@MainActor
-final class FigureImageURLCache {
-    private var key: (path: String, root: URL)?
-    private var resolved: URL?
-    /// How many times the path was resolved (a test counts them).
-    private(set) var resolutions = 0
-
-    func url(of record: FigureRecord, in projectURL: URL) -> URL? {
-        if let key, key.path == record.path, key.root == projectURL { return resolved }
-        resolutions += 1
-        key = (record.path, projectURL)
-        resolved = FigureImageSubject.fileURL(of: record, in: projectURL)
-        return resolved
     }
 }
 

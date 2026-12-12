@@ -39,6 +39,8 @@ final class PhoneFigureBook {
     private(set) var book: FigureCardBook?
     private var index = FigureLineResolution.Index([])
     private var projectURL: URL?
+    /// Each loaded image figure's state: its op log names the picture (#157 G4).
+    private var imageStates: [String: FigureState] = [:]
 
     /// **What a figure suggestion's text is read under** (report plan 9c-1
     /// Task 7): the book's formula names — every registered figure with the
@@ -85,6 +87,7 @@ final class PhoneFigureBook {
         index = FigureLineResolution.Index(records)
         book = nil
         reading = nil
+        imageStates = [:]
         guard !records.isEmpty else { return nil }
 
         let language = await bookLanguageTag(in: projectURL)
@@ -118,6 +121,7 @@ final class PhoneFigureBook {
                   // to no kind; it must not draw as an empty table.
                   state.kind == record.kind else { continue }
             states[record.id] = state
+            if state.kind == .image { imageStates[record.id] = state }
         }
 
         // The workbook over the figures that read; each read above is cached,
@@ -168,7 +172,8 @@ final class PhoneFigureBook {
             .model(forLinePath: linePath, documentPath: documentPath, index: index)
     }
 
-    /// The picture a figure line shows: a registered image figure's file, or a
+    /// The picture a figure line shows: a registered image figure's file (the one
+    /// its op log names, `FigureImageFile`), or a
     /// picture in Research the line names directly. Nil for a table, an
     /// ambiguous or removed figure, a path that is not local, or one that
     /// leaves the project (tripwire 58).
@@ -177,8 +182,9 @@ final class PhoneFigureBook {
         let path: String
         switch index.record(forLinePath: linePath, documentPath: documentPath) {
         case .figure(let record):
-            guard record.kind == .image else { return nil }
-            path = record.path
+            guard record.kind == .image, let state = imageStates[record.id] else { return nil }
+            // The picture the op log names, never the record's path (#157 G4).
+            return FigureImageFile.url(of: state, under: projectURL)
         case .ambiguous:
             return nil
         case .none:

@@ -10,9 +10,9 @@ extension AnnotationDeriver {
         ops: [Op],
         paragraphs: [String: String],
         amendments: AnnotationAmendments = .honourEverything,
-        figureTable: FigureTable? = nil
+        figure: FigureState? = nil
     ) -> [Annotation] {
         derive(ops: ops, paragraphs: paragraphs, amendments: amendments,
-               figureTable: figureTable, aliases: [:])
+               figure: figure, aliases: [:])
     }
 }

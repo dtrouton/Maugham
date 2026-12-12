@@ -11256,6 +11256,94 @@ final class TripwireGrepTests: XCTestCase {
             + "the same commit, or put the call back. Found: \(found.sorted(by: { $0.key < $1.key }))")
     }
 
+    // MARK: - An image figure's picture has one answer (#157 G4, tripwire 19)
+
+    /// **The production callers of `FigureImageFile.url(`**, a count per file or
+    /// type: `read_figure`, the Mac's picture read (`figureImageFile`), the
+    /// send-to-Research arm, the phone's card. A figure record's `path` is
+    /// the registry's address for the line, never the picture: it can name a
+    /// file anywhere in the book, while the op log names the one the writer saw.
+    static let figureImageFileCallers: [String: Int] = [
+        "type:ReadFigureTool": 1,
+        "type:DocumentStore": 1,
+        "type:ProjectStore": 1,
+        // Keyed by file: the type resolver names no file for `PhoneFigureBook`.
+        // A split of the file fails the census loudly, never weakens it.
+        "PhoneFigureBook.swift": 1,
+    ]
+
+    private func figureImageFileCallerCounts(in roots: [URL]) throws -> [(hit: SourceTree.Hit, value: Int)] {
+        var counts: [(hit: SourceTree.Hit, value: Int)] = []
+        for root in roots {
+            for hit in try grepSwift(
+                in: root, patterns: ["FigureImageFile.url("], allowed: [],
+                excludeLine: Self.admissionExcludeLine) {
+                counts.append((try XCTUnwrap(SourceTree.Hit(offender: hit)), 1))
+            }
+        }
+        return counts
+    }
+
+    /// A Mac or phone file resolving a figure record's `path` as a picture.
+    private func recordPathPictureOffenders(in roots: [URL]) throws -> [String] {
+        let pattern = try NSRegularExpression(
+            pattern: #"SafeRelativePath\.resolve\(\s*(record|figure|rec|figureRecord|r|f|\$0)\.path\b"#)
+        var offenders: [String] = []
+        for root in roots {
+            offenders += try grepSwift(
+                in: root, patterns: [], allowed: [], excludeLine: Self.admissionExcludeLine,
+                extraOffender: { line in
+                    pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+                })
+        }
+        return offenders
+    }
+
+    func test_theFigureImageFileCallersAreExactlyTheNamedList() throws {
+        let (found, unresolved) = SourceTree.foldingIntoTypeKeys(
+            try figureImageFileCallerCounts(in: admissionRoots),
+            keyedLike: Self.figureImageFileCallers.keys, in: admissionRoots, combine: +)
+        XCTAssertTrue(unresolved.isEmpty, "figureImageFileCallers: \(unresolved)")
+        XCTAssertEqual(found, Self.figureImageFileCallers,
+            "The readers of an image figure's picture moved. Every one asks "
+            + "`FigureImageFile.url(of:under:)`, the file the op log names; a "
+            + "site that disappeared reads a picture some other way, and one "
+            + "that appeared is a new reader to name. Update `figureImageFileCallers` "
+            + "with the reason in the same commit. Found: \(found.sorted(by: { $0.key < $1.key }))")
+    }
+
+    func test_noFileResolvesAFigureRecordsPathAsAPicture() throws {
+        let roots = [sourceDir, repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)]
+        let offenders = try recordPathPictureOffenders(in: roots)
+        XCTAssertEqual(offenders, [],
+            "a figure record's `path` is not the picture; ask `FigureImageFile.url(of:under:)`:\n"
+            + offenders.joined(separator: "\n"))
+    }
+
+    /// The controls: a planted file is counted and does not match the list, and
+    /// a planted record-path resolve is caught while a comment and another
+    /// resolve are not.
+    func test_theFigureImageFileCensusesFireOnPlantedOffenders() throws {
+        let dir = TestTemp.root.appendingPathComponent("figure-image-file-\(UUID().uuidString)")
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try """
+        // A comment may name FigureImageFile.url( and SafeRelativePath.resolve(record.path, under: root).
+        let a = FigureImageFile.url(of: state, under: root)
+        let b = FigureImageFile.url(of: other, under: root)
+        let c = try? SafeRelativePath.resolve(record.path, under: root)
+        let d = try? SafeRelativePath.resolve(item.path, under: root)
+        let e = figures.compactMap { try? SafeRelativePath.resolve($0.path, under: root) }
+        """.write(to: dir.appendingPathComponent("APlantedReader.swift"),
+                  atomically: true, encoding: .utf8)
+        let counted = Self.byFile(try figureImageFileCallerCounts(in: [dir]), combine: +)
+        XCTAssertEqual(counted, ["APlantedReader.swift": 2], "\(counted)")
+        XCTAssertNotEqual(counted, Self.figureImageFileCallers, "and so would fail the census it feeds")
+        let offenders = try recordPathPictureOffenders(in: [dir])
+        XCTAssertEqual(offenders.compactMap { SourceTree.Hit(offender: $0)?.line }, [4, 6],
+                       "only the record-path resolve: \(offenders)")
+    }
+
     // MARK: - The unsigned holder is spelled once (P3b Task 2)
 
     /// **The one file that may spell the unsigned holder, and the one that may
@@ -12942,7 +13030,7 @@ final class TripwireGrepTests: XCTestCase {
         "useInDocument(", "parkInResearch(", "sendToResearch(",
         "resumeFromResearch(", "bringBack(", "refreshPins(", "restoreToCheckpoint(",
         "setCells(", "sortRows(", "applyChanges(", "retargetFigureLine(",
-        "acceptSuggestion(",
+        "acceptSuggestion(", "keepThisCopy(", "refreshFromSource(",
         // The lines answering the notes a checkpoint revert moves the text
         // under (#128 item 2, RULING-57): built in the op-log layer, counted
         // where appended.
@@ -12972,6 +13060,9 @@ final class TripwireGrepTests: XCTestCase {
         "refreshPins(", "restoreToCheckpoint(",
         "setCells(", "sortRows(", "applyChanges(",
         "acceptSuggestion(",
+        // A changed snapshot's two answers (RULING-66): each opens with
+        // `requireWritable` (`.editFigure`).
+        "keepThisCopy(", "refreshFromSource(",
     ]
 
     /// `text` with every comment and string literal blanked to spaces, its
@@ -13435,15 +13526,21 @@ final class TripwireGrepTests: XCTestCase {
             "setCell(": 1, "moveRow(": 1, "moveColumn(": 1,
             "setHeaderRows(": 1, "setTotalRow(": 1, "setColumnWidth(": 1,
             "setImage(": 1,
-            // A delete's redo; an undone insert's redo and a revive's own
-            // redo (report plan 6b Task 4).
-            "deleteRow(": 1, "deleteColumn(": 1, "reviveRow(": 2, "reviveColumn(": 2,
+            // An undone insert's redo and a revive's own redo (report plan
+            // 6b Task 4). A delete is a batch's (`applyChanges`, C1).
+            "reviveRow(": 2, "reviveColumn(": 2,
             // A pin refresh's redo refreshes again, behind its own door
             // (report plan 6b Task 9).
             "refreshPins(": 1,
             // A batch's redo re-enters its verb, behind its own door (report
             // plan 7c Task 1; `applyChanges`, plan 7d Task 2).
-            "setCells(": 1, "sortRows(": 1, "applyChanges(": 1,
+            "setCells(": 1, "sortRows(": 1, "applyChanges(": 2,
+            // A changed snapshot (RULING-66): Refresh from Source writes a
+            // table's changes through `applyChanges`, its own door asked
+            // first; a picture's redo refreshes again, and a picture already
+            // the source's records only the seen line through
+            // `keepThisCopy`, as does Keep's redo — each behind its own door.
+            "refreshFromSource(": 1, "keepThisCopy(": 2,
         ],
         // A rename's picture: `renameImageFile` through the figure's host,
         // after `renameFigure` asked every door (report plan 6b Task 5).
@@ -13484,6 +13581,10 @@ final class TripwireGrepTests: XCTestCase {
             "setHeaderRows(": 1, "setTotalRow(": 1, "setColumnWidth(": 1, "renameFigure(": 1,
             "applyChanges(": 1, "moveRow(": 2, "moveColumn(": 2, "sortRows(": 1, "sendToResearch(": 1,
             "refreshPins(": 1,
+            // To resolve's and the inspector's Refresh from Source and Keep
+            // This Copy on a table (RULING-66): through the grid open on the
+            // figure, its host's door asked, one step on `gridUndo`.
+            "refreshFromSource(": 1, "keepThisCopy(": 1,
         ],
         // The suggestion strip's Accept (report plan 9c-2 Task 6), the grid
         // controller's strip extension: one call (`enqueueAccept`), asked
@@ -13552,8 +13653,11 @@ final class TripwireGrepTests: XCTestCase {
         // `.writeText` door, and the Document's own stamp); both offered only
         // where `mayMove` asked the piece's posture and the window's refusal,
         // and asked again as the verb runs.
+        // A changed snapshot's picture (RULING-66): Refresh from Source and
+        // Keep This Copy through the figure's host, whose door each asks;
+        // offered only where `mayEdit` answers.
         "FigureActions.swift": ["sendToResearch(": 1, "renameFigure(": 1, "useInDocument(": 2, "bringBack(": 2,
-                                "retargetFigureLine(": 1],
+                                "retargetFigureLine(": 1, "refreshFromSource(": 1, "keepThisCopy(": 1],
         "FigureSection.swift": ["sendToResearch(": 2, "useInDocument(": 2],
         // NOT calls: `TreeDropIntent.Intent.useInDocument(researchId:)`'s
         // declaration and construction, and its match in the performer, which
@@ -13653,7 +13757,7 @@ final class TripwireGrepTests: XCTestCase {
         // is spelled in `manuscriptWriterPatterns` AND in
         // `figureMutatorSpellings` (counted only as an awaited call).
         "setCell": "figure", "insertRow": "figure", "insertColumn": "figure",
-        "deleteRow": "figure", "deleteColumn": "figure", "moveRow": "figure",
+        "moveRow": "figure",
         "reviveRow": "figure", "reviveColumn": "figure",
         "moveColumn": "figure", "setHeaderRows": "figure", "setTotalRow": "figure",
         "setColumnWidth": "figure", "setImage": "figure", "renameImageFile": "figure",
@@ -13677,6 +13781,9 @@ final class TripwireGrepTests: XCTestCase {
         // `requireWritable` (`.editFigure`) and then `requireNoteDisposition`
         // (`.acceptOrReject`), one `claudeAccept` carrying the cell.
         "acceptSuggestion": "figure",
+        // A changed snapshot's answers (RULING-66): `requireWritable`
+        // (`.editFigure`), refused while parked; one ⌘Z each.
+        "keepThisCopy": "figure", "refreshFromSource": "figure",
     ]
 
     /// The names `root` guards with `rejectMutationIfNotWritable("…")` or
@@ -13916,6 +14023,8 @@ final class TripwireGrepTests: XCTestCase {
         try await host.sortRows(by: c, ascending: true, values: read, actionName: "Sort", undoManager: um)
         try await host.applyChanges(changes, expecting: s, actionName: "Paste", undoManager: um)
         try await host.acceptSuggestion(id: note, confirmChanged: false, undoManager: um)
+        try await host.keepThisCopy(currentHash: h, undoManager: um)
+        try await host.refreshFromSource(read, undoManager: um)
         let op = Op(opId: ULID.generate(), docId: figureId, at: Date(), device: device,
                     session: session, kind: kind, changes: [], figure: payload)
         """.write(to: tmp.appendingPathComponent("ASixthWayToWriteText.swift"),
@@ -16723,5 +16832,76 @@ extension TripwireGrepTests {
                        + "a file that handles no Research item is not read")
         XCTAssertNil(Self.rawResearchTextWrites["Marked.swift"])
         XCTAssertNil(Self.otherWritesInResearchFiles["ProjectStore+Planted.swift"])
+    }
+
+    // MARK: - Both travel walks ask the one travel rule (#153 S2, D5)
+
+    /// The two walks that answer a suggestion a return contradicts: the
+    /// manuscript's and the figure's, each by the file and the signature
+    /// its body follows.
+    static let travelWalks: [(file: String, signature: String)] = [
+        ("Maugham/OpLog/RewindImpact.swift", "static func travelStatusChanges("),
+        ("Packages/MaughamCore/Sources/MaughamCore/Table/FigureRestoreNotePlan.swift",
+         "public static func plan("),
+    ]
+
+    /// The per-walk spellings of the rule each walk carried before it was
+    /// shared: a walk that grows one again is restating it.
+    static let travelRuleRestatements = [
+        "latestAtTarget[", "latestAtPointer[", "textAcceptAtTarget", "cellAcceptAtPointer",
+        "acceptedAtTarget", "acceptedAtPointer",
+    ]
+
+    /// What is wrong with one walk's body (comments stripped): it does not
+    /// ask `TravelNoteRule.verdict(`, or it spells the rule itself.
+    static func travelRuleViolations(in body: String) -> [String] {
+        let code = strippingComments(body)
+        var found: [String] = []
+        if !code.contains("TravelNoteRule.verdict(") { found.append("asks no TravelNoteRule.verdict(") }
+        found += travelRuleRestatements.filter { code.contains($0) }.map { "restates: \($0)" }
+        return found
+    }
+
+    /// **Both travel walks ask the one rule** (#153 S2, D5): the bodies of
+    /// `RewindImpact.travelStatusChanges` and `FigureRestoreNotePlan.plan`
+    /// each call `TravelNoteRule.verdict(`, and neither spells the rule
+    /// itself. Before D5 the two were "kept in step by tests", and drifted:
+    /// the manuscript counted an accept at the target only if it carried
+    /// text, the figure any accept.
+    func test_bothTravelWalksAskTheOneTravelRule() throws {
+        for walk in Self.travelWalks {
+            let source = try SourceTreeCache.text(repoRoot.appendingPathComponent(walk.file))
+            let body = try XCTUnwrap(Self.doorBody(in: source, signature: walk.signature),
+                                     "\(walk.file): \(walk.signature) not found")
+            XCTAssertEqual(Self.travelRuleViolations(in: body), [],
+                           "\(walk.file) must ask TravelNoteRule.verdict( and not restate the rule (D5)")
+        }
+    }
+
+    /// The control: a walk that restates the rule and never asks it fires on
+    /// each spelling; one that asks it, naming the old spellings only in a
+    /// comment, is clean.
+    func test_theTravelRuleCensusFiresOnPlantedOffenders() throws {
+        let planted = """
+        static func travelStatusChanges(in ops: [Op]) -> [Change] {
+            let acceptedAtTarget = latestAtTarget[src]?.kind == .claudeAccept
+                && textAcceptAtTarget[src] != nil
+            let acceptedAtPointer = latestAtPointer[id] != nil && cellAcceptAtPointer[id] != nil
+            return []
+        }
+        """
+        let body = try XCTUnwrap(Self.doorBody(in: planted, signature: "static func travelStatusChanges("))
+        XCTAssertEqual(Self.travelRuleViolations(in: body),
+                       ["asks no TravelNoteRule.verdict("]
+                       + Self.travelRuleRestatements.map { "restates: \($0)" })
+
+        let clean = """
+        static func travelStatusChanges(in ops: [Op]) -> [Change] {
+            // Once spelled acceptedAtTarget and textAcceptAtTarget.
+            return lines.compactMap { TravelNoteRule.verdict($0, cut: cut) }
+        }
+        """
+        let cleanBody = try XCTUnwrap(Self.doorBody(in: clean, signature: "static func travelStatusChanges("))
+        XCTAssertEqual(Self.travelRuleViolations(in: cleanBody), [])
     }
 }

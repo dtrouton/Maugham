@@ -93,6 +93,43 @@ extension ProjectStore {
             return try await bringBack(researchItemId: item.id, piece: piece, name: name)
         }
         let figureName = Self.labelSafeFigureName(name, title: item.title)
+        // `readFigureSource` settles the grid again: the settle above must
+        // come first, since the bring-back routing reads the sidecar the
+        // settle writes, and a second settle of a settled grid is cheap.
+        let read = try await readFigureSource(item)
+        switch read.content {
+        case .table(let table):
+            let record = try await createFigureStream(
+                kind: .table, table: table.made, name: figureName, piece: piece,
+                source: read.source, site: "useInDocument", avoiding: avoiding)
+            for problem in table.problems {
+                projectStoreLog.info(
+                    "useInDocument: \(item.title, privacy: .public) row \(problem.row + 1, privacy: .public), column \(problem.column + 1, privacy: .public) kept as text: \(problem.message, privacy: .public)")
+            }
+            return UseInDocumentResult(record: record, problems: table.problems)
+        case .picture(let file):
+            let record = try await createImageFigure(
+                fromURL: file, name: figureName, piece: piece, avoiding: avoiding, from: read.source)
+            return UseInDocumentResult(record: record, problems: [])
+        }
+    }
+
+    /// **A Research item read as a figure's source** — the one read *Use in
+    /// Document* makes a figure from and *Refresh from Source* re-copies
+    /// (RULING-66): a grid open on the item writes what it holds first (one
+    /// whose edits could not be written is refused, `unsavedEdits`); a table
+    /// is read with the book's language and name directory, refused above
+    /// `TableCSV.figureCellLimit`, and a sidecar written for exactly these
+    /// bytes is kept to lay on; a picture or PDF is its file. The source
+    /// records the item's id, path and the content hash of the bytes read.
+    /// Throws `UseInDocumentRefused`'s own sentences.
+    func readFigureSource(_ item: ResearchItem) async throws -> FigureSourceRead {
+        guard let documentStore else {
+            throw ProjectStoreError.fileSystemError("DocumentStore not available")
+        }
+        guard await documentStore.settleResearchTable(itemId: item.id) else {
+            throw UseInDocumentRefused(reason: .unsavedEdits(item.title))
+        }
         switch item.kind {
         case .table?:
             let (path, file) = try researchFile(of: item)
@@ -103,29 +140,46 @@ extension ProjectStore {
             }
             let names = try await documentStore.formulaNamesForUse()
             let locale = TableLocale(languageTag: await bookLanguageTag())
-            var read = TableCSV.read(text, locale: locale, names: names)
-            if let sidecar, sidecar.contentHash == hash {
-                read.table = sidecar.applied(to: read.table)
-            }
-            let record = try await createFigureStream(
-                kind: .table, table: read.table, name: figureName, piece: piece,
+            let read = TableCSV.read(text, locale: locale, names: names)
+            let sidecar = researchTableSidecar(of: item)
+            return FigureSourceRead(
                 source: FigureSource(researchItemId: item.id, path: path, contentHash: hash),
-                site: "useInDocument", avoiding: avoiding)
-            for problem in read.problems {
-                projectStoreLog.info(
-                    "useInDocument: \(item.title, privacy: .public) row \(problem.row + 1, privacy: .public), column \(problem.column + 1, privacy: .public) kept as text: \(problem.message, privacy: .public)")
-            }
-            return UseInDocumentResult(record: record, problems: read.problems)
+                content: .table(.init(read: read.table, problems: read.problems,
+                                      sidecar: sidecar?.contentHash == hash ? sidecar : nil, names: names)))
         case .image?, .pdf?:
             let (path, file) = try researchFile(of: item)
             let hash = try await Task.detached { try ContentHash.ofFile(file) }.value
-            let record = try await createImageFigure(
-                fromURL: file, name: figureName, piece: piece, avoiding: avoiding,
-                from: FigureSource(researchItemId: item.id, path: path, contentHash: hash))
-            return UseInDocumentResult(record: record, problems: [])
+            return FigureSourceRead(
+                source: FigureSource(researchItemId: item.id, path: path, contentHash: hash),
+                content: .picture(file))
         case .document?, .audio?, .link?, nil:
             throw UseInDocumentRefused(reason: .notAFigure(item.title))
         }
+    }
+
+    /// **The source a snapshot figure was made from, read again for *Refresh
+    /// from Source*** (RULING-66): `readFigureSource` over the item `source`
+    /// names. An item no longer in Research, or whose file is gone, refuses
+    /// with `FigureRefreshRefused`, naming the figure as `figureTitle`.
+    func readFigureSourceToRefresh(_ source: FigureSource, figureTitle: String) async throws -> FigureSourceRead {
+        guard let item = findResearchItem(id: source.researchItemId, in: manifest.research),
+              item.type == .asset, let path = item.path,
+              let file = try? resolvedProjectPath(path),
+              FileManager.default.fileExists(atPath: file.path) else {
+            throw FigureRefreshRefused(figureTitle: figureTitle)
+        }
+        return try await readFigureSource(item)
+    }
+
+    /// **The content hash of a snapshot's Research source now**, nil when the
+    /// item or its file is gone or will not read — the hash the card's
+    /// "changed" mark compares (`DocumentStore.snapshotSourcesChanged`), and
+    /// what *Keep This Copy* records the writer has seen (RULING-66).
+    func snapshotSourceHashNow(_ source: FigureSource) async -> String? {
+        guard let item = findResearchItem(id: source.researchItemId, in: manifest.research),
+              item.type == .asset, let path = item.path,
+              let file = try? resolvedProjectPath(path) else { return nil }
+        return try? await Task.detached { try ContentHash.ofFile(file) }.value
     }
 
     /// **The parked figure a Research item brings back**, by id, or nil when
@@ -519,14 +573,10 @@ extension ProjectStore {
             try Data(csv.utf8).write(to: file)
             item = try await createResearchAsset(scope: scope, fromURL: file)
         case .image:
-            guard let image = state.image else {
+            guard state.image != nil else {
                 throw FigureEditInvalid(reason: "this picture has no file to send")
             }
-            let file: URL
-            do {
-                file = try SafeRelativePath.resolveFile(
-                    named: image.filename, in: Self.figuresFolder, under: url)
-            } catch {
+            guard let file = FigureImageFile.url(of: state, under: url) else {
                 throw FigureEditInvalid(reason: "this figure's file name is not a file in figures/")
             }
             item = try await createResearchAsset(scope: scope, fromURL: file)
@@ -780,6 +830,40 @@ public struct UseInDocumentRefused: LocalizedError, Equatable {
         case .tooLarge(let cells):
             return "This table is too large to use as a figure (\(cells) cells; the limit is \(TableCSV.figureCellLimit.formatted(.number.locale(Locale(identifier: "en_US")))))."
         }
+    }
+}
+
+/// **What a Research item reads as for a figure** (`ProjectStore.readFigureSource`,
+/// RULING-66): its source record (the hash of the bytes read) and a table's
+/// read or a picture's file.
+struct FigureSourceRead {
+    /// A Research table as read: `read` straight from its CSV, the sidecar
+    /// written for exactly these bytes (nil when none fits), and the name
+    /// directory the read used.
+    struct Table {
+        let read: FigureTable
+        let problems: [CSVReadProblem]
+        let sidecar: ResearchTableSidecar?
+        let names: FormulaNames
+        /// The table *Use in Document* makes: the read with the sidecar laid on.
+        var made: FigureTable { sidecar.map { $0.applied(to: read) } ?? read }
+    }
+
+    enum Content {
+        case table(Table)
+        case picture(URL)
+    }
+
+    let source: FigureSource
+    let content: Content
+}
+
+/// **Refresh from Source found no source** (RULING-66): the Research item the
+/// figure was made from, or its file, is gone. Nothing was changed.
+struct FigureRefreshRefused: LocalizedError, Equatable {
+    let figureTitle: String
+    var errorDescription: String? {
+        "Couldn\u{2019}t refresh \u{201C}\(figureTitle)\u{201D}: its source is no longer in Research."
     }
 }
 

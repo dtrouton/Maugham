@@ -150,6 +150,62 @@ final class BurstFlushConcurrentEditTests: XCTestCase {
         await doc.close()
     }
 
+    // MARK: - #167 T5: two flushes at once
+
+    /// A second flush started while the first is still writing: the timer's
+    /// burst in flight, then ⌘S, a compiler check or a close. Each must not
+    /// emit a snapshot the other is already emitting: the second line would
+    /// carry the paragraph's old `prior` over the first's words (a told-rule
+    /// note about the writer's own typing), and the two forgets would leave
+    /// an entry whose before equals its after, a line that changes nothing.
+    func test_twoOverlappingFlushesWriteEachChangeOnce() async throws {
+        let (project, url) = try makeTestProject(
+            prefix: "BFC", initialMd: "Alpha.\n\nBravo.")
+        let doc = try await Document.load(
+            url: url, device: "m", session: "s1", presenter: nil)
+        let pid = doc.sequence[0]
+        doc.setFullText("Alpha one.\n\nBravo.")
+        var second: Task<Void, Error>?
+        var secondReachedItsAppend = false
+        var firstReturned = false
+        doc.burstAppendDidLandForTesting = {
+            doc.setFullText("Alpha one two.\n\nBravo.")
+            doc.opStore.beforeChainedAppendForTesting = {
+                MainActor.assumeIsolated { secondReachedItsAppend = true }
+            }
+            // The next append to land is the second flush's: it forgets only
+            // after the first has, the order that leaves the stale entry.
+            doc.burstAppendDidLandForTesting = {
+                for _ in 0..<200 where !firstReturned { await Task.yield() }
+            }
+            second = Task { @MainActor in try await doc.flushBurstNow() }
+            // Give the second flush every chance to take its snapshot and
+            // reach its own append before this one forgets what it wrote.
+            for _ in 0..<200 where !secondReachedItsAppend { await Task.yield() }
+        }
+        try await doc.flushBurstNow()
+        firstReturned = true
+        try await XCTUnwrap(second).value
+        doc.opStore.beforeChainedAppendForTesting = nil
+
+        XCTAssertFalse(doc.pending.snapshot().contains { $0.prior == $0.next },
+            "no pending entry changes nothing: \(doc.pending.snapshot())")
+        try await doc.flushBurstNow()
+        let changes = try await OpLogStore(projectURL: project).load(docId: doc.docId)
+            .filter { $0.kind == .typingBurst }
+            .flatMap(\.changes).filter { $0.paragraphId == pid }
+        XCTAssertEqual(changes.filter { $0.next == "Alpha one." }.count, 1,
+            "the first change is written once: \(changes)")
+        XCTAssertEqual(changes.filter { $0.next == "Alpha one two." }.count, 1,
+            "the second change is written once: \(changes)")
+        XCTAssertFalse(changes.contains { $0.prior == $0.next },
+            "no line whose before equals its after: \(changes)")
+        XCTAssertEqual(doc.maughamNotes().count, 0,
+            "the writer's own typing raises no note: \(doc.maughamNotes())")
+        XCTAssertEqual(doc.displayText, "Alpha one two.\n\nBravo.")
+        await doc.close()
+    }
+
     // MARK: - #152 I1 (T1 × T3): an autosave inside the append, then a crash
 
     /// An autosave during the append stamps the PRE-burst basis and writes P's
@@ -201,6 +257,39 @@ final class BurstFlushConcurrentEditTests: XCTestCase {
         try await doc.flushBurstNow()
         XCTAssertEqual(reloadedText, "Alpha one two.\n\nBravo.",
             "text typed during the append is newer than the burst and must be recovered")
+        await doc.close()
+    }
+
+    /// #167 T2: the same crash inside the append, and the typing there
+    /// includes a Return and a new paragraph ("\n\nCharlie."), made between
+    /// two paragraphs so that "in place" is not the end a paragraph with no
+    /// place falls to. The file's basis is pre-burst, so the load reads it as
+    /// stale; the new paragraph must still come back where the writer made
+    /// it, with its words.
+    func test_aCrashInsideTheAppendWithAReturnKeepsTheNewParagraphInPlace() async throws {
+        let (_, url) = try makeTestProject(
+            prefix: "BFC", initialMd: "Alpha.\n\nBravo.")
+        let doc = try await Document.load(
+            url: url, device: "m", session: "s1", presenter: nil)
+        doc.setFullText("Alpha one.\n\nBravo.")
+        var reloadedText: String?
+        var reloadedSequence: [String] = []
+        var liveSequence: [String] = []
+        doc.burstAppendDidLandForTesting = {
+            doc.setFullText("Alpha one two.\n\nCharlie.\n\nBravo.")
+            liveSequence = doc.sequence
+            try await doc.performAutosave()
+            let reloaded = try await Document.load(
+                url: url, device: "m", session: "s2", presenter: nil)
+            reloadedText = reloaded.displayText
+            reloadedSequence = reloaded.sequence
+            await reloaded.close()
+        }
+        try await doc.flushBurstNow()
+        XCTAssertEqual(reloadedText, "Alpha one two.\n\nCharlie.\n\nBravo.",
+            "the paragraph made by a Return during the append comes back in place, with its words")
+        XCTAssertEqual(reloadedSequence, liveSequence,
+            "the new paragraph keeps its id and its place")
         await doc.close()
     }
 

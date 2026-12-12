@@ -111,16 +111,16 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 ### Annotations and suggestions
 - `Annotation.swift` — the annotation projection: kind, status, triage mark and filter.
 - `AnnotationDeriver.swift` — ops plus paragraph map → annotations, honouring amendments.
-- `AnnotationAggregation.swift` — the ops → annotations walk both surfaces read through, and a figure stream's table for its anchors.
+- `AnnotationAggregation.swift` — the ops → annotations walk both surfaces read through, and a figure stream's fold for its anchors.
 - `AnnotationInverse.swift` — which compensating op undoes which annotation resolution.
 - `AnnotationOwnership.swift` — whose annotation it is, and who may edit, withdraw, reopen or dispose of it.
 - `MaughamNotes.swift` — Maugham's notes: worked out from `DerivedState.replaced`/`unmatchedCopies` and the stets, never written; not `Annotation`s.
 - `SpanAnchor.swift` — a sub-paragraph anchor: quoted span, context and position hint.
 - `SpanAnchorResolver.swift` — stateless re-find of a span anchor in a paragraph's display text.
 - `SpanText.swift` — typography- and whitespace-insensitive canonical form for span matching.
-- `ShingleMatcher.swift` — k-word shingle overlap used for orphan recovery.
+- `ShingleMatcher.swift` — k-word shingle overlap for orphan recovery.
 - `SuggestionDisplay.swift` — the before/after of a suggested change, as both surfaces show it; a figure suggestion's cells and anchor line; the assistant-note colour.
-- `SuggestionSplice.swift` — plans and applies a suggestion's Accept identically on both surfaces (R-B).
+- `SuggestionSplice.swift` — plans and applies a suggestion's Accept on both surfaces (R-B).
 
 ### Statements, passes and roles
 - `Statement.swift` — a writer statement (intent, visual language, edition brief, lessons, first reader) and `Statement.Kind`.
@@ -197,14 +197,15 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `FigureCardText.swift` — the words a table figure's card shows, shared by the Mac and phone cards.
 - `FigureCardModel.swift` — a table figure card's rows, height, note dots and strip presence.
 - `FigureTableLayout.swift` — a table figure's printed cells (header/body/total, resolved alignments, error cells); owns the shared alignment rule.
-- `FigureCardBook.swift` — the one figure-card loop Mac and phone share: a model per figure, the Research readers, the parked labels, and the line rule (what sits under a figure line).
+- `FigureCardBook.swift` — the one figure-card loop Mac and phone share: a model per figure, the Research readers, the parked labels, and the line rule.
 - `FigurePathRule.swift` — the lexical figure-path rule Publish shares.
+- `FigureImageFile.swift` — an image figure's picture file.
 - `FigureLineResolution.swift` — a figure line's figure and `Status`.
 - `FigureTablePipe.swift` — a pipe table as a figure table.
 - `PinStatus.swift` — research pins: what a figure reads through one (a Research table, a parked figure), each source's status (current, changed, missing, unpinned), Compare's old and new values, the pins a refresh or formula entry writes, and `FigurePinChoice`, the one rule for which pin wins.
 - `FigureReturnDiff.swift` — a changed working copy's return to its parked figure: kept ids, three-way against what the parker read; `FigureReturnMatch.swift` matches its rows and columns.
 - `FigureRestoreDiff.swift` — a figure wound back to a checkpoint's op pointer, by id: revives carrying the checkpoint's slice, deletes, moves, cells, settings, pins, picture, folded through the return's shared `Simulation`; `changes` takes the book's `parks`, so a live pin is never replaced by an inert one; `wentToResearch(since:in:)` spots a park or resume since.
-- `FigureRestoreNotePlan.swift` — a restore's note classes.
+- `FigureRestoreNotePlan.swift` — a restore's note classes, by `TravelNoteRule.swift`.
 - `FigureCarry.swift` — what a Collection piece's promotion carries of the figures: its own move, those its text or carried formulas name are copied; the ops re-creating each with its ids, parked again when parked; reads of Research left behind; what staying in the Collection reads (`readByWhatStays`: the piece's own figures kept as copies; `stayingReadsOfCarriedResearch`). `canRecreate` is the one kind test (an unknown kind is refused); a picture missing or changed is listed.
 - `FigureSort.swift` — a table figure's row order sorted by one column (R7c-7); header and total rows stay put.
 - `FigureRangeAnchors.swift` — a row reorder keeps each range's positional span: own ranges re-anchored, another figure's reported.

@@ -195,6 +195,10 @@ struct FigureActions {
     static let openTheTableFirst = "Open the table to import or refresh it."
     /// The line said where the figure's grid is open in another window.
     static let openInThatWindow = "The table is open in another window: import or refresh it there."
+    /// Under a changed snapshot's verbs, where only Refresh needs the grid
+    /// (Keep writes no cell, final review M5): none open, or another window's.
+    static let openTheTableToRefresh = "Open the table to refresh it."
+    static let refreshInThatWindow = "The table is open in another window: refresh it there."
 
     /// **Where the grid open on a figure is**, seen from `window`: here
     /// (this window's — the centre's, an editor's in place, or any grid when
@@ -244,6 +248,100 @@ struct FigureActions {
     @discardableResult
     func refreshPins(_ figureId: String) -> Task<Void, Never>? {
         gridHere(figureId, sayingNone: false)?.refreshPinsFromResearch()
+    }
+
+    // MARK: A changed snapshot (RULING-66, #157 G1)
+
+    /// **Refresh from Source**: the figure re-copied from the Research item
+    /// it was made from (`ProjectStore.readFigureSourceToRefresh`, whose
+    /// refusals name the figure as `title`). A table acts through this
+    /// window's grid on it, one step on that grid's stack, as `refreshPins`
+    /// does (none open: `openTheTableFirst`; another window's: that window
+    /// comes front); a picture through the figure's host, on the window's
+    /// stack. Answers the work, nil when nothing was asked.
+    @discardableResult
+    func refreshSnapshot(_ figureId: String, title: String) -> Task<Void, Never>? {
+        let store = store
+        let reading: @MainActor (FigureSource) async throws -> FigureSourceRead = { source in
+            try await store.readFigureSourceToRefresh(source, figureTitle: title)
+        }
+        switch kind(of: figureId) {
+        case .table?:
+            return gridHere(figureId, sayingNone: true)?.refreshSnapshotFromSource(reading: reading)
+        case .image?:
+            let undoManager = window?.undoManager
+            return run {
+                let host = try await self.figureHost(figureId)
+                guard let source = host.state.source else {
+                    throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+                }
+                try await host.refreshFromSource(try await reading(source), undoManager: undoManager)
+            }
+        case .unknown?, nil:
+            return nil
+        }
+    }
+
+    /// **Keep This Copy**: the writer has seen the source change and keeps
+    /// the figure as it is; the "changed" mark clears until the source
+    /// changes again. It records `shownHash`, the hash the card was judged
+    /// against (`FigureCardCache.shownSourceHash`, nil: gone); a source
+    /// that moved since is refused, named as `title`
+    /// (`sourceMovedSinceShown`), and nothing is kept. Keep writes no cell,
+    /// so a table needs no grid (Task 7 fix I1, the controller's ruling):
+    /// this window's grid takes it when one is open here, one step on that
+    /// grid's stack; otherwise — no grid, or one in another window — the
+    /// figure's host does, on this window's stack, as a picture always does
+    /// (final review M5: another window is neither brought front nor asked).
+    @discardableResult
+    func keepSnapshot(_ figureId: String, title: String, shownHash: String?) -> Task<Void, Never>? {
+        let store = store
+        let currentHash: @MainActor (FigureSource) async throws -> String? = { source in
+            let now = await store.snapshotSourceHashNow(source)
+            guard now == shownHash else { throw SourceMovedSinceShown(title: title) }
+            return now
+        }
+        switch kind(of: figureId) {
+        case .table? where gridReach(figureId) == .here:
+            return openGrid(figureId)?.keepSnapshotCopy(currentHash: currentHash)
+        case .table?, .image?:
+            let undoManager = window?.undoManager
+            return run {
+                let host = try await self.figureHost(figureId)
+                guard let source = host.state.source else {
+                    throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+                }
+                try await host.keepThisCopy(currentHash: try await currentHash(source), undoManager: undoManager)
+            }
+        case .unknown?, nil:
+            return nil
+        }
+    }
+
+    /// What Keep This Copy says when the source moved after it was shown.
+    nonisolated static func sourceMovedSinceShown(_ title: String) -> String {
+        "\u{201C}\(title)\u{201D}\u{2019}s source data changed again since it was shown, so nothing was kept. Look at it again first."
+    }
+
+    struct SourceMovedSinceShown: LocalizedError {
+        let title: String
+        var errorDescription: String? { FigureActions.sourceMovedSinceShown(title) }
+    }
+
+    /// The registry's kind for `figureId`.
+    private func kind(of figureId: String) -> FigureKind? {
+        store.manifest.figures?.first(where: { $0.id == figureId })?.kind
+    }
+
+    /// A figure's host, held open by this window
+    /// (`DocumentStore.openFigure`: the open one, else one loaded and kept),
+    /// so the step registered on the window's stack has a host to undo
+    /// through.
+    private func figureHost(_ figureId: String) async throws -> FigureDocument {
+        guard let documentStore = store.documentStore else {
+            throw FigureEditInvalid(reason: "a figure is changed only in a window that holds it")
+        }
+        return try await documentStore.openFigure(figureId: figureId)
     }
 
     // MARK: From Research (report plan 8b Task 4)

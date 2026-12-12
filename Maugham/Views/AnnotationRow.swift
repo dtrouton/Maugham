@@ -19,6 +19,13 @@ private struct RowDisabledReason: ViewModifier {
 /// Row-level control policy — pure, so RULING-35's no-dead-controls rule is
 /// testable without mounting the pane.
 enum AnnotationRowPolicy {
+    /// **Does the row draw Revert?** Only an accepted suggestion's does —
+    /// on a figure too, where an accept the fold dropped or holds reads open
+    /// (#157 G6, D8) and so draws none.
+    static func offersRevert(_ ann: Annotation) -> Bool {
+        ann.kind == .suggestedChange && ann.status == .accepted
+    }
+
     /// Revert makes sense only for an accepted suggestion whose anchor
     /// paragraph still exists — an enabled Revert that silently does nothing
     /// was the M5-AN-030 defect.
@@ -533,7 +540,7 @@ struct AnnotationRow: View {
             stetButton(useIcons: useIcons)
             archiveButton(useIcons: useIcons)
         case .suggestedChange:
-            if annotation.status == .accepted {
+            if AnnotationRowPolicy.offersRevert(annotation) {
                 // Accepted rows (visible under the resolved/All filter):
                 // the one meaningful action is putting the text back.
                 // ⌘Z only reaches the MOST RECENT accept; this reaches

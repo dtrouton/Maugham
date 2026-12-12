@@ -172,10 +172,22 @@ final class ProjectSessionRegistry {
                 if opening[key] == task { opening[key] = nil }
                 throw error
             }
+            // Asked again at the install (#167 T7): a quit that began while
+            // the open was building finds no entry, so no quit closer would
+            // reach this session. The first caller to resume closes it,
+            // unrotated; every caller is refused.
+            if isQuitting() {
+                if opening[key] == task {
+                    opening[key] = nil
+                    await session.closeForQuit()
+                }
+                throw AcquireError.quitting
+            }
             // The first caller to resume installs the entry; the others find
             // it on the next turn of the loop and borrow it there.
             if opening[key] == task {
                 opening[key] = nil
+                session.isQuitting = { [weak self] in self?.isQuitting() ?? false }
                 entries[key] = Entry(session: session)
             }
         }
@@ -239,7 +251,8 @@ final class ProjectSessionRegistry {
     /// so no Document in any book seals while another book's last typing is
     /// only in memory. Projects run side by side within each phase, and
     /// `QuitCoordinator`'s bound covers both. A close already in flight is
-    /// not a quit close and seals on its own schedule.
+    /// not a quit close and seals on its own schedule, but once the quit has
+    /// begun it rotates nothing (`ProjectSession.close()`, #167 T6).
     func quitClosers() -> [QuitCoordinator.Closer] {
         let sessions = entries.values.map(\.session)
         let open: [QuitCoordinator.Closer] = sessions.isEmpty ? [] : [{

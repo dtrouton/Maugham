@@ -47,7 +47,7 @@ final class FigureCellAnchorTests: XCTestCase {
 
     private func derive(_ ops: [Op]) -> [Annotation] {
         AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:], aliases: [:], figureTable: AnnotationAggregation.figureTable(in: ops))
+            ops: ops, paragraphs: [:], aliases: [:], figure: AnnotationAggregation.figureState(in: ops))
     }
 
     private func table(_ ops: [Op]) -> FigureTable { FigureDeriver.derive(ops).table }
@@ -94,8 +94,8 @@ final class FigureCellAnchorTests: XCTestCase {
     }
 
     func test_aStreamWithNoFigureOps_hasNoTable() {
-        XCTAssertNil(AnnotationAggregation.figureTable(in: [comment(row: r1, column: c1)]))
-        XCTAssertNil(AnnotationAggregation.figureTable(in: []))
+        XCTAssertNil(AnnotationAggregation.figureState(in: [comment(row: r1, column: c1)]))
+        XCTAssertNil(AnnotationAggregation.figureState(in: []))
     }
 
     // MARK: - Resolution by id
@@ -135,8 +135,76 @@ final class FigureCellAnchorTests: XCTestCase {
         XCTAssertEqual(anchor.resolve(in: table(ops)), .orphaned)
     }
 
-    func test_anIdTheTableNeverHeld_isOrphaned() {
-        XCTAssertEqual(FigureCellAnchor(row: RowID("rZzzzzzz"), column: c1).resolve(in: table(base())), .orphaned)
+    /// **An id the table never held is waiting, not deleted** (#157 G9,
+    /// decision D9): no insert for it has folded, so it is on its way from
+    /// another device. Was: orphaned.
+    func test_anIdTheTableNeverHeld_isWaiting() {
+        XCTAssertEqual(FigureCellAnchor(row: RowID("rZzzzzzz"), column: c1).resolve(in: table(base())), .waiting)
+        XCTAssertEqual(FigureCellAnchor(row: r1, column: c1, columnEnd: ColumnID("cZzzzzzz"))
+            .resolve(in: table(base())), .waiting, "a range corner with no slot waits too")
+    }
+
+    /// **A waiting note says so** (#157 G9): anchored to a row whose insert
+    /// has not folded, it reads "waiting for its cells", is neither orphaned
+    /// nor stale, and has no address. A tombstoned row still reads "cells
+    /// deleted".
+    func test_aNoteOnARowNotYetInserted_readsWaiting_andATombstonedRowReadsDeleted() throws {
+        let late = RowID("r9zzzzzz")
+        let waiting = try XCTUnwrap(derive(base() + [comment(row: late, column: c1)]).first)
+        XCTAssertTrue(waiting.figureWaiting)
+        XCTAssertFalse(waiting.figureOrphaned)
+        XCTAssertFalse(waiting.isStale, "a waiting anchor is not stale")
+        XCTAssertNil(waiting.figureAddress)
+        XCTAssertEqual(SuggestionDisplay.figureAnchorLine(for: waiting, figureTitle: "Table: cash"),
+                       "waiting for its cells \u{00B7} Table: cash")
+
+        let gone = base() + [structure(.deleteRow(r3), removed: FigureRemovedSlice())]
+        let deleted = try XCTUnwrap(derive(gone + [comment(row: r3, column: c1)]).first)
+        XCTAssertTrue(deleted.figureOrphaned)
+        XCTAssertFalse(deleted.figureWaiting)
+        XCTAssertEqual(SuggestionDisplay.figureAnchorLine(for: deleted, figureTitle: "Table: cash"),
+                       "cells deleted \u{00B7} Table: cash")
+
+        // The insert arrives: the note is live.
+        let arrived = try XCTUnwrap(derive(base() + [comment(row: late, column: c1),
+                                                     structure(.insertRow(late, after: r3))]).first)
+        XCTAssertFalse(arrived.figureWaiting)
+        XCTAssertEqual(arrived.figureAddress, "A4")
+    }
+
+    /// **An accept the fold still holds is not accepted** (#157 G6, D8): its
+    /// row's insert has not folded, so the accept's cell waits, and the note
+    /// reads open and waiting. Once the insert folds the accept replays and
+    /// the note is accepted.
+    func test_anAcceptStillHeld_isNotAccepted_untilItsRowArrives() throws {
+        let late = RowID("r9zzzzzz")
+        let key = CellKey(row: late, column: c1)
+        let suggestion = op(.claudeSuggestion, figure: FigureOpPayload(cell: key, next: num(42), prior: nil),
+                            provenance: Op.Provenance(annotationBody: "Should be 42",
+                                                      figureRowId: late.raw, figureColId: c1.raw))
+        let accept = op(.claudeAccept, figure: FigureOpPayload(cell: key, next: num(42), prior: nil),
+                        provenance: Op.Provenance(sourceAnnotationId: suggestion.opId))
+        let held = try XCTUnwrap(derive(base() + [suggestion, accept]).first)
+        XCTAssertEqual(held.status, .open, "an accept the fold holds did not land")
+        XCTAssertTrue(held.figureWaiting)
+
+        let landed = try XCTUnwrap(derive(base() + [suggestion, accept, structure(.insertRow(late, after: r3))]).first)
+        XCTAssertEqual(landed.status, .accepted, "control: the insert folds and the accept replays")
+        XCTAssertEqual(landed.figureAddress, "A4")
+    }
+
+    /// **A host folding its own appends agrees with `derive`**: the accept
+    /// held by an incremental fold is unapplied while held, and applied once
+    /// its insert replays it — even past a `derive` that left it held.
+    func test_anIncrementalFold_countsAHeldAcceptAsUnapplied_untilItReplays() {
+        let late = RowID("r9zzzzzz")
+        let accept = op(.claudeAccept, figure: FigureOpPayload(cell: CellKey(row: late, column: c1), next: num(1)),
+                        provenance: Op.Provenance(sourceAnnotationId: "op0001"))
+        var state = FigureDeriver.derive(base() + [accept])
+        XCTAssertTrue(state.didNotApply(accept.opId))
+        FigureDeriver.fold(structure(.insertRow(late, after: r3)), into: &state)
+        XCTAssertFalse(state.didNotApply(accept.opId), "the replay applied it")
+        XCTAssertEqual(state.table[CellKey(row: late, column: c1)], num(1))
     }
 
     // MARK: - The suggested cell
@@ -170,6 +238,6 @@ final class FigureCellAnchorTests: XCTestCase {
                provenance: Op.Provenance(figureRowId: r2.raw, figureColId: c2.raw)),
         ]
         XCTAssertEqual(FigureDeriver.derive(ops).table[key], num(1), "the deriver folds figure kinds only")
-        XCTAssertEqual(AnnotationAggregation.figureTable(in: ops)?[key], num(1))
+        XCTAssertEqual(AnnotationAggregation.figureState(in: ops)?.table[key], num(1))
     }
 }

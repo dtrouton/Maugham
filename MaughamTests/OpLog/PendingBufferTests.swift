@@ -30,6 +30,18 @@ final class PendingBufferTests: XCTestCase {
         XCTAssertEqual(buf.snapshot().map(\.paragraphId), ["a"])
     }
 
+    /// **An entry whose after the burst already wrote is forgotten** (#167
+    /// T5, final review M8): the buffer holds (A → X) while the burst carried
+    /// (P → X), so the entry differs from the change by its before alone.
+    /// Kept, it would be a line whose before equals its after: X → X.
+    func test_forgetEmitted_dropsAnEntryWhoseAfterTheBurstWrote() {
+        let buf = PendingBuffer(projectURL: tmp, docId: "d", device: device)
+        buf.recordChange(paragraphId: "a", prior: "A", next: "X")
+        let settled = buf.forgetEmitted([.init(paragraphId: "a", prior: "P", next: "X")], orderingSettled: true)
+        XCTAssertTrue(buf.isEmpty(), "no entry is left: \(buf.snapshot())")
+        XCTAssertTrue(settled)
+    }
+
     func test_recordChange_multipleSamePid_keepsLatest() {
         let buf = PendingBuffer(projectURL: tmp, docId: "d", device: device)
         buf.recordChange(paragraphId: "a", prior: nil, next: "v1")

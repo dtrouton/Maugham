@@ -11,8 +11,10 @@ import MaughamCore
 /// the cards already computed it (tripwire 4).
 ///
 /// Durable: the item stands while the card says changed, and goes by itself
-/// once the pin is current again (a refresh, a re-pin, the source put back).
-/// No check replaces it.
+/// once the pin is current again (a refresh, a re-pin, the source put back),
+/// or — a changed snapshot — once the writer refreshes it from its source or
+/// chooses Keep This Copy, the writer's way to clear it while the source
+/// stays as it is (RULING-66). No check replaces it.
 struct ResolveFigureChange: Equatable, Sendable {
     let figureId: String
     /// "Table 2" in the book's words, or `FigureListing.unusedNumber`.
@@ -25,12 +27,25 @@ struct ResolveFigureChange: Equatable, Sendable {
     /// The first line placing the figure in each piece, in reading order;
     /// empty for an unused figure.
     let placements: [FigureListing.Use]
+    /// The Research item the figure was made from moved on, or went
+    /// (`FigureCardModel.sourceChanged`): Refresh from Source and Keep This
+    /// Copy have something to answer (RULING-66).
+    var sourceChanged: Bool = false
+    /// That item is still in Research, its file readable
+    /// (`FigureCardCache.sourceGone`): Refresh has something to read.
+    var sourceInResearch: Bool = false
+    /// The source's hash the card was judged against
+    /// (`FigureCardCache.shownSourceHash`): what Keep This Copy records the
+    /// writer was shown; nil when gone.
+    var sourceHash: String? = nil
 
     /// **The changed figures, from the cards and the listing** — the listing's
     /// order. A parked figure (in Research, no row in the tree) and a figure
     /// with no card yet say nothing. Pure.
     static func of(listing: [FigureListing.Row],
-                   card: (String) -> FigureCardModel?) -> [ResolveFigureChange] {
+                   card: (String) -> FigureCardModel?,
+                   sourceGone: (String) -> Bool = { _ in false },
+                   sourceHash: (String) -> String? = { _ in nil }) -> [ResolveFigureChange] {
         listing.compactMap { row in
             guard let model = card(row.figureId), model.kind != .parked, model.changed else { return nil }
             var seen = Set<String>()
@@ -38,7 +53,10 @@ struct ResolveFigureChange: Equatable, Sendable {
             return ResolveFigureChange(
                 figureId: row.figureId, number: row.number,
                 title: row.caption.isEmpty ? row.name : row.caption,
-                pinsChanged: model.pinChanged, placements: placements)
+                pinsChanged: model.pinChanged, placements: placements,
+                sourceChanged: model.sourceChanged,
+                sourceInResearch: model.sourceChanged && !sourceGone(row.figureId),
+                sourceHash: sourceHash(row.figureId))
         }
     }
 
@@ -73,7 +91,9 @@ struct ResolveFigureChange: Equatable, Sendable {
                 pinsChanged: change.pinsChanged,
                 placements: change.placements.map { use in
                     use.docId == placing ? use : FigureListing.Use(docId: use.docId, lineIndex: unplacedLine)
-                })
+                },
+                sourceChanged: change.sourceChanged, sourceInResearch: change.sourceInResearch,
+                sourceHash: change.sourceHash)
         }
     }
 
@@ -131,17 +151,26 @@ extension ResolveReader {
 // MARK: - The row
 
 /// **What a changed source's row offers** — pure, so the truth table is
-/// pinned without a window. Every verb is a reading: Compare… shows the
-/// details' own sheet (whose Refresh, the one edit, asks the figure's own
-/// door — `FigureActions.mayEdit`, the posture and read-through — and names
-/// its refusal: `FigureInspector.refusal`); Open takes the window to the
-/// figure; the sentence goes to the line placing it. A verb that cannot act
-/// is not drawn. Neither needs the piece open: a figure is not a manuscript.
+/// pinned without a window. Compare… shows the details' own sheet (whose
+/// Refresh asks the figure's own door — `FigureActions.mayEdit`, the posture
+/// and read-through — and names its refusal: `FigureInspector.refusal`);
+/// Open takes the window to the figure; the sentence goes to the line
+/// placing it. A changed snapshot (RULING-66) adds Refresh from Source,
+/// while its Research item is there to read and — for a table, which it
+/// re-copies through the grid — a grid is open on it, and Keep This Copy,
+/// which writes no cell and so needs no grid; each only where the figure's
+/// door lets this Mac edit it and it is not parked. A
+/// verb that cannot act is not drawn. None needs the piece open: a figure
+/// is not a manuscript.
 struct ResolveFigureSourceOffers: Equatable {
     /// The sentence is a link to the figure's line in its piece.
     let goesToTheLine: Bool
     let compare: Bool
     let open: Bool
+    /// Refresh from Source: the snapshot re-copied from its Research item.
+    var refresh: Bool = false
+    /// Keep This Copy: the change seen, the figure kept as it is.
+    var keep: Bool = false
 
     /// - Parameters:
     ///   - docId: the item's (`ResolveItem.figureSourceChanged`).
@@ -150,21 +179,34 @@ struct ResolveFigureSourceOffers: Equatable {
     ///   - drawsFigure: the tree has a row to travel to
     ///     (`BinderTreeSectionsState.drawsFigure`).
     ///   - atFigureScope: the list is the figure's own; it is already there.
+    ///   - parked: the figure is in Research (`BinderTreeSectionsState.parkedFigureIds`).
+    ///   - mayEdit: the figure's door (`FigureActions.mayEdit`: the posture's
+    ///     `.editFigure` and the window's refusal).
+    ///   - tableWithNoGrid: a table figure with no grid open on it
+    ///     (`FigureActions.gridReach == .none`): Refresh cannot act.
     static func of(change: ResolveFigureChange?, figureId: String, docId: String?, hasTree: Bool,
-                   drawsFigure: Bool, atFigureScope: Bool) -> ResolveFigureSourceOffers {
+                   drawsFigure: Bool, atFigureScope: Bool,
+                   parked: Bool = false, mayEdit: Bool = false,
+                   tableWithNoGrid: Bool = false) -> ResolveFigureSourceOffers {
         let piece = docId.map { !DocumentClass.isFigureDocId($0) } ?? false
+        let snapshot = hasTree && (change?.sourceChanged ?? false) && !parked && mayEdit
         return ResolveFigureSourceOffers(
             goesToTheLine: piece && change?.placement(in: docId ?? "") != nil,
             compare: hasTree && (change?.pinsChanged ?? false),
-            open: drawsFigure && !atFigureScope)
+            open: drawsFigure && !atFigureScope,
+            refresh: snapshot && (change?.sourceInResearch ?? false) && !tableWithNoGrid,
+            keep: snapshot)
     }
 }
 
 /// **A changed source's row**: the sentence ("Table 2's source data
-/// changed"), the figure's caption or name under it, Compare… and Open.
+/// changed"), the figure's caption or name under it, Refresh from Source,
+/// Keep This Copy, Compare… and Open.
 struct ResolveFigureSourceRow: View {
     static let compareTitle = "Compare\u{2026}"
     static let openTitle = "Open"
+    static let refreshTitle = "Refresh from Source"
+    static let keepTitle = "Keep This Copy"
 
     let sentence: String
     let detail: String?
@@ -172,6 +214,8 @@ struct ResolveFigureSourceRow: View {
     let goToTheLine: () -> Void
     let compare: () -> Void
     let open: () -> Void
+    var refresh: () -> Void = {}
+    var keep: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -181,8 +225,14 @@ struct ResolveFigureSourceRow: View {
             } else {
                 label
             }
-            if offers.compare || offers.open {
+            if offers.refresh || offers.keep || offers.compare || offers.open {
                 HStack(spacing: 6) {
+                    if offers.refresh {
+                        Button(Self.refreshTitle, action: refresh)
+                    }
+                    if offers.keep {
+                        Button(Self.keepTitle, action: keep)
+                    }
                     if offers.compare {
                         Button(Self.compareTitle, action: compare)
                     }

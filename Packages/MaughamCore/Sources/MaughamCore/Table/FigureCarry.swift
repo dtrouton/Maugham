@@ -123,7 +123,8 @@ public enum FigureCarry {
     /// tombstone shrinks as it did), a cell set per live cell, then its header
     /// rows, total row and column widths where they are not the defaults; its
     /// live pins (`FigurePinChoice.winners` under `parks`, each source cell's
-    /// winner on the cell holding it); its picture; and `figureParked` last
+    /// winner on the cell holding it); its picture; its seen source change
+    /// (`sourceSeen`, RULING-66); and `figureParked` last
     /// when the state is parked, naming the same path, hash and working copy.
     /// The park's `parkedFrontier` is left nil: it names op ids, which only
     /// minting gives (`minted(_:by:)` fills it).
@@ -148,6 +149,11 @@ public enum FigureCarry {
         }
         if let image = state.image {
             out.append((.figureImageSet, FigureOpPayload(image: image)))
+        }
+        // The writer's seen source change (RULING-66): a kept or refreshed
+        // snapshot is not "changed" again in the new book.
+        if state.source != nil, let seen = state.sourceSeen {
+            out.append((.figureSettings, FigureOpPayload(sourceSeen: seen)))
         }
         if let parked = state.parked {
             out.append((.figureParked, FigureOpPayload(

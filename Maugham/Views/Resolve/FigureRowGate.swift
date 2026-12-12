@@ -58,8 +58,9 @@ enum FigureNoteClick {
 /// Pure, so the whole truth table is pinned without a window
 /// (`FigureAnnotationRowTests`).
 struct FigureRowGate: Equatable {
-    /// "C3 · Table: Sales", "cells deleted · Table: Sales", or the title
-    /// alone for a note on the whole figure (`SuggestionDisplay`).
+    /// "C3 · Table: Sales", "cells deleted · Table: Sales", "waiting for its
+    /// cells · Table: Sales", or the title alone for a note on the whole
+    /// figure (`SuggestionDisplay`).
     let anchorLine: String
     /// A suggestion's before and after as cell text (the walk's
     /// `ProjectAnnotationsSnapshot.figureCells`); nil for other kinds, and
@@ -82,6 +83,9 @@ struct FigureRowGate: Equatable {
 
     /// Why an orphaned figure suggestion's Accept is off: no cell to open.
     static let acceptCellDeleted = "Its cell has been deleted"
+    /// Why a waiting figure suggestion's Accept is off (#157 G9): its row or
+    /// column has not arrived on this Mac, so there is no cell to open yet.
+    static let acceptCellWaiting = "Its row or column hasn’t arrived from another device yet"
     /// Why a parked figure's suggestion Accept is off: the queue cannot
     /// travel to a figure the tree draws no row for.
     static let acceptInResearch = "In Research \u{2014} bring it back to accept"
@@ -112,7 +116,8 @@ struct FigureRowGate: Equatable {
         let hasCell = Self.cell(of: annotation) != nil
         let travels = inTheTable && hasCell && reachable
         let offReason: String? = !inTheTable || travels ? nil
-            : hasCell ? Self.acceptInResearch : Self.acceptCellDeleted
+            : hasCell ? Self.acceptInResearch
+            : annotation.figureWaiting ? Self.acceptCellWaiting : Self.acceptCellDeleted
         self.init(
             anchorLine: SuggestionDisplay.figureAnchorLine(for: annotation, figureTitle: figureTitle),
             cells: annotation.kind == .suggestedChange ? cells : nil,
@@ -124,9 +129,11 @@ struct FigureRowGate: Equatable {
 
     /// **The cell a figure note's travel selects**: its anchor's first
     /// corner, which a range's strip lookup also contains; nil for a note on
-    /// the whole figure or one whose cell is gone.
+    /// the whole figure, one whose cell is gone, or one whose row or column
+    /// has not arrived yet (#157 G9).
     static func cell(of annotation: Annotation) -> CellKey? {
-        guard !annotation.figureOrphaned, let anchor = annotation.figureAnchor else { return nil }
+        guard !annotation.figureOrphaned, !annotation.figureWaiting,
+              let anchor = annotation.figureAnchor else { return nil }
         return CellKey(row: anchor.row, column: anchor.column)
     }
 

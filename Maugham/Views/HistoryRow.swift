@@ -401,7 +401,10 @@ struct HistoryRow: View {
             case .figureCreate: return "Figure created"
             case .figureCellSet: return "Cell edited"
             case .figureStructure: return "Rows or columns changed"
-            case .figureSettings: return "Table settings"
+            // A line that only records a source change seen (RULING-66):
+            // Keep This Copy's, or the one Refresh from Source rides with.
+            case .figureSettings:
+                return op.figure?.settings == nil && op.figure?.sourceSeen != nil ? "Source change seen" : "Table settings"
             case .figureImageSet: return "Image replaced"
             case .figurePinSet: return "Research pin set"
             case .figurePinClear: return "Research pin cleared"

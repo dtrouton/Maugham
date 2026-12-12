@@ -23,6 +23,10 @@ public enum FigureNoteError: LocalizedError, Equatable {
     /// The suggestion's cell is gone — its row or column deleted (RULING-5):
     /// Maugham never guesses where an AI-proposed change belongs.
     case anchorOrphaned
+    /// The suggestion's row or column has no slot yet: its insert is still on
+    /// its way from another device (#157 G9, decision D9). Not deleted, so
+    /// not `anchorOrphaned`; the writer tries again once it has arrived.
+    case anchorWaiting
     /// The cell no longer holds what it held when the suggestion was made.
     /// The surface asks, then accepts again with `confirmChanged: true`.
     case cellChangedSinceSuggestion
@@ -38,14 +42,15 @@ public enum FigureNoteError: LocalizedError, Equatable {
     /// The clause a declined ⌘Z or ⇧⌘Z says after "—".
     var reason: String {
         switch self {
-        case .notPermitted: "this Mac can no longer answer this figure's notes"
+        case .notPermitted: "this Mac can no longer answer this figure’s notes"
         case .unknownNote: "the note is no longer on this figure"
         case .withdrawn: "the note was deleted"
-        case .notACellSuggestion: "the note doesn't suggest a change to one cell"
+        case .notACellSuggestion: "the note doesn’t suggest a change to one cell"
         case .notOpen: "the suggestion has already been accepted"
-        case .anchorOrphaned: "the suggestion's cell has been deleted"
+        case .anchorOrphaned: "the suggestion’s cell has been deleted"
+        case .anchorWaiting: "the note’s row or column hasn’t arrived from another device yet"
         case .cellChangedSinceSuggestion: "the cell has changed since the suggestion was made"
-        case .cannotReopen: "the note can't be reopened"
+        case .cannotReopen: "the note can’t be reopened"
         case .acceptInTheTable: "a suggested change is accepted in the table"
         }
     }
@@ -58,6 +63,7 @@ public enum FigureNoteError: LocalizedError, Equatable {
         case .notACellSuggestion: "That note doesn't suggest a change to one cell."
         case .notOpen: "That suggestion has already been accepted."
         case .anchorOrphaned: "The suggestion's cell has been deleted, so it can't be accepted."
+        case .anchorWaiting: "This note’s row or column hasn’t arrived from another device yet. Try again when it has."
         case .cellChangedSinceSuggestion: "The cell has changed since the suggestion was made."
         case .cannotReopen: "That note can't be reopened."
         case .acceptInTheTable: "A suggested change to a cell is accepted in the table."
@@ -85,7 +91,7 @@ extension FigureDocument {
     /// shows: every status, withdrawn notes left out.
     public func annotations() -> [Annotation] {
         AnnotationAggregation.allAnnotations(
-            ops: _ops, paragraphs: [:], aliases: [:], amendments: annotationAmendments, figureTable: state.table)
+            ops: _ops, paragraphs: [:], aliases: [:], amendments: annotationAmendments, figure: state)
     }
 
     /// The note `id` as it stands, or why it cannot be answered: withdrawn
@@ -134,7 +140,8 @@ extension FigureDocument {
     /// Refuses, before anything is written: a closed host, a parked figure,
     /// a Mac that may not change the figure or answer its notes, a withdrawn
     /// note (RULING-22), a note that is not an open one-cell suggestion, a
-    /// cell whose row or column is gone (RULING-5), and — unless
+    /// cell whose row or column has not arrived yet (`anchorWaiting`, #157
+    /// G9), a cell whose row or column is gone (RULING-5), and — unless
     /// `confirmChanged` — a cell that no longer holds what it held when the
     /// suggestion was made (`cellChangedSinceSuggestion`). A cell that already
     /// holds the suggestion has nothing to lose, is not asked about, and is
@@ -166,6 +173,12 @@ extension FigureDocument {
         else { throw FigureNoteError.notACellSuggestion }
         guard note.status != .accepted else { throw FigureNoteError.notOpen }
         let key = CellKey(row: anchor.row, column: anchor.column)
+        // Its row or column not arrived yet (#157 G9, D9): waiting, never
+        // "deleted" — the writer tries again once it has.
+        if anchor.resolve(in: state.table) == .waiting {
+            documentLog.error("figure \(self.figureId, privacy: .public): suggestion \(id, privacy: .public)'s row or column has not arrived — refused")
+            throw FigureNoteError.anchorWaiting
+        }
         guard isLive(key) else {
             documentLog.error("figure \(self.figureId, privacy: .public): suggestion \(id, privacy: .public)'s cell is gone — refused (RULING-5)")
             throw FigureNoteError.anchorOrphaned
