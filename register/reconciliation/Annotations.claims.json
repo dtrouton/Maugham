@@ -996,7 +996,7 @@
  },
  {
   "claim_id": "M5-AN-063",
-  "scope": "AnnotationDeriver.derive(figureTable:) / FigureCellAnchor.resolve",
+  "scope": "AnnotationDeriver.derive(figure:) / FigureCellAnchor.resolve",
   "kind": "POSTCONDITION",
   "statement": "A note on a table figure anchors by row and column id and the deriver resolves it against the figure's table: it follows inserts (figureAddress is the current A1), and it is stale and orphaned when any corner's row or column is deleted, live again when the delete is undone. With no table the anchor is projected but never resolved or judged stale. A figure suggestion's cell rides the creation op's figure payload as suggestedCell and is never folded as a cell write; only its accept is. Creating a note on a figure that is OPEN is refused when its anchor no longer resolves in the open table (a row or column deleted under the host): nothing is appended and the tool says the cell is gone. A corner whose row or column has no slot yet (no insert for its id has folded: still on its way from another device) is WAITING, not orphaned and not stale (#157 G9, decision D9): the anchor line reads 'waiting for its cells', on the Mac and the phone; only a tombstoned id reads 'cells deleted'. An accept, or its revert, carrying a cell that the figure's fold dropped or still holds is not the note's lifecycle line (#157 G6, D8): the note reads open, orphaned or waiting by its anchor.",
   "source": {
@@ -1009,7 +1009,7 @@
   "evidence": {
    "property_test": null
   },
-  "fix_history": " Corrected 2026-12-12 (hardening batch A, #157 G6, G9): an anchor naming an id the table never held read 'cells deleted', and an accept another device's earlier delete dropped still read accepted; both now follow the fold."
+  "fix_history": "Corrected 2026-12-12 (hardening batch A, #157 G6, G9): an anchor naming an id the table never held read 'cells deleted', and an accept another device's earlier delete dropped still read accepted; both now follow the fold."
  },
  {
   "claim_id": "M5-AN-064",

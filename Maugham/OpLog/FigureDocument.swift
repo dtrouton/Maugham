@@ -918,8 +918,12 @@ public final class FigureDocument {
             })
     }
 
-    /// A column's width; nil is the automatic width.
+    /// A column's width; nil is the automatic width. Written as the fold
+    /// keeps it (#157 G8): at most `FigureTable.maxColumnWidth`, a
+    /// non-finite width as the automatic one, so the op, the table and the
+    /// ⌘Z drift guard all read the same width.
     public func setColumnWidth(_ column: ColumnID, _ width: Double?, undoManager: UndoManager? = nil) async throws {
+        let width = width.flatMap { $0.isFinite ? min($0, FigureTable.maxColumnWidth) : nil }
         try await requireWritable("setColumnWidth")
         try requireTable()
         guard state.table.columnIndex(of: column) != nil else { throw FigureEditInvalid(reason: "that column is gone") }

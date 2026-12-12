@@ -1286,6 +1286,8 @@ final class FigureAnnotationDispositionTests: XCTestCase {
             removed: FigureRemovedSlice(cells: [.init(at: b2.column.raw, cell: text("old"))])), reload: false)
         try await doc.acceptSuggestion(id: id)
         XCTAssertEqual(note(id, in: doc)?.status, .accepted, "premise: this Mac had not read the delete")
+        XCTAssertTrue(AnnotationRowPolicy.offersRevert(try XCTUnwrap(note(id, in: doc))),
+                      "control: an accept that landed draws Revert")
         let accept = try XCTUnwrap(try ops(of: record.id).last { $0.kind == .claudeAccept })
 
         try await doc.reload()
@@ -1298,6 +1300,7 @@ final class FigureAnnotationDispositionTests: XCTestCase {
         XCTAssertEqual(row.anchorLine, "cells deleted \u{00B7} Table: t")
         XCTAssertEqual(row.acceptDisabledReason, FigureRowGate.acceptCellDeleted)
         XCTAssertFalse(row.reopensAnAccept)
+        XCTAssertFalse(AnnotationRowPolicy.offersRevert(merged), "an accept the fold dropped draws no Revert")
         await doc.close()
     }
 

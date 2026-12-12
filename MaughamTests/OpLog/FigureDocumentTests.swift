@@ -297,6 +297,29 @@ final class FigureDocumentTests: XCTestCase {
         await doc.close()
     }
 
+    /// **A width set past the ceiling is written at it, so ⌘Z puts the prior
+    /// back** (#157 G8 fix round 1): the op carries the width the fold keeps,
+    /// so the undo's drift guard finds it as written. Was: the op carried
+    /// 5000, the fold kept 4096, and ⌘Z declined as drifted.
+    func test_aWidthPastTheCeilingIsWrittenAtIt_andUndoesToThePrior() async throws {
+        let store = try await ProjectStore.load(from: projectURL)
+        let record = try await store.createFigure(kind: .table, name: "t", piece: nil)
+        let doc = try await load(record.id)
+        let um = UndoManager()
+        let column = doc.state.table.columns[1]
+        try await doc.setColumnWidth(column, 120, undoManager: nil)
+
+        try await doc.setColumnWidth(column, 5000, undoManager: um)
+        XCTAssertEqual(doc.state.table.columnWidths[column], 4096)
+        XCTAssertEqual(try ops(of: record.id).last?.figure?.settings, .columnWidth(column, 4096, prior: 120),
+                       "the op carries the width the fold keeps")
+
+        let said = await notices { um.undo(); await doc.awaitPendingUndoWork() }
+        XCTAssertEqual(said, [], "the undo is not declined")
+        XCTAssertEqual(doc.state.table.columnWidths[column], 120, "⌘Z restores the prior width")
+        await doc.close()
+    }
+
     /// **A delete undoes to a revive** (ruling P-2): the column returns in its
     /// own slot with its cell and its width; redo deletes it again, and the
     /// redo's own undo brings it back again.

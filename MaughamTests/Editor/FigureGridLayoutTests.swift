@@ -139,6 +139,12 @@ final class FigureGridLayoutTests: XCTestCase {
         XCTAssertEqual(l.width(ofColumn: 1, draggedTo: 85), FigureGridLayout.minColumnWidth)
     }
 
+    /// **A drag past the ceiling stops at it** (#157 G8 fix round 1): the
+    /// width the drag shows and commits is the one the fold keeps.
+    func test_aDraggedEdgeStopsAtTheCeiling() {
+        XCTAssertEqual(layout().width(ofColumn: 1, draggedTo: 10_000), CGFloat(FigureTable.maxColumnWidth))
+    }
+
     // MARK: Drawing plan
 
     /// Four rows (a header, two body, a total) × two columns: text then numbers.

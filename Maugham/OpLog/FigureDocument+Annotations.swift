@@ -42,15 +42,15 @@ public enum FigureNoteError: LocalizedError, Equatable {
     /// The clause a declined ⌘Z or ⇧⌘Z says after "—".
     var reason: String {
         switch self {
-        case .notPermitted: "this Mac can no longer answer this figure's notes"
+        case .notPermitted: "this Mac can no longer answer this figure’s notes"
         case .unknownNote: "the note is no longer on this figure"
         case .withdrawn: "the note was deleted"
-        case .notACellSuggestion: "the note doesn't suggest a change to one cell"
+        case .notACellSuggestion: "the note doesn’t suggest a change to one cell"
         case .notOpen: "the suggestion has already been accepted"
-        case .anchorOrphaned: "the suggestion's cell has been deleted"
+        case .anchorOrphaned: "the suggestion’s cell has been deleted"
         case .anchorWaiting: "the note’s row or column hasn’t arrived from another device yet"
         case .cellChangedSinceSuggestion: "the cell has changed since the suggestion was made"
-        case .cannotReopen: "the note can't be reopened"
+        case .cannotReopen: "the note can’t be reopened"
         case .acceptInTheTable: "a suggested change is accepted in the table"
         }
     }

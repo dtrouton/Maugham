@@ -180,6 +180,33 @@ final class FigureAnnotationWriteTests: XCTestCase {
         await store.closeFigure(figureId: figure.id)
     }
 
+    /// **A note whose row has not arrived on the open host is refused as
+    /// waiting** (#157 G9 fix round 1): not "no longer in the figure", which
+    /// would be false; nothing is written.
+    func test_anAnchorWhoseRowHasNotArrivedIsRefusedAsWaiting() async throws {
+        let (store, projectStore, figure) = try await openBook()
+        let host = try await store.openFigure(figureId: figure.id)
+        let op = try FigureAnnotationOps.creation(
+            kind: .comment,
+            anchor: FigureCellAnchor(row: RowID("r9zzzzzz"), column: host.state.table.columns[0]),
+            body: "early", author: AnnotationAuthor(sourceKind: .claude, displayName: "Claude"),
+            stamp: .init(figureId: figure.id, device: assistantDevice))
+        let before = try? Data(contentsOf: assistantStream(figure))
+
+        do {
+            try await store.addFigureAnnotation(op)
+            XCTFail("a waiting anchor takes no note on an open host")
+        } catch let error as FigureAnnotationWriteError {
+            XCTAssertEqual(error, .waitingAnchor)
+            XCTAssertEqual(error.errorDescription,
+                           "The note\u{2019}s row or column hasn\u{2019}t arrived from another device yet.")
+        }
+        XCTAssertEqual(try? Data(contentsOf: assistantStream(figure)), before, "nothing was appended")
+        let notes = await projectStore.figureNotes(figure.id)
+        XCTAssertEqual(notes, [])
+        await store.closeFigure(figureId: figure.id)
+    }
+
     /// **The change is announced once, naming the figure** — windowless and
     /// through a host alike.
     func test_theChangeIsAnnouncedOnceWithTheFigureId() async throws {
