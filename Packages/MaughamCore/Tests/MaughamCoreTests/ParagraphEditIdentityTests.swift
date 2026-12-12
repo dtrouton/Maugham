@@ -1028,3 +1028,36 @@ extension ParagraphEditIdentityTests {
         XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .new], absorbed: [], split: [])))
     }
 }
+
+// MARK: - Final round
+
+extension ParagraphEditIdentityTests {
+
+    // Whitespace is no witness: B's trailing space stands in "AQ ", but
+    // none of B's words do, so B is removed, not absorbed.
+    func test_aSurvivingSpaceDoesNotMakeAJoin() {
+        let r = choose2([("a001", "A"), ("b001", "B ")], "A\n\nB ",
+                        [CommittedEdit(range: 1..<4, replacement: "Q", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001")], absorbed: [], split: [])))
+    }
+
+    // Fountain: a held blank's spaces at the end of B's block survive.
+    func test_aSurvivingHeldBlankDoesNotMakeAJoin() {
+        let r = choose2([("a001", "A"), ("b001", "B\n  ")], "A\n\nB\n  ",
+                        [CommittedEdit(range: 1..<5, replacement: "Q", act: .typing)], held: true)
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001")], absorbed: [], split: [])))
+    }
+
+    // Four held blanks typed between "B" and "X": the line break before "X"
+    // still stands inside B's block, so "\nQ" opens a break past it and
+    // "Q" inherits nothing. Reading only three lines back would see the
+    // blanks alone, call it a paragraph's start, and give Q P's id.
+    func test_anEditAfterFourHeldBlanksBeganInsideTheBlock() {
+        let typed = "B\n  \n  \n  \n  \n"
+        let n = typed.utf16.count
+        let r = choose2([("a001", "X")], "X", [CommittedEdit(range: 0..<0, replacement: typed, act: .typing),
+                                               CommittedEdit(range: n..<(n + 1), replacement: "\nQ", act: .typing)],
+                        held: true)
+        XCTAssertEqual(r, .success(.init(slots: [.new, .new], absorbed: [], split: [])))
+    }
+}

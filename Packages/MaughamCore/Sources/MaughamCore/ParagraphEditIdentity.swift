@@ -456,9 +456,9 @@ public enum ParagraphEditIdentity {
     /// over a range carries the first paragraph it replaced, a pure insertion
     /// carries none; a paragraph with nothing left to take is `.new`, and a
     /// new one holding another's words is a `split` from it. A join or a
-    /// split is reported only where characters that stood in the paragraph
-    /// before the delivery stand in the other (an inherited tag never
-    /// counts): a paragraph whose characters all went is removed, not
+    /// split is reported only where written characters (not whitespace or
+    /// line breaks) that stood in the paragraph before the delivery stand
+    /// in the other (an inherited tag never counts): a paragraph whose characters all went is removed, not
     /// absorbed, whatever its neighbours do (ruled 2026-12-12), since its
     /// notes would follow `absorbed`. When every edit
     /// is `.inPlace` and the count is unchanged, identity is positional.
@@ -553,25 +553,42 @@ public enum ParagraphEditIdentity {
         return (0..<inserted.count).map { anchor?.range.contains(l + $0 - lo) ?? false }
     }
 
+    /// A character that is neither a line break nor blank by the parser's
+    /// rule: only these witness a join or a split, and a line holding one
+    /// is never blank.
+    @inline(__always)
+    private static func isWritten(_ u: UInt16) -> Bool {
+        !ParagraphSpans.isNewlineSetMember(u) && !ParagraphSpans.isBlankLine([u], 0, 1)
+    }
+
     /// Whether the unit at `i` stands inside a paragraph of the text
-    /// `unitAt` reads (not in the blank between paragraphs), decided by a
-    /// re-split of the lines around it: two lines back for context, to the
-    /// end of its own line.
+    /// `unitAt` reads (not in the blank between paragraphs), exactly as the
+    /// whole text's parse would say, by a re-split of only the lines that
+    /// decide it: back to the start of the line holding the last written
+    /// character at or before `i` (whatever came before such a line, it
+    /// opens or keeps a block the same way, and an anchor line flushes it
+    /// the same way), so any run of blank and held-blank lines between is
+    /// read whole; forward through `i`'s line, its line break, and the next
+    /// line (which alone decides whether a block running through `i`'s
+    /// line break continues past it). Cost: those lines.
     private static func standsInAParagraph(_ i: Int, heldBlanks: Bool, unitAt: (Int) -> UInt16?) -> Bool {
         guard let u = unitAt(i) else { return false }
-        // A written (non-blank) character always stands in a paragraph.
-        if !ParagraphSpans.isNewlineSetMember(u), !ParagraphSpans.isBlankLine([u], 0, 1) { return true }
         func isTerminator(_ j: Int) -> Bool { unitAt(j).map(ParagraphSpans.isTerminator) ?? false }
         var lo = i
-        for _ in 0..<3 {
-            while lo > 0, !isTerminator(lo - 1) { lo -= 1 }
-            if lo > 0 { lo -= 1 }
-        }
+        while lo >= 0, let v = unitAt(lo), !isWritten(v) { lo -= 1 }
+        lo = max(lo, 0)
         while lo > 0, !isTerminator(lo - 1) { lo -= 1 }
-        var hi = i + 1
-        while let v = unitAt(hi), !ParagraphSpans.isTerminator(v) { hi += 1 }
-        if let v = unitAt(hi), ParagraphSpans.isTerminator(v) { hi += 1 }
+        var hi = i
+        if !ParagraphSpans.isTerminator(u) {
+            while let v = unitAt(hi), !ParagraphSpans.isTerminator(v) { hi += 1 }
+        }
+        // `i`'s line break (a CR LF as one), then the next line.
+        if let v = unitAt(hi), ParagraphSpans.isTerminator(v) {
+            hi += (v == 0x0D && unitAt(hi + 1) == 0x0A) ? 2 : 1
+            while let w = unitAt(hi), !ParagraphSpans.isTerminator(w) { hi += 1 }
+        }
         var lines: [UInt16] = []
+        lines.reserveCapacity(hi - lo)
         for j in lo..<hi { if let v = unitAt(j) { lines.append(v) } }
         return ParagraphSpans.spans(lines, in: 0..<lines.count, preservesHeldBlankLines: heldBlanks, makingText: false)
             .contains { $0.range.contains(i - lo) }
@@ -582,7 +599,8 @@ public enum ParagraphEditIdentity {
     /// coming back); -1 none. `weak` marks characters typed in the burst.
     /// `original` marks a character that stood in that paragraph before
     /// this delivery (not one a replacement inherited, a held line took or
-    /// a cut brought back): only these witness a join or a split.
+    /// a cut brought back): only these, and of them only written ones
+    /// (`isWritten`), witness a join or a split.
     private struct Tag {
         var code: Int32
         var weak: Bool
@@ -741,18 +759,19 @@ public enum ParagraphEditIdentity {
         let windowIndices: ClosedRange<Int>? = count > 0 ? lowIdx...highIdx : nil
 
         // Which owners each new paragraph in the window holds, in order.
-        // `witnessed`: the owners whose own characters (not inherited ones)
-        // stand in it, which alone report a join into it or a split from
+        // `witnessed`: the owners whose own written characters (not
+        // inherited ones, and not whitespace or line breaks) stand in it, which alone report a join into it or a split from
         // it, in order (`witnessOrdered`).
         var strongOrdered: [[Int32]] = [], allOrdered: [[Int32]] = []
         var witnessOrdered: [[Int32]] = [], witnessed: [Set<Int32>] = []
         for piece in pieces {
             var strong: [Int32] = [], all: [Int32] = [], witness: [Int32] = []
             var seenStrong = Set<Int32>(), seenAll = Set<Int32>(), seenWitness = Set<Int32>()
-            for t in windowTags[piece.range] where t.code != -1 {
+            for u in piece.range where windowTags[u].code != -1 {
+                let t = windowTags[u]
                 if seenAll.insert(t.code).inserted { all.append(t.code) }
                 if !t.weak, seenStrong.insert(t.code).inserted { strong.append(t.code) }
-                if t.original, seenWitness.insert(t.code).inserted { witness.append(t.code) }
+                if t.original, isWritten(window[u]), seenWitness.insert(t.code).inserted { witness.append(t.code) }
             }
             strongOrdered.append(strong)
             allOrdered.append(all)

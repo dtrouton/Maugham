@@ -37,12 +37,13 @@ import Foundation
 ///    appears twice. A paragraph pasted whole at another's start is new
 ///    (ruled 2026-12-12).
 /// 5. A before id no paragraph took is absorbed into the first paragraph
-///    holding one of its ORIGINAL units (ones that stood in it before the
-///    delivery, never inherited ones), when that paragraph took an id; with
-///    none of its original units left it is removed (absent from the
-///    outcome), whatever happened around it (ruled 2026-12-12).
-/// 6. A new paragraph holding any original unit is a split from the id of
-///    its first original unit.
+///    holding one of its ORIGINAL WRITTEN units (ones that stood in it
+///    before the delivery, never inherited ones, and neither whitespace nor
+///    a line break), when that paragraph took an id; with none left it is
+///    removed (absent from the outcome), whatever happened around it
+///    (ruled 2026-12-12).
+/// 6. A new paragraph holding any original written unit is a split from
+///    the id of its first one.
 /// 7. All edits `.inPlace` and the paragraph count unchanged → positional.
 ///    DECIDED: with a changed count `.inPlace` follows 1–6.
 /// The facts a range does not carry, on tags:
@@ -139,10 +140,20 @@ struct EditIdentityModel {
     var nextSerial = 0
     /// The next delivery starts an undo group.
     var boundaryPending = true
-    /// For each paragraph the last delivery left, the ids whose own
-    /// characters stand in it (an undo or redo sets it too); read by the
-    /// generated suites' join invariant.
-    var lastWitnesses: [[String]] = []
+    /// For each paragraph the last delivery left, the before ids whose
+    /// written characters survive in it, read from unit serials (a unit
+    /// older than the delivery, and the paragraph it stood in when the
+    /// delivery began), never from tags: the generated suites' join
+    /// invariant, independent of how the tags mark `original`.
+    var lastSurvivors: [[String]] = []
+
+    /// Not whitespace (`CharacterSet.whitespaces`) and not a line break
+    /// (`CharacterSet.newlines`): only such characters witness a join or a
+    /// split. A lone surrogate half is part of a written character.
+    static func isWritten(_ u: UInt16) -> Bool {
+        guard let scalar = Unicode.Scalar(u) else { return true }
+        return !CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
 
     // MARK: - the Task 1 surface: one delivery, no memory
 
@@ -159,7 +170,7 @@ struct EditIdentityModel {
         for join in outcome.absorbed {
             guard let j = outcome.slots.firstIndex(where: { slot in
                 switch slot { case .kept(let id), .returned(let id): return id == join.into; case .new: return false }
-            }), j < lastWitnesses.count, lastWitnesses[j].contains(join.from) else {
+            }), j < lastSurvivors.count, lastSurvivors[j].contains(join.from) else {
                 return "\(join.from) joined \(join.into) with none of its characters there"
             }
         }
@@ -235,6 +246,9 @@ struct EditIdentityModel {
         var touchedPlaces = boundaryPending ? [Bool](repeating: false, count: units.count + 1) : top.touchedPlaces
         var takenCuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
         var serials = history[history.count - 1].serials
+        // Which before paragraph each unit standing now belongs to, by serial.
+        var stoodIn: [Int: String] = [:]
+        for (k, r) in beforeRanges.enumerated() { for u in r { stoodIn[serials[u]] = before[k].id } }
         let bursting = burstTyped != nil
         let inBefore = Set(beforeIds)
         // Units left alone at either end: before the first edit's start, and
@@ -311,6 +325,13 @@ struct EditIdentityModel {
         guard units == Array(afterText.utf16) else { return .failure(.inconsistent) }
         let afterTexts = ParagraphParser.parse(afterText, preservesHeldBlankLines: heldBlanks).map(\.text)
         guard let afterRanges = Self.locate(afterTexts, in: units) else { return .failure(.parserDisagrees) }
+        lastSurvivors = afterRanges.map { r in
+            var w: [String] = []
+            for u in r where Self.isWritten(units[u]) {
+                if let id = stoodIn[serials[u]], !w.contains(id) { w.append(id) }
+            }
+            return w
+        }
 
         if undoing || redoing {
             // The undo (redo) must give the words of the state it goes back
@@ -366,14 +387,9 @@ struct EditIdentityModel {
             var absorbed: [ParagraphEditIdentity.Join] = []
             for id in beforeIds where !ids.contains(id) {
                 guard let j = afterRanges.firstIndex(where: { r in
-                    tags[r].contains { $0?.id == id && $0?.original == true }
+                    r.contains { tags[$0]?.id == id && tags[$0]?.original == true && Self.isWritten(units[$0]) }
                 }) else { continue }
                 absorbed.append(.init(from: id, into: ids[j]))
-            }
-            lastWitnesses = afterRanges.map { r in
-                var w: [String] = []
-                for t in tags[r].compactMap({ $0 }) where t.original && !w.contains(t.id) { w.append(t.id) }
-                return w
             }
             trim()
             return .success(Outcome(slots: ids.map { inBefore.contains($0) ? .kept($0) : .returned($0) },
@@ -396,16 +412,17 @@ struct EditIdentityModel {
         var strong: [[String]] = [], all: [[String]] = [], witness: [[String]] = []
         for r in afterRanges {
             var s: [String] = [], a: [String] = [], w: [String] = []
-            for t in tags[r].compactMap({ $0 }) {
+            for u in r {
+                guard let t = tags[u] else { continue }
                 if !a.contains(t.id) { a.append(t.id) }
                 if !t.weak, !s.contains(t.id) { s.append(t.id) }
-                if t.original, !w.contains(t.id) { w.append(t.id) }
+                if t.original, Self.isWritten(units[u]), !w.contains(t.id) { w.append(t.id) }
             }
             strong.append(s)
             all.append(a)
             witness.append(w)
         }
-        lastWitnesses = witness
+
         var taken = Set<String>()
         var owner = [String?](repeating: nil, count: afterRanges.count)
         for j in afterRanges.indices {

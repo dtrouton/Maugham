@@ -60,7 +60,7 @@ final class EditIdentityGeneratedTests: XCTestCase {
         var counts: [String: Int] = [:]
         var steps = 0
         for held in [false, true] {
-            for seed in 0..<200 {
+            for seed in 0..<260 {
                 var rng = SplitMix64(seed: 0xED17_0000 &+ UInt64(seed) &* 7919 &+ (held ? 1 : 0))
                 var doc = Self.freshDocument(&rng, held: held, counts: &counts)
                 for _ in 0..<22 {
@@ -74,6 +74,9 @@ final class EditIdentityGeneratedTests: XCTestCase {
                     let deliveries = Self.deliveries(act: act, position: position, doc: doc, rng: &rng, counts: &counts)
                     guard !deliveries.isEmpty else { continue }
                     counts["\(act.rawValue)@\(position.rawValue)", default: 0] += 1
+                    if held, deliveries.joined().contains(where: { $0.replacement.hasSuffix("  \n  \n  \n  \n") }) {
+                        counts["Fountain: four or more held blanks before the edit", default: 0] += 1
+                    }
                     if doc.paragraphs.count < 2 { counts["edit on \(doc.paragraphs.count) paragraphs", default: 0] += 1 }
                     if doc.text.utf16.contains(where: { [0x0D, 0x85, 0x2028, 0x2029].contains($0) }) {
                         counts["edit on other terminators", default: 0] += 1
@@ -169,7 +172,7 @@ final class EditIdentityGeneratedTests: XCTestCase {
         "terminators CRLF", "terminators CR", "terminators NEL/LS/PS", "terminators mixed", "edit on other terminators",
         "multiRange ascending", "multiRange descending", "multiRange mixed order", "multiRange over an earlier insertion",
         "selectPaste over a selection", "replacement completing a break beside its range",
-        "multiRange abutting an earlier line break",
+        "multiRange abutting an earlier line break", "Fountain: four or more held blanks before the edit",
     ]
 
     static func freshDocument(_ rng: inout SplitMix64, held: Bool) -> Doc {
@@ -313,12 +316,15 @@ final class EditIdentityGeneratedTests: XCTestCase {
             // Two or three replacements in ascending, descending or mixed
             // order, each in the coordinates the edits before it left; or
             // an insertion then an edit reaching into what it inserted.
-            if rng.next() % 4 == 0 {
+            if rng.next() % 3 == 0 {
                 // A line break typed, then an edit beginning right after it
                 // (or right before it) whose replacement opens or closes
                 // with one: the break it completes is with a character no
                 // tag owns.
-                let br = ["\n", "\r\n", "\n\n", "B\n"][Int(rng.next() % 4)]
+                // Or a written line then four to six held-blank lines (in
+                // Fountain they stay inside its block).
+                let blanks = "B\n" + String(repeating: "  \n", count: 4 + Int(rng.next() % 3))
+                let br = rng.next() % 2 == 0 ? blanks : ["\n", "\r\n", "\n\n", "B\n"][Int(rng.next() % 4)]
                 var mid = units
                 mid.replaceSubrange(caret..<caret, with: Array(br.utf16))
                 let midText = String(decoding: mid, as: UTF16.self)
