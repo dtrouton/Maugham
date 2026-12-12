@@ -880,3 +880,99 @@ extension ParagraphEditIdentityTests {
         XCTAssertNotNil(memory.takeCut("b"))
     }
 }
+
+// MARK: - Fix round 2
+
+extension ParagraphEditIdentityTests {
+
+    private func choose2(_ before: [(String, String)], _ text: String, _ edits: [CommittedEdit],
+                         held: Bool = false) -> Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason> {
+        var units = Array(text.utf16)
+        for e in edits { units.replaceSubrange(e.range, with: Array(e.replacement.utf16)) }
+        var memory = ParagraphEditIdentity.Memory()
+        return ParagraphEditIdentity.choose(before: before.map { .init(id: $0.0, text: $0.1) }, beforeText: text,
+                                            edits: edits, afterText: String(decoding: units, as: UTF16.self),
+                                            preservesHeldBlankLines: held, memory: &memory)
+    }
+
+    // The break the replacement completes with the line break before its
+    // range: "Q" holds none of P's words, so it is new and no split.
+    func test_aBreakCompletedByTheLineBreakBeforeTheRangeIsNoSplit() {
+        for act in [CommittedEdit.Act.typing, .paste(token: nil)] {
+            let r = choose2([("a001", "A\nX")], "A\nX", [CommittedEdit(range: 2..<3, replacement: "\nQ", act: act)])
+            XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .new], absorbed: [], split: [])), "\(act)")
+        }
+    }
+
+    // The mirror: the replacement's own trailing line break completes a
+    // break with the one after its range. "Q" is new; "B", which was P's,
+    // is a true split.
+    func test_aBreakCompletedByTheLineBreakAfterTheRangeSplitsOnlyTheWordsThatWereThere() {
+        let r = choose2([("a001", "A\nX\nB")], "A\nX\nB", [CommittedEdit(range: 2..<3, replacement: "\nQ\n", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .new, .new], absorbed: [],
+                                         split: [.init(from: "a001", newIndex: 2)])))
+        // At a paragraph's start the first paragraph the replacement puts
+        // there carries the identity; what its trailing break cuts off is a
+        // true split.
+        let s = choose2([("a001", "X\nB")], "X\nB", [CommittedEdit(range: 0..<1, replacement: "Q\n", act: .typing)])
+        XCTAssertEqual(s, .success(.init(slots: [.kept("a001"), .new], absorbed: [],
+                                         split: [.init(from: "a001", newIndex: 1)])))
+    }
+
+    // Fountain: a held blank inside dialogue, then a replacement that opens
+    // a real break after it.
+    func test_aBreakCompletedAfterAHeldBlankIsNoSplit() {
+        let text = "MARA\nYes.\n  \nNo."
+        let at = (text as NSString).range(of: "No.").location
+        let r = choose2([("a001", text)], text,
+                        [CommittedEdit(range: at..<(at + 3), replacement: "\nQ", act: .typing)], held: true)
+        guard case .success(let outcome) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(outcome.slots.first, .kept("a001"))
+        XCTAssertEqual(outcome.slots.last, .new)
+        XCTAssertEqual(outcome.split, [])
+    }
+
+    // Minor 1: an undo must replace exactly the range its group touched.
+    func test_anUndoInsideItsGroupsPatchButNarrowerFallsBack() {
+        var r = MemoryRun(Self.prose)
+        let at = r.offset(of: "Charlie")
+        r.memory.noteUndoGroupBoundary()
+        r.coalescing = true
+        r.edit(at..<(at + 1), "C")          // a look-alike retyped: the group touches at..<at+1
+        r.edit((at + 7)..<(at + 7), "z")    // and at+7: its patch is at..<at+8
+        // An undo of only the "z" stands inside the patch and gives the
+        // words, but is not the range the editor would undo.
+        XCTAssertEqual(r.edit((at + 7)..<(at + 8), "", .undo), .failure(.staleBaseline))
+    }
+
+    // Minor 2: cut X, undo, redo, paste: the redo makes the cut the standing
+    // act again, so the paste moves X.
+    func test_aRedoneCutRearmsItsMarker() {
+        var r = MemoryRun(Self.prose)
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        let clip = (r.text as NSString).substring(with: NSRange(location: from, length: to - from))
+        r.edit(from..<to, "", .cut(token: "t"))
+        r.edit(from..<from, clip, .undo)
+        r.edit(from..<(from + clip.utf16.count), "", .redo)
+        XCTAssertEqual(r.labels, ["1", "3", "4", "5"])
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, clip, .paste(token: "t"))
+        XCTAssertEqual(r.labels, ["1", "3", "4", "2", "5"])
+    }
+
+    // And a paste undone puts its marker back: cut, paste in the wrong
+    // place, undo, paste elsewhere still moves.
+    func test_anUndonePasteRearmsItsMarker() {
+        var r = MemoryRun(Self.prose)
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        let clip = (r.text as NSString).substring(with: NSRange(location: from, length: to - from))
+        r.edit(from..<to, "", .cut(token: "t"))
+        r.edit(0..<0, clip, .paste(token: "t"))
+        XCTAssertEqual(r.labels, ["2", "1", "3", "4", "5"])
+        r.edit(0..<clip.utf16.count, "", .undo)
+        XCTAssertEqual(r.labels, ["1", "3", "4", "5"])
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, clip, .paste(token: "t"))
+        XCTAssertEqual(r.labels, ["1", "3", "4", "2", "5"])
+    }
+}

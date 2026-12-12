@@ -96,6 +96,27 @@ struct EditIdentityModel {
         var serials: [Int]
         /// The state an undo group began at.
         var isBase = false
+        /// What the group that left this state touched, since its base:
+        /// each unit it put in, and each place between units where it took
+        /// some out (`touchedPlaces` has one more entry than `units`).
+        var touchedUnits: [Bool] = []
+        var touchedPlaces: [Bool] = []
+        /// The cut markers the delivery (or redo) that left this state
+        /// ended, as they stood: undoing it puts them back.
+        var endedCuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
+        /// On a state the redo stack holds: the markers the undo that took
+        /// it back ended, which its redo puts back.
+        var rearmOnRedo: [(token: String, paragraphs: [(id: String, text: String)])] = []
+
+        /// The span from the first thing the group touched to the last.
+        var touchedSpan: Range<Int>? {
+            let units = touchedUnits.indices.filter { touchedUnits[$0] }
+            let places = touchedPlaces.indices.filter { touchedPlaces[$0] }
+            let lows = (units.first.map { [$0] } ?? []) + (places.first.map { [$0] } ?? [])
+            let highs = (units.last.map { [$0 + 1] } ?? []) + (places.last.map { [$0] } ?? [])
+            guard let lo = lows.min(), let hi = highs.max() else { return nil }
+            return lo..<hi
+        }
     }
     struct Tag: Equatable {
         var id: String
@@ -178,7 +199,16 @@ struct EditIdentityModel {
             burstTyped = nil
         }
         if let flags = burstTyped, flags.count != units.count { burstTyped = nil }
-        if history.isEmpty { history = [State(units: units, ids: beforeIds, serials: fresh(units.count))] }
+        if history.isEmpty {
+            history = [State(units: units, ids: beforeIds, serials: fresh(units.count),
+                             touchedUnits: [Bool](repeating: false, count: units.count),
+                             touchedPlaces: [Bool](repeating: false, count: units.count + 1))]
+        }
+        // The group this delivery belongs to: the open one, or a new one.
+        let top = history[history.count - 1]
+        var touchedUnits = boundaryPending ? [Bool](repeating: false, count: units.count) : top.touchedUnits
+        var touchedPlaces = boundaryPending ? [Bool](repeating: false, count: units.count + 1) : top.touchedPlaces
+        var takenCuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
         var serials = history[history.count - 1].serials
         let bursting = burstTyped != nil
         let inBefore = Set(beforeIds)
@@ -197,20 +227,22 @@ struct EditIdentityModel {
             let inserted = Array(edit.replacement.utf16)
             let inherited = tags[edit.range].compactMap { $0 }.first.map { Tag(id: $0.id, weak: bursting) }
             var insertedTags = [Tag?](repeating: inherited, count: inserted.count)
-            if inherited != nil {
-                // Only up to the replacement's first paragraph break: parse
-                // the text before the edit, a mark where the edit starts, and
-                // the replacement; units from the paragraph after the mark's
-                // on carry nothing.
-                let mark: [UInt16] = [0xE000]
-                let probe = Array(units[..<edit.range.lowerBound]) + mark + inserted
-                let texts = ParagraphParser.parse(String(decoding: probe, as: UTF16.self),
+            if inherited != nil, !inserted.isEmpty {
+                // The replacement carries the replaced paragraph only as far
+                // as the paragraph the edit began in reaches in the whole
+                // text after the edit: the one holding the unit before the
+                // edit, if that unit was a paragraph's; at a paragraph's
+                // start, the first paragraph from the edit on.
+                let l = edit.range.lowerBound
+                var post = units
+                post.replaceSubrange(edit.range, with: inserted)
+                let texts = ParagraphParser.parse(String(decoding: post, as: UTF16.self),
                                                   preservesHeldBlankLines: heldBlanks).map(\.text)
-                if let ranges = Self.locate(texts, in: probe),
-                   let k = ranges.firstIndex(where: { $0.contains(edit.range.lowerBound) }), k + 1 < ranges.count {
-                    let reach = ranges[k + 1].lowerBound - edit.range.lowerBound - 1
-                    for u in reach..<inserted.count { insertedTags[u] = nil }
-                }
+                let ranges = Self.locate(texts, in: post) ?? []
+                let anchor = (l > 0 && tags[l - 1] != nil)
+                    ? ranges.first { $0.contains(l - 1) }
+                    : ranges.first { $0.upperBound > l }
+                for u in inserted.indices where !(anchor?.contains(l + u) ?? false) { insertedTags[u] = nil }
             }
             var takesHeld = edit.act == .typing
             if case .paste = edit.act { takesHeld = true }
@@ -220,6 +252,7 @@ struct EditIdentityModel {
             }
             if case .paste(let token?) = edit.act, let i = cuts.firstIndex(where: { $0.token == token }) {
                 var pool = cuts.remove(at: i).paragraphs
+                takenCuts.append((token: token, paragraphs: pool))
                 let texts = ParagraphParser.parse(edit.replacement, preservesHeldBlankLines: heldBlanks).map(\.text)
                 if let ranges = Self.locate(texts, in: inserted) {
                     for (text, r) in zip(texts, ranges) {
@@ -234,6 +267,14 @@ struct EditIdentityModel {
             untouchedTail = min(untouchedTail, units.count - edit.range.upperBound)
             units.replaceSubrange(edit.range, with: inserted)
             serials.replaceSubrange(edit.range, with: fresh(inserted.count))
+            touchedUnits.replaceSubrange(edit.range, with: [Bool](repeating: true, count: inserted.count))
+            let l = edit.range.lowerBound, e = edit.range.upperBound
+            if inserted.isEmpty {
+                touchedPlaces.replaceSubrange(l...e, with: [true])
+            } else {
+                touchedPlaces.replaceSubrange(l...e, with: [touchedPlaces[l]]
+                    + [Bool](repeating: false, count: inserted.count - 1) + [touchedPlaces[e]])
+            }
             tags.replaceSubrange(edit.range, with: insertedTags)
             flags?.replaceSubrange(edit.range, with: [Bool](repeating: true, count: inserted.count))
         }
@@ -247,45 +288,56 @@ struct EditIdentityModel {
             // unit that state holds there: it takes back what the group did,
             // where the group did it.
             let current = history[history.count - 1]
-            func takesBack(_ target: State) -> Bool {
+            func takesBack(_ target: State, span: Range<Int>?) -> Bool {
                 let n = current.serials.count, m = target.serials.count
                 return target.units == units
+                    && span == untouchedHead..<(n - untouchedTail)
                     && untouchedHead <= m && untouchedTail <= m - untouchedHead
                     && current.serials[..<untouchedHead] == target.serials[..<untouchedHead]
                     && current.serials[(n - untouchedTail)...] == target.serials[(m - untouchedTail)...]
             }
             let restored: State
             if undoing {
+                // The undo replaces exactly what the group touched.
                 guard let b = history.indices.dropLast().last(where: { history[$0].isBase }),
-                      takesBack(history[b]) else { return .failure(.staleBaseline) }
+                      takesBack(history[b], span: current.touchedSpan) else { return .failure(.staleBaseline) }
                 restored = history[b]
-                redo.append(current)
+            } else {
+                // The redo replaces, in the text the undo left, exactly what
+                // the group had touched.
+                guard let target = redo.last,
+                      takesBack(target, span: target.touchedSpan.map {
+                          $0.lowerBound..<($0.upperBound - target.units.count + current.units.count)
+                      }) else { return .failure(.staleBaseline) }
+                restored = target
+            }
+            let ids = restored.ids.compactMap { $0 }
+            guard ids.count == afterRanges.count, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
+            // Markers: put back what the reversed step ended, then end those
+            // whose paragraphs stand on the page again.
+            if undoing {
+                let b = history.indices.dropLast().last(where: { history[$0].isBase })!
+                for state in history[(b + 1)...].reversed() { rearm(state.endedCuts) }
+                var undone = current
+                undone.rearmOnRedo = endMarkers(onPage: ids)
+                redo.append(undone)
                 history.removeSubrange((b + 1)...)
             } else {
-                guard let target = redo.last, takesBack(target) else { return .failure(.staleBaseline) }
-                restored = target
-                redo.removeLast()
+                let target = redo.removeLast()
+                rearm(target.rearmOnRedo)
                 history[history.count - 1].isBase = true
                 var next = target
                 next.isBase = false
+                next.rearmOnRedo = []
+                next.endedCuts = endMarkers(onPage: ids)
                 history.append(next)
             }
             boundaryPending = true
-            let ids = restored.ids.compactMap { $0 }
-            guard ids.count == afterRanges.count, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
             var absorbed: [ParagraphEditIdentity.Join] = []
             for id in beforeIds where !ids.contains(id) {
                 guard let j = afterRanges.firstIndex(where: { r in tags[r].contains { $0?.id == id } }) else { continue }
                 absorbed.append(.init(from: id, into: ids[j]))
             }
-            // An undo or redo that puts a cut paragraph back on the page
-            // ends its marker.
-            var keptCuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
-            for cut in cuts {
-                let left = cut.paragraphs.filter { !ids.contains($0.id) }
-                if !left.isEmpty { keptCuts.append((token: cut.token, paragraphs: left)) }
-            }
-            cuts = keptCuts
             trim()
             return .success(Outcome(slots: ids.map { inBefore.contains($0) ? .kept($0) : .returned($0) },
                                     absorbed: absorbed, split: []))
@@ -295,7 +347,8 @@ struct EditIdentityModel {
         func leave(_ ids: [String?], _ outcome: Outcome) -> Result<Outcome, Reason> {
             redo.removeAll()
             if boundaryPending { history[history.count - 1].isBase = true; boundaryPending = false }
-            history.append(State(units: units, ids: ids, serials: serials))
+            history.append(State(units: units, ids: ids, serials: serials, touchedUnits: touchedUnits,
+                                 touchedPlaces: touchedPlaces, endedCuts: takenCuts))
             trim()
             return .success(outcome)
         }
@@ -356,6 +409,28 @@ struct EditIdentityModel {
             }
         }
         return leave(owner, Outcome(slots: slots, absorbed: absorbed, split: split))
+    }
+
+    private mutating func rearm(_ markers: [(token: String, paragraphs: [(id: String, text: String)])]) {
+        for m in markers {
+            cuts.removeAll { $0.token == m.token }
+            cuts.append(m)
+        }
+        if cuts.count > ParagraphEditIdentity.Memory.cutLimit { cuts.removeFirst(cuts.count - ParagraphEditIdentity.Memory.cutLimit) }
+        while cuts.reduce(0, { $0 + $1.paragraphs.reduce(0) { $0 + $1.text.utf16.count } })
+                > ParagraphEditIdentity.Memory.cutUnitLimit { cuts.removeFirst() }
+    }
+
+    private mutating func endMarkers(onPage ids: [String]) -> [(token: String, paragraphs: [(id: String, text: String)])] {
+        var changed: [(token: String, paragraphs: [(id: String, text: String)])] = []
+        var kept: [(token: String, paragraphs: [(id: String, text: String)])] = []
+        for cut in cuts {
+            let left = cut.paragraphs.filter { !ids.contains($0.id) }
+            if left.count != cut.paragraphs.count { changed.append(cut) }
+            if !left.isEmpty { kept.append((token: cut.token, paragraphs: left)) }
+        }
+        cuts = kept
+        return changed
     }
 
     private mutating func trim() {

@@ -45,7 +45,7 @@ final class EditIdentityGeneratedTests: XCTestCase {
 
     enum Act: String, CaseIterable {
         case type, deleteBack, forwardDelete, selectType1, selectType2, selectType3,
-             return1, return2, pasteCopy, selectPaste, multiRange, inPlace
+             return1, return2, pasteCopy, selectPaste, multiRange, inPlace, breakEdge
     }
     enum Position: String, CaseIterable { case start, middle, end }
 
@@ -164,7 +164,7 @@ final class EditIdentityGeneratedTests: XCTestCase {
         "document of 0 paragraphs", "document of 1 paragraph", "edit on 0 paragraphs", "edit on 1 paragraphs",
         "terminators CRLF", "terminators CR", "terminators NEL/LS/PS", "terminators mixed", "edit on other terminators",
         "multiRange ascending", "multiRange descending", "multiRange mixed order", "multiRange over an earlier insertion",
-        "selectPaste over a selection",
+        "selectPaste over a selection", "replacement completing a break beside its range",
     ]
 
     static func freshDocument(_ rng: inout SplitMix64, held: Bool) -> Doc {
@@ -240,6 +240,7 @@ final class EditIdentityGeneratedTests: XCTestCase {
             switch act {
             case .type: return [[CommittedEdit(range: caret..<caret, replacement: "CUT TO:", act: .typing)]]
             case .return1, .return2: return [[CommittedEdit(range: caret..<caret, replacement: "\n", act: .typing)]]
+            case .breakEdge: return [[CommittedEdit(range: caret..<caret, replacement: "\nQ\n", act: .typing)]]
             case .pasteCopy, .selectPaste:
                 return [[CommittedEdit(range: caret..<caret, replacement: "Yes.\n\nNo.", act: .paste(token: nil))]]
             default: return []
@@ -310,8 +311,13 @@ final class EditIdentityGeneratedTests: XCTestCase {
             if rng.next() % 4 == 0 {
                 let ins = ["The", "\n\nNew", "A\n\nB"][Int(rng.next() % 3)]
                 let n = ins.utf16.count
-                let start = caret + Int(rng.next() % UInt64(n))
-                let end = min(caret + n + Int(rng.next() % 3), units.count + n)
+                // Both ends on character boundaries of the text the
+                // insertion left (never through a surrogate pair).
+                var mid = units
+                mid.replaceSubrange(caret..<caret, with: Array(ins.utf16))
+                let midText = String(decoding: mid, as: UTF16.self)
+                let start = characterBoundary(in: midText, near: caret + Int(rng.next() % UInt64(n)))
+                let end = characterBoundary(in: midText, near: min(caret + n + Int(rng.next() % 3), units.count + n))
                 counts["multiRange over an earlier insertion", default: 0] += 1
                 return [[one(caret..<caret, ins), one(start..<max(start, end), ["", "x", "\n\n"][Int(rng.next() % 3)])]]
             }
@@ -343,6 +349,35 @@ final class EditIdentityGeneratedTests: XCTestCase {
                 applied.append((lo, replacement.utf16.count - (hi - lo)))
             }
             return [edits]
+        case .breakEdge:
+            // A replacement that begins with a line break right after an
+            // existing one (start), ends with one right before an existing
+            // one (end), or both (middle): a break the replacement completes
+            // with the text beside its range.
+            let terminators = units.indices.filter { ParagraphSpans.isTerminator(units[$0]) && $0 > 0 }
+            guard let k = terminators.isEmpty ? nil : terminators[Int(rng.next() % UInt64(terminators.count))] else {
+                return []
+            }
+            var lo: Int, hi: Int
+            let replacement: String
+            switch position {
+            case .start:
+                lo = k + 1; hi = lo
+                while hi < units.count, !ParagraphSpans.isTerminator(units[hi]), rng.next() % 3 != 0 { hi += 1 }
+                replacement = "\nQ"
+            case .end:
+                hi = k; lo = hi
+                while lo > 0, !ParagraphSpans.isTerminator(units[lo - 1]), rng.next() % 3 != 0 { lo -= 1 }
+                replacement = "Q\n"
+            case .middle:
+                lo = k + 1; hi = lo
+                while hi < units.count, !ParagraphSpans.isTerminator(units[hi]) { hi += 1 }
+                replacement = "\nQ\n"
+            }
+            lo = characterBoundary(in: doc.text, near: lo); hi = characterBoundary(in: doc.text, near: hi)
+            guard lo <= hi else { return [] }
+            counts["replacement completing a break beside its range", default: 0] += 1
+            return [[one(lo..<hi, replacement, rng.next() % 2 == 0 ? .typing : .paste(token: nil))]]
         case .inPlace:
             // A rewrite inside one paragraph; sometimes it adds a blank line,
             // so the count changes and the range rule applies.
@@ -613,6 +648,7 @@ extension EditIdentityGeneratedTests {
             "reseed keeping the undo stack", "reseed clearing the undo stack", "undo after reseed",
             "release", "burstStart", "burstEnd", "undo within the memory", "redo within the memory",
             "cut of one paragraph", "cut of two paragraphs", "partial cut",
+            "cut undone and redone before its paste", "paste undone then pasted elsewhere",
         ] + Act.allCases.flatMap { a in Position.allCases.map { "\(a.rawValue)@\($0.rawValue)" } }
         // Each shape at least `minimum` times (the rarest, two redos in a
         // row, runs about 18).
@@ -625,6 +661,57 @@ extension EditIdentityGeneratedTests {
         XCTAssertGreaterThan(deliveries, 5000)
         let summary = required.map { "\($0)=\(counts[$0, default: 0])" }.joined(separator: " ")
         print("EditIdentitySessions: \(deliveries) deliveries in \(String(format: "%.2f", Date().timeIntervalSince(started))) s; returned by \(returnedBy); fallbacks \(failures); \(summary)")
+    }
+
+    /// The editor's ⌘Z: pops its newest group and, where the range it
+    /// touched is still in the text, delivers the undo. Checks the truth
+    /// when the memory holds the group. Returns whether it delivered.
+    @discardableResult
+    static func undoOnce(_ s: inout Session) -> Bool {
+        guard let group = s.undoGroups.popLast() else { return false }
+        s.redoGroups.append(group)
+        // The editor's stack may have outlived a change it never saw.
+        guard let edit = group.undoEdit(in: s.doc.text) else { return false }
+        if group.after != s.doc.text { s.count("undo after reseed") }
+        if group.deliveries > 1 { s.count("undo of a coalesced run") }
+        let mustReturn = group.epoch == s.epoch && group.after == s.doc.text && s.recordsInEpoch < 200
+        let result = s.deliver([edit], label: "undo", group: false)
+        if mustReturn {
+            // The truth: the ids the paragraphs had when the group began.
+            switch result {
+            case .success(let outcome)?:
+                if outcome.ids != group.baseIds {
+                    s.problem = "an undo returned \(outcome.ids), but the group began from \(group.baseIds)"
+                }
+            case .failure(let reason)?: s.problem = "an undo within the memory fell back (\(reason))"
+            case nil: break
+            }
+            s.count("undo within the memory")
+        }
+        s.lastWasTyping = false
+        return true
+    }
+
+    /// The editor's ⇧⌘Z, likewise.
+    @discardableResult
+    static func redoOnce(_ s: inout Session) -> Bool {
+        guard let group = s.redoGroups.popLast() else { return false }
+        s.undoGroups.append(group)
+        guard group.base == s.doc.text else { return false }
+        let mustReturn = group.epoch == s.epoch && s.recordsInEpoch < 200
+        let result = s.deliver([group.redoEdit()], label: "redo", group: false)
+        if mustReturn {
+            switch result {
+            case .success(let outcome)?:
+                if outcome.ids != group.afterIds {
+                    s.problem = "a redo returned \(outcome.ids), but the group left \(group.afterIds)"
+                }
+            case .failure(let reason)?: s.problem = "a redo within the memory fell back (\(reason))"
+            case nil: break
+            }
+            s.count("redo within the memory")
+        }
+        return true
     }
 
     static func sessionStep(_ s: inout Session, _ rng: inout SplitMix64) {
@@ -655,61 +742,12 @@ extension EditIdentityGeneratedTests {
             let typing = ordinary == .type || ordinary == .deleteBack || ordinary == .return1
             for edits in deliveries { s.deliver(edits, label: "ordinary", coalesce: typing && roll(2) == 0) }
         case .undo:
-            let n = 1 + roll(3)
             var done = 0
-            for _ in 0..<n {
-                guard let group = s.undoGroups.popLast() else { break }
-                s.redoGroups.append(group)
-                // The editor's stack may have outlived a change it never saw.
-                guard let edit = group.undoEdit(in: s.doc.text) else { continue }
-                if group.after != s.doc.text { s.count("undo after reseed") }
-                if group.deliveries > 1 { s.count("undo of a coalesced run") }
-                let mustReturn = group.epoch == s.epoch && group.after == s.doc.text && s.recordsInEpoch < 200
-                let result = s.deliver([edit], label: "undo", group: false)
-                if mustReturn {
-                    // The truth: the ids the paragraphs had when the group began.
-                    switch result {
-                    case .success(let outcome)?:
-                        let ids = outcome.slots.compactMap { slot -> String? in
-                            switch slot { case .kept(let id), .returned(let id): return id; case .new: return nil }
-                        }
-                        if ids != group.baseIds {
-                            s.problem = "an undo returned \(ids), but the group began from \(group.baseIds)"
-                        }
-                    case .failure(let reason)?: s.problem = "an undo within the memory fell back (\(reason))"
-                    case nil: break
-                    }
-                    s.count("undo within the memory")
-                }
-                s.lastWasTyping = false
-                done += 1
-            }
+            for _ in 0..<(1 + roll(3)) where undoOnce(&s) { done += 1 }
             if done > 0 { s.count("undo×\(done)") }
         case .redo:
-            let n = 1 + roll(2)
             var done = 0
-            for _ in 0..<n {
-                guard let group = s.redoGroups.popLast() else { break }
-                s.undoGroups.append(group)
-                guard group.base == s.doc.text else { continue }
-                let mustReturn = group.epoch == s.epoch && s.recordsInEpoch < 200
-                let result = s.deliver([group.redoEdit()], label: "redo", group: false)
-                if mustReturn {
-                    switch result {
-                    case .success(let outcome)?:
-                        let ids = outcome.slots.compactMap { slot -> String? in
-                            switch slot { case .kept(let id), .returned(let id): return id; case .new: return nil }
-                        }
-                        if ids != group.afterIds {
-                            s.problem = "a redo returned \(ids), but the group left \(group.afterIds)"
-                        }
-                    case .failure(let reason)?: s.problem = "a redo within the memory fell back (\(reason))"
-                    case nil: break
-                    }
-                    s.count("redo within the memory")
-                }
-                done += 1
-            }
+            for _ in 0..<(1 + roll(2)) where redoOnce(&s) { done += 1 }
             if done > 0 { s.count("redo×\(done)") }
         case .cutPaste, .pasteTwice:
             // Cut one whole paragraph with the blank line after it (or before
@@ -738,6 +776,7 @@ extension EditIdentityGeneratedTests {
             let clip = String(decoding: units[cutRange], as: UTF16.self)
             let token = "cut-\(s.deliveries)"
             s.deliver([CommittedEdit(range: cutRange, replacement: "", act: .cut(token: token))], label: "cut")
+            if roll(5) == 0, undoOnce(&s), redoOnce(&s) { s.count("cut undone and redone before its paste") }
             if act == .cutPaste, roll(2) == 0 {
                 let other = Act.allCases[roll(4)]
                 for edits in deliveries(act: other, position: Position.allCases[roll(3)], doc: s.doc, rng: &rng) {
@@ -758,6 +797,15 @@ extension EditIdentityGeneratedTests {
                 }
                 let text = position == .end ? "\n\n" + clip.trimmingCharacters(in: .newlines) : clip
                 s.deliver([CommittedEdit(range: at..<at, replacement: text, act: .paste(token: token))], label: "paste")
+                if act == .cutPaste, roll(4) == 0, undoOnce(&s) {
+                    // Pasted in the wrong place: undo, paste elsewhere.
+                    let again = s.ranges
+                    guard !again.isEmpty else { return }
+                    let other = again[roll(UInt64(again.count))].lowerBound
+                    s.deliver([CommittedEdit(range: other..<other, replacement: clip, act: .paste(token: token))],
+                              label: "paste")
+                    s.count("paste undone then pasted elsewhere")
+                }
             }
             s.count(act == .pasteTwice ? "pasteTwice" : "cutPaste@\(position.rawValue)")
         case .emptyRetype:
@@ -822,6 +870,15 @@ extension EditIdentityGeneratedTests {
                 s.undoGroups = []; s.redoGroups = []
                 s.count("reseed clearing the undo stack")
             }
+        }
+    }
+}
+
+extension ParagraphEditIdentity.Outcome {
+    /// The ids of the paragraphs that kept or got back an identity, in order.
+    var ids: [String] {
+        slots.compactMap { slot in
+            switch slot { case .kept(let id), .returned(let id): return id; case .new: return nil }
         }
     }
 }

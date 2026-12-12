@@ -161,6 +161,9 @@ public enum ParagraphEditIdentity {
             var idLo: Int
             var removedIds: [String]
             var insertedIdCount: Int
+            /// The cut markers this delivery ended (a paste took them), as
+            /// they stood: its undo puts them back.
+            var endedCuts: [(token: String, paragraphs: [Paragraph])] = []
             /// The first record of an undo group (set by `pushUndo`).
             var startsGroup = false
             var size: Int { removedUnits.count + removedIds.count }
@@ -202,6 +205,9 @@ public enum ParagraphEditIdentity {
             var idLo: Int
             var beforeIds: [String]
             var afterIds: [String]
+            /// The cut markers the undo ended, as they stood: the redo puts
+            /// them back.
+            var endedCuts: [(token: String, paragraphs: [Paragraph])] = []
             var size: Int { before.count + after.count + beforeIds.count + afterIds.count }
         }
         var redo: [RedoEntry] = []
@@ -216,7 +222,11 @@ public enum ParagraphEditIdentity {
         /// so a cut, then typing elsewhere, then the paste still moves. An
         /// undo or redo that puts a marked paragraph back on the page ends
         /// its marker (the cut is undone; the clipboard now holds a copy), so
-        /// deleting it again and pasting makes a copy. A
+        /// deleting it again and pasting makes a copy. Undo and redo put
+        /// back the markers the step they reverse ended: a redone cut is the
+        /// standing act again (cut, undo, redo, paste moves), and an undone
+        /// paste gives its marker back (cut, paste in the wrong place, undo,
+        /// paste elsewhere moves). A
         /// token paste over a selection: each pasted paragraph a marker
         /// matches comes back as the cut paragraph; the replaced paragraph
         /// survives only in a pasted paragraph no marker matched before the
@@ -326,7 +336,20 @@ public enum ParagraphEditIdentity {
         /// one group (no call between its keystrokes); a paste, a cut, a
         /// drop, a break in coalescing each start one. Records delivered
         /// between two calls form one group, and an undo takes back exactly
-        /// one group. An undo or redo closes the group by itself.
+        /// one group, replacing exactly the range the group touched. An undo
+        /// or redo closes the group by itself.
+        ///
+        /// Caller errors: an extra boundary splits one editor group in two,
+        /// and its undo (whose range is the whole) then falls back, which is
+        /// safe. A missed boundary joins two editor groups; the undo of the
+        /// later one then replaces only its own range, which differs from
+        /// the joined patch and falls back, also safe, with one exception:
+        /// when the earlier half touched nothing outside the later half's
+        /// range and left the same words there (net-neutral over look-alike
+        /// words, e.g. a paragraph deleted and the same words retyped as a
+        /// new one), the ranges and words agree and the undo restores the
+        /// ids from before the EARLIER half. That one is wrong, so do not
+        /// miss a boundary.
         public mutating func noteUndoGroupBoundary() {
             groupOpen = false
         }
@@ -338,6 +361,30 @@ public enum ParagraphEditIdentity {
 
         mutating func dropAll() {
             self = Memory()
+        }
+
+        /// Puts markers back as they stood, each replacing its token's.
+        mutating func rearm(_ markers: [(token: String, paragraphs: [Paragraph])]) {
+            for m in markers {
+                cuts.removeAll { $0.token == m.token }
+                cuts.append(m)
+            }
+            if cuts.count > Self.cutLimit { cuts.removeFirst(cuts.count - Self.cutLimit) }
+            while cutUnits > Self.cutUnitLimit { cuts.removeFirst() }
+        }
+
+        /// Ends the markers of paragraphs that stand on the page; returns
+        /// the markers it changed, as they stood.
+        mutating func endMarkers(onPage ids: Set<String>) -> [(token: String, paragraphs: [Paragraph])] {
+            var changed: [(token: String, paragraphs: [Paragraph])] = []
+            var kept: [(token: String, paragraphs: [Paragraph])] = []
+            for cut in cuts {
+                let left = cut.paragraphs.filter { !ids.contains($0.id) }
+                if left.count != cut.paragraphs.count { changed.append(cut) }
+                if !left.isEmpty { kept.append((cut.token, left)) }
+            }
+            cuts = kept
+            return changed
         }
 
         mutating func takeCut(_ token: String) -> [Paragraph]? {
@@ -394,7 +441,10 @@ public enum ParagraphEditIdentity {
     /// The one function that chooses paragraph identity from the edits the
     /// writer made; it never compares words to decide who is who.
     ///
-    /// `before` must be the paragraphs of `beforeText`, in order; `edits`,
+    /// `before` must be the paragraphs of `beforeText`, in order, each
+    /// `text` exactly what `ParagraphParser` reads for that paragraph in the
+    /// editor's buffer (the display text the edits apply to), never stored
+    /// text that may carry inline anchors such as `¶id` comments; `edits`,
     /// applied in order to `beforeText`, must give `afterText` exactly, or
     /// the delivery falls back by a named reason. Identity is read from which
     /// paragraph each surviving unit came from (`EditIdentityModel`'s header
@@ -445,20 +495,55 @@ public enum ParagraphEditIdentity {
         return result
     }
 
-    /// How many leading units of a replacement inherit the paragraph it
-    /// replaced: all of them up to its first paragraph break, none after
-    /// (so a paragraph the replacement starts holds none of the replaced
-    /// one's words). The break is found with a non-blank mark standing for
-    /// the insertion point, so a break at the replacement's very start
-    /// counts; a replacement with no line terminator has none and costs one
-    /// scan.
-    private static func inheritanceReach(_ inserted: [UInt16], heldBlanks: Bool) -> Int {
-        guard inserted.contains(where: ParagraphSpans.isTerminator) else { return inserted.count }
-        let marked = [0xE000] + inserted
-        let pieces = ParagraphSpans.spans(marked, in: 0..<marked.count, preservesHeldBlankLines: heldBlanks,
-                                          makingText: false)
-        guard pieces.count > 1 else { return inserted.count }
-        return pieces[1].range.lowerBound - 1
+    /// Which units of a replacement inherit the paragraph it replaced, read
+    /// on the real text after the edit (`unitAt`): when the character just
+    /// before the edit belonged to a paragraph (the edit began inside one),
+    /// those standing in the same paragraph as that character; otherwise
+    /// (the edit began at a paragraph's start, or in the blank between
+    /// paragraphs) those in the first paragraph at or after the edit's
+    /// start. So a line break before or after the range that the
+    /// replacement completes into a paragraph break counts, and what the
+    /// replacement puts beyond a break holds none of the replaced
+    /// paragraph's words. A replacement with no line terminator cannot open
+    /// a break: all of it inherits, after one scan. Otherwise the cost is a
+    /// re-split of the lines around the edit.
+    private static func inheritingUnits(_ inserted: [UInt16], at l: Int, beganInside: Bool, heldBlanks: Bool,
+                                        unitAt: (Int) -> UInt16?) -> [Bool] {
+        guard inserted.contains(where: ParagraphSpans.isNewlineSetMember) else {
+            return [Bool](repeating: true, count: inserted.count)
+        }
+        func isSpace(_ u: UInt16) -> Bool {
+            ParagraphSpans.isNewlineSetMember(u) || u == 0x20 || u == 0xA0 || u == 0x1680 || u == 0x3000
+                || (0x2000...0x200A).contains(u) || u == 0x202F || u == 0x205F || u == 0x09
+        }
+        func isTerminator(_ i: Int) -> Bool { unitAt(i).map(ParagraphSpans.isTerminator) ?? false }
+        // From the start of the line holding the last written character
+        // before the edit, one line further back for context; or, at a
+        // paragraph's start, from the edit itself.
+        var lo = l
+        if beganInside {
+            var i = l - 1
+            while i >= 0, let u = unitAt(i), isSpace(u) { i -= 1 }
+            for _ in 0..<2 {
+                while i > 0, !isTerminator(i - 1) { i -= 1 }
+                if i > 0 { i -= 1 }
+            }
+            while i > 0, !isTerminator(i - 1) { i -= 1 }
+            lo = max(0, i)
+        }
+        // To the end of the line holding the first written character after
+        // the replacement, so a break the replacement closes is seen.
+        var hi = l + inserted.count
+        while let u = unitAt(hi), isSpace(u) { hi += 1 }
+        while let u = unitAt(hi), !ParagraphSpans.isTerminator(u) { hi += 1 }
+        var lines: [UInt16] = []
+        lines.reserveCapacity(hi - lo)
+        for i in lo..<hi { if let u = unitAt(i) { lines.append(u) } }
+        let pieces = ParagraphSpans.spans(lines, in: 0..<lines.count, preservesHeldBlankLines: heldBlanks, makingText: false)
+        let anchor = beganInside
+            ? pieces.first { $0.range.contains(l - 1 - lo) }
+            : pieces.first { $0.range.upperBound > l - lo }
+        return (0..<inserted.count).map { anchor?.range.contains(l + $0 - lo) ?? false }
     }
 
     /// A unit's owner: `code` >= 0 is an index into `before`; <= -2 an id
@@ -520,6 +605,7 @@ public enum ParagraphEditIdentity {
         let owner = TagReader(spans: spans, typed: memory.burst?.typed ?? [])
         var bLo = 0, bHi = 0, started = false
         var region: [UInt16] = [], regionTags: [Tag] = []
+        var takenCuts: [(token: String, paragraphs: [Paragraph])] = []
         for (k, edit) in edits.enumerated() {
             let currentLength = old.count - (bHi - bLo) + region.count
             let l = edit.range.lowerBound, e = edit.range.upperBound
@@ -542,14 +628,26 @@ public enum ParagraphEditIdentity {
             let inherited = regionTags[a..<b].first { $0.code != -1 }.map { Tag(code: $0.code, weak: bursting) } ?? .none
             var insertedTags = [Tag](repeating: inherited, count: inserted.count)
             if inherited.code != -1 {
-                let reach = inheritanceReach(inserted, heldBlanks: heldBlanks)
-                for u in reach..<inserted.count { insertedTags[u] = .none }
+                let tagBefore = l == 0 ? Tag.none : (l - 1 < bLo ? owner.tags((l - 1)..<l)[0] : regionTags[a - 1])
+                let tailStart = l + inserted.count, rest = region.count - b
+                let inherits = inheritingUnits(inserted, at: l, beganInside: tagBefore.code != -1,
+                                               heldBlanks: heldBlanks) { i in
+                    if i < 0 { return nil }
+                    if i < bLo { return old[i] }
+                    if i < l { return region[i - bLo] }
+                    if i < tailStart { return inserted[i - l] }
+                    if i < tailStart + rest { return region[b + i - tailStart] }
+                    let o = bHi + i - tailStart - rest
+                    return o < old.count ? old[o] : nil
+                }
+                for u in inserted.indices where !inherits[u] { insertedTags[u] = .none }
             }
             if k == 0, let h = heldLine, edit.range.isEmpty, l == h.position, !inserted.isEmpty,
                edit.act.mayTakeAHeldLine, !inBefore(h.id) {
                 insertedTags = [Tag](repeating: Tag(code: foreignCode(h.id), weak: false), count: inserted.count)
             }
             if case .paste(let token?) = edit.act, var pool = memory.takeCut(token) {
+                takenCuts.append((token, pool))
                 for piece in ParagraphSpans.spans(inserted, in: 0..<inserted.count, preservesHeldBlankLines: heldBlanks) {
                     guard let m = pool.firstIndex(where: { $0.text.utf16.elementsEqual(piece.text.utf16) }) else { continue }
                     let id = pool.remove(at: m).id
@@ -616,7 +714,7 @@ public enum ParagraphEditIdentity {
 
         let record = Memory.Record(textLo: bLo, removedUnits: Array(old[bLo..<bHi]), insertedUnitCount: region.count,
                                    idLo: prefix, removedIds: windowIndices.map { before[$0].map(\.id) } ?? [],
-                                   insertedIdCount: pieces.count)
+                                   insertedIdCount: pieces.count, endedCuts: takenCuts)
         func remember(_ outcome: Outcome) -> Result<Outcome, IdentityFallback.Reason> {
             memory.redo.removeAll()
             memory.redoSize = 0
@@ -703,7 +801,9 @@ public enum ParagraphEditIdentity {
                                    holds: [Set<Int32>], newCount: Int, window: (lo: Int, units: [UInt16]),
                                    memory: inout Memory) -> Result<Outcome, IdentityFallback.Reason> {
         let currentIds = before.map(\.id)
-        func inside(_ lo: Int, _ count: Int) -> Bool { lo <= edit.lo && edit.lo + edit.length <= lo + count }
+        // The editor's undo (redo) replaces exactly the range its group
+        // touched; any other range describes no edit that was made.
+        func exactly(_ lo: Int, _ count: Int) -> Bool { lo == edit.lo && edit.length == count }
         var ids: [String]
         if undoing {
             guard !memory.groupBroken, let start = memory.undo.lastIndex(where: \.startsGroup) else {
@@ -711,19 +811,22 @@ public enum ParagraphEditIdentity {
             }
             let records = memory.undo[start...]
             guard let text = Restored(records.map { ($0.textLo, $0.removedUnits, $0.insertedUnitCount) }, current: old),
-                  inside(text.lo, text.currentCount),
+                  exactly(text.lo, text.currentCount),
                   samePatch(old, (text.lo, text.currentCount, text.base), edit),
                   let order = Restored(records.map { ($0.idLo, $0.removedIds, $0.insertedIdCount) }, current: currentIds)
             else { return .failure(.staleBaseline) }
             ids = Array(currentIds[0..<order.lo]) + order.base + Array(currentIds[(order.lo + order.currentCount)...])
+            guard ids.count == prefix + pieces + suffix, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
+            for r in records.reversed() { memory.rearm(r.endedCuts) }
+            let ended = memory.endMarkers(onPage: Set(ids))
             memory.popUndo(records.count)
             memory.pushRedo(Memory.RedoEntry(
                 textLo: text.lo, before: text.base, after: Array(old[text.lo..<(text.lo + text.currentCount)]),
                 idLo: order.lo, beforeIds: order.base,
-                afterIds: Array(currentIds[order.lo..<(order.lo + order.currentCount)])))
+                afterIds: Array(currentIds[order.lo..<(order.lo + order.currentCount)]), endedCuts: ended))
         } else {
             guard let entry = memory.redo.last,
-                  inside(entry.textLo, entry.before.count),
+                  exactly(entry.textLo, entry.before.count),
                   entry.textLo + entry.before.count <= old.count,
                   sameUnits(old, entry.textLo, entry.before, 0, entry.before.count),
                   entry.idLo + entry.beforeIds.count <= currentIds.count,
@@ -732,12 +835,16 @@ public enum ParagraphEditIdentity {
             else { return .failure(.staleBaseline) }
             ids = Array(currentIds[0..<entry.idLo]) + entry.afterIds
                 + Array(currentIds[(entry.idLo + entry.beforeIds.count)...])
+            guard ids.count == prefix + pieces + suffix, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
+            memory.rearm(entry.endedCuts)
+            let ended = memory.endMarkers(onPage: Set(ids))
             memory.redo.removeLast()
             memory.redoSize -= entry.size
             memory.groupOpen = false
             memory.pushUndo(Memory.Record(textLo: entry.textLo, removedUnits: entry.before,
                                           insertedUnitCount: entry.after.count, idLo: entry.idLo,
-                                          removedIds: entry.beforeIds, insertedIdCount: entry.afterIds.count))
+                                          removedIds: entry.beforeIds, insertedIdCount: entry.afterIds.count,
+                                          endedCuts: ended))
         }
         guard ids.count == prefix + pieces + suffix, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
         let beforeSet = Set(currentIds)
@@ -752,11 +859,6 @@ public enum ParagraphEditIdentity {
                 guard let j = holds.firstIndex(where: { $0.contains(Int32(k)) }) else { continue }
                 absorbed.append(Join(from: before[k].id, into: ids[prefix + j]))
             }
-        }
-        // A cut paragraph back on the page: its marker ends.
-        memory.cuts = memory.cuts.compactMap { cut in
-            let left = cut.paragraphs.filter { !afterSet.contains($0.id) }
-            return left.isEmpty ? nil : (cut.token, left)
         }
         memory.groupOpen = false
         memory.held = nil
