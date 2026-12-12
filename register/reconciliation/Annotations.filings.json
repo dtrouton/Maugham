@@ -604,6 +604,13 @@
    "authorised_by": "RULING-58 / RULING-57; D5 (hardening batch A)",
    "pinned_by": "FigureRestoreNotePlanTests.test_theNamedHistoriesGiveTheirVerdictsOnAFigure, TravelNoteRuleTests.test_everyNamedHistoryGivesItsVerdict, TripwireGrepTests.test_bothTravelWalksAskTheOneTravelRule",
    "note": "#153 S2: the figure walk now asks the shared TravelNoteRule (raw pointer as the cut, a cell-writing accept as its carrying accept); its classes are unchanged. A .rewind annotationReopen now also counts as taking the change out, which a figure stream never holds."
+  },
+  "amendment_2026_12_12": {
+   "commit": "e5b519a8",
+   "date": "2026-12-12",
+   "authorised_by": "RULING-58 / RULING-57; D6 (hardening batch A)",
+   "pinned_by": "FigureReturningAcceptTests.test_aRestoreStoppedBeforeItsNoteLines_finishesThemWhenRunAgain, FigureReturningAcceptTests.test_aCellTypedBackToTheCheckpointsValueByHand_keepsItsNote, FigureRestoreNotePlanTests.test_aReRunCountsTheCellsAnEarlierRunOfTheSameCheckpointWrote, test_aWriteStampedWithAnotherCheckpointIsNotCounted, test_aCellTypedBackByHandIsNotCounted, test_aCellAnEarlierRunWroteToTheNotesOwnValueKeepsItsStatus, test_theEarlierRunsWritesAreTheLatestWritesTheCellStillHolds",
+   "note": "#153 S3: a restore stopped after its last cell change and before its first status line left its notes unanswered, since a retry found the cells at the checkpoint's values and by R-A counted them unwritten. A retry now counts a cell an earlier run of the SAME checkpoint wrote (its latest write past the pointer stamped with that checkpoint, the cell still holding it) as written. A hand-typed value carries no stamp and is still not counted."
   }
  },
  {
