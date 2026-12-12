@@ -17,7 +17,14 @@ import Foundation
 ///    once, at the end.
 /// 3. Inserted units carry no tag. DECIDED (ruled 2026-12-12): a
 ///    replacement of a non-empty range carries the first tag among the
-///    units it replaces (a2, d1, d2).
+///    units it replaces (a2, d1, d2), but only up to the replacement's own
+///    first paragraph break (ruled in fix round 1): the replacement's units
+///    from the paragraph after the one holding the edit's start carry none,
+///    so a split is reported only for words that were there. Typed or
+///    pasted alike; a paste with nothing selected replaces nothing and
+///    inherits nothing (ruled: a pasted copy is new).
+/// 3a. `before` must be the paragraphs the parser reads in the text, word
+///    for word, each id once; otherwise `.staleBaseline`.
 /// 4. Each paragraph after, in order, takes the first tag among its strong
 ///    units that no earlier paragraph took; then each paragraph still
 ///    without one takes the first untaken tag among all its units. No tag
@@ -129,12 +136,13 @@ struct EditIdentityModel {
                 self = EditIdentityModel()
             }
         }
-        guard let beforeRanges = Self.locate(ParagraphParser.parse(beforeText, preservesHeldBlankLines: heldBlanks)
-                                                .map(\.text), in: units),
-              beforeRanges.count == before.count else { return .failure(.staleBaseline) }
-        for (k, r) in beforeRanges.enumerated() where Array(units[r]) != Array(before[k].text.utf16) {
-            return .failure(.staleBaseline)
-        }
+        // `before` must be the paragraphs the parser reads in the text, word
+        // for word and in order, each id once.
+        let beforeTexts = ParagraphParser.parse(beforeText, preservesHeldBlankLines: heldBlanks).map(\.text)
+        guard beforeTexts.count == before.count,
+              zip(beforeTexts, before).allSatisfy({ Array($0.utf16) == Array($1.text.utf16) }),
+              Set(beforeIds).count == beforeIds.count,
+              let beforeRanges = Self.locate(beforeTexts, in: units) else { return .failure(.staleBaseline) }
         guard !edits.isEmpty else {
             return units == Array(afterText.utf16)
                 ? .success(Outcome(slots: beforeIds.map { .kept($0) }, absorbed: [], split: []))
@@ -165,6 +173,21 @@ struct EditIdentityModel {
             let inserted = Array(edit.replacement.utf16)
             let inherited = tags[edit.range].compactMap { $0 }.first.map { Tag(id: $0.id, weak: bursting) }
             var insertedTags = [Tag?](repeating: inherited, count: inserted.count)
+            if inherited != nil {
+                // Only up to the replacement's first paragraph break: parse
+                // the text before the edit, a mark where the edit starts, and
+                // the replacement; units from the paragraph after the mark's
+                // on carry nothing.
+                let mark: [UInt16] = [0xE000]
+                let probe = Array(units[..<edit.range.lowerBound]) + mark + inserted
+                let texts = ParagraphParser.parse(String(decoding: probe, as: UTF16.self),
+                                                  preservesHeldBlankLines: heldBlanks).map(\.text)
+                if let ranges = Self.locate(texts, in: probe),
+                   let k = ranges.firstIndex(where: { $0.contains(edit.range.lowerBound) }), k + 1 < ranges.count {
+                    let reach = ranges[k + 1].lowerBound - edit.range.lowerBound - 1
+                    for u in reach..<inserted.count { insertedTags[u] = nil }
+                }
+            }
             var takesHeld = edit.act == .typing
             if case .paste = edit.act { takesHeld = true }
             if k == 0, let parked, takesHeld, edit.range.isEmpty, edit.range.lowerBound == parked.position,
@@ -284,25 +307,42 @@ struct EditIdentityModel {
         if history.count > limit { history.removeFirst(history.count - limit) }
     }
 
-    /// Each paragraph's units, found in order: the first occurrence of its
-    /// text at or after the end of the one before. Texts made only with `\n`
-    /// terminators stand verbatim in the text, and nothing between two
-    /// paragraphs can hold a paragraph's first non-blank character.
+    /// Each paragraph's units, found in order: the first place at or after
+    /// the end of the one before where its text stands, a `\n` in the text
+    /// standing for any one line terminator in the units (CR LF together,
+    /// or one of LF, CR, NEL, LS, PS). Nothing between two paragraphs can
+    /// hold a paragraph's first non-blank character.
     static func locate(_ texts: [String], in units: [UInt16]) -> [Range<Int>]? {
+        func isTerminator(_ u: UInt16) -> Bool { [0x0A, 0x0D, 0x85, 0x2028, 0x2029].contains(u) }
+        /// The end of `needle` read from `s`, or nil where it does not stand.
+        func match(_ needle: [UInt16], at s: Int) -> Int? {
+            var k = s
+            for t in needle {
+                guard k < units.count else { return nil }
+                if t == 0x0A {
+                    guard isTerminator(units[k]) else { return nil }
+                    k += (units[k] == 0x0D && k + 1 < units.count && units[k + 1] == 0x0A) ? 2 : 1
+                } else {
+                    guard units[k] == t else { return nil }
+                    k += 1
+                }
+            }
+            return k
+        }
         var cursor = 0
         var out: [Range<Int>] = []
         for text in texts {
             let needle = Array(text.utf16)
             guard !needle.isEmpty else { return nil }
-            var found: Int?
+            var found: Range<Int>?
             var s = cursor
-            while s + needle.count <= units.count {
-                if units[s] == needle[0], Array(units[s..<(s + needle.count)]) == needle { found = s; break }
+            while s < units.count {
+                if let end = match(needle, at: s) { found = s..<end; break }
                 s += 1
             }
-            guard let start = found else { return nil }
-            out.append(start..<(start + needle.count))
-            cursor = start + needle.count
+            guard let range = found else { return nil }
+            out.append(range)
+            cursor = range.upperBound
         }
         return out
     }

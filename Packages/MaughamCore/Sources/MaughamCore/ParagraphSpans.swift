@@ -111,6 +111,25 @@ public enum ParagraphSpans {
 
     /// The block's lines joined with `\n`: every terminator (`\r\n` as one)
     /// becomes `\n`.
+    /// Whether `units[r]`, read as a paragraph's text (every terminator,
+    /// CRLF as one, read as `\n`), is exactly `text`; unit by unit, with no
+    /// allocation.
+    static func spanText(_ units: [UInt16], _ r: Range<Int>, equals text: String) -> Bool {
+        var k = r.lowerBound
+        for t in text.utf16 {
+            guard k < r.upperBound else { return false }
+            let u = units[k]
+            if u == 0x0D, k + 1 < r.upperBound, units[k + 1] == 0x0A {
+                guard t == 0x0A else { return false }
+                k += 2
+            } else {
+                guard t == (isTerminator(u) ? 0x0A : u) else { return false }
+                k += 1
+            }
+        }
+        return k == r.upperBound
+    }
+
     static func joinedText(_ units: [UInt16], _ r: Range<Int>) -> String {
         var k = r.lowerBound
         var plain = true

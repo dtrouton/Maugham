@@ -186,7 +186,12 @@ public enum ParagraphEditIdentity {
         /// with a `.paste(token:)` edit of that token, matched or not (a
         /// second paste is a copy); by `cutLimit` (oldest first); by
         /// `reseed`; by a failed `choose`. Other deliveries leave it alone,
-        /// so a cut, then typing elsewhere, then the paste still moves.
+        /// so a cut, then typing elsewhere, then the paste still moves. A
+        /// token paste over a selection: each pasted paragraph a marker
+        /// matches comes back as the cut paragraph; the replaced paragraph
+        /// survives only in a pasted paragraph no marker matched before the
+        /// replacement's first break, and otherwise, its words gone, is
+        /// removed.
         var cuts: [(token: String, paragraphs: [Paragraph])] = []
 
         /// The held emptied line: the paragraph a single Backspace/Delete
@@ -338,8 +343,15 @@ public enum ParagraphEditIdentity {
     /// redo returns the paragraphs of the state it restores (`.returned` for
     /// those not in `before`); a paste of a cut brings back what it cut; a
     /// line emptied and retyped returns; characters typed in a burst give way
-    /// to the paragraph's earlier ones at a split. Cost: one pass over each
-    /// text to find paragraph boundaries and check the edits; all identity
+    /// to the paragraph's earlier ones at a split. A replacement inherits
+    /// the first paragraph it replaces only up to its own first paragraph
+    /// break, typed or pasted alike; a paste with nothing selected inherits
+    /// nothing. `before` is checked whole: a paragraph whose text is not its
+    /// span of `beforeText`, a count that differs, or an id held twice falls
+    /// back with `.staleBaseline`, never a choice on the wrong words. Cost:
+    /// the span scan and that check are O(document) per delivery (unit by
+    /// unit, no allocation per paragraph); a caller whose cost test needs
+    /// less may pass cached spans (a parameter to add then). All identity
     /// work scales with the edited window (an undo also with the records it
     /// walks back through).
     public static func choose(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
@@ -363,6 +375,22 @@ public enum ParagraphEditIdentity {
         return result
     }
 
+    /// How many leading units of a replacement inherit the paragraph it
+    /// replaced: all of them up to its first paragraph break, none after
+    /// (so a paragraph the replacement starts holds none of the replaced
+    /// one's words). The break is found with a non-blank mark standing for
+    /// the insertion point, so a break at the replacement's very start
+    /// counts; a replacement with no line terminator has none and costs one
+    /// scan.
+    private static func inheritanceReach(_ inserted: [UInt16], heldBlanks: Bool) -> Int {
+        guard inserted.contains(where: ParagraphSpans.isTerminator) else { return inserted.count }
+        let marked = [0xE000] + inserted
+        let pieces = ParagraphSpans.spans(marked, in: 0..<marked.count, preservesHeldBlankLines: heldBlanks,
+                                          makingText: false)
+        guard pieces.count > 1 else { return inserted.count }
+        return pieces[1].range.lowerBound - 1
+    }
+
     /// A unit's owner: `code` >= 0 is an index into `before`; <= -2 an id
     /// that is not in `before` (`foreign[-2 - code]`: a held line or a cut
     /// coming back); -1 none. `weak` marks characters typed in the burst.
@@ -380,7 +408,10 @@ public enum ParagraphEditIdentity {
         if let length = memory.expectedLength, length != old.count { memory.dropAll() }
         if let count = memory.expectedCount, count != before.count { memory.dropAll() }
         let spans = ParagraphSpans.spans(old, in: 0..<old.count, preservesHeldBlankLines: heldBlanks, makingText: false)
-        guard spans.count == before.count else { return .failure(.staleBaseline) }
+        guard spans.count == before.count,
+              zip(spans, before).allSatisfy({ ParagraphSpans.spanText(old, $0.range, equals: $1.text) }),
+              Set(before.map(\.id)).count == before.count
+        else { return .failure(.staleBaseline) }
         let keptAll = Outcome(slots: before.map { .kept($0.id) }, absorbed: [], split: [])
         guard !edits.isEmpty else { return old == new ? .success(keptAll) : .failure(.noReport) }
 
@@ -437,6 +468,10 @@ public enum ParagraphEditIdentity {
             let inserted = Array(edit.replacement.utf16)
             let inherited = regionTags[a..<b].first { $0.code != -1 }.map { Tag(code: $0.code, weak: bursting) } ?? .none
             var insertedTags = [Tag](repeating: inherited, count: inserted.count)
+            if inherited.code != -1 {
+                let reach = inheritanceReach(inserted, heldBlanks: heldBlanks)
+                for u in reach..<inserted.count { insertedTags[u] = .none }
+            }
             if k == 0, let h = heldLine, edit.range.isEmpty, l == h.position, !inserted.isEmpty,
                edit.act.mayTakeAHeldLine, !inBefore(h.id) {
                 insertedTags = [Tag](repeating: Tag(code: foreignCode(h.id), weak: false), count: inserted.count)
@@ -475,12 +510,6 @@ public enum ParagraphEditIdentity {
         // The window holds the region by construction; were it ever not to,
         // the split cannot be trusted, so it falls back rather than trap.
         guard lo <= bLo, bHi <= hi else { return .failure(.parserDisagrees) }
-        if count > 0 {
-            for i in lowIdx...highIdx
-            where !ParagraphSpans.joinedText(old, spans[i].range).utf16.elementsEqual(before[i].text.utf16) {
-                return .failure(.staleBaseline)
-            }
-        }
         let window = Array(old[lo..<bLo]) + region + Array(old[bHi..<hi])
         let windowTags = owner.tags(lo..<bLo) + regionTags + owner.tags(bHi..<hi)
         let pieces = windowSplitter(window, 0..<window.count, heldBlanks)

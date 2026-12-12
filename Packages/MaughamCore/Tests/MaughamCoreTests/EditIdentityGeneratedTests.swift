@@ -45,7 +45,7 @@ final class EditIdentityGeneratedTests: XCTestCase {
 
     enum Act: String, CaseIterable {
         case type, deleteBack, forwardDelete, selectType1, selectType2, selectType3,
-             return1, return2, pasteCopy, multiRange, inPlace
+             return1, return2, pasteCopy, selectPaste, multiRange, inPlace
     }
     enum Position: String, CaseIterable { case start, middle, end }
 
@@ -60,16 +60,24 @@ final class EditIdentityGeneratedTests: XCTestCase {
         var counts: [String: Int] = [:]
         var steps = 0
         for held in [false, true] {
-            for seed in 0..<60 {
+            for seed in 0..<200 {
                 var rng = SplitMix64(seed: 0xED17_0000 &+ UInt64(seed) &* 7919 &+ (held ? 1 : 0))
-                var doc = Self.freshDocument(&rng, held: held)
-                for _ in 0..<70 {
-                    if doc.paragraphs.count < 2 || doc.paragraphs.count > 14 { doc = Self.freshDocument(&rng, held: held) }
+                var doc = Self.freshDocument(&rng, held: held, counts: &counts)
+                for _ in 0..<22 {
+                    // Documents of 0 and 1 paragraphs are edited for a while
+                    // before a fresh one replaces them.
+                    if (doc.paragraphs.count < 2 && rng.next() % 4 == 0) || doc.paragraphs.count > 14 {
+                        doc = Self.freshDocument(&rng, held: held, counts: &counts)
+                    }
                     let act = Act.allCases[Int(rng.next() % UInt64(Act.allCases.count))]
                     let position = Position.allCases[Int(rng.next() % 3)]
-                    let deliveries = Self.deliveries(act: act, position: position, doc: doc, rng: &rng)
+                    let deliveries = Self.deliveries(act: act, position: position, doc: doc, rng: &rng, counts: &counts)
                     guard !deliveries.isEmpty else { continue }
                     counts["\(act.rawValue)@\(position.rawValue)", default: 0] += 1
+                    if doc.paragraphs.count < 2 { counts["edit on \(doc.paragraphs.count) paragraphs", default: 0] += 1 }
+                    if doc.text.utf16.contains(where: { [0x0D, 0x85, 0x2028, 0x2029].contains($0) }) {
+                        counts["edit on other terminators", default: 0] += 1
+                    }
                     for edits in deliveries {
                         let beforeText = doc.text
                         var after = Array(beforeText.utf16)
@@ -99,17 +107,24 @@ final class EditIdentityGeneratedTests: XCTestCase {
                 }
             }
         }
+        // Every act at every position, and every shape the review named,
+        // at least `minimum` times.
+        let minimum = 50
         for act in Act.allCases {
             for position in Position.allCases {
-                XCTAssertGreaterThan(counts["\(act.rawValue)@\(position.rawValue)", default: 0], 0,
-                                     "\(act)@\(position) never ran")
+                XCTAssertGreaterThanOrEqual(counts["\(act.rawValue)@\(position.rawValue)", default: 0], minimum,
+                                            "\(act)@\(position) ran too seldom")
             }
+        }
+        for key in Self.shapeCounters {
+            XCTAssertGreaterThanOrEqual(counts[key, default: 0], minimum, "\(key) ran too seldom")
         }
         let summary = Act.allCases.map { a in
             "\(a.rawValue): " + Position.allCases.map { "\($0.rawValue)=\(counts["\(a.rawValue)@\($0.rawValue)", default: 0])" }
                 .joined(separator: " ")
         }.joined(separator: "; ")
-        print("EditIdentityGenerated: \(steps) deliveries in \(String(format: "%.2f", Date().timeIntervalSince(started))) s; \(summary)")
+        let shapes = Self.shapeCounters.map { "\($0)=\(counts[$0, default: 0])" }.joined(separator: " ")
+        print("EditIdentityGenerated: \(steps) deliveries in \(String(format: "%.2f", Date().timeIntervalSince(started))) s; \(summary); \(shapes)")
         XCTAssertGreaterThan(steps, 5000)
     }
 
@@ -144,9 +159,27 @@ final class EditIdentityGeneratedTests: XCTestCase {
         }
     }
 
+    /// The counters for the shapes beyond act × position.
+    static let shapeCounters = [
+        "document of 0 paragraphs", "document of 1 paragraph", "edit on 0 paragraphs", "edit on 1 paragraphs",
+        "terminators CRLF", "terminators CR", "terminators NEL/LS/PS", "terminators mixed", "edit on other terminators",
+        "multiRange ascending", "multiRange descending", "multiRange mixed order", "multiRange over an earlier insertion",
+        "selectPaste over a selection",
+    ]
+
     static func freshDocument(_ rng: inout SplitMix64, held: Bool) -> Doc {
+        var ignored: [String: Int] = [:]
+        return freshDocument(&rng, held: held, counts: &ignored)
+    }
+
+    static func freshDocument(_ rng: inout SplitMix64, held: Bool, counts: inout [String: Int]) -> Doc {
         let lines = held ? fountainLines : mdLines
-        let count = 3 + Int(rng.next() % 6)
+        let count: Int
+        switch rng.next() % 8 {
+        case 0: count = 0
+        case 1: count = 1
+        default: count = 3 + Int(rng.next() % 6)
+        }
         var text = ""
         for k in 0..<count {
             if k > 0 {
@@ -160,6 +193,23 @@ final class EditIdentityGeneratedTests: XCTestCase {
         }
         if rng.next() % 5 == 0 { text = "\n" + text }
         if rng.next() % 4 == 0 { text += "\n" }
+        // One document in two ends its lines with something other than LF:
+        // CRLF, CR, NEL/LS/PS, or a mix.
+        switch rng.next() % 8 {
+        case 0: text = text.replacingOccurrences(of: "\n", with: "\r\n"); counts["terminators CRLF", default: 0] += 1
+        case 1: text = text.replacingOccurrences(of: "\n", with: "\r"); counts["terminators CR", default: 0] += 1
+        case 2:
+            let t = ["\u{85}", "\u{2028}", "\u{2029}"][Int(rng.next() % 3)]
+            text = text.replacingOccurrences(of: "\n", with: t); counts["terminators NEL/LS/PS", default: 0] += 1
+        case 3:
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            let terminators = ["\n", "\r\n", "\r", "\u{85}", "\u{2028}", "\u{2029}"]
+            text = lines[0]
+            for line in lines.dropFirst() { text += terminators[Int(rng.next() % 6)] + line }
+            counts["terminators mixed", default: 0] += 1
+        default: break
+        }
+        counts[count == 0 ? "document of 0 paragraphs" : count == 1 ? "document of 1 paragraph" : "document of many", default: 0] += 1
         let parsed = ParagraphParser.parse(text, preservesHeldBlankLines: held)
         var doc = Doc(text: text, paragraphs: [], mintCounter: 1000 + Int(rng.next() % 1000) * 100)
         doc.paragraphs = parsed.map { p in
@@ -175,9 +225,25 @@ final class EditIdentityGeneratedTests: XCTestCase {
     /// two, as two keystrokes do).
     static func deliveries(act: Act, position: Position, doc: Doc,
                            rng: inout SplitMix64) -> [[CommittedEdit]] {
+        var ignored: [String: Int] = [:]
+        return deliveries(act: act, position: position, doc: doc, rng: &rng, counts: &ignored)
+    }
+
+    static func deliveries(act: Act, position: Position, doc: Doc,
+                           rng: inout SplitMix64, counts: inout [String: Int]) -> [[CommittedEdit]] {
         let units = Array(doc.text.utf16)
-        guard let ranges = EditIdentityModel.locate(doc.paragraphs.map(\.text), in: units), !ranges.isEmpty else {
-            return []
+        guard let ranges = EditIdentityModel.locate(doc.paragraphs.map(\.text), in: units) else { return [] }
+        if ranges.isEmpty {
+            // A document with no paragraph: only an insertion can act, at
+            // the start or the end of whatever blank text there is.
+            let caret = position == .start ? 0 : units.count
+            switch act {
+            case .type: return [[CommittedEdit(range: caret..<caret, replacement: "CUT TO:", act: .typing)]]
+            case .return1, .return2: return [[CommittedEdit(range: caret..<caret, replacement: "\n", act: .typing)]]
+            case .pasteCopy, .selectPaste:
+                return [[CommittedEdit(range: caret..<caret, replacement: "Yes.\n\nNo.", act: .paste(token: nil))]]
+            default: return []
+            }
         }
         func pick() -> Int { Int(rng.next() % UInt64(ranges.count)) }
         func at(_ r: Range<Int>, _ position: Position) -> Int {
@@ -226,22 +292,55 @@ final class EditIdentityGeneratedTests: XCTestCase {
             case .middle: pasted = rng.next() % 2 == 0 ? source : "\n\n" + source + "\n\n"
             }
             return [[one(caret..<caret, pasted, .paste(token: nil))]]
+        case .selectPaste:
+            // A copy pasted over a selection inside one paragraph or across
+            // two: the selection's first paragraph keeps its identity.
+            guard caret < ranges[p].upperBound || p + 1 < ranges.count else { return [] }
+            let lastP = min(p + Int(rng.next() % 2), ranges.count - 1)
+            let hi = max(caret, at(ranges[lastP], .end))
+            guard hi > caret else { return [] }
+            let source = doc.paragraphs[pick()].text
+            let pasted = [source, source + "\n\n" + source, "\n\n" + source][Int(rng.next() % 3)]
+            counts["selectPaste over a selection", default: 0] += 1
+            return [[one(caret..<hi, pasted, .paste(token: nil))]]
         case .multiRange:
-            // Two or three replacements in ascending order, each in the
-            // coordinates the edits before it left.
+            // Two or three replacements in ascending, descending or mixed
+            // order, each in the coordinates the edits before it left; or
+            // an insertion then an edit reaching into what it inserted.
+            if rng.next() % 4 == 0 {
+                let ins = ["The", "\n\nNew", "A\n\nB"][Int(rng.next() % 3)]
+                let n = ins.utf16.count
+                let start = caret + Int(rng.next() % UInt64(n))
+                let end = min(caret + n + Int(rng.next() % 3), units.count + n)
+                counts["multiRange over an earlier insertion", default: 0] += 1
+                return [[one(caret..<caret, ins), one(start..<max(start, end), ["", "x", "\n\n"][Int(rng.next() % 3)])]]
+            }
             let k = 2 + Int(rng.next() % 2)
             var targets = Set<Int>([p])
             while targets.count < min(k, ranges.count) { targets.insert(pick()) }
-            var shift = 0
+            var order = targets.sorted()
+            switch rng.next() % 3 {
+            case 0: counts["multiRange ascending", default: 0] += 1
+            case 1: order.reverse(); counts["multiRange descending", default: 0] += 1
+            default:
+                if order.count > 2 { order = [order[1], order[0], order[2]] } else { order.reverse() }
+                counts["multiRange mixed order", default: 0] += 1
+            }
+            // Each edit's place in the text the earlier edits of the
+            // delivery left: its own offsets shifted by every earlier edit
+            // that lies before it (the targets are distinct paragraphs, so
+            // edits never overlap).
+            var applied: [(lo: Int, delta: Int)] = []
             var edits: [CommittedEdit] = []
-            for t in targets.sorted() {
+            for t in order {
                 let r = ranges[t]
                 let a = t == p ? caret : at(r, Position.allCases[Int(rng.next() % 3)])
                 let b = min(r.upperBound, nextCharacter(in: doc.text, after: min(a, units.count - 1)))
                 let lo = min(a, b), hi = max(a, b)
                 let replacement = ["A", "", "The", "\n\nNew"][Int(rng.next() % 4)]
+                let shift = applied.filter { $0.lo < lo }.reduce(0) { $0 + $1.delta }
                 edits.append(one((lo + shift)..<(hi + shift), replacement))
-                shift += replacement.utf16.count - (hi - lo)
+                applied.append((lo, replacement.utf16.count - (hi - lo)))
             }
             return [edits]
         case .inPlace:
@@ -453,7 +552,10 @@ extension EditIdentityGeneratedTests {
             "reseed keeping the undo stack", "reseed clearing the undo stack", "undo after reseed",
             "release", "burstStart", "burstEnd", "undo within the memory",
         ] + Act.allCases.flatMap { a in Position.allCases.map { "\(a.rawValue)@\($0.rawValue)" } }
-        for key in required { XCTAssertGreaterThan(counts[key, default: 0], 0, "\(key) never ran") }
+        // Each shape at least `minimum` times (the rarest, two redos in a
+        // row, runs about 18).
+        let minimum = 15
+        for key in required { XCTAssertGreaterThanOrEqual(counts[key, default: 0], minimum, "\(key) ran too seldom") }
         for label in ["undo", "redo", "paste", "retype"] {
             XCTAssertGreaterThan(returnedBy[label, default: 0], 0, "no paragraph ever came back by \(label)")
         }

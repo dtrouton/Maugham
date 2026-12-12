@@ -668,3 +668,91 @@ extension ParagraphEditIdentityTests {
         XCTAssertEqual(r.labels, ["1", "2", "3", "4", "new", "5"])
     }
 }
+
+// MARK: - Task 1 fix round 1
+
+extension ParagraphEditIdentityTests {
+
+    private func choose(_ before: [(String, String)], _ text: String, _ edits: [CommittedEdit],
+                        held: Bool = false) -> Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason> {
+        var units = Array(text.utf16)
+        for e in edits { units.replaceSubrange(e.range, with: Array(e.replacement.utf16)) }
+        var memory = ParagraphEditIdentity.Memory()
+        return ParagraphEditIdentity.choose(before: before.map { .init(id: $0.0, text: $0.1) }, beforeText: text,
+                                            edits: edits, afterText: String(decoding: units, as: UTF16.self),
+                                            preservesHeldBlankLines: held, memory: &memory)
+    }
+
+    // I1: a `before` that does not describe the text outside the window
+    // falls back; it never succeeds with ids on the wrong words.
+    func test_aStaleBeforeOutsideTheWindowFallsBack() {
+        let before = [("a001", "One"), ("a002", "Two"), ("a003", "Three"), ("a004", "Four")]
+        let r = choose(before, "Two\n\nOne\n\nThree\n\nFour",
+                       [CommittedEdit(range: 21..<21, replacement: "x", act: .typing)])   // the end of "Four"
+        XCTAssertEqual(r, .failure(.staleBaseline))
+    }
+
+    func test_aBeforeHoldingAnIdTwiceFallsBack() {
+        let before = [("a001", "One"), ("a002", "Two"), ("a001", "Three")]
+        let r = choose(before, "One\n\nTwo\n\nThree", [CommittedEdit(range: 0..<0, replacement: "x", act: .typing)])
+        XCTAssertEqual(r, .failure(.staleBaseline))
+    }
+
+    func test_aBeforeMatchingACRLFTextSucceeds() {
+        let before = [("a001", "MARA\nHi."), ("a002", "Two")]
+        let r = choose(before, "MARA\r\nHi.\r\n\r\nTwo", [CommittedEdit(range: 0..<0, replacement: "x", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .kept("a002")], absorbed: [], split: [])))
+    }
+
+    // I2a: the replacement inherits the replaced paragraph only up to its
+    // first paragraph break; what follows holds none of its words.
+    func test_aReplacementInheritsOnlyUpToItsFirstParagraphBreak() {
+        let r = choose([("a001", "CUT TO:"), ("a002", "Yes.")], "CUT TO:\n\nYes.",
+                       [CommittedEdit(range: 9..<13, replacement: "x\n\ny", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .kept("a002"), .new], absorbed: [], split: [])))
+    }
+
+    func test_aSplitIsReportedOnlyForWordsThatWereThere() {
+        // Typing over the middle of a paragraph with a break in the
+        // replacement: the tail that was there before goes with the new
+        // paragraph, so it is a split.
+        let r = choose([("a001", "Alpha beta gamma")], "Alpha beta gamma",
+                       [CommittedEdit(range: 6..<10, replacement: "x\n\ny", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .new], absorbed: [],
+                                         split: [.init(from: "a001", newIndex: 1)])))
+        // The same with nothing after the selection: no split.
+        let s = choose([("a001", "Alpha beta")], "Alpha beta",
+                       [CommittedEdit(range: 6..<10, replacement: "x\n\ny", act: .typing)])
+        XCTAssertEqual(s, .success(.init(slots: [.kept("a001"), .new], absorbed: [], split: [])))
+    }
+
+    // I2b (ruled): replacing a selection keeps the first replaced
+    // paragraph's identity whether the replacement is typed or pasted; a
+    // paste with nothing selected is a copy, always new.
+    func test_aPasteOverASelectionKeepsTheReplacedParagraph() {
+        let before = [("a001", "One"), ("a002", "Two"), ("a003", "Three")]
+        let r = choose(before, "One\n\nTwo\n\nThree",
+                       [CommittedEdit(range: 5..<8, replacement: "Pasted words", act: .paste(token: nil))])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .kept("a002"), .kept("a003")], absorbed: [], split: [])))
+    }
+
+    func test_aPasteWithNothingSelectedIsACopy() {
+        let before = [("a001", "One"), ("a002", "Two")]
+        let r = choose(before, "One\n\nTwo",
+                       [CommittedEdit(range: 5..<5, replacement: "Two\n\n", act: .paste(token: nil))])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .new, .kept("a002")], absorbed: [], split: [])))
+    }
+
+    // With a cut token, a paste over a selection: the cut paragraph returns
+    // and the replaced one, whose words are gone, is removed.
+    func test_aCutPastedOverASelectionReturnsTheCutAndRemovesTheReplaced() {
+        var r = MemoryRun(Self.prose)
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        r.edit(from..<to, "", .cut(token: "t"))
+        let d = r.offset(of: "Delta"), e = r.offset(of: "fourteen.", end: true)
+        r.edit(d..<e, "Bravo five six seven eight.", .paste(token: "t"))
+        XCTAssertEqual(r.labels, ["1", "3", "2", "5"])
+        XCTAssertEqual(r.last?.slots[2], .returned("a002"))
+        XCTAssertEqual(r.last?.absorbed, [])
+    }
+}
