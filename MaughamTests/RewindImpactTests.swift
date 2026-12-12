@@ -221,21 +221,31 @@ final class RewindImpactTests: XCTestCase {
                                  sequence: ["0r9g"], aliases: ["c0pq": "0r9g"])
         }
 
+        // Which verdict the one travel rule gives the note: these are its
+        // anchor arms, not a carrying accept's.
+        func verdict(_ ops: [Op], cut: String) -> TravelNoteRule.Verdict? {
+            let lines = TravelNoteRule.lines(in: ops, cut: cut, amendments: .honourEverything,
+                                             carries: { !$0.changes.isEmpty }, considering: { _ in true })
+            return lines["01N0TE"].flatMap { TravelNoteRule.verdict($0, cut: cut) }
+        }
+
         // Stranded: guarded accept after the cut, the words only now.
         let stranded = [creation, op("01N1", .typingBurst), op("01N2", .claudeAccept)]
+        XCTAssertEqual(verdict(stranded, cut: "01N1"), .strandedByAnchor)
         XCTAssertEqual(RewindImpact.travelStatusChanges(
             in: stranded, target: "01N1", amendments: .honourEverything,
             current: side("Beta, improved."), atTarget: side("Beta.")),
             [.init(annotationId: "01N0TE", class: .stranded, paragraphId: "0r9g",
-                   userResponse: nil, isWithdrawn: false, byAnchor: true)])
+                   userResponse: nil, isWithdrawn: false)])
 
         // Returning: guarded accept at the cut, Reverted since, the words
         // back at the target.
         let returning = [creation, op("01N1", .claudeAccept), op("01N2", .claudeAcceptRevert)]
+        XCTAssertEqual(verdict(returning, cut: "01N1"), .returningByAnchor(accept: returning[1]))
         XCTAssertEqual(RewindImpact.travelStatusChanges(
             in: returning, target: "01N1", amendments: .honourEverything,
             current: side("Beta, edited."), atTarget: side("Beta, improved.")),
             [.init(annotationId: "01N0TE", class: .returning, paragraphId: "0r9g",
-                   userResponse: nil, isWithdrawn: false, byAnchor: true)])
+                   userResponse: nil, isWithdrawn: false)])
     }
 }

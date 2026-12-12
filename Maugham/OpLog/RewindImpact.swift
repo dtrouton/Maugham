@@ -179,9 +179,6 @@ enum RewindImpact {
         let userResponse: String?
         /// Deleted by the writer: still answered in the log, never counted.
         let isWithdrawn: Bool
-        /// Judged by its anchor (`TravelNoteRule`'s `ByAnchor` verdicts):
-        /// a guarded accept, read against the text, not a carrying accept.
-        var byAnchor: Bool = false
     }
 
     /// **The notes a return to `targetOpId` answers**, by the one travel
@@ -265,7 +262,7 @@ enum RewindImpact {
                 let then = resolved(s, in: atTarget)
                 guard then?.holds != true else { return nil }
                 return .init(annotationId: src, class: .stranded, paragraphId: then?.id ?? now.id,
-                             userResponse: nil, isWithdrawn: false, byAnchor: true)
+                             userResponse: nil, isWithdrawn: false)
             case .returning(let accept)?:
                 guard let pid = accept.changes.first?.paragraphId else { return nil }
                 return .init(annotationId: src, class: .returning, paragraphId: pid,
@@ -274,8 +271,7 @@ enum RewindImpact {
                 guard let s = suggestion(src), let then = resolved(s, in: atTarget), then.holds
                 else { return nil }
                 return .init(annotationId: src, class: .returning, paragraphId: then.id,
-                             userResponse: accept.provenance?.userResponse, isWithdrawn: false,
-                             byAnchor: true)
+                             userResponse: accept.provenance?.userResponse, isWithdrawn: false)
             case nil:
                 return nil
             }
@@ -286,8 +282,7 @@ enum RewindImpact {
             ops: ops, amendments: amendments).map(\.id))
         return changes.map {
             .init(annotationId: $0.annotationId, class: $0.class, paragraphId: $0.paragraphId,
-                  userResponse: $0.userResponse, isWithdrawn: withdrawn.contains($0.annotationId),
-                  byAnchor: $0.byAnchor)
+                  userResponse: $0.userResponse, isWithdrawn: withdrawn.contains($0.annotationId))
         }
     }
 
