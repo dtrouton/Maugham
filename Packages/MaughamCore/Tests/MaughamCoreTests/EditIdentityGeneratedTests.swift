@@ -383,23 +383,64 @@ final class EditIdentityGeneratedTests: XCTestCase {
 /// does), `release` and burst starts and ends at random. `choose` must equal
 /// the stateful `EditIdentityModel` at every delivery, success or failure,
 /// and every success must keep ids unique with every `.returned` id absent
-/// from `before`.
+/// from `before`. Undo groups are the editor's: a group starts where the
+/// door would be told (`noteUndoGroupBoundary`), and its undo replaces the
+/// range the group touched. An undo or redo of a group the memory holds must
+/// give exactly the ids the paragraphs had at the group's base (its end, for
+/// a redo); only an undo or redo the memory cannot vouch for may fall back,
+/// and only as `.staleBaseline`.
 extension EditIdentityGeneratedTests {
 
     enum SessionAct: String, CaseIterable {
         case ordinary, undo, redo, cutPaste, pasteTwice, emptyRetype, typeAtStartThenSplit, reseed
     }
 
+    /// One undo group as the editor's undo manager keeps it: the text and
+    /// ids it began from and left, and the range it touched (the union of
+    /// its edits, in the coordinates of the text it left), which is what the
+    /// text view's undo replaces.
+    struct UndoGroup {
+        var base: String
+        var after: String
+        var baseIds: [String]
+        var afterIds: [String]
+        var lo: Int
+        var hi: Int
+        var deliveries: Int
+        var epoch: Int
+
+        /// Grows the touched range by one edit applied to `after`.
+        mutating func extend(by e: CommittedEdit) {
+            let n = e.replacement.utf16.count
+            let newHi = max(hi, e.range.upperBound) + n - e.range.count
+            lo = min(lo, e.range.lowerBound)
+            hi = newHi
+        }
+        var delta: Int { after.utf16.count - base.utf16.count }
+        /// The editor's undo: the touched range back to the words it held.
+        func undoEdit(in text: String) -> CommittedEdit? {
+            let b = Array(base.utf16)
+            guard hi <= text.utf16.count, hi - delta <= b.count, lo <= hi - delta else { return nil }
+            return CommittedEdit(range: lo..<hi, replacement: String(decoding: b[lo..<(hi - delta)], as: UTF16.self),
+                                 act: .undo)
+        }
+        /// The editor's redo of it.
+        func redoEdit() -> CommittedEdit {
+            let a = Array(after.utf16)
+            return CommittedEdit(range: lo..<(hi - delta), replacement: String(decoding: a[lo..<hi], as: UTF16.self),
+                                 act: .redo)
+        }
+    }
+
     /// The editor side of a session: the text, its ids, the editor's own
-    /// undo and redo stacks (groups of whole texts, as NSUndoManager undoes
-    /// a group to the text before it), and the memory and model under test.
+    /// undo and redo stacks, and the memory and model under test.
     struct Session {
         var doc: Doc
         let held: Bool
         var memory = ParagraphEditIdentity.Memory()
         var model = EditIdentityModel()
-        var undoGroups: [(base: String, after: String, deliveries: Int, epoch: Int)] = []
-        var redoGroups: [(base: String, after: String, deliveries: Int, epoch: Int)] = []
+        var undoGroups: [UndoGroup] = []
+        var redoGroups: [UndoGroup] = []
         /// Bumped whenever the memory is reseeded (a fallback, a change
         /// outside the door, a fresh document): a group made within the
         /// current epoch, undone or redone in order, must never fall back.
@@ -421,6 +462,7 @@ extension EditIdentityGeneratedTests {
             guard problem == nil else { return nil }
             let startEpoch = epoch
             let beforeText = doc.text
+            let beforeIds = doc.paragraphs.map(\.id)
             var units = Array(beforeText.utf16)
             for e in edits {
                 guard e.range.lowerBound >= 0, e.range.upperBound <= units.count else { return nil }
@@ -428,6 +470,15 @@ extension EditIdentityGeneratedTests {
             }
             let afterText = String(decoding: units, as: UTF16.self)
             guard Array(afterText.utf16) == units else { return nil }   // never split a surrogate pair
+            // The editor's undo manager: a delivery joins the open typing
+            // group or starts a group, and the door is told when one starts.
+            let joins = group && coalesce && lastWasTyping && undoGroups.last.map {
+                $0.after == beforeText && $0.epoch == startEpoch
+            } == true
+            if group, !joins {
+                memory.noteUndoGroupBoundary()
+                model.noteUndoGroupBoundary()
+            }
             let modelResult = model.deliver(before: doc.paragraphs, beforeText: beforeText, edits: edits,
                                             afterText: afterText, heldBlanks: held)
             let got = ParagraphEditIdentity.choose(before: doc.paragraphs, beforeText: beforeText, edits: edits,
@@ -457,6 +508,13 @@ extension EditIdentityGeneratedTests {
                 doc = doc.advanced(to: afterText, by: outcome, held: held)
             case .failure(let reason):
                 failures[reason, default: 0] += 1
+                // Only an undo or redo the memory cannot vouch for may fall
+                // back, and only as stale.
+                if label != "undo" && label != "redo" {
+                    problem = "a \(label) delivery fell back (\(reason)): before=\(beforeText.debugDescription) edits=\(edits)"
+                } else if reason != .staleBaseline {
+                    problem = "an \(label) fell back as \(reason)"
+                }
                 // The door's fallback: fresh ids, and the memory reseeded.
                 let parsed = ParagraphParser.parse(afterText, preservesHeldBlankLines: held)
                 doc.text = afterText
@@ -473,12 +531,16 @@ extension EditIdentityGeneratedTests {
             if group, case .success = got { recordsInEpoch += 1 }
             if group {
                 redoGroups.removeAll()
-                if coalesce, lastWasTyping, let last = undoGroups.last, last.after == beforeText, last.epoch == startEpoch {
-                    undoGroups[undoGroups.count - 1].after = afterText
-                    undoGroups[undoGroups.count - 1].deliveries += 1
-                } else {
-                    undoGroups.append((beforeText, afterText, 1, startEpoch))
-                }
+                var g = joins ? undoGroups.removeLast()
+                    : UndoGroup(base: beforeText, after: beforeText, baseIds: beforeIds, afterIds: beforeIds,
+                                lo: edits[0].range.lowerBound, hi: edits[0].range.lowerBound,
+                                deliveries: 0, epoch: startEpoch)
+                for e in edits { g.extend(by: e) }
+                g.after = afterText
+                g.afterIds = doc.paragraphs.map(\.id)
+                g.deliveries += 1
+                undoGroups.append(g)
+                lastWasTyping = coalesce
             }
             return got
         }
@@ -489,7 +551,6 @@ extension EditIdentityGeneratedTests {
                 let piece = String(c)
                 deliver([CommittedEdit(range: at..<at, replacement: piece, act: .typing)], label: label,
                         coalesce: coalesce)
-                lastWasTyping = coalesce
                 at += piece.utf16.count
             }
         }
@@ -550,7 +611,8 @@ extension EditIdentityGeneratedTests {
             "pasteTwice", "emptyRetype@start", "emptyRetype@middle", "emptyRetype@end",
             "typeAtStartThenSplit@start", "typeAtStartThenSplit@middle", "typeAtStartThenSplit@end",
             "reseed keeping the undo stack", "reseed clearing the undo stack", "undo after reseed",
-            "release", "burstStart", "burstEnd", "undo within the memory",
+            "release", "burstStart", "burstEnd", "undo within the memory", "redo within the memory",
+            "cut of one paragraph", "cut of two paragraphs", "partial cut",
         ] + Act.allCases.flatMap { a in Position.allCases.map { "\(a.rawValue)@\($0.rawValue)" } }
         // Each shape at least `minimum` times (the rarest, two redos in a
         // row, runs about 18).
@@ -592,31 +654,33 @@ extension EditIdentityGeneratedTests {
             s.count("\(ordinary.rawValue)@\(position.rawValue)")
             let typing = ordinary == .type || ordinary == .deleteBack || ordinary == .return1
             for edits in deliveries { s.deliver(edits, label: "ordinary", coalesce: typing && roll(2) == 0) }
-            s.lastWasTyping = typing
         case .undo:
             let n = 1 + roll(3)
             var done = 0
             for _ in 0..<n {
                 guard let group = s.undoGroups.popLast() else { break }
-                let edit: CommittedEdit?
-                if group.after == s.doc.text {
-                    edit = diffEdit(from: group.after, to: group.base, act: .undo)
-                } else if let inverse = diffEdit(from: group.after, to: group.base, act: .undo),
-                          inverse.range.upperBound <= s.doc.text.utf16.count {
-                    edit = inverse   // the editor's stack outlived a change it never saw
-                    s.count("undo after reseed")
-                } else {
-                    edit = nil
-                }
                 s.redoGroups.append(group)
-                guard let edit else { continue }
+                // The editor's stack may have outlived a change it never saw.
+                guard let edit = group.undoEdit(in: s.doc.text) else { continue }
+                if group.after != s.doc.text { s.count("undo after reseed") }
                 if group.deliveries > 1 { s.count("undo of a coalesced run") }
                 let mustReturn = group.epoch == s.epoch && group.after == s.doc.text && s.recordsInEpoch < 200
                 let result = s.deliver([edit], label: "undo", group: false)
-                if mustReturn, case .failure(let reason)? = result {
-                    s.problem = "an undo within the memory fell back (\(reason))"
+                if mustReturn {
+                    // The truth: the ids the paragraphs had when the group began.
+                    switch result {
+                    case .success(let outcome)?:
+                        let ids = outcome.slots.compactMap { slot -> String? in
+                            switch slot { case .kept(let id), .returned(let id): return id; case .new: return nil }
+                        }
+                        if ids != group.baseIds {
+                            s.problem = "an undo returned \(ids), but the group began from \(group.baseIds)"
+                        }
+                    case .failure(let reason)?: s.problem = "an undo within the memory fell back (\(reason))"
+                    case nil: break
+                    }
+                    s.count("undo within the memory")
                 }
-                if mustReturn { s.count("undo within the memory") }
                 s.lastWasTyping = false
                 done += 1
             }
@@ -627,25 +691,50 @@ extension EditIdentityGeneratedTests {
             for _ in 0..<n {
                 guard let group = s.redoGroups.popLast() else { break }
                 s.undoGroups.append(group)
-                guard group.base == s.doc.text, let edit = diffEdit(from: group.base, to: group.after, act: .redo)
-                else { continue }
+                guard group.base == s.doc.text else { continue }
                 let mustReturn = group.epoch == s.epoch && s.recordsInEpoch < 200
-                let result = s.deliver([edit], label: "redo", group: false)
-                if mustReturn, case .failure(let reason)? = result {
-                    s.problem = "a redo within the memory fell back (\(reason))"
+                let result = s.deliver([group.redoEdit()], label: "redo", group: false)
+                if mustReturn {
+                    switch result {
+                    case .success(let outcome)?:
+                        let ids = outcome.slots.compactMap { slot -> String? in
+                            switch slot { case .kept(let id), .returned(let id): return id; case .new: return nil }
+                        }
+                        if ids != group.afterIds {
+                            s.problem = "a redo returned \(ids), but the group left \(group.afterIds)"
+                        }
+                    case .failure(let reason)?: s.problem = "a redo within the memory fell back (\(reason))"
+                    case nil: break
+                    }
+                    s.count("redo within the memory")
                 }
                 done += 1
             }
             if done > 0 { s.count("redo×\(done)") }
         case .cutPaste, .pasteTwice:
-            // Cut a whole paragraph with the blank line after it (or before
-            // it, for the last), maybe edit elsewhere, then paste it.
+            // Cut one whole paragraph with the blank line after it (or before
+            // it, for the last), two whole paragraphs, or part of one or two;
+            // maybe edit elsewhere; then paste it.
             let r = ranges[p]
             let units = Array(s.doc.text.utf16)
             let cutRange: Range<Int>
-            if p + 1 < ranges.count { cutRange = r.lowerBound..<ranges[p + 1].lowerBound }
-            else if p > 0 { cutRange = ranges[p - 1].upperBound..<r.upperBound }
-            else { return }
+            switch roll(4) {
+            case 0 where p + 2 < ranges.count:
+                cutRange = r.lowerBound..<ranges[p + 2].lowerBound
+                s.count("cut of two paragraphs")
+            case 1 where p + 1 < ranges.count:
+                let from = characterBoundary(in: s.doc.text, near: r.lowerBound + r.count / 2)
+                let next = ranges[p + 1]
+                let to = roll(2) == 0 ? r.upperBound : characterBoundary(in: s.doc.text, near: next.lowerBound + next.count / 2)
+                guard from < to else { return }
+                cutRange = from..<to
+                s.count("partial cut")
+            default:
+                if p + 1 < ranges.count { cutRange = r.lowerBound..<ranges[p + 1].lowerBound }
+                else if p > 0 { cutRange = ranges[p - 1].upperBound..<r.upperBound }
+                else { return }
+                s.count("cut of one paragraph")
+            }
             let clip = String(decoding: units[cutRange], as: UTF16.self)
             let token = "cut-\(s.deliveries)"
             s.deliver([CommittedEdit(range: cutRange, replacement: "", act: .cut(token: token))], label: "cut")

@@ -41,17 +41,21 @@ import Foundation
 /// 7. All edits `.inPlace` and the paragraph count unchanged → positional.
 ///    DECIDED: with a changed count `.inPlace` follows 1–6.
 /// The facts a range does not carry, on tags:
-/// 8. Undo/redo. The model keeps every state a delivery left (its units and
-///    its paragraphs' ids, so its tags), newest last, at most
-///    `Memory.undoRecordLimit` deliveries back. An undo restores the tags of
-///    the newest earlier state whose units equal the undone text, and the
-///    state it undid becomes the redo; a redo restores the tags of the state
-///    the last undo left; with no such state, `.staleBaseline`. An ordinary
+/// 8. Undo/redo. The model keeps every state a delivery left (its units,
+///    each unit's identity, and its paragraphs' ids), newest last, at most
+///    `Memory.undoRecordLimit` deliveries back, and marks the state each undo
+///    group began at (`noteUndoGroupBoundary`; an undo or redo closes the
+///    group). An undo restores the newest group's base state, only if it
+///    gives that state's words and leaves every unit outside its range the
+///    very unit the base holds there (it takes back what the group did,
+///    where the group did it); the state it undid becomes the redo, which a
+///    redo restores on the same terms; otherwise `.staleBaseline`. An ordinary
 ///    delivery clears redo. Slots are that state's ids (`.returned` for ids
 ///    not in `before`); a before id gone is absorbed into the paragraph its
 ///    units now stand in; there are no splits; an undo or redo ends the
 ///    burst. A delivery mixing undo or redo with other acts is
-///    `.unsupportedAct`.
+///    `.unsupportedAct`. An undo or redo that puts a parked cut paragraph
+///    (9) back on the page unparks it.
 /// 9. Cut. A delivery that is one `.cut(token:)` edit parks, under the
 ///    token, the ids and texts of the paragraphs whose units it removed
 ///    entirely. The first delivery with a `.paste(token:)` edit of that
@@ -74,7 +78,9 @@ import Foundation
 ///    from keystroke to keystroke (b3 typed in one burst), and gives way only
 ///    to a paragraph holding the same id's pre-burst units (b4).
 /// 12. A failed delivery and `reseed` forget all of 8–11; so does a delivery
-///    whose text or ids are not the state the last one left.
+///    whose text or ids are not the state the last one left (stricter than
+///    `choose`, which sees only length, count and the last window; the
+///    generator always reseeds, so the two never meet there).
 struct EditIdentityModel {
     typealias Paragraph = ParagraphEditIdentity.Paragraph
     typealias Outcome = ParagraphEditIdentity.Outcome
@@ -85,6 +91,11 @@ struct EditIdentityModel {
         /// The paragraphs' ids; nil for one minted after this state was
         /// left (filled from the next delivery's `before`).
         var ids: [String?]
+        /// Each unit's identity: a number given when the unit was inserted
+        /// and kept while it stands (an undo puts the base's units back).
+        var serials: [Int]
+        /// The state an undo group began at.
+        var isBase = false
     }
     struct Tag: Equatable {
         var id: String
@@ -96,6 +107,9 @@ struct EditIdentityModel {
     var cuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
     var held: (id: String, position: Int)?
     var burstTyped: [Bool]?
+    var nextSerial = 0
+    /// The next delivery starts an undo group.
+    var boundaryPending = true
 
     // MARK: - the Task 1 surface: one delivery, no memory
 
@@ -112,6 +126,11 @@ struct EditIdentityModel {
     mutating func noteBurstStart(text: String) { burstTyped = [Bool](repeating: false, count: text.utf16.count) }
     mutating func noteBurstEnd() { burstTyped = nil }
     mutating func release() { held = nil }
+    mutating func noteUndoGroupBoundary() { boundaryPending = true }
+    private mutating func fresh(_ n: Int) -> [Int] {
+        defer { nextSerial += n }
+        return Array(nextSerial..<(nextSerial + n))
+    }
 
     // MARK: - one delivery
 
@@ -136,6 +155,9 @@ struct EditIdentityModel {
                 self = EditIdentityModel()
             }
         }
+        // A held line is ended by the very next delivery, whatever it is.
+        let parked = held
+        held = nil
         // `before` must be the paragraphs the parser reads in the text, word
         // for word and in order, each id once.
         let beforeTexts = ParagraphParser.parse(beforeText, preservesHeldBlankLines: heldBlanks).map(\.text)
@@ -156,11 +178,13 @@ struct EditIdentityModel {
             burstTyped = nil
         }
         if let flags = burstTyped, flags.count != units.count { burstTyped = nil }
-        if history.isEmpty { history = [State(units: units, ids: beforeIds)] }
+        if history.isEmpty { history = [State(units: units, ids: beforeIds, serials: fresh(units.count))] }
+        var serials = history[history.count - 1].serials
         let bursting = burstTyped != nil
-        let parked = held
-        held = nil
         let inBefore = Set(beforeIds)
+        // Units left alone at either end: before the first edit's start, and
+        // after the end of the edit that reaches nearest the text's end.
+        var untouchedHead = units.count, untouchedTail = units.count
 
         var tags = [Tag?](repeating: nil, count: units.count)
         for (k, r) in beforeRanges.enumerated() {
@@ -206,7 +230,10 @@ struct EditIdentityModel {
                     }
                 }
             }
+            untouchedHead = min(untouchedHead, edit.range.lowerBound)
+            untouchedTail = min(untouchedTail, units.count - edit.range.upperBound)
             units.replaceSubrange(edit.range, with: inserted)
+            serials.replaceSubrange(edit.range, with: fresh(inserted.count))
             tags.replaceSubrange(edit.range, with: insertedTags)
             flags?.replaceSubrange(edit.range, with: [Bool](repeating: true, count: inserted.count))
         }
@@ -215,20 +242,35 @@ struct EditIdentityModel {
         guard let afterRanges = Self.locate(afterTexts, in: units) else { return .failure(.parserDisagrees) }
 
         if undoing || redoing {
+            // The undo (redo) must give the words of the state it goes back
+            // (forward) to, and leave every unit outside its range the very
+            // unit that state holds there: it takes back what the group did,
+            // where the group did it.
+            let current = history[history.count - 1]
+            func takesBack(_ target: State) -> Bool {
+                let n = current.serials.count, m = target.serials.count
+                return target.units == units
+                    && untouchedHead <= m && untouchedTail <= m - untouchedHead
+                    && current.serials[..<untouchedHead] == target.serials[..<untouchedHead]
+                    && current.serials[(n - untouchedTail)...] == target.serials[(m - untouchedTail)...]
+            }
             let restored: State
             if undoing {
-                guard history.count >= 2,
-                      let k = history.indices.dropLast().last(where: { history[$0].units == units })
-                else { return .failure(.staleBaseline) }
-                restored = history[k]
-                redo.append(history.last!)
-                history.removeSubrange((k + 1)...)
+                guard let b = history.indices.dropLast().last(where: { history[$0].isBase }),
+                      takesBack(history[b]) else { return .failure(.staleBaseline) }
+                restored = history[b]
+                redo.append(current)
+                history.removeSubrange((b + 1)...)
             } else {
-                guard let top = redo.last, top.units == units else { return .failure(.staleBaseline) }
-                restored = top
+                guard let target = redo.last, takesBack(target) else { return .failure(.staleBaseline) }
+                restored = target
                 redo.removeLast()
-                history.append(top)
+                history[history.count - 1].isBase = true
+                var next = target
+                next.isBase = false
+                history.append(next)
             }
+            boundaryPending = true
             let ids = restored.ids.compactMap { $0 }
             guard ids.count == afterRanges.count, Set(ids).count == ids.count else { return .failure(.staleBaseline) }
             var absorbed: [ParagraphEditIdentity.Join] = []
@@ -236,6 +278,14 @@ struct EditIdentityModel {
                 guard let j = afterRanges.firstIndex(where: { r in tags[r].contains { $0?.id == id } }) else { continue }
                 absorbed.append(.init(from: id, into: ids[j]))
             }
+            // An undo or redo that puts a cut paragraph back on the page
+            // ends its marker.
+            var keptCuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
+            for cut in cuts {
+                let left = cut.paragraphs.filter { !ids.contains($0.id) }
+                if !left.isEmpty { keptCuts.append((token: cut.token, paragraphs: left)) }
+            }
+            cuts = keptCuts
             trim()
             return .success(Outcome(slots: ids.map { inBefore.contains($0) ? .kept($0) : .returned($0) },
                                     absorbed: absorbed, split: []))
@@ -244,7 +294,8 @@ struct EditIdentityModel {
         burstTyped = flags
         func leave(_ ids: [String?], _ outcome: Outcome) -> Result<Outcome, Reason> {
             redo.removeAll()
-            history.append(State(units: units, ids: ids))
+            if boundaryPending { history[history.count - 1].isBase = true; boundaryPending = false }
+            history.append(State(units: units, ids: ids, serials: serials))
             trim()
             return .success(outcome)
         }
@@ -291,8 +342,13 @@ struct EditIdentityModel {
                 let whole = beforeRanges.indices.filter {
                     beforeRanges[$0].lowerBound >= r.lowerBound && beforeRanges[$0].upperBound <= r.upperBound
                 }
-                if !whole.isEmpty { cuts.append((token, whole.map { (before[$0].id, before[$0].text) })) }
+                let parkedUnits = whole.reduce(0) { $0 + before[$1].text.utf16.count }
+                if !whole.isEmpty, parkedUnits <= ParagraphEditIdentity.Memory.cutUnitLimit {
+                    cuts.append((token, whole.map { (before[$0].id, before[$0].text) }))
+                }
                 if cuts.count > ParagraphEditIdentity.Memory.cutLimit { cuts.removeFirst() }
+                while cuts.reduce(0, { $0 + $1.paragraphs.reduce(0) { $0 + $1.text.utf16.count } })
+                        > ParagraphEditIdentity.Memory.cutUnitLimit { cuts.removeFirst() }
             }
             if edits[0].act == .typing, edits[0].replacement.isEmpty,
                let k = beforeRanges.firstIndex(of: r), !taken.contains(before[k].id) {

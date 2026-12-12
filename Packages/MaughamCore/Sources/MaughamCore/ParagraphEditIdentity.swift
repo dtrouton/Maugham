@@ -104,10 +104,12 @@ public enum ParagraphEditIdentity {
     ///
     /// Bounds, and what happens past them (never a wrong choice): undo keeps
     /// at most `undoRecordLimit` deliveries and `undoUnitLimit` stored units
-    /// and ids (oldest dropped first; an undo reaching past them finds no
-    /// state and falls back with `.staleBaseline`); redo keeps at most
-    /// `redoLimit` groups (oldest dropped, same fallback); at most
-    /// `cutLimit` cut markers (oldest dropped: its paste is a copy); a burst
+    /// and ids, dropping the oldest whole groups (a group that loses its
+    /// first record is dropped entire, and one still open is broken: its
+    /// undo falls back with `.staleBaseline`); redo keeps at most
+    /// `redoLimit` groups and `undoUnitLimit` units (oldest dropped, same
+    /// fallback); cut markers at most `cutLimit` tokens and `cutUnitLimit`
+    /// units of paragraph text (oldest dropped: its paste is a copy); a burst
     /// tracks at most `burstRangeLimit` typed runs, past which every delivery
     /// of that burst falls back with `.staleBaseline` until `noteBurstEnd()`
     /// or `reseed`.
@@ -115,8 +117,12 @@ public enum ParagraphEditIdentity {
     /// Every fact below is dropped by `reseed` and by a `choose` that fails
     /// (the caller then reseeds from the fallback's answer). A merge or
     /// `applyExternalText` changes the text outside the door, so the caller
-    /// reseeds after it; if it forgets, the length/count check at the next
-    /// `choose` drops everything. A crash loses the memory (it is not
+    /// MUST reseed after it. If it forgets, the next `choose` notices only a
+    /// change of length or paragraph count, or one touching the window the
+    /// last delivery re-split, and then drops everything; an equal-length
+    /// change elsewhere goes unseen (identity outside the patches the memory
+    /// holds is never read from it, so what it then returns is still the
+    /// ids those patches had). A crash loses the memory (it is not
     /// persisted): the next session starts from `init()`, so an undo of a
     /// pre-crash edit falls back.
     public struct Memory: Sendable {
@@ -131,15 +137,19 @@ public enum ParagraphEditIdentity {
         public static let undoUnitLimit = 1_000_000
         public static let redoLimit = 256
         public static let cutLimit = 16
+        public static let cutUnitLimit = 100_000
         public static let burstRangeLimit = 4096
 
         /// Freshness. Created and replaced by every `choose` that succeeds
-        /// (the text length and paragraph count it left) and by `reseed`
-        /// (the count only). Read at the start of the next `choose`: a
-        /// mismatch means the text changed outside the door with no `reseed`,
-        /// and everything is dropped.
+        /// with edits (the text length and paragraph count it left, and the
+        /// window it re-split, as units at their offset) and by `reseed` (the
+        /// count only). Read at the start of the next `choose`: a mismatch
+        /// means the text changed outside the door with no `reseed`, and
+        /// everything is dropped. It cannot see an equal-length change
+        /// outside that window (see above).
         var expectedLength: Int?
         var expectedCount: Int?
+        var expectedWindow: (lo: Int, units: [UInt16])?
 
         /// One delivery as the inverse needs it: in the text, `removedUnits`
         /// at `textLo` became `insertedUnitCount` units; in the paragraph
@@ -151,18 +161,33 @@ public enum ParagraphEditIdentity {
             var idLo: Int
             var removedIds: [String]
             var insertedIdCount: Int
+            /// The first record of an undo group (set by `pushUndo`).
+            var startsGroup = false
             var size: Int { removedUnits.count + removedIds.count }
         }
 
-        /// Undo memory. Created: a `Record` per successful ordinary delivery
-        /// (and one per redo, standing for the redone group). Ended: an undo
-        /// that returns to the state before the newest k records moves them
-        /// to `redo` as one group; the bounds drop the oldest; `reseed` and a
-        /// failed `choose` drop all. An undo whose text is no state these
-        /// records lead back to (after `applyExternalText(preserveUndoStack:)`,
-        /// past the bounds, part of a group) falls back with `.staleBaseline`.
+        /// Undo memory, in groups as the editor's undo manager groups its
+        /// actions. Created: a `Record` per successful ordinary delivery,
+        /// joining the open group, or starting one after
+        /// `noteUndoGroupBoundary()` (and one per redo, a group of its own).
+        /// Ended: an undo takes back exactly the newest group, and only if
+        /// its range lies inside the patch that group made and its result is
+        /// the text the group began from (else `.staleBaseline`: the report
+        /// describes no edit that was made); the group moves to `redo`. The
+        /// bounds drop the oldest whole groups; `reseed` and a failed
+        /// `choose` drop all. An undo of a text no group leads back to
+        /// (after `applyExternalText(preserveUndoStack:)`, past the bounds)
+        /// falls back with `.staleBaseline`.
         var undo: [Record] = []
         var undoSize = 0
+        /// Whether the newest group is still open (the next record joins
+        /// it). Closed by `noteUndoGroupBoundary()`, by an undo or redo, and
+        /// at `init`.
+        var groupOpen = false
+        /// The open group lost records to the bounds: its undo cannot be
+        /// told, so it falls back, and its later records are not kept.
+        /// Ended when the next group starts.
+        var groupBroken = false
 
         /// A group an undo took back: from `before` (the text at `textLo`
         /// and the ids at `idLo` now) to `after` (as they stood before the
@@ -177,8 +202,10 @@ public enum ParagraphEditIdentity {
             var idLo: Int
             var beforeIds: [String]
             var afterIds: [String]
+            var size: Int { before.count + after.count + beforeIds.count + afterIds.count }
         }
         var redo: [RedoEntry] = []
+        var redoSize = 0
 
         /// Cut markers: the paragraphs a cut wholly removed, by its one-use
         /// token. Created by `noteCut` (which `choose` calls for a delivery
@@ -186,13 +213,17 @@ public enum ParagraphEditIdentity {
         /// with a `.paste(token:)` edit of that token, matched or not (a
         /// second paste is a copy); by `cutLimit` (oldest first); by
         /// `reseed`; by a failed `choose`. Other deliveries leave it alone,
-        /// so a cut, then typing elsewhere, then the paste still moves. A
+        /// so a cut, then typing elsewhere, then the paste still moves. An
+        /// undo or redo that puts a marked paragraph back on the page ends
+        /// its marker (the cut is undone; the clipboard now holds a copy), so
+        /// deleting it again and pasting makes a copy. A
         /// token paste over a selection: each pasted paragraph a marker
         /// matches comes back as the cut paragraph; the replaced paragraph
         /// survives only in a pasted paragraph no marker matched before the
         /// replacement's first break, and otherwise, its words gone, is
         /// removed.
         var cuts: [(token: String, paragraphs: [Paragraph])] = []
+        var cutUnits: Int { cuts.reduce(0) { $0 + $1.paragraphs.reduce(0) { $0 + $1.text.utf16.count } } }
 
         /// The held emptied line: the paragraph a single Backspace/Delete
         /// emptied in place (the edit removed exactly its text), held at the
@@ -272,8 +303,10 @@ public enum ParagraphEditIdentity {
         public mutating func noteCut(token: String, paragraphs: [Paragraph]) {
             cuts.removeAll { $0.token == token }
             guard !paragraphs.isEmpty else { return }
+            guard paragraphs.reduce(0, { $0 + $1.text.utf16.count }) <= Self.cutUnitLimit else { return }
             cuts.append((token, paragraphs))
             if cuts.count > Self.cutLimit { cuts.removeFirst(cuts.count - Self.cutLimit) }
+            while cutUnits > Self.cutUnitLimit { cuts.removeFirst() }
         }
 
         /// Marks every character of `text` (the text before the burst's
@@ -285,6 +318,17 @@ public enum ParagraphEditIdentity {
         /// Ends the burst record (the settle).
         public mutating func noteBurstEnd() {
             burst = nil
+        }
+
+        /// Says the next delivery starts a new undo group. Task 4's door
+        /// calls it where the editor's undo manager begins a new undoable
+        /// action for the text: a typing run the text view coalesces stays
+        /// one group (no call between its keystrokes); a paste, a cut, a
+        /// drop, a break in coalescing each start one. Records delivered
+        /// between two calls form one group, and an undo takes back exactly
+        /// one group. An undo or redo closes the group by itself.
+        public mutating func noteUndoGroupBoundary() {
+            groupOpen = false
         }
 
         /// Lets go of a held emptied line.
@@ -301,16 +345,41 @@ public enum ParagraphEditIdentity {
             return cuts.remove(at: i).paragraphs
         }
 
-        mutating func pushUndo(_ record: Record) {
+        mutating func pushUndo(_ r: Record) {
+            var record = r
+            record.startsGroup = !groupOpen
+            groupOpen = true
+            if record.startsGroup { groupBroken = false }
+            guard !groupBroken else { return }
             guard record.size <= Self.undoUnitLimit else {
-                undo.removeAll()
-                undoSize = 0
+                // Too big to keep: the group it belongs to cannot be undone
+                // by records. Its earlier records go too.
+                if !record.startsGroup {
+                    while let last = undo.popLast() {
+                        undoSize -= last.size
+                        if last.startsGroup { break }
+                    }
+                }
+                groupBroken = true
                 return
             }
             undo.append(record)
             undoSize += record.size
+            guard undo.count > Self.undoRecordLimit || undoSize > Self.undoUnitLimit else { return }
             while undo.count > Self.undoRecordLimit || undoSize > Self.undoUnitLimit {
                 undoSize -= undo.removeFirst().size
+            }
+            // Never keep part of a group: one that lost its first record goes
+            // whole, and if that was the open one, it is broken.
+            while let first = undo.first, !first.startsGroup { undoSize -= undo.removeFirst().size }
+            if undo.isEmpty { groupBroken = true }
+        }
+
+        mutating func pushRedo(_ entry: RedoEntry) {
+            redo.append(entry)
+            redoSize += entry.size
+            while redo.count > Self.redoLimit || redoSize > Self.undoUnitLimit {
+                redoSize -= redo.removeFirst().size
             }
         }
 
@@ -340,8 +409,9 @@ public enum ParagraphEditIdentity {
     /// is `.inPlace` and the count is unchanged, identity is positional.
     /// Several edits in one delivery compose in order, and the text is
     /// re-split once. `memory` adds what the range cannot carry: an undo or
-    /// redo returns the paragraphs of the state it restores (`.returned` for
-    /// those not in `before`); a paste of a cut brings back what it cut; a
+    /// redo returns the paragraphs of the state its undo group began at
+    /// (`.returned` for those not in `before`), groups being as the caller
+    /// marks them with `noteUndoGroupBoundary()`; a paste of a cut brings back what it cut; a
     /// line emptied and retyped returns; characters typed in a burst give way
     /// to the paragraph's earlier ones at a split. A replacement inherits
     /// the first paragraph it replaces only up to its own first paragraph
@@ -352,8 +422,8 @@ public enum ParagraphEditIdentity {
     /// the span scan and that check are O(document) per delivery (unit by
     /// unit, no allocation per paragraph); a caller whose cost test needs
     /// less may pass cached spans (a parameter to add then). All identity
-    /// work scales with the edited window (an undo also with the records it
-    /// walks back through).
+    /// work scales with the edited window (an undo also with the records of
+    /// the one group it takes back).
     public static func choose(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
                               afterText: String, preservesHeldBlankLines: Bool,
                               memory: inout Memory) -> Result<Outcome, IdentityFallback.Reason> {
@@ -407,6 +477,11 @@ public enum ParagraphEditIdentity {
         let new = Array(afterText.utf16)
         if let length = memory.expectedLength, length != old.count { memory.dropAll() }
         if let count = memory.expectedCount, count != before.count { memory.dropAll() }
+        if let w = memory.expectedWindow, !sameUnits(old, w.lo, w.units, 0, w.units.count) { memory.dropAll() }
+        // Ended by the very next delivery, whatever it is (even one with no
+        // edits, or one that falls back).
+        let heldLine = memory.held
+        memory.held = nil
         let spans = ParagraphSpans.spans(old, in: 0..<old.count, preservesHeldBlankLines: heldBlanks, makingText: false)
         guard spans.count == before.count,
               zip(spans, before).allSatisfy({ ParagraphSpans.spanText(old, $0.range, equals: $1.text) }),
@@ -425,8 +500,6 @@ public enum ParagraphEditIdentity {
         if let burst = memory.burst, burst.length != old.count { memory.burst = nil }
         if memory.burst?.overflowed == true { return .failure(.staleBaseline) }
         let bursting = memory.burst != nil
-        let heldLine = memory.held
-        memory.held = nil
 
         var foreign: [String] = []
         func foreignCode(_ id: String) -> Int32 {
@@ -538,7 +611,7 @@ public enum ParagraphEditIdentity {
         if undoing || redoing {
             return undoOrRedo(undoing: undoing, before: before, old: old, edit: (bLo, bHi - bLo, region),
                               pieces: pieces.count, prefix: prefix, suffix: suffix, windowIndices: windowIndices,
-                              holds: holds, newCount: new.count, memory: &memory)
+                              holds: holds, newCount: new.count, window: (lo, window), memory: &memory)
         }
 
         let record = Memory.Record(textLo: bLo, removedUnits: Array(old[bLo..<bHi]), insertedUnitCount: region.count,
@@ -546,6 +619,7 @@ public enum ParagraphEditIdentity {
                                    insertedIdCount: pieces.count)
         func remember(_ outcome: Outcome) -> Result<Outcome, IdentityFallback.Reason> {
             memory.redo.removeAll()
+            memory.redoSize = 0
             memory.pushUndo(record)
             if var burst = memory.burst {
                 for edit in edits { burst.apply(edit.range, insertedCount: edit.replacement.utf16.count) }
@@ -555,6 +629,7 @@ public enum ParagraphEditIdentity {
             }
             memory.expectedLength = new.count
             memory.expectedCount = outcome.slots.count
+            memory.expectedWindow = (lo, window)
             return .success(outcome)
         }
 
@@ -618,44 +693,37 @@ public enum ParagraphEditIdentity {
         return remember(Outcome(slots: slots, absorbed: absorbed, split: split))
     }
 
-    /// An undo returns the paragraphs of the state before the newest records
-    /// whose inverse it is; a redo returns those of the group the last undo
-    /// took back. Anything else is a text no delivery left: `.staleBaseline`.
+    /// An undo returns the paragraphs of the state its group began at; a
+    /// redo returns those of the group the last undo took back. Either must
+    /// stand inside the patch it takes back and give that patch's text, or
+    /// the report describes no edit that was made: `.staleBaseline`.
     private static func undoOrRedo(undoing: Bool, before: [Paragraph], old: [UInt16],
                                    edit: (lo: Int, length: Int, units: [UInt16]),
                                    pieces: Int, prefix: Int, suffix: Int, windowIndices: ClosedRange<Int>?,
-                                   holds: [Set<Int32>], newCount: Int,
+                                   holds: [Set<Int32>], newCount: Int, window: (lo: Int, units: [UInt16]),
                                    memory: inout Memory) -> Result<Outcome, IdentityFallback.Reason> {
         let currentIds = before.map(\.id)
+        func inside(_ lo: Int, _ count: Int) -> Bool { lo <= edit.lo && edit.lo + edit.length <= lo + count }
         var ids: [String]
-        var changed: Range<Int>   // the indices in `before` the restored order replaced
         if undoing {
-            var found: (k: Int, text: Restored<UInt16>, order: Restored<String>)?
-            for k in stride(from: 1, through: memory.undo.count, by: 1) {
-                let records = memory.undo.suffix(k)
-                guard let text = Restored(records.map { ($0.textLo, $0.removedUnits, $0.insertedUnitCount) },
-                                          current: old),
-                      samePatch(old, (text.lo, text.currentCount, text.base), edit)
-                else { continue }
-                guard let order = Restored(records.map { ($0.idLo, $0.removedIds, $0.insertedIdCount) },
-                                           current: currentIds)
-                else { return .failure(.staleBaseline) }
-                found = (k, text, order)
-                break
+            guard !memory.groupBroken, let start = memory.undo.lastIndex(where: \.startsGroup) else {
+                return .failure(.staleBaseline)
             }
-            guard let found else { return .failure(.staleBaseline) }
-            ids = Array(currentIds[0..<found.order.lo]) + found.order.base
-                + Array(currentIds[(found.order.lo + found.order.currentCount)...])
-            changed = found.order.lo..<(found.order.lo + found.order.currentCount)
-            memory.popUndo(found.k)
-            memory.redo.append(Memory.RedoEntry(
-                textLo: found.text.lo, before: found.text.base,
-                after: Array(old[found.text.lo..<(found.text.lo + found.text.currentCount)]),
-                idLo: found.order.lo, beforeIds: found.order.base,
-                afterIds: Array(currentIds[found.order.lo..<(found.order.lo + found.order.currentCount)])))
-            if memory.redo.count > Memory.redoLimit { memory.redo.removeFirst(memory.redo.count - Memory.redoLimit) }
+            let records = memory.undo[start...]
+            guard let text = Restored(records.map { ($0.textLo, $0.removedUnits, $0.insertedUnitCount) }, current: old),
+                  inside(text.lo, text.currentCount),
+                  samePatch(old, (text.lo, text.currentCount, text.base), edit),
+                  let order = Restored(records.map { ($0.idLo, $0.removedIds, $0.insertedIdCount) }, current: currentIds)
+            else { return .failure(.staleBaseline) }
+            ids = Array(currentIds[0..<order.lo]) + order.base + Array(currentIds[(order.lo + order.currentCount)...])
+            memory.popUndo(records.count)
+            memory.pushRedo(Memory.RedoEntry(
+                textLo: text.lo, before: text.base, after: Array(old[text.lo..<(text.lo + text.currentCount)]),
+                idLo: order.lo, beforeIds: order.base,
+                afterIds: Array(currentIds[order.lo..<(order.lo + order.currentCount)])))
         } else {
             guard let entry = memory.redo.last,
+                  inside(entry.textLo, entry.before.count),
                   entry.textLo + entry.before.count <= old.count,
                   sameUnits(old, entry.textLo, entry.before, 0, entry.before.count),
                   entry.idLo + entry.beforeIds.count <= currentIds.count,
@@ -664,8 +732,9 @@ public enum ParagraphEditIdentity {
             else { return .failure(.staleBaseline) }
             ids = Array(currentIds[0..<entry.idLo]) + entry.afterIds
                 + Array(currentIds[(entry.idLo + entry.beforeIds.count)...])
-            changed = entry.idLo..<(entry.idLo + entry.beforeIds.count)
             memory.redo.removeLast()
+            memory.redoSize -= entry.size
+            memory.groupOpen = false
             memory.pushUndo(Memory.Record(textLo: entry.textLo, removedUnits: entry.before,
                                           insertedUnitCount: entry.after.count, idLo: entry.idLo,
                                           removedIds: entry.beforeIds, insertedIdCount: entry.afterIds.count))
@@ -674,24 +743,27 @@ public enum ParagraphEditIdentity {
         let beforeSet = Set(currentIds)
         let afterSet = Set(ids)
         let slots: [Slot] = ids.map { beforeSet.contains($0) ? .kept($0) : .returned($0) }
-        // A paragraph that leaves gives way to the one its words now stand
-        // in: inside the window, the piece holding its units; outside it,
-        // where nothing moved, the paragraph at its own place.
+        // A paragraph that leaves gives way to the piece its words now stand
+        // in. The undo stands inside its patch, so only paragraphs in the
+        // window can leave.
         var absorbed: [Join] = []
-        let lookedAt = Set(changed).union(windowIndices.map { Set($0) } ?? [])
-        for k in lookedAt.sorted() where !afterSet.contains(before[k].id) {
-            if let windowIndices, windowIndices.contains(k) {
+        if let windowIndices {
+            for k in windowIndices where !afterSet.contains(before[k].id) {
                 guard let j = holds.firstIndex(where: { $0.contains(Int32(k)) }) else { continue }
                 absorbed.append(Join(from: before[k].id, into: ids[prefix + j]))
-            } else {
-                let at = k < prefix ? k : k - before.count + ids.count
-                absorbed.append(Join(from: before[k].id, into: ids[at]))
             }
         }
+        // A cut paragraph back on the page: its marker ends.
+        memory.cuts = memory.cuts.compactMap { cut in
+            let left = cut.paragraphs.filter { !afterSet.contains($0.id) }
+            return left.isEmpty ? nil : (cut.token, left)
+        }
+        memory.groupOpen = false
         memory.held = nil
         memory.burst = nil
         memory.expectedLength = newCount
         memory.expectedCount = ids.count
+        memory.expectedWindow = window
         return .success(Outcome(slots: slots, absorbed: absorbed, split: []))
     }
 

@@ -306,6 +306,10 @@ extension ParagraphEditIdentityTests {
         var run: Run
         var memory = ParagraphEditIdentity.Memory()
         var results: [Result<ParagraphEditIdentity.Outcome, IdentityFallback.Reason>] = []
+        /// While set, deliveries join the open undo group (a coalesced
+        /// typing run); otherwise each ordinary delivery starts its own, as
+        /// the editor's undo manager would tell the door.
+        var coalescing = false
 
         init(_ paragraphs: [String], held: Bool = false) {
             run = Run(paragraphs, held: held)
@@ -319,6 +323,9 @@ extension ParagraphEditIdentityTests {
             var units = Array(run.text.utf16)
             for e in edits { units.replaceSubrange(e.range, with: Array(e.replacement.utf16)) }
             let after = String(decoding: units, as: UTF16.self)
+            if !coalescing, !edits.contains(where: { $0.act == .undo || $0.act == .redo }) {
+                memory.noteUndoGroupBoundary()
+            }
             let result = ParagraphEditIdentity.choose(before: run.paragraphs, beforeText: run.text, edits: edits,
                                                       afterText: after, preservesHeldBlankLines: run.held,
                                                       memory: &memory)
@@ -430,6 +437,8 @@ extension ParagraphEditIdentityTests {
         var r = MemoryRun(Self.prose)
         let start = r.text
         var at = r.offset(of: "eight.", end: true)
+        r.memory.noteUndoGroupBoundary()
+        r.coalescing = true
         for c in " and more\n\nTail." { r.edit(at..<at, String(c)); at += String(c).utf16.count }
         XCTAssertEqual(r.labels, ["1", "2", "new", "3", "4", "5"])
         let edit = EditIdentityGeneratedTests.diffEdit(from: r.text, to: start, act: .undo)!
@@ -627,16 +636,18 @@ extension ParagraphEditIdentityTests {
     // The undo bound: an undo reaching past the oldest record kept falls
     // back; one within it returns.
     func test_anUndoPastTheBoundFallsBackAndOneWithinItReturns() {
+        // One keystroke per group, five more groups than the bound keeps:
+        // each of the newest `limit` groups undoes; the one before falls back.
         let limit = ParagraphEditIdentity.Memory.undoRecordLimit
         var r = MemoryRun(Self.prose)
-        let start = r.text
         var at = r.offset(of: "eight.", end: true)
-        var states: [String] = []
-        for _ in 0..<(limit + 5) { states.append(r.text); r.edit(at..<at, "z"); at += 1 }
-        var within = r
-        within.undo(to: states[states.count - 10])
-        XCTAssertNoThrow(try within.results.last!.get())
-        XCTAssertEqual(r.undo(to: start), .failure(.staleBaseline))
+        for _ in 0..<(limit + 5) { r.edit(at..<at, "z"); at += 1 }
+        for _ in 0..<limit {
+            XCTAssertNoThrow(try r.edit((at - 1)..<at, "", .undo).get())
+            at -= 1
+        }
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"])
+        XCTAssertEqual(r.edit((at - 1)..<at, "", .undo), .failure(.staleBaseline))
     }
 
     func test_aBurstPastItsRangeLimitFallsBackUntilItEnds() {
@@ -754,5 +765,118 @@ extension ParagraphEditIdentityTests {
         XCTAssertEqual(r.labels, ["1", "3", "2", "5"])
         XCTAssertEqual(r.last?.slots[2], .returned("a002"))
         XCTAssertEqual(r.last?.absorbed, [])
+    }
+}
+
+// MARK: - Task 2 fix round 1
+
+extension ParagraphEditIdentityTests {
+
+    // I1: an undo whose range is not where the undone patch stands
+    // describes no edit that was made: it falls back, and never joins.
+    func test_anUndoAtASlidRangeFallsBack() {
+        var r = MemoryRun(Self.sixCuts)
+        r.edit(9..<9, "CUT TO:\n\n", .paste(token: nil))
+        XCTAssertEqual(r.labels, ["1", "new", "2", "3", "4", "5", "6"])
+        XCTAssertEqual(r.edit(52..<61, "", .undo), .failure(.staleBaseline))
+        // The same undo at the range the paste made returns the six.
+        var s = MemoryRun(Self.sixCuts)
+        s.edit(9..<9, "CUT TO:\n\n", .paste(token: nil))
+        XCTAssertEqual(s.edit(9..<18, "", .undo),
+                       .success(.init(slots: Self.ids.prefix(6).map { .kept($0) }, absorbed: [], split: [])))
+    }
+
+    // I2: an undo restores the state its group began at, as the editor's
+    // undo manager grouped it, never the newest state with the same words.
+    func test_anUndoRestoresItsGroupsBaseEvenWhenAnotherStateHadTheSameWords() {
+        var r = MemoryRun(["Alpha.", "CUT TO:"])
+        let start = r.text
+        r.memory.noteUndoGroupBoundary()
+        r.coalescing = true
+        var at = r.text.utf16.count
+        for _ in 0..<9 { r.edit((at - 1)..<at, ""); at -= 1 }
+        XCTAssertEqual(r.labels, ["1"])
+        r.type("\n\nCUT TO:", at: at)
+        XCTAssertEqual(r.labels, ["1", "new"])
+        r.type(" now", at: r.text.utf16.count)
+        // The editor undoes the run as one: the range it typed goes back to
+        // the words it replaced.
+        let end = r.text.utf16.count
+        XCTAssertNoThrow(try r.edit(at..<end, "\n\nCUT TO:", .undo).get())
+        XCTAssertEqual(r.text, start)
+        XCTAssertEqual(r.labels, ["1", "2"])
+        XCTAssertTrue(r.returned("a002"))
+    }
+
+    func test_anUndoWithinAGroupThatOutgrewTheBoundFallsBack() {
+        var r = MemoryRun(Self.prose)
+        r.memory.noteUndoGroupBoundary()
+        r.coalescing = true
+        let from = r.offset(of: "eight.", end: true)
+        var at = from
+        for _ in 0..<(ParagraphEditIdentity.Memory.undoRecordLimit + 3) { r.edit(at..<at, "z"); at += 1 }
+        XCTAssertEqual(r.edit(from..<at, "", .undo), .failure(.staleBaseline))
+    }
+
+    // A forgotten reseed: a change outside the door that touches the last
+    // delivery's window drops the memory (the undo then falls back); one of
+    // equal length elsewhere is not seen, and the undo still restores the
+    // ids of the group it undoes (paragraphs elsewhere keep theirs).
+    func test_aForgottenReseedDropsTheMemoryWhenTheChangeTouchesTheLastWindow() {
+        var r = MemoryRun(Self.prose)
+        let at = r.offset(of: "Charlie")
+        r.edit(at..<at, "x")
+        r.run.text = (r.text as NSString).replacingCharacters(in: NSRange(location: at + 1, length: 1), with: "K")
+        r.run.paragraphs[2].text = "xKharlie nine ten eleven twelve."
+        XCTAssertEqual(r.edit(at..<(at + 1), "", .undo), .failure(.staleBaseline))
+    }
+
+    func test_aForgottenReseedOfAnEqualLengthChangeElsewhereIsNotSeen() {
+        var r = MemoryRun(Self.prose)
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, "x")
+        r.run.text = (r.text as NSString).replacingCharacters(in: NSRange(location: 0, length: 1), with: "K")
+        r.run.paragraphs[0].text = "Klpha one two three four."
+        XCTAssertEqual(r.edit(at..<(at + 1), "", .undo),
+                       .success(.init(slots: Self.ids.prefix(5).map { .kept($0) }, absorbed: [], split: [])))
+    }
+
+    // "Ended by the very next delivery, whatever it is": an empty one too.
+    func test_aDeliveryWithNoEditsEndsAHeldLine() {
+        var r = MemoryRun(Self.sixCuts)
+        let from = r.offset(of: "CUT TO:", occurrence: 4), to = from + 7
+        r.edit(from..<to, "")
+        XCTAssertEqual(r.labels, ["1", "2", "3", "5", "6"])
+        r.deliver([])
+        r.type("F", at: from)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "new", "5", "6"])
+    }
+
+    // Decided: an undo or redo that puts a cut paragraph back on the page
+    // ends its marker, so deleting it again and pasting the clipboard makes
+    // a copy.
+    func test_aCutUndoneThenDeletedThenPastedIsACopy() {
+        var r = MemoryRun(Self.prose)
+        let start = r.text
+        let from = r.offset(of: "Bravo"), to = r.offset(of: "Charlie")
+        let clip = (r.text as NSString).substring(with: NSRange(location: from, length: to - from))
+        r.edit(from..<to, "", .cut(token: "t"))
+        r.edit(from..<from, clip, .undo)
+        XCTAssertEqual(r.text, start)
+        XCTAssertEqual(r.labels, ["1", "2", "3", "4", "5"])
+        r.edit(from..<to, "")
+        XCTAssertEqual(r.labels, ["1", "3", "4", "5"])
+        let at = r.offset(of: "Echo")
+        r.edit(at..<at, clip, .paste(token: "t"))
+        XCTAssertEqual(r.labels, ["1", "3", "4", "new", "5"])
+    }
+
+    func test_cutMarkersAreBoundedByUnits() {
+        var memory = ParagraphEditIdentity.Memory()
+        let big = String(repeating: "w", count: ParagraphEditIdentity.Memory.cutUnitLimit / 2 + 1)
+        memory.noteCut(token: "a", paragraphs: [.init(id: "a001", text: big)])
+        memory.noteCut(token: "b", paragraphs: [.init(id: "a002", text: big)])
+        XCTAssertNil(memory.takeCut("a"), "the oldest gives way past the unit bound")
+        XCTAssertNotNil(memory.takeCut("b"))
     }
 }
