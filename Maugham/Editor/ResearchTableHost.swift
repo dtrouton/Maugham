@@ -1193,7 +1193,9 @@ final class ResearchTableHost: FigureGridHost {
     func setColumnWidth(_ column: ColumnID, _ width: Double?, undoManager: UndoManager?) async throws {
         try edit("Column Width", undoManager: undoManager) { table in
             guard table.columnIndex(of: column) != nil else { throw FigureEditInvalid(reason: "that column is gone") }
-            table.columnWidths[column] = width
+            // As a figure keeps it, so a figure refreshed from this table
+            // never writes a width its fold cannot hold (final review M3).
+            table.columnWidths[column] = FigureTable.keptColumnWidth(width)
         }
     }
 

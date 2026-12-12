@@ -392,7 +392,10 @@ public enum FigureReturnDiff {
             }
             for column in base.table.columns where matchedBaseColumns.contains(column) && sim.isLive(column) {
                 guard let p = positions[column] else { continue }
-                let width = p < sidecar.columnWidths.count ? sidecar.columnWidths[p] : nil
+                // As the fold keeps it: a wider sidecar width (one written
+                // before the ceiling) would misstate what the op replaces,
+                // and its undo would decline (final review M3).
+                let width = FigureTable.keptColumnWidth(p < sidecar.columnWidths.count ? sidecar.columnWidths[p] : nil)
                 let now = sim.state.table.columnWidths[column]
                 guard width != base.table.columnWidths[column], width != now else { continue }
                 sim.emit(.figureSettings, FigureOpPayload(settings: .columnWidth(column, width, prior: now)))

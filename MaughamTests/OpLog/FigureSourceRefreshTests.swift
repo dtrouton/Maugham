@@ -359,6 +359,41 @@ final class FigureSourceRefreshTests: XCTestCase {
         await grid.finishing?.value
     }
 
+    /// **A Refresh over a Research table whose column is wider than a figure
+    /// can hold** (final review M3): a sidecar from 0.51.0 or earlier may say
+    /// 5000. The Refresh writes the width the figure keeps (4096), so its one
+    /// ⌘Z still puts back the cells it overwrote.
+    func test_aRefreshOverAnOverWideSourceColumn_itsUndoStillPutsTheCellsBack() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await projectStore.addResearchAsset(parentId: nil, fromURL: try external("budget.csv", Data(budget.utf8)))
+        let figure = try await projectStore.useInDocument(researchItemId: item.id, piece: nil).record
+        let host = try await store.openFigure(figureId: figure.id)
+        let before = contents(host.state.table)
+        let bytes = Data(edited.utf8)
+        try bytes.write(to: file(try XCTUnwrap(item.path)))
+        try ResearchTableSidecar.write(
+            ResearchTableSidecar(contentHash: ContentHash.of(bytes), headerRows: host.state.table.headerRows,
+                                 columnWidths: [nil, 5000]),
+            forItem: item.id, in: projectURL)
+
+        let um = UndoManager()
+        let read = try await projectStore.readFigureSourceToRefresh(try XCTUnwrap(host.state.source), figureTitle: "budget")
+        try await host.refreshFromSource(read, undoManager: um)
+        XCTAssertNotEqual(contents(host.state.table), before, "premise: refreshed")
+        let amount = host.state.table.columns[1]
+        XCTAssertEqual(host.state.table.columnWidths[amount], FigureTable.maxColumnWidth, "the figure keeps 4096")
+        let width = try ops(of: figure.id).compactMap { op -> Double?? in
+            guard case let .columnWidth(column, width, _)? = op.figure?.settings, column == amount else { return nil }
+            return .some(width)
+        }.last
+        XCTAssertEqual(width, .some(FigureTable.maxColumnWidth), "the op says the width the figure keeps")
+
+        um.undo()
+        await host.awaitPendingUndoWork()
+        XCTAssertEqual(contents(host.state.table), before, "one ⌘Z puts the cells back")
+        XCTAssertNil(host.state.table.columnWidths[amount], "and the width")
+    }
+
     /// **A picture refreshed** (D3): the Research picture's new bytes replace
     /// the figure's, the mark clears, and one ⌘Z puts both back.
     func test_aPictureRefreshesFromItsSource_andOneUndoPutsBothBack() async throws {

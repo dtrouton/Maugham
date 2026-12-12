@@ -414,7 +414,7 @@ public enum FigureDeriver {
             note("a non-finite column width (\(width)), folded as the automatic width")
             return nil
         }
-        return min(width, FigureTable.maxColumnWidth)
+        return FigureTable.keptColumnWidth(width)
     }
 
     /// One slice entry back onto its (live) cell.
