@@ -212,6 +212,58 @@ final class FigureSourceRefreshTests: XCTestCase {
         XCTAssertTrue(isChanged, "one ⌘Z on the window brings the mark back")
     }
 
+    /// **Keep This Copy with the table open in another window** (final
+    /// review M5): Keep writes no cell, so it needs no grid. It acts through
+    /// the figure's host on this window's undo, says nothing, and brings no
+    /// other window front. The caption under the verbs names Refresh alone.
+    func test_keepWithTheTableOpenInAnotherWindowKeepsHere() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await projectStore.addResearchAsset(parentId: nil, fromURL: try external("budget.csv", Data(budget.utf8)))
+        let figure = try await projectStore.useInDocument(researchItemId: item.id, piece: nil).record
+        try Data(edited.utf8).write(to: file(try XCTUnwrap(item.path)))
+        let shown = await store.figureCardInputs()?.sourceHashes[figure.id]
+
+        let windows = FigureWindows()
+        let grid = FigureWindowGrid()
+        var focused = 0
+        let registration = windows.opened(figure.id, focus: { focused += 1 }, grid: { [weak grid] in
+            grid?.isFinished == false ? grid?.controller : nil
+        }, close: {})
+        grid.open(figureId: figure.id, store: store, projectStore: projectStore, windows: windows, close: {})
+        await grid.opening?.value
+        let gridsWindow: NSWindow = TestWindow.make(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            contentView: NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300)))
+        gridsWindow.contentView?.addSubview(grid.container)
+        let thisWindow: NSWindow = TestWindow.make(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            contentView: NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300)))
+        addTeardownBlock { @MainActor in gridsWindow.close(); thisWindow.close() }
+        var reported: [String] = []
+        var actions = FigureActions(store: projectStore, figureWindows: windows, typography: .defaults,
+                                    windowRefusesWrites: { false }, readThrough: { .writing },
+                                    report: { reported.append($0) })
+        actions.window = thisWindow
+        XCTAssertEqual(actions.gridReach(figure.id), .inAnotherWindow, "premise: the table is open in another window")
+
+        await actions.keepSnapshot(figure.id, title: "budget", shownHash: shown)?.value
+        XCTAssertEqual(reported, [], "nothing said")
+        XCTAssertEqual(focused, 0, "no other window comes front")
+        let (isChanged, _) = try await changed(store, figure)
+        XCTAssertFalse(isChanged, "kept: the mark clears")
+        XCTAssertEqual(thisWindow.undoManager?.undoActionName, "Keep This Copy")
+
+        XCTAssertEqual(FigureInspector.snapshotRefusal(kind: .table, mayEdit: true, reach: .inAnotherWindow,
+                                                       readThrough: nil),
+                       FigureActions.refreshInThatWindow)
+        XCTAssertEqual(FigureInspector.snapshotRefusal(kind: .table, mayEdit: true, reach: .none, readThrough: nil),
+                       FigureActions.openTheTableToRefresh)
+        XCTAssertNil(FigureInspector.snapshotRefusal(kind: .image, mayEdit: true, reach: .none, readThrough: nil))
+        grid.finish()
+        windows.closed(registration)
+        await grid.finishing?.value
+    }
+
     /// **Keep records the hash the writer was shown** (Task 7 fix m2): a
     /// source edited again between the card and the press is refused with a
     /// notice, and nothing is kept.

@@ -195,6 +195,10 @@ struct FigureActions {
     static let openTheTableFirst = "Open the table to import or refresh it."
     /// The line said where the figure's grid is open in another window.
     static let openInThatWindow = "The table is open in another window: import or refresh it there."
+    /// Under a changed snapshot's verbs, where only Refresh needs the grid
+    /// (Keep writes no cell, final review M5): none open, or another window's.
+    static let openTheTableToRefresh = "Open the table to refresh it."
+    static let refreshInThatWindow = "The table is open in another window: refresh it there."
 
     /// **Where the grid open on a figure is**, seen from `window`: here
     /// (this window's — the centre's, an editor's in place, or any grid when
@@ -285,9 +289,10 @@ struct FigureActions {
     /// that moved since is refused, named as `title`
     /// (`sourceMovedSinceShown`), and nothing is kept. Keep writes no cell,
     /// so a table needs no grid (Task 7 fix I1, the controller's ruling):
-    /// this window's grid takes it when one is open here, one in another
-    /// window comes front, and with none the figure's host does, on the
-    /// window's stack — as a picture always does.
+    /// this window's grid takes it when one is open here, one step on that
+    /// grid's stack; otherwise — no grid, or one in another window — the
+    /// figure's host does, on this window's stack, as a picture always does
+    /// (final review M5: another window is neither brought front nor asked).
     @discardableResult
     func keepSnapshot(_ figureId: String, title: String, shownHash: String?) -> Task<Void, Never>? {
         let store = store
@@ -297,8 +302,8 @@ struct FigureActions {
             return now
         }
         switch kind(of: figureId) {
-        case .table? where gridReach(figureId) != .none:
-            return gridHere(figureId, sayingNone: true)?.keepSnapshotCopy(currentHash: currentHash)
+        case .table? where gridReach(figureId) == .here:
+            return openGrid(figureId)?.keepSnapshotCopy(currentHash: currentHash)
         case .table?, .image?:
             let undoManager = window?.undoManager
             return run {
@@ -334,7 +339,7 @@ struct FigureActions {
     /// through.
     private func figureHost(_ figureId: String) async throws -> FigureDocument {
         guard let documentStore = store.documentStore else {
-            throw FigureEditInvalid(reason: "a picture is replaced only in a window that holds the figure")
+            throw FigureEditInvalid(reason: "a figure is changed only in a window that holds it")
         }
         return try await documentStore.openFigure(figureId: figureId)
     }

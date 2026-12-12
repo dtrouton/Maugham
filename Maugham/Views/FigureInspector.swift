@@ -577,12 +577,12 @@ struct FigureInspector: View {
                     if change.sourceInResearch {
                         // Refresh re-copies a table through its grid: greyed
                         // until one is open. Keep writes no cell and acts with
-                        // none (Task 7 fix I1).
+                        // none (Task 7 fix I1); the caption names Refresh alone.
                         Button(ResolveFigureSourceRow.refreshTitle) {
                             model.message = nil
                             actions.refreshSnapshot(figureId, title: title)
                         }
-                        .disabled(refusal == FigureActions.openTheTableFirst)
+                        .disabled(refusal == FigureActions.openTheTableToRefresh)
                     }
                     Button(ResolveFigureSourceRow.keepTitle) {
                         model.message = nil
@@ -602,13 +602,22 @@ struct FigureInspector: View {
     static let sourceChangedLine = "This figure\u{2019}s source data changed in Research."
     static let sourceGoneLine = "This figure\u{2019}s source data is no longer in Research."
 
-    /// **Why Refresh from Source and Keep This Copy cannot act now**, nil
-    /// when they can (RULING-66): `refusal(mayEdit:reach:readThrough:)`. A
-    /// table's act on this window's grid; a picture's on its host, so where
-    /// a grid is open does not matter to it.
+    /// **The caption under Refresh from Source and Keep This Copy**, nil
+    /// when both can act (RULING-66). Where this Mac may not edit the figure,
+    /// the refusal names it, for both verbs. Otherwise only a table's Refresh
+    /// waits, for the table open in this window, and the line names Refresh
+    /// alone: Keep writes no cell and acts with no grid (final review M5). A
+    /// picture's verbs act on its host, so where a grid is open does not
+    /// matter to them.
     static func snapshotRefusal(kind: FigureKind, mayEdit: Bool, reach: FigureActions.GridReach,
                                 readThrough: ReadThroughRefusal?) -> String? {
-        refusal(mayEdit: mayEdit, reach: kind == .table ? reach : .here, readThrough: readThrough)
+        guard mayEdit else { return refusal(mayEdit: false, reach: reach, readThrough: readThrough) }
+        guard kind == .table else { return nil }
+        switch reach {
+        case .here: return nil
+        case .none: return FigureActions.openTheTableToRefresh
+        case .inAnotherWindow: return FigureActions.refreshInThatWindow
+        }
     }
 
     @ViewBuilder
