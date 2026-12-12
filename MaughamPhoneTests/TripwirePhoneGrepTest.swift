@@ -911,7 +911,7 @@ final class TripwirePhoneGrepTest: XCTestCase {
     /// address. The Mac census counts `FigureImageFile.url(`'s callers; this is
     /// its phone twin, banning a record-path resolve under `MaughamPhone/`.
     private func recordPathPictureOffender(_ line: String) -> Bool {
-        line.range(of: #"SafeRelativePath\.resolve\(\s*(record|figure|rec|figureRecord)\.path\b"#,
+        line.range(of: #"SafeRelativePath\.resolve\(\s*(record|figure|rec|figureRecord|r|f|\$0)\.path\b"#,
                    options: .regularExpression) != nil
     }
 

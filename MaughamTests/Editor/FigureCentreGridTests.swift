@@ -720,8 +720,20 @@ final class FigureCentreGridTests: FigureGridMountedTestCase {
         let ds = try XCTUnwrap(m.store.documentStore)
         var elsewhere = record
         elsewhere.path = "research/elsewhere.png"
+        // The registry names another file; the op log still names the picture.
+        let slot = try XCTUnwrap(m.store.manifest.figures?.firstIndex { $0.id == record.id })
+        m.store.manifest.figures?[slot].path = elsewhere.path
         let resolved = await ds.figureImageFile(record.id)
         let url = try XCTUnwrap(resolved)
+        XCTAssertEqual(url.pathComponents.suffix(2).last, record.path.split(separator: "/").last.map(String.init),
+                       "the op log's file, not research/elsewhere.png")
+        // A picture changed from another device lands as a stream change on a
+        // figure nobody has open: the figure pass bumps `figureRevision`, so
+        // the subject's task asks again.
+        let before = ds.figureRevision
+        ds.figureStreamChanged(record.id)
+        await ds.flushFigureChangesForTesting()
+        XCTAssertGreaterThan(ds.figureRevision, before, "a merged picture change reaches the subject")
         XCTAssertEqual(url.pathComponents.suffix(2).first, "figures")
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the figure's own file")
         XCTAssertEqual(FigureSubjectSurface.shows(record, hasFigureWindows: true, pictureURL: url),

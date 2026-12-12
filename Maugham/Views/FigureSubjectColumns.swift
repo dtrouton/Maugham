@@ -105,31 +105,33 @@ struct FigureSubjectSurface: View {
         let record = store.manifest.figures?.first(where: { $0.id == figureID })
         let pictureURL = picture?.figureID == figureID ? picture?.url : nil
         let isImage = record?.kind == .image
-        // Only a picture watches the figures' state; a grid never re-asks.
+        // Only a picture watches the figures' state; a grid never re-asks. The
+        // key is the revision, not the image hash: the hash is in the folded
+        // state, which only the async read holds, so a bump costs one cached read.
         let revision = isImage ? documentStore.figureRevision : 0
         Group {
-        switch Self.shows(record, hasFigureWindows: figureWindows != nil, pictureURL: pictureURL) {
-        case .grid:
-            if let figureWindows {
-                FigureCentreGrid(
-                    figureId: figureID, store: store, documentStore: documentStore,
-                    figureWindows: figureWindows, presence: presence, listing: listing,
-                    typography: control.typography,
-                    // One of the figure's pieces in read-through: the gate's one rule.
-                    readThrough: readThrough.refusal(.figure(figureID)),
-                    shareIsReadOnly: control.shareIsReadOnly, window: window)
-                    .id(figureID)
-            }
-        case .image(let url):
-            if let record {
-                FigureImageSubject(record: record, fileURL: url, listing: listing)
+            switch Self.shows(record, hasFigureWindows: figureWindows != nil, pictureURL: pictureURL) {
+            case .grid:
+                if let figureWindows {
+                    FigureCentreGrid(
+                        figureId: figureID, store: store, documentStore: documentStore,
+                        figureWindows: figureWindows, presence: presence, listing: listing,
+                        typography: control.typography,
+                        // One of the figure's pieces in read-through: the gate's one rule.
+                        readThrough: readThrough.refusal(.figure(figureID)),
+                        shareIsReadOnly: control.shareIsReadOnly, window: window)
+                        .id(figureID)
+                }
+            case .image(let url):
+                if let record {
+                    FigureImageSubject(record: record, fileURL: url, listing: listing)
+                        .task(id: figureID) { figureWindows?.dropPendingCell(for: figureID) }
+                }
+            case .nameAndNumber:
+                // No grid will mount: a travel's cell waits for nothing (final review I2).
+                FigureSubjectPlaceholder(figureID: figureID, listing: listing)
                     .task(id: figureID) { figureWindows?.dropPendingCell(for: figureID) }
             }
-        case .nameAndNumber:
-            // No grid will mount: a travel's cell waits for nothing (final review I2).
-            FigureSubjectPlaceholder(figureID: figureID, listing: listing)
-                .task(id: figureID) { figureWindows?.dropPendingCell(for: figureID) }
-        }
         }
         .task(id: PictureKey(figureID: figureID, revision: revision, isImage: isImage)) {
             guard isImage else { return }

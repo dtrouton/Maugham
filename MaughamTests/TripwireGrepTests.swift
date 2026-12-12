@@ -11267,6 +11267,8 @@ final class TripwireGrepTests: XCTestCase {
         "type:ReadFigureTool": 1,
         "type:DocumentStore": 1,
         "type:ProjectStore": 1,
+        // Keyed by file: the type resolver names no file for `PhoneFigureBook`.
+        // A split of the file fails the census loudly, never weakens it.
         "PhoneFigureBook.swift": 1,
     ]
 
@@ -11285,7 +11287,7 @@ final class TripwireGrepTests: XCTestCase {
     /// A Mac or phone file resolving a figure record's `path` as a picture.
     private func recordPathPictureOffenders(in roots: [URL]) throws -> [String] {
         let pattern = try NSRegularExpression(
-            pattern: #"SafeRelativePath\.resolve\(\s*(record|figure|rec|figureRecord)\.path\b"#)
+            pattern: #"SafeRelativePath\.resolve\(\s*(record|figure|rec|figureRecord|r|f|\$0)\.path\b"#)
         var offenders: [String] = []
         for root in roots {
             offenders += try grepSwift(
@@ -11331,13 +11333,14 @@ final class TripwireGrepTests: XCTestCase {
         let b = FigureImageFile.url(of: other, under: root)
         let c = try? SafeRelativePath.resolve(record.path, under: root)
         let d = try? SafeRelativePath.resolve(item.path, under: root)
+        let e = figures.compactMap { try? SafeRelativePath.resolve($0.path, under: root) }
         """.write(to: dir.appendingPathComponent("APlantedReader.swift"),
                   atomically: true, encoding: .utf8)
         let counted = Self.byFile(try figureImageFileCallerCounts(in: [dir]), combine: +)
         XCTAssertEqual(counted, ["APlantedReader.swift": 2], "\(counted)")
         XCTAssertNotEqual(counted, Self.figureImageFileCallers, "and so would fail the census it feeds")
         let offenders = try recordPathPictureOffenders(in: [dir])
-        XCTAssertEqual(offenders.compactMap { SourceTree.Hit(offender: $0)?.line }, [4],
+        XCTAssertEqual(offenders.compactMap { SourceTree.Hit(offender: $0)?.line }, [4, 6],
                        "only the record-path resolve: \(offenders)")
     }
 

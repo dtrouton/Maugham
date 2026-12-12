@@ -33,6 +33,10 @@ final class MacFigureFixtureDump: XCTestCase {
         for dir: URL in [projectURL.appendingPathComponent("manuscript"), scratch] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
+        // Fixed names: the registry records carry them, and a fixture never
+        // holds the machine's or the writer's real ones.
+        DocumentStore.thisMacsNameForTesting = "Test Mac"
+        DocumentStore.thisWritersNameForTesting = "Test Writer"
         let identities = LocalIdentities.softwareForTesting()
         Document.localIdentitiesForTesting = identities
         Document.deviceStateForTesting = OpLogDeviceState(
@@ -46,6 +50,8 @@ final class MacFigureFixtureDump: XCTestCase {
     }
 
     override func tearDown() async throws {
+        DocumentStore.thisMacsNameForTesting = nil
+        DocumentStore.thisWritersNameForTesting = nil
         Document.localIdentitiesForTesting = nil
         Document.deviceStateForTesting = nil
         Document.registryCacheForTesting = nil
@@ -124,6 +130,10 @@ final class MacFigureFixtureDump: XCTestCase {
             let bytes = try Data(contentsOf: projectURL.appendingPathComponent(relative))
             files[relative] = relative.hasPrefix("figures/")
                 ? bytes.base64EncodedString() : String(decoding: bytes, as: UTF8.self)
+        }
+        let everything = files.values.joined()
+        for name in [Host.current().localizedName, NSFullUserName()].compactMap({ $0 }) where !name.isEmpty {
+            XCTAssertFalse(everything.contains(name), "the fixture holds the host's own name: \(name)")
         }
         XCTAssertNotNil(files[ProjectManifest.fileName])
         XCTAssertNotNil(files["figures/map.png"], "the picture")

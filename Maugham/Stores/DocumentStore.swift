@@ -431,8 +431,15 @@ public final class DocumentStore {
     /// reads this back to decide anything; it is the sentence a human
     /// recognises their own machine by.
     static var thisMacsName: String {
-        Host.current().localizedName ?? "This Mac"
+        thisMacsNameForTesting ?? Host.current().localizedName ?? "This Mac"
     }
+
+    /// A fixed name for `thisMacsName`, so a fixture a test dumps never holds
+    /// the host's real names (`MacFigureFixtureDump`). Nil in production.
+    static var thisMacsNameForTesting: String?
+
+    /// `thisMacsNameForTesting`'s twin for `thisWritersName`.
+    static var thisWritersNameForTesting: String?
 
     /// The writer's own name, as a DISPLAY string — "Denver", the label a first
     /// root record carries for the person who wrote it (P2 smoke find 2).
@@ -445,7 +452,7 @@ public final class DocumentStore {
     /// People & Devices say the same words in three rows over one Mac.
     /// `RegistryPresence.rootLabel` falls back to the machine's name when an
     /// account has none.
-    static var thisWritersName: String { NSFullUserName() }
+    static var thisWritersName: String { thisWritersNameForTesting ?? NSFullUserName() }
 
     /// **Why this Mac's person claim could not be made or written at the
     /// last open**, or nil (your devices are you, Task 6; Task 3's carry).
