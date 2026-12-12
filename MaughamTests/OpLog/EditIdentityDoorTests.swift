@@ -138,6 +138,33 @@ final class EditIdentityDoorTests: XCTestCase {
         XCTAssertEqual(counter.counts, [:])
     }
 
+    /// A paragraph that carries an inline task anchor (`<!--t-…-->` in
+    /// `paragraphs`, never in the display): the door compares the display's
+    /// words, so an edit elsewhere and one inside the task line are both
+    /// chosen, never a silent `.staleBaseline`, and the anchor stays with its
+    /// line.
+    func test_aTaskParagraphsAnchorDoesNotMakeTheDoorFallBack() async throws {
+        let doc = try await open("Alpha.\n\n- [ ] Buy milk\n\nGamma.")
+        _ = doc.tasks(filter: TaskFilter(scope: .document(docId: doc.docId)))
+        let ids = doc.sequence
+        let anchored = try XCTUnwrap(doc.paragraphs[ids[1]])
+        let anchor = try XCTUnwrap(anchored.range(of: #"<!--t-[0-9a-z]+-->"#, options: .regularExpression)
+            .map { String(anchored[$0]) }, "premise: the task line carries its anchor: \(anchored)")
+        XCTAssertEqual(doc.displayText, "Alpha.\n\n- [ ] Buy milk\n\nGamma.", "premise: the display has none")
+
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<6, replacement: "!", act: .typing))
+        doc.setFullText("Alpha.!\n\n- [ ] Buy milk\n\nGamma.")
+        doc.recordCommittedEdit(CommittedEdit(range: 23..<23, replacement: " now", act: .typing))
+        doc.setFullText("Alpha.!\n\n- [ ] Buy milk now\n\nGamma.")
+
+        XCTAssertEqual(counter.counts, [:], "both deliveries were chosen by the door")
+        XCTAssertEqual(doc.lastIdentityOutcome?.slots, ids.map { .kept($0) })
+        XCTAssertEqual(doc.sequence, ids)
+        XCTAssertTrue(doc.paragraphs[ids[1]]?.contains(anchor) == true,
+                      "the alignment keeps the anchor on its line: \(doc.paragraphs[ids[1]] ?? "nil")")
+        XCTAssertEqual(doc.tasks(filter: TaskFilter(scope: .document(docId: doc.docId))).count, 1)
+    }
+
     // MARK: - Reseeding: the page changed outside the door
 
     /// A merge between two edits: the door's memory and any unconsumed report
