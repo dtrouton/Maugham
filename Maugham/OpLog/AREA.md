@@ -1,15 +1,15 @@
 # OpLog — area guide
 
-The manuscript op log, Mac side: the `Document` that appends paragraph-level ops to a per-device, chained, sealed JSONL stream under `.maugham/ops/`; the derivation of text and order from it; the clean `.md` render; checkpoints, rewind and partial restore; the cross-Mac merge; task anchors; and the load seam where the signed op log's register, permits and posture meet the editor. **The op log is the source of truth, and every manuscript load goes through `Document.load`.** The area carries tripwires 17, 20, 23, 24, 35–53 and 56.
+The manuscript op log, Mac side: the `Document` that appends paragraph-level ops to a per-device, chained, sealed JSONL stream under `.maugham/ops/`; deriving text and order from it; the clean `.md` render; checkpoints, rewind and partial restore; the cross-Mac merge; task anchors; and the load seam where the signed op log's register, permits and posture meet the editor. **The op log is the source of truth, and every manuscript load goes through `Document.load`.** The area carries tripwires 17, 20, 23, 24, 35–53 and 56.
 
 ## Map
 
 Every file in `Maugham/OpLog/` appears once.
 
 ### The Document
-- `Document.swift` — the live document: paragraphs, `sequence`, op-log mirror, `flushBurstNow`, autosave, `close()`, the writer-facing channels, the writability choke points, `makeLoadOpStore`.
+- `Document.swift` — the live document: paragraphs, `sequence`, op-log mirror, `flushBurstNow`, `returnParagraph`, autosave, `close()`, the writer-facing channels, the writability choke points, `makeLoadOpStore`.
 - `Document+Load.swift` — `Document.load`: bootstrap, pending folds, divergence check, the read-only recovery door.
-- `Document+Waiting.swift` — `DocumentLoadError.waitingForPiece`, the document-class resolution the permit check asks for (a manifest that will not read answers `.piece(docId)`, the widening direction, never a refusal), the waiting sentence's label.
+- `Document+Waiting.swift` — `DocumentLoadError.waitingForPiece`, the document-class resolution the permit check asks for (an unreadable manifest answers `.piece(docId)`, widening, never refusing), the waiting sentence's label.
 - `Document+ExternalChange.swift` — `handleExternalDiskChange`, `handleExternalLogChange`, `rendersOnItsOwnAccount`, conflict backups and damping.
 - `Document+Annotations.swift` — annotation append and dispositions, their undos and the sweep.
 - `Document+MaughamNotes.swift` — Maugham's notes, worked out and never written, and their answers.
@@ -24,7 +24,7 @@ Every file in `Maugham/OpLog/` appears once.
 - `FigureRender.swift` — a table's `figures/<name>.csv`: computed values, written through `coordinatedWrite`, never read.
 
 ### Typing, echo, recovery
-- `PendingBuffer.swift` — the burst buffer mirrored to the pending file (`{ basis?, changes, sequence }`).
+- `PendingBuffer.swift` — the burst buffer mirrored to the pending file (`{ basis?, changes, returned?, sequence }`).
 - `BurstScheduler.swift` — closes a burst on idle or on maximum age.
 - `EchoState.swift` — the bytes landed and in flight; private init; factories `initialLoad`, `afterWrite`; moves `writing`, `writeFailed`.
 - `RecoveryCause.swift` — why a load refused, for the recovery ladder.
@@ -82,18 +82,19 @@ Every file in `Maugham/OpLog/` appears once.
 - **First bootstrap wins** the order; later ones' changes are kept, aliased onto originals in a step-2 log (`ReMintPlan`, ADR 0019; RULING-72: words only); an unmatched copy's removal is `exact`.
 
 ### Typing, the pending file and close
-- **Don't bypass `PendingBuffer`**. The pending file carries the live `sequence`.
-- **A sequence-only burst is gated on `_orderingChangedSinceLoad`, never `_orderingDirty`**: otherwise every transient load appends a junk op (an old reader, or a log with no step-2 line, can read it as a revert of a peer's delete).
-- **A clean `close()` leaves no pending file; a failed flush keeps it**. ⌘Q closes the stores (`QuitCoordinator`, bounded at ten seconds); a statement still closes unawaited. On load an empty-changes pending file folds only when its `sequence` differs from the derived one AND its `basis` is the log's newest opId.
+- **Don't bypass `PendingBuffer`**: its file carries the live `sequence`.
+- **A sequence-only burst is gated on `_orderingChangedSinceLoad`, never `_orderingDirty`**: otherwise every transient load appends a junk op (an old reader, or a log with no step-2 line, reads it as reverting a peer's delete).
+- **A clean `close()` leaves no pending file; a failed flush keeps it**. ⌘Q closes the stores (`QuitCoordinator`, bounded at ten seconds); a statement still closes unawaited. On load an empty-changes pending file folds only when its `sequence` differs from the derived AND its `basis` is the log's newest opId.
 - **`close()` husks the instance only after flush, trailing autosave, seal, a final drain, `isClosed` (no suspension between the drain and it) and the clean `pending.clearIfUnchanged`.** `isClosed` gates every mutation entry (`setFullText`, `setParagraph`, `insert`, `delete`, `reorder` → no-op and log); `performAutosave` bails (data-safety-critical); `handleExternal*` bail. A `Document` is abandoned after `close()` (`DocumentDoubleCloseTests`).
-- **The echo guard is `Document.lastDiskEcho: EchoState`**; don't add a parallel "last text" string, and build it only through its factories (ADR 0010). Landed and in-flight bytes are both ours (`isOurOwn`).
+- **The echo guard is `Document.lastDiskEcho: EchoState`**: no parallel "last text" string; build it only through its factories (ADR 0010). Landed and in-flight bytes are ours (`isOurOwn`).
 - **Autosave renders and writes off the main actor, one queued run at a time**: each snapshots in its turn, re-asks `isClosed`/`rendersToDisk` after each suspension, returns when its write lands or fails; `close()` drains the queue. `stopRendering()` is exact (`RenderPermit`, locked at the write; `AutosaveOffMainTests`).
-- **The orphan sweep is gated on `_pendingSweep: SweepReason?`** (never a bool) and archives only annotations on `reason.removed`, never "anything missing from sequence". It reports through `_sweptSinceLastReport`, spent as one sentence at the burst boundary.
+- **The orphan sweep is gated on `_pendingSweep: SweepReason?`** (never a bool) and archives only annotations on `reason.removed` less returned ids, never "anything missing from sequence". It reports through `_sweptSinceLastReport`, spent as one sentence at the burst boundary.
+- **A returned paragraph keeps its id** (`returnParagraph`); its burst writes `restored`, reopening swept notes.
 - **The read-only recovery door writes nothing** — no op, checkpoint, seal or quarantine record. `Document.load(recovery: .readOnlyPartial)` is reached only after the strict load refused; `DocumentRecoveryError` is its own refusal. Every `Document*.swift` function reaching `opStore.append(`/`pending.recordChange(` consults the writability choke point (`rejectMutationIfNotWritable`/`requireWritable` or their recovery siblings) first (`ReadOnlyRecoveryTests.test_everyOpLogWriterConsultsTheWritabilityChokePoint`). Such a `Document` is never handed to `documentStore.register` (`ReadOnlyRecoveryTests.test_editorHostRefusalWiring_census`).
 - **Quarantine-and-continue** (`OpLogQuarantine`, tripwire 14's typed mover for this case): the `QuarantineRecord` sidecar is written FIRST, the bytes are moved byte-identically and never opened, a dataless stub is refused (`QuarantineError.datalessStub`). `attemptReturn` reads strictly, loads the current log first, never overwrites an existing destination, and treats `.returned` as terminal. `RecoveredHistory.report`'s `mergeHappened` is the caller's fact, not a guess; a sweep says one thing through `RecoveredHistoryReport.aggregate`, and nothing at a surface hand-builds a report (`RecoveredHistoryTests`, `HistoryPaneQuarantineNoticeTests`).
 
 ### Checkpoints
-- **Checkpoints restore partially** — this document, not everything.
+- **Checkpoints restore partially**: this document only.
 - **A checkpoint never carries a non-document where a document goes.** `CheckpointCapture.documentSubject(of:in:)` is the one answer to "is this a manuscript document?"; its `nil` means no `.checkpoint` breadcrumb, no label parenthetical, no `activeDoc`, no `PartialRestorePicker` seed. The label and the record are one decision (`CheckpointSubjectRecordTests.test_theLabelAndTheRecordCannotDisagree`). A recorded `activeDoc` is re-checked on read and always written (`""` for nil) for older builds. A figure stream gets a pointer, never a breadcrumb.
 - **Don't collapse `OpLogStore`/`CheckpointStore` into bare `JSONLAppendStore<T>` calls**: the wrappers keep the hot-path and cold-path concurrency profiles explicit. New shared persistence semantics go into `JSONLAppendStore`. Both partition per device (tripwire 17); checkpoints are not chained.
 - A checkpoint the subject's posture forbids throws `CheckpointRefusal` before writing; ⌘S swallows exactly that and still flashes.
@@ -128,7 +129,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **The state file (op-log-state.json) belongs to one identity** and starts empty under another; heads are keyed by project-root path, so a moved project forgets.
 - **A device chains only its own files, and it has four writers.** `OpLogStore.append` asks `LocalIdentities.identity(forDeviceId:)` which actor wrote the op — matched on the whole id, never a prefix — and signs with that actor's key; an id naming no local actor takes the plain append. Reads judge by all four local fingerprints.
 - **An annotation op's actor follows its author's source kind**: `Document.addAnnotation` stamps `deviceFor(author:)`, so a non-human author's note is the assistant's even through the writer's open document (`ActorLoadTests.test_anAIAuthoredNoteIsTheAssistantsEvenThroughTheWritersOwnDocument`). `session` is not redirected; human-authored creation and every disposition keep the Document's own device.
-- **Sealing is decided by counters and the Document's actor, never by a scan.** `sealChain(docId:)` seals what this store appended since the last seal (`linesSinceSeal`); the open sweep uses `sealChain(docId:actor:)` for the author alone. The cadence is a set of call sites: every `OpLogStore.chainSealInterval` (100) appends, after every burst that appended, at `close()`, and at project open. `__project__` appends through `ProjectStore._projectOpLogStore`, the one store for its lifetime. The inbox and phone call `appendSeal()` after every append. Every seal is best-effort and logged, never a reason to lose a landed burst.
+- **Sealing is decided by counters and the Document's actor, never by a scan.** `sealChain(docId:)` seals what this store appended since the last seal (`linesSinceSeal`); the open sweep uses `sealChain(docId:actor:)` for the author alone. The cadence is a set of call sites: every `OpLogStore.chainSealInterval` (100) appends, after every burst that appended, at `close()`, and at project open. `__project__` appends through `ProjectStore._projectOpLogStore`, the one store for its lifetime. The inbox and phone call `appendSeal()` after every append. Every seal is best-effort and logged; it never costs a landed burst.
 - **At close and open the chain seal runs BEFORE `sealTailIfNeeded`**, so a rotated segment ends on a seal (`SegmentSealTriggerTests.test_close_sealsTheChainBeforeRotatingTheTail`).
 - **Rotation is the Document's own actor at close, and every local actor at open.** `close()` rotates only the actor it was loaded as (rotation deletes the tail, and MCP Documents load as the assistant); the open sweep rotates every local actor's oversized tail before the first load, and `__project__` last. Never the legacy unsuffixed file, never another device's (tripwire 17, `OpLogStoreSegmentTests.test_legacyFile_neverSealed`). The segment's signer follows the slug.
 - **Whose a note is: `Document.noteOwner`** over `NoteOwner.of`: its covering seal's actor where `isOurWord(sealedAt:)` (`PermitPartition.sealReadings`, recorded by `OpLogClassifier`); no covering seal, its stamp, unverified; another seal, nobody (`DocumentNoteSignerTests`).

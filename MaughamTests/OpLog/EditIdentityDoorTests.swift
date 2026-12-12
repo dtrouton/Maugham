@@ -112,10 +112,10 @@ final class EditIdentityDoorTests: XCTestCase {
                        [ParagraphEditIdentity.Join(from: ids[1], into: ids[0])])
     }
 
-    /// **Task 5 flips this**: an undo that brings a deleted paragraph back is
-    /// `.returned(id)`, and until `returnParagraph` exists the door mints it
-    /// like any new paragraph.
-    func test_aReturnedSlotIsMintedUntilTask5() async throws {
+    /// An undo that brings a deleted paragraph back is `.returned(id)`, and
+    /// the door keeps the id (`Document.returnParagraph`, plan 1 Task 5),
+    /// marking it returned for the burst.
+    func test_aReturnedSlotKeepsItsId() async throws {
         let doc = try await open("Alpha.\n\nBeta.\n\nGamma.")
         let ids = doc.sequence
         doc.recordCommittedEdit(CommittedEdit(range: 6..<13, replacement: "", act: .typing))
@@ -127,9 +127,8 @@ final class EditIdentityDoorTests: XCTestCase {
 
         XCTAssertEqual(doc.lastIdentityOutcome?.slots, [.kept(ids[0]), .returned(ids[1]), .kept(ids[2])],
                        "premise: the door knows Beta returned")
-        XCTAssertEqual([doc.sequence[0], doc.sequence[2]], [ids[0], ids[2]])
-        XCTAssertNotEqual(doc.sequence[1], ids[1], "until Task 5, a return is minted fresh")
-        XCTAssertFalse(ids.contains(doc.sequence[1]))
+        XCTAssertEqual(doc.sequence, ids, "Beta is back as itself, in its place")
+        XCTAssertEqual(doc.pending.returnedIds, [ids[1]], "marked for the burst that writes its words")
         XCTAssertEqual(counter.counts, [:])
     }
 

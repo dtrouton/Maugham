@@ -745,6 +745,9 @@ extension Document {
         // text was skipped and lost.
         var skippedForNewerOwnOp = false
         var recoveredChanges = pending.snapshot()
+        // The ids the recovery burst brings back (`restored`), whose notes are
+        // reopened once the document stands.
+        var restoredAtRecovery: [String] = []
         if basisStale, let pendingBasis {
             var newerOwnText: [String: Set<String>] = [:]
             var newestOwnMint: [String: UInt64] = [:]
@@ -784,6 +787,14 @@ extension Document {
                 pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
                 changes: recoveredChanges, givenText: givenText, basisStale: basisStale,
                 aliases: derivedBeforeRecovery.aliases)
+            // A paragraph that came back as itself before the crash
+            // (`PendingBuffer.returned`) is marked again, as the burst would
+            // have: beside its words, where the recovered order holds it.
+            let standing = Set(recoveredSequence ?? derivedSequenceBeforeRecovery)
+            let marked = pending.returnedIds
+            restoredAtRecovery = recoveredChanges.map(\.paragraphId).filter {
+                marked.contains($0) && standing.contains($0)
+            }
             // **It says what it is** (P3b Task 3, handoff ruling 3). This burst
             // is the LOAD's own — a crashed session's buffer, folded in before
             // the writer has touched anything — and until this label it was
@@ -795,7 +806,8 @@ extension Document {
                 device: emissionDevice, session: session, kind: .typingBurst,
                 changes: recoveredChanges,
                 sequence: recoveredSequence,
-                provenance: Op.Provenance(synthesisSource: .pendingRecovery)))
+                provenance: Op.Provenance(synthesisSource: .pendingRecovery),
+                restored: restoredAtRecovery.isEmpty ? nil : restoredAtRecovery))
             opsBeforeFold = ops
             try await opStore.append(recovered)
             try await pending.clear()
@@ -975,6 +987,11 @@ extension Document {
         // different function whose scheduler does nothing.
         if divergedAtLoad && doc.rendersOnItsOwnAccount {
             doc.autosaveScheduler.schedule(())
+        }
+        // A return the crash interrupted brings its notes back, as the burst
+        // would have once its line landed (`reopenNotesArchivedAtDeparture`).
+        if !restoredAtRecovery.isEmpty {
+            await doc.reopenNotesArchivedAtDeparture(of: restoredAtRecovery)
         }
         return doc
     }

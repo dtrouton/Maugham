@@ -2025,6 +2025,9 @@ public final class Document {
         self.paragraphs = newParagraphs
         self.sequence = newSequence
         _identityBaselineOrder = newSequence
+        // A paragraph the door saw come back is marked returned, so the burst
+        // that writes its words brings it back on every device.
+        recordTheDeliverysReturns()
 
         // Tickle the burst scheduler so the typing_burst op fires on
         // idle / max thresholds.
@@ -2162,6 +2165,58 @@ public final class Document {
         return newId
     }
 
+    /// **The one way a paragraph that left returns under its own id**
+    /// (recorded, not guessed, plan 1 Task 5; design part 3). Posture is the
+    /// caller's: the identity door's delivery (⌘Z, a cut's paste, an emptied
+    /// line retyped) or a restore that has asked it.
+    ///
+    /// Puts `id` back after `after` (nil: first) with `text`, records the
+    /// change (a `restored` mark alone brings nothing back into play,
+    /// `ParagraphMembership`), and marks it returned (`PendingBuffer
+    /// .markReturned`): the next burst writes `restored: [id]` beside its
+    /// words, and once that line lands reopens the notes the deletion sweep
+    /// archived on it (`reopenNotesArchivedAtDeparture`).
+    ///
+    /// - `id` already on the page (the door's delivery has placed it, with its
+    ///   words): nothing moves, nothing is written twice, its words stand;
+    ///   only the return is marked.
+    /// - `after` not on the page: no place is guessed. Nothing changes, and
+    ///   the answer is false for the caller to tell.
+    ///
+    /// The page re-renders through `recomputeDisplayText()`, so the door's
+    /// memory starts again from it, as for every change outside the door.
+    @discardableResult
+    func returnParagraph(id: String, after: String?, text: String) -> Bool {
+        if rejectMutationIfNotWritable("returnParagraph") { return false }
+        if sequence.contains(id) {
+            pending.markReturned(id)
+            return true
+        }
+        if rejectTextWriteIfNotPermitted("returnParagraph") { return false }
+        let index: Int
+        if let after {
+            guard let at = sequence.firstIndex(of: after) else {
+                documentLog.error(
+                    "returnParagraph refused on \(self.docId, privacy: .public): the paragraph to follow is not on the page")
+                return false
+            }
+            index = at + 1
+        } else {
+            index = 0
+        }
+        paragraphs[id] = text
+        sequence.insert(id, at: index)
+        markOrderingChanged()
+        pending.recordChange(paragraphId: id, prior: nil, next: text)
+        pending.markReturned(id)
+        burstScheduler.recordActivity()
+        autosaveScheduler.schedule(())
+        noteLocalEdit()
+        if Self.changeTouchesTaskMarkup(prior: nil, next: text) { invalidateTasksCache() }
+        recomputeDisplayText()
+        return true
+    }
+
     public func deleteParagraph(id: String) {
         if rejectMutationIfNotWritable("deleteParagraph") { return }
         if rejectTextWriteIfNotPermitted("deleteParagraph") { return }
@@ -2291,7 +2346,15 @@ public final class Document {
         // flips true only on a genuine delete / reorder / insert, so this arm
         // fires only when ordering actually changed with nothing in `pending`.
         let emitOrderingOnly = !hadPending && _orderingChangedSinceLoad
-        if hadPending || emitOrderingOnly {
+        // Returned, not yet flushed (`PendingBuffer.returned`): read with the
+        // snapshot, spent only once the line lands. A paragraph marked and on
+        // the page is written even when nothing else is.
+        let returnMarks = pending.returnedMarks()
+        let returnsStanding = returnMarks.keys.contains { sequence.contains($0) }
+        // The paragraphs this line brings back (`restored`), whose notes the
+        // deletion sweep archived are reopened once it has landed.
+        var restoredByThisLine: [String] = []
+        if hadPending || emitOrderingOnly || returnsStanding {
             let changes = hadPending ? pending.snapshot() : []
             // Keyframed sequence emission (ADR 0016 / growth spec §4.1):
             // attach `sequence` only when this writer changed the ordering
@@ -2334,9 +2397,24 @@ public final class Document {
             // gives text for the first time.
             let opId = ULID.generate()
             let order = emitSequence ? sequence : nil
-            let carried = Document.lineChanges(
+            var carried = Document.lineChanges(
                 changes, leavingOut: order ?? sequence, taken: orderTakenIn, aliases: aliases,
                 screen: paragraphs, logged: { self.loggedText(of: $0) })
+            // A return is written beside its words, and only for a paragraph
+            // this line's order holds: a mark on one that left again would
+            // outrank the removal written in the same line. A marked paragraph
+            // whose words the buffer no longer holds (an earlier burst spent an
+            // equal entry: returned during its append with the words it had
+            // carried) brings its standing words itself, since a `restored`
+            // mark alone brings nothing back into play.
+            let standing = Set(order ?? sequence)
+            let carriedIds = Set(carried.map(\.paragraphId))
+            for id in returnMarks.keys.sorted() where standing.contains(id) && !carriedIds.contains(id) {
+                if let words = paragraphs[id] { carried.append(.init(paragraphId: id, prior: nil, next: words)) }
+            }
+            let restored = carried.map(\.paragraphId).filter {
+                returnMarks[$0] != nil && standing.contains($0)
+            }
             let op = Op(
                 opId: opId,
                 docId: docId, at: Date(),
@@ -2351,7 +2429,8 @@ public final class Document {
             ).markedStepTwo(
                 removed: removals(
                     leavingOut: order ?? sequence, changes: carried, opId: opId),
-                created: mints(in: carried))
+                created: mints(in: carried),
+                restored: restored)
             try await opStore.append(op)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil
@@ -2399,6 +2478,8 @@ public final class Document {
             // removed only when nothing is left to recover from it — an entry
             // or an ordering change made during the append keeps both, and the
             // autosave that change scheduled rewrites the file from them.
+            pending.forgetReturned(returnMarks)
+            restoredByThisLine = restored
             let settled = pending.forgetEmitted(
                 changes, orderingSettled: orderingSettled)
             // A merge's adoption owed since a key landed in its burst: now,
@@ -2432,6 +2513,10 @@ public final class Document {
             // unconditionally on burst; the cache rebuilds lazily on the next
             // `tasks(filter:)` read.
             invalidateTasksCache()
+        } else {
+            // Nothing to write: any mark left names a paragraph that left the
+            // page again, so it has nothing to bring back and is spent.
+            pending.forgetReturned(returnMarks)
         }
 
         // Seal what this burst just wrote (signed op log P1, spec §4.3's
@@ -2481,8 +2566,15 @@ public final class Document {
             if hadPending {
                 invalidateAnnotationsCache()
             }
+            // Before the sweep: a paragraph back on the page gets its notes
+            // back; one that left again since is the sweep's.
+            if !restoredByThisLine.isEmpty {
+                await reopenNotesArchivedAtDeparture(of: restoredByThisLine)
+            }
             if let reason = _pendingSweep {
-                await sweepOrphanedAnnotations(reason: reason)
+                if let gone = pendingSweepLessWhatStands(reason) {
+                    await sweepOrphanedAnnotations(reason: gone)
+                }
                 _pendingSweep = nil
             }
         }

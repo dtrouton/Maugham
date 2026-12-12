@@ -12947,6 +12947,8 @@ final class TripwireGrepTests: XCTestCase {
         // under (#128 item 2, RULING-57): built in the op-log layer, counted
         // where appended.
         "travelStatusLines(",
+        // A paragraph that left, back as itself (plan 1 Task 5).
+        "returnParagraph(",
         figureOpMintSpelling,
     ]
 
@@ -13422,6 +13424,11 @@ final class TripwireGrepTests: XCTestCase {
             "buildRestoreOp(": 1, "restoreToCheckpoint(": 1, "travelStatusLines(": 1,
         ],
         "TestEditTool.swift": ["setFullText(": 1],
+        // The identity door's returns (recorded, not guessed, plan 1 Task 5):
+        // each paragraph a delivery brought back is marked through the one
+        // primitive once `setFullText` (the editor's binding, behind its
+        // membrane) has placed it; the words were the delivery's.
+        "Document+EditIdentity.swift": ["returnParagraph(": 1],
         // Figures (report plan 6a): each asks posture before it writes.
         // **Undo paths are not counted at their callers** (final review M10):
         // `registerFigureUndo`'s closures and `FigureVisitUndo`'s
@@ -13613,7 +13620,7 @@ final class TripwireGrepTests: XCTestCase {
         // Text writers — each spelled in `manuscriptWriterPatterns`.
         "setFullText": "text", "setParagraph": "text", "insertParagraph": "text",
         "deleteParagraph": "text", "reorder": "text", "applyRestore": "text",
-        "restoreToOp": "text",
+        "restoreToOp": "text", "returnParagraph": "text",
         // Not text writers, and where their own door is.
         "appendMirrored": "⌘S's checkpoint op — CheckpointCapture's door",
         "performAutosave": "writes the DERIVED .md of ops already judged",
@@ -13916,6 +13923,7 @@ final class TripwireGrepTests: XCTestCase {
         try await host.sortRows(by: c, ascending: true, values: read, actionName: "Sort", undoManager: um)
         try await host.applyChanges(changes, expecting: s, actionName: "Paste", undoManager: um)
         try await host.acceptSuggestion(id: note, confirmChanged: false, undoManager: um)
+        doc.returnParagraph(id: pid, after: last, text: words)
         let op = Op(opId: ULID.generate(), docId: figureId, at: Date(), device: device,
                     session: session, kind: kind, changes: [], figure: payload)
         """.write(to: tmp.appendingPathComponent("ASixthWayToWriteText.swift"),

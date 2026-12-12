@@ -22,7 +22,7 @@ import MaughamCore
 /// are abandoned by design — the buffer is ephemeral crash-recovery state (real
 /// edits already hit the op log at each burst boundary), so no migration.
 ///
-/// The on-disk payload is a single JSON object `{ basis?, changes, sequence, writtenAt? }`
+/// The on-disk payload is a single JSON object `{ basis?, changes, returned?, sequence, writtenAt? }`
 /// (`writtenAt`, this device's wall-clock ms at the write, #152 I1 ruling)
 /// (ADR 0019; `basis` added Issue 2b, 2026-07-01): the durable paragraph order
 /// travels WITH the un-bursted changes, so a hard-crash mid-reorder recovers from
@@ -146,6 +146,55 @@ public final class PendingBuffer {
 
     public func isEmpty() -> Bool { buffer.isEmpty }
 
+    /// **Returned, not yet flushed** (recorded, not guessed, plan 1 Task 5):
+    /// the paragraphs that came back as themselves since the last burst, each
+    /// with the serial of the return that marked it.
+    ///
+    /// - Created by `Document.returnParagraph` (`markReturned`), for a return
+    ///   through the identity door or a caller's restore.
+    /// - Ended by the burst that writes it: `emitBurst` reads the marks with
+    ///   the buffer's snapshot (`returnedMarks`), writes `restored` beside the
+    ///   words of each whose id its order holds (the paragraph's standing
+    ///   words when the buffer no longer has an entry for it), and after the
+    ///   append lands spends exactly the marks it read (`forgetReturned`). A
+    ///   mark on a paragraph that left the page again is spent unwritten: it
+    ///   has nothing to bring back.
+    /// - A return made while a burst's append is suspended carries a newer
+    ///   serial, so that burst does not spend it and the next one writes it;
+    ///   this holds whether or not flushes may overlap, since each spends only
+    ///   the serials it read. A burst that throws before it finishes spends
+    ///   nothing, and the next writes the mark again (a second `restored`
+    ///   beside words already in the log brings nothing new).
+    /// - A merge (`rebase`, `rename`) leaves the marks: a mark whose entry the
+    ///   merge dropped is spent unwritten by the next burst, the merged log
+    ///   already holding those words. `applyExternalText` does not reach here.
+    /// - A crash: `flushToDisk` writes them (`DiskState.returned`), so the
+    ///   recovery burst marks them again (`Document.load`); a file from before
+    ///   the field loads none. `clear` and `clearInMemoryOnly` drop them with
+    ///   the buffer.
+    private var returned: [String: UInt64] = [:]
+    private var returnSerial: UInt64 = 0
+
+    /// `id` came back as itself; the next burst that writes its words says so.
+    public func markReturned(_ id: String) {
+        returnSerial += 1
+        returned[id] = returnSerial
+    }
+
+    /// The paragraphs marked returned and not yet written.
+    public var returnedIds: Set<String> { Set(returned.keys) }
+
+    /// The marks as they stand, for a burst to read beside `snapshot()` and
+    /// hand back to `forgetReturned` once its line has landed.
+    public func returnedMarks() -> [String: UInt64] { returned }
+
+    /// Spends the marks a landed burst read, and none made since.
+    public func forgetReturned(_ read: [String: UInt64]) {
+        for (id, serial) in read where returned[id] == serial {
+            returned[id] = nil
+        }
+    }
+
     /// The durable on-disk shape: a single JSON object pairing the paragraph
     /// order with the un-bursted changes, plus the optional `basis` opId
     /// (Issue 2b) the order was stamped against. Replaces the legacy line-
@@ -160,6 +209,9 @@ public final class PendingBuffer {
         /// milliseconds (#152 I1 ruling). Every write stamps it; a file from
         /// before the field decodes it as nil.
         let writtenAt: UInt64?
+        /// The paragraphs marked returned (`returned`, sorted); omitted when
+        /// there are none, and nil in a file from before the field.
+        let returned: [String]?
     }
 
     /// When the file this instance last read was written (`DiskState
@@ -199,7 +251,8 @@ public final class PendingBuffer {
         enc.outputFormatting = [.sortedKeys]
         let state = DiskState(
             sequence: seq, changes: snapshot(), basis: basisOpId,
-            writtenAt: writtenAt.map(Self.millis) ?? writtenAtNowMillis())
+            writtenAt: writtenAt.map(Self.millis) ?? writtenAtNowMillis(),
+            returned: returned.isEmpty ? nil : returned.keys.sorted())
         let bytes = try enc.encode(state)
         try bytes.write(to: url, options: .atomic)
         lastKnownBytes = bytes
@@ -270,6 +323,7 @@ public final class PendingBuffer {
         basisOpId = state.basis
         writtenAtMillis = state.writtenAt
         for change in state.changes { buffer[change.paragraphId] = change }
+        for id in state.returned ?? [] { markReturned(id) }
         return .loaded
     }
 
@@ -359,6 +413,7 @@ public final class PendingBuffer {
     /// call site (`Document.mayWriteThePendingFile`).
     public func clearInMemoryOnly() {
         buffer.removeAll()
+        returned.removeAll()
         seq = []
         basisOpId = nil
     }

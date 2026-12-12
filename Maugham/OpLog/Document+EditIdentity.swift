@@ -161,30 +161,33 @@ extension Document {
             used!.insert(fresh)
             return fresh
         }
-        var mintedAReturn = false
         var pairs: [(id: String, text: String)] = []
         pairs.reserveCapacity(outcome.slots.count)
         for (slot, parsed) in zip(outcome.slots, displayParsed) {
             switch slot {
-            case .kept(let id):
+            case .kept(let id), .returned(let id):
+                // A returned paragraph keeps its id; `recordTheDeliverysReturns`
+                // marks it once the delivery stands.
                 pairs.append((id, parsed.text))
-            case .returned:
-                // Until Task 5's primitive puts a paragraph back as itself, a
-                // return is minted like any new paragraph
-                // (`EditIdentityDoorTests.test_aReturnedSlotIsMintedUntilTask5`).
-                mintedAReturn = true
-                pairs.append((mint(), parsed.text))
             case .new:
                 pairs.append((mint(), parsed.text))
             }
         }
         lastIdentityOutcome = outcome
-        // The memory now names an id the page does not hold; until a return
-        // keeps its id, it starts again from the page as it stands.
-        if mintedAReturn {
-            reseedIdentityMemory(pairs.map { .init(id: $0.id, text: $0.text) })
-        }
         return pairs
+    }
+
+    /// Each paragraph the delivery `setFullText` just applied brought back
+    /// (`.returned` in `lastIdentityOutcome`) goes through the one primitive,
+    /// `returnParagraph`: the delivery has already put it in its place with
+    /// its words, so only its return is recorded. Called once the order
+    /// stands, and before the page is mirrored, so nothing re-renders.
+    internal func recordTheDeliverysReturns() {
+        guard let outcome = lastIdentityOutcome else { return }
+        for (index, slot) in outcome.slots.enumerated() {
+            guard case .returned(let id) = slot, index < sequence.count, sequence[index] == id else { continue }
+            returnParagraph(id: id, after: index == 0 ? nil : sequence[index - 1], text: paragraphs[id] ?? "")
+        }
     }
 
     /// The words decide (`RenderFilter.restorePairs`, unchanged), and the

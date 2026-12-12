@@ -1,0 +1,483 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// **A paragraph that left the page comes back as itself** (recorded, not
+/// guessed, plan 1 Task 5; design part 3, "Notes come back with the
+/// paragraph"). ⌘Z of a deletion, a cut pasted elsewhere, a line emptied and
+/// retyped: the door answers `.returned(id)`, `Document.returnParagraph` puts
+/// the id back, the next burst writes the paragraph's words with a `restored`
+/// mark (a mark alone brings nothing back into play), and every note the
+/// deletion sweep archived on it is reopened by Maugham's own line. The
+/// writer's own archives stay archived (RULING-23).
+@MainActor
+final class ParagraphReturnTests: XCTestCase {
+    override class func setUp() { super.setUp(); FontWarmup.ensure() }
+
+    private var rig: SyncRig?
+
+    override func tearDown() async throws {
+        await rig?.closeAll()
+        rig = nil
+    }
+
+    private func open(_ md: String) async throws -> Document {
+        let (_, url) = try makeTestProject(prefix: "return", initialMd: md)
+        return try await Document.load(url: url, device: "test", session: "s", presenter: nil,
+                                       burstIdle: .seconds(3600), burstMax: .seconds(3600))
+    }
+
+    private static let three = "Alpha.\n\nBeta.\n\nGamma."
+
+    /// Beta deleted through the door (select it with its blank line, delete).
+    private func deleteBeta(_ doc: Document) {
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<13, replacement: "", act: .typing))
+        doc.setFullText("Alpha.\n\nGamma.")
+    }
+
+    /// ⌘Z of that deletion, as the editor reports it.
+    private func undoBeta(_ doc: Document) {
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<6, replacement: "\n\nBeta.", act: .undo))
+        doc.setFullText(Self.three)
+    }
+
+    private func status(_ doc: Document, _ note: String) -> AnnotationStatus? {
+        doc.annotations(filter: .init(statuses: nil)).first { $0.id == note }?.status
+    }
+
+    /// What a cold open of the log derives (History reads the same lines).
+    private func derived(_ doc: Document) async throws -> Deriver.DerivedState {
+        Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: try await doc.opLog()))
+    }
+
+    /// Every id any line of the log ever gave words to.
+    private func idsEverGivenText(_ doc: Document) async throws -> Set<String> {
+        Set(try await doc.opLog().filter { Deriver.appliesToManuscript($0.kind) }
+            .flatMap { $0.changes.map(\.paragraphId) })
+    }
+
+    private func reopens(_ doc: Document, of note: String) async throws -> [Op] {
+        try await doc.opLog().filter {
+            $0.kind == .annotationReopen && $0.provenance?.sourceAnnotationId == note
+        }
+    }
+
+    // MARK: - ⌘Z of a deletion
+
+    func test_anUndoneDeletionAcrossAFlushReturnsAsItselfWithItsNoteOpen() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        let note = try await doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+
+        deleteBeta(doc)
+        try await doc.flushBurstNow()
+        XCTAssertEqual(status(doc, note), .archived, "premise: the deletion's sweep archived the note")
+
+        undoBeta(doc)
+        XCTAssertEqual(doc.lastIdentityOutcome?.slots, [.kept(ids[0]), .returned(ids[1]), .kept(ids[2])])
+        XCTAssertEqual(doc.sequence, ids, "Beta is back under its own id, in its place")
+        try await doc.flushBurstNow()
+
+        XCTAssertEqual(status(doc, note), .open, "the note the deletion archived is open again")
+        let fetched1 = try await reopens(doc, of: note).last
+        let reopen = try XCTUnwrap(fetched1)
+        XCTAssertEqual(reopen.provenance?.synthesisSource, .paragraphDeleted, "Maugham's own reopen, for the departure")
+        let fetched2 = try await doc.opLog().last { $0.kind == .typingBurst }
+        let burst = try XCTUnwrap(fetched2)
+        XCTAssertEqual(burst.restored, [ids[1]], "the burst marks Beta restored")
+        XCTAssertEqual(burst.changes.map(\.paragraphId), [ids[1]], "and writes its words, which bring it into play")
+
+        let cold = try await derived(doc)
+        XCTAssertEqual(cold.sequence, ids, "every device derives Beta back, in its place")
+        XCTAssertEqual(cold.paragraphs[ids[1]], "Beta.")
+        let fetched3 = try await idsEverGivenText(doc)
+        XCTAssertEqual(fetched3, Set(ids), "History holds one paragraph Beta, never a second")
+    }
+
+    /// Deleted and returned before any flush: the sweep the deletion flagged
+    /// finds Beta back on the page and archives nothing.
+    func test_aSweepNeverArchivesAParagraphThatIsBack() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        let note = try await doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+
+        deleteBeta(doc)
+        undoBeta(doc)
+        XCTAssertEqual(doc.sequence, ids)
+        try await doc.flushBurstNow()
+
+        XCTAssertEqual(status(doc, note), .open)
+        let archives = try await doc.opLog().filter {
+            $0.kind == .claudeArchive && $0.provenance?.sourceAnnotationId == note
+        }
+        XCTAssertEqual(archives.count, 0, "nothing archived the note of a paragraph that is back")
+        let fetched4 = try await derived(doc)
+        XCTAssertEqual(fetched4.sequence, ids)
+    }
+
+    /// The pending sweep, less what stands again: only the ids still gone
+    /// reach the sweep, with the cause they were flagged under.
+    func test_thePendingSweepDropsIdsBackOnThePage() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        doc.deleteParagraph(id: ids[2])
+        let reason = SweepReason(removed: [ids[1], ids[2]], cause: .rewind)
+        XCTAssertEqual(doc.pendingSweepLessWhatStands(reason), SweepReason(removed: [ids[2]], cause: .rewind))
+        XCTAssertNil(doc.pendingSweepLessWhatStands(SweepReason(removed: [ids[0]])), "nothing left to sweep")
+    }
+
+    /// A merge runs the pending sweep too: a paragraph deleted and returned
+    /// before another device's lines arrive keeps its note.
+    func test_aMergeNeverArchivesAParagraphThatIsBack() async throws {
+        let rig = try await SyncRig.book(Self.three, prefix: "return-merge")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        deleteBeta(a.doc)
+        undoBeta(a.doc)
+        b.type("Gamma.", "Gamma!")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        XCTAssertEqual(a.doc.sequence, ids)
+        XCTAssertEqual(status(a.doc, note), .open)
+    }
+
+    func test_theWritersOwnArchiveStaysArchived() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        let mine = try await doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "archived by the writer")
+        let swept = try await doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "archived by the sweep")
+        try await doc.archiveAnnotation(id: mine)
+
+        deleteBeta(doc)
+        try await doc.flushBurstNow()
+        undoBeta(doc)
+        try await doc.flushBurstNow()
+
+        XCTAssertEqual(status(doc, swept), .open, "control: the sweep's archive is answered")
+        XCTAssertEqual(status(doc, mine), .archived, "the writer's own archive stands (RULING-23)")
+        let fetched5 = try await reopens(doc, of: mine)
+        XCTAssertEqual(fetched5.count, 0)
+    }
+
+    /// A rewind's archive (cause `.rewind`) belongs to the rewind's own
+    /// return journey, not to this one.
+    func test_aNoteArchivedForAnotherCauseIsNotReopened() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        let note = try await doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        try await doc.appendLifecycleOp(kind: .claudeArchive, sourceAnnotationId: note, userResponse: nil,
+                                        synthesisSource: .rewind, automation: true)
+        deleteBeta(doc)
+        try await doc.flushBurstNow()
+        undoBeta(doc)
+        try await doc.flushBurstNow()
+        XCTAssertEqual(status(doc, note), .archived)
+    }
+
+    // MARK: - The editor's acts
+
+    /// Cut, flush, paste elsewhere: the paragraph moves, its note comes back
+    /// open, and History holds it once.
+    func test_aCutAndPasteMoveAcrossAFlushIsTheSameParagraph() async throws {
+        let rig = try await EditIdentityRig.mount(EditIdentityEditorTests.prose)
+        let doc = rig.document
+        let note = try await doc.addAnnotation(kind: .comment, paragraphId: rig.initialIds[1], body: "on Bravo")
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        rig.cut(); rig.check(["1", "3", "4", "5"])
+        try await doc.flushBurstNow()
+        XCTAssertEqual(status(doc, note), .archived, "premise: the cut's sweep archived the note")
+
+        rig.caret(rig.startOf("Echo"))
+        rig.paste(); rig.check(["1", "3", "4", "2", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        try await doc.flushBurstNow()
+
+        XCTAssertEqual(status(doc, note), .open)
+        let cold = try await derived(doc)
+        XCTAssertEqual(cold.sequence, [1, 3, 4, 2, 5].map { rig.initialIds[$0 - 1] }, "moved, as itself")
+        let fetched6 = try await idsEverGivenText(doc)
+        XCTAssertEqual(fetched6, Set(rig.initialIds), "History holds one Bravo")
+        await rig.tearDown()
+    }
+
+    /// A line emptied (it leaves), a flush, and the line retyped in place
+    /// while the caret stayed: the same paragraph, its note open.
+    func test_anEmptiedLineRetypedAcrossAFlushIsTheSameParagraph() async throws {
+        let rig = try await EditIdentityRig.mount(EditIdentityEditorTests.sixCuts)
+        let doc = rig.document
+        let fourth = rig.initialIds[3]
+        let note = try await doc.addAnnotation(kind: .comment, paragraphId: fourth, body: "on the 4th")
+        rig.caret(rig.endOf("CUT TO:", occurrence: 4))
+        for _ in 0..<7 { rig.backspace() }
+        rig.check(["1", "2", "3", "5", "6"], "premise: the 4th emptied left the page")
+        try await doc.flushBurstNow()
+        XCTAssertEqual(status(doc, note), .archived)
+
+        rig.type("F")
+        rig.check(Self.sixLabels, choice: ["1", "2", "3", "↩4", "5", "6"])
+        rig.typeChecking("ADE OUT:", Self.sixLabels)
+        try await doc.flushBurstNow()
+
+        XCTAssertEqual(status(doc, note), .open)
+        let cold = try await derived(doc)
+        XCTAssertEqual(cold.sequence, rig.initialIds)
+        XCTAssertEqual(cold.paragraphs[fourth], "FADE OUT:")
+        await rig.tearDown()
+    }
+
+    private static let sixLabels = ["1", "2", "3", "4", "5", "6"]
+
+    // MARK: - Two devices
+
+    func test_aReturnReachesTheOtherDeviceAsTheSameParagraphWithItsNoteOpen() async throws {
+        let rig = try await SyncRig.book(Self.three, prefix: "return-two")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        deleteBeta(a.doc)
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+        XCTAssertEqual(b.doc.sequence, [ids[0], ids[2]], "premise: B saw Beta leave")
+        XCTAssertEqual(status(b.doc, note), .archived, "premise: and its note archived")
+
+        undoBeta(a.doc)
+        try await a.flush()
+        try a.send(to: b)
+        try await b.merge()
+
+        XCTAssertEqual(b.doc.sequence, ids, "B has Beta back under its own id, in its place")
+        XCTAssertEqual(status(b.doc, note), .open, "with its note open")
+        let fetched7 = try await b.logged()
+        XCTAssertEqual(fetched7, Self.three)
+    }
+
+    // MARK: - Review Focus 3: a crash between the return and the flush
+
+    func test_aReturnSurvivesACrashBeforeTheFlush() async throws {
+        let rig = try await SyncRig.book(Self.three, macs: 1, prefix: "return-crash")
+        self.rig = rig
+        let a = rig.macs[0]
+        let ids = a.doc.sequence
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        deleteBeta(a.doc)
+        try await a.flush()
+        XCTAssertEqual(status(a.doc, note), .archived, "premise")
+
+        undoBeta(a.doc)
+        try await a.doc.performAutosave()   // the pending file now carries the return
+        try await a.crash()
+
+        XCTAssertEqual(a.doc.sequence, ids, "recovery brings Beta back as itself, in its place")
+        XCTAssertEqual(status(a.doc, note), .open, "with its note")
+        let fetched8 = try await a.doc.opLog().last { $0.kind == .typingBurst }
+        let recovered = try XCTUnwrap(fetched8)
+        XCTAssertEqual(recovered.provenance?.synthesisSource, .pendingRecovery)
+        XCTAssertEqual(recovered.restored, [ids[1]])
+        let fetched9 = try await a.logged()
+        XCTAssertEqual(fetched9, Self.three)
+    }
+
+    /// Deleted and returned in one session with no flush, then a crash: the
+    /// recovered line names Beta as it stands, and nothing was archived.
+    func test_aReturnBeforeAnyFlushSurvivesACrash() async throws {
+        let rig = try await SyncRig.book(Self.three, macs: 1, prefix: "return-crash0")
+        self.rig = rig
+        let a = rig.macs[0]
+        let ids = a.doc.sequence
+        deleteBeta(a.doc)
+        undoBeta(a.doc)
+        try await a.doc.performAutosave()
+        try await a.crash()
+        XCTAssertEqual(a.doc.sequence, ids)
+        let fetched10 = try await a.logged()
+        XCTAssertEqual(fetched10, Self.three)
+    }
+
+    // MARK: - The primitive, called directly (the restores of Tasks 7 and 8)
+
+    func test_returnParagraphPutsItBackAfterTheNamedParagraphWithItsWords() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        let note = try await doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        doc.deleteParagraph(id: ids[1])
+        try await doc.flushBurstNow()
+
+        XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta again."))
+        XCTAssertEqual(doc.sequence, ids)
+        XCTAssertEqual(doc.displayText, "Alpha.\n\nBeta again.\n\nGamma.", "the page shows it at once")
+        try await doc.flushBurstNow()
+
+        XCTAssertEqual(status(doc, note), .open)
+        let cold = try await derived(doc)
+        XCTAssertEqual(cold.sequence, ids)
+        XCTAssertEqual(cold.paragraphs[ids[1]], "Beta again.")
+    }
+
+    func test_returnParagraphAfterNilPutsItFirst() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        doc.deleteParagraph(id: ids[0])
+        try await doc.flushBurstNow()
+        XCTAssertTrue(doc.returnParagraph(id: ids[0], after: nil, text: "Alpha."))
+        XCTAssertEqual(doc.sequence, ids)
+        try await doc.flushBurstNow()
+        let fetched11 = try await derived(doc)
+        XCTAssertEqual(fetched11.sequence, ids)
+    }
+
+    /// Words returned with the very words they left with: the `restored`
+    /// mark is what uncovers them (a removal whose witness is the paragraph's
+    /// latest words covers it otherwise). The deletion is the editor's, which
+    /// writes no emptied text, only the order that leaves it out.
+    func test_aReturnWithTheWordsItLeftWithIsBroughtBackByTheMark() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        doc.recordCommittedEdit(CommittedEdit(range: 13..<21, replacement: "", act: .typing))
+        doc.setFullText("Alpha.\n\nBeta.")
+        XCTAssertEqual(doc.sequence, [ids[0], ids[1]], "premise: Gamma left through the door")
+        try await doc.flushBurstNow()
+        XCTAssertTrue(doc.returnParagraph(id: ids[2], after: ids[1], text: "Gamma."))
+        try await doc.flushBurstNow()
+        let fetched12 = try await derived(doc)
+        XCTAssertEqual(fetched12.sequence, ids)
+    }
+
+    /// `after` no longer on the page: nothing is placed by a guess. The call
+    /// answers false, and the page and the buffer are untouched.
+    func test_aReturnAfterAParagraphNotOnThePageIsRefused() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        doc.deleteParagraph(id: ids[0])
+        doc.deleteParagraph(id: ids[1])
+        try await doc.flushBurstNow()
+        let page = doc.displayText
+
+        XCTAssertFalse(doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."))
+        XCTAssertEqual(doc.sequence, [ids[2]])
+        XCTAssertEqual(doc.displayText, page)
+        XCTAssertTrue(doc.pending.isEmpty())
+        XCTAssertEqual(doc.pending.returnedIds, [])
+    }
+
+    /// An id that already stands is never put on the page twice, never
+    /// moved, and keeps its words: only the return is recorded (the door's
+    /// delivery has already placed it), and the burst writes it beside the
+    /// words that stand.
+    func test_aReturnOfAStandingParagraphIsNotDuplicated() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        let page = doc.displayText
+        XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[2], text: "Other words."))
+        XCTAssertEqual(doc.sequence, ids, "not duplicated, not moved")
+        XCTAssertEqual(doc.paragraphs[ids[1]], "Beta.", "its words stand")
+        XCTAssertEqual(doc.displayText, page)
+        try await doc.flushBurstNow()
+        let fetched = try await doc.opLog().last { $0.kind == .typingBurst }
+        let burst = try XCTUnwrap(fetched)
+        XCTAssertEqual(burst.restored, [ids[1]])
+        XCTAssertEqual(burst.changes, [.init(paragraphId: ids[1], prior: nil, next: "Beta.")])
+        XCTAssertEqual(doc.pending.returnedIds, [], "and the mark is spent by the burst")
+        let cold = try await derived(doc)
+        XCTAssertEqual(cold.sequence, ids)
+    }
+
+    /// The return lands in the middle of a burst whose line carried the very
+    /// entry it records (the paragraph had come back, left again, and the
+    /// burst took its words out with a removal): the buffer spends the equal
+    /// entry, so the next burst writes the paragraph's standing words itself
+    /// beside the newer mark, which the earlier burst did not spend.
+    func test_aReturnDuringAnAppendThatCarriedItsWordsIsStillWritten() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        deleteBeta(doc)
+        try await doc.flushBurstNow()
+        XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."))
+        doc.setFullText("Alpha.\n\nGamma.")
+        XCTAssertEqual(doc.sequence, [ids[0], ids[2]], "premise: it left again")
+        doc.burstAppendDidLandForTesting = { [doc] in
+            XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."))
+        }
+        try await doc.flushBurstNow()
+        XCTAssertEqual(doc.pending.returnedIds, [ids[1]], "the newer return outlives the burst")
+        try await doc.flushBurstNow()
+        let cold = try await derived(doc)
+        XCTAssertEqual(cold.sequence, ids, "the log holds Beta, as the page does")
+        XCTAssertEqual(doc.sequence, ids)
+    }
+
+    // MARK: - "Returned, not yet flushed"
+
+    /// A return made while a burst's append is suspended is not that burst's
+    /// to spend: it stays marked, and the next burst writes it.
+    func test_aReturnMadeDuringABurstsAppendIsWrittenByTheNextBurst() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        doc.deleteParagraph(id: ids[1])
+        try await doc.flushBurstNow()
+        doc.setFullText("Alpha!\n\nGamma.")
+        doc.burstAppendDidLandForTesting = { [doc] in
+            XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."))
+        }
+        try await doc.flushBurstNow()
+        XCTAssertEqual(doc.pending.returnedIds, [ids[1]], "the return outlives the burst it did not ride")
+        try await doc.flushBurstNow()
+        let fetched13 = try await doc.opLog().last { $0.kind == .typingBurst }
+        let burst = try XCTUnwrap(fetched13)
+        XCTAssertEqual(burst.restored, [ids[1]])
+        let fetched14 = try await derived(doc)
+        XCTAssertEqual(fetched14.sequence, ids)
+    }
+
+    /// A burst that throws before it finishes spends nothing: the buffer and
+    /// the mark stay, and the next burst writes the return again.
+    func test_aBurstThatThrowsKeepsTheReturn() async throws {
+        let doc = try await open(Self.three)
+        let ids = doc.sequence
+        doc.deleteParagraph(id: ids[1])
+        try await doc.flushBurstNow()
+        XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."))
+        struct Boom: Error {}
+        doc.burstAppendDidLandForTesting = { throw Boom() }
+        do { try await doc.flushBurstNow(); XCTFail("premise: the seam throws") } catch is Boom {}
+        XCTAssertEqual(doc.pending.returnedIds, [ids[1]], "a burst that did not finish spent no return")
+        try await doc.flushBurstNow()
+        let fetched15 = try await doc.opLog().last { $0.kind == .typingBurst }
+        let burst = try XCTUnwrap(fetched15)
+        XCTAssertEqual(burst.restored, [ids[1]])
+        XCTAssertEqual(doc.pending.returnedIds, [])
+        let fetched16 = try await derived(doc)
+        XCTAssertEqual(fetched16.sequence, ids)
+    }
+
+    // MARK: - The pending file
+
+    func test_thePendingFileCarriesReturnsAndAnOldFileLoadsNone() async throws {
+        let (dir, _) = try makeTestProject(prefix: "return-pending", initialMd: "One.")
+        let buf = PendingBuffer(projectURL: dir, docId: "d", device: "m")
+        buf.recordChange(paragraphId: "aaaa", prior: nil, next: "Back.")
+        buf.markReturned("aaaa")
+        try await buf.flushToDisk()
+        let again = PendingBuffer(projectURL: dir, docId: "d", device: "m")
+        await again.loadFromDisk()
+        XCTAssertEqual(again.returnedIds, ["aaaa"])
+
+        // A file from before the field.
+        let url = dir.appendingPathComponent(".maugham/pending/d.\(DeviceSlug.make(from: "m").raw).pending.jsonl")
+        try Data(#"{"changes":[{"next":"Back.","paragraph_id":"aaaa"}],"sequence":["aaaa"]}"#.utf8).write(to: url)
+        let old = PendingBuffer(projectURL: dir, docId: "d", device: "m")
+        let outcome = await old.loadFromDisk()
+        XCTAssertEqual(outcome, .loaded)
+        XCTAssertEqual(old.returnedIds, [])
+        XCTAssertEqual(old.snapshot().count, 1)
+
+        // A buffer with no return writes no field (files stay as they were).
+        let plain = PendingBuffer(projectURL: dir, docId: "d", device: "m")
+        plain.recordChange(paragraphId: "bbbb", prior: nil, next: "x")
+        try await plain.flushToDisk()
+        XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("returned"))
+    }
+}

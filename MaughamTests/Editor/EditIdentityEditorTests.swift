@@ -217,10 +217,8 @@ final class EditIdentityRig {
     /// delivery's ids were chosen from the edit (`lastIdentityOutcome`).
     ///
     /// `choice`, when given, is what the door chose (`EditIdentityRig.choice`).
-    /// A returned id is minted until Task 5's primitive puts a paragraph back
-    /// as itself (`EditIdentityDoorTests.test_aReturnedSlotIsMintedUntilTask5`),
-    /// so its label in `labels` is `new` and the door's memory starts again
-    /// from the page: an undo or redo past it then falls back `.staleBaseline`.
+    /// A returned id keeps its label (`Document.returnParagraph`), and the
+    /// door's memory keeps naming it, so an undo or redo past it is chosen.
     func check(_ labels: [String], choice: [String]? = nil, fallbacks: [String: Int] = [:], chosen: Bool = true,
                _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(self.labels, labels, "ids \(message)\n\(trace.suffix(12).joined(separator: "\n"))",
@@ -338,9 +336,9 @@ final class EditIdentityEditorTests: XCTestCase {
         rig.backspace()
         rig.check(["1", "2", "3", "5", "6"], "the 4th emptied: no longer a paragraph, its id held")
         rig.type("F")
-        rig.check(["1", "2", "3", "new", "5", "6"], choice: ["1", "2", "3", "↩4", "5", "6"],
+        rig.check(Self.six, choice: ["1", "2", "3", "↩4", "5", "6"],
                   "the held id comes back where the writer types")
-        rig.typeChecking("ADE OUT:", ["1", "2", "3", "new", "5", "6"])
+        rig.typeChecking("ADE OUT:", Self.six)
         await rig.tearDown()
     }
 
@@ -472,7 +470,7 @@ final class EditIdentityEditorTests: XCTestCase {
         let token = try XCTUnwrap(rig.board.string(forType: CutMarker.pasteboardType), "the cut wrote its token")
         XCTAssertFalse(token.contains("Bravo"), "the token carries no words")
         rig.caret(rig.startOf("Echo"))
-        rig.paste(); rig.check(["1", "3", "4", "new", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        rig.paste(); rig.check(["1", "3", "4", "2", "5"], choice: ["1", "3", "4", "↩2", "5"])
         await rig.tearDown()
     }
 
@@ -497,7 +495,7 @@ final class EditIdentityEditorTests: XCTestCase {
         rig.caret(rig.endOf("four"))
         rig.typeChecking(" more", ["1", "3", "4", "5"])
         rig.caret(rig.startOf("Echo"))
-        rig.paste(); rig.check(["1", "3", "4", "new", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        rig.paste(); rig.check(["1", "3", "4", "2", "5"], choice: ["1", "3", "4", "↩2", "5"])
         await rig.tearDown()
     }
 
@@ -507,9 +505,9 @@ final class EditIdentityEditorTests: XCTestCase {
         rig.selectWholeParagraph("Bravo", "Charlie")
         rig.cut(); rig.check(["1", "3", "4", "5"])
         rig.caret(rig.startOf("Echo"))
-        rig.paste(); rig.check(["1", "3", "4", "new", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        rig.paste(); rig.check(["1", "3", "4", "2", "5"], choice: ["1", "3", "4", "↩2", "5"])
         rig.caret(0)
-        rig.paste(); rig.check(["new", "1", "3", "4", "new", "5"], choice: ["+", "1", "3", "4", "new", "5"])
+        rig.paste(); rig.check(["new", "1", "3", "4", "2", "5"], choice: ["+", "1", "3", "4", "2", "5"])
         await rig.tearDown()
     }
 
@@ -526,7 +524,7 @@ final class EditIdentityEditorTests: XCTestCase {
         rig.paste()
         XCTAssertEqual(Set(rig.ids).count, rig.ids.count, "no id twice: \(rig.labels)")
         XCTAssertEqual(rig.labels.count, 6)
-        XCTAssertEqual(rig.labels.filter { $0 == "new" }.count, 2, "the return (minted until Task 5) and the copy")
+        XCTAssertEqual(rig.labels.filter { $0 == "new" }.count, 1, "the copy alone is new; the return is itself")
         await rig.tearDown()
     }
 
@@ -552,16 +550,18 @@ final class EditIdentityEditorTests: XCTestCase {
         let rig = try await mount(Self.prose)
         rig.selectWholeParagraph("Charlie", "Delta")
         rig.backspace(); rig.check(["1", "2", "4", "5"])
-        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
+        rig.undoOnce(); rig.check(Self.five, choice: ["1", "2", "↩3", "4", "5"])
         await rig.tearDown()
     }
 
+    /// The redo past a return is chosen: the door's memory still names the
+    /// returned id, which kept its own.
     func test_f2_redoAParagraphsDeletion() async throws {
         let rig = try await mount(Self.prose)
         rig.selectWholeParagraph("Charlie", "Delta")
         rig.backspace(); rig.check(["1", "2", "4", "5"])
-        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
-        rig.redoOnce(); rig.check(["1", "2", "4", "5"], fallbacks: ["staleBaseline": 1], chosen: false)
+        rig.undoOnce(); rig.check(Self.five, choice: ["1", "2", "↩3", "4", "5"])
+        rig.redoOnce(); rig.check(["1", "2", "4", "5"], choice: ["1", "2", "4", "5"])
         await rig.tearDown()
     }
 
@@ -569,9 +569,9 @@ final class EditIdentityEditorTests: XCTestCase {
         let rig = try await mount(Self.prose)
         rig.selectWholeParagraph("Charlie", "Delta")
         rig.backspace(); rig.check(["1", "2", "4", "5"])
-        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
-        rig.redoOnce(); rig.check(["1", "2", "4", "5"], fallbacks: ["staleBaseline": 1], chosen: false)
-        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], fallbacks: ["staleBaseline": 2], chosen: false)
+        rig.undoOnce(); rig.check(Self.five, choice: ["1", "2", "↩3", "4", "5"])
+        rig.redoOnce(); rig.check(["1", "2", "4", "5"], choice: ["1", "2", "4", "5"])
+        rig.undoOnce(); rig.check(Self.five, choice: ["1", "2", "↩3", "4", "5"])
         await rig.tearDown()
     }
 
@@ -589,14 +589,13 @@ final class EditIdentityEditorTests: XCTestCase {
         let rig = try await mount(Self.prose)
         rig.caret(rig.startOf("Charlie"))
         rig.backspace(); rig.check(["1", "2", "4", "5"])
-        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
+        rig.undoOnce(); rig.check(Self.five, choice: ["1", "2", "↩3", "4", "5"])
         await rig.tearDown()
     }
 
     /// f5: typing in two places and a deletion, then ⌘Z to the start. Each
-    /// undo is one delivery; the first returns paragraph 2, and the ones
-    /// after it fall back until Task 5 (the return is minted, so the door
-    /// starts again from the page).
+    /// undo is one delivery; the first returns paragraph 2 as itself, and
+    /// every one after it is chosen too.
     func test_f5_undoAcrossSeveralGroups() async throws {
         let rig = try await mount(Self.prose)
         rig.caret(rig.endOf("four"))
@@ -608,16 +607,17 @@ final class EditIdentityEditorTests: XCTestCase {
         let before = rig.deliveries.count
         rig.undoOnce()
         XCTAssertEqual(rig.deliveries.count, before + 1, "one undo, one delivery")
-        rig.check(["1", "new", "3", "4", "5"], choice: ["1", "↩2", "3", "4", "5"])
-        var stale = 0
-        while rig.string != Self.prose, rig.undo.canUndo, stale < 30 {
+        rig.check(Self.five, choice: ["1", "↩2", "3", "4", "5"])
+        var undos = 0
+        while rig.string != Self.prose, rig.undo.canUndo, undos < 30 {
             let before = rig.deliveries.count
             rig.undoOnce()
             guard rig.deliveries.count > before else { continue }
             XCTAssertEqual(rig.deliveries.count, before + 1, "one undo, one delivery")
-            stale += 1
-            rig.check(["1", "new", "3", "4", "5"], fallbacks: ["staleBaseline": stale], chosen: false)
+            undos += 1
+            rig.check(Self.five, "after undo \(undos)")
         }
+        XCTAssertGreaterThan(undos, 0, "premise: the typing was undone after the return")
         XCTAssertEqual(rig.string, Self.prose)
         await rig.tearDown()
     }

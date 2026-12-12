@@ -445,7 +445,9 @@ extension Document {
         // over a display the merge had not reached yet would read as the
         // writer undoing the peer's change.
         if let reason = _pendingSweep {
-            await sweepOrphanedAnnotations(reason: reason)
+            if let gone = pendingSweepLessWhatStands(reason) {
+                await sweepOrphanedAnnotations(reason: gone)
+            }
             _pendingSweep = nil
         }
 
