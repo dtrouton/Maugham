@@ -12,9 +12,10 @@ private let _identityFallbackLog = Logger(
 /// the deliveries the identity door (`Document.chooseIdentities`) handed to
 /// the word matcher. Counts only: never words, never a document. Held on
 /// `ProjectSession`, which makes one at every open. **Every `Document` finds
-/// it by its own project root** (`counter(forProjectKey:)`), however it was
-/// loaded — the editor, a Replace over a closed piece, the rename sweep, a
-/// statement — so no load path can leave a fallback uncounted. Read in
+/// it by its own project folder** (`counter(forProjectKey:)`), however it
+/// was loaded — the editor, a Replace over a closed piece, the rename sweep,
+/// a statement — so no load path can leave a fallback uncounted; a document
+/// whose folder no open project holds says so once in the log. Read in
 /// Project Settings ▸ Advanced.
 ///
 /// **Per device; no other device reads it** (tripwires 17, 24): the file is
@@ -23,8 +24,12 @@ private let _identityFallbackLog = Logger(
 ///
 /// **Written in batches, not per keystroke**: a note schedules one atomic
 /// write `writeDelay` later (later notes ride on it), and `flush()` writes at
-/// once (the session's close and quit call it). A crash loses at most the
-/// counts noted in the last `writeDelay`. A missing file reads as empty; an
+/// once (the session's close and quit call it). A scheduled write holds its
+/// counter until it lands, so counts outlive a session that let go of them;
+/// a counter made for a folder whose counter is still alive (a close, then
+/// a reopen) flushes that one before it reads, and the old one hands its
+/// later notes on. A crash loses at most the counts noted in the last
+/// `writeDelay`. A missing file reads as empty; an
 /// unreadable one reads as empty, is logged, and is overwritten at the next
 /// write (tripwire 11). A failed write is logged only: a count is not worth
 /// a notice. Observable: Project Settings redraws as counts change.
@@ -38,38 +43,78 @@ final class IdentityFallbackCounter {
     /// How long a note waits for its batch to be written (production: 5 s).
     @ObservationIgnored let writeDelay: Duration
 
-    @ObservationIgnored private let projectRoot: URL
+    @ObservationIgnored private var projectRoot: URL
+    /// Finds the folder again if the project moves while open (same volume).
+    @ObservationIgnored private let projectBookmark: Data?
     @ObservationIgnored private let device: DeviceSlug
     @ObservationIgnored private var scheduledWrite: Task<Void, Never>?
+    /// The counter made for this folder after this one (a reopen): this
+    /// one's later notes go there. Set by the successor's `init`; never
+    /// cleared.
+    @ObservationIgnored private weak var successor: IdentityFallbackCounter?
 
     init(projectRoot: URL, device: DeviceSlug, writeDelay: Duration = .seconds(5)) {
         self.projectRoot = projectRoot
+        self.projectBookmark = try? projectRoot.bookmarkData()
         self.device = device
         self.writeDelay = writeDelay
+        let key = Self.projectKey(for: projectRoot)
+        // A close, then a reopen: the counter still alive for this folder
+        // writes what it holds before this one reads, and hands on the rest.
+        if let previous = Self.live[key]?.counter {
+            previous.flush()
+            previous.successor = self
+        }
         counts = Self.read(Self.fileURL(projectRoot: projectRoot, device: device)).counts
-        Self.live[Self.projectKey(for: projectRoot)] = Live(counter: self)
+        Self.live = Self.live.filter { $0.value.counter != nil }
+        Self.live[key] = Live(counter: self)
     }
 
     // MARK: - Finding a project's counter
 
     /// The counter each open project made, by `projectKey`. Weak: the session
-    /// owns its counter, and an entry whose session has gone answers nil.
-    /// Created by `init`; a newer counter for the same root replaces the
-    /// entry. Nothing persisted.
+    /// owns its counter, and an entry whose counter has gone answers nil.
+    /// Created by `init`, which also prunes the dead entries; a newer counter
+    /// for the same folder replaces the entry. Nothing persisted.
     private struct Live { weak var counter: IdentityFallbackCounter? }
     private static var live: [String: Live] = [:]
+    /// Test-observable: whether the registry holds an entry for `key`, dead
+    /// or alive.
+    static func registryHoldsEntryForTesting(_ key: String) -> Bool { live[key] != nil }
 
-    /// One spelling per project folder whatever path reached it (symlinks,
-    /// `/private`, a trailing slash): a `Document` computes it once.
-    nonisolated static func projectKey(for root: URL) -> String {
-        root.standardizedFileURL.resolvingSymlinksInPath().path
+    /// **One key per project folder**: the folder itself (its volume and
+    /// inode, by `stat`, which follows symlinks), so every path that reaches
+    /// it — through a symlink or `/private`, with a trailing slash, in
+    /// another case on a case-insensitive volume — gives the same key, and
+    /// a `Document` that computed it once still finds its counter after the
+    /// project is moved or renamed on the same volume. A move to another
+    /// volume is a copy with a new inode: its documents are reloaded with
+    /// it, and a document that somehow outlives the move goes uncounted and
+    /// says so (`counter(forProjectKey:)`). A folder `stat` cannot reach
+    /// falls back to the codebase's path spelling of a project
+    /// (`ProjectSessionRegistry.key(for:)`).
+    static func projectKey(for root: URL) -> String {
+        var info = stat()
+        guard stat(root.path, &info) == 0 else { return "path:" + ProjectSessionRegistry.key(for: root) }
+        return "file:\(info.st_dev):\(info.st_ino)"
     }
 
-    /// The counter of the open project at `key`, or nil when none is open
-    /// (a unit test's bare document): then nothing is counted.
+    /// The counter of the open project at `key`, or nil when none is open.
+    /// **Never silent**: the first miss for a key writes one log line (no
+    /// path, no words), so a fallback nothing counted still leaves a trace.
     static func counter(forProjectKey key: String) -> IdentityFallbackCounter? {
-        live[key]?.counter
+        if let counter = live[key]?.counter { return counter }
+        if uncountedKeys.insert(key).inserted {
+            uncountedLogLinesForTesting += 1
+            _identityFallbackLog.notice(
+                "identity fallback not counted: no open project holds this document's folder")
+        }
+        return nil
     }
+    /// The keys a miss was logged for (once each, for the app's life).
+    private static var uncountedKeys: Set<String> = []
+    /// Test-observable: how many "not counted" lines were written.
+    private(set) static var uncountedLogLinesForTesting = 0
 
     /// `.maugham/identity-fallbacks.<slug>.json`. `.raw` is interpolated only
     /// here (tripwire 24).
@@ -79,13 +124,19 @@ final class IdentityFallbackCounter {
 
     /// Counts one fallback, and schedules the write if none is.
     func note(_ reason: IdentityFallback.Reason) {
+        if let successor {
+            successor.note(reason)
+            return
+        }
         counts[reason.rawValue, default: 0] += 1
         guard scheduledWrite == nil else { return }
         let delay = writeDelay
-        scheduledWrite = Task { [weak self] in
+        // Holds the counter until the write lands, so a session that let go
+        // of it (a close) does not take the counts with it.
+        scheduledWrite = Task { [self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            self?.flush()
+            flush()
         }
     }
 
@@ -117,10 +168,24 @@ final class IdentityFallbackCounter {
     }
 
     private func persist() {
+        // The project moved while open: follow it, and never re-create its
+        // old folder.
+        if !FileManager.default.fileExists(atPath: projectRoot.path) {
+            var stale = false
+            guard let bookmark = projectBookmark,
+                  let moved = try? URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale),
+                  FileManager.default.fileExists(atPath: moved.path) else {
+                _identityFallbackLog.error("identity-fallback counts not written: the project folder is gone")
+                return
+            }
+            projectRoot = moved
+        }
         let url = Self.fileURL(projectRoot: projectRoot, device: device)
         do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let folder = url.deletingLastPathComponent()
+            if !FileManager.default.fileExists(atPath: folder.path) {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             try encoder.encode(File(counts: counts)).write(to: url, options: .atomic)
