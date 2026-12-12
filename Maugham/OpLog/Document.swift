@@ -695,28 +695,47 @@ public final class Document {
     }
 
     /// **The words this Mac last saw for a paragraph that left: a return's
-    /// `prior`** (recorded, not guessed, plan 1 Task 5 fix round 1, C1). The
-    /// change its latest removal by this Mac witnessed (the editor's deletion
-    /// writes no emptied text, so those are the words it took out;
-    /// `deleteParagraph`'s line logged the emptied text and is its own
-    /// witness), else the text the log holds for it; nil for a paragraph the
-    /// log never held. With it the told rule judges a return as it judges any
-    /// change: over words another device wrote since, the return is never a
-    /// silent overwrite (`ParagraphMembership.noteReplaced`).
+    /// `prior`** (recorded, not guessed, plan 1 Task 5 fix rounds 1 and 2).
+    /// The newer, by opId, of two changes: the one this Mac's latest removal
+    /// of it witnessed (the editor's deletion writes no emptied text, so those
+    /// are the words it took out; `deleteParagraph`'s line logged the emptied
+    /// text and is its own witness) and the paragraph's latest change as this
+    /// Document knows it (`latestChange`: typing flushed after an earlier
+    /// return, before a deletion not yet written). Where neither exists (a
+    /// paragraph another device took out, which `latestChange` no longer
+    /// holds), the change that device's latest removal witnessed. Nil only
+    /// for a paragraph no line of the log gave words to.
+    ///
+    /// Removals are read as the fold reads them: an exact one (Remove This
+    /// One's) names its own id alone, never the original it aliases onto, and
+    /// a change an exact removal keeps off the original is not the original's
+    /// (`Deriver.exactAliased`). With this `prior` the told rule judges a
+    /// return as it judges any change: over words another device wrote since,
+    /// it is never a silent overwrite (`ParagraphMembership.noteReplaced`).
     internal func wordsLastSeen(of id: String) -> String? {
         let root = aliases[id] ?? id
-        let mine = [device, Document.authorEmissionDevice(loadedAs: device)]
-        var witness: (opId: String, of: String)?
-        for op in _opLogMirror where mine.contains(op.device) {
-            for removal in op.removed ?? [] where (aliases[removal.paragraphId] ?? removal.paragraphId) == root {
-                if witness.map({ op.opId > $0.opId }) ?? true { witness = (op.opId, removal.witness) }
+        let mine: Set<String> = [device, Document.authorEmissionDevice(loadedAs: device)]
+        var own: String?, anyDevice: String?, exactly = false
+        for op in _opLogMirror {   // sorted by opId: the last match is the latest
+            for removal in op.removed ?? [] {
+                let names = removal.isExact
+                    ? removal.paragraphId == id
+                    : (aliases[removal.paragraphId] ?? removal.paragraphId) == root
+                guard names else { continue }
+                anyDevice = removal.witness
+                if mine.contains(op.device) { own = removal.witness; exactly = removal.isExact }
             }
         }
-        if let witness, let op = _opLogMirror.last(where: { $0.opId == witness.of }),
-           let change = op.changes.last(where: { (aliases[$0.paragraphId] ?? $0.paragraphId) == root }) {
-            return change.next
-        }
-        return loggedText(of: root)
+        // A copy removed exactly has no change of its own in `latestChange`,
+        // which keys by the original.
+        let latest = exactly ? nil : latestChange[root]
+        let chosen = [own, latest].compactMap { $0 }.max() ?? anyDevice
+        guard let opId = chosen, let op = _opLogMirror.last(where: { $0.opId == opId }) else { return nil }
+        let keptOff = Deriver.exactAliased(op, aliases: aliases)
+        return op.changes.last {
+            exactly ? $0.paragraphId == id
+                : (aliases[$0.paragraphId] ?? $0.paragraphId) == root && !keptOff.contains($0.paragraphId)
+        }?.next
     }
 
     /// **The ids a writer's deletion hands the orphan sweep** (pure; plan 5

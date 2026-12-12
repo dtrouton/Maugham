@@ -789,11 +789,15 @@ extension Document {
                 aliases: derivedBeforeRecovery.aliases)
             // A paragraph that came back as itself before the crash
             // (`PendingBuffer.returned`) is marked again, as the burst would
-            // have: beside its words, where the recovered order holds it.
+            // have: beside its words, where the recovered order holds it. The
+            // order is read through the aliases (a re-minted copy's history
+            // arrived while it was down: the order names the original), the
+            // mark is written against the id the line carries (fix round 2).
             let standing = Set(recoveredSequence ?? derivedSequenceBeforeRecovery)
             let marked = pending.returnedIds
+            let recoveredAliases = derivedBeforeRecovery.aliases
             restoredAtRecovery = recoveredChanges.map(\.paragraphId).filter {
-                marked.contains($0) && standing.contains($0)
+                marked.contains($0) && (standing.contains($0) || standing.contains(recoveredAliases[$0] ?? $0))
             }
             // **It says what it is** (P3b Task 3, handoff ruling 3). This burst
             // is the LOAD's own — a crashed session's buffer, folded in before
@@ -989,8 +993,12 @@ extension Document {
             doc.autosaveScheduler.schedule(())
         }
         // A return whose reopen no line wrote yet (a crash after its line, a
-        // recovery that wrote it just now) brings its notes back here.
-        await doc.reopenNotesOwedToReturns()
+        // recovery that wrote it just now) brings its notes back here. Asked
+        // synchronously: where nothing is owed, the load gains no suspension
+        // point (the area rule), and where something is, the await is the
+        // crash-recovery kind the fold above already makes.
+        let owedReopens = doc.notesOwedReopening()
+        if !owedReopens.isEmpty { await doc.reopenNotesOwedToReturns(owedReopens) }
         return doc
     }
 }
