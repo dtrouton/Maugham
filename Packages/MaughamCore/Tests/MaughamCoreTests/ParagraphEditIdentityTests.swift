@@ -976,3 +976,55 @@ extension ParagraphEditIdentityTests {
         XCTAssertEqual(r.labels, ["1", "3", "4", "2", "5"])
     }
 }
+
+// MARK: - Fix round 3
+
+extension ParagraphEditIdentityTests {
+
+    // A later edit that abuts an earlier edit's line break: the "\n" before
+    // "X" was typed by the first edit, but in the text the second edit
+    // meets, "X" stands inside P, so the "\n" the replacement opens with
+    // completes a break and "Q" holds none of P's words.
+    func test_aBreakCompletedByAnEarlierEditsLineBreakIsNoSplit() {
+        let r = choose2([("a001", "AX")], "AX", [CommittedEdit(range: 1..<1, replacement: "\n", act: .typing),
+                                                 CommittedEdit(range: 2..<3, replacement: "\nQ", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .new], absorbed: [], split: [])))
+    }
+
+    // The same rule where it decides a claim, not only a split: "B\n"
+    // typed before "X" makes "X" stand inside the paragraph "B\nX", so the
+    // "\nQ" that replaces it opens a break and "Q" is past it: it inherits
+    // nothing, and P (whose only word went) is gone. Read from tags, the
+    // untagged "\n" would put the edit at a paragraph's start and "Q" would
+    // take P.
+    func test_anEditAfterAnEarlierEditsLineBreakBeganInsideTheParagraph() {
+        let r = choose2([("a001", "X")], "X", [CommittedEdit(range: 0..<0, replacement: "B\n", act: .typing),
+                                               CommittedEdit(range: 2..<3, replacement: "\nQ", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.new, .new], absorbed: [], split: [])))
+    }
+
+    // Ruling: a paragraph none of whose characters survive is removed, not
+    // absorbed, whatever its neighbours do; its notes must not land on a
+    // paragraph that holds none of its words.
+    func test_aParagraphWhoseCharactersAllGoIsRemovedNotAbsorbed() {
+        let r = choose2([("a001", "A"), ("b001", "B")], "A\n\nB",
+                        [CommittedEdit(range: 1..<4, replacement: "Q", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001")], absorbed: [], split: [])))
+    }
+
+    func test_aParagraphWhoseCharactersSurviveInAnotherIsAbsorbed() {
+        let r = choose2([("a001", "A"), ("b001", "B")], "A\n\nB",
+                        [CommittedEdit(range: 1..<3, replacement: "", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001")], absorbed: [.init(from: "b001", into: "a001")],
+                                         split: [])))
+    }
+
+    // The mirror: a new paragraph is a split only when characters that
+    // were in the paragraph before the edit stand in it. Here "Q" inherits
+    // P only because it replaced P's "X"; none of P's characters are in it.
+    func test_aNewParagraphHoldingOnlyInheritedCharactersIsNoSplit() {
+        let r = choose2([("a001", "AX")], "AX", [CommittedEdit(range: 1..<1, replacement: "\n\n", act: .typing),
+                                                 CommittedEdit(range: 3..<4, replacement: "Q", act: .typing)])
+        XCTAssertEqual(r, .success(.init(slots: [.kept("a001"), .new], absorbed: [], split: [])))
+    }
+}

@@ -84,10 +84,14 @@ final class EditIdentityGeneratedTests: XCTestCase {
                         for e in edits { after.replaceSubrange(e.range, with: Array(e.replacement.utf16)) }
                         let afterText = String(decoding: after, as: UTF16.self)
                         let context = "seed=\(seed) held=\(held) act=\(act) pos=\(position) before=\(beforeText.debugDescription) edits=\(edits)"
-                        guard let expected = EditIdentityModel.expected(
+                        var model = EditIdentityModel()
+                        guard let expected = try? model.deliver(
                             before: doc.paragraphs, beforeText: beforeText, edits: edits,
-                            afterText: afterText, held: held) else {
+                            afterText: afterText, heldBlanks: held).get() else {
                             XCTFail("the model could not read a generated step: \(context)"); return
+                        }
+                        if let broken = model.joinWithoutWitness(expected) {
+                            XCTFail("\(broken): \(context)"); return
                         }
                         var memory = ParagraphEditIdentity.Memory()
                         let got = ParagraphEditIdentity.choose(
@@ -165,6 +169,7 @@ final class EditIdentityGeneratedTests: XCTestCase {
         "terminators CRLF", "terminators CR", "terminators NEL/LS/PS", "terminators mixed", "edit on other terminators",
         "multiRange ascending", "multiRange descending", "multiRange mixed order", "multiRange over an earlier insertion",
         "selectPaste over a selection", "replacement completing a break beside its range",
+        "multiRange abutting an earlier line break",
     ]
 
     static func freshDocument(_ rng: inout SplitMix64, held: Bool) -> Doc {
@@ -309,6 +314,29 @@ final class EditIdentityGeneratedTests: XCTestCase {
             // order, each in the coordinates the edits before it left; or
             // an insertion then an edit reaching into what it inserted.
             if rng.next() % 4 == 0 {
+                // A line break typed, then an edit beginning right after it
+                // (or right before it) whose replacement opens or closes
+                // with one: the break it completes is with a character no
+                // tag owns.
+                let br = ["\n", "\r\n", "\n\n", "B\n"][Int(rng.next() % 4)]
+                var mid = units
+                mid.replaceSubrange(caret..<caret, with: Array(br.utf16))
+                let midText = String(decoding: mid, as: UTF16.self)
+                let after = rng.next() % 3 != 0
+                var lo = after ? caret + br.utf16.count : caret, hi = lo
+                if after {
+                    let whole = rng.next() % 2 == 0
+                    while hi < mid.count, !ParagraphSpans.isTerminator(mid[hi]), whole || rng.next() % 4 != 0 { hi += 1 }
+                } else {
+                    while lo > 0, !ParagraphSpans.isTerminator(mid[lo - 1]), rng.next() % 4 != 0 { lo -= 1 }
+                }
+                lo = characterBoundary(in: midText, near: lo); hi = characterBoundary(in: midText, near: hi)
+                guard lo <= hi else { return [] }
+                let rep = after ? ["\nQ", "\n", "Q\n"][Int(rng.next() % 3)] : ["Q\n", "\n", "\nQ"][Int(rng.next() % 3)]
+                counts["multiRange abutting an earlier line break", default: 0] += 1
+                return [[one(caret..<caret, br), one(lo..<hi, rep)]]
+            }
+            if rng.next() % 3 == 0 {
                 let ins = ["The", "\n\nNew", "A\n\nB"][Int(rng.next() % 3)]
                 let n = ins.utf16.count
                 // Both ends on character boundaries of the text the
@@ -526,6 +554,7 @@ extension EditIdentityGeneratedTests {
             }
             switch got {
             case .success(let outcome):
+                if let broken = model.joinWithoutWitness(outcome) { problem = "\(broken) at \(label)" }
                 let beforeIds = Set(doc.paragraphs.map(\.id))
                 var seen = Set<String>()
                 for slot in outcome.slots {

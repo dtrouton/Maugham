@@ -17,10 +17,13 @@ import Foundation
 ///    once, at the end.
 /// 3. Inserted units carry no tag. DECIDED (ruled 2026-12-12): a
 ///    replacement of a non-empty range carries the first tag among the
-///    units it replaces (a2, d1, d2), but only up to the replacement's own
-///    first paragraph break (ruled in fix round 1): the replacement's units
-///    from the paragraph after the one holding the edit's start carry none,
-///    so a split is reported only for words that were there. Typed or
+///    units it replaces (a2, d1, d2), but only the units that stand, in the
+///    whole text after the edit, in the paragraph the edit began in (fix
+///    rounds 1–3): the one holding the unit before the edit when that unit
+///    stood in a paragraph of the text the edit met, else the first
+///    paragraph from the edit on. Inherited units are never original
+///    (rules 5 and 6), so a split is reported only for words that were
+///    there. Typed or
 ///    pasted alike; a paste with nothing selected replaces nothing and
 ///    inherits nothing (ruled: a pasted copy is new).
 /// 3a. `before` must be the paragraphs the parser reads in the text, word
@@ -34,10 +37,12 @@ import Foundation
 ///    appears twice. A paragraph pasted whole at another's start is new
 ///    (ruled 2026-12-12).
 /// 5. A before id no paragraph took is absorbed into the first paragraph
-///    holding one of its units, when that paragraph took an id; with none of
-///    its units left it is removed (absent from the outcome).
-/// 6. A new paragraph holding any tagged unit is a split from the id of its
-///    first tagged unit.
+///    holding one of its ORIGINAL units (ones that stood in it before the
+///    delivery, never inherited ones), when that paragraph took an id; with
+///    none of its original units left it is removed (absent from the
+///    outcome), whatever happened around it (ruled 2026-12-12).
+/// 6. A new paragraph holding any original unit is a split from the id of
+///    its first original unit.
 /// 7. All edits `.inPlace` and the paragraph count unchanged → positional.
 ///    DECIDED: with a changed count `.inPlace` follows 1–6.
 /// The facts a range does not carry, on tags:
@@ -121,6 +126,9 @@ struct EditIdentityModel {
     struct Tag: Equatable {
         var id: String
         var weak: Bool
+        /// The character stood in paragraph `id` before this delivery:
+        /// only such characters show a join or a split.
+        var original = false
     }
 
     var history: [State] = []
@@ -131,6 +139,10 @@ struct EditIdentityModel {
     var nextSerial = 0
     /// The next delivery starts an undo group.
     var boundaryPending = true
+    /// For each paragraph the last delivery left, the ids whose own
+    /// characters stand in it (an undo or redo sets it too); read by the
+    /// generated suites' join invariant.
+    var lastWitnesses: [[String]] = []
 
     // MARK: - the Task 1 surface: one delivery, no memory
 
@@ -139,6 +151,19 @@ struct EditIdentityModel {
         var model = EditIdentityModel()
         return try? model.deliver(before: before, beforeText: beforeText, edits: edits,
                                   afterText: afterText, heldBlanks: held).get()
+    }
+
+    /// The join invariant: every join's paragraph has characters of its own
+    /// standing in the paragraph it joined. Nil when it holds.
+    func joinWithoutWitness(_ outcome: Outcome) -> String? {
+        for join in outcome.absorbed {
+            guard let j = outcome.slots.firstIndex(where: { slot in
+                switch slot { case .kept(let id), .returned(let id): return id == join.into; case .new: return false }
+            }), j < lastWitnesses.count, lastWitnesses[j].contains(join.from) else {
+                return "\(join.from) joined \(join.into) with none of its characters there"
+            }
+        }
+        return nil
     }
 
     // MARK: - the memory's calls
@@ -218,7 +243,7 @@ struct EditIdentityModel {
 
         var tags = [Tag?](repeating: nil, count: units.count)
         for (k, r) in beforeRanges.enumerated() {
-            for u in r { tags[u] = Tag(id: before[k].id, weak: burstTyped?[u] ?? false) }
+            for u in r { tags[u] = Tag(id: before[k].id, weak: burstTyped?[u] ?? false, original: true) }
         }
         var flags = burstTyped
         for (k, edit) in edits.enumerated() {
@@ -231,15 +256,20 @@ struct EditIdentityModel {
                 // The replacement carries the replaced paragraph only as far
                 // as the paragraph the edit began in reaches in the whole
                 // text after the edit: the one holding the unit before the
-                // edit, if that unit was a paragraph's; at a paragraph's
-                // start, the first paragraph from the edit on.
+                // edit, if that unit stood in a paragraph of the text this
+                // edit met (the whole of it parsed); at a paragraph's start,
+                // the first paragraph from the edit on.
                 let l = edit.range.lowerBound
+                let met = ParagraphParser.parse(String(decoding: units, as: UTF16.self),
+                                                preservesHeldBlankLines: heldBlanks).map(\.text)
+                let metRanges = Self.locate(met, in: units) ?? []
+                let beganInside = l > 0 && metRanges.contains { $0.contains(l - 1) }
                 var post = units
                 post.replaceSubrange(edit.range, with: inserted)
                 let texts = ParagraphParser.parse(String(decoding: post, as: UTF16.self),
                                                   preservesHeldBlankLines: heldBlanks).map(\.text)
                 let ranges = Self.locate(texts, in: post) ?? []
-                let anchor = (l > 0 && tags[l - 1] != nil)
+                let anchor = beganInside
                     ? ranges.first { $0.contains(l - 1) }
                     : ranges.first { $0.upperBound > l }
                 for u in inserted.indices where !(anchor?.contains(l + u) ?? false) { insertedTags[u] = nil }
@@ -335,8 +365,15 @@ struct EditIdentityModel {
             boundaryPending = true
             var absorbed: [ParagraphEditIdentity.Join] = []
             for id in beforeIds where !ids.contains(id) {
-                guard let j = afterRanges.firstIndex(where: { r in tags[r].contains { $0?.id == id } }) else { continue }
+                guard let j = afterRanges.firstIndex(where: { r in
+                    tags[r].contains { $0?.id == id && $0?.original == true }
+                }) else { continue }
                 absorbed.append(.init(from: id, into: ids[j]))
+            }
+            lastWitnesses = afterRanges.map { r in
+                var w: [String] = []
+                for t in tags[r].compactMap({ $0 }) where t.original && !w.contains(t.id) { w.append(t.id) }
+                return w
             }
             trim()
             return .success(Outcome(slots: ids.map { inBefore.contains($0) ? .kept($0) : .returned($0) },
@@ -356,16 +393,19 @@ struct EditIdentityModel {
             return leave(beforeIds, Outcome(slots: beforeIds.map { .kept($0) }, absorbed: [], split: []))
         }
 
-        var strong: [[String]] = [], all: [[String]] = []
+        var strong: [[String]] = [], all: [[String]] = [], witness: [[String]] = []
         for r in afterRanges {
-            var s: [String] = [], a: [String] = []
+            var s: [String] = [], a: [String] = [], w: [String] = []
             for t in tags[r].compactMap({ $0 }) {
                 if !a.contains(t.id) { a.append(t.id) }
                 if !t.weak, !s.contains(t.id) { s.append(t.id) }
+                if t.original, !w.contains(t.id) { w.append(t.id) }
             }
             strong.append(s)
             all.append(a)
+            witness.append(w)
         }
+        lastWitnesses = witness
         var taken = Set<String>()
         var owner = [String?](repeating: nil, count: afterRanges.count)
         for j in afterRanges.indices {
@@ -379,13 +419,14 @@ struct EditIdentityModel {
             return inBefore.contains(id) ? .kept(id) : .returned(id)
         }
         var absorbed: [ParagraphEditIdentity.Join] = []
+        // Joins and splits only where the paragraph's own characters stand.
         for id in beforeIds where !taken.contains(id) {
-            guard let j = all.firstIndex(where: { $0.contains(id) }), let into = owner[j] else { continue }
+            guard let j = witness.firstIndex(where: { $0.contains(id) }), let into = owner[j] else { continue }
             absorbed.append(.init(from: id, into: into))
         }
         var split: [ParagraphEditIdentity.Split] = []
         for j in afterRanges.indices where owner[j] == nil {
-            if let first = all[j].first { split.append(.init(from: first, newIndex: j)) }
+            if let first = witness[j].first { split.append(.init(from: first, newIndex: j)) }
         }
 
         if edits.count == 1 {

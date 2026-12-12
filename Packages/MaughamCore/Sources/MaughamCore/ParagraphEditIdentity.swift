@@ -455,7 +455,12 @@ public enum ParagraphEditIdentity {
     /// upper paragraph of a join survives (the lower is `absorbed`); typing
     /// over a range carries the first paragraph it replaced, a pure insertion
     /// carries none; a paragraph with nothing left to take is `.new`, and a
-    /// new one holding another's words is a `split` from it. When every edit
+    /// new one holding another's words is a `split` from it. A join or a
+    /// split is reported only where characters that stood in the paragraph
+    /// before the delivery stand in the other (an inherited tag never
+    /// counts): a paragraph whose characters all went is removed, not
+    /// absorbed, whatever its neighbours do (ruled 2026-12-12), since its
+    /// notes would follow `absorbed`. When every edit
     /// is `.inPlace` and the count is unchanged, identity is positional.
     /// Several edits in one delivery compose in order, and the text is
     /// re-split once. `memory` adds what the range cannot carry: an undo or
@@ -464,8 +469,10 @@ public enum ParagraphEditIdentity {
     /// marks them with `noteUndoGroupBoundary()`; a paste of a cut brings back what it cut; a
     /// line emptied and retyped returns; characters typed in a burst give way
     /// to the paragraph's earlier ones at a split. A replacement inherits
-    /// the first paragraph it replaces only up to its own first paragraph
-    /// break, typed or pasted alike; a paste with nothing selected inherits
+    /// the first paragraph it replaces only where it stands, in the real
+    /// text after the edit, in the paragraph the edit began in (decided on
+    /// the text the edit met, earlier edits of the delivery applied), typed
+    /// or pasted alike; a paste with nothing selected inherits
     /// nothing. `before` is checked whole: a paragraph whose text is not its
     /// span of `beforeText`, a count that differs, or an id held twice falls
     /// back with `.staleBaseline`, never a choice on the wrong words. Cost:
@@ -546,12 +553,40 @@ public enum ParagraphEditIdentity {
         return (0..<inserted.count).map { anchor?.range.contains(l + $0 - lo) ?? false }
     }
 
+    /// Whether the unit at `i` stands inside a paragraph of the text
+    /// `unitAt` reads (not in the blank between paragraphs), decided by a
+    /// re-split of the lines around it: two lines back for context, to the
+    /// end of its own line.
+    private static func standsInAParagraph(_ i: Int, heldBlanks: Bool, unitAt: (Int) -> UInt16?) -> Bool {
+        guard let u = unitAt(i) else { return false }
+        // A written (non-blank) character always stands in a paragraph.
+        if !ParagraphSpans.isNewlineSetMember(u), !ParagraphSpans.isBlankLine([u], 0, 1) { return true }
+        func isTerminator(_ j: Int) -> Bool { unitAt(j).map(ParagraphSpans.isTerminator) ?? false }
+        var lo = i
+        for _ in 0..<3 {
+            while lo > 0, !isTerminator(lo - 1) { lo -= 1 }
+            if lo > 0 { lo -= 1 }
+        }
+        while lo > 0, !isTerminator(lo - 1) { lo -= 1 }
+        var hi = i + 1
+        while let v = unitAt(hi), !ParagraphSpans.isTerminator(v) { hi += 1 }
+        if let v = unitAt(hi), ParagraphSpans.isTerminator(v) { hi += 1 }
+        var lines: [UInt16] = []
+        for j in lo..<hi { if let v = unitAt(j) { lines.append(v) } }
+        return ParagraphSpans.spans(lines, in: 0..<lines.count, preservesHeldBlankLines: heldBlanks, makingText: false)
+            .contains { $0.range.contains(i - lo) }
+    }
+
     /// A unit's owner: `code` >= 0 is an index into `before`; <= -2 an id
     /// that is not in `before` (`foreign[-2 - code]`: a held line or a cut
     /// coming back); -1 none. `weak` marks characters typed in the burst.
+    /// `original` marks a character that stood in that paragraph before
+    /// this delivery (not one a replacement inherited, a held line took or
+    /// a cut brought back): only these witness a join or a split.
     private struct Tag {
         var code: Int32
         var weak: Bool
+        var original = false
         static let none = Tag(code: -1, weak: false)
     }
 
@@ -628,9 +663,22 @@ public enum ParagraphEditIdentity {
             let inherited = regionTags[a..<b].first { $0.code != -1 }.map { Tag(code: $0.code, weak: bursting) } ?? .none
             var insertedTags = [Tag](repeating: inherited, count: inserted.count)
             if inherited.code != -1 {
-                let tagBefore = l == 0 ? Tag.none : (l - 1 < bLo ? owner.tags((l - 1)..<l)[0] : regionTags[a - 1])
+                // Whether the edit began inside a paragraph is read on the
+                // text the edit meets (earlier edits of the delivery
+                // applied), never from tags: a line break an earlier edit
+                // typed has no tag but can stand inside a paragraph.
+                let regionNow = region
+                // (Only asked when the replacement could open a break.)
+                let beganInside = l > 0 && inserted.contains(where: ParagraphSpans.isNewlineSetMember)
+                    && standsInAParagraph(l - 1, heldBlanks: heldBlanks) { i in
+                    if i < 0 { return nil }
+                    if i < bLo { return old[i] }
+                    if i < bLo + regionNow.count { return regionNow[i - bLo] }
+                    let o = bHi + i - bLo - regionNow.count
+                    return o < old.count ? old[o] : nil
+                }
                 let tailStart = l + inserted.count, rest = region.count - b
-                let inherits = inheritingUnits(inserted, at: l, beganInside: tagBefore.code != -1,
+                let inherits = inheritingUnits(inserted, at: l, beganInside: beganInside,
                                                heldBlanks: heldBlanks) { i in
                     if i < 0 { return nil }
                     if i < bLo { return old[i] }
@@ -693,23 +741,29 @@ public enum ParagraphEditIdentity {
         let windowIndices: ClosedRange<Int>? = count > 0 ? lowIdx...highIdx : nil
 
         // Which owners each new paragraph in the window holds, in order.
-        var strongOrdered: [[Int32]] = [], allOrdered: [[Int32]] = [], holds: [Set<Int32>] = []
+        // `witnessed`: the owners whose own characters (not inherited ones)
+        // stand in it, which alone report a join into it or a split from
+        // it, in order (`witnessOrdered`).
+        var strongOrdered: [[Int32]] = [], allOrdered: [[Int32]] = []
+        var witnessOrdered: [[Int32]] = [], witnessed: [Set<Int32>] = []
         for piece in pieces {
-            var strong: [Int32] = [], all: [Int32] = []
-            var seenStrong = Set<Int32>(), seenAll = Set<Int32>()
+            var strong: [Int32] = [], all: [Int32] = [], witness: [Int32] = []
+            var seenStrong = Set<Int32>(), seenAll = Set<Int32>(), seenWitness = Set<Int32>()
             for t in windowTags[piece.range] where t.code != -1 {
                 if seenAll.insert(t.code).inserted { all.append(t.code) }
                 if !t.weak, seenStrong.insert(t.code).inserted { strong.append(t.code) }
+                if t.original, seenWitness.insert(t.code).inserted { witness.append(t.code) }
             }
             strongOrdered.append(strong)
             allOrdered.append(all)
-            holds.append(seenAll)
+            witnessOrdered.append(witness)
+            witnessed.append(seenWitness)
         }
 
         if undoing || redoing {
             return undoOrRedo(undoing: undoing, before: before, old: old, edit: (bLo, bHi - bLo, region),
                               pieces: pieces.count, prefix: prefix, suffix: suffix, windowIndices: windowIndices,
-                              holds: holds, newCount: new.count, window: (lo, window), memory: &memory)
+                              witnessed: witnessed, newCount: new.count, window: (lo, window), memory: &memory)
         }
 
         let record = Memory.Record(textLo: bLo, removedUnits: Array(old[bLo..<bHi]), insertedUnitCount: region.count,
@@ -764,15 +818,19 @@ public enum ParagraphEditIdentity {
         var absorbed: [Join] = []
         if let windowIndices {
             for k in windowIndices where !taken.contains(Int32(k)) {
-                // A paragraph holding an untaken one's units always took a
-                // paragraph itself (it could have taken this one).
-                guard let j = holds.firstIndex(where: { $0.contains(Int32(k)) }), let into = claims[j] else { continue }
+                // Only where some of its own characters survive: one whose
+                // characters all went is removed, not absorbed (its notes
+                // must not land where none of its words did). A paragraph
+                // holding an untaken one's units always took a paragraph
+                // itself (it could have taken this one).
+                guard let j = witnessed.firstIndex(where: { $0.contains(Int32(k)) }), let into = claims[j] else { continue }
                 absorbed.append(Join(from: before[k].id, into: idOf(into)))
             }
         }
         var split: [Split] = []
         for (j, claim) in claims.enumerated() where claim == nil {
-            if let t = allOrdered[j].first { split.append(Split(from: idOf(t), newIndex: prefix + j)) }
+            // Only from a paragraph whose own characters stand in it.
+            if let t = witnessOrdered[j].first { split.append(Split(from: idOf(t), newIndex: prefix + j)) }
         }
 
         // What this delivery leaves for later ones.
@@ -798,7 +856,7 @@ public enum ParagraphEditIdentity {
     private static func undoOrRedo(undoing: Bool, before: [Paragraph], old: [UInt16],
                                    edit: (lo: Int, length: Int, units: [UInt16]),
                                    pieces: Int, prefix: Int, suffix: Int, windowIndices: ClosedRange<Int>?,
-                                   holds: [Set<Int32>], newCount: Int, window: (lo: Int, units: [UInt16]),
+                                   witnessed: [Set<Int32>], newCount: Int, window: (lo: Int, units: [UInt16]),
                                    memory: inout Memory) -> Result<Outcome, IdentityFallback.Reason> {
         let currentIds = before.map(\.id)
         // The editor's undo (redo) replaces exactly the range its group
@@ -856,7 +914,7 @@ public enum ParagraphEditIdentity {
         var absorbed: [Join] = []
         if let windowIndices {
             for k in windowIndices where !afterSet.contains(before[k].id) {
-                guard let j = holds.firstIndex(where: { $0.contains(Int32(k)) }) else { continue }
+                guard let j = witnessed.firstIndex(where: { $0.contains(Int32(k)) }) else { continue }
                 absorbed.append(Join(from: before[k].id, into: ids[prefix + j]))
             }
         }
@@ -971,7 +1029,10 @@ public enum ParagraphEditIdentity {
             var i = lo
             while i < spans.count, spans[i].range.lowerBound < r.upperBound {
                 let s = max(spans[i].range.lowerBound, r.lowerBound), e = min(spans[i].range.upperBound, r.upperBound)
-                for p in s..<e { out[p - r.lowerBound].code = Int32(i) }
+                for p in s..<e {
+                    out[p - r.lowerBound].code = Int32(i)
+                    out[p - r.lowerBound].original = true
+                }
                 i += 1
             }
             // The typed runs are sorted and disjoint: start at the first
