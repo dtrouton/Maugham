@@ -611,6 +611,13 @@
    "authorised_by": "RULING-58 / RULING-57; D6 (hardening batch A)",
    "pinned_by": "FigureReturningAcceptTests.test_aRestoreStoppedBeforeItsNoteLines_finishesThemWhenRunAgain, FigureReturningAcceptTests.test_aCellTypedBackToTheCheckpointsValueByHand_keepsItsNote, FigureRestoreNotePlanTests.test_aReRunCountsTheCellsAnEarlierRunOfTheSameCheckpointWrote, test_aWriteStampedWithAnotherCheckpointIsNotCounted, test_aCellTypedBackByHandIsNotCounted, test_aCellAnEarlierRunWroteToTheNotesOwnValueKeepsItsStatus, test_theEarlierRunsWritesAreTheLatestWritesTheCellStillHolds",
    "note": "#153 S3: a restore stopped after its last cell change and before its first status line left its notes unanswered, since a retry found the cells at the checkpoint's values and by R-A counted them unwritten. A retry now counts a cell an earlier run of the SAME checkpoint wrote (its latest write past the pointer stamped with that checkpoint, the cell still holding it) as written. A hand-typed value carries no stamp and is still not counted."
+  },
+  "amendment_2026_12_12_g6": {
+   "commit": "10533067",
+   "date": "2026-12-12",
+   "authorised_by": "RULING-58 / RULING-57; D8 (hardening batch A)",
+   "pinned_by": "FigureRestoreNotePlanTests.test_anAcceptTheFoldDroppedIsNotStranded, FigureAnnotationOpsTests.test_anAcceptTheFoldDropped_isNotAccepted_theNoteIsOpenAndOrphaned, FigureAnnotationDispositionTests.test_anAcceptAnotherDevicesEarlierDeleteDropped_readsOpenAndCellsDeleted",
+   "note": "#157 G6: an accept (or revert) carrying a cell that the figure's fold dropped or still holds is not the note's lifecycle line, in the annotation walk and in this plan's travel walk and earlier-run writes alike, so the restore and the inspector agree. The plan takes the figure's current FigureState (`current:`) in place of its table."
   }
  },
  {
