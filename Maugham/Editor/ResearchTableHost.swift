@@ -1149,20 +1149,6 @@ final class ResearchTableHost: FigureGridHost {
         return id
     }
 
-    func deleteRow(_ id: RowID, undoManager: UndoManager?) async throws {
-        try edit("Delete Row", undoManager: undoManager) { table in
-            guard table.rowIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that row is gone") }
-            table.deleteRow(id)
-        }
-    }
-
-    func deleteColumn(_ id: ColumnID, undoManager: UndoManager?) async throws {
-        try edit("Delete Column", undoManager: undoManager) { table in
-            guard table.columnIndex(of: id) != nil else { throw FigureEditInvalid(reason: "that column is gone") }
-            table.deleteColumn(id)
-        }
-    }
-
     func moveRow(_ id: RowID, after: RowID?, undoManager: UndoManager?) async throws {
         try edit("Move Row", undoManager: undoManager) { table in
             guard table.rowIndex(of: id) != nil, after != id else {

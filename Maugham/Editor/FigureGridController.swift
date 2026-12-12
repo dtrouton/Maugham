@@ -859,10 +859,7 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
                         undoManager: gridUndo
                     ) { state in
                         rows = block.rows.filter { state.table.rowIndex(of: $0) != nil }
-                        return rows.map { row in
-                            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
-                                structure: .deleteRow(row), removed: state.removedSlice(row: row)))
-                        }
+                        return Self.rowDeletes(rows, in: state)
                     }
                 } catch {
                     let deleted = Self.deletedBeforeFailure(rows, error) { host.state.table.rowIndex(of: $0) == nil }
@@ -879,10 +876,7 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
                         undoManager: gridUndo
                     ) { state in
                         columns = block.columns.filter { state.table.columnIndex(of: $0) != nil }
-                        return columns.map { column in
-                            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
-                                structure: .deleteColumn(column), removed: state.removedSlice(column: column)))
-                        }
+                        return Self.columnDeletes(columns, in: state)
                     }
                 } catch {
                     let deleted = Self.deletedBeforeFailure(columns, error) {
@@ -924,6 +918,26 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
             }
         default:
             break
+        }
+    }
+
+    /// **The grid's delete of `rows`, planned against `state`**: one
+    /// `deleteRow` change each, carrying what this Mac's fold holds there.
+    /// The host's ⌘Z of it revives what the merged stream held at each
+    /// delete instead (`FigureDocument.applyChanges`, decision D7). The one
+    /// spelling of a row delete: no host has a single-row delete verb.
+    static func rowDeletes(_ rows: [RowID], in state: FigureState) -> [FigureReturnDiff.Change] {
+        rows.map { row in
+            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
+                structure: .deleteRow(row), removed: state.removedSlice(row: row)))
+        }
+    }
+
+    /// The column's twin of `rowDeletes`, each column's width carried too.
+    static func columnDeletes(_ columns: [ColumnID], in state: FigureState) -> [FigureReturnDiff.Change] {
+        columns.map { column in
+            FigureReturnDiff.Change(kind: .figureStructure, payload: FigureOpPayload(
+                structure: .deleteColumn(column), removed: state.removedSlice(column: column)))
         }
     }
 

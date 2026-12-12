@@ -313,6 +313,52 @@ final class FigureSourceRefreshTests: XCTestCase {
         await grid.finishing?.value
     }
 
+    /// **A Refresh whose re-copy deletes a row** (final review C1): its one
+    /// ⌘Z on the grid revives what the merged stream held in the row at the
+    /// delete, so another device's write into it that sorts before the
+    /// Refresh, not read here when the writer refreshed, comes back too.
+    func test_aRefreshThatDeletesARow_itsGridUndoPutsBackAnotherDevicesWriteThatSortsBefore() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await projectStore.addResearchAsset(parentId: nil, fromURL: try external("budget.csv", Data(budget.utf8)))
+        let figure = try await projectStore.useInDocument(researchItemId: item.id, piece: nil).record
+        try Data("Item,Amount\nRent,100\n".utf8).write(to: file(try XCTUnwrap(item.path)))
+        let grid = FigureWindowGrid()
+        grid.open(figureId: figure.id, store: store, projectStore: projectStore, windows: FigureWindows(), close: {})
+        await grid.opening?.value
+        let controller = try XCTUnwrap(grid.controller)
+        let host = try XCTUnwrap(store.openFigure(forId: figure.id))
+        let food = CellKey(row: host.state.table.rows[2], column: host.state.table.columns[1])
+        let typed = Cell(content: .value(.text("55, from the phone")))
+        // Another Mac, admitted as a whole-book author, writes into Food's
+        // row: on disk, honoured, but not read here.
+        let other = LocalIdentities.softwareForTesting()
+        _ = try await store.admit(device: other.author.fingerprint, label: "Ada", ownName: "Ada\u{2019}s Mac",
+                                  permit: .author(.book))
+        await store.postureSettled()
+        let theirs = OpLogStore(
+            projectURL: projectURL, identities: other,
+            state: OpLogDeviceState(fileURL: projectURL.appendingPathComponent("other-\(UUID().uuidString).json")))
+        try await theirs.append(Op(
+            opId: ULID.generate(), docId: figure.id, at: Date(), device: other.author.deviceId,
+            session: "x", kind: .figureCellSet, changes: [],
+            figure: FigureOpPayload(cell: food, next: typed, prior: host.state.table[food])))
+        _ = try await theirs.sealChain(docId: figure.id)
+
+        await controller.refreshSnapshotFromSource(reading: { source in
+            try await projectStore.readFigureSourceToRefresh(source, figureTitle: "budget")
+        })?.value
+        XCTAssertNil(host.state.table.rowIndex(of: food.row), "premise: the Refresh deleted Food's row")
+        try await host.reload()
+        XCTAssertNil(host.state.table.rowIndex(of: food.row), "premise: still deleted once their write is read")
+
+        controller.gridUndo.undo()
+        await host.awaitPendingUndoWork()
+        XCTAssertNotNil(host.state.table.rowIndex(of: food.row), "one ⌘Z brings the row back")
+        XCTAssertEqual(host.state.table[food], typed, "with the other device's words in it")
+        grid.finish()
+        await grid.finishing?.value
+    }
+
     /// **A picture refreshed** (D3): the Research picture's new bytes replace
     /// the figure's, the mark clears, and one ⌘Z puts both back.
     func test_aPictureRefreshesFromItsSource_andOneUndoPutsBothBack() async throws {

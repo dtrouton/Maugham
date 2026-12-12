@@ -998,8 +998,6 @@ final class FigureDocumentTests: XCTestCase {
             ("setCell", { try await doc.setCell(self.text("x"), at: key, undoManager: um) }),
             ("insertRow", { _ = try await doc.insertRow(after: nil, undoManager: um) }),
             ("insertColumn", { _ = try await doc.insertColumn(after: nil, undoManager: um) }),
-            ("deleteRow", { try await doc.deleteRow(key.row) }),
-            ("deleteColumn", { try await doc.deleteColumn(key.column) }),
             ("reviveRow", { try await doc.reviveRow(key.row, removed: FigureRemovedSlice(), undoManager: um) }),
             ("reviveColumn", {
                 try await doc.reviveColumn(key.column, removed: FigureRemovedSlice(), undoManager: um)

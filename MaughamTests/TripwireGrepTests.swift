@@ -13526,9 +13526,9 @@ final class TripwireGrepTests: XCTestCase {
             "setCell(": 1, "moveRow(": 1, "moveColumn(": 1,
             "setHeaderRows(": 1, "setTotalRow(": 1, "setColumnWidth(": 1,
             "setImage(": 1,
-            // A delete's redo; an undone insert's redo and a revive's own
-            // redo (report plan 6b Task 4).
-            "deleteRow(": 1, "deleteColumn(": 1, "reviveRow(": 2, "reviveColumn(": 2,
+            // An undone insert's redo and a revive's own redo (report plan
+            // 6b Task 4). A delete is a batch's (`applyChanges`, C1).
+            "reviveRow(": 2, "reviveColumn(": 2,
             // A pin refresh's redo refreshes again, behind its own door
             // (report plan 6b Task 9).
             "refreshPins(": 1,
@@ -13757,7 +13757,7 @@ final class TripwireGrepTests: XCTestCase {
         // is spelled in `manuscriptWriterPatterns` AND in
         // `figureMutatorSpellings` (counted only as an awaited call).
         "setCell": "figure", "insertRow": "figure", "insertColumn": "figure",
-        "deleteRow": "figure", "deleteColumn": "figure", "moveRow": "figure",
+        "moveRow": "figure",
         "reviveRow": "figure", "reviveColumn": "figure",
         "moveColumn": "figure", "setHeaderRows": "figure", "setTotalRow": "figure",
         "setColumnWidth": "figure", "setImage": "figure", "renameImageFile": "figure",
