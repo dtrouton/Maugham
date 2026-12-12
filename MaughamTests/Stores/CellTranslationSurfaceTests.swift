@@ -154,6 +154,29 @@ final class CellTranslationSurfaceTests: CellTranslationBookTestCase {
         XCTAssertTrue(TranslationStore.languages(forDocId: figureId, in: projectURL).isEmpty, "nothing written")
     }
 
+    /// **A purge with no table to read says which** (final review M6): a
+    /// figure that is gone says it is in Research or gone; one whose table
+    /// will not read (here, a picture) says it could not be read, never that
+    /// it is in Research.
+    func test_aPurgeWithNoTableSaysWhetherItIsGoneOrUnread() async throws {
+        let (ds, store, figureId) = try await openBook()
+        let t = try await table(store, figureId)
+        defer { withExtendedLifetime(ds) {} }   // the store holds its DocumentStore weakly
+        let orphan = TranslationCellRows.OrphanRow(id: "x", address: "A2", text: "Alquiler", key: labels(t).rent)
+        func purge(_ id: String) async throws -> String? {
+            await TranslationCellRows.purge(
+                [orphan], figureId: id, language: "es", documentStore: ds, projectURL: projectURL,
+                identities: try XCTUnwrap(Document.localIdentitiesForTesting),
+                deviceState: try XCTUnwrap(Document.deviceStateForTesting))
+        }
+        let gone = try await purge("no-such-figure")
+        XCTAssertEqual(gone, TranslationCellRows.nothingToRemoveSentence)
+        let picture = try await store.createFigure(kind: .image, name: "photo", piece: nil)
+        let unread = try await purge(picture.id)
+        XCTAssertEqual(unread, TranslationCellRows.couldNotReadSentence)
+        XCTAssertNotEqual(TranslationCellRows.couldNotReadSentence, TranslationCellRows.nothingToRemoveSentence)
+    }
+
     /// **The inspector's Translations lines**: one per language the book is
     /// translated into, counting fresh of the table's text cells; its Review
     /// reveals the table's line in that edition.

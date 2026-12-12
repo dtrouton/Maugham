@@ -72,6 +72,12 @@ enum TranslationCellRows {
         return nil
     }
 
+    /// A purge of a figure that is in Research, or gone: nothing to remove.
+    static let nothingToRemoveSentence = "Nothing to remove: this table is in Research, or gone."
+    /// A purge of a figure that is here but whose table did not read (not a
+    /// table, or its history would not read): nothing was removed.
+    static let couldNotReadSentence = "Couldn't read this figure's table, so nothing was removed."
+
     /// **Remove orphaned cell translations** — the writer's own act, so it
     /// signs as the `author` (as a paragraph orphan's purge does), through
     /// the one write door's delete form (`TranslationWritePipeline
@@ -98,7 +104,11 @@ enum TranslationCellRows {
             try TranslationWritePipeline.validate(language: language)   // a refusal is said even when nothing is left to delete
             guard let read = try await documentStore.figureCellTranslations(
                 figureId: figureId, languages: [language])?[language] else {
-                let sentence = "Nothing to remove: this table is in Research, or gone."
+                // No table read: gone or in Research has nothing to remove;
+                // a figure here whose table did not read is said as unread.
+                let listed = documentStore.projectStore?.manifest.figures?.contains { $0.id == figureId } ?? false
+                let parked = await documentStore.translationFigures().isParked(figureId)
+                let sentence = !listed || parked ? nothingToRemoveSentence : couldNotReadSentence
                 MaughamEvent.postNotice(sentence, projectURL: projectURL)
                 return sentence
             }
