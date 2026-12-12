@@ -599,7 +599,8 @@ final class AcceptOverAppliedTextTests: XCTestCase {
             in: allOps, target: before, amendments: r.doc.annotationAmendments,
             current: Deriver.derive(ops: allOps),
             atTarget: Deriver.derive(ops: pastOps))
-        let notes = RewindImpact.strandedAccepts(travel, revertedBy: restoreOp)
+        let notes = RewindImpact.strandedAccepts(
+            travel, writing: Set(restoreOp.changes.map(\.paragraphId)), removing: [])
         XCTAssertEqual(notes.map(\.annotationId), [r.id], "premise: the revert strands the accept")
         let lines = Restore.travelStatusLines(
             notes, docId: r.doc.docId, device: "picker-mac", session: "picker",

@@ -165,8 +165,10 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
         XCTAssertTrue(restoreOp.changes.contains { $0.next == "One, then." },
                       "precondition: the revert rewrote the early accept's paragraph")
         XCTAssertEqual(s[stetted], .stetted, "the writer's Stet over an accept stands")
-        XCTAssertEqual(s[fresh], .accepted,
-                       "a paragraph the revert does not write keeps its accepted text")
+        // #163: a paragraph written since the checkpoint leaves with the
+        // revert, and an accept on it is archived with it (a rewind's step 8).
+        XCTAssertEqual(s[fresh], .archived,
+                       "a paragraph written since leaves, its accept archived with it")
         let reverts = try rawOps("doc-a").filter { $0.kind == .claudeAcceptRevert }
         XCTAssertEqual(reverts.map { $0.provenance?.sourceAnnotationId }, [stranded])
         XCTAssertEqual(reverts.first?.changes, [], "status only: the restore op carries the text")
@@ -239,13 +241,19 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
     /// rather than closing — never only a log line.
     func test_aReopenThatWillNotWriteIsNamed() async throws {
         let (store, cp, id) = try await oneStrandedAccept()
-        let opStore = OpLogStore(projectURL: projectURL)
+        // The revert writes through the open document's own store (#163).
+        let a = try await load("a")
+        store.register(document: a, for: "manuscript/a.md")
+        let opStore = a.opStore
         // Every append after the first (the restore op) fails.
         opStore.beforeChainedAppendForTesting = { [unowned opStore] in
             opStore.appendFailureForTesting = DiskFull()
         }
 
-        let sentence = await picker(cp, store).restore(.document("doc-a"), opStore: opStore)
+        let sentence = await picker(cp, store).restore(.document("doc-a"))
+        opStore.beforeChainedAppendForTesting = nil
+        opStore.appendFailureForTesting = nil
+        await a.close()
 
         XCTAssertEqual(try rawOps("doc-a").filter { $0.kind == .checkpointRestore }.count, 1,
                        "precondition: the text was restored")
@@ -259,14 +267,19 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
     /// restored, and nothing is reopened behind text that did not change.
     func test_aRestoreThatWillNotWriteIsNamedAndReopensNothing() async throws {
         let (store, cp, id) = try await oneStrandedAccept()
-        let opStore = OpLogStore(projectURL: projectURL)
-        opStore.appendFailureForTesting = DiskFull()
+        // The revert writes through the open document's own store (#163).
+        let a = try await load("a")
+        store.register(document: a, for: "manuscript/a.md")
+        a.opStore.appendFailureForTesting = DiskFull()
         // A marker no render would write: any save over the `.md` replaces it.
         let md = file("manuscript/a.md")
         try "untouched\n".write(to: md, atomically: true, encoding: .utf8)
 
-        let sentence = await picker(cp, store).restore(.document("doc-a"), opStore: opStore)
+        let sentence = await picker(cp, store).restore(.document("doc-a"))
         try await store.flushPendingSave()
+        XCTAssertEqual(a.paragraph(id: a.sequence[0]), "One, improved.",
+                       "the open document's text is as it was")
+        a.opStore.appendFailureForTesting = nil
 
         XCTAssertEqual(sentence, "Not restored: A (disk full).")
         XCTAssertEqual(try statuses("doc-a")[id], .accepted)
@@ -274,6 +287,7 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
                        "no reopen behind a restore that did not land")
         XCTAssertEqual(try String(contentsOf: md, encoding: .utf8), "untouched\n",
                        "the .md renders the log, so text the log never took is not written")
+        await a.close()
     }
 
     /// A legacy log — no op carries a sequence, so the order is synthesised
@@ -299,8 +313,9 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
         try await store.flushPendingSave()
 
         XCTAssertNil(sentence)
-        XCTAssertTrue(try rawOps("doc-a").allSatisfy { $0.sequence == nil },
-                      "precondition: no op in the log carries a sequence")
+        // #163: the revert's own line stamps the checkpoint's order.
+        XCTAssertTrue(try rawOps("doc-a").filter { $0.kind != .checkpointRestore }.allSatisfy { $0.sequence == nil },
+                      "precondition: no op before the revert carries a sequence")
         let md = try String(contentsOf: file("manuscript/a.md"), encoding: .utf8)
         XCTAssertFalse(md.contains("One, since."), "precondition: the revert landed — \(md)")
         let one = try XCTUnwrap(md.range(of: "One."), "the reverted paragraph renders — \(md)")
@@ -328,9 +343,9 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
     // MARK: - The render
 
     /// A landed revert renders the log as it now stands: the reverted
-    /// paragraph is back, and a paragraph made since the checkpoint — which
-    /// the restore op leaves alone — is still in the `.md`.
-    func test_aRevertsRenderKeepsAParagraphMadeSinceTheCheckpoint() async throws {
+    /// paragraph is back, and a paragraph made since the checkpoint has left
+    /// the `.md` with it (#163: the chapter as it was then).
+    func test_aRevertsRenderLeavesOutAParagraphMadeSinceTheCheckpoint() async throws {
         let store = try await openBook()
         await (try await load("a")).close()
         let cp = try await checkpoint(["doc-a"])
@@ -347,7 +362,7 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
         let md = try String(contentsOf: file("manuscript/a.md"), encoding: .utf8)
         XCTAssertTrue(md.contains("One.") && !md.contains("One, since."),
                       "precondition: the revert put the first paragraph back — \(md)")
-        XCTAssertTrue(md.contains("Four."), "a paragraph made since the checkpoint stays — \(md)")
+        XCTAssertFalse(md.contains("Four."), "a paragraph made since the checkpoint leaves — \(md)")
         let log = Deriver.derive(ops: try rawOps("doc-a"))
         XCTAssertEqual(md, MarkdownDisplayFilter.stripAnchors(Materializer.materialize(
             paragraphs: log.paragraphs, sequence: log.sequence)),
@@ -368,9 +383,7 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
         XCTAssertEqual(a.annotations(filter: AnnotationFilter(statuses: nil))
             .first { $0.id == id }?.status, .accepted, "precondition")
 
-        let sentence = await picker(cp, store).restore(
-            .document("doc-a"),
-            opStore: Document.makeLoadOpStore(projectURL: projectURL, presenter: nil))
+        let sentence = await picker(cp, store).restore(.document("doc-a"))
         try await store.reReadAfterExternalChange(a)
 
         XCTAssertEqual(sentence, "Reopened 1 accepted suggestion on A.")
@@ -519,13 +532,17 @@ final class PartialRestoreStrandedAcceptTests: XCTestCase {
         let a2 = try await load("a")
         try await a2.revertAcceptedAnnotation(id: id)
         try await a2.flushBurstNow()
-        await a2.close()
-        let opStore = OpLogStore(projectURL: projectURL)
+        // The revert writes through the open document's own store (#163).
+        store.register(document: a2, for: "manuscript/a.md")
+        let opStore = a2.opStore
         opStore.beforeChainedAppendForTesting = { [unowned opStore] in
             opStore.appendFailureForTesting = DiskFull()
         }
 
-        let sentence = await picker(cp, store).restore(.document("doc-a"), opStore: opStore)
+        let sentence = await picker(cp, store).restore(.document("doc-a"))
+        opStore.beforeChainedAppendForTesting = nil
+        opStore.appendFailureForTesting = nil
+        await a2.close()
 
         XCTAssertEqual(try statuses("doc-a")[id], .open, "precondition: the re-accept did not land")
         XCTAssertEqual(sentence,

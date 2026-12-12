@@ -38,6 +38,8 @@ Every checkpoint row has **Revert here…**. It opens a sheet titled *Revert to 
 - **Whole project** — every document goes back to how it was at that checkpoint (offered only when you may change every document).
 - **Document: <title>** — only that one document goes back.
 
+Reverting puts a chapter back exactly as it was at the checkpoint: its words, the order of its paragraphs, and which paragraphs are in it. Paragraphs you moved go back to their places, paragraphs you deleted come back with their notes, and paragraphs written since the checkpoint are taken out. Before you press **Revert**, the sheet says what will happen, for example *Reverting will change 2 paragraphs, move 1 back, and remove 3 written since.* Afterwards the window says what it did: *Reverted: 2 changed, 1 moved, 3 removed.* When the chapter is open, ⌘Z straight after undoes the whole revert.
+
 When the checkpoint was made inside a document, that document is chosen for you. When it wasn't, nothing is chosen and **Revert** stays off until you pick one. That way pressing Return can never revert more than you meant.
 
 Reverting also answers the suggestions on a document's tables, and only where it rewrites the suggested cell. A suggestion you accepted since the checkpoint is reopened where the revert writes its cell back; one whose accept you had taken back is returned to **Accepted** where the revert puts its value back again; one on a cell the revert doesn't touch keeps its status; and one whose row or column didn't exist at the checkpoint is archived. The sheet counts them before you press **Revert** and reports them afterwards.

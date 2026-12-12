@@ -13037,6 +13037,8 @@ final class TripwireGrepTests: XCTestCase {
         "travelStatusLines(",
         // A paragraph that left, back as itself (plan 1 Task 5).
         "returnParagraph(",
+        // A checkpoint revert of a chapter (plan 1 Task 7, #163).
+        "revertToCheckpoint(", "revertToCheckpointUndoable(",
         figureOpMintSpelling,
     ]
 
@@ -13396,9 +13398,10 @@ final class TripwireGrepTests: XCTestCase {
     /// - `ProjectSearchView.swift` × 2 — the two presses; per-match Replace and
     ///   Replace All are drawn only where the match's own document allows
     ///   `.writeText` (`ProjectSearchView.mayReplace`).
-    /// - `Document+Rewind.swift` × 2 — `restoreToOp`'s `applyRestore`, and
-    ///   `applyRestore`'s `buildRestoreOp`; each function refuses first
-    ///   (`requireRestorePermitted`).
+    /// - `Document+Rewind.swift` — the restore a rewind and a checkpoint
+    ///   revert share: its `applyRestore`, `applyRestore`'s `buildRestoreOp`,
+    ///   and a revert's two `travelStatusLines(` (status only, behind its
+    ///   landed restore op); each entry refuses first (`requireRestorePermitted`).
     /// - `Document+RewindUndo.swift` × 4 — the undoable wrapper (its own door
     ///   before the stack clear) and its undo/redo; each reaches the doored
     ///   `restoreToOp`, and a refusal there is said (`declineUndo(.notPermitted)`).
@@ -13427,14 +13430,12 @@ final class TripwireGrepTests: XCTestCase {
     /// - `ProjectWindow.swift` × 1 — *Restore here…*'s receiver; the button is
     ///   drawn only where `.writeText` is allowed (`RewindWindow.offersRestore`)
     ///   and a refusal from the door is SAID in the restore toast.
-    /// - `PartialRestorePicker.swift` × 1 — *Revert here…*'s checkpoint
-    ///   restore, which appends through its own store: the settled posture per
-    ///   document before the build; the rows and the History button are drawn
-    ///   only for documents this Mac may write, and what the door left alone is
-    ///   named in the sheet. Behind a landed restore op it appends
-    ///   `travelStatusLines(`' lines, reopening the accepts that op takes
-    ///   back and re-accepting the reverted ones it puts back (status only,
-    ///   #128 item 2, RULING-57) — the same door, no new text. Its `restoreToCheckpoint(` winds back each figure
+    /// - `PartialRestorePicker.swift` — *Revert here…*'s checkpoint revert,
+    ///   through each document's `revertToCheckpointUndoable(` (#163): the
+    ///   settled posture per document first, then the door-checked route
+    ///   (`openManuscriptForWriting`), then the Document's restore door; the
+    ///   rows and the History button are drawn only for documents this Mac
+    ///   may write, and what a door left alone is named in the sheet. Its `restoreToCheckpoint(` winds back each figure
     ///   in scope (report plan 6c Task 3) after asking that figure's settled
     ///   `.editFigure` posture, through its host (which asks again); a refused,
     ///   parked or part-restored figure is named in the same sentence.
@@ -13492,8 +13493,14 @@ final class TripwireGrepTests: XCTestCase {
         "ProjectStore+Structure.swift": ["setFullText(": 2],
         "ProjectStore+Search.swift": ["replaceInManuscript(": 2, "setFullText(": 3],
         "ProjectSearchView.swift": ["replaceMatch(": 1, "replaceAll(": 1],
-        "Document+Rewind.swift": ["applyRestore(": 1, "buildRestoreOp(": 1],
-        "Document+RewindUndo.swift": ["restoreToOp(": 3, "restoreToOpUndoable(": 1],
+        // The restore both a rewind and a checkpoint revert run, and the
+        // revert's status lines behind its restore op (plan 1 Task 7): its
+        // steps 8 and 8b, each behind the restore door asked first.
+        "Document+Rewind.swift": ["applyRestore(": 1, "buildRestoreOp(": 1, "travelStatusLines(": 2],
+        "Document+RewindUndo.swift": [
+            "restoreToOp(": 3, "restoreToOpUndoable(": 1,
+            "revertToCheckpoint(": 1, "revertToCheckpointUndoable(": 1,
+        ],
         "Document+Tasks.swift": ["applyRestore(": 1, "deleteParagraph(": 1, "setParagraph(": 1],
         "OpUndoRegistrar.swift": ["setParagraph(": 2],
         // Use The Other and its ⌘Z (told-not-silent plan 2, Task 4): each
@@ -13512,7 +13519,7 @@ final class TripwireGrepTests: XCTestCase {
         // History's undoable Rewind, inside the window's `RewindModifier`.
         "type:RewindModifier": ["restoreToOpUndoable(": 1],
         "PartialRestorePicker.swift": [
-            "buildRestoreOp(": 1, "restoreToCheckpoint(": 1, "travelStatusLines(": 1,
+            "revertToCheckpointUndoable(": 1, "restoreToCheckpoint(": 1,
         ],
         "TestEditTool.swift": ["setFullText(": 1],
         // The identity door's returns (recorded, not guessed, plan 1 Task 5):
@@ -13724,9 +13731,11 @@ final class TripwireGrepTests: XCTestCase {
         // Text writers — each spelled in `manuscriptWriterPatterns`.
         "setFullText": "text", "setParagraph": "text", "insertParagraph": "text",
         "deleteParagraph": "text", "reorder": "text", "applyRestore": "text",
-        "restoreToOp": "text", "returnParagraph": "text",
+        "restoreToOp": "text", "returnParagraph": "text", "revertToCheckpoint": "text",
         // Not text writers, and where their own door is.
         "appendMirrored": "⌘S's checkpoint op — CheckpointCapture's door",
+        "restore": "private core of restoreToOp and revertToCheckpoint, reached only through them (their spellings are counted)",
+        "appendNoteAnswer": "private: appends a restore's note answers, reached only through restore",
         "performAutosave": "writes the DERIVED .md of ops already judged",
         "flushBurstNow": "emits what setFullText/the primitives already wrote",
         "handleExternalDiskChange": "a read — another device's lines, judged by the partition",
@@ -13992,6 +14001,8 @@ final class TripwireGrepTests: XCTestCase {
         _ = try await doc.applyRestore(target: t, sourceCheckpoint: c, synthesisSource: .rewind)
         _ = try await doc.restoreToOp(opId: id)
         _ = try await doc.restoreToOpUndoable(opId: id, undoManager: um)
+        _ = try await held.doc.revertToCheckpoint(pointer: p, checkpointId: c)
+        _ = try await held.doc.revertToCheckpointUndoable(pointer: p, checkpointId: c, undoManager: um)
         let op = Restore.buildRestoreOp(current: a, target: b, scope: .document,
         let reverts = Restore.travelStatusLines(plan.notes, docId: d, device: m,
         try await store.replaceAll(in: results, with: text)

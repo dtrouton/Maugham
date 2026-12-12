@@ -83,6 +83,16 @@ public struct RewindRestoreResult: Equatable, Sendable {
     public let strandedArchivedAnnotationIds: [String]
     /// See `TargetResolution`.
     public let targetResolution: TargetResolution
+    /// A checkpoint revert's counts (`Restore.RevertCounts`), from the two
+    /// states it applied — what the window's result line says. Nil for a
+    /// rewind and its undo.
+    public let revertCounts: Restore.RevertCounts?
+    /// A checkpoint revert's status lines that would not write: stranded
+    /// accepts still marked accepted, and returning ones still open
+    /// (RULING-52: named in the sheet, never only logged). Always 0 for a
+    /// rewind, whose failed line throws.
+    public let notReopenedCount: Int
+    public let notReacceptedCount: Int
 
     public init(
         restoreOp: Op?,
@@ -96,7 +106,10 @@ public struct RewindRestoreResult: Equatable, Sendable {
         travelReacceptedAnnotationIds: [String] = [],
         returnedAcceptAnnotationIds: [String] = [],
         strandedArchivedAnnotationIds: [String] = [],
-        targetResolution: TargetResolution = .exact
+        targetResolution: TargetResolution = .exact,
+        revertCounts: Restore.RevertCounts? = nil,
+        notReopenedCount: Int = 0,
+        notReacceptedCount: Int = 0
     ) {
         self.restoreOp = restoreOp
         self.archivedAnnotationOpIds = archivedAnnotationOpIds
@@ -110,5 +123,8 @@ public struct RewindRestoreResult: Equatable, Sendable {
         self.returnedAcceptAnnotationIds = returnedAcceptAnnotationIds
         self.strandedArchivedAnnotationIds = strandedArchivedAnnotationIds
         self.targetResolution = targetResolution
+        self.revertCounts = revertCounts
+        self.notReopenedCount = notReopenedCount
+        self.notReacceptedCount = notReacceptedCount
     }
 }

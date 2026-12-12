@@ -177,7 +177,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `HistoryPane.swift` — forensic timeline. Children: `HistoryPaneNotices.swift` (`HeldLineNoticeRow`, `SetAsideRecordsDisclosure`), `HistoryPaneTimeline.swift`, `HistoryRow.swift`, `HistoryPaneVerbs.swift` (tripwire 50), `HistoryPaneStatics.swift`.
 - `RecoveredHistorySheet.swift` — the copyable orphan report with Append to End.
 - `RewindWindow.swift`, `RewindTickLayout.swift`, `RewindAction.swift`, `RewindScope.swift` — the per-doc rewind modal, its scrubber decimation, its terminal actions, its scope.
-- `PartialRestorePicker.swift` — checkpoint-row reverts, per document or project: winds back each registered figure with a pointer behind its `.editFigure` door (`withFigureHost`); reopens accepts it takes back, said before and after (`RevertNotes`);
+- `PartialRestorePicker.swift` — checkpoint-row reverts, per document or project: each chapter's words, order and membership through its `Document` (#163); each registered figure behind its `.editFigure` door (`withFigureHost`); said before and after;
 - `CheckpointLabelPromptSheet.swift` — the label sheet for ⌘⇧S and Snapshot here.
 - `RestoreWindow.swift` — restore from a backup generation.
 

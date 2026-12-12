@@ -15,9 +15,9 @@ Every file in `Maugham/OpLog/` appears once.
 - `Document+MaughamNotes.swift` — Maugham's notes, worked out and never written, and their answers.
 - `Document+SafetyNet.swift`, `UnexplainedLoss.swift` — the safety net (RULING-69): merges judged, losses reported, Restore.
 - `Document+Tasks.swift` — task ops, `rebuildTasksCache`, `archiveTask`.
-- `Document+Rewind.swift` — `restoreToOp`, `applyRestore`, the restore door.
+- `Document+Rewind.swift` — `restoreToOp`, `revertToCheckpoint`, `applyRestore`, the restore door.
 - `Document+EditIdentity.swift` — the identity door: ids from the editor's edits, else the counted fallback.
-- `Document+RewindUndo.swift` — `restoreToOpUndoable`: one grouped ⌘Z for a whole rewind.
+- `Document+RewindUndo.swift` — `restoreToOpUndoable`, `revertToCheckpointUndoable`: one grouped ⌘Z each.
 - `FigureDocument.swift` — a figure's host, not `Document`: `load` emits nothing; mutators ask `editFigure`; drift-guarded ⌘Z: `registerFigureUndo`; `restoreToCheckpoint` (see Figures). Tripwires 38, 52.
 - `FigureDocument+Annotations.swift` — a figure note's answers.
 - `FigureCheckpointRestore.swift` — `restoreToCheckpoint`, `notesPreview`; notes: Core's `FigureRestoreNotePlan`.
