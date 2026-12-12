@@ -16730,59 +16730,112 @@ extension TripwireGrepTests {
 
 /// **One function chooses which paragraph is which after an edit**, and one
 /// named fallback guesses from the words: `Document.chooseIdentities` calls
-/// `ParagraphEditIdentity.choose(` and `RenderFilter.restorePairs(` once each,
-/// and no other production file calls either. A second caller would choose
-/// identity outside the door's memory, its reseeds and its count. The page
-/// is replaced outside the door only where the door is told: `displayText`
-/// is written by `setFullText` (the door), `recomputeDisplayText()` and the
-/// husk, and the latter two call `noteTextChangedOutsideTheDoor()`.
+/// `ParagraphEditIdentity.choose` and `RenderFilter.restorePairs` once each,
+/// and no other production file names either (a call, a call split over
+/// lines, a method reference, an aliased type's `choose(before:`, all
+/// count). No production file outside its home extends
+/// `ParagraphEditIdentity`. The page is replaced outside the door only where
+/// the door is told: `displayText` (`self.` or not) is written by
+/// `setFullText` (the door), `recomputeDisplayText()` and the husk, and the
+/// latter two call `noteTextChangedOutsideTheDoor()`.
+///
+/// A text census can still be evaded (a string-built selector, a wrapper
+/// in another module). **The real guard is at run time**: `choose` checks
+/// the whole of `before` against the text unit by unit and falls back on
+/// any mismatch, and the door reseeds whenever `sequence` is not the order
+/// it last left. This census keeps the honest path the only obvious one.
 extension TripwireGrepTests {
-    /// Spelling → file → calls. A declaration (`func restorePairs(`) and a
-    /// comment are not calls.
-    static let identityDoorCalls: [String: [String: Int]] = [
-        "restorePairs(": ["Document+EditIdentity.swift": 1],
-        "ParagraphEditIdentity.choose(": ["Document+EditIdentity.swift": 1],
-    ]
+    /// File → calls of the word matcher / the chooser, in production.
+    static let identityDoorMatcherCalls: [String: Int] = ["Document+EditIdentity.swift": 1]
+    static let identityDoorChooserCalls: [String: Int] = ["Document+EditIdentity.swift": 1]
+    /// The chooser's home: its own calls and extensions are its business.
+    static let identityDoorHome = "ParagraphEditIdentity.swift"
 
-    static func identityDoorSpelling(on line: String) -> String? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("//") { return nil }
-        for spelling in identityDoorCalls.keys.sorted() where trimmed.contains(spelling) {
-            if trimmed.contains("func \(spelling)") { continue }
-            return spelling
-        }
-        return nil
+    /// `text` with every `//` comment removed (one outside a string literal,
+    /// told by an even count of quotes before it on the line).
+    static func identityDoorCode(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> Substring in
+            var quotes = 0
+            var i = line.startIndex
+            while i < line.endIndex {
+                if line[i] == "\"" { quotes += 1 }
+                if line[i] == "/", line.index(after: i) < line.endIndex,
+                   line[line.index(after: i)] == "/", quotes % 2 == 0 {
+                    return line[line.startIndex..<i]
+                }
+                i = line.index(after: i)
+            }
+            return line
+        }.joined(separator: "\n")
     }
 
-    private func identityDoorCensus(in roots: [URL]) throws -> (byCall: [String: [String: Int]], hits: [String]) {
-        var hits: [String] = []
+    private static func count(_ pattern: String, in code: String) -> Int {
+        // swiftlint:disable:next force_try
+        let regex = try! NSRegularExpression(pattern: pattern)
+        return regex.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
+    }
+
+    /// Uses of the word matcher in `code` (declarations excepted).
+    static func identityDoorMatcherUses(_ code: String) -> Int {
+        count(#"(?<!func )\brestorePairs\b"#, in: code)
+    }
+
+    /// Uses of the chooser in `code`: `ParagraphEditIdentity.choose` in any
+    /// spacing, and any `choose(before:` (an alias's or an extension's);
+    /// declarations excepted.
+    static func identityDoorChooserUses(_ code: String) -> Int {
+        count(#"ParagraphEditIdentity\s*\.\s*choose\b(?:\s*\(\s*before\s*:)?|(?<!func )\bchoose\s*\(\s*before\s*:"#, in: code)
+    }
+
+    static func identityDoorExtensions(_ code: String) -> Int {
+        count(#"\bextension\s+ParagraphEditIdentity\b"#, in: code)
+    }
+
+    /// Lines of `code` that write `displayText`.
+    static func displayTextWrites(_ code: String) -> Int {
+        count(#"(?m)^\s*(?:self\s*\.\s*)?displayText\s*=(?!=)"#, in: code)
+    }
+
+    private struct IdentityDoorCensus: Equatable {
+        var matcher: [String: Int] = [:]
+        var chooser: [String: Int] = [:]
+        var extensions: [String: Int] = [:]
+    }
+
+    private func identityDoorCensus(in roots: [URL]) throws -> IdentityDoorCensus {
+        var census = IdentityDoorCensus()
         for root in roots {
-            hits += try grepSwift(in: root, patterns: [], allowed: [], excludeLine: nil,
-                                  extraOffender: { Self.identityDoorSpelling(on: $0) != nil })
+            guard let walker = SourceTreeCache.enumerator(at: root) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let raw = try SourceTreeCache.text(url)
+                guard raw.contains("restorePairs") || raw.contains("choose")
+                        || raw.contains("ParagraphEditIdentity") else { continue }
+                let code = Self.identityDoorCode(raw)
+                let file = url.lastPathComponent
+                let matcher = Self.identityDoorMatcherUses(code)
+                if matcher > 0 { census.matcher[file, default: 0] += matcher }
+                guard file != Self.identityDoorHome else { continue }
+                let chooser = Self.identityDoorChooserUses(code)
+                if chooser > 0 { census.chooser[file, default: 0] += chooser }
+                let extensions = Self.identityDoorExtensions(code)
+                if extensions > 0 { census.extensions[file, default: 0] += extensions }
+            }
         }
-        var byCall: [String: [String: Int]] = [:]
-        for hit in hits {
-            let file = String(hit.prefix { $0 != ":" })
-            let line = hit.split(separator: ":", maxSplits: 2).last.map(String.init) ?? ""
-            if let spelling = Self.identityDoorSpelling(on: line) { byCall[spelling, default: [:]][file, default: 0] += 1 }
-        }
-        return (byCall, hits)
+        return census
     }
 
     func test_paragraphIdentityIsChosenThroughOneDoor() throws {
         let census = try identityDoorCensus(in: deviceIdentityRoots)
-        XCTAssertEqual(census.byCall, Self.identityDoorCalls,
-            "Paragraph identity is chosen only in `Document.chooseIdentities` "
+        let fix = " Paragraph identity is chosen only in `Document.chooseIdentities` "
             + "(Maugham/OpLog/Document+EditIdentity.swift): hand your text to `setFullText`, "
-            + "and report the edits with `recordCommittedEdit`. Hits:\n" + census.hits.joined(separator: "\n"))
+            + "and report the edits with `recordCommittedEdit`."
+        XCTAssertEqual(census.matcher, Self.identityDoorMatcherCalls, "the word matcher's users." + fix)
+        XCTAssertEqual(census.chooser, Self.identityDoorChooserCalls, "the chooser's users." + fix)
+        XCTAssertEqual(census.extensions, [:], "an extension of ParagraphEditIdentity outside its home." + fix)
 
-        let doc = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
-        let writes = doc.split(separator: "\n").filter {
-            $0.trimmingCharacters(in: .whitespaces).hasPrefix("displayText = ")
-        }
-        XCTAssertEqual(writes.count, 3, "displayText is written by setFullText, recomputeDisplayText() "
-            + "and the husk; a fourth write replaces the page without telling the identity door:\n"
-            + writes.joined(separator: "\n"))
+        let doc = Self.identityDoorCode(try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift")))
+        XCTAssertEqual(Self.displayTextWrites(doc), 3, "displayText is written by setFullText, "
+            + "recomputeDisplayText() and the husk; a fourth write replaces the page without telling the identity door")
         for function in ["internal func recomputeDisplayText() {", "private func huskInMemoryState() {"] {
             let start = try XCTUnwrap(doc.range(of: function), function)
             let end = try XCTUnwrap(doc.range(of: "\n    }\n", range: start.upperBound..<doc.endIndex))
@@ -16791,25 +16844,48 @@ extension TripwireGrepTests {
         }
     }
 
-    /// CONTROL for the census above: each call spelling is caught; a comment,
-    /// a declaration and a look-alike name are not.
+    /// CONTROL for the census above: each evasion is caught; a comment, a
+    /// declaration, a string and a look-alike name are not.
     func test_theIdentityDoorCensusFiresOnPlantedOffenders() throws {
         let fm = FileManager.default
         let tmp = TestTemp.root.appendingPathComponent("tripwire-identity-door-\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
         try #"""
-        // RenderFilter.restorePairs( in prose is fine; so is ParagraphEditIdentity.choose(.
+        // RenderFilter.restorePairs( in prose is fine; so is ParagraphEditIdentity.choose(before:.
         static func restorePairs(priorByIdStripped: [String: String]) -> [Int] { [] }
+        public static func choose(before: [P], beforeText: String) -> Int { 0 }
         let a = RenderFilter.restorePairs(priorByIdStripped: p, storedOrder: s, displayParsed: d)
-        let b = restorePairs(priorByIdStripped: p, storedOrder: s, displayParsed: d)
-        let c = ParagraphEditIdentity.choose(before: b, beforeText: t, edits: e, afterText: u,
+        let b = RenderFilter
+            .restorePairs(priorByIdStripped: p, storedOrder: s, displayParsed: d)
+        let f = RenderFilter.restorePairs
+        let c = ParagraphEditIdentity
+            .choose(
+                before: b, beforeText: t, edits: e, afterText: u, preservesHeldBlankLines: h, memory: &m)
+        typealias PEI = ParagraphEditIdentity
+        let g = PEI.choose(before: b, beforeText: t, edits: e, afterText: u, preservesHeldBlankLines: h, memory: &m)
+        extension ParagraphEditIdentity { static func mine() { _ = choose(
+            before: b, beforeText: t, edits: e, afterText: u, preservesHeldBlankLines: h, memory: &m) } }
+        let quoted = "restorePairs( in a string // is still text"
         let d = restorePairsCount
         """#.write(to: tmp.appendingPathComponent("SecondDoor.swift"), atomically: true, encoding: .utf8)
         let census = try identityDoorCensus(in: [tmp])
-        XCTAssertEqual(census.byCall, ["restorePairs(": ["SecondDoor.swift": 2],
-                                       "ParagraphEditIdentity.choose(": ["SecondDoor.swift": 1]],
-                       "two matcher calls and one chooser call, not the comment, the declaration "
-                       + "or the look-alike name:\n" + census.hits.joined(separator: "\n"))
+        XCTAssertEqual(census.matcher, ["SecondDoor.swift": 4],
+                       "the call, the split call, the method reference and the quoted name (a string is "
+                       + "not told from code: a production string naming it must be reworded), not the "
+                       + "comment, the declaration or the look-alike")
+        XCTAssertEqual(census.chooser, ["SecondDoor.swift": 3],
+                       "the split call, the alias's call and the extension's unprefixed call, not the declaration")
+        XCTAssertEqual(census.extensions, ["SecondDoor.swift": 1])
+
+        let writes = Self.identityDoorCode("""
+            displayText = a
+            self.displayText = b
+            self . displayText=c
+            // displayText = d
+            if displayText == e {}
+            let displayTextCopy = f
+            """)
+        XCTAssertEqual(Self.displayTextWrites(writes), 3, "three spellings of a write; not a comment, a test or a look-alike")
     }
 }

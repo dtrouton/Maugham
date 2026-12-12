@@ -11,8 +11,11 @@ private let _identityFallbackLog = Logger(
 /// (recorded, not guessed, plan 1): a count per `IdentityFallback.Reason` of
 /// the deliveries the identity door (`Document.chooseIdentities`) handed to
 /// the word matcher. Counts only: never words, never a document. Held on
-/// `ProjectSession`; every registered `Document` reports to it
-/// (`DocumentStore.register`). Read in Project Settings ▸ Advanced.
+/// `ProjectSession`, which makes one at every open. **Every `Document` finds
+/// it by its own project root** (`counter(forProjectKey:)`), however it was
+/// loaded — the editor, a Replace over a closed piece, the rename sweep, a
+/// statement — so no load path can leave a fallback uncounted. Read in
+/// Project Settings ▸ Advanced.
 ///
 /// **Per device; no other device reads it** (tripwires 17, 24): the file is
 /// `.maugham/identity-fallbacks.<deviceSlug>.json`, `{"counts": {reason: n}}`.
@@ -44,6 +47,28 @@ final class IdentityFallbackCounter {
         self.device = device
         self.writeDelay = writeDelay
         counts = Self.read(Self.fileURL(projectRoot: projectRoot, device: device)).counts
+        Self.live[Self.projectKey(for: projectRoot)] = Live(counter: self)
+    }
+
+    // MARK: - Finding a project's counter
+
+    /// The counter each open project made, by `projectKey`. Weak: the session
+    /// owns its counter, and an entry whose session has gone answers nil.
+    /// Created by `init`; a newer counter for the same root replaces the
+    /// entry. Nothing persisted.
+    private struct Live { weak var counter: IdentityFallbackCounter? }
+    private static var live: [String: Live] = [:]
+
+    /// One spelling per project folder whatever path reached it (symlinks,
+    /// `/private`, a trailing slash): a `Document` computes it once.
+    nonisolated static func projectKey(for root: URL) -> String {
+        root.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    /// The counter of the open project at `key`, or nil when none is open
+    /// (a unit test's bare document): then nothing is counted.
+    static func counter(forProjectKey key: String) -> IdentityFallbackCounter? {
+        live[key]?.counter
     }
 
     /// `.maugham/identity-fallbacks.<slug>.json`. `.raw` is interpolated only

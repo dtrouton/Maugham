@@ -11,20 +11,15 @@ import XCTest
 @MainActor
 final class EditIdentityDoorTests: XCTestCase {
 
+    /// The project's counter, as its session would hold it: every document
+    /// in the project finds it by its folder, however it was loaded.
     private var counter: IdentityFallbackCounter!
 
-    override func setUp() async throws {
-        counter = IdentityFallbackCounter(
-            projectRoot: TestTemp.root.appendingPathComponent("door-counts-\(UUID().uuidString)"),
-            device: DeviceSlug.make(from: "test"))
-    }
-
     private func open(_ md: String) async throws -> Document {
-        let (_, url) = try makeTestProject(prefix: "door", initialMd: md)
-        let doc = try await Document.load(url: url, device: "test", session: "s", presenter: nil,
-                                          burstIdle: .seconds(3600), burstMax: .seconds(3600))
-        doc.identityFallbackSink = { [counter] in counter?.note($0) }
-        return doc
+        let (dir, url) = try makeTestProject(prefix: "door", initialMd: md)
+        counter = IdentityFallbackCounter(projectRoot: dir, device: DeviceSlug.make(from: "test"))
+        return try await Document.load(url: url, device: "test", session: "s", presenter: nil,
+                                       burstIdle: .seconds(3600), burstMax: .seconds(3600))
     }
 
     private static let sixCuts = Array(repeating: "CUT TO:", count: 6).joined(separator: "\n\n")
@@ -165,6 +160,62 @@ final class EditIdentityDoorTests: XCTestCase {
         XCTAssertEqual(doc.tasks(filter: TaskFilter(scope: .document(docId: doc.docId))).count, 1)
     }
 
+    /// A new piece is an empty file: no paragraph is stored, none is shown,
+    /// and the first character typed is chosen (a new paragraph), never
+    /// counted as a stale baseline.
+    func test_aNewEmptyPiecesFirstCharacterIsChosen() async throws {
+        let doc = try await open("")
+        XCTAssertEqual(doc.sequence, [], "premise: an empty piece stores no paragraph")
+        XCTAssertEqual(doc.displayText, "")
+        doc.recordCommittedEdit(CommittedEdit(range: 0..<0, replacement: "I", act: .typing))
+        doc.setFullText("I")
+        XCTAssertEqual(counter.counts, [:])
+        XCTAssertEqual(doc.lastIdentityOutcome?.slots, [.new])
+        XCTAssertEqual(doc.sequence.count, 1)
+
+        // Every word deleted, then typed again: the same.
+        doc.recordCommittedEdit(CommittedEdit(range: 0..<1, replacement: "", act: .typing))
+        doc.setFullText("")
+        doc.recordCommittedEdit(CommittedEdit(range: 0..<0, replacement: "A", act: .typing))
+        doc.setFullText("A")
+        XCTAssertEqual(counter.counts, [:])
+    }
+
+    // MARK: - Every document is counted, however it was loaded
+
+    /// A Replace over a piece nobody has open (no `DocumentStore`, no
+    /// editor) still counts its fallback in the project's counter.
+    func test_aReplaceOverAClosedPieceCountsNoReport() async throws {
+        let (dir, url) = try makeTestProject(prefix: "door-replace", initialMd: "The cat sat.\n\nThe dog ran.")
+        _ = try await Document.load(url: url, device: "test", session: "seed", presenter: nil)
+        counter = IdentityFallbackCounter(projectRoot: dir, device: DeviceSlug.make(from: "test"))
+        let store = try await ProjectStore.load(from: dir)
+        XCTAssertNil(store.documentStore, "premise: the piece is closed, and no store registers it")
+
+        await store.performSearch(query: "cat", options: SearchOptions())
+        let deadline = Date().addingTimeInterval(10)
+        while store.currentSearch?.matchCount != 1, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let results = try XCTUnwrap(store.currentSearch)
+        try await store.replaceAll(in: results, with: "fox")
+
+        XCTAssertEqual(counter.counts, ["noReport": 1])
+    }
+
+    /// The counter is found by the project's folder whatever spelling reached
+    /// it, so a document whose path runs through a symlink is counted too.
+    func test_aDocumentReachedThroughASymlinkIsCountedInItsProject() async throws {
+        let (dir, _) = try makeTestProject(prefix: "door-link", initialMd: "One.")
+        let link = TestTemp.root.appendingPathComponent("door-link-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir)
+        counter = IdentityFallbackCounter(projectRoot: dir, device: DeviceSlug.make(from: "test"))
+        let doc = try await Document.load(url: link.appendingPathComponent("manuscript/c1.md"),
+                                          device: "test", session: "s", presenter: nil)
+        doc.setFullText("One. Two.")
+        XCTAssertEqual(counter.counts, ["noReport": 1])
+    }
+
     // MARK: - Reseeding: the page changed outside the door
 
     /// A merge between two edits: the door's memory and any unconsumed report
@@ -174,7 +225,7 @@ final class EditIdentityDoorTests: XCTestCase {
     func test_aMergeBetweenEditsReseeds() async throws {
         let rig = try await SyncRig.book("P1.\n\nP2.\n\nP3.\n\nP4.\n\nP5.", prefix: "door-merge")
         let a = rig.macs[0], b = rig.macs[1]
-        a.doc.identityFallbackSink = { [counter] in counter?.note($0) }
+        counter = IdentityFallbackCounter(projectRoot: a.dir, device: DeviceSlug.make(from: "test"))
         let ids = a.doc.sequence
 
         a.doc.recordCommittedEdit(CommittedEdit(range: 3..<8, replacement: "", act: .typing))
@@ -207,6 +258,26 @@ final class EditIdentityDoorTests: XCTestCase {
         doc.paragraphs[ids[3]] = "Omega."
         doc.paragraphs[ids[4]] = "Delta."
         XCTAssertEqual(doc.displayText, "Alpha.\n\nGamma.\n\nDelta.\n\nOmega.", "premise: the page reads the same")
+
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<6, replacement: "\n\nBeta.", act: .undo))
+        doc.setFullText("Alpha.\n\nBeta.\n\nGamma.\n\nDelta.\n\nOmega.")
+        XCTAssertEqual(counter.counts, ["staleBaseline": 1])
+    }
+
+    /// An unannounced order change cannot hide behind a delivery with no
+    /// edits and no change of text: the door reseeds at that delivery, so
+    /// the next one's undo falls back.
+    func test_anOrderChangedWithoutARenderIsCaughtEvenByADeliveryWithNoEdits() async throws {
+        let doc = try await open("Alpha.\n\nBeta.\n\nGamma.\n\nDelta.\n\nOmega.")
+        let ids = doc.sequence
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<13, replacement: "", act: .typing))
+        doc.setFullText("Alpha.\n\nGamma.\n\nDelta.\n\nOmega.")
+        doc.sequence = [ids[0], ids[2], ids[4], ids[3]]
+        doc.paragraphs[ids[3]] = "Omega."
+        doc.paragraphs[ids[4]] = "Delta."
+
+        doc.setFullText(doc.displayText)
+        XCTAssertEqual(counter.counts, [:], "premise: a delivery that changes nothing is not counted")
 
         doc.recordCommittedEdit(CommittedEdit(range: 6..<6, replacement: "\n\nBeta.", act: .undo))
         doc.setFullText("Alpha.\n\nBeta.\n\nGamma.\n\nDelta.\n\nOmega.")

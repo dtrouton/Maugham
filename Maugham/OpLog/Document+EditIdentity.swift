@@ -8,8 +8,9 @@ import MaughamCore
 /// `ParagraphEditIdentity.choose`'s: read from the edit, never from the
 /// words. Without them, or when they cannot be used, the words decide
 /// (`RenderFilter.restorePairs`): a fallback that runs only under an
-/// `IdentityFallback.Reason` and is counted by it (`identityFallbackSink`,
-/// counts only, never words). `TripwireGrepTests
+/// `IdentityFallback.Reason` and is counted by it in the project's
+/// `IdentityFallbackCounter` (`noteIdentityFallback`; counts only, never
+/// words). `TripwireGrepTests
 /// .test_paragraphIdentityIsChosenThroughOneDoor` holds each call to one
 /// production site, this file's.
 ///
@@ -33,8 +34,27 @@ extension Document {
     func noteTextChangedOutsideTheDoor() {
         _recordedEdits = []
         lastIdentityOutcome = nil
-        _identityMemory.reseed(sequence.map { .init(id: $0, text: paragraphs[$0] ?? "") })
+        reseedIdentityMemory(sequence.map { .init(id: $0, text: paragraphs[$0] ?? "") })
         _identityBaselineOrder = sequence
+    }
+
+    /// Drops what the memory holds. Skipped when it holds nothing a reseed
+    /// would drop (`_identityMemoryIsBlank`): a stale paragraph count left
+    /// in a blank memory makes the next `choose` drop nothing, so the
+    /// `.noReport` path builds no paragraph list per keystroke.
+    private func reseedIdentityMemory(_ paragraphs: @autoclosure () -> [ParagraphEditIdentity.Paragraph]) {
+        guard !_identityMemoryIsBlank else { return }
+        _identityMemory.reseed(paragraphs())
+        _identityMemoryIsBlank = true
+    }
+
+    /// Counts one fallback in this document's project's counter, found by
+    /// its project folder, so a document is counted however it was loaded.
+    /// None open (a bare unit-test document): nothing is counted.
+    private func noteIdentityFallback(_ reason: IdentityFallback.Reason) {
+        let key = _identityFallbackProjectKey ?? IdentityFallbackCounter.projectKey(for: opStore.projectURL)
+        _identityFallbackProjectKey = key
+        IdentityFallbackCounter.counter(forProjectKey: key)?.note(reason)
     }
 
     /// The ids for `text`'s paragraphs (`displayParsed`, in order), each with
@@ -55,6 +75,13 @@ extension Document {
     ) -> [(id: String, text: String)] {
         let edits = _recordedEdits
         _recordedEdits = []
+        // The order changed since the door last stood on it with no render to
+        // say so: what the memory holds is about another page. Asked of every
+        // delivery, so one with no edits cannot carry the change past it.
+        if sequence != _identityBaselineOrder {
+            reseedIdentityMemory(sequence.map { .init(id: $0, text: priorByIdStripped[$0] ?? "") })
+            _identityBaselineOrder = sequence
+        }
         guard !edits.isEmpty else {
             // No report. A delivery that changes nothing chose nothing, so it
             // is not a fallback and is not counted; its answer is still the
@@ -62,12 +89,6 @@ extension Document {
             let unchanged = text == displayText
             return fallBack(unchanged ? nil : .noReport, displayParsed: displayParsed,
                             priorByIdStripped: priorByIdStripped, keepingMemoryIfIdsStand: unchanged)
-        }
-        // The order changed since the door last stood on it with no render to
-        // say so: what the memory holds is about another page.
-        if sequence != _identityBaselineOrder {
-            _identityMemory.reseed(sequence.map { .init(id: $0, text: priorByIdStripped[$0] ?? "") })
-            _identityBaselineOrder = sequence
         }
         var before: [ParagraphEditIdentity.Paragraph] = []
         before.reserveCapacity(sequence.count)
@@ -83,9 +104,11 @@ extension Document {
         let outcome: ParagraphEditIdentity.Outcome
         switch chosen {
         case .failure(let reason):
+            _identityMemoryIsBlank = true   // `choose` dropped it
             return fallBack(reason, displayParsed: displayParsed, priorByIdStripped: priorByIdStripped)
         case .success(let answer):
             outcome = answer
+            _identityMemoryIsBlank = false
         }
         // `choose` re-splits with `ParagraphSpans`, which agrees with the
         // parser on every input; a slot count that differs says it did not.
@@ -128,7 +151,7 @@ extension Document {
         // The memory now names an id the page does not hold; until a return
         // keeps its id, it starts again from the page as it stands.
         if mintedAReturn {
-            _identityMemory.reseed(pairs.map { .init(id: $0.id, text: $0.text) })
+            reseedIdentityMemory(pairs.map { .init(id: $0.id, text: $0.text) })
         }
         return pairs
     }
@@ -141,7 +164,7 @@ extension Document {
         _ reason: IdentityFallback.Reason?, displayParsed: [ParsedParagraph],
         priorByIdStripped: [String: String], keepingMemoryIfIdsStand: Bool = false
     ) -> [(id: String, text: String)] {
-        if let reason { identityFallbackSink?(reason) }
+        if let reason { noteIdentityFallback(reason) }
         lastIdentityOutcome = nil
         let pairs = RenderFilter.restorePairs(
             priorByIdStripped: priorByIdStripped,
@@ -149,8 +172,8 @@ extension Document {
             displayParsed: displayParsed,
             cache: _shingleSetCache,
             neverMinting: idsGivenText)
-        if keepingMemoryIfIdsStand, pairs.map(\.id) == sequence { return pairs }
-        _identityMemory.reseed(pairs.map { .init(id: $0.id, text: $0.text) })
+        if _identityMemoryIsBlank || (keepingMemoryIfIdsStand && pairs.map(\.id) == sequence) { return pairs }
+        reseedIdentityMemory(pairs.map { .init(id: $0.id, text: $0.text) })
         return pairs
     }
 }

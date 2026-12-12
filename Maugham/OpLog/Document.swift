@@ -884,15 +884,17 @@ public final class Document {
     /// `ParagraphEditIdentity.Memory` of this document's editor buffer.
     /// - Created: `init()` with the document; grown by every `choose` that
     ///   succeeds.
-    /// - Ended (reseeded, everything dropped): by `choose` itself on any
-    ///   failure, then reseeded from the fallback's ids; by every fallback,
-    ///   `.noReport` included; by `noteTextChangedOutsideTheDoor()`, which
+    /// - Ended (reseeded, everything dropped; skipped while
+    ///   `_identityMemoryIsBlank`): by `choose` itself on any failure; by
+    ///   every fallback, `.noReport` included; by
+    ///   `noteTextChangedOutsideTheDoor()`, which
     ///   `recomputeDisplayText()` calls whenever the page it renders is not
     ///   the one the door left (load, every merge and `takeIn`,
     ///   `applyRestore`, `insertParagraph`/`deleteParagraph`/`reorder`, a
     ///   suggestion's accept and its revert) and the husk calls at `close()`;
-    ///   and at the door when `sequence` is not the order the door last
-    ///   left (`_identityBaselineOrder`), a change no render announced.
+    ///   and at every delivery, edits or not, when `sequence` is not the
+    ///   order the door last left (`_identityBaselineOrder`), a change no
+    ///   render announced.
     /// - A flush or autosave leaves it alone. `applyExternalText` follows a
     ///   render, which already reseeded it, so an undo the text view still
     ///   holds from before falls back as `.staleBaseline`. A crash loses it:
@@ -913,10 +915,18 @@ public final class Document {
     /// and `applyExternalText` leave nothing behind.
     @ObservationIgnored internal var lastIdentityOutcome: ParagraphEditIdentity.Outcome?
 
-    /// **Where a fallback is counted** (`IdentityFallbackCounter`, by reason,
-    /// never words). `DocumentStore.register` hands it the session's
-    /// counter; with none, nothing is counted.
-    @ObservationIgnored internal var identityFallbackSink: (@MainActor (IdentityFallback.Reason) -> Void)?
+    /// Whether `_identityMemory` holds nothing a reseed would drop (only, at
+    /// most, a stale paragraph count, which drops nothing when it misses).
+    /// Set by every reseed and by a `choose` that failed; cleared by every
+    /// `choose` that succeeded. Lets the `.noReport` path skip a reseed it
+    /// does not need on every keystroke. Anything that writes the memory
+    /// (Task 4's pass-throughs) must clear it.
+    @ObservationIgnored internal var _identityMemoryIsBlank = true
+
+    /// This document's project folder as `IdentityFallbackCounter` keys it,
+    /// computed at the first fallback: where every fallback is counted,
+    /// whoever loaded the document (`noteIdentityFallback`).
+    @ObservationIgnored internal var _identityFallbackProjectKey: String?
 
     /// Per-instance memo of candidate shingle/bigram sets for the
     /// `RenderFilter.restorePairs` fuzzy-match tiers. Candidate paragraph texts
