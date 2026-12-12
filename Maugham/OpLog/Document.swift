@@ -695,16 +695,16 @@ public final class Document {
     }
 
     /// **The words this Mac last saw for a paragraph that left: a return's
-    /// `prior`** (recorded, not guessed, plan 1 Task 5 fix rounds 1 and 2).
-    /// The newer, by opId, of two changes: the one this Mac's latest removal
-    /// of it witnessed (the editor's deletion writes no emptied text, so those
-    /// are the words it took out; `deleteParagraph`'s line logged the emptied
-    /// text and is its own witness) and the paragraph's latest change as this
-    /// Document knows it (`latestChange`: typing flushed after an earlier
-    /// return, before a deletion not yet written). Where neither exists (a
-    /// paragraph another device took out, which `latestChange` no longer
-    /// holds), the change that device's latest removal witnessed. Nil only
-    /// for a paragraph no line of the log gave words to.
+    /// `prior`** (recorded, not guessed, plan 1 Task 5 fix rounds 1 to 3).
+    /// The newest, by opId, of the changes the log offers for it: each
+    /// change a removal of it witnessed, by any device (the editor's deletion
+    /// writes no emptied text, so those are the words it took out;
+    /// `deleteParagraph`'s line logged the emptied text and is its own
+    /// witness; another device's removal witnessed the words it took out,
+    /// revised or not), and its latest change as this Document knows it
+    /// (`latestChange`: typing flushed after an earlier return, before a
+    /// deletion not yet written). Nil only for a paragraph no line of the
+    /// log gave words to.
     ///
     /// Removals are read as the fold reads them: an exact one (Remove This
     /// One's) names its own id alone, never the original it aliases onto, and
@@ -714,26 +714,26 @@ public final class Document {
     /// it is never a silent overwrite (`ParagraphMembership.noteReplaced`).
     internal func wordsLastSeen(of id: String) -> String? {
         let root = aliases[id] ?? id
-        let mine: Set<String> = [device, Document.authorEmissionDevice(loadedAs: device)]
-        var own: String?, anyDevice: String?, exactly = false
-        for op in _opLogMirror {   // sorted by opId: the last match is the latest
+        // Each removal of it, by any device, offers the change it witnessed.
+        var witnessed: [(opId: String, exact: Bool)] = []
+        for op in _opLogMirror {
             for removal in op.removed ?? [] {
                 let names = removal.isExact
                     ? removal.paragraphId == id
                     : (aliases[removal.paragraphId] ?? removal.paragraphId) == root
-                guard names else { continue }
-                anyDevice = removal.witness
-                if mine.contains(op.device) { own = removal.witness; exactly = removal.isExact }
+                if names { witnessed.append((removal.witness, removal.isExact)) }
             }
         }
         // A copy removed exactly has no change of its own in `latestChange`,
         // which keys by the original.
-        let latest = exactly ? nil : latestChange[root]
-        let chosen = [own, latest].compactMap { $0 }.max() ?? anyDevice
-        guard let opId = chosen, let op = _opLogMirror.last(where: { $0.opId == opId }) else { return nil }
+        if !witnessed.contains(where: \.exact), let latest = latestChange[root] {
+            witnessed.append((latest, false))
+        }
+        guard let chosen = witnessed.max(by: { $0.opId < $1.opId }),
+              let op = _opLogMirror.last(where: { $0.opId == chosen.opId }) else { return nil }
         let keptOff = Deriver.exactAliased(op, aliases: aliases)
         return op.changes.last {
-            exactly ? $0.paragraphId == id
+            chosen.exact ? $0.paragraphId == id
                 : (aliases[$0.paragraphId] ?? $0.paragraphId) == root && !keptOff.contains($0.paragraphId)
         }?.next
     }

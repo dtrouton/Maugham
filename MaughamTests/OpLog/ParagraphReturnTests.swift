@@ -467,6 +467,87 @@ final class ParagraphReturnTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0.device == b.device }.count, 1, "one answer to B's archive")
     }
 
+    // MARK: - Fix round 3: only a note the sweep found open comes back
+
+    /// How the note was put down on A before A took Beta out.
+    private enum PutDown { case writer, rewind }
+
+    /// A put the note down, deleted Beta and flushed; B, hearing of neither,
+    /// deleted Beta too and its sweep archived the note it still saw open;
+    /// A undid its deletion; the Macs settle. B's sweep archive sorts last,
+    /// and A's return is later than both removals.
+    private func putDownThenBothDelete(_ how: PutDown, prefix: String) async throws {
+        let rig = try await SyncRig.book(Self.three, prefix: prefix)
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        try await rig.settle()
+        switch how {
+        case .writer: try await a.doc.archiveAnnotation(id: note)
+        case .rewind:
+            try await a.doc.appendLifecycleOp(kind: .claudeArchive, sourceAnnotationId: note, userResponse: nil,
+                                              synthesisSource: .rewind, automation: true)
+        }
+        deleteBeta(a.doc)
+        try await a.flush()
+        deleteBeta(b.doc)
+        try await b.flush()
+        XCTAssertEqual(status(b.doc, note), .archived, "premise: B's sweep archived it")
+        undoBeta(a.doc)
+        try await a.flush()
+        try await rig.settle()
+
+        let archives = try await a.doc.opLog().filter {
+            $0.kind == .claudeArchive && $0.provenance?.sourceAnnotationId == note
+        }
+        XCTAssertEqual(archives.last?.device, b.device, "premise: B's sweep archive sorts last")
+        for mac in [a, b] {
+            XCTAssertEqual(mac.doc.sequence, ids, "\(mac.device): Beta is back")
+            XCTAssertEqual(status(mac.doc, note), .archived, "\(mac.device): the note stays down")
+        }
+        let lines = try await reopens(a.doc, of: note)
+        XCTAssertEqual(lines.count, 0)
+    }
+
+    /// RULING-23: the writer dismissed it before the sweep came.
+    func test_aWritersArchiveBeforeAnotherMacsSweepStaysArchived() async throws {
+        try await putDownThenBothDelete(.writer, prefix: "return-r3-writer")
+    }
+
+    /// A rewind's archive is answered by that rewind's own return journey
+    /// (`restoreToOp` step 9), never by a paragraph's return: a later sweep
+    /// archive over it found the note already down.
+    func test_aRewindsArchiveBeforeAnotherMacsSweepStaysArchived() async throws {
+        try await putDownThenBothDelete(.rewind, prefix: "return-r3-rewind")
+    }
+
+    /// The mirror image: the writer's archive sorts after the sweep's, so it
+    /// is the latest line and nothing answers it.
+    func test_aWritersArchiveAfterTheSweepStaysArchived() async throws {
+        let rig = try await SyncRig.book(Self.three, prefix: "return-r3-after")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Beta")
+        try await rig.settle()
+        deleteBeta(b.doc)
+        try await b.flush()
+        XCTAssertEqual(status(b.doc, note), .archived, "premise: B's sweep")
+        try await a.doc.archiveAnnotation(id: note)
+        deleteBeta(a.doc)
+        try await a.flush()
+        undoBeta(a.doc)
+        try await a.flush()
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.doc.sequence, ids, "\(mac.device)")
+            XCTAssertEqual(status(mac.doc, note), .archived, "\(mac.device)")
+        }
+        let lines = try await reopens(a.doc, of: note)
+        XCTAssertEqual(lines.count, 0)
+    }
+
     /// Both Macs took Beta out and both undid it, each before hearing of the
     /// other: each sweep archived the note, and each Mac answers only the
     /// archive it wrote.
@@ -561,7 +642,8 @@ final class ParagraphReturnTests: XCTestCase {
         let copyLine = line([.init(paragraphId: "c0py", prior: nil, next: "Beta, the copy.")], removed: [])
         doc._opLogMirror.append(copyLine)
         let exactId = ULID.generate()
-        doc._opLogMirror.append(Op(opId: exactId, docId: doc.docId, at: Date(), device: doc.device, session: "s",
+        // Another Mac's Remove This One: exactness is the line's, whoever wrote it.
+        doc._opLogMirror.append(Op(opId: exactId, docId: doc.docId, at: Date(), device: "mac-other", session: "s",
             kind: .typingBurst, changes: [.init(paragraphId: "c0py", prior: "Beta, the copy.", next: "")],
             sequence: nil).markedStepTwo(removed: [.init(paragraphId: "c0py", witness: exactId, exact: true)]))
         doc.aliases = ["c0py": ids[1]]
@@ -589,6 +671,30 @@ final class ParagraphReturnTests: XCTestCase {
         self.rig = rig
         let a = rig.macs[0], b = rig.macs[1]
         let ids = a.doc.sequence
+        b.type("Beta.", "Beta, revised.")
+        try await b.flush()
+        b.type("\n\nBeta, revised.", "")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        XCTAssertEqual(a.doc.sequence, [ids[0], ids[2]], "premise: B took it out")
+        XCTAssertTrue(a.doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta."))
+        let change = a.doc.pending.snapshot().first { $0.paragraphId == ids[1] }
+        XCTAssertEqual(change?.prior, "Beta, revised.")
+    }
+
+    /// A's own witness is older than the words B revised and took out after
+    /// A's ⌘Z: the newest witnessed words, whoever's removal, are the prior.
+    func test_aReturnsPriorIsTheNewestWitnessWhoeverRemovedIt() async throws {
+        let rig = try await SyncRig.book(Self.three, prefix: "return-r3-newest")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.doc.sequence
+        deleteBeta(a.doc)
+        try await a.flush()
+        undoBeta(a.doc)
+        try await a.flush()
+        try await rig.settle()
         b.type("Beta.", "Beta, revised.")
         try await b.flush()
         b.type("\n\nBeta, revised.", "")

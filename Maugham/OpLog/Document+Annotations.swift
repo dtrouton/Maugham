@@ -1976,6 +1976,11 @@ extension Document {
     ///   (`op.device` one of its two: the Document's, or the author's it
     ///   signs automation with). The writer's own archives carry no stamp and
     ///   stay archived (RULING-23); a rewind's (`.rewind`) are the rewind's;
+    /// - the note was open when the sweeps archived it, in the log's order:
+    ///   the honoured line before them is none, a reopen or an accept's
+    ///   revert, never the writer's archive, reject, accept or stet, nor a
+    ///   rewind's archive (a sweep on another Mac that had not heard of them
+    ///   found it open; the writer had put it down);
     /// - and some line, by any device, marks the paragraph `restored` later
     ///   than the removal that archive answered (the latest removal of it
     ///   older than the archive; under clock skew, the oldest). Every line
@@ -2019,7 +2024,7 @@ extension Document {
         guard !archived.isEmpty else { return [] }
         let wanted = Set(archived.map(\.id))
         let amendments = annotationAmendments
-        var latest: [String: Op] = [:]
+        var lifecycle: [String: [Op]] = [:]   // honoured, in opId order
         var restoredAt: [String: [String]] = [:]
         var removedAt: [String: [String]] = [:]
         for op in _opLogMirror {
@@ -2031,15 +2036,24 @@ extension Document {
                 }
             }
             if AnnotationDeriver.isHonouredLifecycleOp(op, amendments: amendments),
-               let src = op.provenance?.sourceAnnotationId, wanted.contains(src),
-               latest[src].map({ $0.opId < op.opId }) ?? true {
-                latest[src] = op
+               let src = op.provenance?.sourceAnnotationId, wanted.contains(src) {
+                lifecycle[src, default: []].append(op)
             }
         }
+        func isSweepArchive(_ op: Op) -> Bool {
+            op.kind == .claudeArchive && op.provenance?.synthesisSource == .paragraphDeleted
+        }
         return archived.sorted(by: { $0.id < $1.id }).compactMap { note in
-            guard let last = latest[note.id], last.kind == .claudeArchive,
-                  last.provenance?.synthesisSource == .paragraphDeleted, mine.contains(last.device),
+            let lines = (lifecycle[note.id] ?? []).sorted { $0.opId < $1.opId }
+            guard let last = lines.last, isSweepArchive(last), mine.contains(last.device),
                   let pid = note.paragraphId.map(root) else { return nil }
+            // Only a note the sweep found open (fix round 3, RULING-23): the
+            // honoured line before the sweeps' archives, in the log's order,
+            // is none, a reopen or an accept's revert. After the writer's
+            // archive, reject, accept or stet the writer had put it down; after
+            // a rewind's archive it is that rewind's return journey's to answer.
+            let before = lines.last { !isSweepArchive($0) }
+            if let before, before.kind != .annotationReopen, before.kind != .claudeAcceptRevert { return nil }
             let removals = (removedAt[pid] ?? []).sorted()
             guard let answered = removals.last(where: { $0 < last.opId }) ?? removals.first,
                   (restoredAt[pid] ?? []).contains(where: { $0 > answered }) else { return nil }
