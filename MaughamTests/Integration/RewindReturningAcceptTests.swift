@@ -477,6 +477,39 @@ final class RewindReturningAcceptTests: XCTestCase {
             "one revert, the undo's")
     }
 
+    /// ⌘Z answers a note another device accepted after the rewind (fix
+    /// round 2, N1): the rewind writes the suggestion's words back, a peer's
+    /// status-only accept lands, and the undo takes the words out again. The
+    /// undo's own lines never list that note, so its compensating restore's
+    /// step 8 must answer it: reopened, never left accepted over text without
+    /// its words.
+    func test_theUndoAnswersANoteAPeerAcceptedAfterTheRewind() async throws {
+        let (dir, url) = try makeTestProject(prefix: "RRA-peer", initialMd: "First.\n")
+        let doc = try await Document.load(url: url, device: "test", session: "s", presenter: nil)
+        let pid = try XCTUnwrap(doc.sequence.first)
+        let id = try await doc.addAnnotation(kind: .suggestedChange, paragraphId: pid,
+                                             body: "b", suggestedText: "First, improved.")
+        doc.setParagraph(id: pid, text: "First, improved.")
+        let checkpoint = try await tip(doc)
+        doc.setParagraph(id: pid, text: "First.")
+        try await doc.flushBurstNow()
+        let um = UndoManager()
+        _ = try await doc.restoreToOpUndoable(opId: checkpoint, undoManager: um)
+        XCTAssertTrue(doc.materialize().contains("First, improved."), "premise: the rewind wrote the words")
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: doc.docId, at: Date(),
+            device: "peer-mac", session: "peer-session", kind: .claudeAccept, changes: [], sequence: nil,
+            provenance: Op.Provenance(sessionId: "peer-session", sourceAnnotationId: id)))
+        try await doc.handleExternalLogChange()
+        XCTAssertEqual(status(doc, id), .accepted, "premise: the peer's status-only accept landed")
+
+        um.undo(); await doc.awaitPendingUndoWork()
+
+        XCTAssertFalse(doc.materialize().contains("improved"), "precondition: the undo took the words out")
+        XCTAssertEqual(status(doc, id), .open, "so the note is answered, not left accepted")
+        await doc.close()
+    }
+
     // MARK: - The reject control
 
     /// Revert, then reject, after the checkpoint: the reject is the writer's

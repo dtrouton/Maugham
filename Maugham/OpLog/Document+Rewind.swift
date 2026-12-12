@@ -33,7 +33,8 @@ extension Document {
     /// the stranded-accept resolution keep their fixed `.rewind` semantics.
     public func restoreToOp(
         opId requestedOpId: String,
-        synthesisSource: SynthesisSource = .rewind
+        synthesisSource: SynthesisSource = .rewind,
+        answeredByTheUndo: Set<String> = []
     ) async throws -> RewindRestoreResult {
         // Rewind REWRITES the manuscript and stamps a restore op. It owes the
         // caller a result, so it throws rather than returning a fabricated one
@@ -206,12 +207,13 @@ extension Document {
         let travel = RewindImpact.travelStatusChanges(
             in: currentOps, target: targetOpId, amendments: annotationAmendments,
             current: currentState, atTarget: targetState)
-        //    The `.undoRewind` compensating restore leaves a note judged by
-        //    its anchor to `restoreToOpUndoable`'s choreography, as 8b and 9
-        //    do: every such note there is one the rewind's own 8b or 9
-        //    re-accepted, and the undo reopens or re-archives it once.
+        //    `answeredByTheUndo`: the notes the caller (`restoreToOpUndoable`'s
+        //    undo) answers itself — the ones the rewind's own 8b returned and
+        //    9 re-accepted — named one by one, never by class, so a note
+        //    anything else accepted since (a peer's status-only accept) is
+        //    still answered here.
         for stranded in RewindImpact.strandedAccepts(travel)
-        where synthesisSource != .undoRewind || !stranded.byAnchor {
+        where !answeredByTheUndo.contains(stranded.annotationId) {
             let src = stranded.annotationId
             let paragraphSurvives = newIds.contains(stranded.paragraphId)
             let resolutionOp = Op(

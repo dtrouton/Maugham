@@ -174,8 +174,12 @@ extension Document {
                 // while its applied text stays rewound) on a plain I/O failure.
                 let compensating: RewindRestoreResult
                 do {
+                    // The notes this undo answers below (the rewind's 8b
+                    // returns and 9 re-accepts) are left out of the
+                    // compensating restore's step 8, so each gets one line.
                     compensating = try await doc.restoreToOp(
-                        opId: preTip, synthesisSource: .undoRewind)
+                        opId: preTip, synthesisSource: .undoRewind,
+                        answeredByTheUndo: Set(returned).union(travelReaccepted))
                 } catch is PostureRefusal {
                     // Registered while this Mac could write here; a demotion
                     // has landed since. Said, never swallowed (Task 5's rule).
