@@ -254,7 +254,8 @@ extension BinderTreeSectionsState {
         // drawn-rows guard, since a line moving places their items anew.
         let changes = ResolveFigureChange.of(listing: figureListingRows,
                                              card: figureCards.model(forFigureId:),
-                                             sourceGone: figureCards.sourceGone(figureId:))
+                                             sourceGone: figureCards.sourceGone(figureId:),
+                                             sourceHash: figureCards.shownSourceHash(figureId:))
         if changes != figureSourceChanges { figureSourceChanges = changes }
         let next = FigureTreeRow.build(listing: figureListingRows,
                                        card: figureCards.model(forFigureId:))

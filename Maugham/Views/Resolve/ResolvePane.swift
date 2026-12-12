@@ -1529,7 +1529,11 @@ struct ResolvePane: View {
                 change: change, figureId: figureId, docId: docId, hasTree: figureTree != nil,
                 drawsFigure: drawsFigure(figureId), atFigureScope: atFigureScope,
                 parked: figureTree?.parkedFigureIds.contains(figureId) ?? false,
-                mayEdit: figureTree.map { figureActions(tree: $0, report: sayFigureRefusal).mayEdit(figureId) } ?? false),
+                mayEdit: figureTree.map { figureActions(tree: $0, report: sayFigureRefusal).mayEdit(figureId) } ?? false,
+                tableWithNoGrid: figureTree.map {
+                    store.manifest.figures?.first { $0.id == figureId }?.kind == .table
+                        && figureActions(tree: $0, report: sayFigureRefusal).gridReach(figureId) == .none
+                } ?? false),
             goToTheLine: {
                 if let place = ResolveFigureSourceVerbs.place(of: item, change: change, scope: scope,
                                                               paragraphOfLine: paragraphOfLine) {
@@ -1545,7 +1549,8 @@ struct ResolvePane: View {
             },
             keep: {
                 guard let tree = figureTree else { return }
-                figureActions(tree: tree, report: sayFigureRefusal).keepSnapshot(figureId)
+                figureActions(tree: tree, report: sayFigureRefusal)
+                    .keepSnapshot(figureId, title: change?.title ?? figureId, shownHash: change?.sourceHash)
             })
     }
 

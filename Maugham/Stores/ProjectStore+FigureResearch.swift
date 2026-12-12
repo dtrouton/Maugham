@@ -93,6 +93,9 @@ extension ProjectStore {
             return try await bringBack(researchItemId: item.id, piece: piece, name: name)
         }
         let figureName = Self.labelSafeFigureName(name, title: item.title)
+        // `readFigureSource` settles the grid again: the settle above must
+        // come first, since the bring-back routing reads the sidecar the
+        // settle writes, and a second settle of a settled grid is cheap.
         let read = try await readFigureSource(item)
         switch read.content {
         case .table(let table):

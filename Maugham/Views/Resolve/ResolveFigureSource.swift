@@ -34,13 +34,18 @@ struct ResolveFigureChange: Equatable, Sendable {
     /// That item is still in Research, its file readable
     /// (`FigureCardCache.sourceGone`): Refresh has something to read.
     var sourceInResearch: Bool = false
+    /// The source's hash the card was judged against
+    /// (`FigureCardCache.shownSourceHash`): what Keep This Copy records the
+    /// writer was shown; nil when gone.
+    var sourceHash: String? = nil
 
     /// **The changed figures, from the cards and the listing** — the listing's
     /// order. A parked figure (in Research, no row in the tree) and a figure
     /// with no card yet say nothing. Pure.
     static func of(listing: [FigureListing.Row],
                    card: (String) -> FigureCardModel?,
-                   sourceGone: (String) -> Bool = { _ in false }) -> [ResolveFigureChange] {
+                   sourceGone: (String) -> Bool = { _ in false },
+                   sourceHash: (String) -> String? = { _ in nil }) -> [ResolveFigureChange] {
         listing.compactMap { row in
             guard let model = card(row.figureId), model.kind != .parked, model.changed else { return nil }
             var seen = Set<String>()
@@ -50,7 +55,8 @@ struct ResolveFigureChange: Equatable, Sendable {
                 title: row.caption.isEmpty ? row.name : row.caption,
                 pinsChanged: model.pinChanged, placements: placements,
                 sourceChanged: model.sourceChanged,
-                sourceInResearch: model.sourceChanged && !sourceGone(row.figureId))
+                sourceInResearch: model.sourceChanged && !sourceGone(row.figureId),
+                sourceHash: sourceHash(row.figureId))
         }
     }
 
@@ -86,7 +92,8 @@ struct ResolveFigureChange: Equatable, Sendable {
                 placements: change.placements.map { use in
                     use.docId == placing ? use : FigureListing.Use(docId: use.docId, lineIndex: unplacedLine)
                 },
-                sourceChanged: change.sourceChanged, sourceInResearch: change.sourceInResearch)
+                sourceChanged: change.sourceChanged, sourceInResearch: change.sourceInResearch,
+                sourceHash: change.sourceHash)
         }
     }
 
@@ -149,8 +156,10 @@ extension ResolveReader {
 /// and read-through — and names its refusal: `FigureInspector.refusal`);
 /// Open takes the window to the figure; the sentence goes to the line
 /// placing it. A changed snapshot (RULING-66) adds Refresh from Source,
-/// while its Research item is there to read, and Keep This Copy, each only
-/// where the figure's door lets this Mac edit it and it is not parked. A
+/// while its Research item is there to read and — for a table, which it
+/// re-copies through the grid — a grid is open on it, and Keep This Copy,
+/// which writes no cell and so needs no grid; each only where the figure's
+/// door lets this Mac edit it and it is not parked. A
 /// verb that cannot act is not drawn. None needs the piece open: a figure
 /// is not a manuscript.
 struct ResolveFigureSourceOffers: Equatable {
@@ -173,16 +182,19 @@ struct ResolveFigureSourceOffers: Equatable {
     ///   - parked: the figure is in Research (`BinderTreeSectionsState.parkedFigureIds`).
     ///   - mayEdit: the figure's door (`FigureActions.mayEdit`: the posture's
     ///     `.editFigure` and the window's refusal).
+    ///   - tableWithNoGrid: a table figure with no grid open on it
+    ///     (`FigureActions.gridReach == .none`): Refresh cannot act.
     static func of(change: ResolveFigureChange?, figureId: String, docId: String?, hasTree: Bool,
                    drawsFigure: Bool, atFigureScope: Bool,
-                   parked: Bool = false, mayEdit: Bool = false) -> ResolveFigureSourceOffers {
+                   parked: Bool = false, mayEdit: Bool = false,
+                   tableWithNoGrid: Bool = false) -> ResolveFigureSourceOffers {
         let piece = docId.map { !DocumentClass.isFigureDocId($0) } ?? false
         let snapshot = hasTree && (change?.sourceChanged ?? false) && !parked && mayEdit
         return ResolveFigureSourceOffers(
             goesToTheLine: piece && change?.placement(in: docId ?? "") != nil,
             compare: hasTree && (change?.pinsChanged ?? false),
             open: drawsFigure && !atFigureScope,
-            refresh: snapshot && (change?.sourceInResearch ?? false),
+            refresh: snapshot && (change?.sourceInResearch ?? false) && !tableWithNoGrid,
             keep: snapshot)
     }
 }

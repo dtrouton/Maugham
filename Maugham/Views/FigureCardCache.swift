@@ -85,6 +85,9 @@ final class FigureCardCache {
     /// The figures whose Research source is gone, as of the last fill
     /// (`FigureCardInputs.sourceGone`).
     private var sourcesGone: Set<String> = []
+    /// Each snapshot's source hash as of the last fill
+    /// (`FigureCardInputs.sourceHashes`).
+    private var sourceHashes: [String: String] = [:]
     /// The registry as of the last fill: line lookups resolve against it, so
     /// what a line shows moves only with `version`.
     private var records: [FigureRecord] = []
@@ -124,6 +127,7 @@ final class FigureCardCache {
         models.removeAll()
         researchReaders.removeAll()
         sourcesGone.removeAll()
+        sourceHashes.removeAll()
         records.removeAll()
         departed.removeAll()
         index = FigureLineResolution.Index([])
@@ -180,6 +184,13 @@ final class FigureCardCache {
     /// Source asks (RULING-66). False before the first fill. Memory only.
     func sourceGone(figureId: String) -> Bool {
         sourcesGone.contains(figureId)
+    }
+
+    /// **The source hash the card was judged against**, as of the last fill:
+    /// what Keep This Copy records the writer was shown (nil: gone, or not
+    /// a snapshot). Memory only.
+    func shownSourceHash(figureId: String) -> String? {
+        sourceHashes[figureId]
     }
 
     /// **The card under a figure line**, resolved here so no caller resolves
@@ -259,6 +270,7 @@ final class FigureCardCache {
         let parkedNow = built.parkedLabels
         let moved = next != models || after != before || readers != researchReaders
             || parkedNow != parkedLabels || inputs.sourceGone != sourcesGone
+            || inputs.sourceHashes != sourceHashes
         let first = !hasFilled
         for record in records where after[record.id] == nil {
             departed.append((record, models[record.id]))
@@ -270,6 +282,7 @@ final class FigureCardCache {
         models = next
         researchReaders = readers
         sourcesGone = inputs.sourceGone
+        sourceHashes = inputs.sourceHashes
         parkedLabels = parkedNow
         records = inputs.records
         index = FigureLineResolution.Index(inputs.records)

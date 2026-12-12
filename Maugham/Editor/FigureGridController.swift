@@ -1425,7 +1425,7 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
     /// the host's `keepThisCopy`, one step on this grid's stack.
     @discardableResult
     func keepSnapshotCopy(
-        currentHash: @escaping @MainActor (FigureSource) async -> String?
+        currentHash: @escaping @MainActor (FigureSource) async throws -> String?
     ) -> Task<Void, Never>? {
         syncFromHost()
         if let reason = mode.readOnlyReason {
@@ -1437,7 +1437,7 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
             guard let source = figure.state.source else {
                 throw FigureEditInvalid(reason: "this figure was not made from a Research item")
             }
-            let hash = await currentHash(source)
+            let hash = try await currentHash(source)
             try await figure.keepThisCopy(currentHash: hash, undoManager: gridUndo)
         }
         return writes

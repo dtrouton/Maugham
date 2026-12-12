@@ -267,7 +267,7 @@ struct FigureActions {
         case .image?:
             let undoManager = window?.undoManager
             return run {
-                let host = try await self.pictureHost(figureId)
+                let host = try await self.figureHost(figureId)
                 guard let source = host.state.source else {
                     throw FigureEditInvalid(reason: "this figure was not made from a Research item")
                 }
@@ -280,28 +280,47 @@ struct FigureActions {
 
     /// **Keep This Copy**: the writer has seen the source change and keeps
     /// the figure as it is; the "changed" mark clears until the source
-    /// changes again. Acts where Refresh from Source does.
+    /// changes again. It records `shownHash`, the hash the card was judged
+    /// against (`FigureCardCache.shownSourceHash`, nil: gone); a source
+    /// that moved since is refused, named as `title`
+    /// (`sourceMovedSinceShown`), and nothing is kept. Keep writes no cell,
+    /// so a table needs no grid (Task 7 fix I1, the controller's ruling):
+    /// this window's grid takes it when one is open here, one in another
+    /// window comes front, and with none the figure's host does, on the
+    /// window's stack — as a picture always does.
     @discardableResult
-    func keepSnapshot(_ figureId: String) -> Task<Void, Never>? {
+    func keepSnapshot(_ figureId: String, title: String, shownHash: String?) -> Task<Void, Never>? {
         let store = store
-        let currentHash: @MainActor (FigureSource) async -> String? = { source in
-            await store.snapshotSourceHashNow(source)
+        let currentHash: @MainActor (FigureSource) async throws -> String? = { source in
+            let now = await store.snapshotSourceHashNow(source)
+            guard now == shownHash else { throw SourceMovedSinceShown(title: title) }
+            return now
         }
         switch kind(of: figureId) {
-        case .table?:
+        case .table? where gridReach(figureId) != .none:
             return gridHere(figureId, sayingNone: true)?.keepSnapshotCopy(currentHash: currentHash)
-        case .image?:
+        case .table?, .image?:
             let undoManager = window?.undoManager
             return run {
-                let host = try await self.pictureHost(figureId)
+                let host = try await self.figureHost(figureId)
                 guard let source = host.state.source else {
                     throw FigureEditInvalid(reason: "this figure was not made from a Research item")
                 }
-                try await host.keepThisCopy(currentHash: await currentHash(source), undoManager: undoManager)
+                try await host.keepThisCopy(currentHash: try await currentHash(source), undoManager: undoManager)
             }
         case .unknown?, nil:
             return nil
         }
+    }
+
+    /// What Keep This Copy says when the source moved after it was shown.
+    nonisolated static func sourceMovedSinceShown(_ title: String) -> String {
+        "\u{201C}\(title)\u{201D}\u{2019}s source data changed again since it was shown, so nothing was kept. Look at it again first."
+    }
+
+    struct SourceMovedSinceShown: LocalizedError {
+        let title: String
+        var errorDescription: String? { FigureActions.sourceMovedSinceShown(title) }
     }
 
     /// The registry's kind for `figureId`.
@@ -309,11 +328,11 @@ struct FigureActions {
         store.manifest.figures?.first(where: { $0.id == figureId })?.kind
     }
 
-    /// An image figure's host, held open by this window
+    /// A figure's host, held open by this window
     /// (`DocumentStore.openFigure`: the open one, else one loaded and kept),
     /// so the step registered on the window's stack has a host to undo
     /// through.
-    private func pictureHost(_ figureId: String) async throws -> FigureDocument {
+    private func figureHost(_ figureId: String) async throws -> FigureDocument {
         guard let documentStore = store.documentStore else {
             throw FigureEditInvalid(reason: "a picture is replaced only in a window that holds the figure")
         }

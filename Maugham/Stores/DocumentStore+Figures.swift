@@ -618,7 +618,7 @@ extension DocumentStore {
         guard presenter != nil else { return nil }
         return FigureCardInputs(records: records, states: states, workbook: assembled.workbook,
                                 pinChanged: pinChanged, sourceChanged: snapshots.changed,
-                                sourceGone: snapshots.gone, locale: locale,
+                                sourceGone: snapshots.gone, sourceHashes: snapshots.hashes, locale: locale,
                                 openCellNotes: openCellNotes, language: language, labels: labels)
     }
 
@@ -765,15 +765,18 @@ extension DocumentStore {
     /// `FigureSource.hasChanged(currentHash:seen:)` with the figure's seen
     /// source change (RULING-66). An item that is gone, has no file, or whose
     /// file will not read is changed until the writer keeps the copy, and is
-    /// named in `gone`: a source Refresh cannot read.
+    /// named in `gone`: a source Refresh cannot read. `hashes` is each
+    /// readable source's hash as the card judged it — what Keep This Copy
+    /// records the writer was shown.
     private func snapshotSourcesChanged(
         _ states: [String: FigureState], research: [ResearchItem]
-    ) async -> (changed: Set<String>, gone: Set<String>) {
-        guard let projectStore else { return ([], []) }
+    ) async -> (changed: Set<String>, gone: Set<String>, hashes: [String: String]) {
+        guard let projectStore else { return ([], [], [:]) }
         var hashes: [String: String?] = [:]
         var memo: [String: SnapshotSourceHash] = [:]
         var changed = Set<String>()
         var gone = Set<String>()
+        var byFigure: [String: String] = [:]
         for (id, state) in states where state.parked == nil {
             guard let source = state.source else { continue }
             var current: String?
@@ -796,11 +799,11 @@ extension DocumentStore {
                     hashes[file.path] = current
                 }
             }
-            if current == nil { gone.insert(id) }
+            if let current { byFigure[id] = current } else { gone.insert(id) }
             if source.hasChanged(currentHash: current, seen: state.sourceSeen) { changed.insert(id) }
         }
         snapshotSourceHashes = memo
-        return (changed, gone)
+        return (changed, gone, byFigure)
     }
 
     // MARK: - Rendering
@@ -908,6 +911,10 @@ struct FigureCardInputs {
     /// The figures made from a Research item that is gone, or whose file will
     /// not read: Refresh from Source has nothing to read (RULING-66).
     var sourceGone: Set<String> = []
+    /// Each snapshot figure's Research source hash as this fill read it,
+    /// by figure id; a gone source has none. What the writer was shown when
+    /// they choose Keep This Copy (RULING-66).
+    var sourceHashes: [String: String] = [:]
     var locale: TableLocale
     /// Each figure's open live cell notes — an open host's projection, else
     /// `FigureCache.cellNotes` (judged) — for the cards' dots and the in-place

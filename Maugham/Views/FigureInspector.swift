@@ -572,19 +572,24 @@ struct FigureInspector: View {
             Text(change.sourceInResearch ? Self.sourceChangedLine : Self.sourceGoneLine)
                 .fixedSize(horizontal: false, vertical: true)
             if mayEdit {
+                let title = row.caption.isEmpty ? row.name : row.caption
                 HStack(spacing: 6) {
                     if change.sourceInResearch {
+                        // Refresh re-copies a table through its grid: greyed
+                        // until one is open. Keep writes no cell and acts with
+                        // none (Task 7 fix I1).
                         Button(ResolveFigureSourceRow.refreshTitle) {
                             model.message = nil
-                            actions.refreshSnapshot(figureId, title: row.caption.isEmpty ? row.name : row.caption)
+                            actions.refreshSnapshot(figureId, title: title)
                         }
+                        .disabled(refusal == FigureActions.openTheTableFirst)
                     }
                     Button(ResolveFigureSourceRow.keepTitle) {
                         model.message = nil
-                        actions.keepSnapshot(figureId)
+                        actions.keepSnapshot(figureId, title: title,
+                                             shownHash: figureTree?.figureCards.shownSourceHash(figureId: figureId))
                     }
                 }
-                .disabled(refusal == FigureActions.openTheTableFirst)
             }
             if let refusal {
                 Text(refusal).font(.caption).foregroundStyle(.secondary)
@@ -593,8 +598,9 @@ struct FigureInspector: View {
         }
     }
 
-    static let sourceChangedLine = "The Research item this figure was copied from has changed."
-    static let sourceGoneLine = "The Research item this figure was copied from is gone."
+    /// To resolve's own words ("Table 2's source data changed", Task 7 fix m4).
+    static let sourceChangedLine = "This figure\u{2019}s source data changed in Research."
+    static let sourceGoneLine = "This figure\u{2019}s source data is no longer in Research."
 
     /// **Why Refresh from Source and Keep This Copy cannot act now**, nil
     /// when they can (RULING-66): `refusal(mayEdit:reach:readThrough:)`. A

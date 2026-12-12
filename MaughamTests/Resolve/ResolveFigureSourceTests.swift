@@ -660,9 +660,12 @@ final class ResolveFigureSourceTests: XCTestCase {
         ("Maugham/Views/Resolve/ResolvePane.swift",
          ".refreshSnapshot(figureId, title: change?.title ?? figureId)", "Refresh from Source acts"),
         ("Maugham/Views/Resolve/ResolvePane.swift",
-         "figureActions(tree: tree, report: sayFigureRefusal).keepSnapshot(figureId)", "Keep This Copy acts"),
+         ".keepSnapshot(figureId, title: change?.title ?? figureId, shownHash: change?.sourceHash)",
+         "Keep This Copy acts"),
         ("Maugham/Views/Resolve/ResolvePane.swift",
-         "report: sayFigureRefusal).mayEdit(figureId) } ?? false),", "the figure's door decides the offers"),
+         "report: sayFigureRefusal).mayEdit(figureId) } ?? false,", "the figure's door decides the offers"),
+        ("Maugham/Views/Resolve/ResolvePane.swift",
+         "report: sayFigureRefusal).gridReach(figureId) == .none", "Refresh is drawn only where a grid can take it"),
         ("Maugham/Views/Resolve/ResolvePane.swift", "paragraphOfLine: paragraphOfLine)",
          "the sentence's fallback finds the line"),
         ("Maugham/Views/Resolve/ResolvePane.swift", "ResolveFigureSourceVerbs.go(to: place)",
@@ -710,7 +713,8 @@ final class ResolveFigureSourceTests: XCTestCase {
         XCTAssertEqual(Self.missing(in: planted), [
             "To resolve's key carries them", "each draws its row", "Compare… raises the sheet",
             "the sheet is mounted", "Open travels", "Refresh from Source acts", "Keep This Copy acts",
-            "the figure's door decides the offers", "the sentence's fallback finds the line",
+            "the figure's door decides the offers", "Refresh is drawn only where a grid can take it",
+            "the sentence's fallback finds the line",
             "the sentence goes there", "Refresh reports to the sheet, under the window's share",
             "the sheet offers Open the Table where the tree has a row", "Open the Table reveals, then shows"])
         planted = sources

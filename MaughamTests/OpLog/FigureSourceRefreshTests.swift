@@ -169,6 +169,70 @@ final class FigureSourceRefreshTests: XCTestCase {
         XCTAssertEqual(items, 1, "and the item")
     }
 
+    /// **Keep This Copy from To resolve's row, with no table open** (Task 7
+    /// fix I1, the controller's ruling): Keep writes no cell, so with no
+    /// grid on the table it acts through the figure's host on the window's
+    /// undo manager — the mark clears, and one ⌘Z on the window brings it back.
+    func test_keepFromTheRowWithNoTableOpenActsOnTheWindowsUndo() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await projectStore.addResearchAsset(parentId: nil, fromURL: try external("budget.csv", Data(budget.utf8)))
+        let figure = try await projectStore.useInDocument(researchItemId: item.id, piece: nil).record
+        try Data(edited.utf8).write(to: file(try XCTUnwrap(item.path)))
+        let shown = await store.figureCardInputs()?.sourceHashes[figure.id]
+        var (isChanged, _) = try await changed(store, figure)
+        XCTAssertTrue(isChanged, "premise: changed")
+
+        let window: NSWindow = TestWindow.make(
+            contentRect: CGRect(x: 0, y: 0, width: 400, height: 300),
+            contentView: NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300)))
+        addTeardownBlock { @MainActor in window.close() }
+        var reported: [String] = []
+        var actions = FigureActions(store: projectStore, figureWindows: FigureWindows(), typography: .defaults,
+                                    windowRefusesWrites: { false }, readThrough: { .writing },
+                                    report: { reported.append($0) })
+        actions.window = window
+        XCTAssertEqual(actions.gridReach(figure.id), .none, "premise: no table open")
+        let offers = ResolveFigureSourceOffers.of(
+            change: ResolveFigureChange(figureId: figure.id, number: "Table 1", title: "budget", pinsChanged: false,
+                                        placements: [], sourceChanged: true, sourceInResearch: true),
+            figureId: figure.id, docId: nil, hasTree: true, drawsFigure: true, atFigureScope: false,
+            parked: false, mayEdit: actions.mayEdit(figure.id), tableWithNoGrid: true)
+        XCTAssertTrue(offers.keep, "Keep is drawn with no table open")
+        XCTAssertFalse(offers.refresh, "Refresh, which needs the table, is not")
+
+        await actions.keepSnapshot(figure.id, title: "budget", shownHash: shown)?.value
+        XCTAssertEqual(reported, [], "nothing refused")
+        (isChanged, _) = try await changed(store, figure)
+        XCTAssertFalse(isChanged, "kept: the mark clears")
+        let undo = try XCTUnwrap(window.undoManager)
+        XCTAssertEqual(undo.undoActionName, "Keep This Copy")
+        undo.undo()
+        await store.openFigure(forId: figure.id)?.awaitPendingUndoWork()
+        (isChanged, _) = try await changed(store, figure)
+        XCTAssertTrue(isChanged, "one ⌘Z on the window brings the mark back")
+    }
+
+    /// **Keep records the hash the writer was shown** (Task 7 fix m2): a
+    /// source edited again between the card and the press is refused with a
+    /// notice, and nothing is kept.
+    func test_keepRefusesWhenTheSourceMovedSinceItWasShown() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await projectStore.addResearchAsset(parentId: nil, fromURL: try external("budget.csv", Data(budget.utf8)))
+        let figure = try await projectStore.useInDocument(researchItemId: item.id, piece: nil).record
+        let path = try XCTUnwrap(item.path)
+        try Data(edited.utf8).write(to: file(path))
+        let shown = await store.figureCardInputs()?.sourceHashes[figure.id]
+        try Data("Item,Amount\nRent,1\n".utf8).write(to: file(path))
+        var reported: [String] = []
+        let actions = FigureActions(store: projectStore, figureWindows: FigureWindows(), typography: .defaults,
+                                    windowRefusesWrites: { false }, readThrough: { .writing },
+                                    report: { reported.append($0) })
+        let before = try ops(of: figure.id).count
+        await actions.keepSnapshot(figure.id, title: "budget", shownHash: shown)?.value
+        XCTAssertEqual(reported, [FigureActions.sourceMovedSinceShown("budget")])
+        XCTAssertEqual(try ops(of: figure.id).count, before, "nothing was kept")
+    }
+
     // MARK: - Refresh from Source
 
     /// **Refresh from Source re-copies the edited table, keeps a note on an
@@ -214,6 +278,39 @@ final class FigureSourceRefreshTests: XCTestCase {
         (isChanged, _) = try await changed(store, figure)
         XCTAssertTrue(isChanged, "and the mark")
         XCTAssertFalse(um.canUndo, "one step")
+    }
+
+    /// **A table refreshed through its grid is one step on that grid's
+    /// stack** (Task 7 fix m3): the grid's own ⌘Z takes back the cells and the
+    /// mark.
+    func test_aTableRefreshThroughTheGridIsOneStepOnItsUndo() async throws {
+        let (store, projectStore) = try await openBook()
+        let item = try await projectStore.addResearchAsset(parentId: nil, fromURL: try external("budget.csv", Data(budget.utf8)))
+        let figure = try await projectStore.useInDocument(researchItemId: item.id, piece: nil).record
+        try Data(edited.utf8).write(to: file(try XCTUnwrap(item.path)))
+        let grid = FigureWindowGrid()
+        grid.open(figureId: figure.id, store: store, projectStore: projectStore, windows: FigureWindows(), close: {})
+        await grid.opening?.value
+        let controller = try XCTUnwrap(grid.controller)
+        let host = try XCTUnwrap(store.openFigure(forId: figure.id))
+        let before = contents(host.state.table)
+
+        await controller.refreshSnapshotFromSource(reading: { source in
+            try await projectStore.readFigureSourceToRefresh(source, figureTitle: "budget")
+        })?.value
+        XCTAssertNotEqual(contents(host.state.table), before, "refreshed")
+        var (isChanged, _) = try await changed(store, figure)
+        XCTAssertFalse(isChanged, "the mark clears")
+        XCTAssertEqual(controller.gridUndo.undoActionName, "Refresh from Source")
+
+        controller.gridUndo.undo()
+        await host.awaitPendingUndoWork()
+        XCTAssertEqual(contents(host.state.table), before, "one ⌘Z on the grid puts the cells back")
+        (isChanged, _) = try await changed(store, figure)
+        XCTAssertTrue(isChanged, "and the mark")
+        XCTAssertFalse(controller.gridUndo.canUndo, "one step")
+        grid.finish()
+        await grid.finishing?.value
     }
 
     /// **A picture refreshed** (D3): the Research picture's new bytes replace
