@@ -26,6 +26,33 @@ extension Document {
         _recordedEdits.append(edit)
     }
 
+    /// What the editor says beside its edits (Task 4), handed to the door's
+    /// memory; plain unobserved storage like `recordCommittedEdit`. Each
+    /// lands before the delivery it is about (the editor tells it in
+    /// `textDidChange`, before the binding is set), so `displayText` is the
+    /// text that delivery's edits begin from. Only a burst's start writes
+    /// anything a reseed would drop; boundaries, releases and a burst's end
+    /// on a blank memory change nothing, so `_identityMemoryIsBlank` stays
+    /// true to its meaning.
+    func noteEditIdentity(_ note: EditIdentityNote) {
+        switch note {
+        case .undoGroupBoundary:
+            _identityMemory.noteUndoGroupBoundary()
+        case .typingRunStarted:
+            _identityMemory.noteBurstStart(text: displayText)
+            _identityMemoryIsBlank = false
+        case .typingRunEnded:
+            _identityMemory.noteBurstEnd()
+        case .caretLeft:
+            _identityMemory.release(reason: .caretLeft)
+        case .unreportableEdit:
+            _recordedEditsUnreportable = true
+        case .undeliveredEditsAbandoned:
+            _recordedEdits = []
+            _recordedEditsUnreportable = false
+        }
+    }
+
     /// The page changed other than through the door: drops the edits no
     /// delivery consumed and everything the memory held, and stands the door
     /// on the order as it is now. `recomputeDisplayText()` calls it for every
@@ -33,6 +60,7 @@ extension Document {
     /// `applyRestore`, the primitives, an accept), and the husk at `close()`.
     func noteTextChangedOutsideTheDoor() {
         _recordedEdits = []
+        _recordedEditsUnreportable = false
         lastIdentityOutcome = nil
         reseedIdentityMemory(sequence.map { .init(id: $0, text: paragraphs[$0] ?? "") })
         _identityBaselineOrder = sequence
@@ -75,12 +103,19 @@ extension Document {
     ) -> [(id: String, text: String)] {
         let edits = _recordedEdits
         _recordedEdits = []
+        let unreportable = _recordedEditsUnreportable
+        _recordedEditsUnreportable = false
         // The order changed since the door last stood on it with no render to
         // say so: what the memory holds is about another page. Asked of every
         // delivery, so one with no edits cannot carry the change past it.
         if sequence != _identityBaselineOrder {
             reseedIdentityMemory(sequence.map { .init(id: $0, text: priorByIdStripped[$0] ?? "") })
             _identityBaselineOrder = sequence
+        }
+        // The editor made an edit it could not describe (a drag within it):
+        // this delivery's words decide, whatever else was reported.
+        if unreportable {
+            return fallBack(.unsupportedAct, displayParsed: displayParsed, priorByIdStripped: priorByIdStripped)
         }
         guard !edits.isEmpty else {
             // No report. A delivery that changes nothing chose nothing, so it

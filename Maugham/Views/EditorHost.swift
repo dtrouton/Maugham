@@ -956,6 +956,10 @@ struct EditorHost: View {
                     doc.recordCursorAt(offset)
                 },
                 onPostEditCursor: { doc.recordPostEditCursor($0) },
+                // The identity door (recorded, not guessed): each committed
+                // edit, and the facts beside it, for the next setFullText.
+                onCommittedEdit: { doc.recordCommittedEdit($0) },
+                onEditIdentityNote: { doc.noteEditIdentity($0) },
                 onElementChanged: onElementChanged,
                 // The metrics edge (350 ms after typing stops, and on
                 // attach) is the open document's settle: the reference index

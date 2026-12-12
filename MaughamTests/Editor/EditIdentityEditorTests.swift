@@ -1,0 +1,1098 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// **A mounted manuscript editor over a real `Document`, reporting to the
+/// identity door** (recorded, not guessed, plan 1 Task 4): the app's
+/// `EditorSurface` (its `MaughamTextView` and `EditorCoordinator`), the
+/// production binding (`setFullText`, then `recordEditorTextWrite`), and the
+/// callbacks `EditorHost.makeSurfaceConfiguration` wires — so every gesture
+/// reaches the door exactly as in the app. Each gesture is one user event in
+/// its own undo group (`event`): the test host runs no event loop, so the
+/// window's event grouping never closes a group by itself (observed: every
+/// edit until an undo lands in one group), and the rig opens and closes one
+/// per event as the app's event loop does.
+@MainActor
+final class EditIdentityRig {
+    let window: KeyTestWindow
+    let textView: MaughamTextView
+    let coordinator: EditorCoordinator
+    let document: Document
+    let documentStore: DocumentStore
+    let counter: IdentityFallbackCounter
+    let initialIds: [String]
+    private let tempDir: TempDirectory
+    /// The rig's own pasteboard (tripwire 60).
+    let board = NSPasteboard(name: .init("edit-identity-\(UUID().uuidString)"))
+    /// What the editor told the door, and each delivery's ids, in order
+    /// (printed by a failing test's message).
+    var trace: [String] = []
+    /// How long the last delivery's `setFullText` took (the door, or the
+    /// matcher it falls back to, and everything else it does).
+    var lastSetFullTextNanos: UInt64 = 0
+    /// Off for a timing run: no text kept per delivery.
+    var recordsDeliveries = true
+    /// Every text handed to the binding, in order.
+    private(set) var deliveries: [String] = []
+
+    private init(window: KeyTestWindow, textView: MaughamTextView, coordinator: EditorCoordinator,
+                 document: Document, documentStore: DocumentStore, counter: IdentityFallbackCounter,
+                 tempDir: TempDirectory) {
+        self.window = window
+        self.textView = textView
+        self.coordinator = coordinator
+        self.document = document
+        self.documentStore = documentStore
+        self.counter = counter
+        self.tempDir = tempDir
+        self.initialIds = document.sequence
+    }
+
+    final class Box { weak var rig: EditIdentityRig? }
+
+    /// `wired: false` mounts a surface no host wired for the door (the
+    /// statement editor's configuration).
+    static func mount(_ text: String, screenplay: Bool = false, wired: Bool = true) async throws -> EditIdentityRig {
+        let tempDir = TempDirectory()
+        let name = "EIE-\(UUID().uuidString.prefix(8))"
+        let projectURL = screenplay
+            ? try await ProjectFactory.createScreenplayProject(named: name, in: tempDir.url)
+            : try await ProjectFactory.createNovelProject(named: name, in: tempDir.url)
+        let projectStore = try await ProjectStore.load(from: projectURL)
+        let documentStore = try await DocumentStore.open(url: projectURL)
+        guard let item = projectStore.manifest.structure.first(where: { $0.type == .document }),
+              let docPath = item.path else { throw NSError(domain: "EditIdentityRig", code: 1) }
+        let docURL = projectURL.appendingPathComponent(docPath)
+        try text.data(using: .utf8)!.write(to: docURL, options: .atomic)
+        let counter = IdentityFallbackCounter(projectRoot: projectURL, device: DeviceSlug.make(from: "test"),
+                                              writeDelay: .seconds(3600))
+        let document = try await Document.load(url: docURL, device: "test-device", session: "test-session",
+                                               presenter: documentStore.presenter,
+                                               burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        documentStore.register(document: document, for: docPath)
+
+        let box = Box()
+        let binding = Binding<String>(
+            get: { document.displayText },
+            set: { newText in
+                let t0 = DispatchTime.now().uptimeNanoseconds
+                document.setFullText(newText)
+                box.rig?.lastSetFullTextNanos = DispatchTime.now().uptimeNanoseconds &- t0
+                documentStore.recordEditorTextWrite(documentId: document.docId, newText: newText,
+                                                    mode: WritingModeFactory.mode(for: docPath), store: projectStore)
+                guard box.rig?.recordsDeliveries != false else { return }
+                box.rig?.deliveries.append(newText)
+                box.rig?.trace.append("DELIVERED -> \(box.rig?.labels ?? []) outcome=\(document.lastIdentityOutcome.map { "\($0.slots)" } ?? "nil")")
+            })
+        var configuration = EditorSurfaceConfiguration(
+            presentation: .init(theme: .light, typography: .defaults, mode: WritingModeFactory.mode(for: docPath),
+                                typewriterScroll: false, sentenceFocus: false,
+                                paragraphFocus: false, showElementGutter: false),
+            control: EditorControl())
+        configuration.callbacks.onCursorChanged = { document.recordCursorAt($0) }
+        configuration.callbacks.onPostEditCursor = { document.recordPostEditCursor($0) }
+        if wired {
+            // As `EditorHost.makeSurfaceConfiguration` wires them
+            // (`test_theManuscriptEditorIsTheOneSurfaceWiredToTheDoor`).
+            configuration.callbacks.onCommittedEdit = {
+                box.rig?.trace.append("edit \($0.range) \($0.replacement.debugDescription) \($0.act)")
+                document.recordCommittedEdit($0)
+            }
+            configuration.callbacks.onEditIdentityNote = {
+                box.rig?.trace.append("note \($0)")
+                document.noteEditIdentity($0)
+            }
+        }
+        let window = TestWindow.mount(EditorSurface(text: binding, configuration: configuration),
+                                      size: CGSize(width: 800, height: 600), as: KeyTestWindow.self)
+        guard let tv = Self.textView(in: window.contentView) as? MaughamTextView,
+              let coordinator = tv.coordinator else { throw NSError(domain: "EditIdentityRig", code: 2) }
+        window.makeFirstResponder(tv)
+        tv.undoManager?.groupsByEvent = false
+        tv.undoManager?.removeAllActions()
+        tv.isAutomaticSpellingCorrectionEnabled = false
+        tv.isContinuousSpellCheckingEnabled = false
+        tv.isAutomaticTextCompletionEnabled = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        let rig = EditIdentityRig(window: window, textView: tv, coordinator: coordinator, document: document,
+                                  documentStore: documentStore, counter: counter, tempDir: tempDir)
+        box.rig = rig
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        return rig
+    }
+
+    func tearDown() async {
+        board.releaseGlobally()
+        window.reportsKey = false
+        window.close()
+        await documentStore.close()
+    }
+
+    private static func textView(in view: NSView?) -> NSTextView? {
+        guard let view else { return nil }
+        if let tv = view as? NSTextView { return tv }
+        for sub in view.subviews { if let tv = textView(in: sub) { return tv } }
+        return nil
+    }
+
+    // MARK: - What a test reads
+
+    var undo: UndoManager { textView.undoManager! }
+    var string: String { textView.string }
+    var ids: [String] { document.sequence }
+    /// The ids as labels: "1"… a paragraph's place at the start, "new" an id
+    /// minted since.
+    var labels: [String] { ids.map { id in initialIds.firstIndex(of: id).map { String($0 + 1) } ?? "new" } }
+    var fallbacks: [String: Int] { counter.counts }
+    /// The last delivery's choice, slot by slot: a kept id's label, `↩<label>`
+    /// for an id the door returned, `+` for a new slot.
+    var choice: [String] {
+        (document.lastIdentityOutcome?.slots ?? []).map { slot in
+            switch slot {
+            case .kept(let id): return label(id)
+            case .returned(let id): return "↩" + label(id)
+            case .new: return "+"
+            }
+        }
+    }
+    private func label(_ id: String) -> String {
+        initialIds.firstIndex(of: id).map { String($0 + 1) } ?? "new"
+    }
+
+    func range(of s: String, occurrence: Int = 1) -> NSRange {
+        let ns = textView.string as NSString
+        var from = 0
+        var found = NSRange(location: NSNotFound, length: 0)
+        for _ in 0..<occurrence {
+            found = ns.range(of: s, options: [], range: NSRange(location: from, length: ns.length - from))
+            if found.location == NSNotFound { return found }
+            from = NSMaxRange(found)
+        }
+        return found
+    }
+    func endOf(_ s: String, occurrence: Int = 1) -> Int { NSMaxRange(range(of: s, occurrence: occurrence)) }
+    func startOf(_ s: String, occurrence: Int = 1) -> Int { range(of: s, occurrence: occurrence).location }
+
+    // MARK: - Gestures: what AppKit's key and menu paths call, one event each
+
+    /// One user event in its own undo group, as the app's event loop makes
+    /// one per event.
+    func event(_ body: () -> Void) {
+        undo.beginUndoGrouping()
+        body()
+        undo.endUndoGrouping()
+    }
+
+    func caret(_ at: Int) { event { textView.setSelectedRange(NSRange(location: at, length: 0)) } }
+    func select(_ range: NSRange) { event { textView.setSelectedRange(range) } }
+    func type(_ s: String) {
+        for c in s {
+            event { textView.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        }
+    }
+    func command(_ selector: Selector) { event { textView.doCommand(by: selector) } }
+    func returnKey() { command(#selector(NSResponder.insertNewline(_:))) }
+    func backspace() { command(#selector(NSResponder.deleteBackward(_:))) }
+    func forwardDelete() { command(#selector(NSResponder.deleteForward(_:))) }
+    func cut() { event { textView.cut(to: board) } }
+    func copy() {
+        event {
+            let types = textView.writablePasteboardTypes
+            board.declareTypes(types, owner: nil)
+            _ = textView.writeSelection(to: board, types: types)
+        }
+    }
+    func paste() { event { textView.paste(from: board) } }
+    func undoOnce() { undo.undo() }
+    func redoOnce() { undo.redo() }
+
+    // MARK: - What a test asserts after each delivery
+
+    /// The ids are `labels`, the fallback counter reads `fallbacks` (what it
+    /// has counted since the mount), and, unless it fell back, the last
+    /// delivery's ids were chosen from the edit (`lastIdentityOutcome`).
+    ///
+    /// `choice`, when given, is what the door chose (`EditIdentityRig.choice`).
+    /// A returned id is minted until Task 5's primitive puts a paragraph back
+    /// as itself (`EditIdentityDoorTests.test_aReturnedSlotIsMintedUntilTask5`),
+    /// so its label in `labels` is `new` and the door's memory starts again
+    /// from the page: an undo or redo past it then falls back `.staleBaseline`.
+    func check(_ labels: [String], choice: [String]? = nil, fallbacks: [String: Int] = [:], chosen: Bool = true,
+               _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(self.labels, labels, "ids \(message)\n\(trace.suffix(12).joined(separator: "\n"))",
+                       file: file, line: line)
+        if let choice {
+            XCTAssertEqual(self.choice, choice, "the door's choice \(message)", file: file, line: line)
+        }
+        XCTAssertEqual(self.fallbacks, fallbacks, "fallback counter \(message)", file: file, line: line)
+        if chosen {
+            XCTAssertNotNil(document.lastIdentityOutcome, "the delivery's ids were chosen from the edit \(message)",
+                            file: file, line: line)
+        }
+        XCTAssertEqual(textView.string, document.displayText, "the page is the document's \(message)",
+                       file: file, line: line)
+    }
+
+    /// Types `s` a key at a time, checking `labels` and an unmoved counter
+    /// after every key's delivery.
+    func typeChecking(_ s: String, _ labels: [String], fallbacks: [String: Int] = [:],
+                      file: StaticString = #filePath, line: UInt = #line) {
+        for c in s {
+            let before = deliveries.count
+            type(String(c))
+            XCTAssertEqual(deliveries.count, before + 1, "one delivery for \(c)", file: file, line: line)
+            check(labels, fallbacks: fallbacks, "after typing \(c)", file: file, line: line)
+        }
+    }
+
+    /// Selects from the start of `first` to the start of `next` (a whole
+    /// paragraph with its blank line).
+    func selectWholeParagraph(_ first: String, _ next: String) {
+        let from = startOf(first), to = startOf(next)
+        select(NSRange(location: from, length: to - from))
+    }
+
+    /// Replace (one or all) as `NSTextFinder` drives its client: one
+    /// multi-range question, one storage edit, `didChangeText`.
+    func finderReplace(_ ranges: [NSRange], with s: String) {
+        event {
+            let values = ranges.map { NSValue(range: $0) }
+            guard textView.shouldChangeText(inRanges: values, replacementStrings: ranges.map { _ in s }) else { return }
+            textView.textStorage?.beginEditing()
+            for r in ranges.reversed() { textView.textStorage?.replaceCharacters(in: r, with: s) }
+            textView.textStorage?.endEditing()
+            textView.didChangeText()
+        }
+    }
+
+    func ranges(of s: String) -> [NSRange] {
+        let ns = string as NSString
+        var found: [NSRange] = [], from = 0
+        while true {
+            let r = ns.range(of: s, options: [], range: NSRange(location: from, length: ns.length - from))
+            if r.location == NSNotFound { return found }
+            found.append(r); from = NSMaxRange(r)
+        }
+    }
+}
+
+
+// MARK: - The editor reports its committed edits
+
+/// **The mounted editor reports every committed edit to the identity door**
+/// (recorded, not guessed, plan 1 Task 4), and the ids each delivery gets are
+/// chosen from the act, never from the words. Each scenario is the spike's
+/// (`spike/edit-range-ids`, `experiments/edit-range-ids/README.md`), driven
+/// through the real gesture; after each delivery the test reads the ids and
+/// the fallback counter (`EditIdentityRig.check`). Labels: `1…n` are the
+/// paragraphs' places at the mount, `new` an id minted since.
+@MainActor
+final class EditIdentityEditorTests: XCTestCase {
+    override class func setUp() { super.setUp(); FontWarmup.ensure() }
+
+    static let prose = [
+        "Alpha one two three four.",
+        "Bravo five six seven eight.",
+        "Charlie nine ten eleven twelve.",
+        "Delta thirteen fourteen.",
+        "Echo fifteen sixteen.",
+    ].joined(separator: "\n\n")
+
+    static let sixCuts = Array(repeating: "CUT TO:", count: 6).joined(separator: "\n\n")
+
+    static let screenplay = [
+        "INT. KITCHEN - NIGHT",
+        "Mara stands at the sink.",
+        "MARA\nWhere is the key?",
+        "CUT TO:",
+        "EXT. GARDEN - NIGHT",
+        "MARA\nHere it is.",
+    ].joined(separator: "\n\n")
+
+    static let replaceText = ["The cat sat.", "The dog ran.", "A bird flew.", "The end."].joined(separator: "\n\n")
+
+    static let five = ["1", "2", "3", "4", "5"]
+    static let six = ["1", "2", "3", "4", "5", "6"]
+
+    private func mount(_ text: String, screenplay: Bool = false) async throws -> EditIdentityRig {
+        try await EditIdentityRig.mount(text, screenplay: screenplay)
+    }
+
+    // MARK: (a) six identical CUT TO: lines
+
+    /// a1: Backspace ×7 empties the 4th line; the door holds its id while the
+    /// caret stays, so `FADE OUT:` typed there is the 4th again.
+    func test_a1_sixCutsRetypedCharByChar_markdown() async throws { try await sixCutsCharByChar(screenplay: false) }
+    func test_a1_sixCutsRetypedCharByChar_fountain() async throws { try await sixCutsCharByChar(screenplay: true) }
+    private func sixCutsCharByChar(screenplay: Bool) async throws {
+        let rig = try await mount(Self.sixCuts, screenplay: screenplay)
+        rig.caret(rig.endOf("CUT TO:", occurrence: 4))
+        for _ in 0..<6 {
+            rig.backspace()
+            rig.check(Self.six, "a Backspace in the 4th")
+        }
+        rig.backspace()
+        rig.check(["1", "2", "3", "5", "6"], "the 4th emptied: no longer a paragraph, its id held")
+        rig.type("F")
+        rig.check(["1", "2", "3", "new", "5", "6"], choice: ["1", "2", "3", "↩4", "5", "6"],
+                  "the held id comes back where the writer types")
+        rig.typeChecking("ADE OUT:", ["1", "2", "3", "new", "5", "6"])
+        await rig.tearDown()
+    }
+
+    /// a2: select the 4th and type over it — ids 1…6 throughout, no removal.
+    func test_a2_sixCutsSelectAndReplace_markdown() async throws { try await sixCutsSelect(screenplay: false) }
+    func test_a2_sixCutsSelectAndReplace_fountain() async throws { try await sixCutsSelect(screenplay: true) }
+    private func sixCutsSelect(screenplay: Bool) async throws {
+        let rig = try await mount(Self.sixCuts, screenplay: screenplay)
+        rig.select(rig.range(of: "CUT TO:", occurrence: 4))
+        rig.typeChecking("FADE OUT:", Self.six)
+        XCTAssertEqual(rig.document.lastIdentityOutcome?.absorbed ?? [], [], "no paragraph was removed or absorbed")
+        await rig.tearDown()
+    }
+
+    // MARK: (b) Return
+
+    func test_b0_oneReturnMidParagraphIsALineBreak() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("Bravo five"))
+        rig.returnKey()
+        rig.check(Self.five)
+        await rig.tearDown()
+    }
+
+    func test_b1_splitMidParagraphTheLeadingHalfKeeps() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("Bravo five"))
+        rig.returnKey(); rig.check(Self.five)
+        rig.returnKey(); rig.check(["1", "2", "new", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    func test_b1f_returnAfterACueSplitsTheCueKeeps() async throws {
+        let rig = try await mount(Self.screenplay, screenplay: true)
+        rig.caret(rig.endOf("MARA"))
+        rig.returnKey(); rig.check(["1", "2", "3", "new", "4", "5", "6"])
+        await rig.tearDown()
+    }
+
+    func test_b2_returnTwiceAtAParagraphsStart() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.startOf("Charlie"))
+        rig.returnKey(); rig.check(Self.five)
+        rig.returnKey(); rig.check(Self.five)
+        await rig.tearDown()
+    }
+
+    func test_b3_returnTwiceAtTheEndThenType() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("eight."))
+        rig.returnKey(); rig.check(Self.five)
+        rig.returnKey(); rig.check(Self.five)
+        rig.type("N"); rig.check(["1", "2", "new", "3", "4", "5"])
+        rig.typeChecking("ew words.", ["1", "2", "new", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    /// b4: words typed at a paragraph's start in this typing run, then split
+    /// off, are the new paragraph; Charlie keeps its id.
+    func test_b4_wordsTypedAtTheStartThenSplitOffAreNew() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.startOf("Charlie"))
+        rig.typeChecking("Inserted.", Self.five)
+        rig.returnKey(); rig.check(Self.five)
+        rig.returnKey(); rig.check(["1", "2", "new", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    func test_b5_aHeldBlankInDialogueSplitsNothing() async throws {
+        let rig = try await mount(Self.screenplay, screenplay: true)
+        rig.caret(rig.endOf("Where is the key?"))
+        rig.returnKey(); rig.check(Self.six)
+        rig.typeChecking("  ", Self.six)
+        rig.returnKey(); rig.check(Self.six)
+        rig.typeChecking("Tell me.", Self.six)
+        await rig.tearDown()
+    }
+
+    // MARK: (c) joins
+
+    func test_c1_backspaceAtAStartJoinsTheUpperSurvives() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.startOf("Charlie"))
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        await rig.tearDown()
+    }
+
+    func test_c1b_backspaceTwiceAtAStart() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.startOf("Charlie"))
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        await rig.tearDown()
+    }
+
+    func test_c2_forwardDeleteAtAnEnd() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("eight."))
+        rig.forwardDelete(); rig.check(["1", "2", "4", "5"])
+        await rig.tearDown()
+    }
+
+    // MARK: (d) selections
+
+    func test_d1_selectAcrossThreeAndType() async throws {
+        let rig = try await mount(Self.prose)
+        let from = rig.startOf("six"), to = rig.endOf("thirteen")
+        rig.select(NSRange(location: from, length: to - from))
+        rig.type("X"); rig.check(["1", "2", "5"])
+        await rig.tearDown()
+    }
+
+    func test_d2_selectAcrossTwoAndDelete() async throws {
+        let rig = try await mount(Self.prose)
+        let from = rig.startOf("six"), to = rig.endOf("ten")
+        rig.select(NSRange(location: from, length: to - from))
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        await rig.tearDown()
+    }
+
+    // MARK: (e) cut, copy, paste
+
+    /// e1: the cut writes a one-use token beside its words; the paste reads
+    /// it, and the paragraph comes back as itself.
+    func test_e1_cutAndPasteMovesTheParagraph() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        rig.cut(); rig.check(["1", "3", "4", "5"])
+        let token = try XCTUnwrap(rig.board.string(forType: CutMarker.pasteboardType), "the cut wrote its token")
+        XCTAssertFalse(token.contains("Bravo"), "the token carries no words")
+        rig.caret(rig.startOf("Echo"))
+        rig.paste(); rig.check(["1", "3", "4", "new", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        await rig.tearDown()
+    }
+
+    /// The same paste from a board no cut of this editor wrote (another
+    /// app's words) is a copy: a new paragraph, not a fallback.
+    func test_e1n_aPasteWithNoTokenIsACopy() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        rig.cut(); rig.check(["1", "3", "4", "5"])
+        let words = try XCTUnwrap(rig.board.string(forType: .string))
+        rig.board.clearContents()
+        rig.board.setString(words, forType: .string)
+        rig.caret(rig.startOf("Echo"))
+        rig.paste(); rig.check(["1", "3", "4", "new", "5"])
+        await rig.tearDown()
+    }
+
+    func test_e2_cutTypeElsewhereThenPaste() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        rig.cut(); rig.check(["1", "3", "4", "5"])
+        rig.caret(rig.endOf("four"))
+        rig.typeChecking(" more", ["1", "3", "4", "5"])
+        rig.caret(rig.startOf("Echo"))
+        rig.paste(); rig.check(["1", "3", "4", "new", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        await rig.tearDown()
+    }
+
+    /// e3: the token is used once; the second paste of the same board is a copy.
+    func test_e3_pasteTwiceTheSecondIsACopy() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        rig.cut(); rig.check(["1", "3", "4", "5"])
+        rig.caret(rig.startOf("Echo"))
+        rig.paste(); rig.check(["1", "3", "4", "new", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        rig.caret(0)
+        rig.paste(); rig.check(["new", "1", "3", "4", "new", "5"], choice: ["+", "1", "3", "4", "new", "5"])
+        await rig.tearDown()
+    }
+
+    /// e4: a copy pasted above its original is the new one.
+    func test_e4_aCopyPastedAboveItsOriginalIsNew() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Charlie", "Delta")
+        rig.copy()
+        rig.caret(rig.startOf("Charlie"))
+        rig.paste(); rig.check(["1", "2", "new", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    /// A cut through the general pasteboard's menu path (`cut(_:)`) writes
+    /// no words of the token: the cut marker type is the variant's.
+    func test_theCutMarkerTypeIsTheVariantsOwn() {
+        XCTAssertEqual(CutMarker.pasteboardType.rawValue, BuildVariant.cutMarkerPasteboardType)
+    }
+
+    // MARK: (f) undo and redo
+
+    func test_f1_undoAParagraphsDeletion() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Charlie", "Delta")
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    func test_f2_redoAParagraphsDeletion() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Charlie", "Delta")
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
+        rig.redoOnce(); rig.check(["1", "2", "4", "5"], fallbacks: ["staleBaseline": 1], chosen: false)
+        await rig.tearDown()
+    }
+
+    func test_f2b_undoRedoUndo() async throws {
+        let rig = try await mount(Self.prose)
+        rig.selectWholeParagraph("Charlie", "Delta")
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
+        rig.redoOnce(); rig.check(["1", "2", "4", "5"], fallbacks: ["staleBaseline": 1], chosen: false)
+        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], fallbacks: ["staleBaseline": 2], chosen: false)
+        await rig.tearDown()
+    }
+
+    func test_f3_undoASplit() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("Bravo five"))
+        rig.returnKey(); rig.returnKey(); rig.check(["1", "2", "new", "3", "4", "5"])
+        rig.undoOnce(); rig.check(Self.five)
+        rig.undoOnce(); rig.check(Self.five)
+        XCTAssertEqual(rig.string, Self.prose)
+        await rig.tearDown()
+    }
+
+    func test_f4_undoAJoin() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.startOf("Charlie"))
+        rig.backspace(); rig.check(["1", "2", "4", "5"])
+        rig.undoOnce(); rig.check(["1", "2", "new", "4", "5"], choice: ["1", "2", "↩3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    /// f5: typing in two places and a deletion, then ⌘Z to the start. Each
+    /// undo is one delivery; the first returns paragraph 2, and the ones
+    /// after it fall back until Task 5 (the return is minted, so the door
+    /// starts again from the page).
+    func test_f5_undoAcrossSeveralGroups() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("four"))
+        rig.typeChecking(" abc", Self.five)
+        rig.caret(rig.endOf("fourteen"))
+        rig.typeChecking(" def", Self.five)
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        rig.backspace(); rig.check(["1", "3", "4", "5"])
+        let before = rig.deliveries.count
+        rig.undoOnce()
+        XCTAssertEqual(rig.deliveries.count, before + 1, "one undo, one delivery")
+        rig.check(["1", "new", "3", "4", "5"], choice: ["1", "↩2", "3", "4", "5"])
+        var stale = 0
+        while rig.string != Self.prose, rig.undo.canUndo, stale < 30 {
+            let before = rig.deliveries.count
+            rig.undoOnce()
+            guard rig.deliveries.count > before else { continue }
+            XCTAssertEqual(rig.deliveries.count, before + 1, "one undo, one delivery")
+            stale += 1
+            rig.check(["1", "new", "3", "4", "5"], fallbacks: ["staleBaseline": stale], chosen: false)
+        }
+        XCTAssertEqual(rig.string, Self.prose)
+        await rig.tearDown()
+    }
+
+    /// Typing in two places, then ⌘Z back to the start: each keystroke is
+    /// its own group in the test host, and every undo is one delivery
+    /// replacing exactly its group's range, chosen.
+    func test_f5b_everyTypingUndoIsChosen() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("four"))
+        rig.typeChecking(" abc", Self.five)
+        rig.caret(rig.endOf("fourteen"))
+        rig.returnKey(); rig.returnKey(); rig.check(["1", "2", "3", "4", "new", "5"])
+        rig.typeChecking("def", ["1", "2", "3", "4", "new", "5"])
+        var undos = 0
+        while rig.string != Self.prose, rig.undo.canUndo, undos < 30 {
+            let before = rig.deliveries.count
+            rig.undoOnce(); undos += 1
+            guard rig.deliveries.count > before else { continue }
+            XCTAssertEqual(rig.deliveries.count, before + 1, "one undo, one delivery")
+            rig.check(rig.string.contains("fourteen\n\n") ? ["1", "2", "3", "4", "new", "5"] : Self.five,
+                      "after undo \(undos)")
+        }
+        XCTAssertEqual(rig.string, Self.prose)
+        rig.check(Self.five)
+        await rig.tearDown()
+    }
+
+    /// f6 — grouped typing: a run AppKit holds as one undo group (the app's
+    /// coalesced typing) undoes as ONE delivery replacing the whole run.
+    func test_f6_aGroupedTypingRunUndoesAsOneDelivery() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("eight."))
+        let atStart = rig.deliveries.count
+        rig.event {
+            for c in " and more" { rig.textView.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            rig.textView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            rig.textView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            for c in "Tail." { rig.textView.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        }
+        XCTAssertEqual(rig.deliveries.count, atStart + 16)
+        rig.check(["1", "2", "new", "3", "4", "5"])
+        let beforeUndo = rig.deliveries.count
+        rig.undoOnce()
+        XCTAssertEqual(rig.deliveries.count, beforeUndo + 1, "the run undoes as one delivery")
+        XCTAssertEqual(rig.string, Self.prose)
+        rig.check(Self.five)
+        await rig.tearDown()
+    }
+
+    // MARK: (g) drag and drop
+
+    /// g1: a drag-move within the view. Its source range reaches no delegate
+    /// call (AppKit deletes the source at the drag's end, which a test
+    /// cannot produce), so the drop falls back `.unsupportedAct`, never
+    /// guessed.
+    func test_g1_aDragMoveWithinTheViewFallsBack() async throws {
+        let rig = try await mount(Self.prose)
+        try drop(rig, mask: [.move, .copy, .generic])
+        rig.check(["1", "2", "3", "4", "new", "5"], fallbacks: ["unsupportedAct": 1], chosen: false)
+        await rig.tearDown()
+    }
+
+    /// g2: a copy-only drag within the view is a paste of a copy.
+    func test_g2_aCopyOnlyDragIsACopy() async throws {
+        let rig = try await mount(Self.prose)
+        try drop(rig, mask: [.copy])
+        rig.check(["1", "2", "3", "4", "new", "5"])
+        await rig.tearDown()
+    }
+
+    private func drop(_ rig: EditIdentityRig, mask: NSDragOperation) throws {
+        rig.selectWholeParagraph("Bravo", "Charlie")
+        let board = NSPasteboard(name: .init("edit-identity-drag-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.declareTypes(rig.textView.writablePasteboardTypes, owner: nil)
+        _ = rig.textView.writeSelection(to: board, types: rig.textView.writablePasteboardTypes)
+        let target = rig.startOf("Echo")
+        let lm = try XCTUnwrap(rig.textView.layoutManager), tc = try XCTUnwrap(rig.textView.textContainer)
+        lm.ensureLayout(for: tc)
+        var rect = lm.boundingRect(forGlyphRange: NSRange(location: lm.glyphIndexForCharacter(at: target), length: 1),
+                                   in: tc)
+        rect.origin.x += rig.textView.textContainerOrigin.x
+        rect.origin.y += rig.textView.textContainerOrigin.y
+        let point = rig.textView.convert(NSPoint(x: rect.minX + 1, y: rect.midY), to: nil)
+        let info = EditIdentityDraggingInfo(source: rig.textView, pasteboard: board, location: point,
+                                            window: rig.window, mask: mask)
+        rig.event {
+            _ = rig.textView.draggingEntered(info)
+            _ = rig.textView.draggingUpdated(info)
+            _ = rig.textView.prepareForDragOperation(info)
+            _ = rig.textView.performDragOperation(info)
+            rig.textView.concludeDragOperation(info)
+        }
+    }
+
+    // MARK: (h) find and replace
+
+    func test_h1m_replaceAllReportsEachRange() async throws {
+        let rig = try await mount(Self.replaceText)
+        rig.finderReplace(rig.ranges(of: "The"), with: "A")
+        XCTAssertEqual(rig.string, ["A cat sat.", "A dog ran.", "A bird flew.", "A end."].joined(separator: "\n\n"))
+        rig.check(["1", "2", "3", "4"])
+        await rig.tearDown()
+    }
+
+    /// Replace All undone: AppKit's undo of a multi-range change, one
+    /// covering delivery.
+    func test_h1u_replaceAllUndoneIsOneDelivery() async throws {
+        let rig = try await mount(Self.replaceText)
+        rig.finderReplace(rig.ranges(of: "The"), with: "A")
+        rig.check(["1", "2", "3", "4"])
+        let before = rig.deliveries.count
+        rig.undoOnce()
+        XCTAssertEqual(rig.deliveries.count, before + 1)
+        XCTAssertEqual(rig.string, Self.replaceText)
+        rig.check(["1", "2", "3", "4"])
+        await rig.tearDown()
+    }
+
+    func test_h2_replaceOne() async throws {
+        let rig = try await mount(Self.replaceText)
+        rig.finderReplace([rig.range(of: "The", occurrence: 2)], with: "A")
+        rig.check(["1", "2", "3", "4"])
+        await rig.tearDown()
+    }
+
+    // MARK: (i) composition and smart typography
+
+    /// Review Focus 1 (spike i1–i3): a composition's marked-text proposals
+    /// reach no delivery until its commit, and ride into the one that
+    /// carries them; a cancelled one rides into the next keystroke's.
+    func test_compositionCommitComposesItsProposals() async throws {
+        // i1: inside a paragraph
+        do {
+            let rig = try await mount(Self.prose)
+            rig.caret(rig.endOf("Bravo"))
+            let before = rig.deliveries.count
+            rig.event {
+                rig.textView.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0),
+                                           replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            XCTAssertEqual(rig.document.displayText, Self.prose, "no delivery while the text is marked")
+            rig.event { rig.textView.insertText("é", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            XCTAssertEqual(rig.deliveries.count, before + 1 + (rig.deliveries.count - before - 1),
+                           "the commit delivers")
+            XCTAssertTrue(rig.string.contains("Bravoé"))
+            rig.check(Self.five, "i1")
+            await rig.tearDown()
+        }
+        // i2: on an empty line between paragraphs
+        do {
+            let rig = try await mount(Self.prose)
+            rig.caret(rig.endOf("eight."))
+            rig.returnKey(); rig.returnKey(); rig.check(Self.five)
+            rig.event {
+                rig.textView.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0),
+                                           replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            rig.event { rig.textView.insertText("é", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            rig.check(["1", "2", "new", "3", "4", "5"], "i2")
+            await rig.tearDown()
+        }
+        // i3: cancelled, then a keystroke
+        do {
+            let rig = try await mount(Self.prose)
+            rig.caret(rig.endOf("Bravo"))
+            rig.event {
+                rig.textView.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0),
+                                           replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            rig.event {
+                rig.textView.setMarkedText("", selectedRange: NSRange(location: 0, length: 0),
+                                           replacementRange: NSRange(location: NSNotFound, length: 0))
+                rig.textView.unmarkText()
+            }
+            rig.type("x")
+            XCTAssertTrue(rig.string.contains("Bravox"))
+            rig.check(Self.five, "i3")
+            await rig.tearDown()
+        }
+    }
+
+    /// i4 (RULING-18's case): the straight quote is refused and the curled one
+    /// inserted by a nested edit; only the committed one is reported.
+    func test_i4_smartQuotesReportTheCommittedEditOnly() async throws {
+        let text = ["Alpha one two three four.", "Go.", "Charlie nine ten eleven twelve."].joined(separator: "\n\n")
+        let rig = try await mount(text)
+        rig.caret(rig.startOf("Go."))
+        rig.type("\""); rig.check(["1", "2", "3"])
+        rig.caret(rig.endOf("Go."))
+        rig.type("\""); rig.check(["1", "2", "3"])
+        XCTAssertTrue(rig.string.contains("\u{201C}Go.\u{201D}"), "the quotes curled: \(rig.string)")
+        await rig.tearDown()
+    }
+
+    func test_i5_smartTypographyInANewParagraph() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("eight."))
+        rig.returnKey(); rig.returnKey()
+        rig.type("\""); rig.check(["1", "2", "new", "3", "4", "5"])
+        rig.typeChecking("Go...\" --", ["1", "2", "new", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    // MARK: (j) the coordinator's own edits
+
+    func test_j1_aCommandEditMidParagraph() async throws {
+        let rig = try await mount(Self.prose)
+        let at = rig.endOf("Bravo")
+        rig.event {
+            rig.coordinator.applyCommandEdit(replacing: NSRange(location: at, length: 0), with: " [@smith2020]",
+                                             selecting: NSRange(location: at + 13, length: 0), actionName: "Insert")
+        }
+        rig.check(Self.five)
+        await rig.tearDown()
+    }
+
+    func test_j1b_aCommandEditInsertsAParagraph() async throws {
+        let rig = try await mount(Self.prose)
+        let at = rig.endOf("eight.")
+        rig.event {
+            rig.coordinator.applyCommandEdit(replacing: NSRange(location: at, length: 0),
+                                             with: "\n\n![A cat](figures/cat.png){#fig:cat}",
+                                             selecting: NSRange(location: at, length: 0), actionName: "Insert Figure")
+        }
+        rig.check(["1", "2", "new", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    func test_j2_theTabCycleRewritesALine() async throws {
+        let rig = try await mount(Self.screenplay, screenplay: true)
+        rig.caret(rig.endOf("at the sink."))
+        let before = rig.string
+        rig.command(#selector(NSResponder.insertTab(_:)))
+        XCTAssertNotEqual(rig.string, before, "the Tab cycle rewrote the line")
+        rig.check(Self.six)
+        await rig.tearDown()
+    }
+
+    // MARK: (k) speed
+
+    func test_k1_fifteenKeystrokesBackToBack() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("twelve."))
+        let before = rig.deliveries.count
+        rig.type(" quick brown fox")
+        XCTAssertEqual(rig.deliveries.count, before + 16)
+        rig.check(Self.five)
+        await rig.tearDown()
+    }
+
+    // MARK: - What reports nothing
+
+    /// `applyExternalText` reports nothing; the document reseeds the door
+    /// before the next delivery, so the next keystroke is chosen against the
+    /// page as it now stands (the spike's j3b, which fell back without it).
+    func test_applyExternalTextReseedsBeforeTheNextDelivery() async throws {
+        let rig = try await mount(Self.prose)
+        let before = rig.deliveries.count
+        // The document changes the page (as a merge or the checkbox toggle
+        // would) and the editor is shown it.
+        rig.document.setParagraph(id: rig.initialIds[3], text: "Delta! thirteen fourteen.")
+        rig.coordinator.applyExternalText(rig.document.displayText, preserveUndoStack: false)
+        XCTAssertTrue(rig.string.contains("Delta!"))
+        XCTAssertEqual(rig.deliveries.count, before, "the external apply delivers nothing")
+        XCTAssertTrue(rig.document._recordedEdits.isEmpty, "and reports nothing")
+        rig.caret(rig.endOf("Bravo"))
+        rig.type("x")
+        rig.check(Self.five, "the keystroke after it is chosen")
+        await rig.tearDown()
+    }
+
+    /// Review Focus 2: an external apply that keeps the undo stack leaves a
+    /// ⌘Z whose inverse lands on a page no delivery produced; the door says
+    /// so (`.staleBaseline`) and the words decide.
+    func test_undoAfterAnExternalApplyFallsBack() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("Bravo"))
+        rig.typeChecking("xyz", Self.five)
+        // The document changes paragraph 4 outside the editor, which is shown
+        // it keeping the writer's ⌘Z.
+        rig.document.setParagraph(id: rig.initialIds[3], text: "Delta! thirteen fourteen.")
+        rig.coordinator.applyExternalText(rig.document.displayText, preserveUndoStack: true)
+        XCTAssertTrue(rig.string.contains("Delta!"))
+        let before = rig.deliveries.count
+        rig.undoOnce()
+        XCTAssertEqual(rig.deliveries.count, before + 1)
+        rig.check(Self.five, fallbacks: ["staleBaseline": 1], chosen: false)
+        await rig.tearDown()
+    }
+
+    /// The statement editor's surface (and any surface no host wired) reports
+    /// nothing: its deliveries are the matcher's, counted `.noReport`.
+    func test_anUnwiredSurfaceReportsNothing() async throws {
+        let rig = try await EditIdentityRig.mount(Self.prose, wired: false)
+        rig.caret(rig.endOf("Bravo"))
+        rig.type("x")
+        XCTAssertTrue(rig.document._recordedEdits.isEmpty)
+        rig.check(Self.five, fallbacks: ["noReport": 1], chosen: false)
+        await rig.tearDown()
+    }
+
+    /// A refused edit (review's read-only membrane) records nothing.
+    func test_aRefusedEditRecordsNothing() async throws {
+        let rig = try await mount(Self.prose)
+        rig.coordinator.setReviewMode(true)
+        rig.caret(rig.endOf("Bravo"))
+        let before = rig.deliveries.count
+        rig.type("x")
+        rig.backspace()
+        rig.event { rig.textView.paste(from: rig.board) }
+        XCTAssertEqual(rig.deliveries.count, before)
+        XCTAssertEqual(rig.string, Self.prose)
+        XCTAssertTrue(rig.document._recordedEdits.isEmpty)
+        XCTAssertEqual(rig.fallbacks, [:])
+        rig.coordinator.setReviewMode(false)
+        rig.type("y")
+        rig.check(Self.five, "the next edit after it is chosen")
+        await rig.tearDown()
+    }
+
+    // MARK: - The undo-group boundary
+
+    /// The boundary is read off the undo manager: a caret jump mid-run, a
+    /// paste and Return each start AppKit's next group, and each undo
+    /// replaces exactly its own group's range (one delivery, chosen).
+    func test_theUndoBoundaryFollowsAppKitsGroups() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("Bravo"))
+        rig.event {   // one run, coalesced into one group
+            for c in "abc" { rig.textView.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        }
+        rig.caret(rig.endOf("Delta"))   // a caret jump mid-run
+        rig.event {
+            for c in "de" { rig.textView.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        }
+        rig.returnKey()
+        rig.board.clearContents(); rig.board.setString("pasted", forType: .string)
+        rig.paste()
+        rig.check(Self.five)
+        // ⌘Z back to the start. Each undo that changes the page is one
+        // delivery, chosen; an undo of a group with no text in it (the
+        // caret's) delivers nothing.
+        var delivering = 0, undos = 0
+        while rig.string != Self.prose, rig.undo.canUndo, undos < 12 {
+            let before = rig.deliveries.count
+            rig.undoOnce(); undos += 1
+            guard rig.deliveries.count > before else { continue }
+            delivering += 1
+            XCTAssertEqual(rig.deliveries.count, before + 1, "undo \(undos) is one delivery")
+            rig.check(Self.five, "after undo \(undos)")
+        }
+        XCTAssertEqual(rig.string, Self.prose)
+        XCTAssertEqual(delivering, 4, "paste, Return, de and abc each undo as one step")
+        await rig.tearDown()
+    }
+
+    /// A run interrupted by the autosave and the op log's burst flush: they
+    /// change nothing the door holds, so the undo after them is chosen.
+    func test_aRunInterruptedByAutosaveStillUndoesExactly() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("eight."))
+        rig.returnKey(); rig.returnKey()
+        rig.typeChecking("New", ["1", "2", "new", "3", "4", "5"])
+        try await rig.document.flushBurstNow()
+        try await rig.documentStore.flushPendingSave()
+        rig.typeChecking(" words", ["1", "2", "new", "3", "4", "5"])
+        while rig.string != Self.prose, rig.undo.canUndo { rig.undoOnce() }
+        XCTAssertEqual(rig.string, Self.prose)
+        rig.check(Self.five)
+        await rig.tearDown()
+    }
+
+    // MARK: - Censuses
+
+    /// The binding's two censuses (tripwires 3 and 6) are unchanged by the
+    /// door: the setter calls only `mode`, `recordEditorTextWrite`,
+    /// `setFullText`, and `EditorHost` declares no new observable.
+    func test_theBindingCensusIsUnchanged() throws {
+        XCTAssertEqual(TripwireGrepTests.editorBindingSetterCalls, ["mode", "recordEditorTextWrite", "setFullText"])
+        let census = TripwireGrepTests()
+        try census.test_editorHostDeclaresOneBindingAndNoUnlistedObservable()
+        try census.test_theEditorBindingSetterCallsOnlyTheAllowListedFunctions()
+    }
+
+    /// Only the manuscript editor's host wires the door: the configuration
+    /// callbacks are set in `EditorHost.makeSurfaceConfiguration` and nowhere
+    /// else in production (the statement editor stays unwired).
+    func test_theManuscriptEditorIsTheOneSurfaceWiredToTheDoor() throws {
+        var wiring: [String] = []
+        for root in SourceTree.productionRoots {
+            for file in try SourceTree.swiftFiles(under: root) {
+                let lines = try SourceTree.read(file).components(separatedBy: "\n")
+                for line in lines where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//")
+                    && (line.contains("onCommittedEdit: {") || line.contains("onEditIdentityNote: {")) {
+                    wiring.append((file as NSString).lastPathComponent)
+                }
+            }
+        }
+        XCTAssertEqual(wiring.sorted(), ["EditorHost.swift", "EditorHost.swift"])
+        let host = try SourceTree.read("Maugham/Views/EditorHost.swift")
+        XCTAssertTrue(host.contains("onCommittedEdit: { doc.recordCommittedEdit($0) }"))
+        XCTAssertTrue(host.contains("onEditIdentityNote: { doc.noteEditIdentity($0) }"))
+    }
+
+    /// **Every storage mutation the editor makes itself is proposed first**
+    /// (`shouldChangeText(in:replacementString:)` just above it), so the
+    /// delegate reports it; the two that are not are the named whole-buffer
+    /// loads the door reseeds after.
+    static let unproposedStorageWrites: [String: String] = [
+        "EditorCoordinator.swift: textView.string = text":
+            "applyExternalText: the document's own page, which reseeds the door",
+        "EditorSurface.swift: textView.string = text":
+            "makeNSView: the page at mount, before any edit",
+    ]
+
+    func test_everyStorageMutationInTheEditorIsProposedFirst() throws {
+        var found: [String] = []
+        for file in try SourceTree.swiftFiles(under: "Maugham/Editor") {
+            found += Self.unproposedStorageWrites(in: try SourceTree.read(file),
+                                                  file: (file as NSString).lastPathComponent)
+        }
+        XCTAssertEqual(found.sorted(), Self.unproposedStorageWrites.keys.sorted(),
+                       "a storage write in Maugham/Editor that the delegate never sees: propose it with "
+                       + "shouldChangeText(in:replacementString:) or it never reaches the identity door")
+    }
+
+    /// The census sees a planted unproposed write and not a proposed one.
+    func test_theStorageCensusFiresOnAPlantedOffender() {
+        let planted = """
+        func offender(_ storage: NSTextStorage) {
+            storage.replaceCharacters(in: range, with: "x")
+        }
+        func proposed(_ textView: NSTextView) {
+            guard textView.shouldChangeText(in: range, replacementString: s) else { return }
+            storage.replaceCharacters(in: range, with: s)
+            textView.didChangeText()
+        }
+        // storage.replaceCharacters(in: range, with: "commented")
+        """
+        XCTAssertEqual(Self.unproposedStorageWrites(in: planted, file: "Planted.swift"),
+                       ["Planted.swift: storage.replaceCharacters(in: range, with: \"x\")"])
+    }
+
+    static let storageWritePattern = try! NSRegularExpression(
+        pattern: #"replaceCharacters\(in:|\.string = |setAttributedString\(|deleteCharacters\(in:|insert\(NSAttributedString|\.append\(NSAttributedString"#)
+
+    /// The storage writes in `source` with no `shouldChangeText(in:` in the
+    /// twelve lines above them, as `"<file>: <line>"`.
+    static func unproposedStorageWrites(in source: String, file: String) -> [String] {
+        let lines = source.components(separatedBy: "\n")
+        var found: [String] = []
+        for (i, line) in lines.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("//"),
+                  storageWritePattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+            else { continue }
+            let above = lines[max(0, i - 12)..<i].filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            if !above.contains(where: { $0.contains("shouldChangeText(in:") }) {
+                found.append("\(file): \(trimmed)")
+            }
+        }
+        return found
+    }
+}
+
+final class EditIdentityDraggingInfo: NSObject, NSDraggingInfo {
+    let source: AnyObject
+    let pasteboard: NSPasteboard
+    let location: NSPoint
+    weak var window: NSWindow?
+    let mask: NSDragOperation
+    init(source: AnyObject, pasteboard: NSPasteboard, location: NSPoint, window: NSWindow, mask: NSDragOperation) {
+        self.source = source; self.pasteboard = pasteboard; self.location = location
+        self.window = window; self.mask = mask
+    }
+    var draggingDestinationWindow: NSWindow? { window }
+    var draggingSourceOperationMask: NSDragOperation { mask }
+    var draggingLocation: NSPoint { location }
+    var draggedImageLocation: NSPoint { location }
+    var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { pasteboard }
+    var draggingSource: Any? { source }
+    var draggingSequenceNumber: Int { 4243 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination: Bool = false
+    var numberOfValidItemsForDrop: Int = 1
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?,
+                                classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
+}

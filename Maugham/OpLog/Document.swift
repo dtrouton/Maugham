@@ -879,6 +879,15 @@ public final class Document {
     ///   loses it with the rest of memory; nothing is persisted.
     @ObservationIgnored internal var _recordedEdits: [CommittedEdit] = []
 
+    /// **The editor committed an edit it cannot describe** (a drag from the
+    /// editor dropped in it, `EditIdentityNote.unreportableEdit`): the next
+    /// delivery falls back as `.unsupportedAct`. Created by
+    /// `noteEditIdentity`; ended exactly where `_recordedEdits` is (consumed
+    /// by the next `setFullText`, dropped by a refused one and by
+    /// `noteTextChangedOutsideTheDoor()`, and by
+    /// `.undeliveredEditsAbandoned`). Never persisted.
+    @ObservationIgnored internal var _recordedEditsUnreportable = false
+
     /// **What earlier deliveries leave for later ones** (undo groups, cut
     /// markers, a held emptied line, a burst's typed runs): the one
     /// `ParagraphEditIdentity.Memory` of this document's editor buffer.
@@ -1900,6 +1909,7 @@ public final class Document {
             // The editor's text and this page part here; what it reported
             // describes a delivery that never landed.
             _recordedEdits = []
+            _recordedEditsUnreportable = false
             return
         }
         // Parse-once keystroke path (perf fix B). The prior stored state is
