@@ -80,8 +80,9 @@ public struct FigureCellNotes: Equatable, Sendable {
 /// The read is `OpLogStore.loadSyncMerged` collecting each amendment line's
 /// permit (`AmendmentPermits`), then the projection under
 /// `AnnotationAmendments.judged` with the figure's class from `facts`. Each
-/// note's cell anchor resolves against the stream's own table
-/// (`AnnotationAggregation.figureTable(in:)`). Never reads
+/// note's cell anchor resolves against the stream's own table, and its
+/// accepts are judged by the same fold (`AnnotationAggregation.figureState(in:)`:
+/// an accept the fold dropped or holds is not accepted). Never reads
 /// `figures/<name>.csv` (tripwire 20).
 public struct FigureNotesRead: Sendable {
     /// The merged ops the read returned — what a caller folds its state from.
@@ -99,14 +100,14 @@ public struct FigureNotesRead: Sendable {
         let ops = try OpLogStore.loadSyncMerged(
             forDocId: figureId, in: projectURL, trust: trust, facts: facts,
             amendmentPermits: amendmentPermits)
-        let table = AnnotationAggregation.figureTable(in: ops)
+        let figure = AnnotationAggregation.figureState(in: ops)
         let notes = AnnotationAggregation.allAnnotations(
             ops: ops, paragraphs: [:], aliases: [:],
             amendments: .judged(
                 by: trust, permits: amendmentPermits.resolved,
                 insideTheUnsignedSnapshot: amendmentPermits.resolvedInsideTheUnsignedSnapshot,
                 class: { DocumentClass.resolve(docId: figureId, facts: facts) }),
-            figureTable: table)
-        return FigureNotesRead(ops: ops, notes: notes, table: table)
+            figure: figure)
+        return FigureNotesRead(ops: ops, notes: notes, table: figure?.table)
     }
 }

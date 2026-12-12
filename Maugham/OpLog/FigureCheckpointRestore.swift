@@ -260,7 +260,7 @@ final class FigureCheckpointRestore {
         // over a deleted cell is honest, and the author can archive it.
         let plan = FigureRestoreNotePlan.plan(
             changes: tableChanges, ops: host._ops, amendments: host.annotationAmendments,
-            table: host.state.table, target: target, above: pointer, checkpointId: checkpointId, mayDispose: mayDisposeNotes)
+            current: host.state, target: target, above: pointer, checkpointId: checkpointId, mayDispose: mayDisposeNotes)
         if !mayAnswerNotes, plan.answersANote { throw NotesRefused() }
         return .ready(Prepared(
             plan: plan,

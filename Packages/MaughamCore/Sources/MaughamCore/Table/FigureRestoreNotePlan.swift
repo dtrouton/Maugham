@@ -111,27 +111,37 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
     }
 
     /// The plan for a restore whose table `changes` take the figure — whose
-    /// stream is `ops`, judged by `amendments`, and whose table stands now as
-    /// `table` — back to `target`, the figure at op `pointer`, restoring
+    /// stream is `ops`, judged by `amendments`, and which stands now as
+    /// `current` (its fold, `unapplied` included) — back to `target`, the
+    /// figure at op `pointer`, restoring
     /// checkpoint `checkpointId` (whose earlier runs' writes count as
     /// written: `writtenByAnEarlierRun`).
     public static func plan(
         changes: [FigureReturnDiff.Change],
         ops: [Op], amendments: AnnotationAmendments,
-        table: FigureTable,
+        current: FigureState,
         target: FigureState, above pointer: String, checkpointId: String,
         mayDispose: Bool
     ) -> FigureRestoreNotePlan {
+        let table = current.table
         // The notes as the host shows them: resolved against the table as it
         // stands, withdrawn notes left out (`FigureDocument.annotations()`).
         let shown = AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:], aliases: [:], amendments: amendments, figureTable: table)
+            ops: ops, paragraphs: [:], aliases: [:], amendments: amendments, figure: current)
         let accepted = Set(shown.filter { $0.status == .accepted }.map(\.id))
         // Each one-cell suggestion's anchor and suggested content.
         let suggestions = Dictionary(shown.compactMap { note in
             FigureReturnDiff.NoteCell(suggestion: note).map { (note.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
         let open = Set(shown.filter { $0.status == .open }.map(\.id))
+        // **An accept or revert the fold did not apply is no line** (#157
+        // G6, D8): left out of the travel walk — its carrying accept and its
+        // latest line, now and at the pointer — as the walk above leaves it
+        // out of the status, so the restore and the inspector agree. And
+        // every op the fold did not apply is left out of the earlier run's
+        // writes, since it wrote nothing.
+        let landed = ops.filter { !AnnotationDeriver.figureFoldDidNotApply($0, current) }
+        let applied = ops.filter { !FigureOpPayload.folds($0) || !current.didNotApply($0.opId) }
         // Per note, the one travel rule (`TravelNoteRule`, shared with the
         // manuscript's `RewindImpact.travelStatusChanges`): the latest
         // HONOURED lifecycle line, now and at the pointer (final review M3: a
@@ -140,7 +150,7 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         // The cut is the raw pointer: the figure walk does not adopt the
         // manuscript's `momentEnd`. Only the notes the host shows.
         let travel = TravelNoteRule.lines(
-            in: ops, cut: pointer, amendments: amendments,
+            in: landed, cut: pointer, amendments: amendments,
             carries: { $0.figure?.cell != nil },
             considering: { accepted.contains($0) || open.contains($0) })
         var stranded: [(id: String, cell: CellKey, value: CellContent?, acceptOpId: String)] = []
@@ -208,7 +218,7 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         // holds what it wrote, counts as written by this one (D6): a run
         // stopped after its cell changes and before its note lines finishes
         // its notes when run again, though its cells need no change now.
-        let earlier = writtenByAnEarlierRun(of: checkpointId, ops: ops, table: table, after: pointer)
+        let earlier = writtenByAnEarlierRun(of: checkpointId, ops: applied, table: table, after: pointer)
         func writtenValue(_ cell: CellKey) -> CellContent?? { cellSets[cell] ?? revived[cell] ?? earlier[cell] }
         stranded.removeAll { note in writtenValue(note.cell).map { $0 == note.value } ?? false }
         var notes = FigureRestoreNotes()

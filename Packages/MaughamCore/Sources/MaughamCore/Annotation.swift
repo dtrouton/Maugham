@@ -94,13 +94,18 @@ public struct Annotation: Equatable, Sendable, Identifiable {
     /// other note, and on a suggestion to empty the cell.
     public let suggestedCell: Cell?
     /// **The anchor's live A1 address** ("C3", "C3:E4") in the figure's
-    /// current table. Nil when the anchor is orphaned (`isStale` says so), on
-    /// a whole-figure note, and when the deriver was given no table.
+    /// current table. Nil when the anchor is orphaned (`isStale` says so) or
+    /// waiting (`figureWaiting`), on a whole-figure note, and when the
+    /// deriver was given no table.
     public let figureAddress: String?
     /// **True when the deriver resolved the figure anchor to `.orphaned`** (a
     /// corner's row or column deleted) — the deriver's own answer, not an
     /// inference from `isStale`. False everywhere else.
     public let figureOrphaned: Bool
+    /// **True when the deriver resolved the figure anchor to `.waiting`**
+    /// (#157 G9): a row or column it names has no slot yet, still on its way
+    /// from another device. Never stale and never orphaned.
+    public let figureWaiting: Bool
 
     /// Did a compiler run write this note? The run id is the sole determinant:
     /// the round and the fingerprint say WHICH run, never WHETHER.
@@ -125,7 +130,8 @@ public struct Annotation: Equatable, Sendable, Identifiable {
         figureAnchor: FigureCellAnchor? = nil,
         suggestedCell: Cell? = nil,
         figureAddress: String? = nil,
-        figureOrphaned: Bool = false
+        figureOrphaned: Bool = false,
+        figureWaiting: Bool = false
     ) {
         self.id = id; self.kind = kind; self.paragraphId = paragraphId
         self.body = body; self.suggestedText = suggestedText
@@ -147,6 +153,7 @@ public struct Annotation: Equatable, Sendable, Identifiable {
         self.suggestedCell = suggestedCell
         self.figureAddress = figureAddress
         self.figureOrphaned = figureOrphaned
+        self.figureWaiting = figureWaiting
     }
 }
 

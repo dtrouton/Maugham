@@ -1250,4 +1250,78 @@ final class FigureAnnotationDispositionTests: XCTestCase {
             in: projectURL,
             trust: try TrustResolution.resolve(projectURL: projectURL, identities: identities)).streams
     }
+
+    // MARK: - An accept the merged stream dropped; a waiting anchor (#157 G6, G9)
+
+    /// Another author device's op, appended to its own stream and sealed;
+    /// the host re-reads only when `reload`.
+    @discardableResult
+    private func theirOp(
+        _ doc: FigureDocument, _ kind: OpKind, _ payload: FigureOpPayload, reload: Bool = true
+    ) async throws -> Op {
+        let other = LocalIdentities.softwareForTesting()
+        let theirs = OpLogStore(
+            projectURL: projectURL, identities: other,
+            state: OpLogDeviceState(fileURL: projectURL.appendingPathComponent("other-\(UUID().uuidString).json")))
+        let op = Op(
+            opId: ULID.generate(), docId: doc.figureId, at: Date(), device: other.author.deviceId,
+            session: "x", kind: kind, changes: [], figure: payload)
+        try await theirs.append(op)
+        _ = try await theirs.sealChain(docId: doc.figureId)
+        if reload { try await doc.reload() }
+        return op
+    }
+
+    /// **G6 (D8): an accept the merged stream dropped is not accepted.**
+    /// Another device deleted the suggestion's row, and its delete sorts
+    /// before this Mac's accept, which had not read it. Once merged, the
+    /// fold drops the accept's cell, so the note reads open over "cells
+    /// deleted" in the inspector, and To resolve's row offers no Revert (an
+    /// open note has none) and says the cell is deleted.
+    func test_anAcceptAnotherDevicesEarlierDeleteDropped_readsOpenAndCellsDeleted() async throws {
+        let (record, doc, b2) = try await makeTable()
+        let id = try await suggest(number(42), at: b2, on: doc)
+        try await theirOp(doc, .figureStructure, FigureOpPayload(
+            structure: .deleteRow(b2.row),
+            removed: FigureRemovedSlice(cells: [.init(at: b2.column.raw, cell: text("old"))])), reload: false)
+        try await doc.acceptSuggestion(id: id)
+        XCTAssertEqual(note(id, in: doc)?.status, .accepted, "premise: this Mac had not read the delete")
+        let accept = try XCTUnwrap(try ops(of: record.id).last { $0.kind == .claudeAccept })
+
+        try await doc.reload()
+        XCTAssertTrue(doc.state.didNotApply(accept.opId), "premise: the merged fold drops the accept")
+        let merged = try XCTUnwrap(note(id, in: doc))
+        XCTAssertEqual(merged.status, .open, "an accept the fold dropped did not land")
+        XCTAssertTrue(merged.figureOrphaned)
+        XCTAssertEqual(FigureInspector.noteHeading(merged), "cells deleted \u{00B7} Suggestion \u{00B7} open")
+        let row = FigureRowGate(annotation: merged, figureId: record.id, figureTitle: "Table: t", cells: nil)
+        XCTAssertEqual(row.anchorLine, "cells deleted \u{00B7} Table: t")
+        XCTAssertEqual(row.acceptDisabledReason, FigureRowGate.acceptCellDeleted)
+        XCTAssertFalse(row.reopensAnAccept)
+        await doc.close()
+    }
+
+    /// **G9 (D9): a note whose row has not arrived waits**, and Accept refuses
+    /// it with the waiting sentence — not "deleted" — writing nothing. The
+    /// inspector and To resolve say it waits.
+    func test_aSuggestionWhoseRowHasNotArrived_isRefusedAsWaiting() async throws {
+        let (record, doc, b2) = try await makeTable()
+        let late = CellKey(row: RowID("r9zzzzzz"), column: b2.column)
+        let id = try await suggest(number(42), at: late, on: doc)
+        let waiting = try XCTUnwrap(note(id, in: doc))
+        XCTAssertTrue(waiting.figureWaiting)
+        XCTAssertFalse(waiting.figureOrphaned)
+        XCTAssertEqual(FigureInspector.noteHeading(waiting), "waiting for its cells \u{00B7} Suggestion \u{00B7} open")
+        let row = FigureRowGate(annotation: waiting, figureId: record.id, figureTitle: "Table: t", cells: nil)
+        XCTAssertEqual(row.anchorLine, "waiting for its cells \u{00B7} Table: t")
+        XCTAssertEqual(row.acceptDisabledReason, FigureRowGate.acceptCellWaiting)
+        XCTAssertNil(FigureRowGate.cell(of: waiting), "no cell to travel to yet")
+
+        let before = try streamBytes(of: record.id)
+        await expect(.anchorWaiting) { try await doc.acceptSuggestion(id: id, confirmChanged: true) }
+        XCTAssertEqual(try streamBytes(of: record.id), before, "nothing written")
+        XCTAssertEqual(FigureNoteError.anchorWaiting.errorDescription,
+                       "This note\u{2019}s row or column hasn\u{2019}t arrived from another device yet. Try again when it has.")
+        await doc.close()
+    }
 }

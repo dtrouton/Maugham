@@ -733,10 +733,12 @@ struct FigureInspector: View {
 
     /// **A note's line in the inspector** (report plan 9c-1 Task 7): where it
     /// points first — the live address, "cells deleted" when its row or
-    /// column is gone, nothing for the whole figure — then its kind and status.
+    /// column is gone, "waiting for its cells" when its row or column has not
+    /// arrived yet (#157 G9), nothing for the whole figure — then its kind
+    /// and status.
     static func noteHeading(_ note: Annotation) -> String {
-        let where_: String? = note.figureOrphaned
-            ? SuggestionDisplay.cellsDeleted : note.figureAddress
+        let where_: String? = note.figureOrphaned ? SuggestionDisplay.cellsDeleted
+            : note.figureWaiting ? SuggestionDisplay.cellsWaiting : note.figureAddress
         let kindAndStatus = "\(kindTitle(note.kind)) \u{00B7} \(note.status.rawValue)"
         return where_.map { "\($0) \u{00B7} \(kindAndStatus)" } ?? kindAndStatus
     }

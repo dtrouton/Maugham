@@ -54,6 +54,20 @@ public struct FigureState: Equatable, Sendable {
     /// content op naming one of them (`FigureOpPayload.returnOf`) is dropped
     /// and diagnosed, so the second return's rows are not added twice.
     public internal(set) var abandonedReturns: Set<String> = []
+    /// **The op ids this fold did not apply** (#157 G6, decision D8): each op
+    /// `fold` dropped — on a deleted row or column, while parked, of an
+    /// abandoned return, invalid — and, once `derive` ends, each op still
+    /// held. An op that waits and then replays is not in it. The figure's
+    /// annotation walk reads it through `didNotApply(_:)`: an accept the
+    /// fold dropped or holds did not land, so its note is not accepted.
+    public internal(set) var unapplied: Set<String> = []
+
+    /// **Did this fold leave op `opId` unapplied?** — dropped, or held now
+    /// (`held`: a host folding its own appends never reaches `derive`'s
+    /// tail, so a held op is asked here too).
+    public func didNotApply(_ opId: String) -> Bool {
+        unapplied.contains(opId) || held.contains { $0.opId == opId }
+    }
 
     public init(
         kind: FigureKind? = nil, table: FigureTable = FigureTable(rows: 0, columns: 0),
@@ -104,6 +118,11 @@ public struct FigureState: Equatable, Sendable {
 ///   bringing one figure back at once add its rows once. So is a resume
 ///   naming an earlier park than the current one (its `parkedItemId`): a
 ///   stale copy brought back after the figure was sent again folds nothing.
+/// - **Every op that does not apply is named** in `FigureState.unapplied`
+///   (#157 G6): each one dropped, and each still held when `derive` ends.
+/// - **A column width has a ceiling** (#157 G8): a `columnWidth`, and a
+///   column revive's width, fold at most `FigureTable.maxColumnWidth`; a
+///   non-finite one folds as the automatic width, diagnosed.
 /// - **An accepted suggestion writes its cell**: a `claudeAccept` carrying
 ///   `Op.figure`, and the `claudeAcceptRevert` that undoes it, fold as the
 ///   cell set their payload is (`FigureOpPayload.foldKind`), so the table
@@ -118,6 +137,7 @@ public enum FigureDeriver {
         for op in ops { fold(op, into: &state) }
         for op in state.held {
             state.diagnostics.append("\(op.opId): names a row or column no insert ever created, never applied")
+            state.unapplied.insert(op.opId)
         }
         return state
     }
@@ -128,13 +148,19 @@ public enum FigureDeriver {
         // An accept (or its revert) carrying a cell folds as the cell set it
         // writes (`FigureOpPayload.foldKind`); every other check below asks
         // that kind.
+        // Every drop is diagnosed and named in `unapplied` (#157 G6, D8).
+        func drop(_ why: String) {
+            state.diagnostics.append("\(op.opId): \(why)")
+            state.unapplied.insert(op.opId)
+        }
+        // Diagnosed only: the op applied, partly or as its fallback.
+        func note(_ why: String) { state.diagnostics.append("\(op.opId): \(why)") }
         guard let kind = FigureOpPayload.foldKind(op.kind, payload: op.figure) else {
-            return state.diagnostics.append("\(op.opId): \(op.kind.rawValue) is not a figure op")
+            return drop("\(op.kind.rawValue) is not a figure op")
         }
         guard let p = op.figure, FigureOpPayload.validate(kind: kind, payload: p) else {
-            return state.diagnostics.append("\(op.opId): \(op.kind.rawValue) is missing what it needs")
+            return drop("\(op.kind.rawValue) is missing what it needs")
         }
-        func drop(_ why: String) { state.diagnostics.append("\(op.opId): \(why)") }
 
         // Parked folds nothing (ruling P-5) — asked before the wait for an
         // unseen id, so an op ordered while parked never waits to replay.
@@ -199,14 +225,17 @@ public enum FigureDeriver {
                 // A new id: whatever waited on it replays now, in fold order.
                 // Everything held is re-folded; an op still missing another id
                 // is held again, keeping its place.
+                // A replayed op is judged afresh: one a past `derive` named
+                // unapplied while it waited applies now, or is named again.
                 let waiting = state.held
                 state.held = []
+                state.unapplied.subtract(waiting.map(\.opId))
                 for held in waiting { fold(held, into: &state) }
             case let .reviveRow(id):
                 for entry in p.removed?.cells ?? [] {
                     let key = CellKey(row: id, column: ColumnID(entry.at))
                     guard isLive(key, in: state.table) else {
-                        drop("revive of row \(id.raw): its cell in deleted column \(entry.at) stays gone")
+                        note("revive of row \(id.raw): its cell in deleted column \(entry.at) stays gone")
                         continue
                     }
                     restore(entry, at: key, into: &state)
@@ -215,12 +244,12 @@ public enum FigureDeriver {
                 for entry in p.removed?.cells ?? [] {
                     let key = CellKey(row: RowID(entry.at), column: id)
                     guard isLive(key, in: state.table) else {
-                        drop("revive of column \(id.raw): its cell in deleted row \(entry.at) stays gone")
+                        note("revive of column \(id.raw): its cell in deleted row \(entry.at) stays gone")
                         continue
                     }
                     restore(entry, at: key, into: &state)
                 }
-                state.table.columnWidths[id] = p.removed?.width
+                state.table.columnWidths[id] = foldedWidth(p.removed?.width, note)
             default:
                 break
             }
@@ -236,7 +265,7 @@ public enum FigureDeriver {
                 guard state.table.columnIndex(of: column) != nil else {
                     return drop("column width on a deleted column \(column.raw)")
                 }
-                state.table.columnWidths[column] = width
+                state.table.columnWidths[column] = foldedWidth(width, note)
             }
 
         case .figureImageSet:
@@ -357,6 +386,19 @@ public enum FigureDeriver {
         default:
             return false
         }
+    }
+
+    /// **A width as the fold keeps it** (#157 G8): at most
+    /// `FigureTable.maxColumnWidth`; a non-finite one is the automatic
+    /// width (nil), diagnosed through `note`. The grid's floor is its own
+    /// (`FigureGridLayout`).
+    private static func foldedWidth(_ width: Double?, _ note: (String) -> Void) -> Double? {
+        guard let width else { return nil }
+        guard width.isFinite else {
+            note("a non-finite column width (\(width)), folded as the automatic width")
+            return nil
+        }
+        return min(width, FigureTable.maxColumnWidth)
     }
 
     /// One slice entry back onto its (live) cell.

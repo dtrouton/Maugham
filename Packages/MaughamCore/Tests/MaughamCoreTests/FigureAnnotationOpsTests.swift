@@ -38,7 +38,7 @@ final class FigureAnnotationOpsTests: XCTestCase {
 
     private func derive(_ ops: [Op]) -> [Annotation] {
         AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:], aliases: [:], figureTable: AnnotationAggregation.figureTable(in: ops))
+            ops: ops, paragraphs: [:], aliases: [:], figure: AnnotationAggregation.figureState(in: ops))
     }
 
     private func suggestion() throws -> Op {
@@ -266,9 +266,9 @@ final class FigureAnnotationOpsTests: XCTestCase {
         XCTAssertEqual(accepted.table[c3Key], num(12))
         XCTAssertEqual(accepted.diagnostics.filter { !$0.contains(s.opId) }, [],
                        "the accept folds cleanly (only the note's creation is not a figure op)")
-        XCTAssertEqual(AnnotationAggregation.figureTable(in: base() + [s, accept])?[c3Key], num(12))
+        XCTAssertEqual(AnnotationAggregation.figureState(in: base() + [s, accept])?.table[c3Key], num(12))
         XCTAssertNil(FigureDeriver.derive(base() + [s, accept, revert]).table[c3Key], "the revert puts it back")
-        XCTAssertNil(AnnotationAggregation.figureTable(in: base() + [s])?[c3Key], "a suggestion writes nothing")
+        XCTAssertNil(AnnotationAggregation.figureState(in: base() + [s])?.table[c3Key], "a suggestion writes nothing")
 
         let stream = base() + [s, accept]
         let returned = FigureReturnDiff.base(
@@ -415,5 +415,52 @@ final class FigureAnnotationOpsTests: XCTestCase {
         XCTAssertFalse(FigureAnnotationOps.acceptsOnlyInTheTable(paragraph, docId: "doc-abcdef12"))
         XCTAssertTrue(FigureAnnotationOps.acceptsOnlyInTheTable(paragraph, docId: figureId),
                       "a suggestion on a figure's stream is the table's even with no anchor")
+    }
+
+    // MARK: - An accept the fold did not apply (#157 G6, decision D8)
+
+    /// **An accept the fold dropped is not accepted**: another device's
+    /// delete of the suggestion's row sorts before the author's accept, so
+    /// the fold drops the accept's cell ("delete beats edit") — and the note
+    /// derives as if the accept had not landed: open, and orphaned over its
+    /// deleted cell, through every spelling of the walk. The control: the
+    /// same accept with no delete derives accepted.
+    func test_anAcceptTheFoldDropped_isNotAccepted_theNoteIsOpenAndOrphaned() throws {
+        let s = try suggestion()
+        let accept = FigureAnnotationOps.accept(
+            annotationId: s.opId, cell: c3Key, next: num(12), prior: nil, stamp: stamp())
+        let delete = figureOp(.figureStructure, .init(structure: .deleteRow(r3)))
+        let merged = base() + [s, delete, accept]
+        XCTAssertTrue(FigureDeriver.derive(merged.filter(FigureOpPayload.folds)).diagnostics
+            .contains { $0.hasPrefix(accept.opId) }, "premise: the fold drops the accept")
+
+        for note in [try XCTUnwrap(derive(merged).first { $0.id == s.opId }),
+                     try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: merged).first { $0.id == s.opId })] {
+            XCTAssertEqual(note.status, .open, "an accept the fold dropped did not land")
+            XCTAssertNil(note.resolvedAt)
+            XCTAssertTrue(note.figureOrphaned)
+            XCTAssertEqual(SuggestionDisplay.figureAnchorLine(for: note, figureTitle: "Table: cash"),
+                           "cells deleted \u{00B7} Table: cash")
+        }
+
+        let control = try XCTUnwrap(derive(base() + [s, accept]).first { $0.id == s.opId })
+        XCTAssertEqual(control.status, .accepted, "control: the same accept with no delete is accepted")
+    }
+
+    /// **A revert the fold dropped does not reopen the note**: the accept
+    /// landed, another device then deleted the row, and the author's revert
+    /// over the gone cell folds nothing — so the accept stays the note's
+    /// line, accepted over a deleted cell.
+    func test_aRevertTheFoldDropped_doesNotReopenTheNote() throws {
+        let s = try suggestion()
+        let accept = FigureAnnotationOps.accept(
+            annotationId: s.opId, cell: c3Key, next: num(12), prior: nil, stamp: stamp())
+        let delete = figureOp(.figureStructure, .init(structure: .deleteRow(r3)))
+        let undo = try revert(of: accept)
+        let note = try XCTUnwrap(derive(base() + [s, accept, delete, undo]).first { $0.id == s.opId })
+        XCTAssertEqual(note.status, .accepted)
+        XCTAssertTrue(note.figureOrphaned)
+        XCTAssertEqual(try XCTUnwrap(derive(base() + [s, accept, undo]).first { $0.id == s.opId }).status, .open,
+                       "control: the revert reopens the note where it lands")
     }
 }

@@ -13,17 +13,21 @@ public enum AnnotationDeriver {
     /// `AnnotationAmendments.judged`; a caller with none (the phone, a rewind
     /// projection, a test) does not, and gets exactly what it always got.
     ///
-    /// `figureTable` is the figure's table when `ops` is a figure's stream
-    /// (report plan 9c-1; `AnnotationAggregation.figureTable(in:)` derives it
-    /// from the same ops). A figure note's anchor resolves against it to
-    /// `figureAddress`, and an orphaned anchor — a corner's row or column
-    /// deleted — is stale. Without a table an anchor is projected but never
-    /// resolved, and never judged stale.
+    /// `figure` is the figure's folded state when `ops` is a figure's stream
+    /// (report plan 9c-1; `AnnotationAggregation.figureState(in:)` derives it
+    /// from the same ops). A figure note's anchor resolves against its table
+    /// to `figureAddress`; an orphaned anchor — a corner's row or column
+    /// deleted — is stale, and a waiting one — a row or column with no slot
+    /// yet (#157 G9) — is neither stale nor orphaned. **An accept (or its
+    /// revert) carrying a cell that the fold did not apply**
+    /// (`FigureState.didNotApply`, #157 G6, D8) is not the note's lifecycle
+    /// line: the note derives as if it had not landed. Without a state an
+    /// anchor is projected but never resolved, and never judged stale.
     public static func derive(
         ops: [Op],
         paragraphs: [String: String],
         amendments: AnnotationAmendments = .honourEverything,
-        figureTable: FigureTable? = nil,
+        figure: FigureState? = nil,
         aliases: [String: String]
     ) -> [Annotation] {
         let creations = creationOps(in: ops)
@@ -35,9 +39,15 @@ public enum AnnotationDeriver {
         // root archived stays archived when she reopens it. The table lets a
         // reopen through on the reviewer row (`Permit.group`), because the
         // partition cannot see what it undoes; this is where that is decided.
+        //
+        // **An accept (or its revert) carrying a cell the figure's fold did
+        // not apply** — dropped (its row deleted first, say) or still held —
+        // did not land (#157 G6, D8): it is not the note's line, so the note
+        // derives as if it had never been written.
         var latestLifecycle: [String: Op] = [:]
         for op in ops where isHonouredLifecycleOp(op, amendments: amendments) {
-            guard let src = op.provenance?.sourceAnnotationId else { continue }
+            guard let src = op.provenance?.sourceAnnotationId,
+                  !figureFoldDidNotApply(op, figure) else { continue }
             if let prior = latestLifecycle[src] {
                 if op.opId > prior.opId { latestLifecycle[src] = op }
             } else {
@@ -163,14 +173,16 @@ public enum AnnotationDeriver {
             let spanIsStale = (span != nil && resolvedSpanRange == nil)
 
             // A figure note's cell anchor (report plan 9c-1), resolved against
-            // the figure's current table; orphaned is stale (spec §10.1).
+            // the figure's current table; orphaned is stale (spec §10.1), and
+            // waiting — a row or column not arrived yet (#157 G9) — is not.
             let figureAnchor = FigureCellAnchor(provenance: prov)
-            let figureResolution = figureTable.flatMap { figureAnchor?.resolve(in: $0) }
+            let figureResolution = figure.flatMap { figureAnchor?.resolve(in: $0.table) }
             let figureAddress: String? = {
                 guard case .live(let a1)? = figureResolution else { return nil }
                 return a1
             }()
             let figureIsStale = (figureResolution == .orphaned)
+            let figureIsWaiting = (figureResolution == .waiting)
             let isStale = paragraphStale || spanIsStale || figureIsStale
             // The cell a figure suggestion proposes rides as the creation
             // op's `Op.figure` — never folded as a cell write (only its
@@ -242,7 +254,8 @@ public enum AnnotationDeriver {
                 figureAnchor: figureAnchor,
                 suggestedCell: suggestedCell,
                 figureAddress: figureAddress,
-                figureOrphaned: figureIsStale))
+                figureOrphaned: figureIsStale,
+                figureWaiting: figureIsWaiting))
         }
         // Newest first by createdAt; tie-break by op_id (descending) for
         // stable ordering of same-instant ops.
@@ -380,6 +393,17 @@ public enum AnnotationDeriver {
     }
 
     // MARK: - Helpers
+
+    /// **Is `op` an accept or revert carrying a cell that `figure`'s fold
+    /// did not apply?** (#157 G6, D8) — the one question every figure reader
+    /// of a note's lifecycle asks (`FigureRestoreNotePlan` too), so the
+    /// inspector, To resolve, the phone and a restore agree. False with no
+    /// figure, and for every line that carries no cell.
+    public static func figureFoldDidNotApply(_ op: Op, _ figure: FigureState?) -> Bool {
+        guard let figure, op.kind == .claudeAccept || op.kind == .claudeAcceptRevert,
+              op.figure?.cell != nil else { return false }
+        return figure.didNotApply(op.opId)
+    }
 
     /// The author an op stamped — a creation's for the live projection and
     /// the Deleted view alike, and a withdrawal's for who deleted it.

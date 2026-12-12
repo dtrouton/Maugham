@@ -76,9 +76,10 @@ extension DocumentStore {
             }
             // The figure may have changed since the caller built the anchor
             // (a row deleted through this host after the snapshot): a note
-            // already orphaned is never appended.
+            // already orphaned, or naming a row or column this host has no
+            // slot for (`.waiting`), is never appended.
             if let anchor = FigureCellAnchor(provenance: op.provenance),
-               anchor.resolve(in: host.state.table) == .orphaned {
+               [.orphaned, .waiting].contains(anchor.resolve(in: host.state.table)) {
                 throw FigureAnnotationWriteError.orphanedAnchor(
                     rows: host.state.table.rows.count, columns: host.state.table.columns.count)
             }

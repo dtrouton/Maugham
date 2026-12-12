@@ -17,6 +17,11 @@ public struct FigureTable: Equatable, Codable, Sendable {
     public var hasTotalRow: Bool
     public var columnWidths: [ColumnID: Double]
 
+    /// **The widest a column may be, in points** (#157 G8): the fold clamps a
+    /// `columnWidth` and a column revive's width to it, so no op line can
+    /// make a column the grid or the card cannot lay out.
+    public static let maxColumnWidth: Double = 4096
+
     /// Id → slot index and id → live position for each axis, so every id lookup is a
     /// dictionary read. Derived from the slots: never encoded, rebuilt on decode, and
     /// rebuilt by the slots' `didSet` on every insert, delete and move (each already O(n)).

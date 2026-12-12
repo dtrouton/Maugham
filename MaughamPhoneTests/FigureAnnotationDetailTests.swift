@@ -203,11 +203,45 @@ final class FigureAnnotationDetailTests: XCTestCase {
             body: "Round it", suggestedCell: Cell(content: .value(.number(12))), prior: nil,
             author: AnnotationAuthor(sourceKind: .claude, displayName: "Claude"),
             stamp: .init(figureId: figureId, device: "assistant-x"))
-        let note = try XCTUnwrap(AnnotationDeriver.derive(ops: [op], paragraphs: [:], figureTable: table).first)
+        let note = try XCTUnwrap(AnnotationDeriver.derive(ops: [op], paragraphs: [:], figure: FigureState(table: table)).first)
         XCTAssertEqual(SuggestionDisplay.figureAnchorLine(for: note, figureTitle: "Table: cash"),
                        "A1 \u{00B7} Table: cash")
         XCTAssertEqual(SuggestionDisplay.figureCells(
             for: note, table: table, locale: TableLocale(languageTag: "en-US", fallbackRegion: nil)),
             .init(before: "11.5", after: "12"))
+    }
+
+    /// **G9 and G6 on the phone** (#157): the phone's read of a figure's
+    /// stream (`AnnotationLoading.allAnnotations`) resolves a note whose row
+    /// has not arrived as waiting, and its detail's "Where" line says so in
+    /// Core's words; the accept that row's insert still holds is not counted,
+    /// so the note reads open.
+    func test_aWaitingNotesDetailLine_andItsHeldAcceptIsNotCounted() throws {
+        func figureOp(_ id: String, _ kind: OpKind, _ payload: FigureOpPayload, provenance: Op.Provenance? = nil) -> Op {
+            Op(opId: id, docId: figureId, at: Date(timeIntervalSince1970: 1_000), device: "macA", session: "s",
+               kind: kind, changes: [], provenance: provenance, figure: payload)
+        }
+        let late = RowID("r9zzzzzz")
+        let key = CellKey(row: late, column: c1)
+        let suggestion = try FigureAnnotationOps.creation(
+            kind: .suggestedChange, anchor: FigureCellAnchor(row: late, column: c1),
+            body: "Round it", suggestedCell: Cell(content: .value(.number(12))), prior: nil,
+            author: AnnotationAuthor(sourceKind: .claude, displayName: "Claude"),
+            stamp: .init(figureId: figureId, device: "assistant-x"))
+        let ops = [
+            figureOp("01A", .figureCreate, .init(kind: .table)),
+            figureOp("01B", .figureStructure, .init(structure: .insertRow(r1, after: nil))),
+            figureOp("01C", .figureStructure, .init(structure: .insertColumn(c1, after: nil))),
+            suggestion,
+            figureOp("ZZZ", .claudeAccept, .init(cell: key, next: Cell(content: .value(.number(12)))),
+                     provenance: Op.Provenance(sourceAnnotationId: suggestion.opId)),
+        ]
+        let judged = AnnotationLoading.JudgedOps(ops: ops, amendments: .honourEverything)
+        let note = try XCTUnwrap(AnnotationLoading.allAnnotations(judged, paragraphs: [:], aliases: [:])
+            .first { $0.id == suggestion.opId })
+        XCTAssertEqual(note.status, .open, "an accept the fold holds did not land")
+        XCTAssertTrue(note.figureWaiting)
+        XCTAssertEqual(SuggestionDisplay.figureAnchorLine(for: note, figureTitle: "Table: cash"),
+                       "waiting for its cells \u{00B7} Table: cash")
     }
 }

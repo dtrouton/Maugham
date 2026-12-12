@@ -111,7 +111,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 ### Annotations and suggestions
 - `Annotation.swift` — the annotation projection: kind, status, triage mark and filter.
 - `AnnotationDeriver.swift` — ops plus paragraph map → annotations, honouring amendments.
-- `AnnotationAggregation.swift` — the ops → annotations walk both surfaces read through, and a figure stream's table for its anchors.
+- `AnnotationAggregation.swift` — the ops → annotations walk both surfaces read through, and a figure stream's fold for its anchors.
 - `AnnotationInverse.swift` — which compensating op undoes which annotation resolution.
 - `AnnotationOwnership.swift` — whose annotation it is, and who may edit, withdraw, reopen or dispose of it.
 - `MaughamNotes.swift` — Maugham's notes: worked out from `DerivedState.replaced`/`unmatchedCopies` and the stets, never written; not `Annotation`s.

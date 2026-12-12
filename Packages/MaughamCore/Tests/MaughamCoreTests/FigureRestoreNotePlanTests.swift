@@ -98,7 +98,7 @@ final class FigureRestoreNotePlanTests: XCTestCase {
         let changes = FigureRestoreDiff.changes(from: h.state, to: target, parks: [:])
             .filter { $0.kind != .figureImageSet }
         let plan = FigureRestoreNotePlan.plan(
-            changes: changes, ops: h.ops, amendments: amendments, table: h.state.table,
+            changes: changes, ops: h.ops, amendments: amendments, current: h.state,
             target: target, above: pointer, checkpointId: checkpoint, mayDispose: mayDispose)
         return (changes, plan)
     }
@@ -312,6 +312,26 @@ final class FigureRestoreNotePlanTests: XCTestCase {
         XCTAssertEqual(notDisposing.changes, changes)
         XCTAssertEqual(notDisposing.statusLines, [.init(kind: .claudeAcceptRevert, annotationId: id)])
         XCTAssertEqual(notDisposing.notes, FigureRestoreNotes(reopened: [id]))
+    }
+
+    /// **An accept the fold dropped is no line to the restore** (#157 G6,
+    /// D8): another device deleted the row before the author's accept
+    /// folded, so the accept wrote nothing and the note is open, as the
+    /// inspector shows it. The restore revives the row; it neither reopens
+    /// the note (it was never accepted) nor reports it.
+    func test_anAcceptTheFoldDroppedIsNotStranded() throws {
+        var (h, key) = table()
+        let id = try suggest(number(42), at: key, in: &h)
+        let pointer = h.pointer
+        deleteRow(r1, in: &h)
+        accept(id, number(42), at: key, in: &h)
+        XCTAssertTrue(h.state.didNotApply(h.pointer), "premise: the fold dropped the accept")
+
+        let (changes, plan) = plan(h, to: pointer)
+        XCTAssertEqual(changes.map(\.kind), [.figureStructure], "premise: the restore revives the row")
+        XCTAssertEqual(plan.changes, changes)
+        XCTAssertEqual(plan.statusLines, [], "the note was never accepted: nothing to reopen")
+        XCTAssertEqual(plan.notes, FigureRestoreNotes())
     }
 
     /// **A reopen the fold does not honour does not hide the accept** (final

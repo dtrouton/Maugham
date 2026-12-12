@@ -12,7 +12,8 @@ import Foundation
 ///
 /// A range stays by its corner ids (plan 9c-1 ruling): it does not follow
 /// sorts or moves, and it is orphaned when any corner's row or column is
-/// deleted. A revive brings the id back, and the anchor with it.
+/// deleted. A revive brings the id back, and the anchor with it. A corner
+/// whose row or column has not arrived yet waits (#157 G9).
 public struct FigureCellAnchor: Equatable, Sendable {
     public let row: RowID
     public let rowEnd: RowID?
@@ -37,14 +38,25 @@ public struct FigureCellAnchor: Equatable, Sendable {
     public enum Resolution: Equatable, Sendable {
         /// The anchor's cells by their live positions: "C3", or "C3:E4".
         case live(a1: String)
-        /// A named row or column is deleted, or the table never held it.
+        /// A named row or column is deleted (its slot is a tombstone).
         case orphaned
+        /// A named row or column has no slot yet: no insert for it has
+        /// folded, so it is still on its way from another device (#157 G9,
+        /// decision D9). Never "deleted".
+        case waiting
     }
 
     /// The anchor in `table` as the grid would write it. A missing end corner
     /// on either axis is the start's; a range whose corners land on one cell
-    /// reads as that cell.
+    /// reads as that cell. A corner whose row or column has no slot is
+    /// `.waiting` (#157 G9, D9: no insert for it has folded); one whose slot
+    /// is a tombstone is `.orphaned`.
     public func resolve(in table: FigureTable) -> Resolution {
+        let rowIds = [row, rowEnd ?? row], columnIds = [column, columnEnd ?? column]
+        if rowIds.contains(where: { table.rowSlotIndex(of: $0) == nil })
+            || columnIds.contains(where: { table.columnSlotIndex(of: $0) == nil }) {
+            return .waiting
+        }
         let from = CellKey(row: row, column: column)
         let to = CellKey(row: rowEnd ?? row, column: columnEnd ?? column)
         guard let a1 = FigureGridAddress.string(from: from, to: to, in: table) else { return .orphaned }

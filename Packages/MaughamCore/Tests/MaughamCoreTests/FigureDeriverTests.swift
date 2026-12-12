@@ -608,4 +608,47 @@ final class FigureDeriverTests: XCTestCase {
         let unnamed = FigureDeriver.derive(ops.prefix(base().count + 3) + [op(.figureResumed, FigureOpPayload())])
         XCTAssertNil(unnamed.parked)
     }
+
+    // MARK: - A column width has a ceiling (#157 G8)
+
+    /// **A width folds clamped to `FigureTable.maxColumnWidth`**: 1e300 folds
+    /// to 4096, a NaN to nil (the automatic width) with a diagnostic, and 120
+    /// is unchanged.
+    func test_aColumnWidthFoldsUnderItsCeiling() {
+        func width(_ w: Double) -> Op { op(.figureSettings, FigureOpPayload(settings: .columnWidth(c2, w, prior: nil))) }
+        let huge = width(1e300)
+        XCTAssertEqual(FigureDeriver.derive(base() + [huge]).table.columnWidths[c2], 4096)
+        XCTAssertEqual(FigureTable.maxColumnWidth, 4096)
+
+        let nan = width(.nan)
+        let s = FigureDeriver.derive(base() + [nan])
+        XCTAssertNil(s.table.columnWidths[c2], "a non-finite width is the automatic width")
+        XCTAssertTrue(s.diagnostics.contains { $0.hasPrefix(nan.opId) }, "and is diagnosed")
+        XCTAssertFalse(s.didNotApply(nan.opId), "it applied, as the automatic width")
+
+        XCTAssertEqual(FigureDeriver.derive(base() + [width(120)]).table.columnWidths[c2], 120)
+    }
+
+    /// **A column revive's width folds under the same ceiling.**
+    func test_aColumnRevivesWidthFoldsUnderItsCeiling() {
+        let ops = base() + [
+            op(.figureStructure, FigureOpPayload(structure: .deleteColumn(c2), removed: FigureRemovedSlice())),
+            op(.figureStructure, FigureOpPayload(structure: .reviveColumn(c2),
+                                                 removed: FigureRemovedSlice(cells: [], width: 1e300))),
+        ]
+        XCTAssertEqual(FigureDeriver.derive(ops).table.columnWidths[c2], 4096)
+    }
+
+    // MARK: - What the fold did not apply (#157 G6)
+
+    /// **`unapplied` names each op the fold dropped, and each still held at
+    /// the end** — never one that applied.
+    func test_unappliedNamesTheDroppedAndTheStillHeld() {
+        let delete = op(.figureStructure, FigureOpPayload(structure: .deleteRow(r2), removed: FigureRemovedSlice()))
+        let dropped = set(key(r2, c1), num(1))
+        let held = set(key(r3, c1), num(2))
+        let applied = set(key(r1, c1), num(3))
+        let s = FigureDeriver.derive(base() + [delete, dropped, held, applied])
+        XCTAssertEqual(s.unapplied, [dropped.opId, held.opId])
+    }
 }
