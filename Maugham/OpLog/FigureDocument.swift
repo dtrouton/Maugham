@@ -1621,8 +1621,8 @@ public final class FigureDocument {
     /// or throw before its first op. RULING-28's BEFORE half: the revert
     /// sheet counts it, from the preparation the restore itself runs
     /// (`FigureCheckpointRestore.notesPreview`).
-    func restoreNotesPreview(through pointer: String) async -> FigureRestoreNotes? {
-        await checkpointRestore.notesPreview(through: pointer)
+    func restoreNotesPreview(_ checkpointId: String, through pointer: String) async -> FigureRestoreNotes? {
+        await checkpointRestore.notesPreview(checkpointId, through: pointer)
     }
 
     /// **The notes the last `restoreToCheckpoint` answered** (RULING-28's

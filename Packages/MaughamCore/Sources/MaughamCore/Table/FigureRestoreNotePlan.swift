@@ -36,7 +36,13 @@ public enum FigureNoteLifecycle {
 /// A cell the restore **writes** is one a `figureCellSet` sets, or one a
 /// row or column revive puts back (the revive's cells ride in its `removed`
 /// slice, with no cell set of their own) — written to the value the pointer
-/// held there. Values are compared by content, never format.
+/// held there. Values are compared by content, never format. A cell an
+/// **earlier run of the same checkpoint** wrote, and that still holds what
+/// it wrote, counts as written too (`writtenByAnEarlierRun`, #153 S3, D6):
+/// a run stopped after its cell changes and before its status lines finds
+/// those cells already at the checkpoint's values, and a re-run still
+/// answers their notes. A cell typed back by hand carries no stamp, so it
+/// is not counted (R-A).
 ///
 /// **Accepted at the pointer** means the note's latest honoured lifecycle
 /// line at the pointer is an accept, whether or not that accept wrote a cell
@@ -106,12 +112,14 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
 
     /// The plan for a restore whose table `changes` take the figure — whose
     /// stream is `ops`, judged by `amendments`, and whose table stands now as
-    /// `table` — back to `target`, the figure at op `pointer`.
+    /// `table` — back to `target`, the figure at op `pointer`, restoring
+    /// checkpoint `checkpointId` (whose earlier runs' writes count as
+    /// written: `writtenByAnEarlierRun`).
     public static func plan(
         changes: [FigureReturnDiff.Change],
         ops: [Op], amendments: AnnotationAmendments,
         table: FigureTable,
-        target: FigureState, above pointer: String,
+        target: FigureState, above pointer: String, checkpointId: String,
         mayDispose: Bool
     ) -> FigureRestoreNotePlan {
         // The notes as the host shows them: resolved against the table as it
@@ -196,7 +204,12 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
             guard change.kind == .figureCellSet, let cell = change.payload.cell else { return nil }
             return (cell, change.payload.next?.content)
         }, uniquingKeysWith: { _, last in last })
-        func writtenValue(_ cell: CellKey) -> CellContent?? { cellSets[cell] ?? revived[cell] }
+        // A cell an earlier run of THIS checkpoint wrote, and that still
+        // holds what it wrote, counts as written by this one (D6): a run
+        // stopped after its cell changes and before its note lines finishes
+        // its notes when run again, though its cells need no change now.
+        let earlier = writtenByAnEarlierRun(of: checkpointId, ops: ops, table: table, after: pointer)
+        func writtenValue(_ cell: CellKey) -> CellContent?? { cellSets[cell] ?? revived[cell] ?? earlier[cell] }
         stranded.removeAll { note in writtenValue(note.cell).map { $0 == note.value } ?? false }
         var notes = FigureRestoreNotes()
         let answered = changes.map { change -> FigureReturnDiff.Change in
@@ -225,7 +238,10 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         for note in returning {
             // A guarded note's cell may be written by a cell set too: the
             // set stays a plain cell set, since its accept never wrote one.
-            guard let value = note.statusOnly ? writtenValue(note.cell) : revived[note.cell],
+            // A carrying note's own cell set became its accept above, so
+            // only a revive, this run's or an earlier one's, is left.
+            guard let value = note.statusOnly ? writtenValue(note.cell)
+                    : cellSets[note.cell] == nil ? revived[note.cell] ?? earlier[note.cell] : nil,
                   value == note.value else { continue }
             notes.reaccepted.append(note.id)
             lines.append(StatusLine(kind: .claudeAccept, annotationId: note.id))
@@ -239,5 +255,58 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
             lines.append(StatusLine(kind: kind, annotationId: note.id))
         }
         return FigureRestoreNotePlan(changes: answered, statusLines: lines, notes: notes)
+    }
+
+    /// **The cells an earlier run of this checkpoint's restore wrote, still
+    /// holding what it wrote** (#153 S3, decision D6), at that content. A
+    /// cell's latest write past `pointer` decides: a cell-writing op (a
+    /// `figureCellSet`, or a `claudeAccept`/`claudeAcceptRevert` carrying a
+    /// cell) sets it, and a row or column revive sets every live cell along
+    /// it to what its slice put back (an empty one to empty). The cell is
+    /// counted when that latest write is stamped
+    /// `provenance.sourceCheckpoint == checkpointId` and the cell, live in
+    /// `table`, still holds its content. A cell the writer typed back to the
+    /// checkpoint's value by hand carries no stamp, so it is not counted
+    /// (R-A); nor is one an earlier run wrote and the writer has typed over
+    /// since, even back to the same value.
+    public static func writtenByAnEarlierRun(
+        of checkpointId: String, ops: [Op], table: FigureTable, after pointer: String
+    ) -> [CellKey: CellContent?] {
+        var latest: [CellKey: (stamped: Bool, content: CellContent?)] = [:]
+        for op in ops.filter({ $0.opId > pointer }).sorted(by: { $0.opId < $1.opId }) {
+            guard let payload = op.figure else { continue }
+            let stamped = op.provenance?.sourceCheckpoint == checkpointId
+            switch FigureOpPayload.foldKind(op.kind, payload: payload) {
+            case .figureCellSet?:
+                if let cell = payload.cell { latest[cell] = (stamped, payload.next?.content) }
+            case .figureStructure?:
+                let slice = Dictionary((payload.removed?.cells ?? []).map { ($0.at, $0.cell?.content) },
+                                       uniquingKeysWith: { first, _ in first })
+                switch payload.structure {
+                case let .reviveRow(row)?:
+                    for column in table.columns {
+                        latest[CellKey(row: row, column: column)] = (stamped, slice[column.raw] ?? nil)
+                    }
+                case let .reviveColumn(column)?:
+                    for row in table.rows {
+                        latest[CellKey(row: row, column: column)] = (stamped, slice[row.raw] ?? nil)
+                    }
+                case let .deleteRow(row)?:
+                    latest = latest.filter { $0.key.row != row }
+                case let .deleteColumn(column)?:
+                    latest = latest.filter { $0.key.column != column }
+                default:
+                    break
+                }
+            default:
+                break
+            }
+        }
+        return latest.reduce(into: [:]) { out, entry in
+            let (cell, write) = entry
+            guard write.stamped, table.rowIndex(of: cell.row) != nil, table.columnIndex(of: cell.column) != nil,
+                  table[cell]?.content == write.content else { return }
+            out[cell] = write.content
+        }
     }
 }

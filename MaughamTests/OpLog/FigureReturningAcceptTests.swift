@@ -422,4 +422,99 @@ final class FigureReturningAcceptTests: XCTestCase {
         XCTAssertEqual(doc.lastRestoreNotes, FigureRestoreNotes(reopened: [b]))
         await doc.close()
     }
+
+    // MARK: - A re-run finishes its notes (#153 S3, decision D6)
+
+    /// **A restore stopped after its last cell change and before its first
+    /// note line finishes its notes when run again** (D6): two suggestions on
+    /// B2 accepted after the checkpoint (the newer accept carries the
+    /// restore's cell change, the older is reverted status only), and a
+    /// guarded accept on a third row, accepted at the checkpoint, taken back
+    /// since and its row deleted (the revive returns its value; it is
+    /// accepted status only). A reload between the last cell change and the
+    /// first note line stops the run. The cells now stand as the checkpoint
+    /// held them, so the re-run writes no cell change — and the cells the
+    /// stopped run wrote, stamped with this checkpoint, count as written: the
+    /// older note is reopened and the guarded one accepted.
+    func test_aRestoreStoppedBeforeItsNoteLines_finishesThemWhenRunAgain() async throws {
+        let (record, doc, b2) = try await makeTable()
+        XCTAssertGreaterThan(doc.state.table.rows.count, 2, "premise: a third row")
+        let g = CellKey(row: doc.state.table.rows[2], column: doc.state.table.columns[1])
+        try await doc.setCell(text("was"), at: g)
+        let guarded = try await suggest(number(42), at: g, on: doc)
+        try await doc.setCell(number(42), at: g)
+        let um = UndoManager()
+        try await doc.acceptSuggestion(id: guarded, undoManager: um)
+        XCTAssertNil(try ops(of: record.id).last?.figure, "premise: a guarded accept, no cell")
+        let older = try await suggest(number(42), at: b2, on: doc)
+        let newer = try await suggest(number(7), at: b2, on: doc)
+        let pointer = try XCTUnwrap(try ops(of: record.id).last?.opId)
+        await press(true, um, doc)
+        XCTAssertEqual(status(guarded, in: doc), .open, "premise: taken back since the checkpoint")
+        try await doc.acceptSuggestion(id: older)
+        try await doc.acceptSuggestion(id: newer, confirmChanged: true)
+        try await doc.deleteRow(g.row)
+        let before = try ops(of: record.id).count
+        final class Seen { var calls = 0; var landed: [OpKind] = [] }
+        let seen = Seen()
+        // Called before the second cell change, then before the first note
+        // line: the second call stops the run there.
+        FigureDocument.betweenRestoreOpsForTesting = { doc in
+            seen.calls += 1
+            guard seen.calls == 2 else { return }
+            FigureDocument.betweenRestoreOpsForTesting = nil
+            seen.landed = doc._ops.suffix(2).map(\.kind)
+            try? await doc.reload()
+        }
+
+        let stopped = try await doc.restoreToCheckpoint(Self.checkpoint, through: pointer)
+
+        XCTAssertEqual(Set(seen.landed), [.figureStructure, .claudeAcceptRevert],
+                       "premise: both cell changes landed, no note line")
+        XCTAssertEqual(stopped, .partlyRestored(opCount: 2, why: .changedElsewhere))
+        XCTAssertEqual(doc.state.table[b2], text("old"))
+        XCTAssertEqual(doc.state.table[g], number(42))
+        XCTAssertEqual([status(older, in: doc), status(guarded, in: doc)], [.accepted, .open],
+                       "premise: the stop left the note lines unwritten")
+        let mid = try ops(of: record.id).count
+        XCTAssertEqual(mid, before + 2)
+
+        let retry = try await doc.restoreToCheckpoint(Self.checkpoint, through: pointer)
+
+        XCTAssertEqual(retry, .restored(opCount: 2))
+        let written = Array(try ops(of: record.id).dropFirst(mid))
+        XCTAssertEqual(written.map(\.kind), [.claudeAccept, .claudeAcceptRevert])
+        XCTAssertEqual(written.map(\.provenance?.sourceAnnotationId), [guarded, older])
+        XCTAssertEqual(written.map(\.provenance?.sourceCheckpoint), [Self.checkpoint, Self.checkpoint])
+        XCTAssertTrue(written.allSatisfy { $0.figure == nil }, "no cell change: status lines only")
+        XCTAssertEqual(doc.state.table[b2], text("old"))
+        XCTAssertEqual(doc.state.table[g], number(42))
+        XCTAssertEqual([status(older, in: doc), status(newer, in: doc), status(guarded, in: doc)],
+                       [.open, .open, .accepted])
+        XCTAssertEqual(doc.lastRestoreNotes, FigureRestoreNotes(reopened: [older], reaccepted: [guarded]))
+        await doc.close()
+    }
+
+    /// **The control: a cell the writer typed back by hand is not counted**
+    /// (R-A, D6): suggest old→42, checkpoint, accept, then type "old" back
+    /// by hand. The restore finds the cell as the checkpoint held it; the
+    /// hand write carries no checkpoint stamp, so the restore writes nothing
+    /// and the note stays accepted.
+    func test_aCellTypedBackToTheCheckpointsValueByHand_keepsItsNote() async throws {
+        let (record, doc, b2) = try await makeTable()
+        let id = try await suggest(number(42), at: b2, on: doc)
+        let pointer = try XCTUnwrap(try ops(of: record.id).last?.opId)
+        try await doc.acceptSuggestion(id: id)
+        try await doc.setCell(text("old"), at: b2)
+        XCTAssertEqual(status(id, in: doc), .accepted, "premise: accepted over a hand-typed value")
+        let before = try ops(of: record.id).count
+
+        let outcome = try await doc.restoreToCheckpoint(Self.checkpoint, through: pointer)
+
+        XCTAssertEqual(outcome, .unchanged)
+        XCTAssertEqual(try ops(of: record.id).count, before, "zero ops")
+        XCTAssertEqual(status(id, in: doc), .accepted)
+        XCTAssertEqual(doc.lastRestoreNotes, FigureRestoreNotes())
+        await doc.close()
+    }
 }

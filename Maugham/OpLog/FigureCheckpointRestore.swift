@@ -30,8 +30,9 @@ final class FigureCheckpointRestore {
     /// it names only what landed.
     private(set) var lastNotes = FigureRestoreNotes()
 
-    /// Test seam: runs in `run` between one landed op and the next — where
-    /// another device's reload is put. Nil in production.
+    /// Test seam: runs in `run` between one landed op and the next (a cell
+    /// change, a note line or the picture) — where another device's reload
+    /// is put. Nil in production.
     static var betweenOpsForTesting: (@MainActor (FigureDocument) async -> Void)?
 
     /// **Wind this figure back to a checkpoint** — to the figure at its op
@@ -71,8 +72,15 @@ final class FigureCheckpointRestore {
     ///   the next op, and an op that will not write stops it too; either way
     ///   what landed stays and the answer is `.partlyRestored` with the count.
     ///   **Restoring again is safe**: the diff is worked out afresh from the
-    ///   figure as it then stands, so it does only what is left. An op that
-    ///   fails before any landed throws.
+    ///   figure as it then stands, so it does only what is left, and the
+    ///   notes are finished too: a cell an earlier run of this same
+    ///   checkpoint wrote (a line stamped `sourceCheckpoint == checkpointId`,
+    ///   the cell still holding its value) counts as written by this one
+    ///   (`FigureRestoreNotePlan.writtenByAnEarlierRun`, #153 S3, D6), so a
+    ///   run stopped after its cell changes and before its note lines writes
+    ///   those lines when run again. A cell the writer typed back by hand
+    ///   carries no stamp and is not counted (R-A). An op that fails before
+    ///   any landed throws.
     /// - Not registered for ⌘Z (ruling Q-2), like the text's partial restore.
     func run(
         _ checkpointId: String, through pointer: String,
@@ -84,7 +92,7 @@ final class FigureCheckpointRestore {
         let prepared: Prepared
         let preparation: Preparation
         do {
-            preparation = try await prepare(through: pointer, pictureHashes: pictureHashes)
+            preparation = try await prepare(checkpointId, through: pointer, pictureHashes: pictureHashes)
         } catch is NotesRefused {
             // Logged here, not in `prepare`: the sheet's count runs the same
             // preparation and attempts nothing.
@@ -128,6 +136,7 @@ final class FigureCheckpointRestore {
             // cell written for another note, or revived) or archived (its
             // cell is gone then).
             for line in noteLines where stop == nil {
+                if appended > 0, let hook = Self.betweenOpsForTesting { await hook(host) }
                 guard host.reloadGeneration == generation else { stop = .changedElsewhere; break }
                 try await host.commit(line.kind, nil, provenance: FigureAnnotationOps.lifecycleProvenance(
                     annotationId: line.annotationId, sourceCheckpoint: checkpointId, stamp: host.noteStamp),
@@ -179,8 +188,8 @@ final class FigureCheckpointRestore {
     /// first op. No op, no event, and `lastNotes` is left as it was. It is
     /// what a WHOLE restore would answer; a restore stopped part way
     /// answers less (`lastNotes`).
-    func notesPreview(through pointer: String) async -> FigureRestoreNotes? {
-        guard case .ready(let prepared)? = try? await prepare(through: pointer, pictureHashes: nil)
+    func notesPreview(_ checkpointId: String, through pointer: String) async -> FigureRestoreNotes? {
+        guard case .ready(let prepared)? = try? await prepare(checkpointId, through: pointer, pictureHashes: nil)
         else { return nil }
         return prepared.plan.notes
     }
@@ -217,7 +226,7 @@ final class FigureCheckpointRestore {
     /// checkpoint's picture is looked for among the kept bytes, between the
     /// two door asks; without (the preview) it is not looked for.
     private func prepare(
-        through pointer: String, pictureHashes: FigurePictureHashes?
+        _ checkpointId: String, through pointer: String, pictureHashes: FigurePictureHashes?
     ) async throws -> Preparation {
         do { try await host.requireWritable("restoreToCheckpoint") } catch is FigureParkedRefused { return .skipped(.skippedParked) }
         if FigureRestoreDiff.wentToResearch(since: pointer, in: host._ops) { return .skipped(.skippedWentToResearch) }
@@ -251,7 +260,7 @@ final class FigureCheckpointRestore {
         // over a deleted cell is honest, and the author can archive it.
         let plan = FigureRestoreNotePlan.plan(
             changes: tableChanges, ops: host._ops, amendments: host.annotationAmendments,
-            table: host.state.table, target: target, above: pointer, mayDispose: mayDisposeNotes)
+            table: host.state.table, target: target, above: pointer, checkpointId: checkpointId, mayDispose: mayDisposeNotes)
         if !mayAnswerNotes, plan.answersANote { throw NotesRefused() }
         return .ready(Prepared(
             plan: plan,

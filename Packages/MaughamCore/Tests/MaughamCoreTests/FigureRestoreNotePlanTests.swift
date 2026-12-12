@@ -91,7 +91,7 @@ final class FigureRestoreNotePlanTests: XCTestCase {
     /// The restore's table changes back to `pointer`, as `restoreToCheckpoint`
     /// works them out, and the plan over them.
     private func plan(
-        _ h: History, to pointer: String,
+        _ h: History, to pointer: String, checkpoint: String = FigureRestoreNotePlanTests.checkpoint,
         amendments: AnnotationAmendments = .honourEverything, mayDispose: Bool = true
     ) -> (changes: [FigureReturnDiff.Change], plan: FigureRestoreNotePlan) {
         let target = FigureRestoreDiff.target(of: h.ops, through: pointer)
@@ -99,8 +99,32 @@ final class FigureRestoreNotePlanTests: XCTestCase {
             .filter { $0.kind != .figureImageSet }
         let plan = FigureRestoreNotePlan.plan(
             changes: changes, ops: h.ops, amendments: amendments, table: h.state.table,
-            target: target, above: pointer, mayDispose: mayDispose)
+            target: target, above: pointer, checkpointId: checkpoint, mayDispose: mayDispose)
         return (changes, plan)
+    }
+
+    private static let checkpoint = "cp-1"
+
+    /// Lands a plan the way `FigureCheckpointRestore.run` does: its changes
+    /// first, then — up to `lines` of them — its status lines, every op
+    /// stamped with the checkpoint (a note's with its note too).
+    private func land(
+        _ plan: FigureRestoreNotePlan, lines: Int = .max,
+        checkpoint: String = FigureRestoreNotePlanTests.checkpoint, in h: inout History
+    ) {
+        for change in plan.changes {
+            let provenance = change.sourceAnnotationId.map {
+                FigureAnnotationOps.lifecycleProvenance(annotationId: $0, sourceCheckpoint: checkpoint, stamp: h.stamp)
+            } ?? Op.Provenance(sourceCheckpoint: checkpoint)
+            h.append(Op(opId: "", docId: figureId, at: h.stamp.at, device: "macA", session: "s",
+                        kind: change.kind, changes: [], provenance: provenance, figure: change.payload))
+        }
+        for line in plan.statusLines.prefix(lines) {
+            h.append(Op(opId: "", docId: figureId, at: h.stamp.at, device: "macA", session: "s",
+                        kind: line.kind, changes: [],
+                        provenance: FigureAnnotationOps.lifecycleProvenance(
+                            annotationId: line.annotationId, sourceCheckpoint: checkpoint, stamp: h.stamp)))
+        }
     }
 
     // MARK: - The walk
@@ -644,5 +668,145 @@ final class FigureRestoreNotePlanTests: XCTestCase {
                 XCTAssertEqual(plan.notes, FigureRestoreNotes(), history.name)
             }
         }
+    }
+
+    // MARK: - A re-run finishes its notes (#153 S3, decision D6)
+
+    /// A stranded pair on `key` (the newer accept carries the restore's cell
+    /// change, the older gets a status-only revert) and a guarded note on a
+    /// second row, accepted at the pointer, taken back since and its row
+    /// deleted (the revive returns it, status only). Answers the ids and the
+    /// pointer.
+    private func strandedPairAndReturningGuarded(
+        _ h: inout History, _ key: CellKey
+    ) throws -> (older: String, newer: String, guarded: String, pointer: String) {
+        h.emit(.figureStructure, FigureOpPayload(structure: .insertRow(r2, after: r1)))
+        let second = CellKey(row: r2, column: c1)
+        let guarded = try suggest(number(42), at: second, in: &h)
+        acceptByHand(guarded, number(42), at: second, in: &h)
+        let older = try suggest(number(42), at: key, in: &h)
+        let newer = try suggest(number(7), at: key, in: &h)
+        let pointer = h.pointer
+        accept(older, number(42), at: key, in: &h)
+        accept(newer, number(7), at: key, in: &h)
+        h.append(FigureAnnotationOps.statusOnlyRevert(annotationId: guarded, stamp: h.stamp))
+        deleteRow(r2, in: &h)
+        return (older, newer, guarded, pointer)
+    }
+
+    /// **A run of this checkpoint that stopped after its last cell change
+    /// left its notes; running it again finishes them** (D6): the cells
+    /// already stand as the checkpoint held them, so the re-run writes no
+    /// change, yet it counts the cells the earlier run wrote (its
+    /// checkpoint-stamped cell change and revive) as written — the older
+    /// stranded note is reverted and the guarded one returns accepted, each
+    /// status only, as the whole run would have done.
+    func test_aReRunCountsTheCellsAnEarlierRunOfTheSameCheckpointWrote() throws {
+        var (h, key) = table()
+        let (older, newer, guarded, pointer) = try strandedPairAndReturningGuarded(&h, key)
+        let (_, whole) = plan(h, to: pointer)
+        XCTAssertEqual(whole.statusLines, [.init(kind: .claudeAccept, annotationId: guarded),
+                                           .init(kind: .claudeAcceptRevert, annotationId: older)], "premise")
+        XCTAssertEqual(whole.notes, FigureRestoreNotes(reopened: [newer, older], reaccepted: [guarded]), "premise")
+        land(whole, lines: 0, in: &h)
+
+        let (changes, again) = plan(h, to: pointer)
+
+        XCTAssertEqual(changes, [], "premise: the cells stand as the checkpoint held them")
+        XCTAssertEqual(again.statusLines, whole.statusLines)
+        XCTAssertEqual(again.notes, FigureRestoreNotes(reopened: [older], reaccepted: [guarded]))
+        XCTAssertTrue(again.answersANote)
+
+        // Finished: a third run finds nothing left.
+        land(again, in: &h)
+        let (_, third) = plan(h, to: pointer)
+        XCTAssertEqual(third.statusLines, [])
+        XCTAssertEqual(third.notes, FigureRestoreNotes())
+    }
+
+    /// **Another checkpoint's writes are not this run's** (D6): the same
+    /// stopped run, re-planned for a different checkpoint over the same
+    /// pointer, counts no cell as written, so the notes keep their status
+    /// (R-A).
+    func test_aWriteStampedWithAnotherCheckpointIsNotCounted() throws {
+        var (h, key) = table()
+        let (_, _, _, pointer) = try strandedPairAndReturningGuarded(&h, key)
+        let (_, whole) = plan(h, to: pointer)
+        land(whole, lines: 0, in: &h)
+
+        let (_, other) = plan(h, to: pointer, checkpoint: "cp-2")
+
+        XCTAssertEqual(other.statusLines, [])
+        XCTAssertEqual(other.notes, FigureRestoreNotes())
+    }
+
+    /// **A cell typed back to the checkpoint's value by hand is not counted**
+    /// (R-A, D6): it carries no stamp, so the note on it keeps its status.
+    func test_aCellTypedBackByHandIsNotCounted() throws {
+        var (h, key) = table()
+        let id = try suggest(number(42), at: key, in: &h)
+        let pointer = h.pointer
+        accept(id, number(42), at: key, in: &h)
+        h.set(key, text("old"))
+
+        let (changes, plan) = plan(h, to: pointer)
+
+        XCTAssertEqual(changes, [], "premise: the cell already holds the checkpoint's value")
+        XCTAssertEqual(plan.statusLines, [])
+        XCTAssertEqual(plan.notes, FigureRestoreNotes())
+    }
+
+    /// **A note whose cell an earlier run wrote to its OWN accepted content
+    /// keeps its status** (Goal 1): 42 typed by hand, checkpoint, the old→42
+    /// suggestion accepted, a hand edit to 7, a run that wrote 42 back and
+    /// stopped — the re-run counts 42 as written and leaves the note
+    /// accepted, no line.
+    func test_aCellAnEarlierRunWroteToTheNotesOwnValueKeepsItsStatus() throws {
+        var (h, key) = table()
+        let id = try suggest(number(42), at: key, in: &h)
+        h.set(key, number(42))
+        let pointer = h.pointer
+        accept(id, number(42), at: key, in: &h)
+        h.set(key, number(7))
+        let (_, whole) = plan(h, to: pointer)
+        land(whole, lines: 0, in: &h)
+
+        XCTAssertEqual(FigureRestoreNotePlan.writtenByAnEarlierRun(
+            of: Self.checkpoint, ops: h.ops, table: h.state.table, after: pointer),
+            [key: number(42).content], "premise: the earlier run's write is counted")
+        let (_, plan) = plan(h, to: pointer)
+        XCTAssertEqual(plan.statusLines, [])
+        XCTAssertEqual(plan.notes, FigureRestoreNotes())
+    }
+
+    /// **Only the cell's latest write counts, and only while the cell holds
+    /// it** (D6): a stamped write the writer has since typed over is not
+    /// counted, even once they type the same value back by hand; a stamped
+    /// revive counts each live cell of its row at the value its slice put
+    /// back, an empty one as empty.
+    func test_theEarlierRunsWritesAreTheLatestWritesTheCellStillHolds() throws {
+        var (h, key) = table()
+        h.emit(.figureStructure, FigureOpPayload(structure: .insertRow(r2, after: r1)))
+        let c2 = ColumnID("c2aaaaaa")
+        h.emit(.figureStructure, FigureOpPayload(structure: .insertColumn(c2, after: c1)))
+        let second = CellKey(row: r2, column: c1), empty = CellKey(row: r2, column: c2)
+        h.set(second, number(5))
+        let pointer = h.pointer
+        h.set(key, number(1))
+        deleteRow(r2, in: &h)
+        let (_, whole) = plan(h, to: pointer)
+        land(whole, in: &h)
+
+        XCTAssertEqual(FigureRestoreNotePlan.writtenByAnEarlierRun(
+            of: Self.checkpoint, ops: h.ops, table: h.state.table, after: pointer),
+            [key: text("old").content, second: number(5).content, empty: nil])
+
+        h.set(key, text("hand"))
+        h.set(key, text("old"))
+        XCTAssertEqual(FigureRestoreNotePlan.writtenByAnEarlierRun(
+            of: Self.checkpoint, ops: h.ops, table: h.state.table, after: pointer),
+            [second: number(5).content, empty: nil], "typed over, then typed back by hand")
+        XCTAssertEqual(FigureRestoreNotePlan.writtenByAnEarlierRun(
+            of: "cp-2", ops: h.ops, table: h.state.table, after: pointer), [:])
     }
 }

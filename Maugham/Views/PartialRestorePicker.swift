@@ -455,7 +455,7 @@ struct PartialRestorePicker: View {
             let preview: FigureRestoreNotes?
             do {
                 preview = try await documentStore.withFigureHost(record.id) {
-                    await $0.restoreNotesPreview(through: pointer)
+                    await $0.restoreNotesPreview(checkpoint.checkpointId, through: pointer)
                 }
             } catch {
                 // A figure that will not load counts nothing; its revert
