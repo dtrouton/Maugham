@@ -400,6 +400,10 @@ struct FigureInspector: View {
                     usedInSection(row)
                     Divider()
                     researchSection
+                    if let snapshot = snapshotChange {
+                        Divider()
+                        snapshotSection(row, snapshot)
+                    }
                     if !model.translations.isEmpty {
                         Divider()
                         translationsSection(row)
@@ -542,6 +546,63 @@ struct FigureInspector: View {
                 Button("Compare\u{2026}") { showsCompare = true }
             }
         }
+    }
+
+    /// **The snapshot's own source changed** (RULING-66), as the tree's
+    /// cards say it (never read in this body): whether its Research item is
+    /// still there to refresh from. Nil while it has not changed.
+    struct SnapshotChange: Equatable {
+        let sourceInResearch: Bool
+    }
+
+    private var snapshotChange: SnapshotChange? {
+        guard let cards = figureTree?.figureCards, let card = cards.model(forFigureId: figureId),
+              card.kind != .parked, card.sourceChanged else { return nil }
+        return SnapshotChange(sourceInResearch: !cards.sourceGone(figureId: figureId))
+    }
+
+    /// The changed-source line, and Refresh from Source and Keep This Copy
+    /// under it where this Mac may edit the figure; otherwise the refusal.
+    @ViewBuilder
+    private func snapshotSection(_ row: FigureListing.Row, _ change: SnapshotChange) -> some View {
+        let mayEdit = actions.mayEdit(figureId)
+        let refusal = Self.snapshotRefusal(kind: row.kind, mayEdit: mayEdit, reach: actions.gridReach(figureId),
+                                           readThrough: actions.readThroughRefusal(of: figureId))
+        VStack(alignment: .leading, spacing: 4) {
+            Text(change.sourceInResearch ? Self.sourceChangedLine : Self.sourceGoneLine)
+                .fixedSize(horizontal: false, vertical: true)
+            if mayEdit {
+                HStack(spacing: 6) {
+                    if change.sourceInResearch {
+                        Button(ResolveFigureSourceRow.refreshTitle) {
+                            model.message = nil
+                            actions.refreshSnapshot(figureId, title: row.caption.isEmpty ? row.name : row.caption)
+                        }
+                    }
+                    Button(ResolveFigureSourceRow.keepTitle) {
+                        model.message = nil
+                        actions.keepSnapshot(figureId)
+                    }
+                }
+                .disabled(refusal == FigureActions.openTheTableFirst)
+            }
+            if let refusal {
+                Text(refusal).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    static let sourceChangedLine = "The Research item this figure was copied from has changed."
+    static let sourceGoneLine = "The Research item this figure was copied from is gone."
+
+    /// **Why Refresh from Source and Keep This Copy cannot act now**, nil
+    /// when they can (RULING-66): `refusal(mayEdit:reach:readThrough:)`. A
+    /// table's act on this window's grid; a picture's on its host, so where
+    /// a grid is open does not matter to it.
+    static func snapshotRefusal(kind: FigureKind, mayEdit: Bool, reach: FigureActions.GridReach,
+                                readThrough: ReadThroughRefusal?) -> String? {
+        refusal(mayEdit: mayEdit, reach: kind == .table ? reach : .here, readThrough: readThrough)
     }
 
     @ViewBuilder

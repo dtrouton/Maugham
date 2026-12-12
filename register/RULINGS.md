@@ -3,7 +3,7 @@
 **GENERATED from `register/01-claims-ledger.json` (`_meta.rulings`). Do not hand-edit.**
 Regenerate with `python3 register/scripts/23-generate-rulings.py` after any ruling change.
 
-72 rulings, 4 principles.
+73 rulings, 4 principles.
 
 Every ruling carries its **BASIS** — the reason it was made. The basis is load-bearing:
 applying a ruling to a new case means re-checking the basis, not pattern-matching the
@@ -698,6 +698,19 @@ This is the line between R11 and R18, which was previously undrawn — I had bee
 
 *amended:* 2026-11-30, Denver, in conversation: delete and move-out are covered too (the whole-branch review's I3: a reviewer's Mac could delete a chapter's note, and the assistant's move_research_item could take it out of the chapter). Before the amendment the statement read: 'Rewriting a chapter's Research note text asks the owning chapter's posture. In a narrowed book a reviewer, or their assistant, can read another author's chapter research but not rewrite it, on every route: the editor, update_note, a promotion Rewrite, and every other write through the note door. This is the rule moves and links of research already follow.'
 
+### RULING-66 — a snapshot whose source moved on: the writer refreshes or keeps it (spec F3's "refresh?" note)  `RULED`
+
+> A figure made from a Research item that says its source changed offers two answers, on its To resolve item and in the figure inspector. Refresh from Source re-copies the Research table (or picture) into the figure, recorded in its history and undoable. Keep This Copy records that the writer has seen the change, in the figure's history: the "changed" mark clears until the source changes again. Both ask the figure's own door, like its other writer verbs.
+
+*basis:* Denver, 2026-11-30, in conversation
+
+*applied:*
+  - **D2_the_shape** — The agent's application, awaiting Denver's confirmation: "source seen" is an additive `source_seen` field on a `figure_settings` op whose `settings` is absent, so there is no schema bump and no paired release. An older build decodes the line, refuses a `figure_settings` with no `settings`, drops it with a diagnostic and keeps showing the old "changed" mark: the mark is stale there, no words are lost and nothing is re-saved. A new setting word (an older build quarantines the whole line) and a new op kind (a schema bump that shuts out older Macs and every shipped phone) were weighed and rejected.
+  - **D3_the_reach** — The agent's application, awaiting Denver's confirmation: a table figure made from a Research table re-copies the table, keeping the ids of rows and columns that match so the notes and translations on them stay anchored; an image figure made from a Research picture or PDF re-copies the picture; a source that is gone offers Keep This Copy only.
+  - **where_it_acts** — The agent's application, awaiting Denver's confirmation: on a table the two answers act through the table open in this window (as Refresh from Research does), so with no table open they say "Open the table to import or refresh it."; on a picture they act through the figure's host on the window's own undo.
+
+*mechanism note:* FigureSourceSeen and FigureOpPayload.sourceSeen (Core); FigureDeriver.fold sets FigureState.sourceSeen on a figure with a source; FigureSource.hasChanged(currentHash:seen:) is the one rule (tripwire 19); FigureInverse swaps the hashes; FigureReturnDiff.applied simulates it; FigureRestoreDiff.changes puts it back. FigureDocument.keepThisCopy and refreshFromSource, each behind requireWritable (.editFigure), counted by tripwire 52. #157 G1; hardening batch A Task 7.
+
 ### RULING-67 — a departure takes its paragraph (RULING-24's and RULING-20's family)  `RULED`
 
 > A paragraph that leaves an open chapter because its lines are no longer trusted (a revocation, a retirement, a registry Restore) leaves even where this writer typed in it during or just before that change, and the answer is the same whichever came first. The writer's typing stays in the chapter's history. Typing in a paragraph another device merely deleted is still kept (RULING-20).
@@ -865,6 +878,7 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-63** `test` — ResearchMoverOutsideResearchTests missing-row, partway-failure and restore-refusal pins + TrashCharacterization moveToTrash no-folder pins
 - **RULING-64** `test` — AutosaveOffMainTests.test_anAutosaveCutBetweenTheMirrorAndTheWriteLeavesNoDivergedBackup + LoadDivergenceSnapshotTests.test_anOutsideEditBesideAPendingFileIsStillBackedUpOnce
 - **RULING-65** `tripwire+test` — TripwireGrepTests.test_rewritingAChaptersResearchAsksItsPostureAtTheNamedPlaces (+ planted control) + ResearchPostureTests + PostureTests.test_editResearchAnswersAsRestructureUnderEveryPosture (core)
+- **RULING-66** `test+tripwire` — FigureSourceSeenTests (core: the older build's reading, the rule, fold, inverse, simulation, restore) + FigureSourceRefreshTests (Keep, Refresh, a picture, a gone source, the door) + ResolveFigureSourceTests.test_aChangedSnapshotOffersRefreshAndKeepOnlyWhereTheyCanAct + TripwireGrepTests figure mutator census (keepThisCopy, refreshFromSource)
 - **RULING-67** `test` — DocumentStoreAdmissionTests.test_aRevokedParagraphTypedInJustBeforeTheRevocationLeaves + test_aRevokedParagraphTypedInDuringTheRevocationsReReadLeaves + ParagraphMembershipTests.test_aMarkedCreationNotHandedLeavesThoughTypedIn + test_anOldCreationNotHandedLeavesThoughTypedIn (core, step 2's trusted creation)
 - **RULING-68** `test` — ParagraphMembershipTests.test_typingTheDeleterNeverSawBringsItBack (core) + ParagraphOrderTests.test_writtenTypingInAParagraphThePeerDeletedComesBack + MergeTypingTests.test_load_typingAwayAParagraphTheMergeChangedKeepsIt
 - **RULING-69** `test` — UnexplainedLossTests (judge: what explains an absence, and what does not) + UnexplainedLossNetTests (a planted fault through a real Document at the merge and at the adoption; a control; the session's wiring) + ToldNotSilentPropertyTests (every generated shape records nothing, and the net judged and explained a non-zero count) + UnexplainedLossSurfaceTests (the row, Show, Restore, Dismiss, the quiet line) + ReplacedVersionTests / PossibleDuplicateNotesTests (the told half) (M9-OL-032, M9-OL-038, M9-OL-039, M9-OL-040).

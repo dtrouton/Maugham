@@ -586,7 +586,7 @@ extension DocumentStore {
                 pinChanged.insert(id)
             }
         }
-        let sourceChanged = await snapshotSourcesChanged(states, research: manifest.research)
+        let snapshots = await snapshotSourcesChanged(states, research: manifest.research)
         var labels: [String: [CellKey: String]] = [:]
         if let language {
             labels = await Self.reviewLabels(language: language, records: records, states: states,
@@ -594,7 +594,8 @@ extension DocumentStore {
         }
         guard presenter != nil else { return nil }
         return FigureCardInputs(records: records, states: states, workbook: assembled.workbook,
-                                pinChanged: pinChanged, sourceChanged: sourceChanged, locale: locale,
+                                pinChanged: pinChanged, sourceChanged: snapshots.changed,
+                                sourceGone: snapshots.gone, locale: locale,
                                 openCellNotes: openCellNotes, language: language, labels: labels)
     }
 
@@ -704,7 +705,7 @@ extension DocumentStore {
             let status = FigurePins.status(of: state, sources: sources)
             if !status.isEmpty { pinStatus[id] = status }
         }
-        let sourceChanged = await snapshotSourcesChanged(states, research: manifest.research)
+        let sourceChanged = await snapshotSourcesChanged(states, research: manifest.research).changed
         let parked = assembled.parked.union(states.compactMap { $0.value.parked == nil ? nil : $0.key })
         return PublishFigures(
             records: records, states: states, workbook: assembled.workbook,
@@ -738,15 +739,18 @@ extension DocumentStore {
     /// (`FigureState.source`), its item found by id in `research` and its
     /// file hashed off the main actor now — each file once, and only when its
     /// size or modification date moved (`snapshotSourceHashes`) — and asked of
-    /// `FigureSource.hasChanged(currentHash:)`. An item that is gone, has no
-    /// file, or whose file will not read is changed.
+    /// `FigureSource.hasChanged(currentHash:seen:)` with the figure's seen
+    /// source change (RULING-66). An item that is gone, has no file, or whose
+    /// file will not read is changed until the writer keeps the copy, and is
+    /// named in `gone`: a source Refresh cannot read.
     private func snapshotSourcesChanged(
         _ states: [String: FigureState], research: [ResearchItem]
-    ) async -> Set<String> {
-        guard let projectStore else { return [] }
+    ) async -> (changed: Set<String>, gone: Set<String>) {
+        guard let projectStore else { return ([], []) }
         var hashes: [String: String?] = [:]
         var memo: [String: SnapshotSourceHash] = [:]
         var changed = Set<String>()
+        var gone = Set<String>()
         for (id, state) in states where state.parked == nil {
             guard let source = state.source else { continue }
             var current: String?
@@ -769,10 +773,11 @@ extension DocumentStore {
                     hashes[file.path] = current
                 }
             }
-            if source.hasChanged(currentHash: current) { changed.insert(id) }
+            if current == nil { gone.insert(id) }
+            if source.hasChanged(currentHash: current, seen: state.sourceSeen) { changed.insert(id) }
         }
         snapshotSourceHashes = memo
-        return changed
+        return (changed, gone)
     }
 
     // MARK: - Rendering
@@ -875,8 +880,11 @@ struct FigureCardInputs {
     /// The figures holding a pin whose source has changed (`PinStatus.sourceChanged`).
     var pinChanged: Set<String>
     /// The figures whose own Research source has changed or is gone
-    /// (`FigureSource.hasChanged(currentHash:)`).
+    /// (`FigureSource.hasChanged(currentHash:seen:)`).
     var sourceChanged: Set<String> = []
+    /// The figures made from a Research item that is gone, or whose file will
+    /// not read: Refresh from Source has nothing to read (RULING-66).
+    var sourceGone: Set<String> = []
     var locale: TableLocale
     /// Each figure's open live cell notes — an open host's projection, else
     /// `FigureCache.cellNotes` (judged) — for the cards' dots and the in-place

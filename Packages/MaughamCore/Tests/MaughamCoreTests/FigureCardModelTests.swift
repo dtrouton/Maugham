@@ -157,9 +157,9 @@ final class FigureCardModelTests: XCTestCase {
     /// source's own — the file's hash now against the one taken, a missing file changed.
     func test_aSnapshotSourceIsChangedWhenItsHashMovesOrItIsGone() {
         let source = FigureSource(researchItemId: "i", path: "research/a.csv", contentHash: "h1")
-        XCTAssertFalse(source.hasChanged(currentHash: "h1"), "untouched")
-        XCTAssertTrue(source.hasChanged(currentHash: "h2"), "edited")
-        XCTAssertTrue(source.hasChanged(currentHash: nil), "deleted")
+        XCTAssertFalse(source.hasChanged(currentHash: "h1", seen: nil), "untouched")
+        XCTAssertTrue(source.hasChanged(currentHash: "h2", seen: nil), "edited")
+        XCTAssertTrue(source.hasChanged(currentHash: nil, seen: nil), "deleted")
     }
 
     /// The card carries the snapshot flag, a picture's placeholder too, and the banner

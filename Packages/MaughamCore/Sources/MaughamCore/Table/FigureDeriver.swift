@@ -36,6 +36,11 @@ public struct FigureState: Equatable, Sendable {
     /// The Research item the first `figureCreate` was made from, when it was
     /// (*Use in document*, spec §4.1).
     public var source: FigureSource?
+    /// **The source change the writer last saw** (RULING-66): the latest
+    /// `figureSettings` line carrying `sourceSeen`, folded only onto a figure
+    /// made from a Research item; nil when none. What
+    /// `FigureSource.hasChanged(currentHash:seen:)` reads.
+    public var sourceSeen: FigureSourceSeen?
     /// One line per op that could not apply, naming its op id. The op stays in
     /// the log; only the view drops it.
     public var diagnostics: [String]
@@ -123,6 +128,10 @@ public struct FigureState: Equatable, Sendable {
 /// - **A column width has a ceiling** (#157 G8): a `columnWidth`, and a
 ///   column revive's width, fold at most `FigureTable.maxColumnWidth`; a
 ///   non-finite one folds as the automatic width, diagnosed.
+/// - **A source seen** (RULING-66): a `figureSettings` carrying `sourceSeen`
+///   sets `FigureState.sourceSeen` on a figure made from Research (one with
+///   a `source`), and is dropped on any other. It is content: parked folds
+///   nothing.
 /// - **An accepted suggestion writes its cell**: a `claudeAccept` carrying
 ///   `Op.figure`, and the `claudeAcceptRevert` that undoes it, fold as the
 ///   cell set their payload is (`FigureOpPayload.foldKind`), so the table
@@ -255,18 +264,25 @@ public enum FigureDeriver {
             }
 
         case .figureSettings:
-            guard let change = p.settings else { return }
-            switch change {
-            case .headerRows(let rows, _):
-                state.table.headerRows = rows
-            case .totalRow(let total, _):
-                state.table.hasTotalRow = total
-            case .columnWidth(let column, let width, _):
-                guard state.table.columnIndex(of: column) != nil else {
-                    return drop("column width on a deleted column \(column.raw)")
-                }
-                state.table.columnWidths[column] = foldedWidth(width, note)
+            // The writer's seen source change (RULING-66) belongs to a figure
+            // made from Research; on any other it is dropped.
+            if p.sourceSeen != nil, state.source == nil {
+                return drop("a source seen on a figure made from no Research item, not applied")
             }
+            if let change = p.settings {
+                switch change {
+                case .headerRows(let rows, _):
+                    state.table.headerRows = rows
+                case .totalRow(let total, _):
+                    state.table.hasTotalRow = total
+                case .columnWidth(let column, let width, _):
+                    guard state.table.columnIndex(of: column) != nil else {
+                        return drop("column width on a deleted column \(column.raw)")
+                    }
+                    state.table.columnWidths[column] = foldedWidth(width, note)
+                }
+            }
+            if let seen = p.sourceSeen { state.sourceSeen = seen }
 
         case .figureImageSet:
             state.image = p.image

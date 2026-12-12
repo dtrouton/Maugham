@@ -1392,6 +1392,57 @@ final class FigureGridController: FigureGridDataSource, FigureGridViewDelegate, 
         return writes
     }
 
+    // MARK: A changed snapshot (RULING-66, #157 G1)
+
+    /// **Refresh from Source** through the grid open on a table figure: the
+    /// source read (`reading`, handed the figure's `FigureSource`), then the
+    /// host's `refreshFromSource` — one step on THIS grid's stack, in turn
+    /// behind every write asked before it, as Refresh from Research is. An
+    /// open edit is committed first; a read-only grid answers with its
+    /// reason. Answers the write, nil when nothing was asked.
+    @discardableResult
+    func refreshSnapshotFromSource(
+        reading: @escaping @MainActor (FigureSource) async throws -> FigureSourceRead
+    ) -> Task<Void, Never>? {
+        syncFromHost()
+        if let reason = mode.readOnlyReason {
+            answer(reason)
+            return nil
+        }
+        guard let figure = host as? FigureDocument, !isFolded, commitOpenEdit() else { return nil }
+        enqueue { [gridUndo] in
+            guard let source = figure.state.source else {
+                throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+            }
+            let read = try await reading(source)
+            try await figure.refreshFromSource(read, undoManager: gridUndo)
+        }
+        return writes
+    }
+
+    /// **Keep This Copy** through the grid open on a table figure: the
+    /// source's hash now (`currentHash`, handed the figure's source), then
+    /// the host's `keepThisCopy`, one step on this grid's stack.
+    @discardableResult
+    func keepSnapshotCopy(
+        currentHash: @escaping @MainActor (FigureSource) async -> String?
+    ) -> Task<Void, Never>? {
+        syncFromHost()
+        if let reason = mode.readOnlyReason {
+            answer(reason)
+            return nil
+        }
+        guard let figure = host as? FigureDocument, !isFolded, commitOpenEdit() else { return nil }
+        enqueue { [gridUndo] in
+            guard let source = figure.state.source else {
+                throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+            }
+            let hash = await currentHash(source)
+            try await figure.keepThisCopy(currentHash: hash, undoManager: gridUndo)
+        }
+        return writes
+    }
+
     // MARK: Import from CSV (plan 7d Task 4)
 
     /// Shows the open panel and answers the chosen file (nil: cancelled). A

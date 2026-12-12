@@ -253,7 +253,8 @@ extension BinderTreeSectionsState {
         // The changed sources To resolve lists and the tree marks: before the
         // drawn-rows guard, since a line moving places their items anew.
         let changes = ResolveFigureChange.of(listing: figureListingRows,
-                                             card: figureCards.model(forFigureId:))
+                                             card: figureCards.model(forFigureId:),
+                                             sourceGone: figureCards.sourceGone(figureId:))
         if changes != figureSourceChanges { figureSourceChanges = changes }
         let next = FigureTreeRow.build(listing: figureListingRows,
                                        card: figureCards.model(forFigureId:))

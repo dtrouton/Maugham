@@ -246,6 +246,80 @@ struct FigureActions {
         gridHere(figureId, sayingNone: false)?.refreshPinsFromResearch()
     }
 
+    // MARK: A changed snapshot (RULING-66, #157 G1)
+
+    /// **Refresh from Source**: the figure re-copied from the Research item
+    /// it was made from (`ProjectStore.readFigureSourceToRefresh`, whose
+    /// refusals name the figure as `title`). A table acts through this
+    /// window's grid on it, one step on that grid's stack, as `refreshPins`
+    /// does (none open: `openTheTableFirst`; another window's: that window
+    /// comes front); a picture through the figure's host, on the window's
+    /// stack. Answers the work, nil when nothing was asked.
+    @discardableResult
+    func refreshSnapshot(_ figureId: String, title: String) -> Task<Void, Never>? {
+        let store = store
+        let reading: @MainActor (FigureSource) async throws -> FigureSourceRead = { source in
+            try await store.readFigureSourceToRefresh(source, figureTitle: title)
+        }
+        switch kind(of: figureId) {
+        case .table?:
+            return gridHere(figureId, sayingNone: true)?.refreshSnapshotFromSource(reading: reading)
+        case .image?:
+            let undoManager = window?.undoManager
+            return run {
+                let host = try await self.pictureHost(figureId)
+                guard let source = host.state.source else {
+                    throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+                }
+                try await host.refreshFromSource(try await reading(source), undoManager: undoManager)
+            }
+        case .unknown?, nil:
+            return nil
+        }
+    }
+
+    /// **Keep This Copy**: the writer has seen the source change and keeps
+    /// the figure as it is; the "changed" mark clears until the source
+    /// changes again. Acts where Refresh from Source does.
+    @discardableResult
+    func keepSnapshot(_ figureId: String) -> Task<Void, Never>? {
+        let store = store
+        let currentHash: @MainActor (FigureSource) async -> String? = { source in
+            await store.snapshotSourceHashNow(source)
+        }
+        switch kind(of: figureId) {
+        case .table?:
+            return gridHere(figureId, sayingNone: true)?.keepSnapshotCopy(currentHash: currentHash)
+        case .image?:
+            let undoManager = window?.undoManager
+            return run {
+                let host = try await self.pictureHost(figureId)
+                guard let source = host.state.source else {
+                    throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+                }
+                try await host.keepThisCopy(currentHash: await currentHash(source), undoManager: undoManager)
+            }
+        case .unknown?, nil:
+            return nil
+        }
+    }
+
+    /// The registry's kind for `figureId`.
+    private func kind(of figureId: String) -> FigureKind? {
+        store.manifest.figures?.first(where: { $0.id == figureId })?.kind
+    }
+
+    /// An image figure's host, held open by this window
+    /// (`DocumentStore.openFigure`: the open one, else one loaded and kept),
+    /// so the step registered on the window's stack has a host to undo
+    /// through.
+    private func pictureHost(_ figureId: String) async throws -> FigureDocument {
+        guard let documentStore = store.documentStore else {
+            throw FigureEditInvalid(reason: "a picture is replaced only in a window that holds the figure")
+        }
+        return try await documentStore.openFigure(figureId: figureId)
+    }
+
     // MARK: From Research (report plan 8b Task 4)
 
     /// **What a Research item offers toward the Figures section**: *Use in

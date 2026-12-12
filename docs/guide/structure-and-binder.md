@@ -102,7 +102,7 @@ Once a project has a figure (a table or an image made with Insert), a **Figures*
 - **Lines still pointing into Research.** A figure line written by hand, or by an older version, that points at a file in `research/` is listed too, tagged **in Research**. Right-click it for **Move into Figures**, which makes a figure of the file and points the line at it. **Show in Text** takes you to the line.
 - **Right-click a figure** for **Open in Window**, **Send to Research** and **Rename**. In a read-only share, in a chapter in read-through, or where this Mac may not change figures, only Open in Window is offered.
 
-A figure whose Research source moved on also appears in [To resolve](right-column.md#to-resolve-1): *Table 2's source data changed*, with **Compare…** and **Open**.
+A figure whose Research source moved on also appears in [To resolve](right-column.md#to-resolve-1): *Table 2's source data changed*, with **Compare…** and **Open**. A figure made with **Use in Document** also offers **Refresh from Source**, which copies the Research item in again, and **Keep This Copy**, which leaves the figure as it is and clears the mark until the source changes again; each is one step on undo, and the figure's details offer the same two. A source that is gone offers Keep This Copy only. On a table, both need the table open.
 
 ### Wiki links
 

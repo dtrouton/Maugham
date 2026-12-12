@@ -12942,7 +12942,7 @@ final class TripwireGrepTests: XCTestCase {
         "useInDocument(", "parkInResearch(", "sendToResearch(",
         "resumeFromResearch(", "bringBack(", "refreshPins(", "restoreToCheckpoint(",
         "setCells(", "sortRows(", "applyChanges(", "retargetFigureLine(",
-        "acceptSuggestion(",
+        "acceptSuggestion(", "keepThisCopy(", "refreshFromSource(",
         // The lines answering the notes a checkpoint revert moves the text
         // under (#128 item 2, RULING-57): built in the op-log layer, counted
         // where appended.
@@ -12972,6 +12972,9 @@ final class TripwireGrepTests: XCTestCase {
         "refreshPins(", "restoreToCheckpoint(",
         "setCells(", "sortRows(", "applyChanges(",
         "acceptSuggestion(",
+        // A changed snapshot's two answers (RULING-66): each opens with
+        // `requireWritable` (`.editFigure`).
+        "keepThisCopy(", "refreshFromSource(",
     ]
 
     /// `text` with every comment and string literal blanked to spaces, its
@@ -13443,7 +13446,13 @@ final class TripwireGrepTests: XCTestCase {
             "refreshPins(": 1,
             // A batch's redo re-enters its verb, behind its own door (report
             // plan 7c Task 1; `applyChanges`, plan 7d Task 2).
-            "setCells(": 1, "sortRows(": 1, "applyChanges(": 1,
+            "setCells(": 1, "sortRows(": 1, "applyChanges(": 2,
+            // A changed snapshot (RULING-66): Refresh from Source writes a
+            // table's changes through `applyChanges`, its own door asked
+            // first; a picture's redo refreshes again, and a picture already
+            // the source's records only the seen line through
+            // `keepThisCopy`, as does Keep's redo — each behind its own door.
+            "refreshFromSource(": 1, "keepThisCopy(": 2,
         ],
         // A rename's picture: `renameImageFile` through the figure's host,
         // after `renameFigure` asked every door (report plan 6b Task 5).
@@ -13484,6 +13493,10 @@ final class TripwireGrepTests: XCTestCase {
             "setHeaderRows(": 1, "setTotalRow(": 1, "setColumnWidth(": 1, "renameFigure(": 1,
             "applyChanges(": 1, "moveRow(": 2, "moveColumn(": 2, "sortRows(": 1, "sendToResearch(": 1,
             "refreshPins(": 1,
+            // To resolve's and the inspector's Refresh from Source and Keep
+            // This Copy on a table (RULING-66): through the grid open on the
+            // figure, its host's door asked, one step on `gridUndo`.
+            "refreshFromSource(": 1, "keepThisCopy(": 1,
         ],
         // The suggestion strip's Accept (report plan 9c-2 Task 6), the grid
         // controller's strip extension: one call (`enqueueAccept`), asked
@@ -13552,8 +13565,11 @@ final class TripwireGrepTests: XCTestCase {
         // `.writeText` door, and the Document's own stamp); both offered only
         // where `mayMove` asked the piece's posture and the window's refusal,
         // and asked again as the verb runs.
+        // A changed snapshot's picture (RULING-66): Refresh from Source and
+        // Keep This Copy through the figure's host, whose door each asks;
+        // offered only where `mayEdit` answers.
         "FigureActions.swift": ["sendToResearch(": 1, "renameFigure(": 1, "useInDocument(": 2, "bringBack(": 2,
-                                "retargetFigureLine(": 1],
+                                "retargetFigureLine(": 1, "refreshFromSource(": 1, "keepThisCopy(": 1],
         "FigureSection.swift": ["sendToResearch(": 2, "useInDocument(": 2],
         // NOT calls: `TreeDropIntent.Intent.useInDocument(researchId:)`'s
         // declaration and construction, and its match in the performer, which
@@ -13677,6 +13693,9 @@ final class TripwireGrepTests: XCTestCase {
         // `requireWritable` (`.editFigure`) and then `requireNoteDisposition`
         // (`.acceptOrReject`), one `claudeAccept` carrying the cell.
         "acceptSuggestion": "figure",
+        // A changed snapshot's answers (RULING-66): `requireWritable`
+        // (`.editFigure`), refused while parked; one ⌘Z each.
+        "keepThisCopy": "figure", "refreshFromSource": "figure",
     ]
 
     /// The names `root` guards with `rejectMutationIfNotWritable("…")` or
@@ -13916,6 +13935,8 @@ final class TripwireGrepTests: XCTestCase {
         try await host.sortRows(by: c, ascending: true, values: read, actionName: "Sort", undoManager: um)
         try await host.applyChanges(changes, expecting: s, actionName: "Paste", undoManager: um)
         try await host.acceptSuggestion(id: note, confirmChanged: false, undoManager: um)
+        try await host.keepThisCopy(currentHash: h, undoManager: um)
+        try await host.refreshFromSource(read, undoManager: um)
         let op = Op(opId: ULID.generate(), docId: figureId, at: Date(), device: device,
                     session: session, kind: kind, changes: [], figure: payload)
         """.write(to: tmp.appendingPathComponent("ASixthWayToWriteText.swift"),

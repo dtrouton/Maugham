@@ -1272,6 +1272,25 @@ public final class FigureDocument {
     /// written through its coordinated door.
     public func setImage(fromURL source: URL, undoManager: UndoManager? = nil) async throws {
         try await requireWritable("setImage")
+        _ = try await replacePicture(
+            fromURL: source, seen: nil, site: "setImage", actionName: "Replace Picture",
+            undoManager: undoManager,
+            again: { [weak undoManager] d, kept in try await d.setImage(fromURL: kept, undoManager: undoManager) })
+    }
+
+    /// **`setImage`'s body, and *Refresh from Source*'s for a picture**
+    /// (RULING-66, decision D3): the file replaced through the window's
+    /// coordinated door, then one `figureImageSet` — and, with `seen`, the
+    /// seen line after it, the two one ⌘Z (`registerFigureUndo`'s
+    /// `alongside:`). The door (`site`) is asked again after the file's
+    /// awaits, before anything is replaced. `again` is the redo's body,
+    /// handed the kept copy of the new picture. Answers false — writing
+    /// nothing — when the picture is the one the figure already shows.
+    private func replacePicture(
+        fromURL source: URL, seen: FigureSourceSeen?, site: StaticString, actionName: String,
+        undoManager: UndoManager?,
+        again: @escaping @MainActor (FigureDocument, URL) async throws -> Void
+    ) async throws -> Bool {
         guard state.kind == .image else {
             throw FigureEditInvalid(reason: "this figure is not an image")
         }
@@ -1308,7 +1327,16 @@ public final class FigureDocument {
             throw FigureEditInvalid(reason: "this figure's file name is not a file in figures/")
         }
         let hash = try await Task.detached { try FigureImageResolver.contentHash(of: copyable.url) }.value
-        guard hash != prior?.contentHash else { return }
+        guard hash != prior?.contentHash else { return false }
+        // The reads awaited: the door is asked again, and the figure must
+        // still show the picture this replaces, before anything changes.
+        try await requireWritable(site)
+        guard state.image == prior else {
+            throw FigureEditInvalid(reason: "the picture changed while the new one was being read")
+        }
+        if let seen, let source = state.source, source.answeredHash(seen: state.sourceSeen) != seen.priorContentHash {
+            throw FigureEditInvalid(reason: "the figure's source changed while the new picture was being read")
+        }
 
         // Both pictures kept before anything changes, so ⌘Z and redo can put
         // either back; the prior one only if it is still on disk.
@@ -1336,9 +1364,19 @@ public final class FigureDocument {
             try await documentStore.projectStore?.recordFigureImagePath(
                 figureId: figureId, path: "\(ProjectStore.figuresFolder)/\(filename)")
         }
+        // The seen line rides the picture's ⌘Z. One that fails to append
+        // leaves the picture's own step, and says so.
+        var alongside: [Op] = []
+        var seenFailure: Error?
+        if let seen, seen.contentHash != seen.priorContentHash {
+            do { alongside.append(try await commit(.figureSettings, FigureOpPayload(sourceSeen: seen))) } catch {
+                seenFailure = error
+            }
+        }
+        let wroteSeen = alongside.isEmpty ? nil : seen
         registerFigureUndo(
-            undoManager, actionName: "Replace Picture", forward: op,
-            stillAsWritten: { d in d.state.image == next },
+            undoManager, actionName: actionName, forward: op, alongside: alongside,
+            stillAsWritten: { d in d.state.image == next && (wroteSeen == nil || d.state.sourceSeen == wroteSeen) },
             restoring: { d in
                 guard let keptPrior, let store = d.documentStore else {
                     throw FigureEditInvalid(reason: "the replaced picture is no longer kept")
@@ -1348,10 +1386,12 @@ public final class FigureDocument {
             unrestoring: { d in
                 try await d.documentStore?.replaceFigureImage(at: destination, withCopyOf: keptNext)
             },
-            redo: { [weak undoManager] d in
+            redo: { d in
                 guard d.state.image == prior else { return d.decline(.drifted) }
-                await d.redoing { try await d.setImage(fromURL: keptNext, undoManager: undoManager) }
+                await d.redoing { try await again(d, keptNext) }
             })
+        if let seenFailure { throw seenFailure }
+        return true
     }
 
     /// **An image figure's picture takes a new file name** — its rename's
@@ -1513,6 +1553,101 @@ public final class FigureDocument {
                 })
         }
         if let failure { throw failure }
+    }
+
+    // MARK: - A changed snapshot (RULING-66, #157 G1)
+
+    /// **Keep This Copy** (RULING-66, decision D2): the writer has seen that
+    /// the Research item this figure was made from changed (or went), and
+    /// keeps the figure as it is. One `figureSettings` carrying `sourceSeen`
+    /// — `currentHash`, the source's hash now (nil: gone), over the hash the
+    /// copy answered to — so the "changed" mark clears until the source
+    /// changes again (`FigureSource.hasChanged(currentHash:seen:)`).
+    ///
+    /// - **This figure's door** (`.editFigure`, through `requireWritable`);
+    ///   refused while parked.
+    /// - Nothing is written when the copy already answers to `currentHash`.
+    /// - **One ⌘Z** (`registerFigureUndo`): the inverse swaps the hashes, so
+    ///   the mark comes back; its drift guard is `sourceSeen` as written.
+    ///   `actionName` is the step's name (a picture refreshed to the bytes
+    ///   it already shows records only this line, as Refresh from Source).
+    public func keepThisCopy(
+        currentHash: String?, actionName: String = "Keep This Copy", undoManager: UndoManager? = nil
+    ) async throws {
+        try await requireWritable("keepThisCopy")
+        guard let source = state.source else {
+            throw FigureEditInvalid(reason: "this figure was not made from a Research item")
+        }
+        let prior = source.answeredHash(seen: state.sourceSeen)
+        guard prior != currentHash else { return }
+        let seen = FigureSourceSeen(contentHash: currentHash, priorContentHash: prior)
+        let op = try await commit(.figureSettings, FigureOpPayload(sourceSeen: seen))
+        registerFigureUndo(
+            undoManager, actionName: actionName, forward: op,
+            stillAsWritten: { d in d.state.sourceSeen == seen },
+            redo: { [weak undoManager] d in
+                guard let source = d.state.source, source.answeredHash(seen: d.state.sourceSeen) == prior else {
+                    return d.decline(.drifted)
+                }
+                await d.redoing {
+                    try await d.keepThisCopy(currentHash: currentHash, actionName: actionName, undoManager: undoManager)
+                }
+            })
+    }
+
+    /// **Refresh from Source** (RULING-66, decision D3): the figure becomes
+    /// what its Research item reads as now (`read`, from
+    /// `ProjectStore.readFigureSourceToRefresh`), and the seen line records
+    /// the hash it was refreshed from, so the "changed" mark clears.
+    ///
+    /// - **A table**: the changes that make the figure's table the source's
+    ///   (`FigureReturnDiff.changes` with the figure as both base and
+    ///   current), so a row or column that matches keeps its id and the
+    ///   notes and translations on it stay anchored; the cells come out as
+    ///   *Use in Document* would make them now. The seen line rides the same
+    ///   visit (`applyChanges`): one door check, one ⌘Z for both.
+    /// - **A picture**: the picture replaced and the seen line, one ⌘Z
+    ///   (`replacePicture`); the same bytes again record the seen line alone.
+    /// - **This figure's door** (`.editFigure`), asked before and again
+    ///   after every await; refused while parked. A read of another item, or
+    ///   of another kind, is refused (`FigureEditInvalid`).
+    func refreshFromSource(_ read: FigureSourceRead, undoManager: UndoManager? = nil) async throws {
+        try await requireWritable("refreshFromSource")
+        guard let source = state.source, source.researchItemId == read.source.researchItemId else {
+            throw FigureEditInvalid(reason: "this figure was not made from that Research item")
+        }
+        let prior = source.answeredHash(seen: state.sourceSeen)
+        let seen = FigureSourceSeen(contentHash: read.source.contentHash, priorContentHash: prior)
+        let actionName = "Refresh from Source"
+        switch (state.kind, read.content) {
+        case (.table?, .table(let table)):
+            var used = Set(state.table.rowSlots.map(\.id.raw)).union(state.table.columnSlots.map(\.id.raw))
+            var changes = FigureReturnDiff.changes(
+                from: state, onto: state, to: table.read,
+                sidecar: table.sidecar, sidecarPositions: .copy,
+                names: table.names, problems: table.problems,
+                mintRow: { let id = TableID.mint(excluding: used); used.insert(id); return RowID(id) },
+                mintColumn: { let id = TableID.mint(excluding: used); used.insert(id); return ColumnID(id) }).ops
+            if prior != seen.contentHash {
+                changes.append(FigureReturnDiff.Change(kind: .figureSettings, payload: FigureOpPayload(sourceSeen: seen)))
+            }
+            guard !changes.isEmpty else { return }
+            try await applyChanges(changes, expecting: state, actionName: actionName, undoManager: undoManager)
+        case (.image?, .picture(let file)):
+            let wrote = try await replacePicture(
+                fromURL: file, seen: seen, site: "refreshFromSource", actionName: actionName,
+                undoManager: undoManager,
+                again: { [weak undoManager] d, kept in
+                    try await d.refreshFromSource(FigureSourceRead(source: read.source, content: .picture(kept)),
+                                                  undoManager: undoManager)
+                })
+            if !wrote {
+                try await keepThisCopy(currentHash: read.source.contentHash, actionName: actionName,
+                                       undoManager: undoManager)
+            }
+        default:
+            throw FigureEditInvalid(reason: "its source is no longer the kind of item this figure was made from")
+        }
     }
 
     /// **Bring this figure back from Research** (spec §4.2 "Coming back",

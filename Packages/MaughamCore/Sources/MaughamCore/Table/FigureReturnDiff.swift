@@ -174,7 +174,8 @@ public enum FigureReturnDiff {
     /// - a cell set's `prior` is the cell it lands on;
     /// - a delete's `removed` slice is what the row or column holds;
     /// - a move's `priorAfter` is the slot before it;
-    /// - a setting's prior is the table's;
+    /// - a setting's prior is the table's, and a seen source change's prior
+    ///   hash the one the copy answers to (RULING-66);
     /// - a pin set's `priorPin`, and a pin clear's pin, are held by the cell.
     public static func applied(
         _ changes: [Change], onto state: FigureState, noteCells: [String: NoteCell] = [:]
@@ -221,11 +222,17 @@ public enum FigureReturnDiff {
             default: return true
             }
         case .figureSettings:
+            // A seen source change (RULING-66) replaces the hash the copy
+            // answers to.
+            if let seen = p.sourceSeen {
+                guard let source = state.source,
+                      source.answeredHash(seen: state.sourceSeen) == seen.priorContentHash else { return false }
+            }
             switch p.settings {
             case let .headerRows(_, prior)?: return table.headerRows == prior
             case let .totalRow(_, prior)?: return table.hasTotalRow == prior
             case let .columnWidth(column, _, prior)?: return table.columnWidths[column] == prior
-            case nil: return false
+            case nil: return p.sourceSeen != nil
             }
         case .figurePinSet:
             guard let prior = p.priorPin, let key = p.cell else { return true }
