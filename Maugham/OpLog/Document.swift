@@ -861,13 +861,70 @@ public final class Document {
     /// detection) — see spec §2.4.3.
     private var _pendingPostEditCursor: Int? = nil
 
+    // MARK: The identity door's state (`Document+EditIdentity.swift`)
+
+    /// **The committed edits the editor reported since the last delivery**,
+    /// in order, each against the text before it (`CommittedEdit`). Plain
+    /// unobserved storage, like `_pendingPostEditCursor` (tripwires 3, 6).
+    /// - Created: `recordCommittedEdit(_:)` appends (Task 4 wires the editor;
+    ///   until then nothing does in production).
+    /// - Ended: the next `setFullText` consumes all of it, whatever the
+    ///   answer (`chooseIdentities` empties it before choosing), and a
+    ///   refused `setFullText` (a closed or read-only document) drops it.
+    ///   `noteTextChangedOutsideTheDoor()` drops it: a merge, a restore, an
+    ///   insert/delete/reorder, a suggestion's accept or a load replaced the
+    ///   page (and `applyExternalText` the editor's text), so edits reported
+    ///   against the old text are never applied to a later one.
+    /// - A flush or autosave leaves it alone (it changes no text). A crash
+    ///   loses it with the rest of memory; nothing is persisted.
+    @ObservationIgnored internal var _recordedEdits: [CommittedEdit] = []
+
+    /// **What earlier deliveries leave for later ones** (undo groups, cut
+    /// markers, a held emptied line, a burst's typed runs): the one
+    /// `ParagraphEditIdentity.Memory` of this document's editor buffer.
+    /// - Created: `init()` with the document; grown by every `choose` that
+    ///   succeeds.
+    /// - Ended (reseeded, everything dropped): by `choose` itself on any
+    ///   failure, then reseeded from the fallback's ids; by every fallback,
+    ///   `.noReport` included; by `noteTextChangedOutsideTheDoor()`, which
+    ///   `recomputeDisplayText()` calls whenever the page it renders is not
+    ///   the one the door left (load, every merge and `takeIn`,
+    ///   `applyRestore`, `insertParagraph`/`deleteParagraph`/`reorder`, a
+    ///   suggestion's accept and its revert) and the husk calls at `close()`;
+    ///   and at the door when `sequence` is not the order the door last
+    ///   left (`_identityBaselineOrder`), a change no render announced.
+    /// - A flush or autosave leaves it alone. `applyExternalText` follows a
+    ///   render, which already reseeded it, so an undo the text view still
+    ///   holds from before falls back as `.staleBaseline`. A crash loses it:
+    ///   the next session starts from `init()`.
+    @ObservationIgnored internal var _identityMemory = ParagraphEditIdentity.Memory()
+
+    /// The order the door last stood on: set by every `setFullText` and by
+    /// every reseed. A `sequence` that differs at the next delivery changed
+    /// outside the door with nothing announcing it, and the memory is
+    /// reseeded first. (An `Array ==` on the same buffer costs nothing.)
+    @ObservationIgnored internal var _identityBaselineOrder: [String] = []
+
+    /// **Test and diagnostic state: the last answer the door chose from
+    /// edits**, so a join's `absorbed` and a split's `split` are readable
+    /// (plan 2 records them; this plan acts on neither). Set by every
+    /// delivery `choose` answered; nil after a fallback and after
+    /// `noteTextChangedOutsideTheDoor()`. Never persisted; a crash, a merge
+    /// and `applyExternalText` leave nothing behind.
+    @ObservationIgnored internal var lastIdentityOutcome: ParagraphEditIdentity.Outcome?
+
+    /// **Where a fallback is counted** (`IdentityFallbackCounter`, by reason,
+    /// never words). `DocumentStore.register` hands it the session's
+    /// counter; with none, nothing is counted.
+    @ObservationIgnored internal var identityFallbackSink: (@MainActor (IdentityFallback.Reason) -> Void)?
+
     /// Per-instance memo of candidate shingle/bigram sets for the
     /// `RenderFilter.restorePairs` fuzzy-match tiers. Candidate paragraph texts
     /// are stable across keystrokes (only the edited paragraph changes), so
     /// caching their (pure) set computation by text value pays off across the
     /// keystroke stream. Semantics-identical to the uncached path — see
     /// `RenderFilter.ShingleSetCache`. Dropped on `close()`.
-    private let _shingleSetCache = RenderFilter.ShingleSetCache()
+    internal let _shingleSetCache = RenderFilter.ShingleSetCache()
 
     /// Pending orphan-annotation sweep carrying the *exact* paragraph ids
     /// observed disappearing since the last sweep. Replaces the older
@@ -1419,7 +1476,13 @@ public final class Document {
             // anchors live in the .md but never in `displayText`.
             rendered.append(RenderFilter.stripTaskAnchorsInline(text))
         }
+        // The page changed outside the identity door (a load, a merge, a
+        // restore, a primitive, an accept): the door's memory and any
+        // unconsumed edits describe another text. The one choke point for
+        // them all; an unchanged render keeps both.
+        let changedOutsideTheDoor = rendered != displayText || sequence != _identityBaselineOrder
         displayText = rendered
+        if changedOutsideTheDoor { noteTextChangedOutsideTheDoor() }
     }
 
     /// The opId of the newest op this Document has folded — the basis a stamped
@@ -1823,7 +1886,12 @@ public final class Document {
         // still-referenced zombie) must no-op rather than resurrect the husk
         // (which would parse `text` against empty prior state and re-populate
         // paragraphs). documentLog.error records the misuse.
-        if rejectMutationIfNotWritable("setFullText") { return }
+        if rejectMutationIfNotWritable("setFullText") {
+            // The editor's text and this page part here; what it reported
+            // describes a delivery that never landed.
+            _recordedEdits = []
+            return
+        }
         // Parse-once keystroke path (perf fix B). The prior stored state is
         // already in hand as `paragraphs`/`sequence` — the load path and this
         // method's own orphan-prune below enforce `paragraphs.keys ⊆ sequence`,
@@ -1858,17 +1926,15 @@ public final class Document {
         // .preservesHeldBlankLines`, the same question Bootstrap and
         // `Document.load` ask, so the same doc splits into the same ¶s on
         // every path.
-        let displayParsed = ParagraphParser.parse(
-            text,
-            preservesHeldBlankLines: DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines)
-        // `pairs` is exactly what `parse(restoreComments(...))` yielded before:
-        // ids in display order paired with the (anchor-free) display text.
-        let pairs = RenderFilter.restorePairs(
-            priorByIdStripped: priorByIdStripped,
-            storedOrder: sequence,
-            displayParsed: displayParsed,
-            cache: _shingleSetCache,
-            neverMinting: idsGivenText)
+        let heldBlanks = DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines
+        let displayParsed = ParagraphParser.parse(text, preservesHeldBlankLines: heldBlanks)
+        // `pairs`: ids in display order paired with the (anchor-free) display
+        // text. Chosen from the edits the editor reported when there are
+        // any; otherwise, and whenever they cannot be used, by the words
+        // (`RenderFilter.restorePairs`), a named and counted fallback.
+        let pairs = chooseIdentities(
+            for: text, displayParsed: displayParsed, priorByIdStripped: priorByIdStripped,
+            preservesHeldBlankLines: heldBlanks)
 
         // V2 task-anchor alignment (spec §2.4.1). Inputs:
         //   - priorById[id] is the *anchored* prior paragraph text.
@@ -1939,6 +2005,7 @@ public final class Document {
         }
         self.paragraphs = newParagraphs
         self.sequence = newSequence
+        _identityBaselineOrder = newSequence
 
         // Tickle the burst scheduler so the typing_burst op fires on
         // idle / max thresholds.
@@ -2793,6 +2860,7 @@ public final class Document {
         paragraphs = [:]
         sequence = []
         displayText = ""
+        noteTextChangedOutsideTheDoor()
         _opLogMirror = []
         invalidateRestoreStandingMemo()
         _annotationsCache = []

@@ -10,7 +10,7 @@ Every file in `Maugham/Stores/` appears once.
 - `ProjectSession.swift` — a project's stores and `claude` services, owned outside views: `open(url:)`, `attachWindow`/`detachWindow`, `close()`; the sole assigner of the store's live canvas model (`CanvasLiveSeamTests`).
 - `ProjectSessionRegistry.swift` — one `ProjectSession` per project, borrowed by every window (`acquire(_:as:)`, `release`, `shutdownAll()`; `quitClosers()`: ⌘Q waits, `QuitCoordinator`).
 - `ProjectStore.swift` — the façade's core types (`ProjectStoreError`, `StructureItemKind`), the `ProjectStore` class, `load`, word counts, `derivedCache`.
-- `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks (`presenterDidChangeSubitem`), the `Document` registry, manifest IO and adoption hand-off, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry (never hands back a closing or closed host), `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
+- `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks (`presenterDidChangeSubitem`), the `Document` registry, manifest IO and adoption hand-off, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry (never a closing or closed host), `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
 - `DocumentStore+Registry.swift` — `revoke(person:)`, `retire(device:)`, `claim(adopting:)`, `forgetPersonKey(person:)`, `settle`, `heldLines()`/`heldLinesByDevice()`, `highestOpIdApplied(fromPerson:)`, the silent-admission queue. Tripwires 41, 53.
 - `DocumentStore+ClosedHeldLines.swift` — held lines in documents nobody has open (`closedProvenance`, `sweepClosedProvenance`).
 - `DocumentStore+Figures.swift`, `DocumentStore+CellTranslations.swift` — figures in a window: `openFigure`, the presenter's figure pass, `renderFigures` over `assembledFigures()`, `pinSources(for:)`, the figure cache's trust drop, a table's cell translations; `withFigureHost` lends a host for one act, closed when the last loan ends unless kept.
@@ -57,6 +57,7 @@ Every file in `Maugham/Stores/` appears once.
 - `UIState.swift` — per-project UI state (.maugham/ui-state.json), `AuthorReaderChoice`.
 - `ReadThroughStore.swift` — the pieces in read-through on this Mac. Tripwires 17, 24.
 - `UnexplainedLossStore.swift` — the safety net's record (RULING-69). Tripwires 17, 24.
+- `IdentityFallbackCounter.swift` — identity fallbacks by reason, batched. Tripwires 17, 24.
 - `TrashStore.swift` — `<project>/.trash/` entries, `TrashSubject`, `sweep()`, `permanentlyDelete`.
 - `LetGoRecord.swift` — per-device ids of pieces let go from Trash. Tripwires 17, 24.
 - `SentCopyStore.swift` — a Word export's sent copies; `drafts(book:)` derives the drafts from the folder's listing alone. Tripwires 17, 24.
@@ -111,15 +112,16 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 | `.maugham/bible.<deviceSlug>.json` | `BibleStore` (Compiler) | the bible ledger and graduated keys, per device |
 | `.maugham/read-through.<deviceSlug>.json` | `ReadThroughStore` | per device: the pieces in read-through on this Mac |
 | `.maugham/unexplained.<deviceSlug>.json` | `UnexplainedLossStore` | per device: the safety net's record |
+| `.maugham/identity-fallbacks.<deviceSlug>.json` | `IdentityFallbackCounter` | per device: counts only |
 
 Two things deliberately live elsewhere:
 - **The Trash is `<project>/.trash/`** (`TrashStore.trashRoot`), not under `.maugham/`.
-- **This device's key material** is in `DeviceState.directory` (`~/Library/Application Support/<BuildVariant.current.supportFolderName>/device/`): one key blob and token per `DeviceActor` (`device-key.blob`/`device-token` for the author, `device-key.<actor>.blob`/`device-token.<actor>` for the others) and one op-log-state.json. It must never sync (tripwire 17). Under XCTest the path gains an `xctest-worker-<pid>` leaf, so parallel workers never share a key or a head.
+- **This device's key material** is in `DeviceState.directory` (`~/Library/Application Support/<BuildVariant.current.supportFolderName>/device/`): one key blob and token per `DeviceActor` (`device-key.blob`/`device-token` for the author, `device-key.<actor>.blob`/`device-token.<actor>` for the others) and one op-log-state.json. Never synced (tripwire 17). Under XCTest the path gains an `xctest-worker-<pid>` leaf per worker.
 
 ## Rules
 
 ### Tripwires this area carries
-- **14 — Move or delete a path the writer might be editing only through the typed mover** (`relocate(plan:)`, `relocateUserContent(affectedPaths:perform:)`, `trash(relativePath:using:…)`), never a raw `FileManager.moveItem`/`moveToTrash`. `TripwireGrepTests.test_noRawMoveOfUserContentOutsideTypedMover` scans every `ProjectStore+*.swift` file; `test_userContentMoverTripwireFiresOnPlantedOffender` is its control.
+- **14 — Move or delete a path the writer might be editing only through the typed mover** (`relocate(plan:)`, `relocateUserContent(affectedPaths:perform:)`, `trash(relativePath:using:…)`), never a raw `FileManager.moveItem`/`moveToTrash`. `TripwireGrepTests.test_noRawMoveOfUserContentOutsideTypedMover` scans every `ProjectStore+*.swift` file, with its control.
 - **17 — A file more than one device writes is partitioned per device** (`let-go.<slug>.jsonl`, `inbox.<slug>.jsonl`), read as the union of every device's file. Op-log side: `OpLogStoreSegmentTests.test_legacyFile_neverSealed`.
 - **19 — What the phone also reads is implemented once in MaughamCore** (`StatementLookup`, `StatementConvention`, `PaletteLookup`, `PaletteConvention`, `InboxConvention`, `RegistryPresence`'s claim rule, `PersonKeyStoreChoice`). `TripwirePhoneGrepTest`.
 - **20 — A statement's prose is read from its op log, never its `.md`**: through `statementText(of:)`. Every file read in a production file carries `// adr-0018-ok: <reason>` saying what it reads (`TripwireGrepTests.test_noManuscriptFileReadsOutsideReconciler`).
@@ -132,7 +134,7 @@ Two things deliberately live elsewhere:
 - **41 — The registry verbs call `RegistryAdmission`/`RegistryPresence`**, never `RegistryWriter.write` (`TripwireGrepTests.test_theRegistrysWritersAreThreeFiles`).
 - **46 — The posture door wraps `OpLogStore.localWritePermit`** and builds no permit of its own (`TripwireGrepTests.test_theWriteSidePermitQuestionHasOneFunction`).
 - **49 — The unsigned snapshot is taken in one home**: `DocumentStore`'s `sweptUnsignedSnapshot` (the narrowing admission's price) and `ProjectStore+Annotations`' snapshot reads are the Stores entries in `TripwireGrepTests.test_theNarrowingPredicateAndTheSnapshotAreInThePermitLayerOnly`; never compute the snapshot elsewhere.
-- **50 — The held-line and schema call sites are counted per type** (`TripwireGrepTests.countedLists`, `test_theP3bCountedListsAreExactlyTheNamedArrays`): `DocumentStore`'s `expectedStreams(`, `gateOldBuildsOut`, the `narrowingSchemaVersion` and `currentSchemaVersion` (the open's raise) assignments, and adoption's one schema stamp. Add a call deliberately; a schema number written elsewhere skips the raise-only rule.
+- **50 — The held-line and schema call sites are counted per type** (`TripwireGrepTests.countedLists`, `test_theP3bCountedListsAreExactlyTheNamedArrays`): `DocumentStore`'s `expectedStreams(`, `gateOldBuildsOut`, the `narrowingSchemaVersion` and `currentSchemaVersion` (the open's raise) assignments, and adoption's one schema stamp. A schema number written elsewhere skips the raise-only rule.
 - **51 — `DocumentStore+Posture.swift` is the Mac's one answer to what a window may offer** (`TripwireGrepTests.test_postureIsAskedOfThePermitInOnePlace`; allow-list `postureAskAllowed`).
 - **52 — A manuscript writer outside the editor asks its posture first** (`replaceInManuscript`, the rename's wiki-link sweep, `mutateStatementText`): `TripwireGrepTests.test_everyGuardedDocumentMutatorIsClassified`, `test_everyManuscriptWriterOutsideTheEditorIsANamedSite` (population `manuscriptWriterCallSites`).
 - **53 — `PersonKeyAccess.swift` is the one production construction of a `PersonKeyStore`** (`PersonKeyCensusTests`).
@@ -254,7 +256,7 @@ Two things deliberately live elsewhere:
 - **Showing a Brief mints nothing**; the intent's empty editor mints on the first keystroke.
 - **Name every write's destination by statement**, never by what the pane shows now: callers suspend.
 - **`statementText(of:)` is the one reader of a statement's prose** (`read_craft_intent`, `read_visual_language`): the open pane's `Document` if any, else `derivedCache.displayText`.
-- **A promoted Collection piece takes its intent with it**: `stagePromotedIntent` (`// internal-move: staging`), `writePromotedManifest` re-scopes it with a fresh `stmt-` id, `convertPromotedPieceToReference` prunes the Collection's entry. The entry point closes an open statement `Document` explicitly first. The op log stays behind, so a derive-only read of a promoted piece answers "" until something opens it.
+- **A promoted Collection piece takes its intent with it**: `stagePromotedIntent` (`// internal-move: staging`), `writePromotedManifest` re-scopes it with a fresh `stmt-` id, `convertPromotedPieceToReference` prunes the Collection's entry. The entry point closes an open statement `Document` explicitly first. The op log stays behind: a derive-only read answers "" until something opens the piece.
 
 ### Statement and canvas asset wells
 - **`ingestCanvasAsset(image:)`/`(fileURL:)` are the one pair that gives a canvas item a file**; every route is a caller. The Finder drop takes the file twin, the browser bitmap the image twin (`CanvasAssetIngest`, `CanvasExternalDrop`); never route one case through the other twin. A research drag ingests nothing.

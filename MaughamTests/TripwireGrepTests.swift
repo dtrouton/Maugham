@@ -16725,3 +16725,91 @@ extension TripwireGrepTests {
         XCTAssertNil(Self.otherWritesInResearchFiles["ProjectStore+Planted.swift"])
     }
 }
+
+// MARK: - Paragraph identity is chosen through one door (recorded, not guessed, plan 1)
+
+/// **One function chooses which paragraph is which after an edit**, and one
+/// named fallback guesses from the words: `Document.chooseIdentities` calls
+/// `ParagraphEditIdentity.choose(` and `RenderFilter.restorePairs(` once each,
+/// and no other production file calls either. A second caller would choose
+/// identity outside the door's memory, its reseeds and its count. The page
+/// is replaced outside the door only where the door is told: `displayText`
+/// is written by `setFullText` (the door), `recomputeDisplayText()` and the
+/// husk, and the latter two call `noteTextChangedOutsideTheDoor()`.
+extension TripwireGrepTests {
+    /// Spelling → file → calls. A declaration (`func restorePairs(`) and a
+    /// comment are not calls.
+    static let identityDoorCalls: [String: [String: Int]] = [
+        "restorePairs(": ["Document+EditIdentity.swift": 1],
+        "ParagraphEditIdentity.choose(": ["Document+EditIdentity.swift": 1],
+    ]
+
+    static func identityDoorSpelling(on line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return nil }
+        for spelling in identityDoorCalls.keys.sorted() where trimmed.contains(spelling) {
+            if trimmed.contains("func \(spelling)") { continue }
+            return spelling
+        }
+        return nil
+    }
+
+    private func identityDoorCensus(in roots: [URL]) throws -> (byCall: [String: [String: Int]], hits: [String]) {
+        var hits: [String] = []
+        for root in roots {
+            hits += try grepSwift(in: root, patterns: [], allowed: [], excludeLine: nil,
+                                  extraOffender: { Self.identityDoorSpelling(on: $0) != nil })
+        }
+        var byCall: [String: [String: Int]] = [:]
+        for hit in hits {
+            let file = String(hit.prefix { $0 != ":" })
+            let line = hit.split(separator: ":", maxSplits: 2).last.map(String.init) ?? ""
+            if let spelling = Self.identityDoorSpelling(on: line) { byCall[spelling, default: [:]][file, default: 0] += 1 }
+        }
+        return (byCall, hits)
+    }
+
+    func test_paragraphIdentityIsChosenThroughOneDoor() throws {
+        let census = try identityDoorCensus(in: deviceIdentityRoots)
+        XCTAssertEqual(census.byCall, Self.identityDoorCalls,
+            "Paragraph identity is chosen only in `Document.chooseIdentities` "
+            + "(Maugham/OpLog/Document+EditIdentity.swift): hand your text to `setFullText`, "
+            + "and report the edits with `recordCommittedEdit`. Hits:\n" + census.hits.joined(separator: "\n"))
+
+        let doc = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let writes = doc.split(separator: "\n").filter {
+            $0.trimmingCharacters(in: .whitespaces).hasPrefix("displayText = ")
+        }
+        XCTAssertEqual(writes.count, 3, "displayText is written by setFullText, recomputeDisplayText() "
+            + "and the husk; a fourth write replaces the page without telling the identity door:\n"
+            + writes.joined(separator: "\n"))
+        for function in ["internal func recomputeDisplayText() {", "private func huskInMemoryState() {"] {
+            let start = try XCTUnwrap(doc.range(of: function), function)
+            let end = try XCTUnwrap(doc.range(of: "\n    }\n", range: start.upperBound..<doc.endIndex))
+            XCTAssertTrue(doc[start.lowerBound..<end.upperBound].contains("noteTextChangedOutsideTheDoor()"),
+                          "\(function) replaces the page, so it reseeds the identity door")
+        }
+    }
+
+    /// CONTROL for the census above: each call spelling is caught; a comment,
+    /// a declaration and a look-alike name are not.
+    func test_theIdentityDoorCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-identity-door-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // RenderFilter.restorePairs( in prose is fine; so is ParagraphEditIdentity.choose(.
+        static func restorePairs(priorByIdStripped: [String: String]) -> [Int] { [] }
+        let a = RenderFilter.restorePairs(priorByIdStripped: p, storedOrder: s, displayParsed: d)
+        let b = restorePairs(priorByIdStripped: p, storedOrder: s, displayParsed: d)
+        let c = ParagraphEditIdentity.choose(before: b, beforeText: t, edits: e, afterText: u,
+        let d = restorePairsCount
+        """#.write(to: tmp.appendingPathComponent("SecondDoor.swift"), atomically: true, encoding: .utf8)
+        let census = try identityDoorCensus(in: [tmp])
+        XCTAssertEqual(census.byCall, ["restorePairs(": ["SecondDoor.swift": 2],
+                                       "ParagraphEditIdentity.choose(": ["SecondDoor.swift": 1]],
+                       "two matcher calls and one chooser call, not the comment, the declaration "
+                       + "or the look-alike name:\n" + census.hits.joined(separator: "\n"))
+    }
+}

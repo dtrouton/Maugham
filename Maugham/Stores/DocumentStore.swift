@@ -2281,12 +2281,17 @@ public final class DocumentStore {
     /// `ProjectSession.open`; weak, the session owns it. Each registered
     /// document reports to it.
     @ObservationIgnored weak var unexplainedLosses: UnexplainedLossStore?
+    /// The session's identity-fallback counts, set by `ProjectSession.open`;
+    /// weak, the session owns it. Each registered document counts into it.
+    @ObservationIgnored weak var identityFallbacks: IdentityFallbackCounter?
 
     public func register(document: Document, for path: String) {
         openDocuments[path] = document
         // The safety net: a merge into this open document that takes words
         // off its page with nothing to explain it records them here.
         document.unexplainedLossSink = { [weak self] losses in self?.unexplainedLosses?.record(losses) }
+        // The identity door's fallbacks, counted by reason (never words).
+        document.identityFallbackSink = { [weak self] reason in self?.identityFallbacks?.note(reason) }
         // **The words a piece holds when it opens were not typed in this
         // session** (F7 second fix round, m3). The count cache may not hold
         // this piece at all — another device's piece whose op log had not

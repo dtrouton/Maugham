@@ -16,6 +16,7 @@ Every file in `Maugham/OpLog/` appears once.
 - `Document+SafetyNet.swift`, `UnexplainedLoss.swift` — the safety net (RULING-69): merges judged, losses reported, Restore.
 - `Document+Tasks.swift` — task ops, `rebuildTasksCache`, `archiveTask`.
 - `Document+Rewind.swift` — `restoreToOp`, `applyRestore`, the restore door.
+- `Document+EditIdentity.swift` — the identity door: ids from the editor's edits, else the counted fallback.
 - `Document+RewindUndo.swift` — `restoreToOpUndoable`: one grouped ⌘Z for a whole rewind.
 - `FigureDocument.swift` — a figure's host, not `Document`: `load` emits nothing; mutators ask `editFigure`; drift-guarded ⌘Z: `registerFigureUndo`; `restoreToCheckpoint` (see Figures). Tripwires 38, 52.
 - `FigureDocument+Annotations.swift` — a figure note's answers.
@@ -65,8 +66,8 @@ Every file in `Maugham/OpLog/` appears once.
 - **The load contract is op-log-domain**: the bootstrap signal is op-log emptiness (`!logExists`), never the `.md`'s anchors; content and order come from `Deriver.deriveWithSequenceFallback`; `reconcile(derived:)` only drops orphans (in the map, not in `sequence`).
 - **The derived `.md` follows the op log's own changes**: `handleExternalLogChange` schedules the ordinary autosave past its echo guard, and the load schedules one when the disk diverged, own stale render included. Neither is a second writer: `performAutosave`'s guards (closed, husked, `rendersToDisk`) decide.
 - **A document holding lines renders nothing on its own account** (`Document.rendersOnItsOwnAccount`, `provenance.hasPendingHistory != true`), at load or re-read; a keystroke still writes, and the admission or *Theirs* that lets them in re-reads and renders.
-- **The op log is append-only**: no mutation, no deletion. Checkpoints capture state and never truncate; sealing a segment changes storage layout, never the logical log.
-- **`Bootstrap.run` is idempotent**; changing its id minting orphans every prior op record of an existing document.
+- **The op log is append-only**: no mutation, no deletion. Checkpoints capture state and never truncate; sealing changes storage layout, never the logical log.
+- **`Bootstrap.run` is idempotent**; changing its id minting orphans every existing document's records.
 - **Paragraph ids are four characters from `0123456789abcdefghjkmnpqrstvwxyz`**; task anchors six, as `<!--t-XXXXXX-->` only. In-memory APIs accept any string, so a test that crosses the `.md` boundary (Bootstrap, `RenderFilter` against parsed comments) must use alphabet ids or `ParagraphID.mint()`/`TaskAnchorID.mint()` (tripwire 8). Production mints with `mintUnique(excluding:)` (tripwire 23).
 
 ### Merge / derive resolution contract
@@ -75,7 +76,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **A merge flushes nothing first; bursts wait for it.** Pending text stands over it, rebased (`rebasedOrder`), its `prior` kept.
 - **A same-opId pair with divergent payloads is a corruption signal.** The merge picks a deterministic survivor.
 - **A pipe table is one paragraph, so two devices' edits to it collide whole-table** (ADR 0033 §4). A table figure merges per cell.
-- **`Op.at` is display-only**: resolve by opId, never by wall-clock comparison in merge or derive.
+- **`Op.at` is display-only**: resolve by opId, never by wall-clock.
 - **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`Op.currentOrderRule`); witnesses come from `Document.removals`, the one door. Bursts carry `sequence` only after an ordering change.
 - **Of two edits to one paragraph one stands; the other is a Maugham note, not an `Annotation`** (RULING-70, the told rule): never add one to `annotations()`. `ToldNotSilentPropertyTests` checks RULING-69.
 - **First bootstrap wins** the order; later ones' changes are kept, aliased onto originals in a step-2 log (`ReMintPlan`, ADR 0019; RULING-72: words only); an unmatched copy's removal is `exact`.
@@ -114,7 +115,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **A suggestion already in the text is accepted status-only** (R-B): `SuggestionSplice.planAccept`; Revert reads `newestAppliedAccept`. No burst re-emits either (`PendingBuffer.forget`).
 
 ### Chain, identity and seals
-- **Verification never refuses to open a book.** A load classifies every line and applies what it can account for; provenance, never a lock.
+- **Verification never refuses to open a book.** A load applies what it can account for; provenance, never a lock.
 - **`JSONLAppendStore` is chained when it holds a `ChainPolicy` and plain when it does not**: the op log and inbox pass one; publications and checkpoints do not. Project-scope task ops are `Op`s appended through `OpLogStore` into `__project__.jsonl`, so they are chained.
 - **The chain's `prev` is inserted textually as the first key** by `OpLogChain.chainedLine(elementJSON:prev:)`, never a field on `Op` or `InboxEntry`. The line hash is SHA-256 of the bytes without the newline; `OpLogChain.genesis` is accepted only where nothing precedes it; legacy (no `prev`) is a prefix, never a suffix.
 - **A seal line is recognised in `OpLogChain` only**: `isSealLine` is the one door and `JSONLAppendStore.parse` its one caller, so a seal never reaches an element decoder (tripwire 37).

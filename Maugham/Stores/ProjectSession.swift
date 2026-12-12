@@ -42,6 +42,9 @@ final class ProjectSession {
     /// (the safety net, RULING-69): every document the session's
     /// `DocumentStore` registers reports here (`UnexplainedLossStore`).
     let unexplainedLosses: UnexplainedLossStore
+    /// How often this Mac's paragraph identity fell back to the words, by
+    /// reason (`IdentityFallbackCounter`); flushed at close and quit.
+    let identityFallbacks: IdentityFallbackCounter
     let roster: AgentRoster
     /// The figure windows open on this project (report plan 7d): each closes
     /// when the last project window detaches, holding no borrow of its own.
@@ -51,7 +54,7 @@ final class ProjectSession {
     private init(url: URL, projectStore: ProjectStore, documentStore: DocumentStore,
                  bible: BibleStore, declaredWorld: DeclaredWorldStore,
                  readThrough: ReadThroughStore, unexplainedLosses: UnexplainedLossStore,
-                 roster: AgentRoster) {
+                 identityFallbacks: IdentityFallbackCounter, roster: AgentRoster) {
         self.url = url
         self.projectStore = projectStore
         self.documentStore = documentStore
@@ -59,6 +62,7 @@ final class ProjectSession {
         self.declaredWorld = declaredWorld
         self.readThrough = readThrough
         self.unexplainedLosses = unexplainedLosses
+        self.identityFallbacks = identityFallbacks
         self.roster = roster
         // Its read-through gate is the project window's (`ReadThroughModifier
         // .gate`), handed over at each change of the set or the book.
@@ -114,10 +118,12 @@ final class ProjectSession {
             unexplainedLosses.prune(keeping: keep)
         }
         ds.unexplainedLosses = unexplainedLosses
+        let identityFallbacks = IdentityFallbackCounter(projectRoot: url, device: device)
+        ds.identityFallbacks = identityFallbacks
         return ProjectSession(url: url, projectStore: s, documentStore: ds,
                               bible: bibleStore, declaredWorld: worldStore,
                               readThrough: readThrough, unexplainedLosses: unexplainedLosses,
-                              roster: AgentRoster())
+                              identityFallbacks: identityFallbacks, roster: AgentRoster())
     }
 
     // MARK: - The window's attachment
@@ -333,6 +339,7 @@ final class ProjectSession {
         await settleFigureWindows(within: Self.figureWindowsSettleLimit)
         roster.detachAll()
         await documentStore.close()
+        identityFallbacks.flush()
     }
 
     /// How long a close waits for the figure windows' last writes.
@@ -348,6 +355,7 @@ final class ProjectSession {
         figureWindows.closeAll()
         await settleFigureWindows(within: Self.figureWindowsSettleLimit)
         await documentStore.flushForQuit()
+        identityFallbacks.flush()
     }
 
     /// **The stores' end at app quit, second phase** (`QuitCoordinator`,

@@ -36,7 +36,7 @@ public enum RenderFilter {
     /// set of every still-unmatched candidate (≈ N/2) from scratch each
     /// keystroke. The cache turns that into a dictionary hit.
     ///
-    /// **k is fixed at 4** here — `restorePairs`' tier-2 call and the public
+    /// **k is fixed at 4** here — `restorePairs`' tier-2 call and the tests'
     /// `restoreComments` wrapper both use k=4 word-shingles. The shingle map is
     /// therefore keyed by text alone (k is implicit). If a future caller needs a
     /// different k it must use a separate cache instance (or the key must grow a
@@ -113,67 +113,13 @@ public enum RenderFilter {
         MarkdownDisplayFilter.stripTaskAnchorsInline(s)
     }
 
-    /// Given the on-disk stored form and the edited display form, produce a
-    /// new stored form with IDs reattached. Strategy:
-    ///   1. Parse stored to get [(id, text)] ordered.
-    ///   2. Parse displayEdited to get [text] ordered.
-    ///   3. Reattach ids with `restorePairs`: identical paragraphs claim their
-    ///      ids first; then, in display order, an edited paragraph reuses a
-    ///      stored id by likeness (k=4 word-shingles above 0.6, falling back to
-    ///      character-bigrams when either side has fewer than 4 words) or is
-    ///      minted a new id. The full rule is `restorePairs`' doc.
-    ///
-    /// Each stored id can only be reused once. This is what makes "insert a
-    /// middle paragraph" produce a fresh id for the inserted one rather than
-    /// stealing an existing id by shingle match.
-    ///
-    /// `preservesHeldBlankLines` mirrors `ParagraphParser.parse`: pass `true` for
-    /// a Fountain document so a two-space "held blank" dialogue pause (E1) is kept
-    /// inside its paragraph on BOTH the prior-stored and display parses rather than
-    /// splitting. Defaults to prose. The per-keystroke `Document.setFullText` path
-    /// does not route through this wrapper (it calls `restorePairs` directly with
-    /// its own extension-aware parse); this stays correct for any other caller.
-    public static func restoreComments(
-        stored: String, displayEdited: String,
-        preservesHeldBlankLines: Bool = false
-    ) -> String {
-        let storedParsed = ParagraphParser.parse(
-            stored, preservesHeldBlankLines: preservesHeldBlankLines)
-        let displayParsed = ParagraphParser.parse(
-            displayEdited, preservesHeldBlankLines: preservesHeldBlankLines)
-
-        // Build the {id: task-anchor-stripped prior text} map the matcher
-        // pairs against, plus the ids in stored order for deterministic
-        // exact-tier FIFO claiming. (See `restorePairs` for why the comparison
-        // text is anchor-stripped.)
-        var priorById: [String: String] = [:]
-        var storedOrder: [String] = []
-        for p in storedParsed {
-            if let id = p.id {
-                priorById[id] = stripTaskAnchorsInline(p.text)
-                storedOrder.append(id)
-            }
-        }
-
-        let pairs = restorePairs(
-            priorByIdStripped: priorById, storedOrder: storedOrder,
-            displayParsed: displayParsed)
-
-        var paragraphs: [String: String] = [:]
-        var sequence: [String] = []
-        for pair in pairs {
-            paragraphs[pair.id] = pair.text
-            sequence.append(pair.id)
-        }
-        return Materializer.materialize(paragraphs: paragraphs, sequence: sequence)
-    }
-
-    /// The three-tier id-reattachment matcher, factored out of the public
-    /// `restoreComments(stored:displayEdited:)` wrapper so the per-keystroke
-    /// `Document.setFullText` path can call it WITHOUT re-parsing the stored
-    /// form: `setFullText` already holds the {id: text} map in
-    /// `paragraphs`/`sequence`, so it skips the materialize→parse roundtrip
-    /// that the wrapper performs only to rebuild this dictionary.
+    /// The three-tier id-reattachment matcher: the identity door's named
+    /// fallback (`Document.chooseIdentities`, its one production caller,
+    /// `TripwireGrepTests.test_paragraphIdentityIsChosenThroughOneDoor`).
+    /// `setFullText` already holds the {id: text} map in
+    /// `paragraphs`/`sequence`, so it never re-parses the stored form. The
+    /// stored-text wrapper `restoreComments(stored:displayEdited:)` is the
+    /// tests' (`MaughamTests/TestSupport/RenderFilter+RestoreComments.swift`).
     ///
     /// `priorByIdStripped` MUST be keyed by id with TASK-ANCHOR-STRIPPED text
     /// values — the displayed text comes in anchor-free (the editor surface
@@ -181,8 +127,8 @@ public enum RenderFilter {
     /// prior against anchor-free displayed would push paragraph-pairing into
     /// the char-bigram fallback for any anchored paragraph. Symmetric strip →
     /// exact-match works again; the anchor itself is re-injected later by
-    /// `TaskAnchorAlignment`. The public wrapper strips before calling; the
-    /// `setFullText` caller likewise strips its `paragraphs` values.
+    /// `TaskAnchorAlignment`. The `setFullText` caller strips its `paragraphs`
+    /// values.
     ///
     /// Returns `[(id, text)]` in display order — each entry's `text` is the
     /// display paragraph's text, and `id` is either a reused stored id (claimed
@@ -262,8 +208,8 @@ public enum RenderFilter {
     /// identical with or without it: the cache is a pure memo of
     /// `ShingleMatcher.shingles(of:k:4)` / `.bigrams(of:)`, and the needle's
     /// (display paragraph's) sets are always computed fresh inside the matcher.
-    /// The public `restoreComments` wrapper passes `nil`; `Document.setFullText`
-    /// passes its per-instance cache.
+    /// The tests' `restoreComments` wrapper passes `nil`; the identity door
+    /// passes the document's per-instance cache.
     internal static func restorePairs(
         priorByIdStripped: [String: String],
         storedOrder: [String],

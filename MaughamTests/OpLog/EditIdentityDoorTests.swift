@@ -1,0 +1,200 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// **The identity door through a real `Document`** (recorded, not guessed,
+/// plan 1 Task 3): `setFullText` takes its ids from the edits the editor
+/// reported when there are any (`Document.chooseIdentities` →
+/// `ParagraphEditIdentity.choose`), and from the word matcher otherwise,
+/// counted by reason. Nothing in production reports edits yet (Task 4), so
+/// every delivery there is the `.noReport` fallback, and behaves as before.
+@MainActor
+final class EditIdentityDoorTests: XCTestCase {
+
+    private var counter: IdentityFallbackCounter!
+
+    override func setUp() async throws {
+        counter = IdentityFallbackCounter(
+            projectRoot: TestTemp.root.appendingPathComponent("door-counts-\(UUID().uuidString)"),
+            device: DeviceSlug.make(from: "test"))
+    }
+
+    private func open(_ md: String) async throws -> Document {
+        let (_, url) = try makeTestProject(prefix: "door", initialMd: md)
+        let doc = try await Document.load(url: url, device: "test", session: "s", presenter: nil,
+                                          burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        doc.identityFallbackSink = { [counter] in counter?.note($0) }
+        return doc
+    }
+
+    private static let sixCuts = Array(repeating: "CUT TO:", count: 6).joined(separator: "\n\n")
+
+    /// The edit that rewrites the fourth `CUT TO:` (select it, type).
+    private static let fourthRewritten: (edit: CommittedEdit, text: String) = {
+        var lines = Array(repeating: "CUT TO:", count: 6)
+        lines[3] = "FADE OUT:"
+        let start = 3 * ("CUT TO:".utf16.count + 2)
+        return (CommittedEdit(range: start..<(start + 7), replacement: "FADE OUT:", act: .typing),
+                lines.joined(separator: "\n\n"))
+    }()
+
+    // MARK: - The door's answer
+
+    func test_withRecordedEdits_theSixCutToRewriteKeepsEveryIdAndWritesNoRemoval() async throws {
+        let doc = try await open(Self.sixCuts)
+        let ids = doc.sequence
+        XCTAssertEqual(Set(ids).count, 6, "premise: six distinct ids")
+
+        doc.recordCommittedEdit(Self.fourthRewritten.edit)
+        doc.setFullText(Self.fourthRewritten.text)
+
+        XCTAssertEqual(doc.sequence, ids, "the rewritten line keeps its own id, and every other line its own")
+        XCTAssertEqual(doc.paragraphs[ids[3]], "FADE OUT:")
+        XCTAssertEqual(doc.lastIdentityOutcome?.slots, ids.map { .kept($0) })
+        XCTAssertEqual(counter.counts, [:], "the door chose; nothing fell back")
+
+        try await doc.flushBurstNow()
+        let removals = try await doc.opLog().flatMap { $0.removed ?? [] }
+        XCTAssertEqual(removals.map(\.paragraphId), [], "no line was removed, so none is written as removed")
+    }
+
+    func test_withNoRecordedEdits_theAnswerIsTheMatchersAndIsCountedAsNoReport() async throws {
+        let doc = try await open(Self.sixCuts)
+        let ids = doc.sequence
+        let parsed = ParagraphParser.parse(Self.fourthRewritten.text)
+        let stripped = Dictionary(uniqueKeysWithValues: ids.map { ($0, doc.paragraphs[$0]!) })
+        // The matcher's own answer, computed beside the door: FIFO by words.
+        let expected = RenderFilter.restorePairs(
+            priorByIdStripped: stripped, storedOrder: ids, displayParsed: parsed)
+
+        doc.setFullText(Self.fourthRewritten.text)
+
+        XCTAssertEqual(Array(doc.sequence[0..<3] + doc.sequence[4...]), Array(ids.prefix(5)),
+                       "the fallback's look-alike answer, as before the door")
+        XCTAssertEqual(doc.sequence.enumerated().filter { $0.offset != 3 }.map(\.element),
+                       expected.enumerated().filter { $0.offset != 3 }.map(\.element.id))
+        XCTAssertFalse(ids.contains(doc.sequence[3]), "the matcher mints the rewritten slot")
+        XCTAssertEqual(counter.counts, ["noReport": 1])
+        XCTAssertNil(doc.lastIdentityOutcome)
+    }
+
+    func test_aDeliveryThatChangesNothingIsNotCounted() async throws {
+        let doc = try await open("One.\n\nTwo.")
+        let ids = doc.sequence
+        doc.setFullText(doc.displayText)
+        XCTAssertEqual(doc.sequence, ids)
+        XCTAssertEqual(counter.counts, [:])
+    }
+
+    func test_anInconsistentRecordFallsBackAndIsCountedAsInconsistent() async throws {
+        let doc = try await open(Self.sixCuts)
+        let ids = doc.sequence
+        // The report says "FADE IN:"; the text says "FADE OUT:".
+        doc.recordCommittedEdit(CommittedEdit(range: 27..<34, replacement: "FADE IN:", act: .typing))
+        doc.setFullText(Self.fourthRewritten.text)
+
+        XCTAssertEqual(counter.counts, ["inconsistent": 1])
+        XCTAssertNil(doc.lastIdentityOutcome)
+        XCTAssertFalse(ids.contains(doc.sequence[3]), "the matcher's answer, never the report's")
+    }
+
+    func test_recordedEditsAreConsumedByOneDeliveryOnly() async throws {
+        let doc = try await open("One.\n\nTwo.")
+        doc.recordCommittedEdit(CommittedEdit(range: 4..<4, replacement: "!", act: .typing))
+        doc.setFullText("One.!\n\nTwo.")
+        XCTAssertEqual(counter.counts, [:])
+        doc.setFullText("One.!\n\nTwo.?")
+        XCTAssertEqual(counter.counts, ["noReport": 1], "the first delivery's edits are not read again")
+    }
+
+    func test_aJoinsAbsorbedParagraphIsReadableAsTheLastOutcome() async throws {
+        let doc = try await open("Upper.\n\nLower.")
+        let ids = doc.sequence
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<8, replacement: " ", act: .typing))
+        doc.setFullText("Upper. Lower.")
+        XCTAssertEqual(doc.sequence, [ids[0]], "the upper paragraph survives a join")
+        XCTAssertEqual(doc.lastIdentityOutcome?.absorbed,
+                       [ParagraphEditIdentity.Join(from: ids[1], into: ids[0])])
+    }
+
+    /// **Task 5 flips this**: an undo that brings a deleted paragraph back is
+    /// `.returned(id)`, and until `returnParagraph` exists the door mints it
+    /// like any new paragraph.
+    func test_aReturnedSlotIsMintedUntilTask5() async throws {
+        let doc = try await open("Alpha.\n\nBeta.\n\nGamma.")
+        let ids = doc.sequence
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<13, replacement: "", act: .typing))
+        doc.setFullText("Alpha.\n\nGamma.")
+        XCTAssertEqual(doc.sequence, [ids[0], ids[2]], "premise: Beta left")
+
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<6, replacement: "\n\nBeta.", act: .undo))
+        doc.setFullText("Alpha.\n\nBeta.\n\nGamma.")
+
+        XCTAssertEqual(doc.lastIdentityOutcome?.slots, [.kept(ids[0]), .returned(ids[1]), .kept(ids[2])],
+                       "premise: the door knows Beta returned")
+        XCTAssertEqual([doc.sequence[0], doc.sequence[2]], [ids[0], ids[2]])
+        XCTAssertNotEqual(doc.sequence[1], ids[1], "until Task 5, a return is minted fresh")
+        XCTAssertFalse(ids.contains(doc.sequence[1]))
+        XCTAssertEqual(counter.counts, [:])
+    }
+
+    // MARK: - Reseeding: the page changed outside the door
+
+    /// A merge between two edits: the door's memory and any unconsumed report
+    /// describe the page before it, so the undo the text view still holds
+    /// falls back rather than choosing. B's change is the same length and
+    /// outside the window A's delete re-split, so only the reseed can tell.
+    func test_aMergeBetweenEditsReseeds() async throws {
+        let rig = try await SyncRig.book("P1.\n\nP2.\n\nP3.\n\nP4.\n\nP5.", prefix: "door-merge")
+        let a = rig.macs[0], b = rig.macs[1]
+        a.doc.identityFallbackSink = { [counter] in counter?.note($0) }
+        let ids = a.doc.sequence
+
+        a.doc.recordCommittedEdit(CommittedEdit(range: 3..<8, replacement: "", act: .typing))
+        a.doc.setFullText("P1.\n\nP3.\n\nP4.\n\nP5.")
+        XCTAssertEqual(a.doc.sequence, [ids[0], ids[2], ids[3], ids[4]], "premise: P2 left through the door")
+
+        b.type("P5.", "P5!")
+        try await b.flush()
+        try b.send(to: a)
+        // A report the editor made but no delivery consumed before the merge.
+        a.doc.recordCommittedEdit(CommittedEdit(range: 0..<0, replacement: "x", act: .typing))
+        try await a.merge()
+        XCTAssertEqual(a.doc.displayText, "P1.\n\nP3.\n\nP4.\n\nP5!", "premise: the merge brought B's line")
+        XCTAssertNil(a.doc.lastIdentityOutcome)
+
+        a.doc.recordCommittedEdit(CommittedEdit(range: 3..<3, replacement: "\n\nP2.", act: .undo))
+        a.doc.setFullText("P1.\n\nP2.\n\nP3.\n\nP4.\n\nP5!")
+        XCTAssertEqual(counter.counts, ["staleBaseline": 1],
+                       "the merge reseeded: the undo describes no edit the door holds, and the stale report is gone")
+    }
+
+    /// An order change no render announced is caught at the door.
+    func test_anOrderChangedWithoutARenderReseedsAtTheDoor() async throws {
+        let doc = try await open("Alpha.\n\nBeta.\n\nGamma.\n\nDelta.\n\nOmega.")
+        let ids = doc.sequence
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<13, replacement: "", act: .typing))
+        doc.setFullText("Alpha.\n\nGamma.\n\nDelta.\n\nOmega.")
+        // Two paragraphs outside the window trade places in the order alone.
+        doc.sequence = [ids[0], ids[2], ids[4], ids[3]]
+        doc.paragraphs[ids[3]] = "Omega."
+        doc.paragraphs[ids[4]] = "Delta."
+        XCTAssertEqual(doc.displayText, "Alpha.\n\nGamma.\n\nDelta.\n\nOmega.", "premise: the page reads the same")
+
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<6, replacement: "\n\nBeta.", act: .undo))
+        doc.setFullText("Alpha.\n\nBeta.\n\nGamma.\n\nDelta.\n\nOmega.")
+        XCTAssertEqual(counter.counts, ["staleBaseline": 1])
+    }
+
+    func test_anUnchangedRenderKeepsTheMemory() async throws {
+        let doc = try await open("Alpha.\n\nBeta.\n\nGamma.")
+        let ids = doc.sequence
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<13, replacement: "", act: .typing))
+        doc.setFullText("Alpha.\n\nGamma.")
+        doc.recomputeDisplayText()
+        doc.recordCommittedEdit(CommittedEdit(range: 6..<6, replacement: "\n\nBeta.", act: .undo))
+        doc.setFullText("Alpha.\n\nBeta.\n\nGamma.")
+        XCTAssertEqual(doc.lastIdentityOutcome?.slots[1], .returned(ids[1]))
+        XCTAssertEqual(counter.counts, [:])
+    }
+}
