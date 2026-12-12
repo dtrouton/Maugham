@@ -24,8 +24,14 @@ final class EditIdentityRig {
     let counter: IdentityFallbackCounter
     let initialIds: [String]
     private let tempDir: TempDirectory
-    /// The rig's own pasteboard (tripwire 60).
-    let board = NSPasteboard(name: .init("edit-identity-\(UUID().uuidString)"))
+    private let projectStore: ProjectStore
+    private let docPath: String
+    private let wired: Bool
+    /// Nil for a second view (`mountSecondView`): its first rig closes the
+    /// store.
+    private let ownsTheStore: Bool
+    /// The rig's own pasteboard (tripwire 60), shared with a second view.
+    let board: NSPasteboard
     /// What the editor told the door, and each delivery's ids, in order
     /// (printed by a failing test's message).
     var trace: [String] = []
@@ -39,7 +45,8 @@ final class EditIdentityRig {
 
     private init(window: KeyTestWindow, textView: MaughamTextView, coordinator: EditorCoordinator,
                  document: Document, documentStore: DocumentStore, counter: IdentityFallbackCounter,
-                 tempDir: TempDirectory) {
+                 tempDir: TempDirectory, projectStore: ProjectStore, docPath: String, wired: Bool,
+                 board: NSPasteboard, initialIds: [String], ownsTheStore: Bool) {
         self.window = window
         self.textView = textView
         self.coordinator = coordinator
@@ -47,7 +54,12 @@ final class EditIdentityRig {
         self.documentStore = documentStore
         self.counter = counter
         self.tempDir = tempDir
-        self.initialIds = document.sequence
+        self.projectStore = projectStore
+        self.docPath = docPath
+        self.wired = wired
+        self.board = board
+        self.initialIds = initialIds
+        self.ownsTheStore = ownsTheStore
     }
 
     final class Box { weak var rig: EditIdentityRig? }
@@ -72,8 +84,52 @@ final class EditIdentityRig {
                                                presenter: documentStore.presenter,
                                                burstIdle: .seconds(3600), burstMax: .seconds(3600))
         documentStore.register(document: document, for: docPath)
-
         let box = Box()
+        let (window, tv, coordinator) = try mountView(
+            document: document, documentStore: documentStore, projectStore: projectStore, docPath: docPath,
+            wired: wired, box: box)
+        let rig = EditIdentityRig(window: window, textView: tv, coordinator: coordinator, document: document,
+                                  documentStore: documentStore, counter: counter, tempDir: tempDir,
+                                  projectStore: projectStore, docPath: docPath, wired: wired,
+                                  board: NSPasteboard(name: .init("edit-identity-\(UUID().uuidString)")),
+                                  initialIds: document.sequence, ownsTheStore: true)
+        box.rig = rig
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        return rig
+    }
+
+    /// **A second window's editor on the same `Document`**: two windows on
+    /// one project share its session's `DocumentStore`
+    /// (`ProjectSessionRegistry`), which holds one `Document` per path, and
+    /// each mounts its own `EditorHost`, so two text views, two undo stacks
+    /// and two coordinators report to one door. Shares this rig's document,
+    /// store, counter and pasteboard; its own window, view, trace and
+    /// deliveries. What one view delivers reaches the other as SwiftUI
+    /// would bring it (`showTheDocument`).
+    func mountSecondView() throws -> EditIdentityRig {
+        let box = Box()
+        let (window, tv, coordinator) = try Self.mountView(
+            document: document, documentStore: documentStore, projectStore: projectStore, docPath: docPath,
+            wired: wired, box: box)
+        let rig = EditIdentityRig(window: window, textView: tv, coordinator: coordinator, document: document,
+                                  documentStore: documentStore, counter: counter, tempDir: tempDir,
+                                  projectStore: projectStore, docPath: docPath, wired: wired, board: board,
+                                  initialIds: initialIds, ownsTheStore: false)
+        box.rig = rig
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        return rig
+    }
+
+    /// The document's text reaches this view as `EditorSurface.updateNSView`
+    /// brings it after the other view's delivery: `applyExternalText`, the
+    /// undo stack kept only on the one-shot undo-coherent apply.
+    func showTheDocument(undoCoherent: Bool = false) {
+        coordinator.applyExternalText(document.displayText, preserveUndoStack: undoCoherent)
+    }
+
+    private static func mountView(document: Document, documentStore: DocumentStore, projectStore: ProjectStore,
+                                  docPath: String, wired: Bool, box: Box)
+        throws -> (KeyTestWindow, MaughamTextView, EditorCoordinator) {
         let binding = Binding<String>(
             get: { document.displayText },
             set: { newText in
@@ -98,12 +154,13 @@ final class EditIdentityRig {
             // (`test_theManuscriptEditorIsTheOneSurfaceWiredToTheDoor`).
             configuration.callbacks.onCommittedEdit = {
                 box.rig?.trace.append("edit \($0.range) \($0.replacement.debugDescription) \($0.act)")
-                document.recordCommittedEdit($0)
+                document.recordCommittedEdit($0, from: $1)
             }
             configuration.callbacks.onEditIdentityNote = {
                 box.rig?.trace.append("note \($0)")
-                document.noteEditIdentity($0)
+                document.noteEditIdentity($0, from: $1)
             }
+            configuration.callbacks.editIdentityDocument = ObjectIdentifier(document)
         }
         let window = TestWindow.mount(EditorSurface(text: binding, configuration: configuration),
                                       size: CGSize(width: 800, height: 600), as: KeyTestWindow.self)
@@ -118,17 +175,14 @@ final class EditIdentityRig {
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
-        let rig = EditIdentityRig(window: window, textView: tv, coordinator: coordinator, document: document,
-                                  documentStore: documentStore, counter: counter, tempDir: tempDir)
-        box.rig = rig
-        tv.setSelectedRange(NSRange(location: 0, length: 0))
-        return rig
+        return (window, tv, coordinator)
     }
 
     func tearDown() async {
-        board.releaseGlobally()
         window.reportsKey = false
         window.close()
+        guard ownsTheStore else { return }
+        board.releaseGlobally()
         await documentStore.close()
     }
 
@@ -752,12 +806,15 @@ final class EditIdentityEditorTests: XCTestCase {
         await rig.tearDown()
     }
 
-    private func drop(_ rig: EditIdentityRig, mask: NSDragOperation) throws {
-        rig.selectWholeParagraph("Bravo", "Charlie")
+    /// Drags paragraph 2 from `source` (this view, by default) to the start
+    /// of "Echo" in `rig`.
+    private func drop(_ rig: EditIdentityRig, mask: NSDragOperation, from source: EditIdentityRig? = nil) throws {
+        let source = source ?? rig
+        source.selectWholeParagraph("Bravo", "Charlie")
         let board = NSPasteboard(name: .init("edit-identity-drag-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
-        board.declareTypes(rig.textView.writablePasteboardTypes, owner: nil)
-        _ = rig.textView.writeSelection(to: board, types: rig.textView.writablePasteboardTypes)
+        board.declareTypes(source.textView.writablePasteboardTypes, owner: nil)
+        _ = source.textView.writeSelection(to: board, types: source.textView.writablePasteboardTypes)
         let target = rig.startOf("Echo")
         let lm = try XCTUnwrap(rig.textView.layoutManager), tc = try XCTUnwrap(rig.textView.textContainer)
         lm.ensureLayout(for: tc)
@@ -766,7 +823,7 @@ final class EditIdentityEditorTests: XCTestCase {
         rect.origin.x += rig.textView.textContainerOrigin.x
         rect.origin.y += rig.textView.textContainerOrigin.y
         let point = rig.textView.convert(NSPoint(x: rect.minX + 1, y: rect.midY), to: nil)
-        let info = EditIdentityDraggingInfo(source: rig.textView, pasteboard: board, location: point,
+        let info = EditIdentityDraggingInfo(source: source.textView, pasteboard: board, location: point,
                                             window: rig.window, mask: mask)
         rig.event {
             _ = rig.textView.draggingEntered(info)
@@ -775,6 +832,158 @@ final class EditIdentityEditorTests: XCTestCase {
             _ = rig.textView.performDragOperation(info)
             rig.textView.concludeDragOperation(info)
         }
+    }
+
+    // MARK: (l) two views on one document
+
+    /// l1: two windows on one project hold one `Document` and two text
+    /// views. A move dragged from view A to view B is a move within this
+    /// document: B's drop falls back, and A's session end, which deletes
+    /// the source, falls back too, never an exact deletion of paragraph 2's
+    /// id. Then both are disarmed.
+    func test_l1_aMoveDraggedToAnotherViewOfTheSameDocumentFallsBackAtBothHalves() async throws {
+        let a = try await mount(Self.prose)
+        let b = try a.mountSecondView()
+        try drop(b, mask: [.move, .copy, .generic], from: a)
+        b.check(["1", "2", "3", "4", "new", "5"], fallbacks: ["unsupportedAct": 1], chosen: false)
+        a.showTheDocument()
+        endDragSession(a, operation: .move, deleting: a.range(of: "Bravo five six seven eight.\n\n"))
+        XCTAssertEqual(a.string.components(separatedBy: "Bravo").count, 2, "the source is gone, the drop stays")
+        XCTAssertEqual(a.fallbacks, ["unsupportedAct": 2], "the source deletion fell back too")
+        XCTAssertNil(a.document.lastIdentityOutcome)
+        a.trace.append("after the move: \(a.labels)")
+        a.caret(a.endOf("Alpha"))
+        a.type("x")
+        XCTAssertEqual(a.fallbacks, ["unsupportedAct": 2], "disarmed: the next edit is chosen")
+        XCTAssertNotNil(a.document.lastIdentityOutcome)
+        await b.tearDown()
+        await a.tearDown()
+    }
+
+    /// l1d: the same drag dropped in a view of ANOTHER document is a copy
+    /// there and the paragraph leaving this page here: both exact.
+    func test_l1d_aMoveDroppedInAnotherDocumentStaysExact() async throws {
+        let a = try await mount(Self.prose)
+        let other = try await mount(Self.prose)
+        try drop(other, mask: [.move, .copy, .generic], from: a)
+        other.check(["1", "2", "3", "4", "new", "5"])
+        endDragSession(a, operation: .move, deleting: a.range(of: "Bravo five six seven eight.\n\n"))
+        a.check(["1", "3", "4", "5"])
+        await other.tearDown()
+        await a.tearDown()
+    }
+
+    /// l2: A types, B types, A undoes. In the app the other view's undo
+    /// stack does not survive the first view's delivery: `updateNSView`
+    /// brings the text with `applyExternalText`, which clears that view's
+    /// stack (kept only on the one-shot undo-coherent apply), and A's ⌘Z
+    /// has nothing to undo. Where a stack is kept, A's undo still reaches
+    /// the door after B's reports: it is never judged against B's record
+    /// (which here it would match, range for range), and falls back counted.
+    func test_l2_anUndoInOneViewIsNeverJudgedAgainstTheOtherViewsStack() async throws {
+        let a = try await mount(Self.prose)
+        let b = try a.mountSecondView()
+        let k = a.endOf("Alpha")
+        a.caret(k); a.type("x"); a.check(Self.five)
+        b.showTheDocument()
+        XCTAssertFalse(b.undo.canUndo, "the apply cleared B's stack")
+        b.caret(k); b.type("y"); b.check(Self.five)
+        a.showTheDocument()
+        XCTAssertFalse(a.undo.canUndo, "the apply cleared A's stack: its ⌘Z undoes nothing")
+        XCTAssertTrue(b.undo.canUndo)
+
+        // A stack kept across B's delivery: A's undo of its "x" replays
+        // against B's text, removing the character at k, which is B's "y".
+        let undone = (a.document.displayText as NSString).replacingCharacters(
+            in: NSRange(location: k, length: 1), with: "")
+        a.document.recordCommittedEdit(CommittedEdit(range: k..<(k + 1), replacement: "", act: .undo),
+                                       from: a.coordinator.editIdentityReporter)
+        a.document.setFullText(undone)
+        XCTAssertNil(a.document.lastIdentityOutcome, "never chosen against B's record")
+        XCTAssertEqual(a.fallbacks.values.reduce(0, +), 1, "counted: \(a.fallbacks)")
+        XCTAssertEqual(a.labels, Self.five)
+        await b.tearDown()
+        await a.tearDown()
+    }
+
+    /// l2a: a view that does not hold the stack abandoning its delivery
+    /// (its buffer replaced) drops nothing of the view that does: its own
+    /// edits went when the other view took the stack.
+    func test_l2a_anotherViewsAbandonDropsNothingOfThisViewsEdits() async throws {
+        let a = try await mount(Self.prose)
+        let b = try a.mountSecondView()
+        let k = a.endOf("Alpha")
+        let typed = (a.document.displayText as NSString).replacingCharacters(
+            in: NSRange(location: k, length: 0), with: "x")
+        a.document.recordCommittedEdit(CommittedEdit(range: k..<k, replacement: "x", act: .typing),
+                                       from: a.coordinator.editIdentityReporter)
+        a.document.noteEditIdentity(.undeliveredEditsAbandoned, from: b.coordinator.editIdentityReporter)
+        a.document.setFullText(typed)
+        XCTAssertNotNil(a.document.lastIdentityOutcome, "A's edit was still there to choose from")
+        XCTAssertEqual(a.fallbacks, [:])
+        await b.tearDown()
+        await a.tearDown()
+    }
+
+    /// l3: a cut in one window pasted in the other is a move. The same
+    /// writer, the same document, one pasteboard; the token proves this
+    /// paste is that cut's words, and the door keeps cut markers when the
+    /// reporting view changes (only one view's undo, redo, burst and held
+    /// line are dropped).
+    func test_l3_aCutInOneViewPastedInTheOtherIsAMove() async throws {
+        let a = try await mount(Self.prose)
+        let b = try a.mountSecondView()
+        a.selectWholeParagraph("Bravo", "Charlie")
+        a.cut(); a.check(["1", "3", "4", "5"])
+        b.showTheDocument()
+        b.caret(b.startOf("Echo"))
+        b.paste(); b.check(["1", "3", "4", "2", "5"], choice: ["1", "3", "4", "↩2", "5"])
+        await b.tearDown()
+        await a.tearDown()
+    }
+
+    /// l4: A starts a typing run, B edits elsewhere at equal length, A
+    /// continues. B's report drops A's burst, and B's delivery reaches A by
+    /// `applyExternalText`, which ends A's run: A's next keystroke starts a
+    /// new one over the text as it now is, so no burst noted before B's edit
+    /// is ever used (the b4 shape, split across the two views).
+    func test_l4_aTypingRunDoesNotContinueAcrossTheOtherViewsEdit() async throws {
+        let a = try await mount(Self.prose)
+        let b = try a.mountSecondView()
+        a.caret(a.startOf("Charlie"))
+        a.typeChecking("Ins", Self.five)
+        b.showTheDocument()
+        b.select(NSRange(location: b.startOf("five"), length: 1))
+        b.type("g"); b.check(Self.five)
+        a.showTheDocument()
+        let started = a.trace.filter { $0 == "note typingRunStarted" }.count
+        a.typeChecking("erted.", Self.five)
+        XCTAssertEqual(a.trace.filter { $0 == "note typingRunStarted" }.count, started + 1,
+                       "A's run started again after B's edit")
+        a.returnKey(); a.check(Self.five)
+        // Only "erted." is in the new run, so the split is judged as any
+        // split after a broken run is: the upper half keeps the id
+        // (l4c, one view, the same outcome).
+        a.returnKey(); a.check(["1", "2", "3", "new", "4", "5"])
+        await b.tearDown()
+        await a.tearDown()
+    }
+
+    /// l4c (control for l4): one view, a run broken by an edit that is not
+    /// typing (a word cut and pasted back elsewhere). The same split, the
+    /// same choice: the run that counts is the one since the break.
+    func test_l4c_aBrokenRunInOneViewSplitsTheSameWay() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.startOf("Charlie"))
+        rig.typeChecking("Ins", Self.five)
+        let back = rig.textView.selectedRange().location
+        rig.select(rig.range(of: "one"))
+        rig.cut(); rig.paste(); rig.check(Self.five)
+        rig.caret(back)
+        rig.typeChecking("erted.", Self.five)
+        rig.returnKey(); rig.check(Self.five)
+        rig.returnKey(); rig.check(["1", "2", "3", "new", "4", "5"])
+        await rig.tearDown()
     }
 
     // MARK: (h) find and replace
@@ -1119,8 +1328,9 @@ final class EditIdentityEditorTests: XCTestCase {
         }
         XCTAssertEqual(wiring.sorted(), ["EditorHost.swift", "EditorHost.swift"])
         let host = try SourceTree.read("Maugham/Views/EditorHost.swift")
-        XCTAssertTrue(host.contains("onCommittedEdit: { doc.recordCommittedEdit($0) }"))
-        XCTAssertTrue(host.contains("onEditIdentityNote: { doc.noteEditIdentity($0) }"))
+        XCTAssertTrue(host.contains("onCommittedEdit: { doc.recordCommittedEdit($0, from: $1) }"))
+        XCTAssertTrue(host.contains("onEditIdentityNote: { doc.noteEditIdentity($0, from: $1) }"))
+        XCTAssertTrue(host.contains("editIdentityDocument: ObjectIdentifier(doc)"))
     }
 
     /// **The door's memory is touched in one file** (the blank-memory skip

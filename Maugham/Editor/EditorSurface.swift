@@ -22,6 +22,15 @@ enum EditIdentityNote: Equatable {
     case undeliveredEditsAbandoned
 }
 
+/// **Which editor view a report to the identity door comes from**: one per
+/// `EditorCoordinator`, for as long as it lives, never reused. The door keeps
+/// undo, redo, burst and held-line memory for one view's stack only, and
+/// forgets it when another view reports (`Document.noteEditIdentity`); a
+/// cut marker may cross views, an undo record may not.
+struct EditIdentityReporter: Equatable {
+    private let id = UUID()
+}
+
 /// **The act a paste, cut or drop gives the edits it makes** (the text
 /// view sets it around AppKit's call: `EditorCoordinator.reportingEdits`).
 enum EditActInFlight: Equatable {
@@ -29,8 +38,9 @@ enum EditActInFlight: Equatable {
     case paste(token: String?)
     /// A cut, under the one-use marker it writes beside its text.
     case cut(token: String)
-    /// A drop whose source is this view: a move AppKit makes as edits
-    /// whose source range no delegate call carries.
+    /// A drop whose source is a view of the same document (this one, or
+    /// another window's): a move AppKit makes as edits whose source range
+    /// no delegate call carries.
     case unreportable
 }
 
@@ -80,8 +90,13 @@ struct EditorSurfaceConfiguration {
         /// delivery (`EditorCoordinator.onCommittedEdit`). Only the
         /// manuscript editor wires them (`EditorHost`); a surface whose text
         /// is not its document's whole text (a statement) leaves them nil.
-        var onCommittedEdit: ((CommittedEdit) -> Void)? = nil
-        var onEditIdentityNote: ((EditIdentityNote) -> Void)? = nil
+        /// Each comes with the reporting view (`EditIdentityReporter`).
+        var onCommittedEdit: ((CommittedEdit, EditIdentityReporter) -> Void)? = nil
+        var onEditIdentityNote: ((EditIdentityNote, EditIdentityReporter) -> Void)? = nil
+        /// The document those reports go to, so a drag between two views of
+        /// it is known for the move it is (`MaughamTextView
+        /// .performDragOperation`). Nil where the door is not wired.
+        var editIdentityDocument: ObjectIdentifier? = nil
         /// Fired when the cursor's screenplay element changes (or after retokenize).
         /// Delivers a gutter abbreviation ("CHAR", "SCENE", "DLG", etc.) or nil
         /// in prose mode. Omit at call sites that don't need element tracking.
@@ -338,6 +353,7 @@ struct EditorSurface: NSViewRepresentable {
         coordinator.onPostEditCursor = cb.onPostEditCursor
         coordinator.onCommittedEdit = cb.onCommittedEdit
         coordinator.onEditIdentityNote = cb.onEditIdentityNote
+        coordinator.editIdentityDocument = cb.editIdentityDocument
         coordinator.onElementChanged = cb.onElementChanged
         coordinator.onMetricsChanged = cb.onMetricsChanged
         coordinator.wikiLinkResolverForClick = pp.wikiLinkClickResolver
@@ -1238,23 +1254,30 @@ final class MaughamTextView: NSTextView {
         case .notOurs?, nil:
             // A drop is never typing: a dropped `@` opens no completion list.
             guard let coordinator else { return super.performDragOperation(sender) }
-            // To the identity door a drop from elsewhere, or a copy-only drag
-            // from this view, is a paste (a copy); a drag from this view that
-            // may move is a move whose source range no delegate call carries,
-            // so its edits fall back, never guessed.
-            let mayMoveFromHere = (sender.draggingSource as AnyObject?) === self
+            // To the identity door a drop from elsewhere (another document,
+            // another app), or a copy-only drag, is a paste (a copy); a drag
+            // that may move from a view of this same document (this one, or
+            // another window's) is a move whose source range no delegate call
+            // carries, so both its halves fall back, never guessed: the
+            // source view's deletion at its session's end too.
+            let source = sender.draggingSource as? MaughamTextView
+            let fromThisDocument = source === self || (source?.coordinator?.editIdentityDocument).map {
+                $0 == coordinator.editIdentityDocument
+            } == true
+            let movesWithinThisDocument = fromThisDocument
                 && sender.draggingSourceOperationMask.contains(.move)
             var performed = false
-            coordinator.reportingEdits(as: mayMoveFromHere ? .unreportable : .paste(token: nil)) {
+            coordinator.reportingEdits(as: movesWithinThisDocument ? .unreportable : .paste(token: nil)) {
                 performed = coordinator.asNotTyping { super.performDragOperation(sender) }
             }
-            if mayMoveFromHere && performed { droppedHereAwaitingSessionEnd = true }
+            if movesWithinThisDocument && performed { source?.moveDroppedInThisDocumentAwaitingSessionEnd = true }
             return performed
         }
     }
 
-    /// **A move within this view awaits its session's end** (recorded, not
-    /// guessed): AppKit inserts the dropped text at the drop
+    /// **A move from this view, dropped in a view of the same document,
+    /// awaits its session's end** (recorded, not guessed): AppKit inserts
+    /// the dropped text at the drop
     /// (`performDragOperation`) and deletes the dragged source only when the
     /// session ends — `-[NSTextView draggingSession:endedAtPoint:operation:]`
     /// enumerates the dragged ranges (kept current across the drop by
@@ -1266,17 +1289,20 @@ final class MaughamTextView: NSTextView {
     /// is unreportable too and falls back rather than deleting the moved
     /// paragraph's id exactly.
     /// - Created: by a drop from this view, that may move, that AppKit
-    ///   performed.
+    ///   performed, in this view or in another window's view of the same
+    ///   document (`EditingCallbacks.editIdentityDocument`), which arms it
+    ///   here, on the source.
     /// - Ended: by the session's end, whatever its operation (a cancelled
-    ///   drag, or one dropped elsewhere, which then deletes the source as the
-    ///   paragraph leaving this page: reported exactly, never armed here).
+    ///   drag, or one dropped in another document or app, which then deletes
+    ///   the source as the paragraph leaving this page: reported exactly,
+    ///   never armed).
     ///   Read nowhere else, so a later ordinary edit never sees it; the view
     ///   goes with its document's mount. A merge, a flush or a crash do not
     ///   touch it.
-    private var droppedHereAwaitingSessionEnd = false
+    fileprivate(set) var moveDroppedInThisDocumentAwaitingSessionEnd = false
 
     /// AppKit's end of a drag session this view started (see
-    /// `droppedHereAwaitingSessionEnd`).
+    /// `moveDroppedInThisDocumentAwaitingSessionEnd`).
     override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
                                   operation: NSDragOperation) {
         draggingSessionEnded(operation: operation) {
@@ -1285,12 +1311,13 @@ final class MaughamTextView: NSTextView {
     }
 
     /// The session's end, around AppKit's work (`appKit`): under a move
-    /// dropped in this view, the edits it makes are unreportable; otherwise
-    /// (dropped elsewhere: the source leaving this page) they are reported
-    /// as the deletions they are. Disarms whatever the operation.
+    /// dropped in a view of this document, the edits it makes are
+    /// unreportable; otherwise (dropped in another document or app: the
+    /// source leaving this page) they are reported as the deletions they
+    /// are. Disarms whatever the operation.
     func draggingSessionEnded(operation: NSDragOperation, appKit: () -> Void) {
-        let droppedHere = droppedHereAwaitingSessionEnd
-        droppedHereAwaitingSessionEnd = false
+        let droppedHere = moveDroppedInThisDocumentAwaitingSessionEnd
+        moveDroppedInThisDocumentAwaitingSessionEnd = false
         guard let coordinator else { return appKit() }
         guard droppedHere else { return coordinator.asNotTyping { appKit() } }
         coordinator.reportingEdits(as: .unreportable) { coordinator.asNotTyping { appKit() } }

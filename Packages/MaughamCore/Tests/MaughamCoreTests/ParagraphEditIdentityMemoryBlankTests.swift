@@ -51,4 +51,50 @@ final class ParagraphEditIdentityMemoryBlankTests: XCTestCase {
         memory.release(reason: .caretLeft)
         XCTAssertTrue(memory.isBlank)
     }
+
+    /// **Every stored field of `Memory`, as `isBlank` and
+    /// `forgetTheEditorsStack` account for it.** Read by reflection, so a
+    /// field added later fails here until it is named, with what `isBlank`
+    /// checks of it and whether one editor's stack owns it.
+    static let storedFields: [String: (isBlankChecks: Bool, editorsStack: Bool)] = [
+        "expectedLength": (true, false),
+        "expectedCount": (false, false),   // the count a reseed leaves: drops nothing when it misses
+        "expectedWindow": (true, false),
+        "undo": (true, true),
+        "undoSize": (false, true),         // follows `undo`
+        "groupOpen": (true, true),
+        "groupBroken": (true, true),
+        "redo": (true, true),
+        "redoSize": (false, true),         // follows `redo`
+        "cuts": (true, false),
+        "held": (true, true),
+        "burst": (true, true),
+    ]
+
+    func test_everyStoredFieldIsAccountedFor() {
+        let fields = Mirror(reflecting: ParagraphEditIdentity.Memory()).children.compactMap(\.label)
+        XCTAssertEqual(Set(fields), Set(Self.storedFields.keys),
+                       "a stored field of Memory is not accounted for: name it in storedFields, and in isBlank "
+                       + "and forgetTheEditorsStack as it needs")
+    }
+
+    /// Forgetting an editor's stack drops its burst, held line and undo, and
+    /// keeps the cut markers.
+    func test_forgettingAnEditorsStackKeepsTheCutMarkers() {
+        var memory = ParagraphEditIdentity.Memory()
+        memory.noteCut(token: "t", paragraphs: [P(id: "a1b2", text: "One.")])
+        memory.noteBurstStart(text: "One.\n\nTwo.")
+        _ = ParagraphEditIdentity.choose(
+            before: paragraphs, beforeText: "One.\n\nTwo.",
+            edits: [CommittedEdit(range: 4..<4, replacement: "x", act: .typing)],
+            afterText: "One.x\n\nTwo.", preservesHeldBlankLines: false, memory: &memory)
+        XCTAssertFalse(memory.undo.isEmpty)
+        memory.forgetTheEditorsStack()
+        XCTAssertTrue(memory.undo.isEmpty)
+        XCTAssertTrue(memory.redo.isEmpty)
+        XCTAssertNil(memory.burst)
+        XCTAssertNil(memory.held)
+        XCTAssertFalse(memory.groupOpen)
+        XCTAssertEqual(memory.cuts.map(\.token), ["t"])
+    }
 }

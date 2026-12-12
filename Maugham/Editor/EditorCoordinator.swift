@@ -139,10 +139,16 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// binding (tripwires 3, 6). Nil on a surface no host wired (the
     /// statement editor, a research note, a test surface): it reports
     /// nothing and keeps none of the state below.
-    var onCommittedEdit: ((CommittedEdit) -> Void)?
-    var onEditIdentityNote: ((EditIdentityNote) -> Void)? {
+    var onCommittedEdit: ((CommittedEdit, EditIdentityReporter) -> Void)?
+    var onEditIdentityNote: ((EditIdentityNote, EditIdentityReporter) -> Void)? {
         didSet { observeUndoGroupsIfWired() }
     }
+    /// This view, to the door: every report carries it, so the door never
+    /// judges this view's delivery against another view's undo, redo or
+    /// burst memory. Lives as long as the coordinator.
+    let editIdentityReporter = EditIdentityReporter()
+    /// The document the reports go to (`EditingCallbacks.editIdentityDocument`).
+    var editIdentityDocument: ObjectIdentifier?
 
     /// **The act a paste, cut or drop in flight gives the edits it makes**
     /// (`reportingEdits(as:_:)`). Created by `MaughamTextView`'s paste, cut
@@ -2043,11 +2049,15 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         }
         reportedEditCount += 1
         guard let act else {
-            onEditIdentityNote?(.unreportableEdit)
+            tellTheDoor(.unreportableEdit)
             return
         }
         onCommittedEdit(CommittedEdit(range: range.location..<NSMaxRange(range), replacement: replacement,
-                                      act: act))
+                                      act: act), editIdentityReporter)
+    }
+
+    private func tellTheDoor(_ note: EditIdentityNote) {
+        onEditIdentityNote?(note, editIdentityReporter)
     }
 
     /// Runs `body` (a paste, cut or drop) with `act` as the act of every
@@ -2085,14 +2095,14 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         lastDeliveredEditEnd = delivery.end
         lastDeliveryWasTyping = delivery.allTyping && !delivery.undoOrRedo
         guard !delivery.undoOrRedo else { return }
-        if opened > 0 || lastEnd == nil { onEditIdentityNote?(.undoGroupBoundary) }
+        if opened > 0 || lastEnd == nil { tellTheDoor(.undoGroupBoundary) }
         if delivery.allTyping {
             let continues = wasTyping && lastEnd.map {
                 delivery.firstRange.location == $0 || NSMaxRange(delivery.firstRange) == $0
             } == true
-            if !continues { onEditIdentityNote?(.typingRunStarted) }
+            if !continues { tellTheDoor(.typingRunStarted) }
         } else if wasTyping {
-            onEditIdentityNote?(.typingRunEnded)
+            tellTheDoor(.typingRunEnded)
         }
     }
 
@@ -2115,7 +2125,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// The buffer is replaced, or the view goes: edits reported that no
     /// delivery will carry are dropped, here and in the document.
     private func abandonEditDelivery() {
-        if editDeliveryInFlight != nil { onEditIdentityNote?(.undeliveredEditsAbandoned) }
+        if editDeliveryInFlight != nil { tellTheDoor(.undeliveredEditsAbandoned) }
         editDeliveryInFlight = nil
         lastDeliveredEditEnd = nil
         lastDeliveryWasTyping = false
@@ -2129,7 +2139,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         guard onEditIdentityNote != nil, editDeliveryInFlight == nil,
               let left = lastPostEditSelection, textView.selectedRange() != left else { return }
         lastPostEditSelection = nil
-        onEditIdentityNote?(.caretLeft)
+        tellTheDoor(.caretLeft)
     }
 
     /// Every verdict on a proposed edit: the membrane, then each transform

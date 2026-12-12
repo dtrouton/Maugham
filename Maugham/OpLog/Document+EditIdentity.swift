@@ -22,7 +22,10 @@ extension Document {
     /// Records one edit the editor committed, against the text before it
     /// (after the edits recorded before it). Plain unobserved storage, the
     /// `recordPostEditCursor` precedent: the next `setFullText` consumes it.
-    func recordCommittedEdit(_ edit: CommittedEdit) {
+    /// `reporter` is the view it comes from (nil from a caller with one
+    /// view only, which never changes hands: `takeTheStack`).
+    func recordCommittedEdit(_ edit: CommittedEdit, from reporter: EditIdentityReporter? = nil) {
+        takeTheStack(for: reporter)
         _recordedEdits.append(edit)
     }
 
@@ -33,7 +36,14 @@ extension Document {
     /// text that delivery's edits begin from. Whatever it writes, the next
     /// render that changes the page reseeds it: blankness is the memory's
     /// own (`Memory.isBlank`), so no write can leave a stale "blank".
-    func noteEditIdentity(_ note: EditIdentityNote) {
+    func noteEditIdentity(_ note: EditIdentityNote, from reporter: EditIdentityReporter? = nil) {
+        if note == .undeliveredEditsAbandoned, let reporter, let owner = _identityStackOwner,
+           owner != reporter {
+            // Another view abandoning its own: none of its edits are held
+            // here (they went when this view took the stack).
+            return
+        }
+        takeTheStack(for: reporter)
         switch note {
         case .undoGroupBoundary:
             _identityMemory.noteUndoGroupBoundary()
@@ -49,6 +59,25 @@ extension Document {
             _recordedEdits = []
             _recordedEditsUnreportable = false
         }
+    }
+
+    /// **One view's stack at a time** (two windows on one document: one
+    /// `Document`, two text views, two undo stacks). A report from a view
+    /// other than the one the memory's undo, redo, burst and held line came
+    /// from drops them (`Memory.forgetTheEditorsStack`) and the edits the
+    /// other view left undelivered, so no delivery is judged against
+    /// another view's stack: an undo the first view still holds then falls
+    /// back, counted (`.staleBaseline`). The cut markers stay: a cut in one
+    /// window pasted in the other is the same writer moving the same words
+    /// (the token proves it), on one pasteboard, in one text.
+    private func takeTheStack(for reporter: EditIdentityReporter?) {
+        guard let reporter else { return }
+        if let owner = _identityStackOwner, owner != reporter {
+            _recordedEdits = []
+            _recordedEditsUnreportable = false
+            _identityMemory.forgetTheEditorsStack()
+        }
+        _identityStackOwner = reporter
     }
 
     /// The page changed other than through the door: drops the edits no

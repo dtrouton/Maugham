@@ -917,6 +917,19 @@ public final class Document {
     /// read off the memory itself (`Memory.isBlank`), never a flag.
     @ObservationIgnored internal var _identityMemory = ParagraphEditIdentity.Memory()
 
+    /// **The view whose stack the memory's undo, redo, burst and held line
+    /// describe** (`Document+EditIdentity.swift`'s `takeTheStack`).
+    /// - Created: by the first report from a wired view
+    ///   (`recordCommittedEdit`/`noteEditIdentity` with a reporter).
+    /// - Replaced: by a report from another view (a second window on this
+    ///   document, or a view mounted after the first went), which first
+    ///   drops that stack from the memory and the undelivered edits.
+    /// - Never cleared: a reseed leaves no stack to own, and a stale owner
+    ///   only makes the next view's first report drop an empty one. A merge,
+    ///   a flush or an autosave leave it alone; a crash loses it with the
+    ///   memory, and nothing is persisted.
+    @ObservationIgnored internal var _identityStackOwner: EditIdentityReporter?
+
     /// The order the door last stood on: set by every `setFullText` and by
     /// every reseed. A `sequence` that differs at the next delivery changed
     /// outside the door with nothing announcing it, and the memory is

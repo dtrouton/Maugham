@@ -305,10 +305,29 @@ public enum ParagraphEditIdentity {
         /// which drops nothing when it misses. Read off the state itself,
         /// so a caller that skips a reseed on a blank memory can never be
         /// told "blank" by a flag that went stale: anything written to the
-        /// memory (a burst, a cut, a boundary, a choice) makes it false.
+        /// memory that a reseed would drop (a burst, a cut, a choice, a held
+        /// line) makes it false. A boundary, a burst's end or a release on a
+        /// blank memory writes nothing a reseed would drop, and leaves it
+        /// blank. A stored field added to `Memory` must be named here or in
+        /// `ParagraphEditIdentityMemoryBlankTests.storedFields`, which fails
+        /// until it is.
         public var isBlank: Bool {
             undo.isEmpty && redo.isEmpty && cuts.isEmpty && held == nil && burst == nil
                 && !groupOpen && !groupBroken && expectedLength == nil && expectedWindow == nil
+        }
+
+        /// **Forgets one editor's stack**: the undo and redo records, the
+        /// open or broken group, the held emptied line and the burst, which
+        /// all describe the undo stack and the caret of the editor that made
+        /// them. Keeps the cut markers (a cut's token rides the shared
+        /// pasteboard to any editor of the same text) and the freshness (it
+        /// describes the text, not an editor). The door calls it when the
+        /// editor reporting to it changes, so no delivery is judged against
+        /// another editor's undo, burst or held line.
+        public mutating func forgetTheEditorsStack() {
+            let keep = (cuts, expectedLength, expectedCount, expectedWindow)
+            self = Memory()
+            (cuts, expectedLength, expectedCount, expectedWindow) = keep
         }
 
         /// Drops everything: call after any text change that did not come
