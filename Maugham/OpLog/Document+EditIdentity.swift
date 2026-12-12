@@ -29,6 +29,29 @@ extension Document {
         _recordedEdits.append(edit)
     }
 
+    /// **A writer outside the editor names what it did** (plan 1 Task 6):
+    /// the edits it is about to hand `setFullText`, in order, each against
+    /// the text before it (as `recordCommittedEdit` takes them), or none from
+    /// a writer that cannot say exactly (its delivery then falls back,
+    /// counted `.noReport`). Call it immediately before the `setFullText` it
+    /// describes; `TripwireGrepTests.test_everySetFullTextCallerNamesItsAct`
+    /// holds every caller to a named act.
+    ///
+    /// Every call is a reporter of its own, never an editor view's: the
+    /// editor's undo, redo, burst and held line and any edits it left
+    /// undelivered are dropped first, so the write is never judged against
+    /// them, and an editor's later ⌘Z meets no record of the write's (it
+    /// falls back, `.staleBaseline`, never judged against the wrong record).
+    /// No state outlives the call but the stack owner it leaves (see
+    /// `_identityStackOwner`'s lifecycle), which the editor's next report
+    /// replaces.
+    func recordWritersEdits(_ edits: [CommittedEdit]) {
+        _recordedEditsUnreportable = false
+        _identityMemory.forgetTheEditorsStack()
+        _identityStackOwner = EditIdentityReporter()
+        _recordedEdits = edits
+    }
+
     /// What the editor says beside its edits (Task 4), handed to the door's
     /// memory; plain unobserved storage like `recordCommittedEdit`. Each
     /// lands before the delivery it is about (the editor tells it in
@@ -152,6 +175,15 @@ extension Document {
             return fallBack(unchanged ? nil : .noReport, displayParsed: displayParsed,
                             priorByIdStripped: priorByIdStripped, keepingMemoryIfIdsStand: unchanged)
         }
+        // A writer that says its rewrite kept every paragraph where it was
+        // (`.inPlace`: a link rename, a figure relabel) is taken at its word
+        // only while the paragraph count agrees. One that changed the count
+        // described its rewrite wrongly, so the words decide, counted as
+        // `.inconsistent` (its report does not describe the text after);
+        // `choose` itself would read such edits by the typing rules.
+        if displayParsed.count != sequence.count, edits.allSatisfy({ $0.act == .inPlace }) {
+            return fallBack(.inconsistent, displayParsed: displayParsed, priorByIdStripped: priorByIdStripped)
+        }
         var before: [ParagraphEditIdentity.Paragraph] = []
         before.reserveCapacity(sequence.count)
         for id in sequence {
@@ -238,5 +270,44 @@ extension Document {
         if _identityMemory.isBlank || (keepingMemoryIfIdsStand && pairs.map(\.id) == sequence) { return pairs }
         reseedIdentityMemory(pairs.map { .init(id: $0.id, text: $0.text) })
         return pairs
+    }
+}
+
+/// **What a writer outside the editor hands `Document.recordWritersEdits`**:
+/// the edits it made, built from what it knows, never read off a diff of the
+/// two texts (a diff cannot tell look-alike lines apart, so its ranges would
+/// be a guess reported as a fact).
+extension CommittedEdit {
+
+    /// The one edit that makes `after` from `before` by inserting at the
+    /// UTF-16 offset `at`, which the writer knows (an append's end, an
+    /// essay's end); nil when `after` is not `before` with something
+    /// inserted exactly there, so the writer reports nothing.
+    static func insertion(at: Int, into before: String, giving after: String, act: Act = .typing) -> CommittedEdit? {
+        let b = Array(before.utf16), a = Array(after.utf16)
+        let inserted = a.count - b.count
+        guard at >= 0, at <= b.count, inserted >= 0,
+              a[0..<at].elementsEqual(b[0..<at]),
+              a[(at + inserted)...].elementsEqual(b[at...]) else { return nil }
+        return CommittedEdit(range: at..<at, replacement: String(decoding: a[at..<(at + inserted)], as: UTF16.self),
+                             act: act)
+    }
+
+    /// The edits that take `edits`' result back to `before`, in the same
+    /// form (in order, each against the text before it): edit k's
+    /// replacement, where it stands after it, put back to the words it
+    /// replaced, the last edit's first. Nil when an edit does not apply.
+    static func inverse(of edits: [CommittedEdit], from before: String) -> [CommittedEdit]? {
+        var text = Array(before.utf16)
+        var undone: [CommittedEdit] = []
+        for edit in edits {
+            let l = edit.range.lowerBound, e = edit.range.upperBound
+            guard l >= 0, l <= e, e <= text.count else { return nil }
+            let replaced = String(decoding: text[l..<e], as: UTF16.self)
+            let inserted = Array(edit.replacement.utf16)
+            undone.append(CommittedEdit(range: l..<(l + inserted.count), replacement: replaced, act: edit.act))
+            text.replaceSubrange(l..<e, with: inserted)
+        }
+        return undone.reversed()
     }
 }

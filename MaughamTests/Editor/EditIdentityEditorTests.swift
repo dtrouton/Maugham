@@ -24,7 +24,7 @@ final class EditIdentityRig {
     let counter: IdentityFallbackCounter
     let initialIds: [String]
     private let tempDir: TempDirectory
-    private let projectStore: ProjectStore
+    let projectStore: ProjectStore
     private let docPath: String
     private let wired: Bool
     /// Nil for a second view (`mountSecondView`): its first rig closes the

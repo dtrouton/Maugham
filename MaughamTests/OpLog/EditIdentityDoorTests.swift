@@ -182,25 +182,9 @@ final class EditIdentityDoorTests: XCTestCase {
 
     // MARK: - Every document is counted, however it was loaded
 
-    /// A Replace over a piece nobody has open (no `DocumentStore`, no
-    /// editor) still counts its fallback in the project's counter.
-    func test_aReplaceOverAClosedPieceCountsNoReport() async throws {
-        let (dir, url) = try makeTestProject(prefix: "door-replace", initialMd: "The cat sat.\n\nThe dog ran.")
-        _ = try await Document.load(url: url, device: "test", session: "seed", presenter: nil)
-        counter = IdentityFallbackCounter(projectRoot: dir, device: DeviceSlug.make(from: "test"))
-        let store = try await ProjectStore.load(from: dir)
-        XCTAssertNil(store.documentStore, "premise: the piece is closed, and no store registers it")
-
-        await store.performSearch(query: "cat", options: SearchOptions())
-        let deadline = Date().addingTimeInterval(10)
-        while store.currentSearch?.matchCount != 1, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        let results = try XCTUnwrap(store.currentSearch)
-        try await store.replaceAll(in: results, with: "fox")
-
-        XCTAssertEqual(counter.counts, ["noReport": 1])
-    }
+    /// A Replace over a piece nobody has open now reports its matches, so it
+    /// is chosen (`WriterEditIdentityTests.test_aReplaceOverAClosedPieceIsChosen`);
+    /// a document loaded with no store is still counted (below).
 
     /// The counter is found by the project's folder whatever spelling reached
     /// it, so a document whose path runs through a symlink is counted too.

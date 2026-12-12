@@ -14,15 +14,25 @@ public enum TestApplyEditTool: MCPTool {
         let doc_id: String
         let new_text: String
         let cursor: Int?
+        /// The edits that make `new_text`, in order, each against the text
+        /// before it (UTF-16), as the editor reports its own to the identity
+        /// door; omitted, the delivery reports nothing and falls back,
+        /// counted `.noReport`.
+        let edits: [Edit]?
+    }
+    public struct Edit: Codable {
+        let location: Int
+        let length: Int
+        let replacement: String
     }
     public struct Result: Codable {
         public let ok: Bool
         public let display_text: String
     }
     public static let method = "test_apply_edit"
-    public static let description = "Dev-only: set a doc's full display text as if the user typed it (Document.setFullText + recordEditorTextWrite). Compute new_text from test_dump_document."
+    public static let description = "Dev-only: set a doc's full display text as if the user typed it (Document.setFullText + recordEditorTextWrite). Compute new_text from test_dump_document. Optional edits (UTF-16 location, length, replacement; in order, each against the text before it) are reported to the identity door as typing; without them the delivery's ids are matched by words."
     public static let inputSchemaJSON =
-        #"{"type":"object","properties":{"project_id":{"type":"string"},"doc_id":{"type":"string"},"new_text":{"type":"string"},"cursor":{"type":"integer"}},"required":["project_id","doc_id","new_text"]}"#
+        #"{"type":"object","properties":{"project_id":{"type":"string"},"doc_id":{"type":"string"},"new_text":{"type":"string"},"cursor":{"type":"integer"},"edits":{"type":"array","items":{"type":"object","properties":{"location":{"type":"integer"},"length":{"type":"integer"},"replacement":{"type":"string"}},"required":["location","length","replacement"]}}},"required":["project_id","doc_id","new_text"]}"#
 
     @MainActor
     public static func handle(paramsJSON: Data?, registry: ProjectRegistry) async throws -> Data {
@@ -44,6 +54,14 @@ public enum TestApplyEditTool: MCPTool {
               let path = item.path else {
             throw MCPError.invalidArgument("no manifest structure item with path for doc: \(p.doc_id)")
         }
+        let edits = try (p.edits ?? []).map { edit -> CommittedEdit in
+            guard edit.location >= 0, edit.length >= 0, edit.length <= Int.max - edit.location else {
+                throw MCPError.invalidArgument("an edit's location and length must not be negative")
+            }
+            return CommittedEdit(range: edit.location..<(edit.location + edit.length),
+                                 replacement: edit.replacement, act: .typing)
+        }
+        doc.recordWritersEdits(edits)
         doc.setFullText(p.new_text, postEditCursor: p.cursor)
         // Second half of the editor binding: word-count/session bookkeeping.
         ds.recordEditorTextWrite(

@@ -1051,8 +1051,9 @@ extension ProjectStore {
         let change: FigureTextChange
         let manuscripts: [(title: String, manuscript: WritableManuscript)]
 
-        /// What a written manuscript said before, so `unwrite` can put it back.
-        typealias Written = [(doc: Document, before: String)]
+        /// What a written manuscript said before, and the edits that changed
+        /// it (as the identity door took them), so `unwrite` can put it back.
+        typealias Written = [(doc: Document, before: String, edits: [CommittedEdit])]
 
         /// **Change every held manuscript, or none**, re-finding the sites in
         /// each one's CURRENT text. `setFullText` writes nothing where the
@@ -1073,14 +1074,15 @@ extension ProjectStore {
                     continue
                 }
                 let before = held.doc.displayText
-                guard let text = ProjectStore.edited(before, change) else {
+                guard case let (text, edits)? = ProjectStore.editedReporting(before, change) else {
                     // A targeted change whose line is gone writes nothing.
                     if change.siteMissing != nil { missing = true }
                     continue
                 }
+                held.doc.recordWritersEdits(edits)
                 held.doc.setFullText(text)
                 if held.doc.displayText != before {
-                    written.append((held.doc, before))
+                    written.append((held.doc, before, edits))
                 } else {
                     refused.append(title)
                 }
@@ -1096,9 +1098,16 @@ extension ProjectStore {
             return written
         }
 
-        /// Put each written manuscript back as it was, last first.
+        /// Put each written manuscript back as it was, last first, each
+        /// reporting the inverse of the edits it was written with (nothing
+        /// can have landed between: the verb is synchronous). A removed
+        /// figure line put back is a new paragraph, as it was before the
+        /// door: only `returnParagraph` brings one back as itself.
         @MainActor static func unwrite(_ written: Written) {
-            for each in written.reversed() { each.doc.setFullText(each.before) }
+            for each in written.reversed() {
+                each.doc.recordWritersEdits(CommittedEdit.inverse(of: each.edits, from: each.before) ?? [])
+                each.doc.setFullText(each.before)
+            }
         }
 
         /// Release every held manuscript (closing one loaded for this verb,
@@ -1196,13 +1205,32 @@ extension ProjectStore {
 
     /// `text` with `change` made, or nil when it holds nothing to change.
     nonisolated static func edited(_ text: String, _ change: FigureTextChange) -> String? {
+        editedReporting(text, change)?.text
+    }
+
+    /// `edited`, and the edits it made in the order it made them (the
+    /// highest first, so each is against the text before it) for the
+    /// identity door: a relabel or a retarget rewrites inside one line and
+    /// says `.inPlace`; a removal takes lines out, so it reports what it
+    /// typed away.
+    nonisolated static func editedReporting(
+        _ text: String, _ change: FigureTextChange
+    ) -> (text: String, edits: [CommittedEdit])? {
         let edits = figureTextEdits(in: text, change)
         guard !edits.isEmpty else { return nil }
+        let act: CommittedEdit.Act
+        switch change {
+        case .relabel, .retargetLine: act = .inPlace
+        case .removeLine: act = .typing
+        }
         let ns = NSMutableString(string: text)
+        var made: [CommittedEdit] = []
         for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
             ns.replaceCharacters(in: edit.range, with: edit.replacement)
+            made.append(CommittedEdit(range: edit.range.location..<NSMaxRange(edit.range),
+                                      replacement: edit.replacement, act: act))
         }
-        return ns as String
+        return (ns as String, made)
     }
 
     /// **Every site `change` rewrites in `text`**, as UTF-16 ranges: a
@@ -1370,14 +1398,20 @@ extension ProjectStore {
         } ?? Self.matchRanges(in: display, query: query, options: options)
 
         // Apply right-to-left so earlier offsets aren't shifted by later edits.
+        // Each match replaced is one edit, against the text it was applied
+        // to, for the identity door: the ids come from the matches, never
+        // from the words (plan 1 Task 6).
         var ns = display as NSString
+        var edits: [CommittedEdit] = []
         for r in ranges.reversed() {
             guard r.location + r.length <= ns.length else { continue }
             ns = ns.replacingCharacters(in: r, with: replacement) as NSString
+            edits.append(CommittedEdit(range: r.location..<NSMaxRange(r), replacement: replacement, act: .typing))
         }
         let newText = ns as String
 
         // Commit through the same path normal typing uses.
+        doc.recordWritersEdits(edits)
         doc.setFullText(newText)
     }
 

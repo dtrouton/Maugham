@@ -17077,3 +17077,146 @@ extension TripwireGrepTests {
         XCTAssertEqual(Self.displayTextWrites(writes), 3, "three spellings of a write; not a comment, a test or a look-alike")
     }
 }
+
+// MARK: - Every setFullText caller names its act (recorded, not guessed, plan 1 Task 6)
+
+extension TripwireGrepTests {
+
+    /// What a `setFullText(` call tells the identity door about the delivery
+    /// it makes.
+    enum WriterAct: Equatable {
+        /// The manuscript editor's binding: the view reports its own edits
+        /// through `onCommittedEdit` (Task 4).
+        case editor
+        /// The edits it made, handed to `recordWritersEdits` just before.
+        case reports
+        /// Edits that move no paragraph boundary, `.inPlace`, handed to
+        /// `recordWritersEdits` just before; the door falls back if the
+        /// count changes.
+        case inPlace
+        /// Nothing it can say exactly: the words decide, counted by the
+        /// named `IdentityFallback.Reason` (its raw value; this file imports
+        /// neither the app nor Core).
+        case fallback(String)
+    }
+
+    /// **Every production `setFullText(` caller, per file in source order,
+    /// with its act and why.** A caller that reports (`reports`, `inPlace`)
+    /// calls `recordWritersEdits(` in the lines just above; one that does
+    /// not (`editor`, `fallback`) does not.
+    static let setFullTextActs: [String: [(act: WriterAct, why: String)]] = [
+        "EditorHost.swift": [(.editor, "the binding setter; the text view reports each committed edit")],
+        "StatementEditorHost.swift": [
+            (.fallback("noReport"), "write: the statement editor's keystrokes; its surface is unwired "
+                + "(test_theManuscriptEditorIsTheOneSurfaceWiredToTheDoor)"),
+            (.reports, "deposit: the draft inserted at the essay's end, a verbatim prefix of the whole"),
+        ],
+        "ProjectStore+Statements.swift": [
+            (.reports, "mutateStatementText: an append reports its insertion at the essay's end; a transform "
+                + "that hands back only the whole text records none and falls back .noReport"),
+        ],
+        "ProjectStore+Structure.swift": [
+            (.inPlace, "the wiki-link rename in a piece: each link rewritten inside its line"),
+            (.inPlace, "the wiki-link rename in a statement: each link rewritten inside its line"),
+        ],
+        "ProjectStore+Search.swift": [
+            (.inPlace, "a figure verb's write: a relabel or retarget rewrites inside a line (.inPlace); "
+                + "Send to Research's line removal reports what it typed away (.typing)"),
+            (.inPlace, "its unwrite: the inverse of the edits written, in the same act"),
+            (.reports, "project Replace and Replace All: one edit per match, last first"),
+        ],
+        "TestEditTool.swift": [
+            (.reports, "test_apply_edit: the caller's edits as typing; none given falls back .noReport"),
+        ],
+    ]
+
+    /// Each `setFullText(` call in `code` (masked lines; the declaration
+    /// excepted), by line, and whether `recordWritersEdits(` stands in the
+    /// `window` code lines above it.
+    static func setFullTextSites(in code: [String], window: Int = 12) -> [(line: Int, recorded: Bool)] {
+        // swiftlint:disable:next force_try
+        let call = try! NSRegularExpression(pattern: #"(?<!func )\bsetFullText\s*\("#)
+        var sites: [(line: Int, recorded: Bool)] = []
+        for (i, line) in code.enumerated() {
+            let n = call.numberOfMatches(in: line, range: NSRange(line.startIndex..., in: line))
+            guard n > 0 else { continue }
+            let above = code[max(0, i - window)...i].joined(separator: "\n")
+            for _ in 0..<n { sites.append((i + 1, above.contains("recordWritersEdits("))) }
+        }
+        return sites
+    }
+
+    static func setFullTextActProblems(_ found: [String: [(line: Int, recorded: Bool)]]) -> [String] {
+        var problems: [String] = []
+        for file in Set(found.keys).union(setFullTextActs.keys).sorted() {
+            let sites = found[file] ?? [], acts = setFullTextActs[file] ?? []
+            guard sites.count == acts.count else {
+                problems.append("\(file): \(sites.count) setFullText( calls, \(acts.count) named in setFullTextActs")
+                continue
+            }
+            for (site, named) in zip(sites, acts) {
+                let reports = named.act == .reports || named.act == .inPlace
+                if reports != site.recorded {
+                    problems.append("\(file):\(site.line): named \(named.act) but "
+                        + (site.recorded ? "calls" : "does not call") + " recordWritersEdits( just above")
+                }
+            }
+        }
+        return problems
+    }
+
+    func test_everySetFullTextCallerNamesItsAct() throws {
+        var found: [String: [(line: Int, recorded: Bool)]] = [:]
+        for file in try Self.maskedFiles(in: [sourceDir], mentioning: ["setFullText"]) {
+            let sites = Self.setFullTextSites(in: file.code)
+            if !sites.isEmpty { found[file.name, default: []] += sites }
+        }
+        XCTAssertFalse(found.isEmpty, "precondition: the callers were found")
+        let problems = Self.setFullTextActProblems(found)
+        XCTAssertTrue(problems.isEmpty,
+            "Every setFullText( caller names what it did for the identity door "
+            + "(Maugham/OpLog/Document+EditIdentity.swift): report the edits you made with "
+            + "`recordWritersEdits` just before the call, `.inPlace` where no paragraph boundary moves, "
+            + "and name the call in `setFullTextActs`; a writer that cannot say exactly is a "
+            + "`fallback(reason)` and says why. Problems:\n" + problems.joined(separator: "\n"))
+    }
+
+    /// CONTROL: an unnamed caller, a reporting caller with no report, and a
+    /// silent caller named as reporting are each caught; a comment, a string
+    /// and the declaration are not callers.
+    func test_theWriterActCensusFiresOnPlantedOffenders() throws {
+        let planted = """
+        func setFullText(_ text: String) {}
+        // doc.setFullText(text) in prose
+        let s = "doc.setFullText(text)"
+        func reported(_ doc: Document) {
+            doc.recordWritersEdits(edits)
+            doc.setFullText(text)
+        }
+        func silent(_ doc: Document) {
+            doc.setFullText(text)
+        }
+        """
+        let code = String(decoding: SourceTree.mask(planted), as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let sites = Self.setFullTextSites(in: code, window: 2)
+        XCTAssertEqual(sites.map(\.line), [6, 9], "two callers: not the declaration, the comment or the string")
+        XCTAssertEqual(sites.map(\.recorded), [true, false])
+        var production: [String: [(line: Int, recorded: Bool)]] = [:]
+        for (file, acts) in Self.setFullTextActs {
+            production[file] = acts.map { (1, $0.act == .reports || $0.act == .inPlace) }
+        }
+        XCTAssertEqual(Self.setFullTextActProblems(production), [], "control: every named act, as named, passes")
+        var withPlanted = production
+        withPlanted["Planted.swift"] = sites
+        XCTAssertEqual(Self.setFullTextActProblems(withPlanted),
+                       ["Planted.swift: 2 setFullText( calls, 0 named in setFullTextActs"],
+                       "an unnamed file is caught")
+        production["ProjectStore+Search.swift"]![2].recorded = false
+        production["StatementEditorHost.swift"]![0].recorded = true
+        XCTAssertEqual(Self.setFullTextActProblems(production), [
+            "ProjectStore+Search.swift:1: named reports but does not call recordWritersEdits( just above",
+            "StatementEditorHost.swift:1: named fallback(\"noReport\") but calls recordWritersEdits( just above",
+        ], "a reporter that stopped reporting, and a fallback that started, are each caught")
+    }
+}

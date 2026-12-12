@@ -737,7 +737,14 @@ extension ProjectStore {
     func appendToStatement(_ text: String, to statement: Statement,
                            session: String) async throws {
         let splits = StatementEssay.carriesRulings(statement.kind)
-        try await mutateStatementText(of: statement, session: session) { existing in
+        // Where the words go is known: the essay's end (the whole text's,
+        // where nothing follows it), so the append is reported as the
+        // insertion it is.
+        let describe: (String, String) -> [CommittedEdit]? = { before, after in
+            let end = (splits ? StatementEssay.half(of: before) : before).utf16.count
+            return CommittedEdit.insertion(at: end, into: before, giving: after).map { [$0] }
+        }
+        try await mutateStatementText(of: statement, session: session, edits: describe) { existing in
             guard splits else { return Self.statementAppending(text, to: existing) }
             let essay = StatementEssay.half(of: existing)
             return StatementEssay.recomposed(
@@ -769,9 +776,16 @@ extension ProjectStore {
     /// present) decides against the same string it edits, with no window between
     /// the check and the write for a peer's op or the writer's own keystroke to
     /// arrive in.
+    ///
+    /// **`edits` names what the transform did, for the identity door**, from
+    /// the text before and after: a caller that knows where it wrote (an
+    /// append) says so; nil (every other caller) or a nil answer reports
+    /// nothing, and the delivery falls back, counted `.noReport`, since a
+    /// transform hands back only the whole text.
     func mutateStatementText(
         of statement: Statement, session: String,
         undo: StatementWriteUndo = .plain,
+        edits describe: ((String, String) -> [CommittedEdit]?)? = nil,
         transform: (String) throws -> String
     ) async throws {
         try await withStatementDocument(statement, session: session, undo: undo) { document in
@@ -786,7 +800,10 @@ extension ProjectStore {
             guard document.mayWriteItsText else {
                 throw StatementWriteRefused(kind: statement.kind)
             }
-            document.setFullText(try transform(document.displayText))
+            let before = document.displayText
+            let after = try transform(before)
+            document.recordWritersEdits(describe?(before, after) ?? [])
+            document.setFullText(after)
         }
     }
 

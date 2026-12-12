@@ -967,7 +967,10 @@ public final class Document {
     ///   (`recordCommittedEdit`/`noteEditIdentity` with a reporter).
     /// - Replaced: by a report from another view (a second window on this
     ///   document, or a view mounted after the first went), which first
-    ///   drops that stack from the memory and the undelivered edits.
+    ///   drops that stack from the memory and the undelivered edits; and by
+    ///   every write from outside the editor (`recordWritersEdits`, a
+    ///   reporter of its own each call that no view ever matches), so the
+    ///   editor's next report drops whatever that write left in the memory.
     /// - Never cleared: a reseed leaves no stack to own, and a stale owner
     ///   only makes the next view's first report drop an empty one. A merge,
     ///   a flush or an autosave leave it alone; a crash loses it with the

@@ -186,6 +186,11 @@ final class StatementTextTarget {
     /// binding-loop race closed.
     func write(_ newText: String) {
         if let document {
+            // The statement editor's keystrokes report nothing to the
+            // identity door (its surface is unwired: only the manuscript
+            // editor is, `EditIdentityEditorTests
+            // .test_theManuscriptEditorIsTheOneSurfaceWiredToTheDoor`), so
+            // each falls back, counted `.noReport`.
             document.setFullText(recomposed(newText, into: document.displayText))
             return
         }
@@ -239,7 +244,13 @@ final class StatementTextTarget {
         let markdown = document.displayText
         let existing = shown(of: markdown)
         let merged = existing.isEmpty ? words : existing + "\n\n" + words
-        document.setFullText(recomposed(merged, into: markdown))
+        let whole = recomposed(merged, into: markdown)
+        // The words go in at the essay's end, a verbatim prefix of the whole
+        // (`shown`), so the deposit is reported as that insertion; where the
+        // recomposition put anything else back, nothing is reported.
+        document.recordWritersEdits(
+            CommittedEdit.insertion(at: existing.utf16.count, into: markdown, giving: whole).map { [$0] } ?? [])
+        document.setFullText(whole)
     }
 
     /// Bind the loaded `Document` for `scope`, and hand it whatever was typed
