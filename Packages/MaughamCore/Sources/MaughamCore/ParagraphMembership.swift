@@ -66,7 +66,10 @@ final class DeriveCost {
 ///   (its `next` is in the standing text's lineage: the texts it descends
 ///   from through an unbroken chain of told typing or accept changes, each
 ///   but the first starting from the then-standing text; RULING-70 amended,
-///   ruling R7), the change is not applied and records nothing. A change applied over replaced
+///   ruling R7), the change is not applied and records nothing; nor is a
+///   restatement (its visible `next` is its `prior`: a move's or a return's
+///   words beside a `restored` mark), which changes no words, so it lapses
+///   nothing either (recorded, not guessed, plan 1). A change applied over replaced
 ///   words that stand again drops their record, unless it puts the
 ///   replacing version back (ruling R6: a later act replaced them; on a
 ///   told-rule line only, ruling R9, and for a kind that is never told, a
@@ -414,8 +417,13 @@ struct ParagraphMembership {
         guard let k = existingSlot(change.paragraphId) else { return (visible, nil) }
         let standing = visibles[k]
         guard priorVisible != standing else { return (visible, nil) }
-        open[k]?.removeAll { $0.visible == priorVisible }
         let next = visible ?? Deriver.visibleText(change.next)
+        // A restatement (a move's or a return's words, `next` its `prior`)
+        // changes no words: over words its writer had not seen it is held
+        // off like a version typed on top of, lapsing and recording nothing
+        // (recorded, not guessed, plan 1: the revert across a merge).
+        if !isRevert && next == priorVisible { return (next, k) }
+        open[k]?.removeAll { $0.visible == priorVisible }
         guard !next.isEmpty && next != standing else { return (next, nil) }
         if isRevert {
             open[k]?.removeAll { $0.visible == standing }

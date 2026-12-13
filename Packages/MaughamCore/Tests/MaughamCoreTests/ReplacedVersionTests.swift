@@ -736,4 +736,78 @@ final class ReplacedVersionTests: XCTestCase {
             XCTAssertEqual(derive(ops).replaced.map(\.paragraphId), ["pppp", "qqqq"])
         }
     }
+
+    // MARK: - A restatement changes no words (recorded, not guessed, plan 1)
+
+    /// The revert across a merge (test_doorActs seeds 11002, 11007): B typed
+    /// "Two. [b]"; A merged it and reverted to "Two." (a restore line); B,
+    /// not having the revert, moved or returned the paragraph, so its line
+    /// restates the words it last saw ("Two. [b]" to "Two. [b]") beside a
+    /// `restored` mark. A restatement changes no words: over words its writer
+    /// had not seen it is not applied and records nothing, as the typed case
+    /// already comes out (R7). The mark still brings the paragraph back.
+    private func revertThenRestated(_ kind: OpKind = .checkpointRestore, throughARemoval: Bool = false,
+                                    restRule: Int? = Op.toldOrderRule) -> [Op] {
+        var ops = [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, device: "mac-b", changes: [("pppp", "Two.", "Two. [b]")]),
+                   line(3, kind, changes: [("pppp", "Two. [b]", "Two.")], seq: ["pppp"])]
+        if throughARemoval { ops.append(line(4, device: "mac-b", seq: [], removed: [("pppp", 2)])) }
+        ops.append(line(5, device: "mac-b", changes: [("pppp", "Two. [b]", "Two. [b]")], seq: ["pppp"],
+                        restored: ["pppp"], rule: restRule))
+        return ops
+    }
+
+    func test_aRestatementOverAnUnseenRestoreLeavesTheRestoresWords() {
+        for removal in [false, true] {
+            let ops = revertThenRestated(throughARemoval: removal)
+            assertEveryOrder(ops, [])
+            for derive in both {
+                let s = derive(ops)
+                XCTAssertEqual(s.paragraphs, ["pppp": "Two."], "removal \(removal): the restore's words stand")
+                XCTAssertEqual(s.sequence, ["pppp"], "removal \(removal): the paragraph is back")
+                XCTAssertEqual(s.latestChange, ["pppp": u(3)], "removal \(removal): the restatement changed nothing")
+            }
+        }
+    }
+
+    /// Words an older build wrote (an untold line) or an Accept's revert
+    /// put there are no less unseen: the restatement leaves them too.
+    func test_aRestatementOverAnyUnseenWordsLeavesThem() {
+        for kind in [OpKind.claudeAcceptRevert, .typingBurst] {
+            var ops = revertThenRestated(kind)
+            if kind == .typingBurst {
+                ops[2] = line(3, changes: [("pppp", "Two. [b]", "Two.")], seq: ["pppp"], rule: 2)
+            }
+            assertEveryOrder(ops, [])
+            for derive in both { XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."], "\(kind)") }
+        }
+    }
+
+    /// A move by the Mac whose version a collision replaced, made before it
+    /// heard of the collision, leaves the collision as it stood: the later
+    /// edit on the page, the other version in its note.
+    func test_aRestatementDoesNotTurnACollisionOver() {
+        let ops = collision() + [line(4, changes: [("pppp", "One A.", "One A.")], seq: ["pppp"],
+                                      restored: ["pppp"])]
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                            replacedBy: u(3), replacingText: "One B.")
+        ])
+        for derive in both { XCTAssertEqual(derive(ops).paragraphs, ["pppp": "One B."]) }
+    }
+
+    /// Controls: a restatement whose writer had the standing words changes
+    /// nothing either way; one on an old line is not judged and is applied
+    /// as always.
+    func test_aRestatementThatSawTheWordsOrAnOldOneIsAsBefore() {
+        let saw = [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, device: "mac-b", changes: [("pppp", "Two.", "Two.")], seq: ["pppp"], restored: ["pppp"])]
+        assertEveryOrder(saw, [])
+        let old = revertThenRestated(restRule: 2)
+        for derive in both {
+            XCTAssertEqual(derive(saw).paragraphs, ["pppp": "Two."])
+            XCTAssertEqual(derive(old).paragraphs, ["pppp": "Two. [b]"], "an untold line cannot say what it saw")
+            XCTAssertEqual(derive(old).replaced, [])
+        }
+    }
 }
