@@ -203,6 +203,36 @@ final class AnnotationLoadingTests: XCTestCase {
         XCTAssertEqual(all.first?.chapters.map(\.docId), ["doc-b"])
     }
 
+    // MARK: - Notes follow a join (recorded, not guessed, plan 2a Task 2)
+
+    /// A Mac joined "Rain." into "It was late." (a rule-5 join record): the
+    /// phone's judged read puts the note left on "Rain." on the survivor,
+    /// stale because it was joined (RULING-13), through Core's homes.
+    func test_thePhoneReadsANoteOnTheSurvivor() throws {
+        func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
+        let mint = Op(opId: u(1), docId: docA, at: Date(timeIntervalSince1970: 1), device: "mac-a", session: "s",
+                      kind: .bootstrap,
+                      changes: [Op.ParagraphChange(paragraphId: "pppp", prior: nil, next: "It was late."),
+                                Op.ParagraphChange(paragraphId: "qqqq", prior: nil, next: "Rain.")],
+                      sequence: ["pppp", "qqqq"], orderRule: Op.currentOrderRule, created: ["pppp", "qqqq"])
+        let note = Op(opId: u(2), docId: docA, at: Date(timeIntervalSince1970: 2), device: "mac-a", session: "s",
+                      kind: .claudeComment,
+                      changes: [Op.ParagraphChange(paragraphId: "qqqq", prior: "Rain.", next: "")],
+                      provenance: Op.Provenance(sessionId: "s", annotationBody: "Wet?"))
+        let join = Op(opId: u(3), docId: docA, at: Date(timeIntervalSince1970: 3), device: "mac-a", session: "s",
+                      kind: .typingBurst,
+                      changes: [Op.ParagraphChange(paragraphId: "pppp", prior: "It was late.", next: "It was late. Rain.")],
+                      sequence: ["pppp"],
+                      removed: [Op.Removal(paragraphId: "qqqq", witness: u(1), into: "pppp")],
+                      orderRule: Op.currentOrderRule)
+        let read = AnnotationLoading.read(
+            AnnotationLoading.JudgedOps(ops: [mint, note, join], amendments: .honourEverything), docId: docA)
+        let onRain = try XCTUnwrap(read.annotations.first { $0.id == u(2) })
+        XCTAssertEqual(onRain.paragraphId, "pppp")
+        XCTAssertEqual(onRain.staleReason, .joined)
+        XCTAssertTrue(onRain.isStale)
+    }
+
     // MARK: - Op builders (mirrors AnnotationWriterTests' shape)
 
     private func suggestionOp(opId: String, paragraphId: String, prior: String, next: String) -> Op {

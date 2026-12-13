@@ -455,7 +455,7 @@ struct PartialRestorePicker: View {
         if !removed.isEmpty {
             let open = AnnotationDeriver.derive(
                 ops: allOps, paragraphs: current.paragraphs, amendments: amendments,
-                aliases: current.aliases)
+                homes: current.homes)
                 .filter { $0.status == .open && $0.kind != .craftNote
                     && $0.paragraphId.map(removed.contains) == true }
             withArchives.archived = open.count

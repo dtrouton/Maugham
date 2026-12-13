@@ -74,7 +74,7 @@ extension Document {
     private func rebuildAnnotationsCache() {
         _annotationsCache = AnnotationDeriver.derive(
             ops: _opLogMirror, paragraphs: paragraphs,
-            amendments: annotationAmendments, aliases: aliases)
+            amendments: annotationAmendments, homes: homes)
         _annotationsCacheValid = true
     }
 
@@ -602,7 +602,7 @@ extension Document {
             // the text: refused (RULING-5), never spliced into `orig.prior`.
             guard let target = SuggestionSplice.acceptTarget(
                 paragraphId: orig.paragraphId, sequence: sequence,
-                paragraphs: paragraphs, aliases: aliases) else {
+                paragraphs: paragraphs, homes: homes) else {
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
                 throw AnnotationAcceptError.suggestionAnchorLost
             }

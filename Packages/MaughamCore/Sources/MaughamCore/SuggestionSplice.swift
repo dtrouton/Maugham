@@ -133,25 +133,25 @@ public enum SuggestionSplice {
 
     /// **Where an Accept writes** (final review F1, C2). A note is anchored on
     /// the paragraph id it was left on, which may be a re-minted copy the log
-    /// has since folded onto its original (`DerivedState.aliases`), or the
-    /// original while the screen still shows the copy. The accept writes into
-    /// the paragraph in the text that means the same root — the note's own
-    /// id first — with that paragraph's live words. Nil when no paragraph in
-    /// `sequence` means it: the paragraph has left the text, and the accept
-    /// is refused (RULING-5), never spliced into the note's stale `prior`.
-    /// An accept never removes a paragraph.
+    /// has since folded onto its original, or the original while the screen
+    /// still shows the copy, or a paragraph a join took into another
+    /// (`DerivedState.homes`). The accept writes into the paragraph in the
+    /// text whose home is the note's home — the note's own id first — with
+    /// that paragraph's live words. Nil when no paragraph in `sequence` means
+    /// it: the paragraph has left the text, and the accept is refused
+    /// (RULING-5), never spliced into the note's stale `prior`. An accept
+    /// never removes a paragraph.
     ///
     /// Asked by the Mac (`Document.acceptAnnotation`, over its screen) and
     /// the phone (`AnnotationWriter.makeAccept`, over its judged read), so
     /// both land the same way (tripwire 19).
     public static func acceptTarget(
         paragraphId: String, sequence: [String], paragraphs: [String: String],
-        aliases: [String: String]
+        homes: ParagraphHomes
     ) -> (id: String, text: String)? {
-        func root(_ id: String) -> String { aliases[id] ?? id }
-        let wanted = root(paragraphId)
+        let wanted = homes.home(of: paragraphId)
         let id = sequence.contains(paragraphId)
-            ? paragraphId : sequence.first { root($0) == wanted }
+            ? paragraphId : sequence.first { homes.home(of: $0) == wanted }
         guard let id else { return nil }
         return (id, paragraphs[id] ?? "")
     }
@@ -161,7 +161,7 @@ public enum SuggestionSplice {
         paragraphId: String, in state: Deriver.DerivedState
     ) -> (id: String, text: String)? {
         acceptTarget(paragraphId: paragraphId, sequence: state.sequence,
-                     paragraphs: state.paragraphs, aliases: state.aliases)
+                     paragraphs: state.paragraphs, homes: state.homes)
     }
 
     /// What both apps say for `.changedSinceApplied`. Archive, not reject: an

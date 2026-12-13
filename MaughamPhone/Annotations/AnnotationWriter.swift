@@ -556,9 +556,12 @@ struct AnnotationWriter: Sendable {
     func makeRevert(
         for annotation: Annotation, verifyingAgainst fresh: AnnotationLoading.JudgedOps
     ) throws -> Op {
+        // The paragraph holding the accept's words now (`DerivedState.homes`:
+        // its own, or the one a join took it into), never its id read raw.
         let live = Self.acceptToRevert(annotationId: annotation.id, in: fresh.ops)?
             .changes.first.flatMap { change in
-                Deriver.deriveWithSequenceFallback(ops: fresh.ops).paragraphs[change.paragraphId]
+                let state = Deriver.deriveWithSequenceFallback(ops: fresh.ops)
+                return state.paragraphs[state.homes.home(of: change.paragraphId)]
             }
         return try makeRevert(for: annotation, in: fresh.ops, currentParagraph: live)
     }

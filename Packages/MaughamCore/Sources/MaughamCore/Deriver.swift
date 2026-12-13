@@ -64,6 +64,99 @@ public struct UnmatchedCopy: Equatable, Sendable {
     }
 }
 
+/// **A join held another device's unseen words** (RULING-75): one device
+/// joined `absorbed` into a paragraph (its words now inside `survivor`)
+/// without having seen `otherText`, which another device wrote into
+/// `absorbed`. The join wins (the absorbed paragraph stays off the page) and
+/// these words wait on the survivor. Also each open replaced version of the
+/// absorbed paragraph (`ReplacedVersion`), moved to the survivor at the join
+/// (Denver, D11). Derived by the fold; never written.
+public struct AbsorbedVersion: Equatable, Sendable {
+    /// The paragraph on the page holding the joined words: the absorbed
+    /// paragraph's home (`ParagraphHomes.home(of:)`), through every later join.
+    public let survivor: String
+    /// The paragraph the join took off the page (an original's id).
+    public let absorbed: String
+    /// The raw words the joiner had not seen.
+    public let otherText: String
+    /// The raw words the join absorbed: its witness line's.
+    public let joinedText: String
+    /// The opId of the join line.
+    public let join: String
+    /// The opId of the change that wrote `otherText`.
+    public let other: String
+
+    public init(survivor: String, absorbed: String, otherText: String, joinedText: String,
+                join: String, other: String) {
+        self.survivor = survivor
+        self.absorbed = absorbed
+        self.otherText = otherText
+        self.joinedText = joinedText
+        self.join = join
+        self.other = other
+    }
+}
+
+/// **Which paragraph on the page holds an id's attachments** (RULING-13;
+/// recorded, not guessed, design part 4): the one answer every reader of a
+/// note's paragraph asks (`AnnotationDeriver`, `SuggestionSplice.acceptTarget`,
+/// the phone's revert). Built by the fold (`ParagraphMembership`) from the
+/// log's re-mint aliases and its join and split records; never written.
+public struct ParagraphHomes: Equatable, Sendable {
+    /// Why an id's attachments live on another paragraph.
+    public enum Cause: Equatable, Sendable {
+        /// A join took it off the page into its home.
+        case joined
+        /// Maugham guessed where it belongs (recorded, not guessed, plan 2a
+        /// Task 3; produced by no fold yet).
+        case guessed
+    }
+
+    /// A re-mint copy id → the original it aliases (`DerivedState.aliases`).
+    private let aliases: [String: String]
+    /// Each paragraph a join took off the page (an original's id) → the
+    /// paragraph it was joined into (an original's id). Only joins that hold
+    /// (`ParagraphMembership`); acyclic.
+    private let joinedInto: [String: String]
+    /// Each paragraph → the members split off it, at any depth, in page order.
+    private let halves: [String: [String]]
+
+    /// No aliases, joins or splits: every id is its own home.
+    public static let none = ParagraphHomes(aliases: [:])
+
+    /// Homes from re-mint aliases alone (a log with no join or split record).
+    public init(aliases: [String: String]) {
+        self.init(aliases: aliases, joinedInto: [:], halves: [:])
+    }
+
+    init(aliases: [String: String], joinedInto: [String: String], halves: [String: [String]]) {
+        self.aliases = aliases
+        self.joinedInto = joinedInto
+        self.halves = halves
+    }
+
+    /// The paragraph holding `id`'s attachments: its re-mint alias's original,
+    /// then the paragraph each join took it into, transitively; else `id`.
+    public func home(of id: String) -> String {
+        var at = aliases[id] ?? id
+        var seen: Set<String> = []
+        while let into = joinedInto[at], seen.insert(at).inserted { at = into }
+        return at
+    }
+
+    /// The members split off `id` (through its alias), at any depth, in page
+    /// order; empty when none.
+    public func splitHalves(of id: String) -> [String] {
+        halves[aliases[id] ?? id] ?? []
+    }
+
+    /// Why `id`'s attachments are not on its own paragraph: `.joined` when a
+    /// join took it (through its alias) off the page; nil when it is its own.
+    public func cause(of id: String) -> Cause? {
+        joinedInto[aliases[id] ?? id] != nil ? .joined : nil
+    }
+}
+
 /// Folds an op log into the current manuscript state (`paragraphs` + `sequence`)
 /// — the single shared op-replay. The Mac editor (`Document.load`) and the iOS
 /// reader (`AnnotationsListView`) both derive paragraph state through it; the
@@ -102,12 +195,22 @@ public enum Deriver {
         /// members only; in fold order, then the re-mint's own order. Empty
         /// for a log with no re-mint at `Op.wordsOnlyReMintRule` or above.
         public let unmatchedCopies: [UnmatchedCopy]
+        /// Where each id's attachments live (`ParagraphHomes`): its re-mint
+        /// alias, then the joins that hold, plus the halves split off each
+        /// paragraph. Just the aliases for a log with no rule-5 record.
+        public let homes: ParagraphHomes
+        /// Words joins held (`AbsorbedVersion`, RULING-75), on members only;
+        /// sorted by `join`, then `absorbed`, then `other`. Empty for a log
+        /// with no join record.
+        public let absorbedVersions: [AbsorbedVersion]
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
                     replaced: [ReplacedVersion] = [],
                     paragraphsHoldingReplacedVersions: Set<String>? = nil,
-                    unmatchedCopies: [UnmatchedCopy] = []) {
+                    unmatchedCopies: [UnmatchedCopy] = [],
+                    homes: ParagraphHomes? = nil,
+                    absorbedVersions: [AbsorbedVersion] = []) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
@@ -116,6 +219,8 @@ public enum Deriver {
             self.unmatchedCopies = unmatchedCopies
             self.paragraphsHoldingReplacedVersions = paragraphsHoldingReplacedVersions
                 ?? Set(replaced.map(\.paragraphId))
+            self.homes = homes ?? ParagraphHomes(aliases: aliases)
+            self.absorbedVersions = absorbedVersions
         }
     }
 

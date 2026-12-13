@@ -90,7 +90,7 @@ extension Document {
                 initial = Deriver.DerivedState(
                     paragraphs: trimmed, sequence: initial.sequence,
                     latestChange: initial.latestChange.filter { sequenceIdSet.contains($0.key) },
-                    aliases: initial.aliases)
+                    aliases: initial.aliases, homes: initial.homes)
             }
         }
         return initial

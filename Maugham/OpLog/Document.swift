@@ -448,6 +448,16 @@ public final class Document {
     /// last took the log in: a copy id → the original it lands on.
     @ObservationIgnored internal var aliases: [String: String] = [:]
 
+    /// Where each id's attachments live (`DerivedState.homes`: the aliases,
+    /// then the joins that hold, and split halves) as this Document last took
+    /// the log in; a note's paragraph and an Accept's target read it.
+    /// Lifecycle: `aliases`'s. Set only by `takeIn` (the load, a merge, a read
+    /// of the log after a merge's own line); a burst this Document writes, a
+    /// flush and `applyExternalText` leave it as it was (a join typed here is
+    /// not in it until the log is taken in again); a crash loses nothing, the
+    /// next load derives it from the log.
+    @ObservationIgnored internal var homes: ParagraphHomes = .none
+
     /// A merge's adoption of the log that could not run yet: the next burst
     /// that leaves nothing unwritten runs it (`adoptTheLogIfSettled`).
     @ObservationIgnored internal var _adoptionOwed = false
@@ -544,6 +554,7 @@ public final class Document {
         latestChange = state.latestChange
         orderTakenIn = state.sequence
         aliases = state.aliases
+        homes = state.homes
         unmatchedCopyWords = Document.copyWords(state.unmatchedCopies, in: _opLogMirror)
         for op in ops { for change in op.changes { idsGivenText.insert(change.paragraphId) } }
         let held = Set(orderTakenIn)

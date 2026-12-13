@@ -12,7 +12,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity
 - `OpKind.swift` — the closed set of op kinds; every permission and derivation switch is exhaustive over it.
 - `SynthesisSource.swift` — typed cause of a synthesised op (rewind, pending recovery, anchor splice…); snake_case on disk (tripwire 12).
 - `Deriver.swift` — ops → `DerivedState`; owns `appliesToManuscript`, the one which-ops-become-words classifier.
-- `ParagraphMembership.swift` — `Deriver`'s fold: members, their order, and versions replaced unseen (`ReplacedVersion`).
+- `ParagraphMembership.swift` — `Deriver`'s fold: members, order, unseen replaced versions, attachments' homes (`ParagraphHomes`).
 - `ReMintPlan.swift` — each re-mint aligned onto the original ids once, before the fold.
 - `Materializer.swift` — renders derived state back to anchored Markdown text.
 - `Bootstrap.swift` — first-open migration of a plain `.md` into an op log, minting the `¶id` anchors; idempotent.

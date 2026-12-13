@@ -127,7 +127,7 @@ public struct FigureRestoreNotePlan: Equatable, Sendable {
         // The notes as the host shows them: resolved against the table as it
         // stands, withdrawn notes left out (`FigureDocument.annotations()`).
         let shown = AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:], aliases: [:], amendments: amendments, figure: current)
+            ops: ops, paragraphs: [:], homes: .none, amendments: amendments, figure: current)
         let accepted = Set(shown.filter { $0.status == .accepted }.map(\.id))
         // Each one-cell suggestion's anchor and suggested content.
         let suggestions = Dictionary(shown.compactMap { note in

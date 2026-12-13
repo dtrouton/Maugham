@@ -237,7 +237,7 @@ final class FigureAnnotationDetailTests: XCTestCase {
                      provenance: Op.Provenance(sourceAnnotationId: suggestion.opId)),
         ]
         let judged = AnnotationLoading.JudgedOps(ops: ops, amendments: .honourEverything)
-        let note = try XCTUnwrap(AnnotationLoading.allAnnotations(judged, paragraphs: [:], aliases: [:])
+        let note = try XCTUnwrap(AnnotationLoading.allAnnotations(judged, paragraphs: [:], homes: .none)
             .first { $0.id == suggestion.opId })
         XCTAssertEqual(note.status, .open, "an accept the fold holds did not land")
         XCTAssertTrue(note.figureWaiting)
