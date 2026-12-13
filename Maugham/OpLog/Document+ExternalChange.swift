@@ -336,7 +336,7 @@ extension Document {
         if let reason = SweepReason.externalLog(removed: removedFromLog) {
             flagSweep(reason)
         }
-        self._opLogMirror = ops
+        self.refoldMirror(ops)
         self.invalidateRestoreStandingMemo()
         // What the log now holds is the basis the writer's next line is
         // measured from: their deletions since are what it leaves out.

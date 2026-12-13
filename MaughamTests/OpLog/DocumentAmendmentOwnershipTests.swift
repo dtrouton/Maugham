@@ -1070,7 +1070,10 @@ final class DocumentAmendmentOwnershipTests: XCTestCase {
                 if !site.cleared { offenders.append("\(url.lastPathComponent):\(site.line)") }
             }
         }
-        XCTAssertGreaterThanOrEqual(sites.count, 8, "the census found the sites: \(sites)")
+        // Six since the three whole assignments of the mirror pass through
+        // `Document.refoldMirror`, which clears the memo itself (recorded,
+        // not guessed, plan 1 Task 10 fix round 2, M1).
+        XCTAssertGreaterThanOrEqual(sites.count, 6, "the census found the sites: \(sites)")
         XCTAssertEqual(offenders, [], "a mirror/amendment write that leaves the memo stale")
 
         // The control: a planted offender is caught, and its fix is not.

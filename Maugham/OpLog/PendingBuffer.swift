@@ -22,7 +22,7 @@ import MaughamCore
 /// are abandoned by design — the buffer is ephemeral crash-recovery state (real
 /// edits already hit the op log at each burst boundary), so no migration.
 ///
-/// The on-disk payload is a single JSON object `{ basis?, changes, returned?, seen?, sequence, writtenAt? }`
+/// The on-disk payload is a single JSON object `{ basis?, changes, returned?, seen?, sequence, taken?, witnesses?, writtenAt? }`
 /// (`writtenAt`, this device's wall-clock ms at the write, #152 I1 ruling)
 /// (ADR 0019; `basis` added Issue 2b, 2026-07-01): the durable paragraph order
 /// travels WITH the un-bursted changes, so a hard-crash mid-reorder recovers from
@@ -37,17 +37,16 @@ import MaughamCore
 /// pending file is the crash-recovery carrier for an un-bursted reorder.
 ///
 /// `basis` (optional) is the opId of the newest op the Document had folded when
-/// `sequence` was stamped (Issue 2b). It lets `Document.load` tell a CURRENT
-/// pending order from a STALE one: if ops the pending file never saw have merged
-/// in since (basis != the log's newest opId — e.g. a peer's while-closed delete),
-/// the empty-changes fold is SKIPPED and a non-empty-changes fold recovers text
-/// with `sequence: nil` rather than reasserting a superseded order. A CLEAN close
-/// deletes the pending file it last wrote (Issue 2a; #146 `clearIfUnchanged`), so a stale `{seq, []}` mirror
-/// only survives a crash; legacy files (no `basis`) decode to nil and are treated
-/// conservatively — see `Document+Load`'s basis-aware fold. Whether the order
-/// is CURRENT is asked of `sawEveryLine(of:)` (`seen`), never of `basis`
-/// against a ULID maximum: a peer's line minted earlier and delivered later
-/// sorts before the basis (recorded, not guessed, plan 1 Task 10 fix round 1).
+/// `sequence` was stamped (Issue 2b); the load's Q6 skip finds this device's
+/// later lines by it. Whether the order is CURRENT is asked of
+/// `sawEveryLine(of:)` (`seen`), never of `basis` against a ULID maximum: a
+/// peer's line minted earlier and delivered later sorts before the basis
+/// (recorded, not guessed, plan 1 Task 10 fix round 1). A current file's
+/// order folds as it stands; a stale one is rebased from the order the
+/// Document had taken in (`taken`, fix round 2); a file from before the
+/// fields reapplies no move or deletion. A CLEAN close deletes the pending
+/// file it last wrote (Issue 2a; #146 `clearIfUnchanged`), and the load spends
+/// every file it reads.
 @MainActor
 public final class PendingBuffer {
     public let projectURL: URL
@@ -77,18 +76,73 @@ public final class PendingBuffer {
     /// trips the value the Document supplies.
     private var basisOpId: String? = nil
 
-    /// The basis opId (see `basisOpId`). Nil until `setSequence(_:basis:)` is
-    /// called with one, or after a legacy pending file loads.
+    /// The basis opId (see `basisOpId`). Nil until `setSequence(_:stampedFrom:)`
+    /// is called with one, or after a legacy pending file loads.
     public var basis: String? { basisOpId }
 
-    /// Record the live paragraph order (and, optionally, the basis opId — the
-    /// newest folded op at stamp time — and which lines were folded, `seen`)
-    /// so the next `flushToDisk` persists them.
-    public func setSequence(_ s: [String], basis: String? = nil, seen: SeenLines? = nil) {
-        seq = s
-        basisOpId = basis
-        seenLines = seen
+    /// **What the Document had taken in when it stamped the order** (fix
+    /// round 2, I3): every field the load needs to judge the file, built in
+    /// one place (`Document.pendingStamp`), so no writer can stamp an order
+    /// and forget what it saw. `unrecorded` is a file from before the fields
+    /// (or a buffer test that has no log): never current, and its moves and
+    /// deletions are never reapplied.
+    public struct Stamp: Equatable, Sendable {
+        public let basis: String?
+        public let seen: SeenLines?
+        public let orderTakenIn: [String]?
+        public let witnesses: [String: String]?
+
+        public init(basis: String?, seen: SeenLines?, orderTakenIn: [String]?, witnesses: [String: String]?) {
+            self.basis = basis
+            self.seen = seen
+            self.orderTakenIn = orderTakenIn
+            self.witnesses = witnesses
+        }
+
+        public static let unrecorded = Stamp(basis: nil, seen: nil, orderTakenIn: nil, witnesses: nil)
     }
+
+    /// Record the live paragraph order with what it was stamped against, so
+    /// the next `flushToDisk` persists them.
+    public func setSequence(_ s: [String], stampedFrom stamp: Stamp) {
+        seq = s
+        basisOpId = stamp.basis
+        seenLines = stamp.seen
+        takenIn = stamp.orderTakenIn
+        takenWitnesses = stamp.witnesses
+    }
+
+    /// **The log's order as the Document last took it in, when it stamped
+    /// `seq`** (`Document.orderTakenIn`; fix round 2, M2), and for each
+    /// paragraph in it the writer had taken out, the change it last saw
+    /// (`takenWitnesses`, the witness its removal would carry). A stale
+    /// file's recovery is a merge's rebase from this order: the writer's
+    /// unsaved moves and deletions are kept, and a paragraph the file never
+    /// saw is neither moved nor removed by it; a deletion whose paragraph a
+    /// line the file did not see changed since its witness is not reapplied
+    /// (RULING-68).
+    ///
+    /// - Written with `seq` by `setSequence(_:stampedFrom:)` (the three
+    ///   stamps `seenLines` names); persisted by `flushToDisk` (`DiskState
+    ///   .taken`, `.witnesses`).
+    /// - Read by `loadFromDisk`, then by `Document.load`'s recovery only
+    ///   (`Document.recoveredOrder`).
+    /// - A merge leaves them, as it leaves `seenLines`: the file says what it
+    ///   saw until the next stamp. `rename` reads the order through its
+    ///   copies, as it reads `seq`. `forgetEmitted` (settled), `clear` and
+    ///   `clearInMemoryOnly` drop them.
+    /// - A file from before the fields reads nil: words recover and made or
+    ///   returned paragraphs are placed, but moves and deletions are not
+    ///   reapplied (once, the first crash after the update).
+    private var takenIn: [String]?
+    private var takenWitnesses: [String: String]?
+
+    /// The order the file was stamped against (see `takenIn`), nil for a
+    /// file from before the field.
+    public var orderTakenIn: [String]? { takenIn }
+
+    /// The change each paragraph the writer took out last saw (see `takenIn`).
+    public var witnesses: [String: String] { takenWitnesses ?? [:] }
 
     /// **Which lines the Document had folded when `seq` was stamped**
     /// (recorded, not guessed, plan 1 Task 10 fix round 1): the set of their
@@ -98,8 +152,9 @@ public final class PendingBuffer {
     /// minted earlier and delivered later sorts before the basis, and a count
     /// alone is fooled by one line set aside and another arriving.
     ///
-    /// - Written by `setSequence`, from `Document.pendingSeen` (the Document's
-    ///   folded lines, `_opLogMirror`): autosave, the re-stamp after a burst
+    /// - Written by `setSequence(_:stampedFrom:)`, from `Document.pendingStamp`
+    ///   (the Document's folded lines, `_opLogMirror`, kept as it changes,
+    ///   `Document.seenLinesFolded`): autosave, the re-stamp after a burst
     ///   that left the buffer unsettled, and the re-persist after a failed
     ///   burst. Persisted by `flushToDisk` (`DiskState.seen`).
     /// - Read by `loadFromDisk`, then asked only through `sawEveryLine(of:)`,
@@ -122,17 +177,23 @@ public final class PendingBuffer {
         let sum: UInt64
 
         public init<S: Sequence>(opIds: S) where S.Element == String {
-            var count = 0, xor: UInt64 = 0, sum: UInt64 = 0
-            for id in opIds {
-                var h: UInt64 = 0xcbf2_9ce4_8422_2325
-                for byte in id.utf8 { h = (h ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
-                count += 1
-                xor ^= h
-                sum = sum &+ h
-            }
+            var lines = SeenLines(count: 0, xor: 0, sum: 0)
+            for id in opIds { lines.add(id) }
+            self = lines
+        }
+
+        private init(count: Int, xor: UInt64, sum: UInt64) {
             self.count = count
             self.xor = xor
             self.sum = sum
+        }
+
+        /// One more line folded (`Document.appendToMirror`): O(1), so the
+        /// autosave's stamp never walks the log.
+        public mutating func add(_ opId: String) {
+            var h: UInt64 = 0xcbf2_9ce4_8422_2325
+            for byte in opId.utf8 { h = (h ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+            self = SeenLines(count: count + 1, xor: xor ^ h, sum: sum &+ h)
         }
     }
 
@@ -148,10 +209,6 @@ public final class PendingBuffer {
         guard let seenLines else { return false }
         return seenLines == SeenLines(opIds: lines.lazy.map(\.opId))
     }
-
-    /// Whether the file recorded what it saw (a file from before the field,
-    /// or a buffer never stamped, did not).
-    public var recordsWhatItSaw: Bool { seenLines != nil }
 
     public init(projectURL: URL, docId: String, device: String) {
         self.projectURL = projectURL
@@ -205,6 +262,10 @@ public final class PendingBuffer {
         }
         var seen: Set<String> = []
         seq = seq.map { readAs[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        if let taken = takenIn {
+            var once: Set<String> = []
+            takenIn = taken.map { readAs[$0] ?? $0 }.filter { once.insert($0).inserted }
+        }
         // A return follows its paragraph onto the original, as the order
         // does (fix round 1, M2): spent under the copy's id, the original's
         // words went out with no `restored`, and the removal its copy's
@@ -251,8 +312,11 @@ public final class PendingBuffer {
     ///   standing words of one whose change the file no longer holds; a file
     ///   holding only marks writes them against the page as it stands, and a
     ///   stale file places a returned paragraph after its predecessor in the
-    ///   merged order (fix round 1, `sawEveryLine(of:)`). A file from before
-    ///   the field loads none. `clear` and `clearInMemoryOnly` drop them with
+    ///   merged order (fix round 1, `sawEveryLine(of:)`). A mark an own line
+    ///   written after the file already carries in `restored` is spent, not
+    ///   written again (fix round 2, I2: the peer may have answered it), and a
+    ///   file whose words a later own line carried keeps its marks (I1). A
+    ///   file from before the field loads none. `clear` and `clearInMemoryOnly` drop them with
     ///   the buffer.
     private var returned: [String: UInt64] = [:]
     private var returnSerial: UInt64 = 0
@@ -297,6 +361,11 @@ public final class PendingBuffer {
         /// The lines folded when `sequence` was stamped (`seenLines`); nil in
         /// a file from before the field.
         let seen: SeenLines?
+        /// The order the Document had taken in, and the witnesses of what the
+        /// writer took out of it (`takenIn`, `takenWitnesses`); nil in a file
+        /// from before the fields.
+        let taken: [String]?
+        let witnesses: [String: String]?
     }
 
     /// When the file this instance last read was written (`DiskState
@@ -338,7 +407,8 @@ public final class PendingBuffer {
             sequence: seq, changes: snapshot(), basis: basisOpId,
             writtenAt: writtenAt.map(Self.millis) ?? writtenAtNowMillis(),
             returned: returned.isEmpty ? nil : returned.keys.sorted(),
-            seen: seenLines)
+            seen: seenLines, taken: takenIn,
+            witnesses: (takenWitnesses?.isEmpty ?? true) ? nil : takenWitnesses)
         let bytes = try enc.encode(state)
         try bytes.write(to: url, options: .atomic)
         lastKnownBytes = bytes
@@ -408,6 +478,8 @@ public final class PendingBuffer {
         seq = state.sequence
         basisOpId = state.basis
         seenLines = state.seen
+        takenIn = state.taken
+        takenWitnesses = state.witnesses
         writtenAtMillis = state.writtenAt
         for change in state.changes { buffer[change.paragraphId] = change }
         for id in state.returned ?? [] { markReturned(id) }
@@ -467,6 +539,8 @@ public final class PendingBuffer {
             seq = []
             basisOpId = nil
             seenLines = nil
+            takenIn = nil
+            takenWitnesses = nil
         }
         return settled
     }
@@ -507,6 +581,8 @@ public final class PendingBuffer {
         seq = []
         basisOpId = nil
         seenLines = nil
+        takenIn = nil
+        takenWitnesses = nil
     }
 
     /// This device's pending-buffer file. `flushToDisk`/`loadFromDisk`/`clear`

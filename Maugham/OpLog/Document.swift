@@ -420,6 +420,7 @@ public final class Document {
         #endif
         let sortsLast = _opLogMirror.last.map { $0.opId < op.opId } ?? true
         let notes = sortsLast ? maughamNotesMemo?.advanced(by: op) : nil
+        seenLinesFolded.add(op.opId)
         if let last = _opLogMirror.last, op.opId < last.opId {
             _opLogMirror.append(op)
             _opLogMirror.sort { $0.opId < $1.opId }
@@ -1572,10 +1573,40 @@ public final class Document {
     /// opId order by every append path, so its last element is the newest.
     internal var currentFoldBasis: String? { _opLogMirror.last?.opId }
 
-    /// The lines this Document has folded, as the pending file records them
-    /// (`PendingBuffer.SeenLines`), so the load can ask `sawEveryLine(of:)`.
-    internal var pendingSeen: PendingBuffer.SeenLines {
-        PendingBuffer.SeenLines(opIds: _opLogMirror.lazy.map(\.opId))
+    /// **What the pending file is stamped with** (fix round 2, I3): the one
+    /// place a stamp is built, so no writer stamps an order and forgets what
+    /// it saw. The lines folded (`seenLinesFolded`, kept as the mirror
+    /// changes), the order taken in, and the witness of each paragraph in it
+    /// the writer has taken out (what its removal would carry, read as the
+    /// removal door reads it). O(paragraphs) for the witnesses, as the order
+    /// the stamp writes already is; never O(lines).
+    internal var pendingStamp: PendingBuffer.Stamp {
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        let kept = Set(sequence.map(root))
+        var witnesses: [String: String] = [:]
+        for id in orderTakenIn where !kept.contains(root(id)) {
+            let r = root(id)
+            if let witness = removalWitnesses[r] ?? removalWitnesses[id] ?? latestChange[r] ?? latestChange[id] {
+                witnesses[id] = witness
+            }
+        }
+        return PendingBuffer.Stamp(
+            basis: currentFoldBasis, seen: seenLinesFolded,
+            orderTakenIn: orderTakenIn, witnesses: witnesses)
+    }
+
+    /// **The lines `_opLogMirror` holds, as the pending file records them**
+    /// (fix round 2, M1): added to line by line in `appendToMirror`, and
+    /// recomputed only where the mirror is assigned whole (`refoldMirror`):
+    /// the load, a merge's re-read, the husk. So the autosave's stamp never
+    /// walks the log on the main actor.
+    @ObservationIgnored internal private(set) var seenLinesFolded = PendingBuffer.SeenLines(opIds: [])
+
+    /// The mirror assigned whole: the one place `seenLinesFolded` is recomputed.
+    internal func refoldMirror(_ ops: [Op]) {
+        _opLogMirror = ops
+        invalidateRestoreStandingMemo()
+        seenLinesFolded = PendingBuffer.SeenLines(opIds: ops.lazy.map(\.opId))
     }
 
     /// Test seam: called off the main actor with the bytes and `url`, after
@@ -1642,7 +1673,7 @@ public final class Document {
         // paragraph order so recovery is op-log-domain — not reconstructed from
         // the .md (ADR 0019). Stamp the basis (newest folded opId) so load can
         // tell a current pending order from one superseded by peer ops (Issue 2b).
-        pending.setSequence(self.sequence, basis: currentFoldBasis, seen: pendingSeen)
+        pending.setSequence(self.sequence, stampedFrom: pendingStamp)
         // The pending file is now the ONLY crash-recovery source (ADR 0019 made
         // the .md a clean derived render, no longer a fallback). A swallowed
         // `try?` here would drop the recovery mirror silently; record the
@@ -2700,7 +2731,7 @@ public final class Document {
                 // a new one recovers with no sequence. Re-persisting the
                 // forgotten-down buffer with the current order and basis makes
                 // the file say what it is.
-                pending.setSequence(self.sequence, basis: currentFoldBasis, seen: pendingSeen)
+                pending.setSequence(self.sequence, stampedFrom: pendingStamp)
                 do {
                     try await pending.flushToDisk()
                 } catch {
@@ -3050,7 +3081,7 @@ public final class Document {
             // failing to persist words that would be set aside anyway and
             // destroying words that would be applied, the file wins. Logged
             // either way, and the sentence says which happened.
-            pending.setSequence(self.sequence, basis: currentFoldBasis, seen: pendingSeen)
+            pending.setSequence(self.sequence, stampedFrom: pendingStamp)
             let rePersisted = mayWriteThePendingFile
             if rePersisted { try? await pending.flushToDisk() }
             closeBurstFlushFailures += 1
@@ -3192,7 +3223,7 @@ public final class Document {
         sequence = []
         displayText = ""
         noteTextChangedOutsideTheDoor()
-        _opLogMirror = []
+        refoldMirror([])
         invalidateRestoreStandingMemo()
         _annotationsCache = []
         _annotationsCacheValid = false

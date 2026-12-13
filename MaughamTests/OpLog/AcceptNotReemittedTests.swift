@@ -247,7 +247,7 @@ final class AcceptNotReemittedTests: XCTestCase {
     func test_typing_autosave_accept_thenACrash() async throws {
         try await open()
         doc.setFullText("Alpha typed first.\n\nBeta.\n\nLast.")
-        doc.pending.setSequence(doc.sequence, basis: doc.currentFoldBasis)
+        doc.pending.setSequence(doc.sequence, stampedFrom: doc.pendingStamp)
         try await doc.pending.flushToDisk(writtenAt: Date(timeIntervalSinceNow: -5))
         try await doc.acceptAnnotation(id: note)
         let reloaded = try await Document.load(

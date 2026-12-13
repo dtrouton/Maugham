@@ -69,13 +69,11 @@ final class LoadBurstLabelTests: XCTestCase {
         }
         // A crashed session's buffer: text the writer typed that never became
         // an op, left on disk exactly as a mid-burst quit leaves it.
-        let newest = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
             pb.recordChange(
                 paragraphId: ids[0], prior: "Alpha.", next: "Alpha, recovered.")
-            pb.setSequence(ids, basis: newest)
+            pb.setSequence(ids, stampedFrom: try await .takenIn(project: project, docId: docId))
             try await pb.flushToDisk()
         }
 
@@ -106,13 +104,10 @@ final class LoadBurstLabelTests: XCTestCase {
             ids = doc.sequence
             await doc.close()
         }
-        let newest = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
         // Order only: the basis is CURRENT and the order genuinely diverges.
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
-            pb.setSequence([ids[2], ids[0], ids[1]], basis: newest,
-                           seen: PendingBuffer.SeenLines(opIds: try await OpLogStore(projectURL: project).load(docId: docId).map(\.opId)))
+            pb.setSequence([ids[2], ids[0], ids[1]], stampedFrom: try await .takenIn(project: project, docId: docId))
             try await pb.flushToDisk()
         }
 

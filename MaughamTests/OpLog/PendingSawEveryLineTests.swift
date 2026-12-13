@@ -174,7 +174,7 @@ final class PendingSawEveryLineTests: XCTestCase {
         let at = "One.\n\nTwo".utf16.count
         c.edit([CommittedEdit(range: at..<at, replacement: " more", act: .typing)], to: "One.\n\nTwo more.\n\nThree.")
         try await c.doc.performAutosave()
-        try stripTheSeenField(pendingFile(c))
+        try stripTheFieldsAnOlderBuildLacks(pendingFile(c))
         try await c.crash()
         XCTAssertEqual(c.page().map(\.text), ["One.", "Two more.", "Three."], "the unwritten words are recovered")
         await rig.closeAll()
@@ -188,7 +188,7 @@ final class PendingSawEveryLineTests: XCTestCase {
         let c = rig.macs[0]
         c.type("\n\nThree.", "")
         try await c.doc.performAutosave()
-        try stripTheSeenField(pendingFile(c))
+        try stripTheFieldsAnOlderBuildLacks(pendingFile(c))
         try await c.crash()
         XCTAssertEqual(c.page().map(\.text), ["One.", "Two.", "Three."], "an order from an older build's file is not applied")
         await rig.closeAll()
@@ -205,11 +205,6 @@ final class PendingSawEveryLineTests: XCTestCase {
         await rig.closeAll()
     }
 
-    private func stripTheSeenField(_ url: URL) throws {
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        json["seen"] = nil
-        try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]).write(to: url, options: .atomic)
-    }
 
     // MARK: - A current file that folds nothing is cleared
 
@@ -227,10 +222,13 @@ final class PendingSawEveryLineTests: XCTestCase {
 
     // MARK: - A stale file holding only a return mark
 
-    /// A file with no words and one return mark (a return made while a
-    /// burst's append was suspended), stale against the log: the load writes
-    /// the mark against the page as it stands, and applies no old order.
-    func test_aStaleMarkOnlyFile_writesTheMark_andAppliesNoOldOrder() async throws {
+    /// **A format test** (fix round 2, M7): the file is written by hand, in
+    /// the shape an older build of this branch wrote (no `taken`), to pin how
+    /// the load reads one: no words and one return mark, stale against the
+    /// log; the load writes the mark against the page as it stands and
+    /// applies no old order. The shapes production makes are
+    /// `PendingReturnRecoveryTests` (I1, I2).
+    func test_format_aStaleMarkOnlyFile_writesTheMark_andAppliesNoOldOrder() async throws {
         let rig = try await SyncRig.book(Self.book, macs: 2, prefix: "pending-saw-mark-only")
         let (b, c) = (rig.macs[0], rig.macs[1])
         try await bAddsNew(b)
@@ -265,7 +263,7 @@ final class PendingSawEveryLineTests: XCTestCase {
 
     func test_theAnswerIsOrderFree_andSeesALineSetAsideWhileAnotherArrived() {
         let pb = PendingBuffer(projectURL: TestTemp.root, docId: "d", device: "m")
-        pb.setSequence([], seen: PendingBuffer.SeenLines(opIds: ["01A", "01B", "01C"]))
+        pb.setSequence([], stampedFrom: PendingBuffer.Stamp(basis: nil, seen: PendingBuffer.SeenLines(opIds: ["01A", "01B", "01C"]), orderTakenIn: nil, witnesses: nil))
         XCTAssertTrue(pb.sawEveryLine(of: lines(["01C", "01A", "01B"])), "the same set in any order")
         XCTAssertFalse(pb.sawEveryLine(of: lines(["01A", "01B", "01D"])),
                        "one line set aside and another arrived: the same count, not the same set")
@@ -275,7 +273,7 @@ final class PendingSawEveryLineTests: XCTestCase {
 
     func test_aFileThatRecordedNothing_isNotCurrent() {
         let pb = PendingBuffer(projectURL: TestTemp.root, docId: "d", device: "m")
-        pb.setSequence(["a001"], basis: "01C")
+        pb.setSequence(["a001"], stampedFrom: .olderBuild(basis: "01C"))
         XCTAssertFalse(pb.sawEveryLine(of: lines(["01C"])), "a file from before the field is not provably current")
         XCTAssertFalse(pb.sawEveryLine(of: []), "not even against an empty log")
     }
@@ -285,8 +283,69 @@ final class PendingSawEveryLineTests: XCTestCase {
     private static func asksTheOldQuestion(_ line: String) -> Bool {
         let code = line.trimmingCharacters(in: .whitespaces)
         if code.hasPrefix("//") { return false }
-        return code.range(of: #"[A-Za-z]*[Bb]asis[A-Za-z]*\s*[!=]=|[!=]=\s*[A-Za-z.]*[Bb]asis[A-Za-z]*\b"#,
-                          options: .regularExpression) != nil
+        if code.range(of: #"[A-Za-z]*[Bb]asis[A-Za-z]*\s*[!=]=|[!=]=\s*[A-Za-z.]*[Bb]asis[A-Za-z]*\b"#,
+                      options: .regularExpression) != nil { return true }
+        // An ordering comparison standing in for currency (fix round 2, M4):
+        // a basis against the newest line (a maximum, `newest`, the last
+        // line). A line compared with a basis (`op.opId > pendingBasis`, Q6's
+        // filter) is not one.
+        let newest = #"(max\(\)!?|[A-Za-z]*[Nn]ewest[A-Za-z]*|\.last\??\.opId)"#
+        let basis = #"[A-Za-z.!]*[Bb]asis[A-Za-z]*!?"#
+        return code.range(of: basis + #"\s*(>=|<=|>|<)\s*[^\s]*"# + newest, options: .regularExpression) != nil
+            || code.range(of: newest + #"\s*(>=|<=|>|<)\s*"# + basis, options: .regularExpression) != nil
+    }
+
+    /// The enclosing function of each line in `text` matching `pattern`.
+    private static func enclosingFunctions(of pattern: String, in text: String) -> [String] {
+        var current = "", out: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            let code = line.trimmingCharacters(in: .whitespaces)
+            if code.hasPrefix("//") { continue }
+            if let r = code.range(of: #"func [A-Za-z_]+"#, options: .regularExpression) {
+                current = String(code[r].dropFirst(5))
+            }
+            if code.range(of: pattern, options: .regularExpression) != nil { out.append(current) }
+        }
+        return out
+    }
+
+    private static let mirrorAssigned = #"_opLogMirror\s*=[^=]"#
+    private static let mirrorMutated = #"_opLogMirror\.(append|insert|remove|replace|sort)"#
+
+    /// **The lines the stamp records follow the mirror** (fix round 2, M1):
+    /// `seenLinesFolded` is kept line by line, so the mirror is assigned
+    /// whole only in `refoldMirror` and grows only in `appendToMirror`. A
+    /// write anywhere else leaves the stamp saying the file saw lines it did
+    /// not (or missed some it did).
+    func test_theMirrorChangesOnlyWhereTheFoldedLinesFollowIt() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Maugham")
+        var assigned: [String] = [], mutated: [String] = []
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            assigned += Self.enclosingFunctions(of: Self.mirrorAssigned, in: text).map { "\(file.lastPathComponent):\($0)" }
+            mutated += Self.enclosingFunctions(of: Self.mirrorMutated, in: text).map { "\(file.lastPathComponent):\($0)" }
+        }
+        XCTAssertEqual(Set(assigned), ["Document.swift:refoldMirror"], "assigned whole: \(assigned)")
+        XCTAssertEqual(Set(mutated), ["Document.swift:appendToMirror"], "grown: \(mutated)")
+    }
+
+    func test_theMirrorCensusFiresOnAPlantedOffender() {
+        let planted = """
+            func huskInMemoryState() {
+                _opLogMirror = []
+            }
+            func merge() {
+                _opLogMirror.append(op)
+            }
+            func refoldMirror(_ ops: [Op]) {
+                _opLogMirror = ops
+            }
+            """
+        XCTAssertEqual(Self.enclosingFunctions(of: Self.mirrorAssigned, in: planted), ["huskInMemoryState", "refoldMirror"])
+        XCTAssertEqual(Self.enclosingFunctions(of: Self.mirrorMutated, in: planted), ["merge"])
     }
 
     /// **One answer to "did this pending file see every line?"**:
@@ -321,5 +380,120 @@ final class PendingSawEveryLineTests: XCTestCase {
         XCTAssertTrue(Self.asksTheOldQuestion("        if newest != pendingBasis { return }"))
         XCTAssertFalse(Self.asksTheOldQuestion("        // basis == newest was the old question"))
         XCTAssertFalse(Self.asksTheOldQuestion("        for op in ops where op.opId > pendingBasis {"))
+        XCTAssertTrue(Self.asksTheOldQuestion("        if pending.basis! >= ops.map(\\.opId).max()! {"))
+        XCTAssertTrue(Self.asksTheOldQuestion("        let current = newest <= basis"))
+        XCTAssertTrue(Self.asksTheOldQuestion("        guard newestFoldedOpId > pendingBasis else { return }"))
+        XCTAssertTrue(Self.asksTheOldQuestion("        let stale = pendingBasis < ops.last?.opId"))
+    }
+
+    // MARK: - A stale file's moves and deletions: a merge's rebase (M2, option a)
+
+    /// C makes an unsaved order change and autosaves; B's line (minted
+    /// earlier, adding "New.") reaches C's folder while C is down, before
+    /// any merge; C opens again.
+    private func staleOrder(
+        prefix: String, peerTypesInThree: Bool = false, oldFormat: Bool = false,
+        _ cChanges: (SyncMac) -> Void
+    ) async throws -> SyncMac {
+        let rig = try await SyncRig.book(Self.book, macs: 2, prefix: prefix)
+        self.rigs.append(rig)
+        let (b, c) = (rig.macs[0], rig.macs[1])
+        if peerTypesInThree {
+            b.type("Three.", "Three, by B."); try await b.flush()
+        } else {
+            try await bAddsNew(b)
+        }
+        cChanges(c)
+        try await c.doc.performAutosave()
+        if oldFormat { try stripTheFieldsAnOlderBuildLacks(pendingFile(c)) }
+        try b.send(to: c)
+        try await c.crash()
+        return c
+    }
+
+    private var rigs: [SyncRig] = []
+    override func tearDown() async throws {
+        for rig in rigs { await rig.closeAll() }
+        rigs = []
+        try await super.tearDown()
+    }
+
+    private func stripTheFieldsAnOlderBuildLacks(_ url: URL) throws {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        for key in ["seen", "taken", "witnesses"] { json[key] = nil }
+        try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]).write(to: url, options: .atomic)
+    }
+
+    func test_aStaleFilesUnsavedDeletion_isKept_andThePeersParagraphStands() async throws {
+        let c = try await staleOrder(prefix: "pending-saw-stale-delete") { c in c.type("\n\nThree.", "") }
+        XCTAssertEqual(c.page().map(\.text), ["One.", "New.", "Two."], "the writer's deletion is kept; B's paragraph is placed")
+    }
+
+    func test_aStaleFilesUnsavedMove_isKept_andThePeersParagraphStands() async throws {
+        let c = try await staleOrder(prefix: "pending-saw-stale-move") { c in
+            c.type("One.\n\nTwo.\n\nThree.", "Three.\n\nOne.\n\nTwo.")
+        }
+        XCTAssertEqual(c.page().map(\.text), ["Three.", "One.", "New.", "Two."], "the writer's move is kept; B's paragraph is placed")
+    }
+
+    /// RULING-68: a deletion that never saw the peer's edit does not take
+    /// the edited paragraph out.
+    func test_aStaleFilesDeletionOfAParagraphThePeerEditedUnseen_leavesIt() async throws {
+        let c = try await staleOrder(prefix: "pending-saw-stale-delete-edited", peerTypesInThree: true) { c in
+            c.type("\n\nThree.", "")
+        }
+        XCTAssertEqual(c.page().map(\.text), ["One.", "Two.", "Three, by B."], "the peer's unseen edit keeps the paragraph")
+    }
+
+    /// A file from before the fields: the words recover, a made paragraph is
+    /// placed, but a move is not reapplied (once, after the update).
+    func test_anOldFormatStaleFilesMove_isNotReapplied() async throws {
+        let c = try await staleOrder(prefix: "pending-saw-old-move", oldFormat: true) { c in
+            c.type("One.\n\nTwo.\n\nThree.", "Three.\n\nOne.\n\nTwo.")
+        }
+        XCTAssertEqual(c.page().map(\.text), ["One.", "New.", "Two.", "Three."], "an older build's file does not move paragraphs")
+    }
+
+    // MARK: - The folded lines follow the mirror, and the stamp walks no log (M1)
+
+    /// Lines appended after the load (the writer's own bursts) are in what
+    /// the stamp says it saw: a file stamped after them is current, so its
+    /// unsaved deletion folds.
+    func test_linesAppendedSinceTheLoad_areInWhatTheStampSaw() async throws {
+        let rig = try await SyncRig.book(Self.book, macs: 1, prefix: "pending-saw-appended")
+        rigs.append(rig)
+        let c = rig.macs[0]
+        c.type("Two.", "Two more."); try await c.flush()
+        c.type("One.", "One more."); try await c.flush()
+        XCTAssertEqual(c.doc.seenLinesFolded, PendingBuffer.SeenLines(opIds: c.doc.opLogSnapshot.map(\.opId)),
+                       "kept line by line, it equals the mirror's lines")
+        c.type("\n\nThree.", "")
+        try await c.doc.performAutosave()
+        try await c.crash()
+        XCTAssertEqual(c.page().map(\.text), ["One more.", "Two more."], "current, so the unsaved deletion folds")
+    }
+
+    /// M1's number: the stamp at 20,000 lines costs what it costs at three
+    /// paragraphs, against a full walk of the lines.
+    func test_theStampAtTwentyThousandLines_walksNoLog() async throws {
+        let rig = try await SyncRig.book(Self.book, macs: 1, prefix: "pending-saw-20k")
+        rigs.append(rig)
+        let doc = try XCTUnwrap(rig.macs[0].doc)
+        let original = doc.opLogSnapshot
+        let filler = (0..<20_000).map { _ in
+            Op(opId: ULID.generate(), docId: doc.docId, at: Date(), device: "mac-other", session: "s",
+               kind: .typingBurst, changes: [])
+        }
+        doc.refoldMirror(original + filler)
+        defer { doc.refoldMirror(original) }
+        let clock = ContinuousClock()
+        let full = clock.measure { _ = PendingBuffer.SeenLines(opIds: doc.opLogSnapshot.lazy.map(\.opId)) }
+        var stamp: PendingBuffer.Stamp?
+        let rounds = 100
+        let stamps = clock.measure { for _ in 0..<rounds { stamp = doc.pendingStamp } }
+        XCTAssertEqual(stamp?.seen, PendingBuffer.SeenLines(opIds: doc.opLogSnapshot.map(\.opId)))
+        let perStamp = stamps / rounds
+        print("M1: the stamp at \(doc.opLogSnapshot.count) lines takes \(perStamp); a full walk of them \(full)")
+        XCTAssertLessThan(perStamp * 20, full, "the stamp is not a walk of the lines")
     }
 }

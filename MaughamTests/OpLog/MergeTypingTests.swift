@@ -322,11 +322,11 @@ final class MergeTypingTests: XCTestCase {
         type("Beta.", "Beta typed.")
         let crash = TestTemp.root.appendingPathComponent("MergeTypingCrash-\(UUID().uuidString)")
         let doc = doc!, dir = dir!
-        var captured: (changes: [Op.ParagraphChange], sequence: [String], basis: String?)?
+        var captured: (changes: [Op.ParagraphChange], sequence: [String], stamp: PendingBuffer.Stamp)?
         doc.opStore.beforeChainedAppendForTesting = {
             guard captured == nil else { return }
             MainActor.assumeIsolated {
-                captured = (doc.pending.snapshot(), doc.sequence, doc.currentFoldBasis)
+                captured = (doc.pending.snapshot(), doc.sequence, doc.pendingStamp)
             }
             try? FileManager.default.copyItem(at: dir, to: crash)
         }
@@ -337,7 +337,7 @@ final class MergeTypingTests: XCTestCase {
         XCTAssertTrue(window.sequence.contains(beta), "premise: the live order keeps Beta")
         let mirror = PendingBuffer(projectURL: crash, docId: doc.docId, device: "m")
         for c in window.changes { mirror.recordChange(paragraphId: c.paragraphId, prior: c.prior, next: c.next) }
-        mirror.setSequence(window.sequence, basis: window.basis)
+        mirror.setSequence(window.sequence, stampedFrom: window.stamp)
         try await mirror.flushToDisk()
 
         let reloaded = try await Document.load(
@@ -354,7 +354,7 @@ final class MergeTypingTests: XCTestCase {
         try await open("Alpha.\n\nBeta.")
         let url = doc.url
         type("Beta.", "Beta typed.")
-        doc.pending.setSequence(doc.sequence, basis: doc.currentFoldBasis)
+        doc.pending.setSequence(doc.sequence, stampedFrom: doc.pendingStamp)
         try await doc.pending.flushToDisk()
         let beta = try await peerRemovesBeta()
         let reloaded = try await Document.load(url: url, device: "m", session: "crash", presenter: nil)
@@ -383,7 +383,7 @@ final class MergeTypingTests: XCTestCase {
         var saved = false
         let task = Task { @MainActor in
             self.type("Alpha.", "Alpha typed.\n\nTyped new.")
-            doc.pending.setSequence(doc.sequence, basis: doc.currentFoldBasis)
+            doc.pending.setSequence(doc.sequence, stampedFrom: doc.pendingStamp)
             try await doc.pending.flushToDisk()
             saved = true
         }

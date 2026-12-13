@@ -10,10 +10,27 @@ import XCTest
 /// recovery counted it as text already given (`givenText`), so the recovery
 /// burst never marked the paragraph made and the derive dropped it, words and
 /// note. `givenText` is now built from the lines that move the prose only
-/// (`Deriver.appliesToManuscript`). A merge writes the pending words before it
-/// reads the log in, so `Document.idsGivenText` (which keeps every line's ids,
-/// notes' too, so a mint never reuses one) cannot meet the same case; the
-/// merge test pins that.
+/// (`Deriver.appliesToManuscript`).
+///
+/// **Why `Document.idsGivenText` cannot meet the same case** (corrected, fix
+/// round 2, M5). It keeps every line's ids, notes' too, so a mint never
+/// reuses one. A merge does NOT flush first (`handleExternalLogChange`:
+/// "Nothing is flushed before the merge"). What keeps it safe is where a note
+/// arrives from: `takeIn` adds only the merge's new lines, and a note on a
+/// paragraph that exists only in the live Document's unwritten typing is
+/// never one of them. The writer's own note is appended through the live
+/// instance (`appendToMirror`; `noteWritten` skips a line with no
+/// `orderRule`, so it gives the id no text). Every other annotation writer on
+/// this Mac reaches the live Document too, through `withAnnotationDocument`'s
+/// open-instance case (`openAnnotationDocument`): MCP's note tools, the
+/// compiler's findings, the translation pipeline's round notes, the
+/// translator's notes; the editor's own adds (`EditorHost`,
+/// `EditorCoordinator`, `EditorSurface`) are the live instance. A transient
+/// load is made only when the document is not open, and then no paragraph is
+/// unwritten here (a crashed session's file is folded by that load first). No
+/// other Mac can know an id that never left this one. So no: a note on an
+/// unflushed paragraph cannot arrive here as a new line. The merge test pins
+/// the live path.
 @MainActor
 final class NotedUnflushedParagraphTests: XCTestCase {
     private func run(note: Bool, crash: Bool) async throws -> [String] {
