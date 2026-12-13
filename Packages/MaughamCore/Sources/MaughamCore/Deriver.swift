@@ -155,6 +155,13 @@ public struct ParagraphHomes: Equatable, Sendable {
     /// `cause(of:)` are one lookup each.
     private let flatHome: [String: String]
     private let flatCause: [String: Cause]
+    /// Each key of `joinedInto` or `guessedInto` → the newest guessed
+    /// removal's line on its way home, and the newest `guessed` mark on a
+    /// paragraph on its way (itself and its home included); flattened with
+    /// the homes, so `guess(of:noteCreatedBy:)` is two lookups (fix round 1,
+    /// M4).
+    private let flatMove: [String: String]
+    private let flatMark: [String: String]
     /// Each paragraph a guessed removal took off the page (an original's id)
     /// → its likely successor (an original's id), only where the successor's
     /// home stands; never a key of `joinedInto`; acyclic with it.
@@ -186,7 +193,9 @@ public struct ParagraphHomes: Equatable, Sendable {
         self.guessedInto = guessedInto
         self.guessLine = guessLine
         self.guessedAt = guessedAt
-        (flatHome, flatCause) = Self.flatten(joinedInto: joinedInto, guessedInto: guessedInto, cost: cost)
+        let flat = Self.flatten(joinedInto: joinedInto, guessedInto: guessedInto, guessLine: guessLine,
+                                guessedAt: guessedAt, cost: cost)
+        (flatHome, flatCause, flatMove, flatMark) = (flat.home, flat.cause, flat.move, flat.mark)
     }
 
     /// **Each id's home and cause, once** (I4): every walk ends where an
@@ -197,12 +206,18 @@ public struct ParagraphHomes: Equatable, Sendable {
     /// hold and the guessed successors are acyclic (`ParagraphMembership`);
     /// a loop, were one ever built, is resolved by the step-by-step walk.
     private static func flatten(
-        joinedInto: [String: String], guessedInto: [String: String], cost: DeriveCost?
-    ) -> ([String: String], [String: Cause]) {
-        guard !joinedInto.isEmpty || !guessedInto.isEmpty else { return ([:], [:]) }
+        joinedInto: [String: String], guessedInto: [String: String], guessLine: [String: String],
+        guessedAt: [String: String], cost: DeriveCost?
+    ) -> (home: [String: String], cause: [String: Cause], move: [String: String], mark: [String: String]) {
+        guard !joinedInto.isEmpty || !guessedInto.isEmpty else { return ([:], [:], [:], [:]) }
         var home: [String: String] = [:]
         var cause: [String: Cause] = [:]
+        var move: [String: String] = [:]
+        var mark: [String: String] = [:]
         func next(_ id: String) -> String? { joinedInto[id] ?? guessedInto[id] }
+        func newest(_ a: String?, _ b: String?) -> String? { [a, b].compactMap { $0 }.max() }
+        /// One step's own guess line and mark.
+        func stepMove(_ id: String) -> String? { joinedInto[id] == nil ? guessLine[id] : nil }
         for start in Array(joinedInto.keys) + Array(guessedInto.keys) where home[start] == nil {
             var path: [String] = []
             var onPath: Set<String> = []
@@ -215,26 +230,36 @@ public struct ParagraphHomes: Equatable, Sendable {
             if onPath.contains(at) {
                 // A loop: unreachable by construction; walk each step by step.
                 for id in path {
-                    var to = id, seen: Set<String> = [], why: Cause?
+                    var to = id, seen: Set<String> = [], why: Cause?, m: String?, k = guessedAt[id]
                     while let into = next(to), seen.insert(to).inserted {
                         why = joinedInto[to] != nil || why == .joined ? .joined : .guessed
+                        m = newest(m, stepMove(to))
                         to = into
+                        k = newest(k, guessedAt[to])
                     }
                     home[id] = to
                     cause[id] = why
+                    move[id] = m
+                    mark[id] = k
                 }
                 continue
             }
             let end = home[at] ?? at
             var why = cause[at]
+            var m = move[at]
+            var k = home[at] == nil ? guessedAt[at] : mark[at]
             for id in path.reversed() {
                 why = joinedInto[id] != nil || why == .joined ? .joined : .guessed
+                m = newest(m, stepMove(id))
+                k = newest(k, guessedAt[id])
                 home[id] = end
                 cause[id] = why
+                move[id] = m
+                mark[id] = k
                 cost?.homeSteps += 1
             }
         }
-        return (home, cause)
+        return (home, cause, move, mark)
     }
 
     /// The paragraph holding `id`'s attachments: its re-mint alias's original,
@@ -306,20 +331,10 @@ public struct ParagraphHomes: Equatable, Sendable {
     /// guessed paragraph). The caller compares the answer with the note's
     /// latest answer (`AnnotationDeriver`).
     public func guess(of id: String, noteCreatedBy noteOpId: String) -> String? {
-        var at = aliases[id] ?? id
-        var seen: Set<String> = []
-        var newest: String?
-        func consider(_ line: String?) {
-            if let line, line > (newest ?? "") { newest = line }
-        }
-        while seen.insert(at).inserted {
-            if let marked = guessedAt[at], marked > noteOpId { consider(marked) }
-            if let into = joinedInto[at] { at = into; continue }
-            guard let into = guessedInto[at] else { break }
-            consider(guessLine[at])
-            at = into
-        }
-        return newest
+        let original = aliases[id] ?? id
+        let marked = flatHome[original] == nil ? guessedAt[original] : flatMark[original]
+        let mark = marked.flatMap { $0 > noteOpId ? $0 : nil }
+        return [flatMove[original], mark].compactMap { $0 }.max()
     }
 }
 
@@ -384,6 +399,20 @@ public enum Deriver {
         /// (`GuessedRemoval`); sorted by `cause`, then `paragraphId`. Empty for
         /// a log with no guessed removal.
         public let guessedRemovals: [GuessedRemoval]
+        /// **Where a copy may yet appear or end** (plan 2a Task 3 fix round
+        /// 1, I2): each member X behind a rule-5 line's guessed removal, judged
+        /// and not covering, beside a paragraph that line minted that stands
+        /// and could be a copy, whose words now can still make or end one:
+        /// a candidate not yet a copy, or a copy of X's words now that no
+        /// change after the witness gave it. A reader keeping its notes across
+        /// a line (the Mac's note memo) re-derives on a line naming one.
+        /// Empty for a log with no guess mark.
+        public let guessCrossings: Set<String>
+        /// Every such X and its standing candidates, crossing or copy: a
+        /// line removing one re-derives (a copy needs both standing). Typing
+        /// in a candidate makes or ends nothing: it is judged on its words
+        /// as minted.
+        public let guessPairs: Set<String>
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
@@ -393,7 +422,8 @@ public enum Deriver {
                     homes: ParagraphHomes? = nil,
                     absorbedVersions: [AbsorbedVersion] = [],
                     guessedCopies: [UnmatchedCopy] = [],
-                    guessedRemovals: [GuessedRemoval] = []) {
+                    guessedRemovals: [GuessedRemoval] = [],
+                    guessCrossings: Set<String> = [], guessPairs: Set<String> = []) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
@@ -406,6 +436,8 @@ public enum Deriver {
             self.absorbedVersions = absorbedVersions
             self.guessedCopies = guessedCopies
             self.guessedRemovals = guessedRemovals
+            self.guessCrossings = guessCrossings
+            self.guessPairs = guessPairs
         }
     }
 

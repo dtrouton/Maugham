@@ -225,16 +225,16 @@ final class GuessFoldTests: XCTestCase {
         XCTAssertEqual(byId[u(2)]?.staleReason, .textChanged)
 
         // A guessed removal the other device's unseen edit undid (RULING-68)
-        // moves nothing: "Rain." stands with its notes. The successor it
-        // named is told as a possible copy whatever its words (the lead's
-        // ruling); named nothing, words that differ raise no copy.
+        // moves nothing: "Rain." stands with its notes. Words that differ
+        // raise no copy, named as the successor or not (fix round 1, I4).
         let unseen = line(4, device: "mac-b", changes: [("qqqq", "Rain.", "Rain, again.")])
         state = everyOrder([mint(), fallbackRain(3), unseen])
         XCTAssertEqual(render(state), ["It was late.", "Rain, again.", "Rain fell hard.", "Morning came."])
         XCTAssertEqual(state.homes.home(of: "qqqq"), "qqqq")
         XCTAssertNil(state.homes.cause(of: "qqqq"))
         XCTAssertEqual(state.guessedRemovals, [])
-        XCTAssertEqual(state.guessedCopies, [UnmatchedCopy(paragraphId: "ssss", reMintOpId: u(3))])
+        XCTAssertEqual(state.guessedCopies, [])
+        XCTAssertEqual(state.guessCrossings, ["qqqq"], "a crossing the memo watches")
         XCTAssertEqual(everyOrder([mint(), fallbackRain(3, into: nil), unseen]).guessedCopies, [])
     }
 
@@ -291,6 +291,8 @@ final class GuessFoldTests: XCTestCase {
                 XCTAssertEqual(render(state), ["Alpha.", "Beta, again.", "Beta, again.", "Gamma, again.", "Delta."],
                                "shown twice before dropping (RULING-69), aFirst \(aFirst) into \(String(describing: into))")
                 XCTAssertEqual(state.guessedCopies, [UnmatchedCopy(paragraphId: "bbb2", reMintOpId: fallback)])
+                XCTAssertEqual(state.guessCrossings, [], "A's change gave Beta those words: typing in it ends nothing")
+                XCTAssertEqual(state.guessPairs, ["bbbb", "bbb2"], "removing either ends the copy")
                 XCTAssertEqual(state.guessedRemovals, [], "the guessed removal did not cover")
                 XCTAssertEqual(state.homes.home(of: "bbbb"), "bbbb", "nothing moves")
                 let notes = maughamNotes(ops)
@@ -307,6 +309,7 @@ final class GuessFoldTests: XCTestCase {
                 let onlyC = everyOrder([book()] + c)
                 XCTAssertEqual(render(onlyC), ["Alpha.", "Beta, again.", "Gamma, again.", "Delta."])
                 XCTAssertEqual(onlyC.guessedCopies, [])
+                XCTAssertEqual(onlyC.guessCrossings, [], "the guess covered: no crossing")
                 if into == nil {
                     XCTAssertEqual(onlyC.guessedRemovals,
                                    [GuessedRemoval(paragraphId: "bbbb", text: "Beta.", cause: fallback)],
@@ -320,6 +323,7 @@ final class GuessFoldTests: XCTestCase {
                 XCTAssertEqual(render(onlyA), ["Alpha.", "Beta, again.", "Gamma, again.", "Delta."])
                 XCTAssertEqual(onlyA.guessedCopies, [])
                 XCTAssertEqual(onlyA.guessedRemovals, [])
+                XCTAssertEqual(onlyA.guessCrossings, [])
             }
         }
     }
@@ -382,31 +386,36 @@ final class GuessFoldTests: XCTestCase {
                         .guessedCopies, [])
     }
 
-    func test_aGuessedRemovalNamingItsSuccessorMakesACopyWhateverItsWords() throws {
+    func test_aNamedSuccessorWithOtherWordsIsNoCopy() throws {
         // The laptop typed "Beta, yes."; the desktop's fallback, unseen, took
         // "Beta." out (a guess) and minted "Beta, again." as its likely
         // successor, beside an unrelated guessed mint "Epsilon.". Both orders.
+        // Fix round 1, I4 (the lead's ruling, until Denver answers): `into`
+        // alone makes no copy; plainly different words stand, unnoted.
         for (edit, fallbackAt) in [(2, 3), (3, 2)] {
-            let laptop = line(edit, changes: [("bbbb", "Beta.", "Beta, yes.")])
-            func fallback(into: String?) -> Op {
+            func fallback(into: String?, guessed: [String] = ["bbb2", "eeee"]) -> Op {
                 line(fallbackAt, device: "mac-c", changes: [("bbb2", nil, "Beta, again."), ("eeee", nil, "Epsilon.")],
                      seq: ["aaaa", "bbb2", "eeee", "gggg", "dddd"],
                      removed: [guessRemoval("bbbb", witness: 1, into: into)], created: ["bbb2", "eeee"],
-                     guessed: ["bbb2", "eeee"])
+                     guessed: guessed)
             }
+            let laptop = line(edit, changes: [("bbbb", "Beta.", "Beta, yes.")])
             let ops = [book(), laptop, fallback(into: "bbb2")]
             let state = everyOrder(ops)
             XCTAssertEqual(render(state), ["Alpha.", "Beta, yes.", "Beta, again.", "Epsilon.", "Gamma.", "Delta."],
                            "edit at \(edit)")
-            XCTAssertEqual(state.guessedCopies, [UnmatchedCopy(paragraphId: "bbb2", reMintOpId: u(fallbackAt))],
-                           "the named successor is told; the unrelated mint is not")
-            let notes = maughamNotes(ops)
-            XCTAssertEqual(notes.map(\.paragraphId), ["bbb2"])
-            XCTAssertEqual(notes.first?.kind, .possibleDuplicate(MaughamNote.PossibleDuplicate(
-                text: "Beta, again.", reMintOpId: u(fallbackAt))))
-
-            // No successor named: words that differ raise nothing.
+            XCTAssertEqual(state.guessedCopies, [], "different words, named or not: no note")
+            XCTAssertEqual(state.guessCrossings, ["bbbb"])
+            XCTAssertEqual(maughamNotes(ops), [])
             XCTAssertEqual(everyOrder([book(), laptop, fallback(into: nil)]).guessedCopies, [])
+
+            // The same words: the named successor is a copy even unmarked; the
+            // unrelated mint on the same line is not.
+            let same = line(edit, changes: [("bbbb", "Beta.", "Beta, again.")])
+            let named = everyOrder([book(), same, fallback(into: "bbb2", guessed: ["eeee"])])
+            XCTAssertEqual(named.guessedCopies, [UnmatchedCopy(paragraphId: "bbb2", reMintOpId: u(fallbackAt))])
+            XCTAssertEqual(maughamNotes([book(), same, fallback(into: "bbb2", guessed: ["eeee"])]).map(\.paragraphId),
+                           ["bbb2"])
 
             // A successor named that the line did not mint (it paired "Gamma."
             // by likeness): no copy. That paragraph had its own identity
@@ -418,7 +427,73 @@ final class GuessFoldTests: XCTestCase {
             XCTAssertEqual(render(paired), ["Alpha.", "Beta, yes.", "Gamma, Beta again.", "Delta."])
             XCTAssertEqual(paired.guessedCopies, [])
             XCTAssertEqual(paired.guessedRemovals, [], "it did not cover")
+            XCTAssertEqual(paired.guessCrossings, [], "the line minted nothing")
         }
+    }
+
+    func test_aCopyNeedsItsGuessedRemovalJudged() throws {
+        // Fix round 1, I1. A changes "Beta." to "Beta two." (line 2); C saw it,
+        // and C's fallback (line 3) took Beta out witnessed by line 2 and
+        // minted "bbb2" with Beta's old words back ("Beta."), named.
+        let w = line(2, changes: [("bbbb", "Beta.", "Beta two.")])
+        let c = line(3, device: "mac-c", changes: [("bbb2", nil, "Beta.")], seq: ["aaaa", "bbb2", "gggg", "dddd"],
+                     removed: [guessRemoval("bbbb", witness: 2, into: "bbb2")], created: ["bbb2"], guessed: ["bbb2"])
+        // A device holding C's line but not the witness: both stand (keep,
+        // never lose), but the removal was never judged: no copy, no note.
+        let subset = everyOrder([book(), c])
+        XCTAssertEqual(render(subset), ["Alpha.", "Beta.", "Beta.", "Gamma.", "Delta."])
+        XCTAssertEqual(subset.guessedCopies, [])
+        XCTAssertEqual(maughamNotes([book(), c]), [])
+        XCTAssertEqual(subset.guessCrossings, [], "never judged: X's words make nothing")
+        // The witness lands: the guess covers; once, nothing a copy.
+        let whole = everyOrder([book(), w, c])
+        XCTAssertEqual(render(whole), ["Alpha.", "Beta.", "Gamma.", "Delta."])
+        XCTAssertEqual(whole.guessedCopies, [])
+        XCTAssertEqual(whole.homes.home(of: "bbbb"), "bbb2")
+
+        // Restored after the guess with the copy's words: a copy.
+        let restore = line(4, changes: [("bbbb", "Beta two.", "Beta.")], seq: ["aaaa", "bbbb", "bbb2", "gggg", "dddd"],
+                           restored: ["bbbb"])
+        let restored = everyOrder([book(), w, c, restore])
+        XCTAssertEqual(render(restored), ["Alpha.", "Beta.", "Beta.", "Gamma.", "Delta."])
+        XCTAssertEqual(restored.guessedCopies, [UnmatchedCopy(paragraphId: "bbb2", reMintOpId: u(3))])
+        XCTAssertEqual(restored.guessCrossings, [], "the restore's change gave Beta the words")
+
+        // C minted Beta's witnessed words, and the writer restored Beta with
+        // no change: a copy of Beta's words now, which a change to Beta can
+        // end, so Beta is a crossing.
+        let same = line(3, device: "mac-c", changes: [("bbb2", nil, "Beta two.")], seq: ["aaaa", "bbb2", "gggg", "dddd"],
+                        removed: [guessRemoval("bbbb", witness: 2, into: "bbb2")], created: ["bbb2"], guessed: ["bbb2"])
+        let bare = line(4, seq: ["aaaa", "bbbb", "bbb2", "gggg", "dddd"], restored: ["bbbb"])
+        let back = everyOrder([book(), w, same, bare])
+        XCTAssertEqual(render(back), ["Alpha.", "Beta two.", "Beta two.", "Gamma.", "Delta."])
+        XCTAssertEqual(back.guessedCopies, [UnmatchedCopy(paragraphId: "bbb2", reMintOpId: u(3))])
+        XCTAssertEqual(back.guessCrossings, ["bbbb"])
+        let retyped = line(5, changes: [("bbbb", "Beta two.", "Beta three.")])
+        XCTAssertEqual(everyOrder([book(), w, same, bare, retyped]).guessedCopies, [])
+    }
+
+    func test_aLongChainOfGuessesDerivesInLinearSteps() throws {
+        // Fix round 1, M4: a paragraph guessed away 2,000 times, each guess
+        // naming the next minted paragraph its successor; a note on the first
+        // follows to the last.
+        let n = 2_000
+        func id(_ k: Int) -> String { String(format: "g%03x", k) }
+        var ops = [line(1, .bootstrap, changes: [(id(0), nil, "w0.")], seq: [id(0)], created: [id(0)]),
+                   note(2, on: id(0), captured: "w0.")]
+        for k in 1...n {
+            ops.append(line(2 + k, changes: [(id(k), nil, "w\(k).")], seq: [id(k)],
+                            removed: [guessRemoval(id(k - 1), witness: k == 1 ? 1 : 1 + k, into: id(k))],
+                            created: [id(k)], guessed: [id(k)]))
+        }
+        let (state, cost) = Deriver.deriveWithSequenceFallbackCounting(ops: ops)
+        XCTAssertEqual(state.sequence, [id(n)], "premise: the chain holds")
+        XCTAssertEqual(state.homes.home(of: id(0)), id(n))
+        XCTAssertLessThanOrEqual(cost.homeSteps, 8 * n, "guess chain")
+        let onFirst = AnnotationDeriver.derive(ops: ops, paragraphs: state.paragraphs, homes: state.homes)
+        XCTAssertEqual(onFirst.first?.paragraphId, id(n))
+        XCTAssertEqual(onFirst.first?.staleReason, .guessed)
+        XCTAssertEqual(state.homes.guess(of: id(0), noteCreatedBy: u(2)), u(2 + n), "the newest guess on the way")
     }
 
     func test_aGuessedCopyBesideAnUnmatchedCopyIsOneNote() throws {

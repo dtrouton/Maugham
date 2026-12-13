@@ -8,11 +8,11 @@ Every `.swift` file here and in `Inbox/` appears once (`DocBudgetTests.test_ever
 
 ### The op log (storage, chain, seals)
 Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity and seals", "The load seam", "A foreign stream that got shorter", "Sealed segments and cost"); read them before editing here.
-- `Op.swift` — the on-disk envelope of one operation, with its `Provenance` bag of optional fields.
+- `Op.swift` — one operation's on-disk envelope and its optional-field `Provenance` bag.
 - `OpKind.swift` — the closed set of op kinds; every permission and derivation switch is exhaustive over it.
 - `SynthesisSource.swift` — typed cause of a synthesised op (rewind, pending recovery, anchor splice…); snake_case on disk (tripwire 12).
 - `Deriver.swift` — ops → `DerivedState`; owns `appliesToManuscript`, the one which-ops-become-words classifier.
-- `ParagraphMembership.swift` — `Deriver`'s fold: members, order, unseen replaced versions, attachments' homes (`ParagraphHomes`).
+- `ParagraphMembership.swift` — `Deriver`'s fold: members, order, unseen replaced versions, attachments' homes (`ParagraphHomes`), word-matcher guesses (`GuessedRemoval`, `guessedCopies`).
 - `ReMintPlan.swift` — each re-mint aligned onto the original ids once, before the fold.
 - `Materializer.swift` — renders derived state back to anchored Markdown text.
 - `Bootstrap.swift` — first-open migration of a plain `.md` into an op log, minting the `¶id` anchors; idempotent.

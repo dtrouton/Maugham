@@ -68,10 +68,12 @@ final class DeriveCost {
 ///   that covers a paragraph no removal of the writer's own covers and no
 ///   join holds: its `into`, when that successor's way home ends on the
 ///   page, holds the paragraph's notes (`.guessed`); else the paragraph is a
-///   `GuessedRemoval`. One that does not cover makes a guessed copy
-///   (M9-OL-058) of the paragraph its line minted and named as `into`, or
-///   of one the line minted and marked `guessed` whose minted words the
-///   standing paragraph holds now or was given unseen by it. An id in `guessed` stales notes made before the line.
+///   `GuessedRemoval`. One judged that did not cover (its witness handed),
+///   or whose paragraph was restored after it, makes a guessed copy
+///   (M9-OL-058) of a paragraph its line minted, marked `guessed` or named
+///   as `into`, whose minted words the standing paragraph holds now or was
+///   given unseen; other words make none. An id in `guessed` stales notes
+///   made before the line.
 ///   Every guess rule keys on a mark's presence on a rule-5 line.
 /// - **Homes and splits** (rule 5). `ParagraphHomes`: an id's re-mint alias,
 ///   then each join that holds or guessed successor, transitively; a rule-5
@@ -765,6 +767,7 @@ struct ParagraphMembership {
             guessedInto: guessedInto, guessLine: guessedInto.keys.reduce(into: [:]) { $0[$1] = cover.guessedOut[$1]?.opId },
             guessedAt: guessedAt, cost: cost)
         let unmatchedCopies = unmatched.filter { members.contains($0.paragraphId) }
+        let guessed = guessedCopies(members: members, told: Set(unmatchedCopies.map(\.paragraphId)))
         let guessedRemovals = cover.guessedOut.compactMap { pid, guess -> GuessedRemoval? in
             guard guessedInto[pid] == nil, let k = slot[pid] else { return nil }
             return GuessedRemoval(paragraphId: pid, text: texts[k], cause: guess.opId)
@@ -775,8 +778,7 @@ struct ParagraphMembership {
             paragraphsHoldingReplacedVersions: Set(open.compactMap { $0.value.isEmpty ? nil : ids[$0.key] }),
             unmatchedCopies: unmatchedCopies,
             homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes),
-            guessedCopies: guessedCopies(members: members, told: Set(unmatchedCopies.map(\.paragraphId))),
-            guessedRemovals: guessedRemovals)
+            guessedCopies: guessed.copies, guessedRemovals: guessedRemovals, guessCrossings: guessed.crossings, guessPairs: guessed.pairs)
     }
 
     /// **A guessed removal's likely successor holds its notes** (plan 2a
@@ -794,63 +796,104 @@ struct ParagraphMembership {
         // Along a way that ends on the page every edge ends there too, so
         // keeping exactly the candidates whose walk ends on the page is
         // closed under the walk (one answer, whatever the dictionary order).
+        // Each walk stops where an earlier one ended (memoized), so a chain
+        // of k guesses costs O(k), not O(k²) (fix round 1, M4).
+        var endsOnPage: [String: Bool] = [:]
         var out: [String: String] = [:]
         for (pid, into) in candidate {
+            var path = [pid]
+            var onPath: Set<String> = [pid]
             var at = into
-            var seen: Set<String> = [pid]
-            while seen.insert(at).inserted, let next = joinedInto[at] ?? candidate[at] { at = next }
-            if cover.members.contains(at) { out[pid] = into }
+            var answer: Bool
+            while true {
+                cost?.homeSteps += 1
+                if cover.members.contains(at) { answer = true; break }
+                if let known = endsOnPage[at] { answer = known; break }
+                guard let next = joinedInto[at] ?? candidate[at], onPath.insert(at).inserted else {
+                    answer = false
+                    break
+                }
+                path.append(at)
+                at = next
+            }
+            for id in path { endsOnPage[id] = answer }
+            if answer { out[pid] = into }
         }
         return out
     }
 
     /// **The crossing duplicate through the fallback** (M9-OL-058, RULING-72;
-    /// plan 2a Task 3): on a rule-5 line, a guessed removal of X that did not
-    /// cover (X stands: another device's unseen change brought it back,
-    /// RULING-68, or a restore did) beside a paragraph M the line minted:
-    /// while both stand, M is a copy when the removal names it its likely
-    /// successor (`into`), whatever its words (the lead's ruling: told beats
-    /// a silent near-duplicate, RULING-70, -72); or when the line marks M
-    /// guessed and M's words as the line minted them equal X's words now, or
-    /// words a change X's removal never saw gave it (any change of X sorting
-    /// after the removal's witness). So typing on in either afterwards does
+    /// plan 2a Task 3 and its fix round 1): on a rule-5 line, a guessed
+    /// removal of X beside a paragraph M the same line minted, both standing.
+    /// X is then a crossing (`guessCrossings`: a change to it can make or
+    /// end a copy). M is a copy when the removal was JUDGED and did not
+    /// cover — its witness line is handed, so X stands because its words
+    /// moved on unseen (RULING-68) — or X was restored after the line (I1:
+    /// a device missing the witness tells nothing); and the line marks M
+    /// guessed or names it its likely successor (`into`); and M's words as
+    /// the line minted them equal X's words now, or words a change X's
+    /// removal never saw gave it (any change of X sorting after the
+    /// witness). Plainly different words make no copy, named or not (I4, the
+    /// lead's ruling pending Denver). So typing on in either afterwards does
     /// not end the note, as an unmatched copy's (R-G). An `into` naming a
-    /// paragraph the line did not mint (one paired by likeness) makes no
-    /// copy: that paragraph had its own identity and history before the
-    /// line, and its notes are stale for the guess already. One per
-    /// paragraph, the first in fold order; none for a paragraph `told`
-    /// already (an unmatched copy).
-    private func guessedCopies(members: Set<String>, told: Set<String>) -> [UnmatchedCopy] {
-        guard !guessLines.isEmpty else { return [] }
+    /// paragraph the line did not mint (paired by likeness) makes no copy:
+    /// it had its own identity before the line. The note's line is the line
+    /// that minted M, the same on every device that tells it. One per
+    /// paragraph; none for a paragraph `told` already (an unmatched copy).
+    private func guessedCopies(members: Set<String>, told: Set<String>)
+        -> (copies: [UnmatchedCopy], crossings: Set<String>, pairs: Set<String>) {
+        guard !guessLines.isEmpty else { return ([], [], []) }
+        var restoredAt: [String: String] = [:]
+        for (id, opId) in latestRestore {
+            let o = original(id)
+            if restoredAt[o].map({ opId > $0 }) ?? true { restoredAt[o] = opId }
+        }
         var out: [UnmatchedCopy] = []
+        var crossings: Set<String> = []
+        var pairs: Set<String> = []
         var named = told
         for line in guessLines {
             for (raw, witness, into) in line.removed {
                 let x = original(raw)
                 guard members.contains(x), let kx = slot[x] else { continue }
+                // The mints that could be a copy: standing, marked guessed or
+                // named the successor, not told already.
+                let candidates = line.minted.filter {
+                    let m = original($0.id)
+                    return m != x && members.contains(m) && !named.contains(m)
+                        && ($0.guessed || into.map(original) == m)
+                }
+                guard !candidates.isEmpty else { continue }
+                let restored = restoredAt[x].map { $0 >= line.opId } ?? false
+                guard restored || Self.witnessText(witness, x, sortedOps, applies, alias) != nil else { continue }
+                pairs.insert(x)
                 var unseen: Set<String>?
-                for (rawM, words, guessed) in line.minted {
+                func seenUnseen(_ words: String) -> Bool {
+                    if unseen == nil { unseen = unseenWords(of: x, after: witness) }
+                    return unseen!.contains(words)
+                }
+                for (rawM, words, _) in candidates {
                     let m = original(rawM)
-                    guard m != x, members.contains(m), !named.contains(m) else { continue }
-                    // The removal named it its likely successor: a copy
-                    // whatever its words (the lead's ruling: told beats a
-                    // silent near-duplicate; Keep Both is one click).
-                    // Otherwise only a paragraph marked guessed, on its words.
-                    var isCopy = into.map(original) == m
-                    if !isCopy, !guessed { continue }
-                    if !isCopy { isCopy = words == visibles[kx] }
-                    if !isCopy {
-                        if unseen == nil { unseen = unseenWords(of: x, after: witness) }
-                        isCopy = unseen!.contains(words)
-                    }
-                    if isCopy {
+                    pairs.insert(m)
+                    if seenUnseen(words) {
+                        // Words a change after the witness gave X: the log
+                        // keeps that change, so X's words now cannot end it.
                         out.append(UnmatchedCopy(paragraphId: m, reMintOpId: line.opId))
                         named.insert(m)
+                    } else if words == visibles[kx] {
+                        // X's words now (a restore brought them back): a
+                        // change to X can end it.
+                        out.append(UnmatchedCopy(paragraphId: m, reMintOpId: line.opId))
+                        named.insert(m)
+                        crossings.insert(x)
+                    } else {
+                        // Not a copy yet: a change to X can make it one.
+                        crossings.insert(x)
                     }
                 }
             }
         }
-        return out
+        return (out, crossings, pairs)
     }
 
     /// The visible words each manuscript change of `pid` (through the

@@ -15322,7 +15322,14 @@ extension TripwireGrepTests {
             }
             from = hit.upperBound
         }
-        return wholeName || (trimmed.contains("witness:") && trimmed.contains(".init(paragraphId:"))
+        // At least as strict as the plain substring it replaced (Task 3 fix
+        // round 1, M1): any `…Removal(paragraphId:` beside a `witness:` (a
+        // renamed alias's call), and any alias of the type itself.
+        return wholeName
+            || (trimmed.contains("witness:")
+                && (trimmed.contains(".init(paragraphId:") || trimmed.contains("Removal(paragraphId:")))
+            || (trimmed.hasPrefix("typealias") || trimmed.contains(" typealias "))
+                && trimmed.contains("Removal")
     }
 
     /// Where a removal may be built: the door, `Document.removals(leavingOut:
@@ -15369,12 +15376,15 @@ extension TripwireGrepTests {
                                   latestChange: l, aliases: [:], heldWitnesses: [:])
         let e = GuessedRemoval(paragraphId: id, text: t, cause: c)
         let f = [Op.Removal(paragraphId: id, witness: w), GuessedRemoval(paragraphId: id, text: t, cause: c)]
+        typealias MyRemoval = Op.Removal
+        let g = MyRemoval(paragraphId: id, witness: w)
         """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
         let hits = try grepSwift(
             in: [tmp], patterns: [], allowed: [], excludeLine: nil,
             extraOffender: Self.isRemovalBuildLine)
-        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4, 8],
-                       "the three spellings (and one beside a derived `GuessedRemoval`), not the comment, "
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4, 8, 9, 10],
+                       "the three spellings (and one beside a derived `GuessedRemoval`, an alias of the type "
+                       + "and a call through it), not the comment, "
                        + "the door's call or a `GuessedRemoval` alone:\n"
                        + hits.joined(separator: "\n"))
     }
