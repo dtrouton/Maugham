@@ -1340,6 +1340,12 @@ private struct History {
     /// Each paragraph name's editors, by their door acts, reverts and
     /// Restores: a name two Macs edited is excused from the identity check.
     var editedBy: [String: Set<Int>] = [:]
+    /// The words that took a book paragraph's name off its text, and that
+    /// name (`crossIdenticalEdits`: "Beta" is {P3}, "Gamma" {P4}), so a
+    /// note on such a paragraph is still judged by the name `editedBy`
+    /// keeps (`nameOf`). Lifecycle: one history; set where the words are
+    /// typed, never cleared.
+    var renamed: [String: String] = [:]
     /// The Macs whose checkpoint a merge came after (`checkpointsSurviveMerges`).
     var checkpointMerged: Set<Int> = []
     var reopenMismatches: [String] = []
@@ -1529,7 +1535,7 @@ private struct History {
             for mac in rig.macs {
                 for note in ToldNotSilentPropertyTests.replacedOnly(mac.doc.maughamNotes()) {
                     guard case .replacedVersion(let replaced) = note.kind,
-                          let name = Self.name(replaced.replacedText) ?? Self.name(replaced.standingText),
+                          let name = nameOf(replaced.replacedText) ?? nameOf(replaced.standingText),
                           (editedBy[name]?.count ?? 0) > 1 else { continue }
                     crossed.insert(note.id)
                 }
@@ -2219,6 +2225,12 @@ private struct History {
     /// A paragraph's name: the `{…}` token at its start, which every door
     /// act keeps there (a split's second half and a join's lower half carry
     /// none of their own at the start).
+    /// The book paragraph a text belongs to: its name, or the name the
+    /// words that replaced it stand for (`renamed`).
+    private func nameOf(_ text: String) -> String? {
+        Self.name(text) ?? renamed.first { text.hasPrefix($0.key) }?.value
+    }
+
     private static func name(_ text: String) -> String? {
         guard text.hasPrefix("{"), let close = text.firstIndex(of: "}") else { return nil }
         return String(text[...close])
@@ -2378,6 +2390,8 @@ private struct History {
         let shown = rig.macs[a].page().map(\.text)
         guard ["{P3}", "{P4}"].allSatisfy({ name in shown.contains { $0.hasPrefix(name) } }) else { return }
         for name in ["{P3}", "{P4}"] { editedBy[name, default: []].formUnion([a, b]) }
+        renamed["Beta"] = "{P3}"
+        renamed["Gamma"] = "{P4}"
         guard doorReplace(a, "{P3}", with: "Beta."), doorReplace(a, "{P4}", with: "Gamma.") else { return }
         try await exchange(a, b)
         mergeCameAfterTheCheckpoint(a)
