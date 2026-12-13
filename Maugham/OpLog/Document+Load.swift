@@ -115,9 +115,10 @@ extension Document {
     /// order, so attaching it whenever the basis was current restated an order
     /// the writer had not changed and took out a peer's paragraph written
     /// before the recovery and delivered after it. With a stale basis the
-    /// merged order is the frame and only what the writer MADE (a Return, a
-    /// paste) is placed into it after its predecessor; their deletions and
-    /// moves are not asserted over lines they never saw.
+    /// order is a merge's rebase from the order the file took in: what the
+    /// writer MADE (a Return, a paste), returned or typed in is placed after
+    /// its predecessor, and their deletions and moves are kept without being
+    /// asserted over lines they never saw.
     ///
     /// What they made includes what no logged line gave text (`givenText`),
     /// the same test the recovery burst's `created` marks use (spec rule 2a),
@@ -187,7 +188,16 @@ extension Document {
             } else {
                 base = roots.filter { !made.contains($0) }
             }
-            order = rebasedOrder(base: base, live: roots, merged: derived, edited: made)
+            // **Edited is what a live merge calls edited** (wrap-up, N1):
+            // every paragraph the writer typed in that the file's order still
+            // holds, beside what they made or returned. A paragraph a peer
+            // deleted without seeing the typing then stays in the order, and
+            // no removal of it is written (the recovery line's own witness
+            // would take the writer's words out, against RULING-68);
+            // `Document+ExternalChange` passes the typed ids the same way.
+            let typed = Set(changes.map { aliases[$0.paragraphId] ?? $0.paragraphId })
+                .filter { roots.contains($0) }
+            order = rebasedOrder(base: base, live: roots, merged: derived, edited: made.union(typed))
         }
         return order == derived ? nil : order
     }
@@ -841,6 +851,13 @@ extension Document {
         // deletions are newer than the file's, so the file's are not
         // reapplied over them; only what it made or returned is placed.
         var anOwnOrderIsNewer = false
+        // **The writer's own line after the file's basis that last changed
+        // each paragraph** (wrap-up, N2): a burst whose append was in flight
+        // when the autosave stamped the file (the mirror had not taken it in,
+        // so the stamp's witness for a paragraph deleted meanwhile is older
+        // than the words the writer saw). The writer saw their own words, so
+        // that line witnesses the file's deletion (`heldAtRecovery`).
+        var newestOwnLine: [String: String] = [:]
         if basisStale, let pendingBasis {
             var newerOwnText: [String: Set<String>] = [:]
             var newestOwnMint: [String: UInt64] = [:]
@@ -853,6 +870,7 @@ extension Document {
                     newerOwnText[change.paragraphId, default: []].insert(change.next)
                     newestOwnMint[change.paragraphId] = max(
                         newestOwnMint[change.paragraphId] ?? 0, minted)
+                    newestOwnLine[change.paragraphId] = max(newestOwnLine[change.paragraphId] ?? "", op.opId)
                 }
                 restoredSinceTheFile.formUnion(op.restored ?? [])
                 if op.sequence != nil { newestOwnOrderMint = max(newestOwnOrderMint ?? 0, minted) }
@@ -880,7 +898,12 @@ extension Document {
         // The order a stale file is rebased from (M2): what it took in, unless
         // an own later order supersedes it or the file predates the field.
         let takenIn = anOwnOrderIsNewer ? nil : pending.orderTakenIn
-        let heldAtRecovery = takenIn == nil ? [:] : pending.witnesses
+        var heldAtRecovery = takenIn == nil ? [:] : pending.witnesses
+        for (id, witness) in heldAtRecovery {
+            if let own = newestOwnLine[id] ?? newestOwnLine[recoveryAliases[id] ?? id] {
+                heldAtRecovery[id] = max(witness, own)
+            }
+        }
         // The words a returned paragraph stands with: the derived text, else
         // the last words the log gave it (a line that took it out, B1 in I1's
         // shape, carried them; the derive no longer holds a paragraph it
@@ -1004,8 +1027,23 @@ extension Document {
         // that may not fold left unread (`.notPermitted`, the writer told it
         // is safe there), or one quarantined as unreadable (`pendingFailure`,
         // `DocumentWaitingTests`).
-        if pendingFailure == nil {
-            try await pending.clear()
+        // Only where there was a file (wrap-up, N3): an open with none asks
+        // nothing more. A removal that fails where nothing was recovered is
+        // logged and the open goes on: the next load reads the file again,
+        // finds nothing to recover, and spends it. Where a line was written,
+        // a failure still throws, as any failed step of the recovery does
+        // (the next load's recovery of the same file writes nothing twice).
+        if pendingOnDisk != nil, pendingFailure == nil {
+            if opsBeforeFold == nil {
+                do {
+                    try await pending.clear()
+                } catch {
+                    documentLog.error(
+                        "pending file not spent for \(docId, privacy: .public), nothing recovered: \(error.localizedDescription, privacy: .public)")
+                }
+            } else {
+                try await pending.clear()
+            }
         }
 
         // ADR 0019: content + order come ONLY from the op log, never from the

@@ -46,7 +46,9 @@ import MaughamCore
 /// Document had taken in (`taken`, fix round 2); a file from before the
 /// fields reapplies no move or deletion. A CLEAN close deletes the pending
 /// file it last wrote (Issue 2a; #146 `clearIfUnchanged`), and the load spends
-/// every file it reads.
+/// every file it reads (an open with no file asks nothing; a removal that
+/// fails where nothing was recovered is logged, the open goes on, and the
+/// next load spends the file).
 @MainActor
 public final class PendingBuffer {
     public let projectURL: URL
@@ -120,7 +122,10 @@ public final class PendingBuffer {
     /// unsaved moves and deletions are kept, and a paragraph the file never
     /// saw is neither moved nor removed by it; a deletion whose paragraph a
     /// line the file did not see changed since its witness is not reapplied
-    /// (RULING-68).
+    /// (RULING-68). A paragraph the writer typed in counts as edited, as at a
+    /// live merge, so a peer's unseen deletion leaves it; where a burst
+    /// carrying its words was in flight at the stamp, the load takes that
+    /// own line as the witness instead (plan 1 wrap-up, N1 and N2).
     ///
     /// - Written with `seq` by `setSequence(_:stampedFrom:)` (the three
     ///   stamps `seenLines` names); persisted by `flushToDisk` (`DiskState
