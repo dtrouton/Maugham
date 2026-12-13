@@ -305,6 +305,47 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                        "where B typed in an ahead paragraph: its copies' notes")
     }
 
+    /// Task 9 review I1: `editAnywayAhead`'s histories (its own seeds), with
+    /// B pressing Edit Anyway over the copy and its companion, which leaves
+    /// each ahead paragraph unnamed (its words were pending on A). Every
+    /// named paragraph joins by id; each unnamed one is matched as before.
+    /// The same zeros as `editAnywayAhead`, and no ahead word lost, even
+    /// where B typed in an ahead paragraph.
+    func test_editAnywayAheadWithCompanion_nothingLeavesThePage() async throws {
+        let r = try await run(.editAnywayAheadWithCompanion, histories: 12)
+        assertCovered(
+            r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint, .aheadTypedByB,
+                .twinsAtCopy, .twinsEqualAtMerge, .twinsUnequalAtMerge, .bDeletedACopyAChanged])
+        XCTAssertEqual(r.coverage[.companionUsedInPart, default: 0], 12, "every history used the companion in part")
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+        XCTAssertEqual(r.aheadTypedByB.lost, [], "no ahead word lost where B typed in an ahead paragraph")
+        XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
+        XCTAssertEqual(r.notes, 0, "where B did not type in an ahead paragraph, no two edits met: no note")
+        XCTAssertEqual(r.aheadTypedByB.notes, 0, "the ahead copies stay apart: no two edits met")
+        XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
+        XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page, in any history")
+        XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")
+        XCTAssertEqual(r.aheadTypedByB.unnotedStale, 0, "their stale versions no note shows")
+        XCTAssertEqual(r.untoldTwins, 0, "an undecided twin with no \"may appear twice\" note on its line")
+        XCTAssertEqual(r.undecidedTwins, 0, "the oracle's undecided twin instances")
+        XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
+        // Recorded exactly, so a change is noticed, 2026-12-13. Against
+        // `editAnywayAhead`'s same histories (stale 12, duplicates 12, where
+        // B typed ahead: shown-twice 1, stale 2, duplicates 10) the companion
+        // takes the stale versions to 9 and their notes to 9, and where B
+        // typed ahead to 0 shown twice, 0 stale, 7 notes: the twins and the
+        // copied paragraphs the companion names join by id. The stale versions
+        // left are the ahead paragraphs' copies, unnamed, each noted.
+        XCTAssertEqual(r.staleSeeds, [8002, 8003, 8004, 8006, 8008, 8009, 8010, 8011], "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
+        XCTAssertEqual(r.staleShown, 9, "the stale versions over them\n\(r.firstStale)")
+        XCTAssertEqual(r.duplicates, 9, "the copies Maugham's \"may appear twice\" notes show")
+        XCTAssertEqual(r.aheadTypedByB.histories, 4, "histories where B typed in an ahead paragraph")
+        XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
+        XCTAssertEqual(r.aheadTypedByB.staleShown, 0, "their stale versions")
+        XCTAssertEqual(r.aheadTypedByB.duplicates, 7, "their copies' notes")
+        XCTAssertEqual(r.twinsReplacedApart, 1, "histories where the devices replaced different twins")
+    }
+
     /// The texts the notes on `mac` show (the oracle's `shownByNote`), open
     /// or settled: Part 2's "a later edit replaced this version" note, its
     /// `replacedText`; Part 4's "may appear twice" note (plan 5 Task 4), the
@@ -724,7 +765,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     static let histories = 20
 
     /// The shapes where B opens A's `.md` without its history.
-    static let editAnywayShapes: Set<Shape> = [.editAnyway, .editAnywayAhead, .editAnywayWithCompanion]
+    static let editAnywayShapes: Set<Shape> = [
+        .editAnyway, .editAnywayAhead, .editAnywayWithCompanion, .editAnywayAheadWithCompanion]
 
     /// The first failing history's acts and pages, for the assertion message.
     private var firstFailure = ""
@@ -735,6 +777,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// carries A's render companion (`RenderIds`, recorded, not guessed,
         /// plan 1 Task 9). Last, so no other shape's seeds move.
         case editAnywayWithCompanion
+        /// `editAnywayAhead`'s script, with B pressing Edit Anyway over a copy
+        /// whose companion leaves A's ahead paragraphs unnamed (Task 9 review
+        /// I1). It plays `editAnywayAhead`'s own seeds, so the two shapes'
+        /// counts compare history for history.
+        case editAnywayAheadWithCompanion
     }
 
     /// What a shape is meant to produce, counted as it happens, so no shape
@@ -755,6 +802,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Plan 1 Task 9: B's Edit Anyway minted every paragraph under the
         /// id A's page had at the copy (the companion was used whole).
         case companionUsed
+        /// Task 9 review I1: the companion B's Edit Anyway read left some
+        /// paragraph unnamed (A's page was ahead of its log), and B minted
+        /// every named one under A's id.
+        case companionUsedInPart
     }
 
     struct RunResult {
@@ -840,7 +891,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     static let shapesThatOnlyTypeOn: Set<Shape> = [.apart, .crash, .editAnyway, .editAnywayWithCompanion]
 
     func run(_ shape: Shape, histories: Int) async throws -> RunResult {
-        let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
+        let seeds = shape == .editAnywayAheadWithCompanion ? .editAnywayAhead : shape
+        let base = UInt64(Shape.allCases.firstIndex(of: seeds)!) * 1000
         var r = RunResult()
         let checksBefore = Document.keptNoteMemoChecksForTesting
         let watchesBefore = Document.netWatchesForTesting
@@ -1081,7 +1133,7 @@ private struct History {
         do {
             if shape == .editAnyway || shape == .editAnywayWithCompanion {
                 try await editAnyway()
-            } else if shape == .editAnywayAhead {
+            } else if shape == .editAnywayAhead || shape == .editAnywayAheadWithCompanion {
                 try await editAnywayAhead()
             } else {
                 let target = Int.random(in: 6...12, using: &rng)
@@ -1197,7 +1249,7 @@ private struct History {
             case 2: try await revertAnAccept(m)
             default: typeApart(m)
             }
-        case .editAnyway, .editAnywayAhead, .editAnywayWithCompanion:
+        case .editAnyway, .editAnywayAhead, .editAnywayWithCompanion, .editAnywayAheadWithCompanion:
             preconditionFailure("\(shape) plays its own script")
         }
     }
@@ -1752,10 +1804,24 @@ private struct History {
     }
 
     private mutating func openReMinted(_ b: SyncMac, expecting atCopy: [String]) async throws {
-        try await b.open()
+        let withCompanion = shape == .editAnywayAheadWithCompanion
+        try await b.open(editingAnyway: withCompanion)
+        if withCompanion, let named = try copiedCompanion(b)?.ids, named.contains(nil),
+           zip(named, b.page().map(\.id)).allSatisfy({ $0 == nil || $0 == $1 }) {
+            happened(.companionUsedInPart)
+        }
         adoptCopiedTwins(1)
         XCTAssertEqual(b.page().map(\.text), atCopy, "premise: B's re-mint shows the copied page (seed \(seed))")
         try await checkReMint(b, copied: atCopy)
+    }
+
+    /// A's companion as B's copied folder holds it (B's own autosaves write
+    /// B's file, never A's).
+    private func copiedCompanion(_ b: SyncMac) throws -> RenderIds? {
+        let url = try RenderIds.fileURL(
+            projectRoot: b.dir, docId: b.doc.docId, device: DeviceSlug.make(from: rig.macs[0].device))
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try JSONDecoder().decode(RenderIds.self, from: data)
     }
 
     /// The paragraph order A's log holds, read cold from its folder.

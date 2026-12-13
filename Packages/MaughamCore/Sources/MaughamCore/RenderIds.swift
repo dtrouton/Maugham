@@ -72,9 +72,10 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// anchor-free render (the bytes written to disk). The ids are read back
     /// from `anchored` by the same parser an open uses, and the render is
     /// accepted only where every paragraph carries its own id and `clean`
-    /// splits into exactly as many paragraphs: so entry `i` names the
-    /// paragraph an open of `clean` calls `i`. (An empty paragraph drops its
-    /// anchor and a paragraph holding a blank line splits; either is refused.)
+    /// splits into the same paragraphs, each the visible text of the anchored
+    /// one at its index: so entry `i` names the paragraph an open of `clean`
+    /// calls `i`. (A paragraph holding a blank line splits, and one that is
+    /// only a task anchor vanishes; either is refused.)
     /// `logged(id)` says the log already holds that paragraph's words; other
     /// entries are nil, and a render with no id to name gives nil.
     public static func make(
@@ -90,6 +91,15 @@ public struct RenderIds: Codable, Equatable, Sendable {
         }
         let opened = ParagraphParser.parse(clean, preservesHeldBlankLines: preservesHeldBlankLines)
         guard !ids.isEmpty, opened.count == ids.count, opened.allSatisfy({ $0.id == nil }) else { return nil }
+        // Equal counts are not correspondence: a lost paragraph and a split
+        // one elsewhere keep the count and shift every id between them. Each
+        // clean paragraph must be its anchored paragraph's visible text
+        // (compared trimmed: the render trims the document's own ends).
+        for (cleanParagraph, anchoredParagraph) in zip(opened, read)
+        where cleanParagraph.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            != Deriver.visibleText(anchoredParagraph.text) {
+            return nil
+        }
         let entries: [String?] = ids.map { logged($0) ? $0 : nil }
         guard entries.contains(where: { $0 != nil }) else { return nil }
         return RenderIds(ids: entries, fingerprint: fingerprint(of: Data(clean.utf8)))
@@ -106,15 +116,18 @@ public struct RenderIds: Codable, Equatable, Sendable {
     }
 
     /// **The one writer of a companion**: `device`'s file for `docId`,
-    /// replaced atomically. Called by the clean render's writer only
-    /// (`Document.runAutosave`; `TripwireGrepTests` counts the callers).
+    /// replaced atomically, and left alone when it already holds these exact
+    /// bytes (each write is an iCloud upload). Called by the clean render's
+    /// writer only (`Document.runAutosave`; `TripwireGrepTests` counts the callers).
     public static func write(_ companion: RenderIds, projectRoot: URL, docId: String, device: DeviceSlug) throws {
         let url = try fileURL(projectRoot: projectRoot, docId: docId, device: device)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(companion).write(to: url, options: .atomic)
+        let bytes = try encoder.encode(companion)
+        if (try? Data(contentsOf: url)) == bytes { return } // adr-0018-ok: this device's own companion JSON, compared to skip an identical write
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: url, options: .atomic)
     }
 
     /// Removes `device`'s companion for `docId`, if there is one: its last
@@ -152,8 +165,22 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// in. The result is checked again as a whole (an id named at two
     /// places after the combining is refused: nil).
     ///
+    /// **Why entry by entry** (Task 9 review M4; kept by ruling): each named
+    /// id is one its device's log held with exactly those words, so any
+    /// device's name for a paragraph is a safe name, and taking the union
+    /// joins more paragraphs than requiring every file to agree. The stale
+    /// case: device C's last render equals today's bytes and names X at `i`,
+    /// while D, whose render is the newest, has nil there (D deleted X and
+    /// retyped the same words as a pending paragraph). The result names X,
+    /// and ends as words matching would: the copy pairs with the standing X,
+    /// and typing on it resurrects X (RULING-68), with or without this file.
+    /// Uniqueness is checked by id, not by root: two ids a later log aliases
+    /// onto one root would need an earlier mis-paired twin, never built.
+    ///
     /// The folder is listed by name, never by the hidden flag (`DotfileScan`):
-    /// a daemon flags `.maugham/` files hidden.
+    /// a daemon flags `.maugham/` files hidden. Read synchronously on the
+    /// main actor at Edit Anyway's load, like the `.md` read just before it
+    /// (a dataless iCloud file blocks until it downloads; M7).
     public static func matching(
         fileBytes: Data, paragraphCount: Int, projectRoot: URL, docId: String
     ) -> RenderIds? {

@@ -128,6 +128,151 @@ final class EditAnywayReusesIdsTests: XCTestCase {
             "premise of the companion: today's matching cannot pair the copied CUT TO:")
     }
 
+    // MARK: - A companion with nil entries, and several devices' (review I1)
+
+    /// A's `.md` is ahead of its log: A typed in Beta and autosaved without
+    /// flushing, so A's companion leaves Beta unnamed and B's Edit Anyway
+    /// mints Beta fresh. A's history reaches B WITHOUT that burst (A has not
+    /// flushed; it may never, after a crash): B's page keeps the words its
+    /// copy showed. Were Beta named, the re-mint would reuse A's id, never
+    /// apply the copy's words, and show A's logged "Beta." instead.
+    func test_aParagraphAheadOfItsLogKeepsTheCopysWordsWhenTheHistoryArrivesWithoutThem() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", prefix: "EditAnywayAhead")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        await b.doc.close()
+        let ids = a.page().map(\.id)
+        a.type("Beta.", "Beta, ahead.")
+        try await a.doc.performAutosave()
+        XCTAssertEqual(try companion(a)?.ids, [ids[0], nil, ids[2]], "premise: Beta's words are pending on A")
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        try await b.open(editingAnyway: true)
+        XCTAssertEqual(b.page().map(\.id)[0], ids[0], "premise: the companion is used")
+        XCTAssertNotEqual(b.page().map(\.id)[1], ids[1], "the unnamed paragraph is minted fresh")
+
+        try a.send(to: b)
+        try await b.merge()
+        let gamma = try XCTUnwrap(b.page().first { $0.text == "Gamma." }?.id)
+        b.doc.setParagraph(id: gamma, text: "Gamma, typed on B.")
+        try await b.flush()
+        // As without a companion for that paragraph (RULING-72): the copy's
+        // ahead words are not A's Beta by their words, so they stand beside
+        // A's logged version, said by a "may appear twice" note.
+        XCTAssertEqual(b.page().map(\.text), ["Alpha.", "Beta, ahead.", "Beta.", "Gamma, typed on B."],
+                       "the ahead words stay on B's page while A's burst has not arrived")
+        XCTAssertEqual(b.page().map(\.id), [ids[0], b.page()[1].id, ids[1], ids[2]],
+                       "Alpha, A's Beta and Gamma joined by id; the copy's Beta its own")
+        let notes = b.doc.maughamNotes()
+        XCTAssertEqual(notes.map(\.paragraphId), [b.page()[1].id], "one note, on the copy's Beta")
+        if case .possibleDuplicate = notes.first?.kind {} else { XCTFail("a \"may appear twice\" note: \(notes)") }
+    }
+
+    /// Three Macs: A and C rendered the same bytes, each with a paragraph
+    /// its pending buffer held (A's Gamma, C's Beta: each writer typed there
+    /// again and back, after the other's line arrived), so each companion
+    /// names what the other cannot. B, with the `.md` and both companions
+    /// but no history, uses Edit Anyway: the combination names every
+    /// paragraph, and all three settle to one page, one set of ids and one
+    /// set of notes. (Not two identical edits crossing, A's Beta logged and
+    /// C's pending: that shows the paragraph twice, unnoted, with no
+    /// companion anywhere; reported in the Task 9 fix round, not this suite's.)
+    func test_threeMacsWhoseCompanionsEachNameWhatTheOtherCannotSettleAsOne() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.\n\nDelta.", macs: 3, prefix: "EditAnywayThree")
+        self.rig = rig
+        let (a, b, c) = (rig.macs[0], rig.macs[1], rig.macs[2])
+        await b.doc.close()
+        let ids = a.page().map(\.id)
+        XCTAssertEqual(c.page().map(\.id), ids, "premise: one book")
+        let noteId = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[2], body: "on Gamma")
+        a.type("Beta.", "Beta, again.")
+        c.type("Gamma.", "Gamma, again.")
+        try await c.flush()
+        try await rig.exchange(a, c)
+        a.type("Gamma, again.", "Gamma, again!")
+        a.type("Gamma, again!", "Gamma, again.")
+        c.type("Beta, again.", "Beta, again!")
+        c.type("Beta, again!", "Beta, again.")
+        try await a.doc.performAutosave()
+        try await c.doc.performAutosave()
+        XCTAssertEqual(try Data(contentsOf: a.url), try Data(contentsOf: c.url), "premise: the same bytes")
+        XCTAssertEqual(try companion(a)?.ids, [ids[0], ids[1], nil, ids[3]], "premise: A cannot name Gamma")
+        XCTAssertEqual(try companion(c)?.ids, [ids[0], nil, ids[2], ids[3]], "premise: C cannot name Beta")
+
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        let cCompanion = try companionURL(c)
+        try FileManager.default.copyItem(
+            at: cCompanion,
+            to: b.dir.appendingPathComponent(RenderIds.folder).appendingPathComponent(cCompanion.lastPathComponent))
+        try await b.open(editingAnyway: true)
+        XCTAssertEqual(b.page().map(\.id), ids, "the two companions together name every paragraph")
+
+        b.doc.setParagraph(id: ids[3], text: "Delta, typed on B.")
+        try await b.flush()
+        try await rig.settle()
+        for mac in [a, b, c] {
+            XCTAssertEqual(mac.page().map(\.id), ids, "\(mac.device): every paragraph joined by id")
+            XCTAssertEqual(mac.page().map(\.text), ["Alpha.", "Beta, again.", "Gamma, again.", "Delta, typed on B."],
+                           "\(mac.device)")
+            XCTAssertEqual(mac.doc.maughamNotes(), [], "\(mac.device): no \"may appear twice\", no replaced version")
+            let note = try XCTUnwrap(
+                mac.doc.annotations(filter: AnnotationFilter(statuses: nil)).first { $0.id == noteId }, mac.device)
+            XCTAssertEqual(note.paragraphId, ids[2], "\(mac.device): the comment is on Gamma")
+        }
+    }
+
+    // MARK: - Clock skew (review M2): pinned, not changed
+
+    /// A's clock runs ahead of B's by more than the gap between A's line and
+    /// B's Edit Anyway, so the line that created a paragraph A's companion
+    /// names sorts AFTER B's re-mint. Built here by writing the line after
+    /// the re-mint, with A's companion naming the paragraph as a skewed A
+    /// would have. Today: the re-mint does not count the id as named before,
+    /// so it mints it and applies the copy's words, and A's later creation
+    /// folds into the same paragraph: one paragraph, no words lost, on both
+    /// Macs, and the notice exactly as asserted below. Changing the re-mint
+    /// rule (count such an id as reused when another device creates it later)
+    /// changes the I3 skew rule: that is Denver's call, not this test's.
+    func test_aCreationLineThatSortsAfterTheReMintStillGivesOneParagraph() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "EditAnywaySkew")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        await b.doc.close()
+        a.doc.setFullText(a.doc.displayText + "\n\nGamma, added.")
+        let added = a.page().map(\.id)[2]
+        try await a.doc.performAutosave()
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        let url = b.dir.appendingPathComponent(RenderIds.folder)
+            .appendingPathComponent(try companionURL(a).lastPathComponent)
+        var skewed = try JSONDecoder().decode(RenderIds.self, from: Data(contentsOf: url))
+        XCTAssertNil(skewed.ids[2], "premise: an unskewed A does not name a paragraph no line holds")
+        skewed.ids[2] = added
+        try JSONEncoder().encode(skewed).write(to: url)
+        try await b.open(editingAnyway: true)
+        XCTAssertEqual(b.page().map(\.id), a.page().map(\.id), "premise: B's re-mint names A's paragraph")
+        let reMint = try XCTUnwrap(b.doc._opLogMirror.last { $0.kind == .bootstrap }?.opId)
+
+        try await a.flush()
+        let creation = try XCTUnwrap(a.doc._opLogMirror.last { $0.device == a.device }?.opId)
+        XCTAssertGreaterThan(creation, reMint, "premise: A's creation line sorts after B's re-mint")
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.text), ["Alpha.", "Beta.", "Gamma, added."],
+                           "\(mac.device): one paragraph, no words lost")
+            XCTAssertEqual(mac.page().map(\.id), a.page().map(\.id), "\(mac.device)")
+            let told = mac.doc.maughamNotes().map { note -> String in
+                if case .possibleDuplicate = note.kind { return "possibleDuplicate \(note.paragraphId)" }
+                return "replacedVersion \(note.paragraphId)"
+            }
+            XCTAssertEqual(told, ["possibleDuplicate \(added)"], "\(mac.device): today's notice under skew")
+        }
+    }
+
     // MARK: - A companion that does not name the file is ignored (Review Focus 5)
 
     /// A companion that names the right number of paragraphs, under A's own
@@ -244,8 +389,8 @@ final class EditAnywayReusesIdsTests: XCTestCase {
                      "the stale companion matches nothing")
     }
 
-    /// A render that cannot be named (here: every paragraph's words still
-    /// pending after a fresh open from a copy) removes the device's earlier
+    /// A render that cannot be named (here: the only paragraph was typed in
+    /// and its words are still pending) removes the device's earlier
     /// companion, so an older file never outlives it.
     func test_aRenderThatNamesNothingRemovesTheDevicesCompanion() async throws {
         let rig = try await SyncRig.book("Alpha.", macs: 1, prefix: "RenderIdsRemove")

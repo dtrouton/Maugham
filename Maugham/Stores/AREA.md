@@ -10,7 +10,7 @@ Every file in `Maugham/Stores/` appears once.
 - `ProjectSession.swift` — a project's stores and `claude` services, owned outside views: `open(url:)`, `attachWindow`/`detachWindow`, `close()`; the sole assigner of the store's live canvas model (`CanvasLiveSeamTests`).
 - `ProjectSessionRegistry.swift` — one `ProjectSession` per project, borrowed by every window (`acquire(_:as:)`, `release`, `shutdownAll()`; `quitClosers()`: ⌘Q waits, `QuitCoordinator`).
 - `ProjectStore.swift` — the façade's core types (`ProjectStoreError`, `StructureItemKind`), the `ProjectStore` class, `load`, word counts, `derivedCache`.
-- `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks (`presenterDidChangeSubitem`), the `Document` registry, manifest IO, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry, `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
+- `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks (`presenterDidChangeSubitem`), the `Document` registry, manifest IO and adoption hand-off, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry (never hands back a closing or closed host), `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
 - `DocumentStore+Registry.swift` — `revoke(person:)`, `retire(device:)`, `claim(adopting:)`, `forgetPersonKey(person:)`, `settle`, `heldLines()`/`heldLinesByDevice()`, `highestOpIdApplied(fromPerson:)`, the silent-admission queue. Tripwires 41, 53.
 - `DocumentStore+ClosedHeldLines.swift` — held lines in documents nobody has open (`closedProvenance`, `sweepClosedProvenance`).
 - `DocumentStore+Figures.swift`, `DocumentStore+CellTranslations.swift` — figures in a window: `openFigure`, the presenter's figure pass, `renderFigures` over `assembledFigures()`, `pinSources(for:)`, the figure cache's trust drop, a table's cell translations; `withFigureHost` lends a host for one act, closed when the last loan ends unless kept.
@@ -113,7 +113,7 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 | `.maugham/read-through.<deviceSlug>.json` | `ReadThroughStore` | per device: the pieces in read-through on this Mac |
 | `.maugham/unexplained.<deviceSlug>.json` | `UnexplainedLossStore` | per device: the safety net's record |
 | `.maugham/identity-fallbacks.<deviceSlug>.json` | `IdentityFallbackCounter` | per device: counts only |
-| `.maugham/render-ids/<docId>.<deviceSlug>.json` | `RenderIds` (Core), by `Document.runAutosave` | per device: a render's ids, for Edit Anyway; keyed by doc id |
+| `.maugham/render-ids/<docId>.<deviceSlug>.json` | `RenderIds` | per device, for Edit Anyway |
 
 Two things deliberately live elsewhere:
 - **The Trash is `<project>/.trash/`** (`TrashStore.trashRoot`), not under `.maugham/`.
@@ -248,7 +248,7 @@ Two things deliberately live elsewhere:
 - **The slug is derived from the title once, at creation**; identity is the manifest `id`, and a statement's path moves through the typed mover.
 - **`createStatement` is idempotent.**
 - **`withStatementDocument(_:session:_:)` is the ONE statement open-and-mutate dance**: the live `Document` via `openStatementDocument(id:)`, then the open gate, a re-ask inside it, then a transient `Document.load`/mutate/awaited `close`. The lookup plus mutate does not suspend. A throwing closure writes nothing, and the transient `Document` closes on that path too.
-- **Who takes `lockStatementOpen` is a census** (`TripwireGrepTests.test_theStatementOpenGateIsTakenByExactlyTheseMembers`, `statementOpenGateTakers`). The gate is per statement and covers a host's OPENING and its LETTING GO. A host lets go through `closeStatementDocument` (lock, forget, close, unlock), and until it holds the gate the registry still names the live `Document`, so a load waits (`waitForStatementRelease`, `LoadOutcome`) and a queued writer re-asks the registry inside the gate.
+- **Who takes `lockStatementOpen` is a census** (`TripwireGrepTests.test_theStatementOpenGateIsTakenByExactlyTheseMembers`, `statementOpenGateTakers`). The gate is per statement and covers a host's OPENING and its LETTING GO. A host lets go through `closeStatementDocument` (lock, forget, close, unlock), and until it holds the gate the registry still names the live `Document`, so a load waits (`waitForStatementRelease`, `LoadOutcome`) and a queued writer re-asks the registry inside the gate (`StatementOpenGateTests`, `StatementGateOrderTests`).
 - **Statements have their own open registry, never a `DocumentStore` one.** The pane registers on bind and withdraws before every close (`noteStatementDocumentOpened(_:id:)`, `forgetStatementDocument(id:)`); `openStatementDocument(id:)` refuses a closed `Document`. Anything that writes into a statement asks it before loading its own.
 - **Trust loops iterate `everyOpenDocument()`**, statements included.
 - **An open statement re-reads on a foreign arrival**: the `.opLog` arm of `DocumentStore.presenterDidChangeSubitem` calls `reReadAfterExternalChange` on it (`StatementPeerArrivalTests`), `statementTextRevision` bumps through `noteStatementTextChanged` only where text may change out of a view's sight; callers are a census (`BriefLineTests.statementTextBumpSites`).
@@ -297,12 +297,12 @@ Two things deliberately live elsewhere:
 - **A note with no file or an empty body is not adopted and not touched**: a pathless item handed to `deleteResearchItems` leaves the manifest with no trash entry.
 - **Failure never blocks the open**; scopes are isolated and failures logged.
 - **`modified` shifts only when prose moved.** Tests cross a whole-second boundary first.
-- **Keep the legacy-filename fallback** even though `load` never reaches it (`healPaletteRolesEagerly` runs first); it is tested by driving adoption directly.
+- **Keep the legacy-filename fallback** though `load` never reaches it (`healPaletteRolesEagerly` runs first); tested by driving adoption directly.
 
 ### Production roles
 - **Only a RUN may call `translatorRole(for:)`, `readerRole(for:)` or `collatorRole(for:)`**: each finds or MINTS and persists a row (`mintedLanguageRole`, `commitProductionRoles`). A status read uses the pure lookups (`EditionStatus.translatorName`/`readerName`/`collatorName`).
 - **The designer is never minted**: `designerRole()` returns the stored row or `ProductionRole.presetDesigner` and writes nothing.
-- **`renameProductionRole(id:to:)` is the one production entry point that mutates `productionRoles`.**
+- **`renameProductionRole(id:to:)` is the one production mutator of `productionRoles`.**
 - **A language tag is refused if invalid once lowercased** (`.languageTagInvalid`, after `.productionRoleLanguageEmpty`), stored verbatim and matched case-insensitively.
 - **External MCP edits (`write_translation`, `write_publish_file`) carry no role signature**, so a signed annotation means the work came through the app loop.
 
@@ -319,7 +319,7 @@ Two things deliberately live elsewhere:
 
 ### Admission and the registry
 - **`DocumentStore.admit(device:label:ownName:permit:)` is the one production path behind Admit**, three acts in order: `RegistryAdmission.admit` off the main actor (it throws its refusals); `invalidateTrust()` (every open `OpLogStore` AND the inbox); a re-read of every open document.
-- **The other verbs call `settle`, which is admit's own acts in admit's order.** `forgetPersonKey` settles before rethrowing `PersonKeyForgetIncomplete`.
+- **The other verbs call `settle`: admit's own acts, in its order.** `forgetPersonKey` settles before rethrowing `PersonKeyForgetIncomplete`.
 - **What an admission pays for is decided before it pays**: `permitThisAdmissionInstalls(asked:for:)` asks `RegistryAdmission.standingRecord`; only an act that installs a narrowing permit pays the snapshot (`sweptUnsignedSnapshot`) and the schema gate (`gateOldBuildsOut`). An unreadable registry throws.
 - **`highestOpIdApplied(fromPerson:)` is computed from OPEN documents only.**
 - **`heldLinesByDevice()` is `heldLines()`'s counts**, the union of open documents, the closed map and the inbox, so the surfaces cannot disagree. `heldLines()` also carries the stream slugs each holder was held in (`HeldLineUnion`); a key that is not a person's is never offered as one.
@@ -351,7 +351,7 @@ Two things deliberately live elsewhere:
 
 ### Starters and openings
 - **Every piece a creation site makes records `StructureItem.startedBy`** from `ProjectStore.thisMacAsAStarter` (`addStructureItem`, `duplicateStructureItem`, `addLoosePiece`, `addProjectReference`, the `ProjectFactory` seeds); a group records nothing (`TripwireGrepTests.test_everyStructureItemAProductionFileConstructsRecordsItsStarter`).
-- **A promotion brings the book's figures** (`figureCarryPlan`, read before the piece closes): the piece's own move; what its text or carried formulas name is copied, as is its own figure anything staying reads. Its Research's sidecars (groups' children too) are staged; streams are re-created by this Mac's author in staging; `figures:` re-points. After the replace the moved leave through `removeFigure` (else `.notRemoved`). It refuses up front for the piece's own unknown kind, a staying figure parked in its Research, or a moved one parked outside it.
+- **A promotion brings the book's figures** (`figureCarryPlan`, read before the piece closes): the piece's own move; what its text or carried formulas name is copied, as is its own figure anything staying reads. Its Research's sidecars (groups' children too) are staged, each move recorded as it lands; streams are re-created by this Mac's author in staging; `figures:` re-points. After the replace the moved leave through `removeFigure` (else `.notRemoved`). It refuses up front for the piece's own unknown kind, a staying figure parked in its Research, or a moved one parked outside it.
 - **`writePromotedManifest` carries the piece's own starter; rename, move, tidy and Trash restore carry the stored item.**
 - **A Duplicate mints its openings at creation** (`mintOpenings(of:)`: `Document.load` as `.author`, `performAutosave`, close); reference pieces are skipped and a refused load is logged.
 
@@ -375,7 +375,7 @@ Two things deliberately live elsewhere:
 - **`sendToCanvas` asks `CanvasCapture.refuseUnlessWritable` first**, before the copy and the flip (`CanvasStore.SidecarRefused`); with a canvas open the live model answers.
 - **`sendToCanvas` ingests, writes the canvas, flips, then retires.**
 - **The retry converges**: the node id is `cap-<entryId>`, and the image arm asks `CanvasCapture.existingNode` (via `CanvasClaudeWrite.liveModel`) before `ingestCanvasAsset`.
-- **There is no MCP write path onto the canvas from the inbox.**
+- **No MCP path writes the inbox onto the canvas.**
 - **`InboxTranscriptionWorker` is poked on every inbox change**, audio or not.
 
 ## Recipes

@@ -16,7 +16,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity
 - `ReMintPlan.swift` — each re-mint aligned onto the original ids once, before the fold.
 - `Materializer.swift` — renders derived state back to anchored Markdown text.
 - `Bootstrap.swift` — first-open migration of a plain `.md` into an op log, minting the `¶id` anchors; idempotent.
-- `RenderIds.swift` — the per-device companion naming the ids a clean render was made from, which Edit Anyway's bootstrap reuses when its fingerprint matches.
+- `RenderIds.swift` — a clean render's ids, per device, for Edit Anyway.
 - `DerivedManuscript.swift` — the one sanctioned read of a CLOSED document's content, derived from the op log (tripwire 20).
 - `DerivedManuscriptCache.swift` — per-project cache in front of `DerivedManuscript`, keyed by the doc's op-log file set.
 - `JSONLAppendStore.swift` — generic append-only JSONL file; with a `ChainPolicy` it chains, verifies and seals.
@@ -140,7 +140,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `ProjectProfile.swift` — the Report profile and the four project switches; `effectiveSwitches` and `contentSchemaFloor`.
 - `ProjectType.swift` — the four project forms plus decode-only `.unknown`.
 - `ProjectType+Capabilities.swift` — what callers ask of a kind (`primaryFormat`, `holdsPieces`, `symbolName`, `forPromotedPiece`), answered once for Mac and phone (tripwire 55).
-- `ProjectKindName.swift` — the one name for a project's kind; nothing else spells one (`TripwireGrepTests.test_kindNamesAreSpelledInProjectKindNameOnly`).
+- `ProjectKindName.swift` — the one name for a project's kind: "Report" for a Report (or the Report choice, `of(profile)`), else the type's name; nothing else spells one (`TripwireGrepTests.test_kindNamesAreSpelledInProjectKindNameOnly`).
 - `DocumentFormat.swift` — a manuscript's format from its extension: the extension, held blank lines, screenplay family, help resource, icon (tripwires 54, 55).
 - `ProjectTargets.swift` — optional word, deadline and page targets.
 - `StructureItem.swift` — a binder node (group or document), including `startedBy` and pass states.
@@ -191,7 +191,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `ResearchNoteRecord.swift` — a Research note's current writer, at `.maugham/research-notes/<item id>.json`.
 - `ResearchRoots.swift` — the research-root predicate, shared.
 - `ResearchItemFiles.swift` — the removal the note record and table sidecar share: `remove(forItems:in:)`, `sweepOrphans`; a Trashed item keeps both.
-- `ResearchVersionStore.swift` — every save of a Research table or note keeps the prior bytes and sidecar, write-once per device (tripwire 17), at `.maugham/research-versions/<item id>/`; lists every device's; prunes and sweeps only its own; `ResearchWriter`.
+- `ResearchVersionStore.swift` — every save of a Research table or note keeps the prior bytes and sidecar, write-once per device (tripwire 17), at `.maugham/research-versions/<item id>/`; lists every device's, prunes (sparing the version just made and, for a restore, the one restored) and sweeps only its own; `ResearchWriter`.
 - `FigureOp.swift` — a figure op's content on the shared envelope (`Op.figure`): the figure kind, cell, structure, settings, image and research-pin changes, and which fields each figure op kind needs.
 - `FigureRecord.swift` — one figure in the manifest's `figures` registry: its id, name, kind, path and the piece it belongs to, which `DocumentClass.resolve` reads into the figure's class.
 - `FigureDeriver.swift` — folds a figure's op stream onto its table in merged order: per-cell last writer, delete beats edit, concurrent inserts survive, the first create sets the kind, parked folds nothing until resumed; an accept carrying a cell folds as that cell set (`FigureOpPayload.foldKind`).
@@ -256,7 +256,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `BackupRestore.swift` — lists and restores backup generations.
 
 ## Rules
-- **The op log, trust, permit and person-key files here are governed by `Maugham/OpLog/AREA.md` → Rules** (the Mac is where they bind). Before editing a file under the headings "The op log", "Trust and the register", "Permits and posture" or "The person key", read the Rules sections that heading names. Below: each census; OpLog gives the why.
+- **The op log, trust, permit and person-key files here are governed by `Maugham/OpLog/AREA.md` → Rules** (they bind on the Mac). Before editing a file under the headings "The op log", "Trust and the register", "Permits and posture" or "The person key", read the Rules sections it names. Below: each census; OpLog gives the why.
 - Shared by both surfaces means implemented here once; the phone never re-implements the Mac (tripwire 19, `TripwirePhoneGrepTest`; `docs/superpowers/notes/cross-surface-contracts.md`).
 - Imports are Foundation, CryptoKit, Security and `os` only. No AppKit, UIKit or SwiftUI; no third-party packages.
 - Cross-module API is `public`; let the build say what needs it.
@@ -268,10 +268,10 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - Manifest `modified` must round-trip through ISO8601 with whole-second rounding.
 - Switches over `OpKind`, `ReviewStatus`, `ProjectType` and `DocumentFormat` carry no `default:`, so a new case is a compile error. Ask kind and format by capability, never by `==` (tripwire 55, `TripwireGrepTests.test_projectKindAndFormatAreAskedByCapabilityNotByEquality`); the Fountain extension is spelled only in `DocumentFormat` (tripwire 54, `TripwireGrepTests.test_theFountainExtensionIsSpelledInDocumentFormatOnly`).
 - Mint paragraph ids with `mintUnique(excluding:)`; test literals use the id alphabet (tripwires 23, 8: `TripwireGrepTests.test_noBareParagraphIDMintInProduction`, `test_paragraphIdLiteralsInTestsUseValidAlphabet`).
-- `SynthesisSource` is a typed enum; adding a cause adds a case (tripwire 12; enforced by the compiler).
+- `SynthesisSource` is a typed enum; adding a cause adds a case (tripwire 12: the compiler).
 - Variant names and socket paths live only in `BuildVariant` (tripwire 13, `TripwireGrepTests.test_noHardcodedIdentityStringsInMacSources`).
 - Every JSONL stream is partitioned per device; never one shared file (tripwire 17, `OpLogStoreSegmentTests.test_legacyFile_neverSealed`). Filenames take a `DeviceSlug` (tripwire 24: the compiler and `OpLogFilenameContractTests`).
-- Closed manuscripts are read through `DerivedManuscript`, never the `.md` (tripwire 20, `TripwireGrepTests.test_noManuscriptFileReadsOutsideReconciler`). Anchors are stripped only by `MarkdownDisplayFilter`; don't add a target-local copy.
+- Closed manuscripts are read through `DerivedManuscript`, never the `.md` (tripwire 20, `TripwireGrepTests.test_noManuscriptFileReadsOutsideReconciler`). Anchors are stripped only by `MarkdownDisplayFilter`; no target-local copy.
 - Device ids come from `DeviceIdentity`/`LocalIdentities`; no host names (tripwire 35, `TripwireGrepTests.test_noHostnameIdentity`).
 - No software private key outside `PersonKey.swift` and `DeviceIdentity+Testing.swift` (tripwire 36, `TripwireGrepTests.test_noSoftwarePrivateKeyInProduction`).
 - Seal lines are recognised in `OpLogChain` only (tripwire 37, `TripwireGrepTests.test_sealLinesAreRecognisedInOpLogChainOnly`).
@@ -286,14 +286,14 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - The person key's doors are counted in `PersonKeyCensusTests` (tripwire 53).
 - A path or file name from synced data reaches a file call only through `SafeRelativePath`, or a line marked `// local-path:` with its reason (tripwire 58, `TripwireGrepTests.test_syncedPathsReachTheDiskOnlyThroughSafeRelativePath`).
 - Run `./scripts/test.sh core` after any change here, then both app schemes; tests build under `TestTemp`.
-- Every manifest written to disk goes through `ProjectManifest.encodeForDisk`, which stamps the content floor so an older build refuses rather than strips v10 content; narrowing raises only to `narrowingSchemaVersion` (`TripwireGrepTests.test_manifestBytesForDiskComeFromOneFunction`).
+- Every manifest on disk goes through `ProjectManifest.encodeForDisk`, which stamps the content floor so an older build refuses rather than strips v10 content; narrowing raises only to `narrowingSchemaVersion` (`TripwireGrepTests.test_manifestBytesForDiskComeFromOneFunction`).
 
 ## Recipes
 
 ### Add a manuscript element
 1. Recognise it: a block in `ManuscriptBlocks.swift` (over `MarkdownBlockParser`), or an inline in `ManuscriptInlineScanner.swift`. A label it carries is read by `ManuscriptLabel.swift`.
 2. Diagnose it where the checks live: the editor's `Maugham/Editor/ManuscriptChecks.swift` and Publish's `PublishResolution.swift`; each way it can be wrong is reported there.
-3. Publish it, reading the recognised element rather than re-parsing the text: map it into a node or inline of `Maugham/Publish/ProjectAST.swift` in `Maugham/Publish/ProjectASTBuilder.swift` (inlines via `Maugham/Publish/InlineParser.swift`); number, resolve and report it in `Maugham/Publish/PublishResolution.swift`, with any new problem kind in `Maugham/Publish/PublishProblem.swift` and its severity in `isError`; render it in `Maugham/Publish/LaTeXBodyEmitter.swift` and `Maugham/Publish/XHTMLBodyEmitter.swift`, guarded so an old template still compiles; add a report example to `Maugham/Publish/EmissionContract.swift` and regenerate `Maugham/Resources/PublishStarter/EMISSION.md`. The editor does not read the layer yet.
+3. Publish it, reading the recognised element, never re-parsing the text: map it into a node or inline of `Maugham/Publish/ProjectAST.swift` in `Maugham/Publish/ProjectASTBuilder.swift` (inlines via `Maugham/Publish/InlineParser.swift`); number, resolve and report it in `Maugham/Publish/PublishResolution.swift`, with any new problem kind in `Maugham/Publish/PublishProblem.swift` and its severity in `isError`; render it in `Maugham/Publish/LaTeXBodyEmitter.swift` and `Maugham/Publish/XHTMLBodyEmitter.swift`, guarded so an old template still compiles; add a report example to `Maugham/Publish/EmissionContract.swift` and regenerate `Maugham/Resources/PublishStarter/EMISSION.md`. The editor does not read the layer yet.
 
 Checks: the manuscript grammar tests in `MaughamCoreTests`; `PublishResolutionTests` and the emitter tests in `MaughamTests`.
 
@@ -308,7 +308,7 @@ Checks: the manuscript grammar tests in `MaughamCoreTests`; `PublishResolutionTe
 Checks: the compiler (exhaustive `MarkdownBlock` and AST switches), `ElementCensus`, `EmissionContractTests`.
 
 ### Add a Statement.Kind
-1. `Statement.swift` — add the case, its raw string, and both arms of the hand-written `rawValue` and decoder. Older builds keep the new kind as `.unknown(raw)` verbatim, so no schema bump is needed.
+1. `Statement.swift` — add the case, its raw string, and both arms of the hand-written `rawValue` and decoder. Older builds keep the new kind as `.unknown(raw)` verbatim, so no schema bump.
 2. `StatementLookup.swift` — add a `StatementConvention` path and a `newPath` row. That switch has a `default:`, so a missing row silently returns `nil`.
 3. Exhaustive switches on `Maugham/` (from `grep -rn 'case \.lessons'`): `Maugham/Canvas/Promotion.swift` (`kindTitle`), `Maugham/Compiler/RulingPerformer.swift` (`noun`), `Maugham/Views/ProjectWindow.swift` (`statementPane(forMark:in:)`).
 4. `if case` sites that default silently: `Maugham/Views/StatementPane.swift` (pane title) and `Maugham/Views/RulingsStratum.swift` (stratum title).
@@ -320,7 +320,7 @@ Checks: the compiler, `StatementTests` and `StatementLookupTests` round-trips, `
 
 ### Add a ProjectType case
 1. `ProjectType.swift` — add the case and its snake_case raw value, add it to `allCases`, and bump `ProjectManifest.currentSchemaVersion` (ADR 0015).
-2. `ProjectType+Capabilities.swift` and `ProjectKindName.swift` — answer every capability for the new case (`primaryFormat`, `holdsPieces`, `symbolName`, `forPromotedPiece`) and its name. Each is an exhaustive switch, so the compiler flags them; the phone's icons read `symbolName` and need no change of their own.
+2. `ProjectType+Capabilities.swift` and `ProjectKindName.swift` — answer every capability for the new case (`primaryFormat`, `holdsPieces`, `symbolName`, `forPromotedPiece`) and its name. Each is an exhaustive switch, so the compiler flags them; the phone's icons read `symbolName` and need no change.
 3. The other exhaustive switches the compiler flags:
    - `Maugham/Stores/ResearchScope.swift` — `researchRouting` and `derivedResearchItems(forDocumentId:)`;
    - `Maugham/Models/TreePane.swift` — `init(for:)`;

@@ -59,6 +59,31 @@ final class RenderIdsTests: XCTestCase {
         XCTAssertEqual(ParagraphParser.parse(emptyClean).map(\.text), ["One.", "Three."], "premise")
     }
 
+    /// Task 9 review M1: equal counts are not correspondence. A paragraph
+    /// that is only an inline task anchor vanishes from the clean render (the
+    /// strip eats the newline before it), and a line ` <!--t-…-->` inside a
+    /// paragraph empties and splits it there. Either alone changes the count;
+    /// together they keep it and would shift every id between them, so each
+    /// clean paragraph must be its anchored paragraph's visible text.
+    func test_makeRefusesTwoTaskAnchorFormsSeparatelyAndTogether() {
+        let onlyAnAnchor = "<!--t-abcdef-->"
+        let anAnchorLine = "Line one.\n <!--t-ghjkmn-->\nLine two."
+        let cases: [(String, [String])] = [
+            ("a paragraph that is only a task anchor", ["One.", onlyAnAnchor, "Three."]),
+            ("a line that is a task anchor", ["One.", anAnchorLine, "Three."]),
+            ("both, counts equal", ["One.", onlyAnAnchor, anAnchorLine]),
+        ]
+        for (what, texts) in cases {
+            let (anchored, clean) = render(["ab12", "cd34", "ef56"], texts)
+            XCTAssertNil(RenderIds.make(
+                anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true }, what)
+        }
+        let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", onlyAnAnchor, anAnchorLine])
+        XCTAssertEqual(ParagraphParser.parse(anchored).count, ParagraphParser.parse(clean).count,
+                       "premise: the loss and the gain keep the count")
+        XCTAssertEqual(ParagraphParser.parse(clean).map(\.text), ["One.", "Line one.", "Line two."], "premise")
+    }
+
     /// Fountain keeps a held blank line inside a paragraph; the companion is
     /// read with the same rule as the open.
     func test_makeReadsAHeldBlankLineAsTheFormatDoes() throws {
@@ -92,6 +117,25 @@ final class RenderIdsTests: XCTestCase {
         try RenderIds.remove(projectRoot: dir, docId: "d_x", device: slugA)
         try RenderIds.remove(projectRoot: dir, docId: "d_x", device: slugA)  // nothing there: no throw
         XCTAssertNil(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "d_x"))
+    }
+
+    /// Task 9 review M8: an autosave whose companion is byte-identical to the
+    /// device's file on disk leaves it alone (no iCloud upload per autosave);
+    /// a changed one is replaced.
+    func test_anUnchangedCompanionIsNotWrittenAgain() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        try RenderIds.write(companion(["ab12", nil], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        let url = try RenderIds.fileURL(projectRoot: dir, docId: "d_x", device: slugA)
+        let long = Date(timeIntervalSince1970: 1_000_000)
+        func stamp() throws -> Date? { try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date }
+        try FileManager.default.setAttributes([.modificationDate: long], ofItemAtPath: url.path)
+        try RenderIds.write(companion(["ab12", nil], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        XCTAssertEqual(try stamp(), long, "the same bytes: not written")
+        try RenderIds.write(companion(["ab12", "cd34"], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        XCTAssertNotEqual(try stamp(), long, "other bytes: written")
+        XCTAssertEqual(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 2, projectRoot: dir, docId: "d_x")?.ids,
+                       ["ab12", "cd34"])
     }
 
     // MARK: - matching: refusals

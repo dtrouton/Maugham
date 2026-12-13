@@ -17284,10 +17284,11 @@ extension TripwireGrepTests {
     /// Every function under `dir` that renders the op log clean (a
     /// `MarkdownDisplayFilter.stripAnchors(` over a `materialize(`) AND
     /// writes a file (`.write(to:`, `coordinatedWrite(`, `performFileSave(`,
-    /// `scheduleFileSave(`) without naming the render's ids
-    /// (`RenderIds.make(`), as `file: func`. Function-scoped, so a function
-    /// that only compares a render with the disk (the load's divergence
-    /// check, the external-change guard) is not a writer.
+    /// `scheduleFileSave(`) without both naming the render's ids
+    /// (`RenderIds.make(`) and writing them (`writeRenderIds(`), as
+    /// `file: func`. Function-scoped, so a function that only compares a
+    /// render with the disk (the load's divergence check, the external-change
+    /// guard) is not a writer. Comment lines do not count.
     private static func cleanRenderWritersWithoutACompanion(in dir: URL) throws -> [String] {
         guard let walker = SourceTreeCache.enumerator(at: dir) else { return [] }
         var offenders: [String] = []
@@ -17295,11 +17296,12 @@ extension TripwireGrepTests {
             let text = try SourceTreeCache.text(url)
             guard text.contains("stripAnchors("), text.contains("materialize(") else { continue }
             for (name, body) in Self.functionBodies(in: text) {
-                let joined = body.joined(separator: "\n")
+                let joined = body.filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                    .joined(separator: "\n")
                 let renders = joined.contains("MarkdownDisplayFilter.stripAnchors(") && joined.contains("materialize(")
                 let writes = ["write(to:", "coordinatedWrite(", "performFileSave(", "scheduleFileSave("]
                     .contains { joined.contains($0) }
-                if renders, writes, !joined.contains("RenderIds.make(") {
+                if renders, writes, !(joined.contains("RenderIds.make(") && joined.contains("writeRenderIds(")) {
                     offenders.append("\(url.lastPathComponent): \(name)")
                 }
             }
@@ -17307,10 +17309,18 @@ extension TripwireGrepTests {
         return offenders.sorted()
     }
 
-    /// Production call sites of the companion's writer and remover, per file.
-    private static func renderIdsWriteSites(in dir: URL) throws -> [String: Int] {
-        guard let walker = SourceTreeCache.enumerator(at: dir) else { return [:] }
+    /// Production call sites of the companion's writer and remover, per file,
+    /// over every directory in `dirs` (the Mac app, Core's sources, the phone).
+    private static func renderIdsWriteSites(in dirs: [URL]) throws -> [String: Int] {
         var sites: [String: Int] = [:]
+        for dir in dirs {
+            guard let walker = SourceTreeCache.enumerator(at: dir) else { continue }
+            try renderIdsWriteSites(walker, into: &sites)
+        }
+        return sites
+    }
+
+    private static func renderIdsWriteSites(_ walker: NSEnumerator, into sites: inout [String: Int]) throws {
         for case let url as URL in walker where url.pathExtension == "swift" {
             let text = try SourceTreeCache.text(url)
             for line in text.split(separator: "\n") {
@@ -17321,7 +17331,6 @@ extension TripwireGrepTests {
                 }
             }
         }
-        return sites
     }
 
     /// **Tripwire: a clean render that reaches the disk writes its companion.**
@@ -17332,18 +17341,24 @@ extension TripwireGrepTests {
     /// one writer is `Document.runAutosave` (the picker's `scheduleFileSave`
     /// has no caller, and Bootstrap writes an anchored file, not a render).
     /// The companion's file is written and removed in one place,
-    /// `Document.writeRenderIds`.
+    /// `Document.writeRenderIds`, counted over the Mac app, Core and the phone.
     func test_everyCleanRenderWrittenToDiskWritesItsCompanion() throws {
         XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: sourceDir), [],
-                       "a function writes the op log's clean render without RenderIds.make: write its companion")
-        XCTAssertEqual(try Self.renderIdsWriteSites(in: sourceDir), ["Document.swift": 2],
+                       "a function writes the op log's clean render without RenderIds.make and writeRenderIds: write its companion")
+        let core = repoRoot.appendingPathComponent("Packages/MaughamCore/Sources", isDirectory: true)
+        let phone = repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: core.path) && FileManager.default.fileExists(atPath: phone.path),
+                      "premise: the census walks Core and the phone")
+        XCTAssertEqual(try Self.renderIdsWriteSites(in: [sourceDir, core, phone]), ["Document.swift": 2],
                        "the companion is written and removed only by Document.writeRenderIds")
     }
 
     /// CONTROL for the census above: a planted writer of the clean render
-    /// without a companion is caught; one with it, and a function that only
-    /// compares a render with the disk, are not; a planted second door call
-    /// is counted.
+    /// without a companion is caught, and so is one that makes the companion
+    /// but whose `writeRenderIds(` call was deleted (a comment naming it does
+    /// not count); one with both, and a function that only compares a render
+    /// with the disk, are not; planted door calls in a second directory are
+    /// counted.
     func test_theCleanRenderCompanionCensusFiresOnAPlantedOffender() throws {
         let dir = TestTemp.root.appendingPathComponent("tripwire-render-ids-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -17355,22 +17370,39 @@ extension TripwireGrepTests {
                 let clean = MarkdownDisplayFilter.stripAnchors(doc.materialize())
                 try Data(clean.utf8).write(to: url, options: .atomic)
             }
-            static func remembers(_ doc: Document, to url: URL, root: URL, slug: DeviceSlug) throws {
+            static func remembers(_ doc: Document, to url: URL) async throws {
                 let anchored = doc.materialize()
                 let clean = MarkdownDisplayFilter.stripAnchors(anchored)
                 try Data(clean.utf8).write(to: url, options: .atomic)
-                if let c = RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true }) {
-                    try RenderIds.write(c, projectRoot: root, docId: doc.docId, device: slug)
-                }
+                await doc.writeRenderIds(RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true })
+            }
+            static func makesButNeverWrites(_ doc: Document, to url: URL) throws {
+                let anchored = doc.materialize()
+                let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+                try Data(clean.utf8).write(to: url, options: .atomic)
+                let companion = RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true }
+                // await doc.writeRenderIds(companion)
+                _ = companion
+            }
+            static func writes(_ c: RenderIds, root: URL, docId: String, slug: DeviceSlug) throws {
+                try RenderIds.write(c, projectRoot: root, docId: docId, device: slug)
             }
             static func compares(_ doc: Document, disk: String) -> Bool {
                 MarkdownDisplayFilter.stripAnchors(doc.materialize()) == disk
             }
         }
         """.write(to: dir.appendingPathComponent("Planted.swift"), atomically: true, encoding: .utf8)
-        XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: dir), ["Planted.swift: forgets"])
-        XCTAssertEqual(try Self.renderIdsWriteSites(in: dir), ["Planted.swift": 1],
-                       "the planted call is counted, the comment is not")
+        XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: dir),
+                       ["Planted.swift: forgets", "Planted.swift: makesButNeverWrites"])
+        let second = TestTemp.root.appendingPathComponent("tripwire-render-ids-phone-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: second) }
+        try "func gone(_ r: URL, _ s: DeviceSlug) throws { try RenderIds.remove(projectRoot: r, docId: \"d_x\", device: s) }"
+            .write(to: second.appendingPathComponent("PhonePlanted.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try Self.renderIdsWriteSites(in: [dir]), ["Planted.swift": 1], "one directory: its own calls")
+        XCTAssertEqual(try Self.renderIdsWriteSites(in: [dir, second]),
+                       ["Planted.swift": 1, "PhonePlanted.swift": 1],
+                       "the planted calls are counted, the comment is not")
     }
 
 }
