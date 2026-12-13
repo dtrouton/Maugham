@@ -825,32 +825,48 @@
   "claim_id": "M9-OL-056",
   "scope": "Mac `Document.setFullText` through the door ← two Macs' identical edits crossing",
   "kind": "POSTCONDITION",
-  "statement": "Two Macs typing the same words into two short paragraphs in crossed order (each saving its first edit and leaving its second unsaved) settle with each paragraph once, under its own id, with no note, when the edits come through the door. The same acts as unreported whole-text writes still reach the word matcher's bigram margin and show one paragraph twice, silently (confirmed on main 0071d65b by running the repro, 2026-12-13); that path is a counted fallback.",
+  "statement": "Two Macs typing the same words into two short paragraphs in crossed order (each saving its first edit and leaving its second unsaved) settle with each paragraph once, under its own id, with no note, when the edits come through the door.",
   "source": {
    "type": "PRODUCTION",
-   "ref": "MaughamTests/OpLog/CrossingIdenticalEditsTests.swift: test_crossingIdenticalEditsThroughTheDoor_showEachParagraphOnce, test_control_crossingIdenticalWholeTextWrites_reachTheFallbacksDuplicate (strict expected failure)"
+   "ref": "MaughamTests/OpLog/CrossingIdenticalEditsTests.swift: test_crossingIdenticalEditsThroughTheDoor_showEachParagraphOnce"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — RULING-76 (identity recorded from the edits; the matcher only as a counted fallback); the fallback's duplicate predates the branch",
-  "reachability": "LIVE — two Macs editing the same paragraphs apart; the duplicate only where a write reaches the fallback",
+  "intent": "INTENTIONAL — RULING-76 (identity recorded from the edits); the fallback's half is M9-OL-058",
+  "reachability": "LIVE — two Macs editing the same paragraphs apart, through the door",
   "evidence": {
    "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (shared-ownership histories' crossing edits; disable experiment: the same edits as unreported whole-text writes showed a paragraph twice)"
+  }
+ },
+ {
+  "claim_id": "M9-OL-058",
+  "scope": "Mac `Document.setFullText` through the word matcher (the counted fallback) ← two Macs' identical edits crossing",
+  "kind": "POSTCONDITION",
+  "statement": "The same crossing acts reaching the word matcher (unreported whole-text writes, or a door write that falls back, such as a redo after another Mac's change, `staleBaseline`) still meet its bigram margin and show one paragraph twice, silently (confirmed on main 0071d65b by running the repro, 2026-12-13). The fallback is counted by reason but does not tell the writer.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CrossingIdenticalEditsTests.swift: test_control_crossingIdenticalWholeTextWrites_reachTheFallbacksDuplicate (strict expected failure)"
+  },
+  "warrant": "HIGH",
+  "intent": "UNINTENDED — the duplicate predates the branch; RULING-72 asks that a paragraph shown twice say so; owed to plan 2 (\"the fallback tells\")",
+  "reachability": "LIVE — wherever a write reaches the fallback: an unreported write, or a door write the door cannot answer (`staleBaseline`)",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (disable experiment: the same edits as unreported whole-text writes showed a paragraph twice)"
   }
  },
  {
   "claim_id": "M9-OL-057",
   "scope": "Mac `Document.load` crash recovery ← `PendingBuffer.sawEveryLine(of:)` (the pending file's `seen`)",
   "kind": "POSTCONDITION",
-  "statement": "A pending file's order is folded only where the file saw every line the load folds (its recorded set of opIds equals theirs). A file that did not (a peer's line minted earlier and delivered after the autosave, a set-aside file, lines withheld, or a file from before the field) recovers its unwritten words and places what the writer made or brought back after its predecessor in the merged order, and never removes a paragraph it does not name. A current file that folds nothing is cleared; a file holding only return marks writes them against the page as it stands.",
+  "statement": "A pending file's order is folded as it stands only where the file saw every line the load folds (its recorded set of opIds equals theirs). A file that did not (a peer's line minted earlier and delivered after the autosave, a set-aside file, lines withheld) is rebased as a merge rebases: from the order the Document had taken in (`taken`), keeping the writer's unsaved moves and deletions and placing what they made or brought back, never moving or removing a paragraph the file did not see; a deletion it reapplies is witnessed by the change the writer last saw, so a peer's unseen change keeps the paragraph (RULING-68). A file from before the field recovers words and places what was made or returned, and reapplies no move or deletion. A return mark an own later line already wrote is not written again; a mark whose words an own later line carried is still written. The load spends every file it reads.",
   "source": {
    "type": "PRODUCTION",
-   "ref": "MaughamTests/OpLog/PendingSawEveryLineTests.swift (main-shaped both forms and controls; Recovered History, safety-net Restore and editor ⌘Z returns; stale typing; old-format files; cleared current file; stale mark-only file; the one question and its census)"
+   "ref": "MaughamTests/OpLog/PendingSawEveryLineTests.swift (main-shaped both forms and controls; returns; stale typing; stale moves and deletions kept; RULING-68's unseen edit; old-format move not reapplied; current cleared; the one question and its censuses; 20,000-line stamp) + MaughamTests/OpLog/PendingReturnRecoveryTests.swift (a return inside the burst's append survives a crash; a mark an own later line wrote is not rewritten over a peer's informed deletion)"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — RULING-69 (no silent loss from the page); found by the generated door histories (seed 11010), confirmed on main 0071d65b (the main-shaped repro run unchanged there, 2026-12-13: both peer-minted-first tests fail, both controls pass), fixed in plan 1 (92bfca19); the lead's ruling for the fix's shape",
+  "intent": "INTENTIONAL — RULING-69 (no silent loss from the page); found by the generated door histories (seed 11010), confirmed on main 0071d65b (the main-shaped repro run unchanged there, 2026-12-13: both peer-minted-first tests fail, both controls pass), fixed in plan 1 (92bfca19); the lead's rulings for the fix's shape (fix round 1; fix round 2: I1, I2, I3, M2 option a)",
   "reachability": "LIVE — two Macs; a crash within the autosave debounce after a merge brings an earlier-minted line",
   "evidence": {
-   "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen, asserted non-zero; disable experiment: the one question answering current failed it and six of the new tests)"
+   "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen, staleMirrorKeptAMove, staleMirrorKeptADeletion, staleMirrorAfterARestore, staleMirrorAfterAReturn, each asserted non-zero; the pending file's `seen` read before each crash and shown to exclude the peer's line)"
   }
  }
 ]

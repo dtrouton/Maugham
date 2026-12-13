@@ -462,10 +462,20 @@
   "outcome": "COMPLIES",
   "ruling": "RULING-76",
   "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act. Guessing from the words is kept only as a named fallback, counted by reason, never recorded as the writer's act.",
-  "why_in_scope": "Through the door each edit keeps its paragraph's id, so the crossing settles with each paragraph once; the duplicate is the guessing the ruling keeps only as a counted fallback.",
+  "why_in_scope": "Through the door each edit keeps its paragraph's id, so the crossing settles with each paragraph once.",
   "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
-  "call_path": "EditorHost → Document.recordCommittedEdit → setFullText → ParagraphEditIdentity.choose; unreported: setFullText → RenderFilter.restorePairs (counted noReport)",
+  "call_path": "EditorHost → Document.recordCommittedEdit → setFullText → ParagraphEditIdentity.choose",
   "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-058",
+  "outcome": "VIOLATES",
+  "ruling": "RULING-72",
+  "clause_that_reaches_it": "A paragraph it cannot match that way shows twice and says so, and the writer removes one.",
+  "why_in_scope": "The fallback's word matcher pairs the crossed paragraphs by its bigram margin and shows one twice with no note: the paragraph shows twice and does not say so.",
+  "intent_expressed_when": "contemporaneous — RULING-72 (2026-12-04); the milestone design 'recorded, not guessed' keeps the matcher only as a counted fallback",
+  "call_path": "setFullText (no edits, or the door's fallback reason) → RenderFilter.restorePairs → the word matcher",
+  "violation_or_enhancement": "violation — owed to plan 2 (\"the fallback tells\")"
  },
  {
   "claim_id": "M9-OL-057",
@@ -481,17 +491,17 @@
    "date": "2026-12-13",
    "authorised_by": "RULING-69; the lead's ruling to fix it in plan 1 Task 10 fix round 1 (the one question, the clear, the mark-only return)",
    "pinned_by": "MaughamTests/OpLog/PendingSawEveryLineTests.swift + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen)",
-   "note": "New claim, filed VIOLATES against the code before the fix (the main-shaped tests red at 356282dc, and confirmed on main 0071d65b by running the repro unchanged, 2026-12-13) and flipped VIOLATES→COMPLIES with it."
+   "note": "New claim, filed VIOLATES against the code before the fix (the main-shaped tests red at 356282dc, and confirmed on main 0071d65b by running the repro unchanged, 2026-12-13) and flipped VIOLATES→COMPLIES with it. Fix round 2 (I1, I2, M2 option a, M1, M3) widened the fix: a stale file is rebased from the order it took in."
   }
  },
  {
   "_summary": {
-   "reached": 41,
+   "reached": 42,
    "complies": 41,
-   "violates": 0,
+   "violates": 1,
    "no_ruling": 12,
-   "total": 53,
-   "coverage": "77%",
+   "total": 54,
+   "coverage": "78%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -543,7 +553,8 @@
      "M9-OL-037"
     ],
     "RULING-72": [
-     "M9-OL-038"
+     "M9-OL-038",
+     "M9-OL-058"
     ],
     "RULING-73": [
      "M9-OL-033",
