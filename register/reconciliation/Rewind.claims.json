@@ -643,5 +643,69 @@
    "property_test": null
   },
   "fix_history": "Filed already fixed and unruled (hardening 2026-11-11 Task 5 fix round 4, 18b28714): the undo's step-7-style reopen left an accepted note open, so one ⌘Z did not return what the rewind had taken."
+ },
+ {
+  "claim_id": "M4-RW-044",
+  "scope": "Mac `Document.revertToCheckpoint(pointer:checkpointId:)` → `restoreChapter` → `applyRestore` (one `checkpointRestore` line)",
+  "kind": "POSTCONDITION",
+  "statement": "A checkpoint revert restores the chapter's words, paragraph order and membership as they were at the checkpoint, on every Mac and on a cold read: the restore line carries the checkpoint's order, paragraphs written since are removed through the removal door (witnessed), and paragraphs that had left come back as themselves with `restored` marks and their notes reopened. Before plan 1 Task 7 a revert restored words only: it left the order as it was and kept paragraphs written since (#163).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aRevertPutsBackOrderAndMembershipOnBothDevices, test_aParagraphThatHadLeftReturnsWithItsNoteReopened, test_aClosedPieceRevertsTheSameWay, test_revertOfALogWithNoRecordedOrderKeepsEveryParagraph; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-74 (Denver, 2026-12-11, #163)",
+  "reachability": "LIVE — History → a checkpoint → Revert here…",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M4-RW-045",
+  "scope": "`PartialRestorePicker.undoManager(_:for:transient:)` — a whole-project revert's ⌘Z",
+  "kind": "POSTCONDITION",
+  "statement": "A whole-project revert registers no ⌘Z and its wrapper clears no stack; an open chapter whose text it changes clears its own undo steps, as any external apply does. A single-chapter revert of an open chapter is one ⌘Z, 'Revert to Checkpoint'.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aWholeProjectRevertRegistersNoUndoAndItsWrapperClearsNoStack, test_anOpenDocumentRevertsInPlaceWithItsUndo"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 7 review I2): a ⌘Z that names the whole act and undoes a third of it is worse than none",
+  "reachability": "LIVE — History → a project checkpoint → Revert here… (whole project)",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M4-RW-046",
+  "scope": "`Document.refusesAsEmpty(act:current:target:)` — a revert to a checkpoint with none of the chapter's text",
+  "kind": "POSTCONDITION",
+  "statement": "A checkpoint revert whose checkpoint holds none of the chapter's text, over a chapter that has some, is refused before anything is written or the undo stack is touched; the sheet says \"Can't revert <chapter>: the checkpoint holds none of its text.\" History's own rewind, and the ⌘Z of a revert or a rewind back to a really empty chapter, are never refused.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aRevertToAnEmptyMomentIsRefusedAndWritesNothing, test_anEmptyMomentIsRefusedForTheRevertOnly, test_undoBackToAnEmptiedChapterWorks_afterARestoreAndAfterARevert, test_aRefusedRevertIsSaidBeforeAndClearsNoStack"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 7); the lead recommends allowing it when the chapter really was empty at the checkpoint, which needs Denver's word",
+  "reachability": "LIVE — reverting to a checkpoint taken before the chapter had text",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M4-RW-047",
+  "scope": "`Restore.RevertCounts` — the revert's sentences",
+  "kind": "POSTCONDITION",
+  "statement": "The revert sheet says before: \"Reverting will change N paragraphs, move M back, bring back K, and remove J written since.\" (only the non-zero clauses, with \"and archive N notes on them.\" when notes go with removed paragraphs), or \"Nothing to revert: the text is as it was then.\"; and after, as a notice: \"Reverted: N changed, M moved, K brought back, J removed.\" (with \", N notes archived.\" when any were).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_thePreviewAndResultSentencesForEveryCombination, test_theCounts, test_theArchiveClause, test_theNotesArchivedWithRemovedParagraphsAreNamedBeforeAndAfter"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 7 and review M2, M4): the wording, including the archive clause and the all-zero sentence",
+  "reachability": "LIVE — History → Revert here…",
+  "evidence": {
+   "property_test": null
+  }
  }
 ]

@@ -501,13 +501,45 @@
   "reason": "No ruling says what status an undone rewind returns a stranded-archived accepted note to; RULING-22's 'one ⌘Z returns the whole rewind' (M4-RW-024) covers the act, not this reading. The behaviour (ACCEPTED, with the original reply) is coordinator's call, hardening 2026-11-11, not yet ruled by Denver; file it under a ruling if Denver rules. Fixed in 18b28714, pinned by the four AcceptOverAppliedTextTests undo and redo tests."
  },
  {
+  "claim_id": "M4-RW-044",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-74",
+  "clause_that_reaches_it": "A checkpoint revert restores the chapter's state and words as they were at the checkpoint: its words, its paragraph order and which paragraphs are in it.",
+  "why_in_scope": "The ruling's statement as built. WHY_IT_VIOLATED: before plan 1 Task 7 the revert went through PartialRestorePicker's own append and `.md` render with a plain derive: words returned, but the order stayed as it was and paragraphs written since stayed on the page (#163).",
+  "intent_expressed_when": "contemporaneous — #163 and Denver's ruling of 2026-12-11",
+  "call_path": "HistoryPane → Revert here… → PartialRestorePicker.revert → Document.revertToCheckpoint → restoreChapter → applyRestore",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "473992cb83ebc924f1b08455fbe606cb28f8e6c8",
+   "date": "2026-12-11",
+   "authorised_by": "RULING-74, Denver 2026-12-11 (#163)",
+   "pinned_by": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aRevertPutsBackOrderAndMembershipOnBothDevices + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (its cold-read check after every generated revert)",
+   "note": "New claim, filed VIOLATES against the code before the fix (#163) and flipped VIOLATES→COMPLIES with it (plan 1 Task 7; fix rounds f7ab480a, 720b43b8)."
+  }
+ },
+ {
+  "claim_id": "M4-RW-045",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M4-RW-046",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. RULING-74's 'as they were then' may reach a chapter that really was empty at the checkpoint; the lead recommends allowing that case."
+ },
+ {
+  "claim_id": "M4-RW-047",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. RULING-28 reaches the sentences' existence (say before, confirm after); the wording is the lead's."
+ },
+ {
   "_summary": {
-   "reached": 25,
-   "complies": 25,
+   "reached": 26,
+   "complies": 26,
    "violates": 0,
-   "no_ruling": 15,
-   "total": 40,
-   "coverage": "62%",
+   "no_ruling": 18,
+   "total": 44,
+   "coverage": "59%",
    "by_ruling": {
     "RULING-19": [
      "M4-RW-003"
@@ -551,6 +583,9 @@
     "RULING-7": [
      "M4-RW-026"
     ],
+    "RULING-74": [
+     "M4-RW-044"
+    ],
     "RULING-8": [
      "M4-RW-017",
      "M4-RW-018",
@@ -563,7 +598,7 @@
     "M4-RW-012"
    ],
    "specificity_current_ruling_set": "12/15 = 80%",
-   "distinct_defects": "13 violations over 11 distinct defects, all fixed and flipped. M4-RW-003, -008 and -022 are faces of one silent no-op on a vanished target (the code's 'M4-RW-003/008/022 silent no-op family'), counted once; M4-RW-022's undo-stack half is M4-RW-021's defect (a no-op Restore cleared ⌘Z). Fixed and flipped: M4-RW-002 (7f741db4, 2026-08-08), M4-RW-019 (fb08aaf96b, 2026-08-08), M4-RW-021 (57a24a06, 2026-08-09), M4-RW-003 / -008 / -022 (6b15e905, 2026-08-09), M4-RW-026 (234eb143, 2026-08-09), M4-RW-038 (8b264d81, 2026-11-01 — filed COMPLIES but false, #128 hardening), M4-RW-039 (18fb58c2, 2026-11-01 — the checkpoint revert's stranded accepts, #128 item 2), M4-RW-040 (RULING-57, a writer's Revert) and M4-RW-041 (RULING-26, travel's own reopen): one reverse-stranding defect each side of the ruling line, fixed together (34504b1f, 2026-11-01, hardening 11-01 reverse stranding); M4-RW-042 (RULING-26: a note accepted again since the target reopened over its own text) and M4-RW-035's undo half (RULING-26: ⌘Z left step 9's re-accept on a removed paragraph), both from the branch review (bac02988, 2026-11-01)"
+   "distinct_defects": "14 violations over 12 distinct defects, all fixed and flipped. M4-RW-003, -008 and -022 are faces of one silent no-op on a vanished target (the code's 'M4-RW-003/008/022 silent no-op family'), counted once; M4-RW-022's undo-stack half is M4-RW-021's defect (a no-op Restore cleared ⌘Z). Fixed and flipped: M4-RW-002 (7f741db4, 2026-08-08), M4-RW-019 (fb08aaf96b, 2026-08-08), M4-RW-021 (57a24a06, 2026-08-09), M4-RW-003 / -008 / -022 (6b15e905, 2026-08-09), M4-RW-026 (234eb143, 2026-08-09), M4-RW-038 (8b264d81, 2026-11-01 — filed COMPLIES but false, #128 hardening), M4-RW-039 (18fb58c2, 2026-11-01 — the checkpoint revert's stranded accepts, #128 item 2), M4-RW-040 (RULING-57, a writer's Revert) and M4-RW-041 (RULING-26, travel's own reopen): one reverse-stranding defect each side of the ruling line, fixed together (34504b1f, 2026-11-01, hardening 11-01 reverse stranding); M4-RW-042 (RULING-26: a note accepted again since the target reopened over its own text) and M4-RW-035's undo half (RULING-26: ⌘Z left step 9's re-accept on a removed paragraph), both from the branch review (bac02988, 2026-11-01); M4-RW-044 (RULING-74, #163: a revert restored words but not order or membership; 473992cb, 2026-12-11, plan 1 Task 7)"
   }
  }
 ]

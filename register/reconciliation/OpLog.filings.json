@@ -341,13 +341,108 @@
   "violation_or_enhancement": "neither — a known limit, told"
  },
  {
+  "claim_id": "M9-OL-042",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "The claim is the door itself: the editor's committed edits decide identity, and the matcher never runs for a reported edit.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "EditorCoordinator (committed edit) → Document.recordCommittedEdit → setFullText → chooseIdentities → ParagraphEditIdentity.choose",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-043",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. Plan 2's join record makes it matter (RULING-13, RULING-75)."
+ },
+ {
+  "claim_id": "M9-OL-044",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. It replaces RULING-70's counting rule for a paste over a selection (RULING-70's superseded note)."
+ },
+ {
+  "claim_id": "M9-OL-045",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Guessing from the words is kept only as a named fallback, counted by reason, never recorded as the writer's act.",
+  "why_in_scope": "The claim is the named fallback and its count; the 'never recorded as the writer's act' half (the guess mark) is plan 2's and not claimed.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "Document.chooseIdentities → IdentityFallback.Reason → IdentityFallbackCounter.note → ProjectSettingsSheet Advanced",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-046",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-047",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "A return in the editor is an act the door records (the `.returned` slot), so the paragraph keeps its identity and what was attached to it.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "⌘Z / paste in the editor → Document.recordCommittedEdit → chooseIdentities (.returned) → recordTheDeliverysReturns → returnParagraph → reopenNotesOwedToReturns",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-048",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-049",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "The design's goal 2 ('anything restored comes back as itself, in its place') under the ruling: the Restore is the writer's act and records the paragraph's own identity.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "Safety net Restore / RecoveredHistorySheet.append → Document.restoreLostWords(asParagraph:)",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-050",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-051",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "Edit Anyway reuses the identities the writing device recorded instead of matching words (the design's part 7).",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "runAutosave → RenderIds companion; DocumentStore.editAnyway → Document.load(editingAnyway:) → Bootstrap.run(suppliedIds:)",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-052",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-053",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-77",
+  "clause_that_reaches_it": "After Edit Anyway in a screenplay, some copied lines raising \"may appear twice\" is acceptable for now.",
+  "why_in_scope": "The claim is the case the ruling accepts: no companion, word matching, the note may appear.",
+  "intent_expressed_when": "contemporaneous — Denver, 2026-12-11",
+  "call_path": "DocumentStore.editAnyway → Bootstrap.run (no companion) → word matching",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-041",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. Filed with plan 1 Task 10 (it was added unfiled in Task 8)."
+ },
+ {
   "_summary": {
-   "reached": 32,
-   "complies": 32,
+   "reached": 38,
+   "complies": 38,
    "violates": 0,
-   "no_ruling": 4,
-   "total": 36,
-   "coverage": "89%",
+   "no_ruling": 11,
+   "total": 49,
+   "coverage": "78%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -403,6 +498,16 @@
      "M9-OL-033",
      "M9-OL-034",
      "M9-OL-036"
+    ],
+    "RULING-76": [
+     "M9-OL-042",
+     "M9-OL-045",
+     "M9-OL-047",
+     "M9-OL-049",
+     "M9-OL-051"
+    ],
+    "RULING-77": [
+     "M9-OL-053"
     ],
     "RULING-8": [
      "M9-OL-005"

@@ -819,7 +819,8 @@
         ],
         "open_half": "Whether Maugham's OWN smart-typography substitution costing a short paragraph its identity is separately forbidden by RULING-11. Proposed, not asserted — smart typography is an opted-in feature, not metadata, so the R11 reading is a stretch.",
         "ruled_by": "human",
-        "date": "2026-08-02"
+        "date": "2026-08-02",
+        "status_2026_12_11": "Joins and splits are plan 2's (milestone 'recorded, not guessed', RULING-76). Plan 1 records which paragraph survives a join (the upper) and which half keeps its identity at a split (the first), from the editor's edits, but writes no join or split record: the absorbed paragraph's notes are still archived as before, and the new half carries none. Plan 2 adds the records (schema 13, paired release) that move notes along a join or split, marked stale, as this ruling says."
       },
       "PRINCIPLE-1": {
         "kind": "meta",
@@ -1309,7 +1310,7 @@
         "basis": "Denver, 2026-11-01, answering 'yes' to a recommended option, during the hardening 11-01 branch. The example put to him: a suggestion is accepted, a checkpoint is taken, the writer later takes the change back out, and restoring the checkpoint (full rewind or partial restore) puts the accepted text back while the note stays OPEN and offers Accept. The recommendation: when travel brings an accepted suggestion's applied text back, the note returns to ACCEPTED, the status it had at the travelled-to moment.",
         "provenance_note": "Ratified from a recommended option: the option text and its rationale are the agent's, ratified by Denver with a 'yes'. That is RULING-25's weaker basis, not the interview era's verbatim one; weigh it accordingly on a novel case. The example as put to Denver said the writer 'reopens' the note. A writer's Reopen is never offered on an accepted suggestion (M5-AN-034; the row offers Revert), and the act that takes the change back out is Revert, a changes-carrying `claudeAcceptRevert`. The controller corrected the wording to 'reverts' on Denver's behalf (2026-11-01). The act ruled on, taking an accepted change back out of the text, is unchanged.",
         "scope_boundary_note": "RULING-25's boundary note holds that the writer's own lifecycle ops have duration, and travel does not undo them. This ruling is a deliberate, narrow exception. It applies only where the travel itself puts the accepted change's text back, because otherwise the note's status would contradict the text. The writer's later Revert governed text that the travel has now replaced. A Stet, reject or archive the writer gave the note after the travelled-to moment is not text and stands. So does a Revert made before that moment, because the note was open then. Where Maugham's OWN travel took the change out (a rewind's or a checkpoint revert's status-only reopen, or the return journey's before-accept reopen), RULING-26 already rules the return, and this ruling does not.",
-        "mechanism_note": "One rule, `RewindImpact.travelStatusChanges`, compares each note's status at the target with its status now. Its stranded class is step 8's (RULING-28). Its returning class is this ruling's and RULING-26's, kept to the paragraphs the restore writes (`returningAccepts`). The instrument is RULING-26's status-only `.claudeAccept`: `.rewind`-stamped in `restoreToOp`'s step 8b, and checkpoint-stamped in the partial restore (`Restore.travelStatusLines`). The rewind preview and the revert sheet count it, and the toast and the sheet's result report it. ⌘Z of a full rewind reopens it status-only. A checkpoint revert has no ⌘Z (plan 6c ruling Q-2).",
+        "mechanism_note": "One rule, `RewindImpact.travelStatusChanges`, compares each note's status at the target with its status now. Its stranded class is step 8's (RULING-28). Its returning class is this ruling's and RULING-26's, kept to the paragraphs the restore writes (`returningAccepts`). The instrument is RULING-26's status-only `.claudeAccept`: `.rewind`-stamped in `restoreToOp`'s step 8b, and checkpoint-stamped in the partial restore (`Restore.travelStatusLines`). The rewind preview and the revert sheet count it, and the toast and the sheet's result report it. ⌘Z of a full rewind, and of a single-chapter checkpoint revert of an open chapter (plan 1 Task 7, `registerRestoreUndo`), reopens it status-only. A closed piece's revert and a whole-project revert register no ⌘Z, and the whole-project revert itself clears no stack; an open chapter whose text it changes clears its own, as any external apply does (the lead's ruling, 2026-12-12: a ⌘Z that undid only the open chapter would leave the book half reverted).",
         "ruled_by": "Denver, structured question, recommended option accepted; wording corrected by the controller",
         "date": "2026-11-01"
       },
@@ -1319,6 +1320,7 @@
         "statement": "Figure suggestions follow the manuscript's rule on a checkpoint revert. A revert changes a suggestion only where it rewrites that suggestion's cell. A suggestion on a cell the revert does not write keeps its status. The one figure-only arm: a suggestion whose row or column does not exist at the checkpoint is archived, because a figure revert can remove cells and a manuscript revert never removes a paragraph.",
         "basis": "Denver, 2026-11-11, structured question (the hardening 2026-11-11 sitting): chose the recommended option. The example put to him: \"you type 12 by hand, take a checkpoint, then accept a suggestion for 12; reverting reopens it over the 12.\" Accepted consequence, stated in the option: accept a suggestion, type the old value back by hand, revert, and the note now stays accepted where it used to reopen.",
         "provenance_note": "Ratified from a recommended option: the option text and its rationale are the agent's, ratified by Denver (2026-11-11, a structured question, the recommended option accepted). That is RULING-25's weaker basis, not the interview era's verbatim one; weigh it accordingly on a novel case.",
+        "overtaken_in_part": "2026-12-11, Denver (#163: \"the whole point of a checkpoint restore is it restores the state and words as they were then\"): a manuscript revert now removes the paragraphs written since, and an accept on one is archived with it, as a figure revert archives a note on a cell gone then. The clause \"a manuscript revert never removes a paragraph\" no longer holds; the figure rule above is unchanged.",
         "mechanism_note": "One walk, `FigureRestoreNotePlan.plan` (MaughamCore), the figure twin of `RewindImpact.travelStatusChanges`: stranded (the revert writes the accepted cell away: the cell change becomes the note's `claudeAcceptRevert`), returning (the revert writes a reverted accept's value back: the change becomes a `claudeAccept`, RULING-57's figure half) and gone (row or column absent at the checkpoint: `claudeArchive`, or a status-only reopen where this hand may not dispose). The restore (`FigureCheckpointRestore`) acts on that plan and the revert sheet counts from the same one (`notesPreview`), so RULING-28's before and after cannot drift.",
         "ruled_by": "Denver, structured question, recommended option accepted",
         "date": "2026-11-11"
@@ -1460,7 +1462,8 @@
         "status": "Built on the Mac as of 2026-12-05, and on the phone (its Accept and reverts write under the rule) as of 2026-12-09. The update gate is built as of 2026-12-10 (told-not-silent plan 4): a new Mac raises a book to schema 11 when it opens it, and the phone writes under the rule only in a book at 11.",
         "decided_by_denver_2026_12_06": "(1) The lookalike paste: of the three options put to him (identical matches first with \"similar\" judged against the same candidates as today; identical matches first accepting that a new paragraph can take a deleted one's identity; leave the matcher and rely on the note), option 1. (2) \"Use The Other stays offered while the page has only moved on by the writer's own later typing\": a note follows the version that replaced it through later edits whose writer had that version in front of them, so the button is withdrawn only when a change the writer had not seen comes between. (3) A replaced version whose paragraph the other Mac then deletes is accepted as a known failure; its pin stays.",
         "decided_by_denver_2026_12_08": "Each put to him with a recommendation; he answered \"go\" to all: (1) the two known paste leftovers are accepted (an identical copy pasted above the original holds the original's identity, as it always has; a lookalike pasted while a different near-duplicate paragraph is edited in the same change lands that paragraph's notes on the lookalike); (2) the property suite's budget is 24 s.",
-        "decided_by_denver_2026_12_09": "Put to him together after plan 3, each with a recommendation; he answered \"go\": (1) \"The update gate and the phone. The phone writes under the new rule only in a book already at schema 11, that is, one a new Mac has opened. In a book only old Macs have opened it writes as it did before, so it raises no note an old Mac cannot show.\" (2) \"A phone Reopen & Revert over a Mac edit it had not seen raises a note holding the Mac's words, as its Accept does.\" Both built 2026-12-10 (told-not-silent plan 4, Tasks 3 and 4); the fold is one, so a Mac's revert raises the note too, which he approved for the phone and was told of for the Mac. Calls the build's controller made, NOT his rulings, for him to confirm: a revert that replaces unseen standing words always raises a fresh open note, even where an earlier answered note held the same words; a revert is always applied, even where the standing version may have been typed after it by a device whose clock runs behind (no words are lost, a note holds them)."
+        "decided_by_denver_2026_12_09": "Put to him together after plan 3, each with a recommendation; he answered \"go\": (1) \"The update gate and the phone. The phone writes under the new rule only in a book already at schema 11, that is, one a new Mac has opened. In a book only old Macs have opened it writes as it did before, so it raises no note an old Mac cannot show.\" (2) \"A phone Reopen & Revert over a Mac edit it had not seen raises a note holding the Mac's words, as its Accept does.\" Both built 2026-12-10 (told-not-silent plan 4, Tasks 3 and 4); the fold is one, so a Mac's revert raises the note too, which he approved for the phone and was told of for the Mac. Calls the build's controller made, NOT his rulings, for him to confirm: a revert that replaces unseen standing words always raises a fresh open note, even where an earlier answered note held the same words; a revert is always applied, even where the standing version may have been typed after it by a device whose clock runs behind (no words are lost, a note holds them).",
+        "superseded_for_edits_through_the_door": "2026-12-11 (RULING-76): the lookalike paste's counting rule (decided 2026-12-06, built 2026-12-08) no longer decides an edit the editor reports. Through the door a pasted copy with nothing selected is always a new paragraph and the original keeps its identity; a paste over a selection keeps the first replaced paragraph's (the lead's ruling, to be confirmed: claim M9-OL-044). The counting rule still runs inside the word-matcher, which now decides only a delivery the door could not choose for (a counted fallback, M9-OL-045)."
       },
       "RULING-71": {
         "family": "a chapter whose history has not arrived is read, not written (RULING-20's family)",
@@ -1508,6 +1511,47 @@
         "decided_by_denver_2026_12_08": "Each put to him with a recommendation; he answered \"go\" to all: (1) the quiet line waits for read-through to end; its plural is \"Paragraphs here were changed on two devices. A version of each is waiting.\" (2) Use The Other saves unsaved typing first. (3) The phone (plan 3): the group is \"From Maugham\"; a row reads \"Changed on two devices\"; the two versions are \"On the page\" and \"The other version\"; the button is \"Keep This\"; under it, \"To use the other version, open this on a Mac.\" The phone may reopen a note it answered with Keep This. The phone's reading screen carries no signal; the Annotations tab's counts are the signal for this release.",
         "decided_by_denver_2026_12_09": "\"The quiet line says 'devices', not 'Macs'\", since one of the two can be the phone: \"A paragraph here was changed on two devices. One version is waiting.\" and the plural to match. Built 2026-12-09.",
         "the_phone": "Denver, 2026-12-04 (\"yeah this is fine\" to the agent's split): the phone shows every note from Maugham and offers the answers that change no text (Keep This, Keep Both). An answer that changes text says to open it on a Mac. Use The Other may come to the phone in a later release, behind the same fresh-read guard as Accept. Remove This One stays on the Mac."
+      },
+      "RULING-74": {
+        "family": "history travel restores what was there (RULING-22's family)",
+        "verdict": "RULED",
+        "statement": "A checkpoint revert restores the chapter's state and words as they were at the checkpoint: its words, its paragraph order and which paragraphs are in it. Paragraphs written since leave the page (History can bring them back), and paragraphs that had left come back as themselves.",
+        "basis": "Denver, 2026-12-11, on #163: \"the whole point of a checkpoint restore is it restores the state and words as they were then\".",
+        "ruled_by": "Denver, in conversation",
+        "date": "2026-12-11",
+        "status": "Built on the Mac in plan 1 of 'recorded, not guessed' (Task 7, 473992cb and fix rounds f7ab480a, 720b43b8): one restore line through the chapter's Document carries the checkpoint's order and the witnessed removals; claim M4-RW-044. Lead's rulings around it, to be confirmed: a whole-project revert registers no ⌘Z (M4-RW-045); a revert to a checkpoint holding none of the chapter's text is refused (M4-RW-046); the revert sentences (M4-RW-047).",
+        "overtakes": "RULING-58's clause 'a manuscript revert never removes a paragraph' (see its overtaken-in-part note)."
+      },
+      "RULING-75": {
+        "family": "a join keeps its words together (RULING-13's family)",
+        "verdict": "RULED",
+        "statement": "Where one device joins two paragraphs and another device, not having seen the join, edits the absorbed paragraph, the join wins: the absorbed paragraph does not come back, and the other device's version is held in a 'changed on two devices' note on the surviving paragraph, to use or discard.",
+        "basis": "Denver, 2026-12-11, deciding the milestone design's open question (design, 'Decided by Denver, 2026-12-11': \"a join wins over another device's unseen edit to the absorbed paragraph, which is held in a note\").",
+        "ruled_by": "Denver, in conversation",
+        "date": "2026-12-11",
+        "exception_to": "RULING-68's 'an edit you had not seen brings a deleted paragraph back': a join is not a deletion, because the absorbed paragraph's words are still on the page inside the survivor.",
+        "status": "Not built. Plan 2 of 'recorded, not guessed' (the join record, schema 13). In plan 1 a join is written as today's change to the survivor and a witnessed removal of the absorbed paragraph, so another device's unseen edit to it is judged as for a deletion (RULING-68)."
+      },
+      "RULING-76": {
+        "family": "identity is recorded at the act (RULING-13's and RULING-8's family)",
+        "verdict": "RULED",
+        "statement": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act. Guessing from the words is kept only as a named fallback, counted by reason, never recorded as the writer's act.",
+        "basis": "Denver, 2026-12-11, approving the milestone design 'recorded, not guessed' (docs/superpowers/specs/2026-12-11-recorded-not-guessed-design.md, 'The principle') with \"go\".",
+        "ruled_by": "Denver, approving a design",
+        "date": "2026-12-11",
+        "provenance_note": "The design's words are the agent's, approved whole; its 'Calls I made for Denver to confirm' are approved with it only as far as the design says. The lead's rulings made while building plan 1 are filed as claims whose intent says so, not here.",
+        "status": "Plan 1 built on the Mac (unreleased): the door (`Document.recordCommittedEdit` → `ParagraphEditIdentity.choose`), returns as itself, the revert and Restore through the Document, the render companion, and the fallback counter (Project Settings ▸ Advanced, 'Identity fallbacks: N'); claims M9-OL-042 to M9-OL-053. Not yet built: the guess mark and telling the writer (plan 2), join and split records (plan 2), occurrences (plan 3).",
+        "supersedes_in_part": "RULING-70's lookalike counting rule for edits through the door (its note)."
+      },
+      "RULING-77": {
+        "family": "what a fallback may still cost (RULING-76's)",
+        "verdict": "RULED",
+        "statement": "After Edit Anyway in a screenplay, some copied lines raising \"may appear twice\" is acceptable for now. The real fix is to reduce the fuzzing, not to tell the writer more.",
+        "basis": "Denver, 2026-12-11, as relayed by the lead with the plan 1 dispatch: screenplay \"may appear twice\" is fine for now; the real fix is to reduce the fuzzing.",
+        "ruled_by": "Denver, in conversation (relayed)",
+        "date": "2026-12-11",
+        "provenance_note": "Relayed through the lead; no verbatim quote is held in the register. Where its exact words are decisive, ask.",
+        "status": "Plan 1 reduces it where a companion matches (Edit Anyway reuses the real ids, M9-OL-051); without one the open matches by words and a screenplay may still raise the note (M9-OL-053)."
       }
     },
     "schema_note": "`warrant` = how well evidenced a claim is. `verdict` = whether the behaviour is WANTED. They are independent: a HIGH-warrant claim can be a DEFECT (well-proven wrong behaviour), and a LOW-warrant claim can be RATIFIED. The Phase 10 regeneration reproduced a defect faithfully because this field did not exist.",
@@ -2430,6 +2474,22 @@
       "RULING-73": {
         "mechanism": "test",
         "note": "MaughamNotesTests (core: worked out, id the same on every device, a stet settles and a reopen opens, deriving writes nothing) + MaughamNoteAnswerTests (a sync writes no line; Keep This, Use The Other, their ⌘Z, the refusals; Use The Other still offered after the writer's next burst) + ResolveMaughamNotesTests (the From Maugham group, its counts and answers' offers). + PhoneMaughamNotesTests.test_aToldCollisionYieldsOneOpenNoteWithBothTexts + test_anAssistantSignedStetLeavesTheNoteOpen + PhoneMaughamNoteAnswerTests.test_keepThenReopenRoundTripsThroughCoreDerive + test_performRefusesKeepThisWhereDisposeIsRefusedAndWritesNothing (the phone's From Maugham group, Keep This and Reopen) + MaughamNoteAnswerTests.test_aPhonesKeepThisSettlesTheNoteOnAnOpenMacWithNoReload (the Mac reads a phone's answer) + AnnotationReadToolsTests.test_anOpenNoteEndsTheListWithBothTextsAndASettledOneCarriesAnsweredAt + test_getAnnotationReturnsANoteWithItsAnswerHistoryAndAnUnknownMnIdIsNotFound + test_noWriteToolActsOnANoteId (Claude reads them and cannot answer) + ReplacedVersionTests.test_aRevertOverWordsItsWriterNeverSawRecordsThem + PhoneToldAcceptSyncTests.test_aPhoneRevertOverAnUnseenMacEditIsTold_revertFirst / _macEditFirst + PhoneToldAcceptTests.test_aPhoneRevertOverAMacEditItNeverSawRaisesANote (a revert over unseen words is told) (M9-OL-032, M9-OL-033, M9-OL-034, M9-OL-035, M9-OL-036)."
+      },
+      "RULING-74": {
+        "mechanism": "test",
+        "note": "CheckpointRevertOrderTests (order and membership on both Macs, a closed piece, the cold read) + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (every generated revert, live and cold) (M4-RW-044)."
+      },
+      "RULING-75": {
+        "mechanism": "prose",
+        "note": "Not built: plan 2's join record. No test holds it yet."
+      },
+      "RULING-76": {
+        "mechanism": "test",
+        "note": "ParagraphEditIdentityTests + EditIdentityGeneratedTests (core) + EditIdentityDoorTests + EditIdentityEditorTests (incl. the wired-surfaces and memory censuses) + IdentityFallbackCounterTests + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (M9-OL-042, M9-OL-045, M9-OL-047, M9-OL-049, M9-OL-051)."
+      },
+      "RULING-77": {
+        "mechanism": "test",
+        "note": "EditAnywayReusesIdsTests.test_withoutACompanionTheSameScreenplayMayAppearTwice (M9-OL-053)."
       }
     }
   },

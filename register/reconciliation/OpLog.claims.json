@@ -591,10 +591,202 @@
    "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_restoreBringsTheParagraphBackAsItself_onBothMacs_andAfterAColdReload, test_aRevertThatBringsBackAToDoParagraphReopensItsToDo, test_aRewindThatBringsBackAToDoParagraphWritesNoReopen, test_aToDoTheWriterArchivesAfterTheReturnStaysArchived, test_theEditorsUndoOfADeletedToDoParagraphReopensItsToDo; MaughamTests/OpLog/DocumentWaitingTests.swift: test_anOwedToDoReopenAtAnAssistantLoadIsTheAuthorsLine, test_aReviewersMacMakesNoToDoReopenAndSaysNothing"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — the new reading of an existing line kind is the build controller's ruling for plan 1 Task 8 fix round 2 (N2), made on Denver's behalf for him to confirm; the alternatives were a toggle that also writes a status line (the editor seam) or a new op kind (a schema change the plan rules out)",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 8 fix round 2, N2): the new reading of an existing line kind; the alternatives were a toggle that also writes a status line (the editor seam) or a new op kind (a schema change the plan rules out)",
   "reachability": "LIVE wherever a to-do paragraph is deleted in the editor and brought back as itself",
   "evidence": {
    "test": "the tests named in source; disable experiments: reading the reopen as a set reddens the tick (`[open]` is not equal to `[done]`); the reopen disabled leaves the to-do archived after Restore and a revert; latest read off the raw mirror writes a reopen after a rewind; signing as the loading device puts the line in the assistant's file; the non-automation door says a refusal on a reviewer's Mac at load"
+  }
+ },
+ {
+  "claim_id": "M9-OL-042",
+  "scope": "Mac `Document.recordCommittedEdit(_:from:)` / `noteEditIdentity(_:from:)` → `Document.chooseIdentities` → `ParagraphEditIdentity.choose` (MaughamCore) — the door",
+  "kind": "POSTCONDITION",
+  "statement": "An edit made in the manuscript or statement editor reaches the Document as its committed UTF-16 ranges, replacements and act (typing, undo, redo, paste with a cut token, cut, in place), and the paragraph identities of the next text are chosen from those edits, not matched from the words: a rewritten paragraph keeps its id however much it looks like another (six identical `CUT TO:` lines, one rewritten, keep all six ids and write no removal); two Returns mid-paragraph split it and the first half keeps the id; a Backspace or forward Delete across a boundary joins and the upper paragraph keeps its id; a cut and its paste are a move (the same id), a second paste of one cut or a paste with no cut token is a new paragraph; ⌘Z and ⇧⌘Z of a deletion, a split or a join put back exactly the ids of the state they return to. The door adds no observable state to the editor binding (tripwire 6), consumes the recorded edits in one delivery, and reseeds after a merge or any render that changed the page. Every generated two-Mac door history (split, join, cut→paste, ⌘Z of a deletion, revert, Restore; each unsaved, under a sync, after a crash) keeps each note on its paragraph on every Mac and on a cold read.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/EditIdentityDoorTests.swift: test_withRecordedEdits_theSixCutToRewriteKeepsEveryIdAndWritesNoRemoval, test_recordedEditsAreConsumedByOneDeliveryOnly, test_aMergeBetweenEditsReseeds, test_anUnchangedRenderKeepsTheMemory; MaughamTests/Editor/EditIdentityEditorTests.swift: test_a1_sixCutsRetypedCharByChar_markdown, test_a1_sixCutsRetypedCharByChar_fountain, test_b1_splitMidParagraphTheLeadingHalfKeeps, test_c1_backspaceAtAStartJoinsTheUpperSurvives, test_e1_cutAndPasteMovesTheParagraph, test_e3_pasteTwiceTheSecondIsACopy, test_e1n_aPasteWithNoTokenIsACopy, test_f1_undoAParagraphsDeletion, test_f3_undoASplit, test_f4_undoAJoin, test_theBindingCensusIsUnchanged, test_theManuscriptAndStatementEditorsAreTheSurfacesWiredToTheDoor; Packages/MaughamCore/Tests/MaughamCoreTests/ParagraphEditIdentityTests.swift (whole suite); MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-76 (Denver, 2026-12-11, approving the design); first half keeps at a split and the upper survives a join are the design's call 1, approved with it",
+  "reachability": "LIVE — every keystroke, paste, cut and ⌘Z in a manuscript or statement editor",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-043",
+  "scope": "`ParagraphEditIdentity` (MaughamCore) — what counts as a join",
+  "kind": "POSTCONDITION",
+  "statement": "A join is recorded (the upper paragraph keeps its id and the lower is absorbed) only when at least one character of the lower paragraph survives in the upper; a paragraph whose characters are all removed is removed, not absorbed, and a surviving space or held blank alone does not make a join.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/ParagraphEditIdentityTests.swift: test_aParagraphWhoseCharactersAllGoIsRemovedNotAbsorbed, test_aParagraphWhoseCharactersSurviveInAnotherIsAbsorbed, test_aSurvivingSpaceDoesNotMakeAJoin, test_aSurvivingHeldBlankDoesNotMakeAJoin"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 1 fix round 3): plan 2 moves notes along a join, so a paragraph wholly replaced must not carry its notes into the survivor; cost if wrong, its notes are archived rather than moved",
+  "reachability": "LIVE — selecting across a paragraph boundary and typing or deleting",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-044",
+  "scope": "`ParagraphEditIdentity` (MaughamCore) — a replacement over a selection",
+  "kind": "POSTCONDITION",
+  "statement": "Replacing a non-empty selection, typed or pasted, keeps the identity of the first paragraph it replaces (only up to the replacement's first paragraph break); a paste with nothing selected is a new paragraph, and a paragraph pasted whole at another's start in one delivery is new while the old words keep their id.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/ParagraphEditIdentityTests.swift: test_a2_selectAndTypeOverALookAlike_keepsItsId, test_aPasteOverASelectionKeepsTheReplacedParagraph, test_aPasteWithNothingSelectedIsACopy, test_aReplacementInheritsOnlyUpToItsFirstParagraphBreak, test_e4_aPastedCopyAboveItsOriginal_isNew"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 1 and its review, I2b); cost if wrong: select-all-and-retype or paste-over keeps the old paragraph's notes (they go stale)",
+  "reachability": "LIVE — select and type, select and paste",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-045",
+  "scope": "`IdentityFallback.Reason` (MaughamCore) → Mac `IdentityFallbackCounter` (`.maugham/identity-fallbacks.<device>.json`) → `ProjectSettingsSheet.identityFallbackLines`",
+  "kind": "POSTCONDITION",
+  "statement": "A delivery whose identities the door cannot choose (no report, an inconsistent report, a stale baseline, the parser disagreeing, an unsupported act) falls back to the word matcher (`RenderFilter.restorePairs`) and is counted by that reason on this Mac; a delivery that changes nothing is not counted. The counts (never words) are written per device under `.maugham/`, survive a reopen, keep a reason a newer build wrote, and are shown in Project Settings ▸ Advanced as \"Identity fallbacks: N\" followed by one \"<reason>: n\" line per reason counted. Not claimed: that a fallback is marked as a guess or told to the writer (plan 2).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/IdentityFallbackCounterTests.swift: test_notesCountByReasonAndAreNotWrittenPerNote, test_aFlushWritesCountsOnlyAndAReopenReadsThem, test_aReasonANewerBuildWroteIsKept, test_advancedSaysTheTotalThenEachReasonInTheReasonsOrder; MaughamTests/OpLog/EditIdentityDoorTests.swift: test_withNoRecordedEdits_theAnswerIsTheMatchersAndIsCountedAsNoReport, test_aDeliveryThatChangesNothingIsNotCounted, test_anInconsistentRecordFallsBackAndIsCountedAsInconsistent"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-76 ('kept only as a named fallback, counted by reason')",
+  "reachability": "LIVE — any edit the door cannot choose for; read in Project Settings ▸ Advanced",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-046",
+  "scope": "Mac non-editor writers (project Replace All, wiki-link rename, figure relabel and its unwrite, statement append) → `Document.recordCommittedEdit` with `.inPlace` or exact ranges",
+  "kind": "POSTCONDITION",
+  "statement": "Writers outside the editor report their edits too: each rewrite records its ranges or `.inPlace` (positional), so Replace All over look-alike paragraphs and a link rename across many paragraphs keep every id and note and count no fallback; an all-`.inPlace` report that changes the paragraph count or holds an edit that could move a boundary falls back, counted as inconsistent.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/WriterEditIdentityTests.swift: test_replaceAllOverLookAlikeParagraphsKeepsEveryIdAndNote, test_aLinkRenameAcrossTwelveParagraphsKeepsIdsAndCountsNoFallback, test_aPlantedBoundaryChangingInPlaceFallsBack, test_anInPlaceClaimThatSplitsAndJoinsAtAnEqualCountFallsBack, test_aFigureRelabelAndItsUnwriteAreChosen, test_aStatementAppendIsChosen"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 preflight): non-editor rewriters record `.inPlace` rather than exact ranges; cost if wrong, a rewriter that changes boundaries falls back (counted)",
+  "reachability": "LIVE — Find ▸ Replace All across the project, renaming a wiki-linked page, relabelling a figure",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-047",
+  "scope": "Mac `Document.returnParagraph` / `recordTheDeliverysReturns` / `reopenNotesOwedToReturns` — returns as itself",
+  "kind": "POSTCONDITION",
+  "statement": "A paragraph the writer brings back in the editor (⌘Z of its deletion, a cut and its paste, an emptied line retyped), before or after a flush, comes back under its own id with a `restored` mark beside its words, as the last words this Mac logged for it; the notes its deletion's sweep archived are reopened, on every Mac, and a crash between the return and its reopen is completed at the next open. The writer's own archive, and an archive for another cause, stay archived; another device's newer words are never overwritten by the return.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/ParagraphReturnTests.swift: test_anUndoneDeletionAcrossAFlushReturnsAsItselfWithItsNoteOpen, test_aCutAndPasteMoveAcrossAFlushIsTheSameParagraph, test_anEmptiedLineRetypedAcrossAFlushIsTheSameParagraph, test_aReturnReachesTheOtherDeviceAsTheSameParagraphWithItsNoteOpen, test_aCrashBetweenTheReturnAndItsReopenIsCompletedAtTheNextOpen, test_theWritersOwnArchiveStaysArchived, test_aNoteArchivedForAnotherCauseIsNotReopened, test_aReturnSurvivesACrashBeforeTheFlush; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-76 and the design's call 8 (notes archived when a paragraph left are reopened when it returns as itself), approved with the design",
+  "reachability": "LIVE — ⌘Z after deleting a paragraph; cut and paste",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-048",
+  "scope": "Mac `Document.wordsLastSeen(of:)` at a return — a return over another device's newer words",
+  "kind": "POSTCONDITION",
+  "statement": "When this Mac's ⌘Z (or a direct return) restates a paragraph's old words while another device had revised them unseen, the other device's revision stands on both Macs and this Mac is not told, as with any peer typing over words left unchanged.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/ParagraphReturnTests.swift: test_aDirectReturnNeverOverwritesAnotherDevicesNewerWords, test_anUndoneDeletionNeverOverwritesAnotherDevicesNewerWords"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 5 fix round 1)",
+  "reachability": "LIVE across two Macs",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-049",
+  "scope": "Mac `Document.restoreLostWords(asParagraph:)` ← the safety net's Restore and `RecoveredHistorySheet.append`",
+  "kind": "POSTCONDITION",
+  "statement": "The safety net's Restore and Recovered History's Restore bring a lost paragraph back as itself: the same id, after the nearest paragraph that stood before it and still stands (from the order lines alone), with its words as the log last held them; its swept notes reopen, its translation is attached again, and its deleted to-do reopens. Each press is its own ⌘Z, which takes the paragraph out through the removal door; overlapping presses set an orphan down once; a cold derive agrees on both Macs. The button says Restore.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_restoreBringsTheParagraphBackAsItself_onBothMacs_andAfterAColdReload, test_recoveredHistoryRestoresTheOrphanAsItselfInItsPlace_onBothMacs_andAfterAColdReload, test_recoveredHistoryPlacesAfterTheNearestRecordedPredecessorThatStands, test_undoOfARestoreRemovesTheReturnedParagraph_andRedoReturnsItAgain, test_twoOverlappingRestoresOfOneOrphanSetItDownOnce, test_restoreAllPutsTwoAdjacentOrphansBackInTheirRecordedOrder_eachItsOwnUndo; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-76 ('anything restored comes back as itself, in its place', goal 2) and the design's call 5 (after its nearest earlier neighbour), approved with the design",
+  "reachability": "LIVE — the safety net's Restore; History ▸ Recovered History ▸ Restore",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-050",
+  "scope": "Mac `Document.restoreLostWords(asParagraph:)` — when a restore is a new paragraph",
+  "kind": "POSTCONDITION",
+  "statement": "A restore sets the words down as a new paragraph, as before plan 1, when the id still stands on the page, was never this document's (it appears in no line of this document's own log), or has no trusted creation line (named only by a note line); a re-minted copy's id returns as its root.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_restoreOfAnIdStillStandingIsANewParagraph, test_recoveredHistoryOfAnIdStillStandingIsANewParagraph, test_anIdWithoutATrustedCreationComesBackAsANewParagraph, test_aCopyIdReturnsAsItsRoot_liveEqualsCold"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 8 dispatch and review I2, I3): 'was this document's' means the id appears in this document's own log",
+  "reachability": "LIVE — Restore of words whose paragraph cannot return as itself",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-051",
+  "scope": "Mac `runAutosave` → `RenderIds` companion (`.maugham/`, per device) → `DocumentStore.editAnyway` → `Bootstrap.run(suppliedIds:)`",
+  "kind": "POSTCONDITION",
+  "statement": "Every autosave writes, beside the clean render, a per-device companion naming each paragraph's id where the log already holds the rendered words, with the render's SHA-256; Edit Anyway over a file whose bytes a companion names mints the opening under those ids, so the arriving history joins by id and a screenplay raises no \"may appear twice\". A companion with another fingerprint, the wrong count, or a repeated or malformed id is ignored whole; an open that is not Edit Anyway never uses one. Not claimed: an ordinary first open of a file whose log has not arrived (it matches by words).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_editAnywayOverAScreenplayJoinsEveryParagraphById, test_aCompanionWithAnotherFingerprintIsIgnored, test_aMatchingFingerprintWithAWrongCountIsIgnored, test_aCompanionWithADuplicateOrMalformedIdIsIgnored, test_anOpenThatIsNotEditAnywayNeverUsesACompanion, test_theAutosaveWritesTheCompanionOfItsRender, test_renameMoveAndRestoreKeepTheCompanion"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-76 (the design's part 7)",
+  "reachability": "LIVE — Edit Anyway on a chapter another Mac started",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-052",
+  "scope": "MaughamCore `RenderIds` — several devices' companions",
+  "kind": "POSTCONDITION",
+  "statement": "Where more than one device's companion names the file's exact bytes, they are combined entry by entry: a paragraph named by any matching companion gets that id, and one named by none matches by words.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_threeMacsWhoseCompanionsEachNameWhatTheOtherCannotSettleAsOne"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 9 review M4): worked through as no worse than word matching",
+  "reachability": "LIVE — Edit Anyway in a project with three or more Macs",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-053",
+  "scope": "Mac `Bootstrap` word matching at Edit Anyway with no companion",
+  "kind": "POSTCONDITION",
+  "statement": "Without a matching companion, Edit Anyway over a screenplay matches by words as before plan 1, and some copied lines may still raise \"may appear twice\".",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_withoutACompanionTheSameScreenplayMayAppearTwice"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-77 (acceptable for now; the fix is to reduce the fuzzing)",
+  "reachability": "LIVE — Edit Anyway where the other Mac's companion has not arrived or names other bytes",
+  "evidence": {
+   "property_test": null
   }
  }
 ]
