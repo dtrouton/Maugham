@@ -166,8 +166,10 @@ public enum SuggestionSplice {
     /// then one rule for a suggestion left on `anchored`, a paragraph since
     /// joined into another, split, or taken out by a guess (`reshaped`): a
     /// splice stands only where the suggestion's span occurs exactly once,
-    /// exactly, in the words written into, and only that occurrence changes.
-    /// Anything else — no span (the bare text would replace the survivor's
+    /// exactly, in the words written into, its stored context holds there
+    /// (`contextHolds`: a span found once in the survivor's own words is not
+    /// the absorbed paragraph's, Task 2 re-review N1), and only that
+    /// occurrence changes. Anything else — no span (the bare text would replace the survivor's
     /// own words, or a half's), a span found twice, a whole-paragraph grain
     /// salvage — is `.reshaped`, and nothing is written. Status-only and the
     /// other refusals pass through unchanged. `annotationId` is the note's
@@ -185,10 +187,48 @@ public enum SuggestionSplice {
         guard let span, !span.quote.isEmpty,
               SpanAnchorResolver.occurrences(of: Array(SpanText.normalize(span.quote)),
                                              in: Array(SpanText.normalize(current))).count == 1,
+              contextHolds(span, in: current, cutAtTheEdges: why == .split),
               let range = SpanAnchorResolver.resolveExact(anchor: span, in: current) else { return .reshaped(why) }
         let chars = Array(current)
         let inPlace = String(chars[..<range.lowerBound]) + bare + String(chars[range.upperBound...])
         return next == inPlace ? plan : .reshaped(why)
+    }
+
+    /// **Whether a span found once sits in its own context** (Task 2
+    /// re-review N1), compared as the resolver compares (`SpanText.normalize`
+    /// on the words, whitespace runs as one space on the stored context):
+    /// - a stored prefix that is not empty matches when the words right
+    ///   before the occurrence end with it in full, and a stored suffix when
+    ///   the words right after begin with it;
+    /// - an empty stored side matches whatever is there: the span began (or
+    ///   ended) its paragraph, and a join or a guess may have put other words
+    ///   before (or after) it;
+    /// - on a split (`cutAtTheEdges`), a stored side may also run past the
+    ///   half's edge: it matches when the words up to the edge agree with
+    ///   it (the rest went to the other half);
+    /// - and the context must say something: one side matched in full, or
+    ///   an empty side sits at its edge of the paragraph. A span that was its
+    ///   whole paragraph (both sides empty) is refused, as is a span found at
+    ///   a joined or guessed paragraph's start whose stored prefix is not
+    ///   there.
+    static func contextHolds(_ span: SpanAnchor, in text: String, cutAtTheEdges: Bool) -> Bool {
+        func collapse(_ s: String) -> [Character] {
+            Array(SpanText.normalize("x" + s + "x").dropFirst().dropLast())
+        }
+        let prefix = collapse(span.prefix), suffix = collapse(span.suffix)
+        guard !(prefix.isEmpty && suffix.isEmpty) else { return false }
+        let words = Array(SpanText.normalize(text))
+        let found = SpanAnchorResolver.occurrences(of: Array(SpanText.normalize(span.quote)), in: words)
+        guard found.count == 1, let at = found.first else { return false }
+        let before = Array(words[..<at.lowerBound]), after = Array(words[at.upperBound...])
+        let fullBefore = !prefix.isEmpty && before.count >= prefix.count && Array(before.suffix(prefix.count)) == prefix
+        let fullAfter = !suffix.isEmpty && after.count >= suffix.count && Array(after.prefix(suffix.count)) == suffix
+        let cutBefore = cutAtTheEdges && before.count < prefix.count && Array(prefix.suffix(before.count)) == before
+        let cutAfter = cutAtTheEdges && after.count < suffix.count && Array(suffix.prefix(after.count)) == after
+        let prefixOK = prefix.isEmpty || fullBefore || cutBefore
+        let suffixOK = suffix.isEmpty || fullAfter || cutAfter
+        let says = fullBefore || fullAfter || (prefix.isEmpty && before.isEmpty) || (suffix.isEmpty && after.isEmpty)
+        return prefixOK && suffixOK && says
     }
 
     /// Why the paragraph a note was left on (`anchored`) is not simply the

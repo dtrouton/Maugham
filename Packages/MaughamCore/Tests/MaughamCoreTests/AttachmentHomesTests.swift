@@ -180,6 +180,78 @@ final class AttachmentHomesTests: XCTestCase {
         XCTAssertEqual(accept(lost, suggestionAt: 2).plan, .anchorLost)
     }
 
+    func test_aSpanFoundOnceInTheSurvivorsOwnWordsIsRefused() {
+        // Task 2's re-review, N1: Claude suggested "drizzled" for "fell" in
+        // Q "Rain fell." (prefix "Rain "); the laptop rewrote Q to "Rain
+        // poured." and joined it into P "Snow fell.". "fell" is found once,
+        // in P's own words: its stored context does not match there, so
+        // nothing is written (it once wrote "Snow drizzled. Rain poured.").
+        let books = line(1, .bootstrap, changes: [("pppp", nil, "Snow fell."), ("qqqq", nil, "Rain fell.")],
+                         seq: ["pppp", "qqqq"], created: ["pppp", "qqqq"])
+        let fell = SpanAnchor(quote: "fell", prefix: "Rain ", suffix: ".", posHint: 5)
+        let rewrite = line(3, changes: [("qqqq", "Rain fell.", "Rain poured.")])
+        let join = line(4, changes: [("pppp", "Snow fell.", "Snow fell. Rain poured.")], seq: ["pppp"],
+                        removed: [Op.Removal(paragraphId: "qqqq", witness: u(3), into: "pppp")])
+        let ops = [books, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain fell.", next: "drizzled", span: fell),
+                   rewrite, join]
+        let got = accept(ops, suggestionAt: 2)
+        XCTAssertEqual(got.target, "pppp")
+        XCTAssertEqual(got.plan, .reshaped(.joined), "nothing written")
+        XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: ops).paragraphs["pppp"], "Snow fell. Rain poured.")
+
+        // Unrewritten, the span is found once in Q's words, its context
+        // around it: spliced there alone.
+        let joinedAsIs = line(4, changes: [("pppp", "Snow fell.", "Snow fell. Rain fell.")], seq: ["pppp"],
+                              removed: [Op.Removal(paragraphId: "qqqq", witness: u(1), into: "pppp")])
+        let poured = SpanAnchor(quote: "Rain fell", prefix: "", suffix: ".", posHint: 0)
+        XCTAssertEqual(accept([books, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain fell.", next: "Rain poured",
+                                           span: poured), joinedAsIs], suggestionAt: 2).plan,
+                       .splice(next: "Snow fell. Rain poured."))
+        // A span that was its whole paragraph (no context either side) tells
+        // nothing about where it is now: refused.
+        let whole = SpanAnchor(quote: "Rain fell.", prefix: "", suffix: "", posHint: 0)
+        XCTAssertEqual(accept([books, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain fell.", next: "Rain poured.",
+                                           span: whole), joinedAsIs], suggestionAt: 2).plan,
+                       .reshaped(.joined))
+    }
+
+    func test_aSpanFoundOnceThroughAGuessedHomeSplicesOnlyWhereItsContextHolds() {
+        // The desktop's fallback guessed "Rain fell." away into its minted
+        // "Rain fell, hard. Snow fell." (Task 3). A span on "fell" after
+        // "Rain " splices in the minted words where its context holds; one
+        // whose context is not there is refused.
+        let mint = line(1, .bootstrap, changes: [("qqqq", nil, "Rain fell.")], seq: ["qqqq"], created: ["qqqq"])
+        let guess = line(3, changes: [("mmmm", nil, "Snow fell. Rain fell, hard.")], seq: ["mmmm"],
+                         removed: [Op.Removal(paragraphId: "qqqq", witness: u(1), into: "mmmm", guess: true)],
+                         created: ["mmmm"], guessed: ["mmmm"])
+        let holds = SpanAnchor(quote: "Rain", prefix: "", suffix: " fell", posHint: 0)
+        let a = [mint, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain fell.", next: "Sleet", span: holds), guess]
+        XCTAssertEqual(accept(a, suggestionAt: 2).plan, .splice(next: "Snow fell. Sleet fell, hard."))
+        let fell = SpanAnchor(quote: "fell", prefix: "Snow ", suffix: ".", posHint: 5)
+        let notHere = line(3, changes: [("mmmm", nil, "Hail fell. Rain fell, hard.")], seq: ["mmmm"],
+                           removed: [Op.Removal(paragraphId: "qqqq", witness: u(1), into: "mmmm", guess: true)],
+                           created: ["mmmm"], guessed: ["mmmm"])
+        let b = [mint, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain fell.", next: "came", span: fell), notHere]
+        XCTAssertEqual(accept(b, suggestionAt: 2).plan, .reshaped(.guessed), "\"fell\" twice: refused as before")
+        let once = SpanAnchor(quote: "Hail", prefix: "Snow ", suffix: " fell", posHint: 5)
+        let c = [mint, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain fell.", next: "Sleet", span: once), notHere]
+        XCTAssertEqual(accept(c, suggestionAt: 2).plan, .reshaped(.guessed), "found once, its prefix not before it")
+    }
+
+    func test_aSpanFoundOnceInASplitHalfSplicesWhereItsContextRunsToTheCut() {
+        // The context that ran past the cut is checked up to the half's
+        // edge; context that disagrees inside the half refuses.
+        let wrong = SpanAnchor(quote: "fell", prefix: "Snow ", suffix: ".", posHint: 18)
+        let ops = [start(), note(2, .claudeSuggestion, on: "pppp", captured: "It was late. Rain fell.",
+                                 next: "poured", span: wrong), split(3)]
+        XCTAssertEqual(accept(ops, suggestionAt: 2).plan, .reshaped(.split))
+        let right = SpanAnchor(quote: "fell", prefix: "It was late. Rain ", suffix: ".", posHint: 18)
+        let ok = [start(), note(2, .claudeSuggestion, on: "pppp", captured: "It was late. Rain fell.",
+                                next: "poured", span: right), split(3)]
+        XCTAssertEqual(accept(ok, suggestionAt: 2).target, "ssss")
+        XCTAssertEqual(accept(ok, suggestionAt: 2).plan, .splice(next: "Rain poured."))
+    }
+
     func test_aWholeParagraphSuggestionMadeBeforeASplitIsRefused() {
         // "It was late. Rain fell hard." was suggested for the whole of "It
         // was late. Rain fell."; the laptop split it. Writing it over the
@@ -232,10 +304,13 @@ final class AttachmentHomesTests: XCTestCase {
         XCTAssertEqual(got.plan, .reshaped(.guessed))
         XCTAssertEqual(SuggestionSplice.reshapedSentence(.guessed),
                        "Maugham guessed where this paragraph went, so the suggestion wasn’t applied. Make the change by hand, then archive the note.")
-        // A span resolving once in the successor splices there.
+        // A span resolving once in the successor, but whose stored context
+        // ("." after "Rain") is not there: refused (Task 2 re-review N1; this
+        // spliced "Snow fell hard." before). One whose context holds splices:
+        // `test_aSpanFoundOnceThroughAGuessedHomeSplicesOnlyWhereItsContextHolds`.
         let rain = SpanAnchor(quote: "Rain", prefix: "", suffix: ".", posHint: 0)
         let spanned = [mint(), note(2, .claudeSuggestion, on: "qqqq", captured: "Rain.", next: "Snow", span: rain), fallback]
-        XCTAssertEqual(accept(spanned, suggestionAt: 2).plan, .splice(next: "Snow fell hard."))
+        XCTAssertEqual(accept(spanned, suggestionAt: 2).plan, .reshaped(.guessed))
     }
 
     func test_anAcceptThroughAGuessedHomeNeverReplacesItsWords_intoAnExistingOrAMintedParagraph() {
