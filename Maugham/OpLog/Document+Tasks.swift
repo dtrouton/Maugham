@@ -235,7 +235,15 @@ extension Document {
     /// fire-and-forget `opStore.append` so the op also lands in
     /// `.maugham/ops/<docId>.jsonl`. JSONLAppendStore dedupes by opId, so
     /// even pathological re-entry is safe on disk.
-    internal func appendTaskOpInternal(_ op: Op) {
+    ///
+    /// **`automation`** (Task 8 fix round 2, N1): the app's own tidying, as
+    /// `appendLifecycleOp(automation: true)` is for notes. The line must be
+    /// the author's hand whoever opened the file
+    /// (`Document.authorEmissionDevice(loadedAs:)`, tripwire 38), and where
+    /// this device may not sign it nothing is written and nothing is said to
+    /// the writer (a debug log only): nobody asked for it, and the Mac that
+    /// may answers it at its next load or merge.
+    internal func appendTaskOpInternal(_ op: Op, automation: Bool = false) {
         // Decline atomically on a husked doc (whole-branch review, 2026-07-11):
         // a compound-undo hop resuming after `close()` husked would otherwise
         // append this op-side change to a cleared mirror / disk while its text
@@ -252,7 +260,17 @@ extension Document {
         // them this never fires; the maugham-signed rebalance's
         // `taskPriorityChange` gets the same answer under the author's key,
         // because both keys take the person's row for a task.
+        if automation, op.device != Document.authorEmissionDevice(loadedAs: device) {
+            documentLog.error(
+                "appendTaskOpInternal: an automation's \(op.kind.rawValue, privacy: .public) is not signed as the author — nothing appended")
+            return
+        }
         guard localWritePermit.allows(.op(op.kind)) == .yes else {
+            if automation {
+                documentLog.debug(
+                    "appendTaskOpInternal: this Mac may not sign \(op.kind.rawValue, privacy: .public) here — the automation writes nothing")
+                return
+            }
             documentLog.error(
                 "appendTaskOpInternal: \(op.kind.rawValue, privacy: .public) refused at the to-do door — nothing appended")
             declineUndo(.taskNotPermitted)
@@ -1049,7 +1067,8 @@ extension Document {
     /// owed a reopen when:
     /// - its markup (a checkbox or a `[[todo:]]`, by its `t-` anchor) is in a
     ///   paragraph on the page;
-    /// - its latest status line, in the order `TaskDeriver` reads them, is a
+    /// - its latest status line, in the order and window `TaskDeriver` reads
+    ///   them (`TaskDeriver.effectiveOps`: a rewind's window undone), is a
     ///   deletion's archive (`"user-deleted"`) that THIS Mac wrote (`device`,
     ///   or the author's it signs automation with): a writer who archived or
     ///   set it by hand afterwards is never answered, and each archive has
@@ -1092,14 +1111,14 @@ extension Document {
         guard !standing.isEmpty else { return [] }
         var latest: [String: Op] = [:]
         var restoredAt: [String: [String]] = [:]
-        for op in _opLogMirror {
-            if op.orderRule != nil {
-                for pid in op.restored ?? [] { restoredAt[root(pid), default: []].append(op.opId) }
-            }
-            if op.kind == .taskStatusChange || op.kind == .taskArchive,
-               let tid = op.provenance?.taskId, standing[tid] != nil {
-                latest[tid] = op
-            }
+        for op in _opLogMirror where op.orderRule != nil {
+            for pid in op.restored ?? [] { restoredAt[root(pid), default: []].append(op.opId) }
+        }
+        // "Latest" through the window `TaskDeriver` reads (fix round 2, N4):
+        // a rewind undoes the task lines inside it, an archive there included.
+        for op in TaskDeriver.effectiveOps(_opLogMirror)
+        where op.kind == .taskStatusChange || op.kind == .taskArchive {
+            if let tid = op.provenance?.taskId, standing[tid] != nil { latest[tid] = op }
         }
         return standing.keys.sorted().compactMap { tid in
             guard let last = latest[tid], isOwnDeletionArchive(last), let (pid, status) = standing[tid],
@@ -1109,7 +1128,9 @@ extension Document {
     }
 
     /// Reopens the to-dos `tasksOwedReopening` names, through the task door
-    /// (`appendTaskOpInternal`, which asks the permit and says a refusal).
+    /// as an automation (`appendTaskOpInternal(_:automation: true)`): the
+    /// author's line whoever opened the file, and nothing written or said
+    /// where this device may not sign it.
     /// Called wherever `reopenNotesOwedToReturns` is: by the burst that wrote
     /// a `restored` mark, after each merge, after a revert, by the load.
     /// Idempotent: derived from the log, and a landed reopen owes nothing.
@@ -1117,18 +1138,19 @@ extension Document {
         let owed = tasksOwedReopening()
         guard !owed.isEmpty else { return }
         if rejectMutationIfNotWritable("reopenTasksOwedToReturns") { return }
+        let signing = Document.authorEmissionDevice(loadedAs: device)
         for (taskId, status) in owed {
             appendTaskOpInternal(Op(
                 opId: ULID.generate(),
                 docId: docId, at: Date(),
-                device: device, session: session,
+                device: signing, session: session,
                 kind: .taskStatusChange,
                 changes: [], sequence: nil,
                 provenance: Op.Provenance(
                     sessionId: session,
                     synthesisSource: .paragraphDeleted,
                     taskId: taskId,
-                    taskStatus: status.rawValue)))
+                    taskStatus: status.rawValue)), automation: true)
         }
     }
 }

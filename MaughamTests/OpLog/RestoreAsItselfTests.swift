@@ -706,6 +706,30 @@ final class RestoreAsItselfTests: XCTestCase {
         XCTAssertEqual(allToDos(doc).map(\.status), [.open], "its to-do open")
     }
 
+    /// N4: a rewind past a to-do paragraph's deletion. The deletion's
+    /// archive is inside the rewind's window, so `TaskDeriver` reads it as
+    /// undone and the to-do is what the rewind restored; no reopen is owed
+    /// and none is written.
+    func test_aRewindThatBringsBackAToDoParagraphWritesNoReopen() async throws {
+        let rig = try await SyncRig.book(Self.book, macs: 1, prefix: "todo-rewind")
+        self.rig = rig
+        let mac = rig.macs[0]
+        let doc = try XCTUnwrap(mac.doc)
+        let toDo = try XCTUnwrap(allToDos(doc).first?.id)
+        try await mac.flush()
+        let ids = doc.sequence
+        let target = try XCTUnwrap(doc.opLogSnapshot.last?.opId)
+        deleteBeta(doc)
+        try await mac.flush()
+        _ = try await doc.restoreToOp(opId: target)
+        try await mac.flush()
+        XCTAssertEqual(doc.sequence, ids, "premise: Beta is back")
+        XCTAssertEqual(allToDos(doc).map(\.id), [toDo])
+        XCTAssertEqual(allToDos(doc).map(\.status), [.open], "what the rewind restored")
+        XCTAssertFalse(doc.opLogSnapshot.contains { TaskDeriver.isReturnsReopen($0) }, "no reopen line")
+        XCTAssertTrue(doc.tasksOwedReopening().isEmpty)
+    }
+
     /// I4: a writer who archives the returned to-do on purpose is not
     /// overruled, by a reopen of the document or a merge.
     func test_aToDoTheWriterArchivesAfterTheReturnStaysArchived() async throws {

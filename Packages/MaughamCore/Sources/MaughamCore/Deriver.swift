@@ -295,25 +295,15 @@ public enum Deriver {
         Set(absences(ops: ops).filter { $0.absence == .departed }.map(\.id))
     }
 
-    /// **The paragraphs a line can bring back under their own id** (rule 2,
-    /// 2a): each a handed manuscript line gave text, whose creation is
-    /// trusted (`ParagraphMembership.trustedCreations`), by its root. One the
-    /// log holds only through a note's line, or whose creating line departed,
-    /// is not here: a return would show it on this page and on no cold derive.
-    /// The Mac's Restore and Recovered History ask it (recorded, not guessed,
-    /// plan 1 Task 8, fix round 1).
     /// **The newest text a handed manuscript line gave any of `ids`**, by
-    /// `opOrder`, among the lines sorting before `before` (all, when nil)
-    /// whose text `accept` takes. The Mac's Restore reads a returning
-    /// paragraph's stored words by it (a task's `t-` anchor with them), and
-    /// `wordsLastSeen` the words a `deleteParagraph` line emptied (recorded,
-    /// not guessed, plan 1 Task 8, fix round 1).
+    /// `opOrder`, whose text `accept` takes. The Mac's Restore reads a
+    /// returning paragraph's stored words by it, a task's `t-` anchor with
+    /// them (recorded, not guessed, plan 1 Task 8, fix round 1).
     public static func newestText(
-        of ids: Set<String>, in ops: [Op], before: Op? = nil, where accept: (String) -> Bool = { _ in true }
+        of ids: Set<String>, in ops: [Op], where accept: (String) -> Bool = { _ in true }
     ) -> String? {
         var best: (op: Op, text: String)?
         for op in ops where appliesToManuscript(op.kind) {
-            if let before, !opOrder(op, before) { continue }
             if let have = best, !opOrder(have.op, op) { continue }
             if let change = op.changes.last(where: { ids.contains($0.paragraphId) && accept($0.next) }) {
                 best = (op, change.next)
@@ -322,6 +312,13 @@ public enum Deriver {
         return best?.text
     }
 
+    /// **The paragraphs a line can bring back under their own id** (rule 2,
+    /// 2a): each a handed manuscript line gave text, whose creation is
+    /// trusted (`ParagraphMembership.trustedCreations`), by its root. One the
+    /// log holds only through a note's line, or whose creating line departed,
+    /// is not here: a return would show it on this page and on no cold derive.
+    /// The Mac's Restore and Recovered History ask it (recorded, not guessed,
+    /// plan 1 Task 8, fix round 1).
     public static func trustedCreations(ops: [Op]) -> Set<String> {
         let (sorted, applies, reMints, step2Log) = prepare(ops)
         return ParagraphMembership.trustedCreations(

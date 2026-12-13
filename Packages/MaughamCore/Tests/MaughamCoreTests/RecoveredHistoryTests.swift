@@ -494,15 +494,14 @@ final class RecoveredHistoryTests: XCTestCase {
                        "an all-old log: its text changes are its creations")
     }
 
-    /// **The newest text a line gave**, by `opOrder`, before a line and by a
-    /// filter (Task 8 fix round 1, M2/M6).
+    /// **The newest text a line gave**, by `opOrder` and by a filter (Task 8
+    /// fix round 1, M6).
     func test_newestTextReadsTheLogsOrder() {
         let typed = step2("01K0000002", changes: [change("bbbb", "Bravo, revised.")])
         let emptied = step2("01K0000003", changes: [change("bbbb", "")], sequence: ["aaaa"],
                             removed: [("bbbb", "01K0000003")])
         let log = [emptied, step2Bootstrap, typed]
         XCTAssertEqual(Deriver.newestText(of: ["bbbb"], in: log), "")
-        XCTAssertEqual(Deriver.newestText(of: ["bbbb"], in: log, before: emptied), "Bravo, revised.")
         XCTAssertEqual(Deriver.newestText(of: ["bbbb"], in: log) { $0 == "Bravo." }, "Bravo.")
         XCTAssertNil(Deriver.newestText(of: ["zzzz"], in: log))
     }

@@ -740,6 +740,96 @@ final class DocumentWaitingTests: XCTestCase {
                        "and writes no line at all")
     }
 
+    // MARK: - (3b) The to-do reopen is an automation (Task 8 fix round 2, N1)
+
+    private struct Interrupted: Error {}
+
+    private var allToDos: TaskFilter {
+        TaskFilter(scope: .document(docId: Self.docId), statuses: Set(TaskStatus.allCases))
+    }
+
+    /// The author deletes a to-do paragraph (its deletion archives the
+    /// to-do, "user-deleted") and brings it back as itself; the return's line
+    /// reaches the disk and the Mac stops before its reopen is written. A
+    /// reopen is owed to the next load of this device.
+    private func owedToDoReopen() async throws -> (url: URL, toDo: String) {
+        let docURL = try makeProject(body: "First paragraph.\n\n- [ ] Second, to do.\n")
+        let doc = try await Document.load(
+            url: docURL, actor: .author, session: "s-todo", presenter: nil,
+            burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        let toDo = try XCTUnwrap(doc.tasks(filter: allToDos).first?.id)
+        try await doc.flushBurstNow()
+        let ids = doc.sequence
+        let second = try XCTUnwrap(doc.paragraphs[ids[1]])
+        let display = doc.displayText as NSString
+        let cut = display.range(of: "\n\n- [ ]")
+        doc.recordCommittedEdit(CommittedEdit(range: cut.location..<display.length, replacement: "", act: .typing))
+        doc.setFullText(display.substring(to: cut.location))
+        try await doc.flushBurstNow()
+        XCTAssertEqual(doc.sequence, [ids[0]], "premise: deleted")
+        await doc.drainTaskAppends()
+        XCTAssertTrue(try ops(of: identities.author).contains {
+            $0.kind == .taskArchive && $0.provenance?.userResponse == "user-deleted"
+        }, "premise: the deletion archived the to-do")
+        doc.burstAppendDidLandForTesting = { throw Interrupted() }
+        XCTAssertTrue(doc.returnParagraph(id: ids[1], after: ids[0], text: second))
+        do { try await doc.flushBurstNow(); XCTFail("premise: the Mac stops after the line") } catch {}
+        XCTAssertTrue(try ops(of: identities.author).contains { $0.restored == [ids[1]] }, "premise: the return is on disk")
+        XCTAssertFalse(try ops(of: identities.author).contains(where: Self.isToDoReopen), "premise: its reopen is not")
+        return (docURL, toDo)
+    }
+
+    private static func isToDoReopen(_ op: Op) -> Bool {
+        op.kind == .taskStatusChange && op.provenance?.synthesisSource == .paragraphDeleted
+    }
+
+    private func assertNothingSaid(_ doc: Document, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(doc._declinedUndosSinceLastReport.isEmpty, "\(when): nothing said to the writer", file: file, line: line)
+        XCTAssertNil(doc._undoDeclineReportTask, "\(when): no sentence scheduled", file: file, line: line)
+    }
+
+    /// **Loaded under another actor, the reopen is the author's.** An MCP
+    /// load of the chapter answers the author's own deletion archive with the
+    /// author's hand (`Document.authorEmissionDevice`), never the assistant's.
+    func test_anOwedToDoReopenAtAnAssistantLoadIsTheAuthorsLine() async throws {
+        let owed = try await owedToDoReopen()
+        let doc = try await Document.load(
+            url: owed.url, actor: .assistant, session: "mcp-todo", presenter: nil,
+            burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        assertNothingSaid(doc, "the load")
+        XCTAssertEqual(doc.tasks(filter: allToDos).first { $0.id == owed.toDo }?.status, .open, "reopened")
+        await doc.close()
+        let reopens = try ops(of: identities.author).filter(Self.isToDoReopen)
+        XCTAssertEqual(reopens.map(\.device), [identities.author.deviceId], "in the author's file, the author's hand")
+        XCTAssertFalse(opsIfAny(of: identities.assistant).contains { $0.kind == .taskStatusChange },
+                       "the assistant's file holds no to-do line")
+    }
+
+    /// **Where this device may sign no to-do, the reopen is not made and
+    /// nothing is said** — at the load, at a merge, and at a revert (refused
+    /// whole by the restore door before anything is written: a piece whose
+    /// text this device may revert is one whose to-dos it may sign).
+    func test_aReviewersMacMakesNoToDoReopenAndSaysNothing() async throws {
+        let owed = try await owedToDoReopen()
+        let root = try makeRoot()
+        try narrow(by: root, role: Permit.reviewerRole, scope: Permit.bookScope, mark: try appliedSoFar())
+        let before = try ops(of: identities.author).count
+
+        let doc = try await Document.load(
+            url: owed.url, actor: .author, session: "s-reviewer", presenter: nil,
+            burstIdle: .seconds(3600), burstMax: .seconds(3600))
+        assertNothingSaid(doc, "the load")
+        try await doc.handleExternalLogChange()
+        assertNothingSaid(doc, "a merge")
+        let pointer = try XCTUnwrap(doc.opLogSnapshot.first?.opId)
+        _ = try? await doc.revertToCheckpoint(pointer: pointer, checkpointId: "ckpt-r")
+        assertNothingSaid(doc, "a revert")
+        await doc.close()
+
+        XCTAssertFalse(try ops(of: identities.author).contains(where: Self.isToDoReopen), "no reopen line")
+        XCTAssertEqual(try ops(of: identities.author).count, before, "and no line at all")
+    }
+
     // MARK: - (4) A merged reject writes nothing here
 
     /// A suggestion accepted here (its text spliced in), then a peer's reject

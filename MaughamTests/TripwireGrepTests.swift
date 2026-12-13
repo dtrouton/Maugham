@@ -13776,7 +13776,7 @@ final class TripwireGrepTests: XCTestCase {
         "removeThisOne": "a text write — asks mayWriteItsText and the window's yield-aware door before deleteParagraph (counted in manuscriptWriterCallSites; plan 5 Task 4)",
         "restoreLostWords": "a text write — asks mayWriteItsText and the window's yield-aware door before returnParagraph or insertParagraph (counted in manuscriptWriterCallSites; plan 5 Task 8, plan 1 Task 8)",
         "appendTaskOpInternal": "a task op — the task door",
-        "reopenTasksOwedToReturns": "a task op through the task door (appendTaskOpInternal): a returned paragraph's to-do reopened, derived from the log (recorded, not guessed, plan 1 Task 8 fix round 1)",
+        "reopenTasksOwedToReturns": "a task op through the task door as an automation (appendTaskOpInternal(_:automation: true)): a returned paragraph's to-do reopened, derived from the log, signed as the author (tripwire 38) and silently skipped where this device may sign no to-do (recorded, not guessed, plan 1 Task 8 fix rounds 1-2)",
         "appendTaskRewindCloser": "reached only after the doored restoreToOp",
         "applyMintedAnchors": "the load's own emission, the author's (tripwire 38), gated on mayAnchor",
         // Figure writers (report plan 6a) — a figure's content is manuscript

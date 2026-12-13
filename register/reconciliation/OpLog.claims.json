@@ -580,5 +580,21 @@
   "evidence": {
    "test": "the two-device pins; disable experiment: with the typed-on-top check forced false both fail (`(\"[\\\"replaced_version\\\"]\") is not equal to (\"[]\") - nothing told on mac-a`)"
   }
+ },
+ {
+  "claim_id": "M9-OL-041",
+  "scope": "Mac `TaskDeriver.isReturnsReopen` and its writer `Document.reopenTasksOwedToReturns` (`Document+Tasks.swift`, through `appendTaskOpInternal(_:automation: true)`) — a returned paragraph's to-do",
+  "kind": "POSTCONDITION",
+  "statement": "A to-do on a paragraph that comes back as itself (Restore, Recovered History, a revert, a merge or load that finds the return) is open again when the deletion's archive (`.taskArchive`, `userResponse: \"user-deleted\"`) is the latest status line for it this Mac wrote, in the order and window `TaskDeriver` reads (`TaskDeriver.effectiveOps`: a rewind's window undone, so a rewind past the deletion owes nothing and writes nothing), and a `restored` mark on that paragraph is later than the archive. The reopen is a `.taskStatusChange` on the `inline:` id stamped `synthesisSource: .paragraphDeleted`; this build reads it as CLEARING the to-do's status override, so its markup decides again and a later checkbox tick reads done. Older builds read it as setting the status it carries, which is the status the markup showed when it was written: a pair of Macs on mixed builds agree until the to-do is next ticked, then the older one keeps the old status until it updates. The op kind, its fields and the schema (12) are unchanged. It is the app's own act: signed as the author whoever opened the file (`Document.authorEmissionDevice(loadedAs:)`), and where this device may not sign a to-do it writes nothing and says nothing to the writer. Idempotent (a landed reopen is the latest line), and never after a later line the writer wrote for the to-do. Not claimed: that the editor's own ⌘Z of a to-do paragraph keeps the to-do's id (it delivers the words without the anchor, so the to-do is anchored afresh, open).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_restoreBringsTheParagraphBackAsItself_onBothMacs_andAfterAColdReload, test_aRevertThatBringsBackAToDoParagraphReopensItsToDo, test_aRewindThatBringsBackAToDoParagraphWritesNoReopen, test_aToDoTheWriterArchivesAfterTheReturnStaysArchived, test_theEditorsUndoOfADeletedToDoParagraphReopensItsToDo; MaughamTests/OpLog/DocumentWaitingTests.swift: test_anOwedToDoReopenAtAnAssistantLoadIsTheAuthorsLine, test_aReviewersMacMakesNoToDoReopenAndSaysNothing"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — the new reading of an existing line kind is the build controller's ruling for plan 1 Task 8 fix round 2 (N2), made on Denver's behalf for him to confirm; the alternatives were a toggle that also writes a status line (the editor seam) or a new op kind (a schema change the plan rules out)",
+  "reachability": "LIVE wherever a to-do paragraph is deleted in the editor and brought back as itself",
+  "evidence": {
+   "test": "the tests named in source; disable experiments: reading the reopen as a set reddens the tick (`[open]` is not equal to `[done]`); the reopen disabled leaves the to-do archived after Restore and a revert; latest read off the raw mirror writes a reopen after a rewind; signing as the loading device puts the line in the assistant's file; the non-automation door says a refusal on a reviewer's Mac at load"
+  }
  }
 ]
