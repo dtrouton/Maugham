@@ -461,8 +461,12 @@ final class EditIdentityGeneratedTests: XCTestCase {
 extension EditIdentityGeneratedTests {
 
     enum SessionAct: String, CaseIterable {
-        case ordinary, undo, redo, cutPaste, pasteTwice, emptyRetype, typeAtStartThenSplit, reseed
+        case ordinary, undo, redo, cutPaste, pasteTwice, emptyRetype, typeAtStartThenSplit, reseed, brokenRunThenSplit
     }
+
+    /// What breaks the typing of a new line at a paragraph's start
+    /// (`brokenRunThenSplit`, the whole-branch review's I2).
+    enum RunBreak: String, CaseIterable { case paste, undoAndRetype, merge, typingElsewhere }
 
     /// One undo group as the editor's undo manager keeps it: the text and
     /// ids it began from and left, and the range it touched (the union of
@@ -684,7 +688,7 @@ extension EditIdentityGeneratedTests {
             "release", "burstStart", "burstEnd", "undo within the memory", "redo within the memory",
             "cut of one paragraph", "cut of two paragraphs", "partial cut",
             "cut undone and redone before its paste", "paste undone then pasted elsewhere",
-        ] + Act.allCases.flatMap { a in Position.allCases.map { "\(a.rawValue)@\($0.rawValue)" } }
+        ] + RunBreak.allCases.map { "brokenRun@\($0.rawValue)" } + ["brokenRun kept the old words' id"] + Act.allCases.flatMap { a in Position.allCases.map { "\(a.rawValue)@\($0.rawValue)" } }
         // Each shape at least `minimum` times (the rarest, two redos in a
         // row, runs about 18).
         let minimum = 15
@@ -763,7 +767,7 @@ extension EditIdentityGeneratedTests {
         if roll(15) == 0 {
             s.memory.release(reason: .caretLeft); s.model.release(); s.count("release")
         }
-        let act = SessionAct.allCases[[0, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7][roll(12)]]
+        let act = SessionAct.allCases[[0, 0, 0, 0, 1, 1, 2, 2, 3, 4, 5, 6, 7, 8][roll(14)]]
         let position = Position.allCases[roll(3)]
         let ranges = s.ranges
         guard !ranges.isEmpty else { return }
@@ -883,6 +887,8 @@ extension EditIdentityGeneratedTests {
                       label: "burst", coalesce: true)
             if roll(2) == 0 { s.memory.noteBurstEnd(); s.model.noteBurstEnd() }
             s.count("typeAtStartThenSplit@\(position.rawValue)")
+        case .brokenRunThenSplit:
+            brokenRunThenSplit(&s, p: p, &rng)
         case .reseed:
             // A change outside the door (a merge): one character replaced,
             // ids reminted by the fallback, the memory reseeded; the editor's
@@ -906,6 +912,94 @@ extension EditIdentityGeneratedTests {
                 s.count("reseed clearing the undo stack")
             }
         }
+    }
+}
+
+extension EditIdentityGeneratedTests {
+    /// I2 in a session: `Ins` typed at paragraph `p`'s start, the run
+    /// broken (a paste elsewhere, an undo of the last key and the key
+    /// retyped, another device's merge into another paragraph, typing in
+    /// another paragraph), `erted.` typed on, Return twice. The door is told
+    /// typing resumed after each break, as the editor tells it. `choose`
+    /// equals the model at every delivery (`deliver`), and, where nothing
+    /// fell back, the paragraph holding `p`'s old words keeps `p`'s id.
+    static func brokenRunThenSplit(_ s: inout Session, p: Int, _ rng: inout SplitMix64) {
+        func roll(_ n: UInt64) -> Int { Int(rng.next() % n) }
+        let ranges = s.ranges
+        guard ranges.count >= 2 else { return }
+        let original = s.doc.paragraphs[p]
+        guard original.text.utf16.contains(where: EditIdentityModel.isWritten) else { return }
+        let others = ranges.indices.filter { $0 != p }
+        let other = others[roll(UInt64(others.count))]
+        let kind = RunBreak.allCases[roll(UInt64(RunBreak.allCases.count))]
+        let startEpoch = s.epoch
+        var caret = ranges[p].lowerBound
+        s.memory.noteTypingResumed(text: s.doc.text); s.model.noteTypingResumed(text: s.doc.text)
+        s.type("Ins", at: caret, label: "burst", coalesce: kind != .undoAndRetype)
+        caret += 3
+        var merged = false
+        switch kind {
+        case .paste, .typingElsewhere:
+            let now = s.ranges
+            guard other < now.count else { return }
+            let at = now[other].upperBound
+            if kind == .typingElsewhere {
+                s.memory.noteTypingResumed(text: s.doc.text); s.model.noteTypingResumed(text: s.doc.text)
+            }
+            let piece = kind == .paste ? " Q" : " Z"
+            let act: CommittedEdit.Act = kind == .paste ? .paste(token: "none-\(s.deliveries)") : .typing
+            s.deliver([CommittedEdit(range: at..<at, replacement: piece, act: act)], label: "ordinary")
+            if at <= caret { caret += piece.utf16.count }
+        case .undoAndRetype:
+            guard undoOnce(&s) else { return }
+            caret -= 1
+            s.memory.noteTypingResumed(text: s.doc.text); s.model.noteTypingResumed(text: s.doc.text)
+            s.type("s", at: caret, label: "burst", coalesce: false)
+            caret += 1
+        case .merge:
+            // Another device's edit to `other`: one written character
+            // replaced, every id kept (the paragraph's words changed under
+            // its own id), the memory reseeded carrying the burst.
+            let now = s.ranges
+            guard other < now.count else { return }
+            var units = Array(s.doc.text.utf16)
+            guard let i = now[other].first(where: { EditIdentityModel.isWritten(units[$0]) && !(0xD800...0xDFFF).contains(units[$0]) && units[$0] != 0x2A }) else { return }
+            let oldText = s.doc.text, oldIds = s.doc.paragraphs.map(\.id)
+            units[i] = 0x2A
+            let text = String(decoding: units, as: UTF16.self)
+            let parsed = ParagraphParser.parse(text, preservesHeldBlankLines: s.held)
+            guard parsed.count == oldIds.count,
+                  zip(parsed, s.doc.paragraphs).enumerated().allSatisfy({ k, pair in k == other || pair.0.text == pair.1.text })
+            else { return }
+            s.doc.text = text
+            s.doc.paragraphs = zip(oldIds, parsed).map { .init(id: $0, text: $1.text) }
+            s.memory.reseed(s.doc.paragraphs, carryingTypedRunsFrom: oldText, oldIds: oldIds, to: text, newIds: oldIds,
+                            preservesHeldBlankLines: s.held)
+            s.model.reseed(carryingFrom: oldText, oldIds: oldIds, to: text, newIds: oldIds, heldBlanks: s.held)
+            s.epoch += 1; s.recordsInEpoch = 0; s.lastWasTyping = false
+            s.undoGroups = []; s.redoGroups = []
+            merged = true
+        }
+        s.memory.noteTypingResumed(text: s.doc.text); s.model.noteTypingResumed(text: s.doc.text)
+        s.type("erted.", at: caret, label: "burst", coalesce: true)
+        let split = caret + "erted.".utf16.count
+        s.deliver([CommittedEdit(range: split..<split, replacement: "\n", act: .typing)], label: "burst", coalesce: true)
+        s.deliver([CommittedEdit(range: (split + 1)..<(split + 1), replacement: "\n", act: .typing)],
+                  label: "burst", coalesce: true)
+        guard s.problem == nil else { return }
+        s.count("brokenRun@\(kind.rawValue)")
+        // Nothing fell back (the merge's own reseed aside): the old words
+        // keep the id, the typed line is new.
+        // Read by place: the paragraph count is unchanged by every break,
+        // and a generated text may hold the same words twice.
+        guard s.epoch == startEpoch + (merged ? 1 : 0), p + 1 < s.doc.paragraphs.count,
+              s.doc.paragraphs[p].text == "Inserted.", s.doc.paragraphs[p + 1].text == original.text else { return }
+        let k = p + 1
+        if s.doc.paragraphs[k].id != original.id || s.doc.paragraphs[k - 1].id == original.id {
+            s.problem = "brokenRun@\(kind.rawValue): the old words \(original.text.debugDescription) lost id \(original.id) to the typed line"
+            return
+        }
+        s.count("brokenRun kept the old words' id")
     }
 }
 

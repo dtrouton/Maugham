@@ -657,6 +657,7 @@ extension ParagraphEditIdentityTests {
         // One run fewer than the limit, then insertions that each land
         // between two pre-burst characters, so no two runs merge.
         r.memory.burst?.typed = (0..<(limit - 1)).map { (2 * $0 + 1)..<(2 * $0 + 2) }
+        r.memory.burst?.ages = [Int](repeating: 1, count: limit - 1)
         XCTAssertNoThrow(try r.edit((2 * limit + 1)..<(2 * limit + 1), "x").get())
         XCTAssertNoThrow(try r.edit((2 * limit + 3)..<(2 * limit + 3), "x").get())
         XCTAssertEqual(r.memory.burst?.overflowed, true)

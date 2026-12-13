@@ -1564,8 +1564,9 @@ public final class Document {
         // unconsumed edits describe another text. The one choke point for
         // them all; an unchanged render keeps both.
         let changedOutsideTheDoor = rendered != displayText || sequence != _identityBaselineOrder
+        let oldText = displayText
         displayText = rendered
-        if changedOutsideTheDoor { noteTextChangedOutsideTheDoor() }
+        if changedOutsideTheDoor { noteTextChangedOutsideTheDoor(from: oldText, oldOrder: _identityBaselineOrder) }
     }
 
     /// The opId of the newest op this Document has folded — the basis a stamped

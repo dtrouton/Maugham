@@ -8,9 +8,11 @@ import AppKit
 enum EditIdentityNote: Equatable {
     /// The next delivery starts a new undo step in AppKit's undo manager.
     case undoGroupBoundary
-    /// The next delivery begins a typing run (the door's burst).
+    /// The next delivery begins a typing run: the door's burst carries on
+    /// if one runs over this text, else starts (`Memory.noteTypingResumed`).
     case typingRunStarted
-    /// The next delivery is not typing: the run is over.
+    /// The next delivery is not typing: the run is over. The door's burst
+    /// outlives it (what was typed stays typed).
     case typingRunEnded
     /// The caret moved away from where the last edit left it.
     case caretLeft

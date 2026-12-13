@@ -17048,10 +17048,16 @@ extension TripwireGrepTests {
         let doc = Self.identityDoorCode(try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift")))
         XCTAssertEqual(Self.displayTextWrites(doc), 3, "displayText is written by setFullText, "
             + "recomputeDisplayText() and the husk; a fourth write replaces the page without telling the identity door")
-        for function in ["internal func recomputeDisplayText() {", "private func huskInMemoryState() {"] {
+        // The render reseeds carrying the burst from the page it replaces
+        // (I2); the husk plainly.
+        for (function, call) in [
+            ("internal func recomputeDisplayText() {",
+             "noteTextChangedOutsideTheDoor(from: oldText, oldOrder: _identityBaselineOrder)"),
+            ("private func huskInMemoryState() {", "noteTextChangedOutsideTheDoor()"),
+        ] {
             let start = try XCTUnwrap(doc.range(of: function), function)
             let end = try XCTUnwrap(doc.range(of: "\n    }\n", range: start.upperBound..<doc.endIndex))
-            XCTAssertTrue(doc[start.lowerBound..<end.upperBound].contains("noteTextChangedOutsideTheDoor()"),
+            XCTAssertTrue(doc[start.lowerBound..<end.upperBound].contains(call),
                           "\(function) replaces the page, so it reseeds the identity door")
         }
     }

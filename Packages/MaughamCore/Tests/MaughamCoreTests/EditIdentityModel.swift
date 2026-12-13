@@ -58,8 +58,10 @@ import Foundation
 ///    redo restores on the same terms; otherwise `.staleBaseline`. An ordinary
 ///    delivery clears redo. Slots are that state's ids (`.returned` for ids
 ///    not in `before`); a before id gone is absorbed into the paragraph its
-///    units now stand in; there are no splits; an undo or redo ends the
-///    burst. A delivery mixing undo or redo with other acts is
+///    units now stand in; there are no splits. An undo or redo is judged
+///    with no burst; once it succeeds, a burst running over its text is
+///    moved through its edits (what it puts back is burst-typed: the
+///    whole-branch review's I2). A delivery mixing undo or redo with other acts is
 ///    `.unsupportedAct`. An undo or redo that puts a parked cut paragraph
 ///    (9) back on the page unparks it.
 /// 9. Cut. A delivery that is one `.cut(token:)` edit parks, under the
@@ -75,15 +77,26 @@ import Foundation
 ///    its first edit is a `.typing` or `.paste` insertion of text exactly at
 ///    that offset, the inserted units carry the id as a strong tag (unless it
 ///    is in `before`). `release` unparks it.
-/// 11. Burst. `noteBurstStart(text:)` marks every unit pre-burst; a unit
-///    inserted while the burst runs is burst-typed, and stays so through
-///    later deliveries until `noteBurstEnd`. A burst-typed unit's tag is
-///    weak; an inherited tag (3) is weak while a burst runs. DECIDED: the
-///    lead's "burst-typed ones have none" holds for the split decision only:
-///    a weak tag still lets a paragraph made only of burst text keep its id
-///    from keystroke to keystroke (b3 typed in one burst), and gives way only
-///    to a paragraph holding the same id's pre-burst units (b4).
-/// 12. A failed delivery and `reseed` forget all of 8–11; so does a delivery
+/// 11. Burst. `noteBurstStart(text:)` marks every unit pre-burst (age 0)
+///    and starts typing run 1; `noteTypingResumed(text:)` keeps a burst
+///    whose ages match the text's length and starts the next typing run,
+///    else starts a burst. A unit inserted while the burst runs is
+///    burst-typed with the age of the typing run under way, and stays so
+///    through later deliveries until `noteBurstEnd`. A burst-typed unit's
+///    tag is weak, of its age; an inherited tag (3) is weak, of the run's
+///    age, while a burst runs. Rules 2 and 5 then read: each paragraph
+///    takes the first id among its units that no earlier one took and that
+///    no other paragraph holds older units of (its oldest age the id's
+///    oldest anywhere); then, if none, the first among all its units no
+///    earlier one took. DECIDED: the lead's "burst-typed ones have none"
+///    holds for the split decision only: a weak tag still lets a paragraph
+///    made only of burst text keep its id from keystroke to keystroke (b3
+///    typed in one burst), and gives way only to a paragraph holding the
+///    same id's pre-burst units (b4), or ones typed in an older run (I2); a
+///    join keeps the upper paragraph whatever its words' age.
+/// 12. A failed delivery and `reseed` forget all of 8–11 (the carrying
+///    reseed keeps the burst ages of each unit in a paragraph whose
+///    id stands again with the very same text, at its new place); so does a delivery
 ///    whose text or ids are not the state the last one left (stricter than
 ///    `choose`, which sees only length, count and the last window; the
 ///    generator always reseeds, so the two never meet there).
@@ -126,7 +139,8 @@ struct EditIdentityModel {
     }
     struct Tag: Equatable {
         var id: String
-        var weak: Bool
+        /// 0: not typed in the burst; else the typing run it was typed in.
+        var age: Int
         /// The character stood in paragraph `id` before this delivery:
         /// only such characters show a join or a split.
         var original = false
@@ -136,7 +150,10 @@ struct EditIdentityModel {
     var redo: [State] = []
     var cuts: [(token: String, paragraphs: [(id: String, text: String)])] = []
     var held: (id: String, position: Int)?
-    var burstTyped: [Bool]?
+    /// Each unit's age in the burst (0 pre-burst), and the typing run now
+    /// under way.
+    var burstTyped: [Int]?
+    var burstGeneration = 1
     var nextSerial = 0
     /// The next delivery starts an undo group.
     var boundaryPending = true
@@ -180,8 +197,37 @@ struct EditIdentityModel {
     // MARK: - the memory's calls
 
     mutating func reseed() { self = EditIdentityModel() }
-    mutating func noteBurstStart(text: String) { burstTyped = [Bool](repeating: false, count: text.utf16.count) }
+    mutating func noteBurstStart(text: String) {
+        burstTyped = [Int](repeating: 0, count: text.utf16.count)
+        burstGeneration = 1
+    }
     mutating func noteBurstEnd() { burstTyped = nil }
+    mutating func noteTypingResumed(text: String) {
+        if let flags = burstTyped, flags.count == text.utf16.count { burstGeneration += 1; return }
+        noteBurstStart(text: text)
+    }
+    /// `reseed`, keeping the flags of units in paragraphs that stand again,
+    /// by id, word for word (rule 12).
+    mutating func reseed(carryingFrom oldText: String, oldIds: [String], to newText: String, newIds: [String],
+                         heldBlanks: Bool) {
+        var carried: [Int]?
+        let generation = burstGeneration
+        let old = Array(oldText.utf16), new = Array(newText.utf16)
+        if let flags = burstTyped, flags.count == old.count,
+           let oldRanges = Self.locate(ParagraphParser.parse(oldText, preservesHeldBlankLines: heldBlanks).map(\.text), in: old),
+           let newRanges = Self.locate(ParagraphParser.parse(newText, preservesHeldBlankLines: heldBlanks).map(\.text), in: new),
+           oldRanges.count == oldIds.count, newRanges.count == newIds.count {
+            var next = [Int](repeating: 0, count: new.count)
+            for (k, o) in oldRanges.enumerated() {
+                guard let j = newIds.firstIndex(of: oldIds[k]), Array(old[o]) == Array(new[newRanges[j]]) else { continue }
+                for (i, u) in o.enumerated() where flags[u] > 0 { next[newRanges[j].lowerBound + i] = flags[u] }
+            }
+            if next.contains(where: { $0 > 0 }) { carried = next }
+        }
+        reseed()
+        burstTyped = carried
+        if carried != nil { burstGeneration = generation }
+    }
     mutating func release() { held = nil }
     mutating func noteUndoGroupBoundary() { boundaryPending = true }
     private mutating func fresh(_ n: Int) -> [Int] {
@@ -228,10 +274,12 @@ struct EditIdentityModel {
                 : .failure(.noReport)
         }
         let undoing = edits.contains { $0.act == .undo }, redoing = edits.contains { $0.act == .redo }
+        var burstThroughTheUndo: [Int]?
         if undoing || redoing {
             guard !(undoing && redoing), edits.allSatisfy({ $0.act == (undoing ? .undo : .redo) }) else {
                 return .failure(.unsupportedAct)
             }
+            if let flags = burstTyped, flags.count == units.count { burstThroughTheUndo = flags }
             burstTyped = nil
         }
         if let flags = burstTyped, flags.count != units.count { burstTyped = nil }
@@ -257,14 +305,14 @@ struct EditIdentityModel {
 
         var tags = [Tag?](repeating: nil, count: units.count)
         for (k, r) in beforeRanges.enumerated() {
-            for u in r { tags[u] = Tag(id: before[k].id, weak: burstTyped?[u] ?? false, original: true) }
+            for u in r { tags[u] = Tag(id: before[k].id, age: burstTyped?[u] ?? 0, original: true) }
         }
         var flags = burstTyped
         for (k, edit) in edits.enumerated() {
             guard edit.range.lowerBound >= 0, edit.range.upperBound <= units.count,
                   edit.range.lowerBound <= edit.range.upperBound else { return .failure(.inconsistent) }
             let inserted = Array(edit.replacement.utf16)
-            let inherited = tags[edit.range].compactMap { $0 }.first.map { Tag(id: $0.id, weak: bursting) }
+            let inherited = tags[edit.range].compactMap { $0 }.first.map { Tag(id: $0.id, age: bursting ? burstGeneration : 0) }
             var insertedTags = [Tag?](repeating: inherited, count: inserted.count)
             if inherited != nil, !inserted.isEmpty {
                 // The replacement carries the replaced paragraph only as far
@@ -292,7 +340,7 @@ struct EditIdentityModel {
             if case .paste = edit.act { takesHeld = true }
             if k == 0, let parked, takesHeld, edit.range.isEmpty, edit.range.lowerBound == parked.position,
                !inserted.isEmpty, !inBefore.contains(parked.id) {
-                insertedTags = [Tag?](repeating: Tag(id: parked.id, weak: false), count: inserted.count)
+                insertedTags = [Tag?](repeating: Tag(id: parked.id, age: 0), count: inserted.count)
             }
             if case .paste(let token?) = edit.act, let i = cuts.firstIndex(where: { $0.token == token }) {
                 var pool = cuts.remove(at: i).paragraphs
@@ -303,7 +351,7 @@ struct EditIdentityModel {
                         guard let m = pool.firstIndex(where: { Array($0.text.utf16) == Array(text.utf16) }) else { continue }
                         let id = pool.remove(at: m).id
                         guard !inBefore.contains(id) else { continue }
-                        for u in r { insertedTags[u] = Tag(id: id, weak: false) }
+                        for u in r { insertedTags[u] = Tag(id: id, age: 0) }
                     }
                 }
             }
@@ -320,7 +368,7 @@ struct EditIdentityModel {
                     + [Bool](repeating: false, count: inserted.count - 1) + [touchedPlaces[e]])
             }
             tags.replaceSubrange(edit.range, with: insertedTags)
-            flags?.replaceSubrange(edit.range, with: [Bool](repeating: true, count: inserted.count))
+            flags?.replaceSubrange(edit.range, with: [Int](repeating: burstGeneration, count: inserted.count))
         }
         guard units == Array(afterText.utf16) else { return .failure(.inconsistent) }
         let afterTexts = ParagraphParser.parse(afterText, preservesHeldBlankLines: heldBlanks).map(\.text)
@@ -392,6 +440,12 @@ struct EditIdentityModel {
                 absorbed.append(.init(from: id, into: ids[j]))
             }
             trim()
+            if var carried = burstThroughTheUndo {
+                for edit in edits {
+                    carried.replaceSubrange(edit.range, with: [Int](repeating: burstGeneration, count: edit.replacement.utf16.count))
+                }
+                burstTyped = carried
+            }
             return .success(Outcome(slots: ids.map { inBefore.contains($0) ? .kept($0) : .returned($0) },
                                     absorbed: absorbed, split: []))
         }
@@ -409,27 +463,35 @@ struct EditIdentityModel {
             return leave(beforeIds, Outcome(slots: beforeIds.map { .kept($0) }, absorbed: [], split: []))
         }
 
-        var strong: [[String]] = [], all: [[String]] = [], witness: [[String]] = []
+        // Per paragraph, its tags in unit order. A paragraph claims the
+        // first id among its units no other paragraph holds older units
+        // of, then the first among all.
+        var tagged: [[Tag]] = [], witness: [[String]] = []
         for r in afterRanges {
-            var s: [String] = [], a: [String] = [], w: [String] = []
+            var t: [Tag] = [], w: [String] = []
             for u in r {
-                guard let t = tags[u] else { continue }
-                if !a.contains(t.id) { a.append(t.id) }
-                if !t.weak, !s.contains(t.id) { s.append(t.id) }
-                if t.original, Self.isWritten(units[u]), !w.contains(t.id) { w.append(t.id) }
+                guard let tag = tags[u] else { continue }
+                t.append(tag)
+                if tag.original, Self.isWritten(units[u]), !w.contains(tag.id) { w.append(tag.id) }
             }
-            strong.append(s)
-            all.append(a)
+            tagged.append(t)
             witness.append(w)
         }
 
+        // An id's oldest age in each paragraph, and in any.
+        func age(_ id: String, in j: Int) -> Int { tagged[j].filter { $0.id == id }.map(\.age).min()! }
+        func oldest(_ id: String) -> Int {
+            tagged.indices.compactMap { j in tagged[j].contains { $0.id == id } ? age(id, in: j) : nil }.min()!
+        }
         var taken = Set<String>()
         var owner = [String?](repeating: nil, count: afterRanges.count)
         for j in afterRanges.indices {
-            if let id = strong[j].first(where: { !taken.contains($0) }) { owner[j] = id; taken.insert(id) }
+            if let id = tagged[j].map(\.id).first(where: { !taken.contains($0) && age($0, in: j) == oldest($0) }) {
+                owner[j] = id; taken.insert(id)
+            }
         }
         for j in afterRanges.indices where owner[j] == nil {
-            if let id = all[j].first(where: { !taken.contains($0) }) { owner[j] = id; taken.insert(id) }
+            if let id = tagged[j].first(where: { !taken.contains($0.id) })?.id { owner[j] = id; taken.insert(id) }
         }
         let slots: [ParagraphEditIdentity.Slot] = owner.map { id in
             guard let id else { return .new }

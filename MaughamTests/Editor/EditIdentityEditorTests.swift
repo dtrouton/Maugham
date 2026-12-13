@@ -942,10 +942,13 @@ final class EditIdentityEditorTests: XCTestCase {
     }
 
     /// l4: A starts a typing run, B edits elsewhere at equal length, A
-    /// continues. B's report drops A's burst, and B's delivery reaches A by
-    /// `applyExternalText`, which ends A's run: A's next keystroke starts a
-    /// new one over the text as it now is, so no burst noted before B's edit
-    /// is ever used (the b4 shape, split across the two views).
+    /// continues. B's report drops A's burst (one view's stack at a time),
+    /// and B's delivery reaches A by `applyExternalText`, which ends A's
+    /// run: A's next keystroke starts a new one over the text as it now is,
+    /// so no burst noted before B's edit is ever used. **Owed to plan 2**:
+    /// the upper half keeps the id here, where one view (m1–m6, l4c) gives
+    /// it to the old words; two windows on one document typing into each
+    /// other is the one broken run plan 1 does not carry.
     func test_l4_aTypingRunDoesNotContinueAcrossTheOtherViewsEdit() async throws {
         let a = try await mount(Self.prose)
         let b = try a.mountSecondView()
@@ -960,17 +963,19 @@ final class EditIdentityEditorTests: XCTestCase {
         XCTAssertEqual(a.trace.filter { $0 == "note typingRunStarted" }.count, started + 1,
                        "A's run started again after B's edit")
         a.returnKey(); a.check(Self.five)
-        // Only "erted." is in the new run, so the split is judged as any
-        // split after a broken run is: the upper half keeps the id
-        // (l4c, one view, the same outcome).
+        // Only "erted." is in the new run, so the upper half keeps the id:
+        // today's behaviour, owed to plan 2 (l4c, one view, gives it to
+        // Charlie's words).
         a.returnKey(); a.check(["1", "2", "3", "new", "4", "5"])
         await b.tearDown()
         await a.tearDown()
     }
 
     /// l4c (control for l4): one view, a run broken by an edit that is not
-    /// typing (a word cut and pasted back elsewhere). The same split, the
-    /// same choice: the run that counts is the one since the break.
+    /// typing (a word cut and pasted back elsewhere). Since I2 the burst
+    /// outlives the break, so `Insert` and `erted.` both count as typed and
+    /// the typed line splits off as new; Charlie keeps its id. (Before I2:
+    /// `["1", "2", "3", "new", "4", "5"]`, the upper half keeping it.)
     func test_l4c_aBrokenRunInOneViewSplitsTheSameWay() async throws {
         let rig = try await mount(Self.prose)
         rig.caret(rig.startOf("Charlie"))
@@ -981,7 +986,145 @@ final class EditIdentityEditorTests: XCTestCase {
         rig.caret(back)
         rig.typeChecking("erted.", Self.five)
         rig.returnKey(); rig.check(Self.five)
-        rig.returnKey(); rig.check(["1", "2", "3", "new", "4", "5"])
+        rig.returnKey(); rig.check(["1", "2", "new", "3", "4", "5"])
+        await rig.tearDown()
+    }
+
+    // MARK: (m) a new line typed above a paragraph, the typing broken
+    // (whole-branch review I2)
+
+    /// A comment on Charlie, then `act` breaks the typing of a new line at
+    /// Charlie's start, then Return twice: Charlie's id, and the comment,
+    /// stay on Charlie's words; the typed line is the new paragraph.
+    private func typedLineAboveCharlie(_ act: (EditIdentityRig) async throws -> Void) async throws {
+        let rig = try await mount(Self.prose)
+        let charlie = rig.initialIds[2]
+        let note = try await rig.document.addAnnotation(kind: .comment, paragraphId: charlie, body: "on Charlie")
+        rig.caret(rig.startOf("Charlie"))
+        try await act(rig)
+        rig.caret(rig.startOf("Charlie"))
+        rig.returnKey(); rig.check(Self.five)
+        rig.returnKey(); rig.check(["1", "2", "new", "3", "4", "5"])
+        let comment = try XCTUnwrap(rig.document.annotations(filter: AnnotationFilter(statuses: nil)).first { $0.id == note })
+        XCTAssertEqual(comment.paragraphId, charlie, "the comment stays on Charlie")
+        XCTAssertEqual(rig.document.paragraphs[charlie].map(Deriver.visibleText), "Charlie nine ten eleven twelve.",
+                       "Charlie's id is on Charlie's words")
+        await rig.tearDown()
+    }
+
+    /// m1: a typo fixed by arrowing back mid-line.
+    func test_m1_aTypoFixedByArrowingBackMidLine() async throws {
+        try await typedLineAboveCharlie { rig in
+            rig.typeChecking("A new lien", Self.five)
+            rig.caret(rig.startOf("Charlie") - 2)
+            rig.backspace(); rig.check(Self.five)
+            rig.typeChecking("i", Self.five)
+            rig.caret(rig.startOf("Charlie"))
+            rig.typeChecking(" here.", Self.five)
+        }
+    }
+
+    /// m2: a paste inside the new line (a word copied from Delta).
+    func test_m2_aPasteInsideTheNewLine() async throws {
+        try await typedLineAboveCharlie { rig in
+            rig.typeChecking("A new ", Self.five)
+            let back = rig.textView.selectedRange().location
+            rig.select(rig.range(of: "thirteen"))
+            rig.copy()
+            rig.caret(back)
+            rig.paste(); rig.check(Self.five)
+            rig.typeChecking(" line.", Self.five)
+        }
+    }
+
+    /// m3: a click away (into Echo) and back.
+    func test_m3_aClickAwayAndBack() async throws {
+        try await typedLineAboveCharlie { rig in
+            rig.typeChecking("A new", Self.five)
+            let back = rig.textView.selectedRange().location
+            rig.caret(rig.endOf("sixteen."))
+            rig.caret(back)
+            rig.typeChecking(" line.", Self.five)
+        }
+    }
+
+    /// m3b: a click away with typing there, then back.
+    func test_m3b_aClickAwayTypingElsewhereAndBack() async throws {
+        try await typedLineAboveCharlie { rig in
+            rig.typeChecking("A new", Self.five)
+            rig.caret(rig.endOf("sixteen."))
+            rig.typeChecking(" More.", Self.five)
+            rig.caret(rig.startOf("Charlie"))
+            rig.typeChecking(" line.", Self.five)
+        }
+    }
+
+    /// m4: undo and redo of part of the new line, then typing on.
+    func test_m4_undoAndRedoOfPartOfTheNewLine() async throws {
+        try await typedLineAboveCharlie { rig in
+            rig.typeChecking("A new line", Self.five)
+            rig.undoOnce(); rig.check(Self.five)
+            rig.undoOnce(); rig.check(Self.five)
+            rig.redoOnce(); rig.check(Self.five)
+            rig.caret(rig.startOf("Charlie"))
+            rig.typeChecking("e.", Self.five)
+        }
+    }
+
+    /// m5: the buffer is written mid-line (the burst timer, ⌘S, a compiler
+    /// check): the writer cannot see it, so it changes nothing.
+    func test_m5_aFlushMidLine() async throws {
+        try await typedLineAboveCharlie { rig in
+            rig.typeChecking("A new", Self.five)
+            try await rig.document.flushBurstNow()
+            rig.typeChecking(" line.", Self.five)
+        }
+    }
+
+    /// m6: another device's edit to Echo merges in mid-line; the merged text
+    /// reaches the editor as SwiftUI brings it (`applyExternalText`).
+    func test_m6_anotherDevicesEditMergesInMidLine() async throws {
+        try await typedLineAboveCharlie { rig in
+            rig.typeChecking("A new", Self.five)
+            let echo = rig.initialIds[4]
+            let op = Op(opId: ULID.generate(), docId: rig.document.docId, at: Date(), device: "mac-b",
+                        session: "s", kind: .typingBurst,
+                        changes: [.init(paragraphId: echo, prior: "Echo fifteen sixteen.",
+                                        next: "Echo fifteen sixteen, from B.")],
+                        sequence: nil, provenance: nil)
+            try await OpLogStore(projectURL: rig.document.opStore.projectURL).append(op)
+            try await rig.document.handleExternalLogChange()
+            rig.showTheDocument()
+            XCTAssertTrue(rig.string.contains("from B."), "premise: B's edit merged")
+            rig.caret(rig.startOf("Charlie"))
+            rig.typeChecking(" line.", Self.five)
+        }
+    }
+
+    /// m7: a paragraph typed earlier in the session, then, after a click
+    /// away and back, a line typed at its start and split off. The burst
+    /// outlives both runs, so the earlier paragraph's characters are typed
+    /// too; the older run is its words (`Memory.Burst.ages`), and its id
+    /// and comment stay on them.
+    func test_m7_aLineTypedAboveAParagraphTypedEarlierInTheSession() async throws {
+        let rig = try await mount(Self.prose)
+        rig.caret(rig.endOf("sixteen."))
+        rig.returnKey(); rig.returnKey()
+        rig.typeChecking("Foxtrot words.", ["1", "2", "3", "4", "5", "new"])
+        let foxtrot = try XCTUnwrap(rig.ids.last)
+        let note = try await rig.document.addAnnotation(kind: .comment, paragraphId: foxtrot, body: "on Foxtrot")
+        rig.caret(rig.startOf("Alpha"))
+        rig.caret(rig.startOf("Foxtrot"))
+        rig.typeChecking("Above.", ["1", "2", "3", "4", "5", "new"])
+        rig.returnKey(); rig.returnKey()
+        XCTAssertEqual(rig.ids.last, foxtrot, "Foxtrot keeps its id")
+        XCTAssertEqual(rig.ids.count, 7)
+        XCTAssertFalse(rig.initialIds.contains(rig.ids[5]), "the typed line is new")
+        XCTAssertNotEqual(rig.ids[5], foxtrot)
+        let comment = try XCTUnwrap(rig.document.annotations(filter: AnnotationFilter(statuses: nil)).first { $0.id == note })
+        XCTAssertEqual(comment.paragraphId, foxtrot, "the comment stays on Foxtrot")
+        XCTAssertEqual(rig.document.paragraphs[foxtrot].map(Deriver.visibleText), "Foxtrot words.")
+        XCTAssertEqual(rig.fallbacks, [:])
         await rig.tearDown()
     }
 
@@ -1161,18 +1304,54 @@ final class EditIdentityEditorTests: XCTestCase {
         await rig.tearDown()
     }
 
-    /// **A burst noted, then an equal-length change outside the door**: the
-    /// render reseeds the memory (it is not blank: blankness is the
-    /// memory's own), so the next delivery's split does not read the stale
-    /// burst. With it, `Inserted.` would count as typed in the burst and
-    /// split off as the new paragraph (b4's answer); without it the stated
-    /// convention holds, and the leading half keeps. Driven through the
-    /// Document's own door, as the editor drives it.
+    /// **A burst noted, then an equal-length change outside the door to
+    /// the paragraph holding the typed run**: the render reseeds the memory
+    /// and the run, in a paragraph the change touched, is not carried
+    /// (`Memory.reseed(_:carryingTypedRunsFrom:…)`), so the next delivery's
+    /// split does not read the stale burst. With it, `Inserted.` would
+    /// count as typed and split off as the new paragraph (b4's answer);
+    /// without it the stated convention holds, and the leading half keeps.
+    /// Driven through the Document's own door, as the editor drives it.
+    /// (Before I2 any outside change dropped the burst; this pins the half
+    /// of that guarantee the carry keeps.)
     func test_aBurstNotedBeforeAnEqualLengthOutsideChangeIsNotUsed() async throws {
         let rig = try await mount(Self.prose)
         let document = rig.document
+        let at = try notedBurstAtCharlie(rig)
+        // Charlie's own paragraph changes outside the door, keeping the
+        // page's length, the paragraph count and the window the choice
+        // re-split (2–4), so nothing but the reseed can tell the memory it
+        // is stale.
+        let length = (document.displayText as NSString).length
+        document.setParagraph(id: rig.initialIds[2], text: "Inserted.Charlie nine ten eleven twelvf.")
+        XCTAssertEqual((document.displayText as NSString).length, length)
+        XCTAssertTrue(document._identityMemory.isBlank, "the render reseeded the memory, carrying no run")
+        returnTwiceAfterInserted(rig, at: at)
+        XCTAssertEqual(rig.choice, ["1", "2", "3", "+", "4", "5"], "the leading half keeps: no stale burst")
+        XCTAssertEqual(rig.fallbacks, [:])
+        await rig.tearDown()
+    }
+
+    /// The control (I2): the same, the outside change in another paragraph
+    /// (Echo). The run's paragraph stands word for word, so the run is
+    /// carried to its place and `Inserted.` splits off as new (b4's answer).
+    func test_aBurstNotedBeforeAnOutsideChangeElsewhereIsCarried() async throws {
+        let rig = try await mount(Self.prose)
+        let document = rig.document
+        let at = try notedBurstAtCharlie(rig)
+        document.setParagraph(id: rig.initialIds[4], text: "Echo fifteen sixteen, longer now.")
+        XCTAssertTrue(document._identityMemory.hasBurst, "the run is carried")
+        returnTwiceAfterInserted(rig, at: at)
+        XCTAssertEqual(rig.choice, ["1", "2", "+", "3", "4", "5"], "the typed line is new")
+        XCTAssertEqual(rig.fallbacks, [:])
+        await rig.tearDown()
+    }
+
+    /// The editor's typing run, through the door: `Inserted.` typed at
+    /// Charlie's start. Returns where it was typed.
+    private func notedBurstAtCharlie(_ rig: EditIdentityRig) throws -> Int {
+        let document = rig.document
         XCTAssertTrue(document._identityMemory.isBlank)
-        // The editor's typing run: `Inserted.` typed at Charlie's start.
         document.noteEditIdentity(.typingRunStarted)
         let at = (document.displayText as NSString).range(of: "Charlie").location
         document.recordCommittedEdit(CommittedEdit(range: at..<at, replacement: "Inserted.", act: .typing))
@@ -1180,22 +1359,17 @@ final class EditIdentityEditorTests: XCTestCase {
             in: NSRange(location: at, length: 0), with: "Inserted."))
         XCTAssertEqual(rig.choice, Self.five)
         XCTAssertFalse(document._identityMemory.isBlank, "the burst and the choice are held")
-        // Paragraph 5 changes outside the door, keeping the page's length,
-        // the paragraph count and the window the choice re-split (2–4), so
-        // nothing but the reseed can tell the memory it is stale.
-        let length = (document.displayText as NSString).length
-        document.setParagraph(id: rig.initialIds[4], text: "Echo fifteen sixteem.")
-        XCTAssertEqual((document.displayText as NSString).length, length)
-        XCTAssertTrue(document._identityMemory.isBlank, "the render reseeded the memory")
-        // The next delivery: Return twice after `Inserted.`.
+        return at
+    }
+
+    /// The next delivery: Return twice after `Inserted.`.
+    private func returnTwiceAfterInserted(_ rig: EditIdentityRig, at: Int) {
+        let document = rig.document
         let split = at + 9
         document.recordCommittedEdit(CommittedEdit(range: split..<split, replacement: "\n", act: .typing))
         document.recordCommittedEdit(CommittedEdit(range: split + 1..<split + 1, replacement: "\n", act: .typing))
         document.setFullText((document.displayText as NSString).replacingCharacters(
             in: NSRange(location: split, length: 0), with: "\n\n"))
-        XCTAssertEqual(rig.choice, ["1", "2", "3", "+", "4", "5"], "the leading half keeps: no stale burst")
-        XCTAssertEqual(rig.fallbacks, [:])
-        await rig.tearDown()
     }
 
     /// Review Focus 2: an external apply that keeps the undo stack leaves a

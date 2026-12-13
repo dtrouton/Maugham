@@ -117,11 +117,14 @@ public enum ParagraphEditIdentity {
     /// fallback); cut markers at most `cutLimit` tokens and `cutUnitLimit`
     /// units of paragraph text (oldest dropped: its paste is a copy); a burst
     /// tracks at most `burstRangeLimit` typed runs, past which every delivery
-    /// of that burst falls back with `.staleBaseline` until `noteBurstEnd()`
-    /// or `reseed`.
+    /// of that burst falls back with `.staleBaseline` until `noteBurstEnd()`,
+    /// `reseed`, or a new burst (`noteBurstStart`, or the next
+    /// `noteTypingResumed`, which never keeps an overflowed one).
     ///
     /// Every fact below is dropped by `reseed` and by a `choose` that fails
-    /// (the caller then reseeds from the fallback's answer). A merge or
+    /// (the caller then reseeds from the fallback's answer), but for the
+    /// burst's typed runs in paragraphs an outside change left word for
+    /// word, which `reseed(_:carryingTypedRunsFrom:…)` keeps. A merge or
     /// `applyExternalText` changes the text outside the door, so the caller
     /// MUST reseed after it. If it forgets, the next `choose` notices only a
     /// change of length or paragraph count, or one touching the window the
@@ -263,44 +266,70 @@ public enum ParagraphEditIdentity {
         /// as UTF-16 ranges of the current text, kept sorted and merged and
         /// moved through every edit (a run before an edit stays, after it
         /// shifts by the edit's length change, inside it is cut away; the
-        /// edit's own insertion is added). Characters in a run still belong
+        /// edit's own insertion is added), an undo's or redo's too (what it
+        /// puts back counts as typed). Characters in a run still belong
         /// to their paragraph, but weakly: a paragraph holding a paragraph's
         /// pre-burst characters takes its id before one holding only
         /// characters typed in the burst (b4). Created by
-        /// `noteBurstStart(text:)`. Ended by `noteBurstEnd()` (Task 4 calls
-        /// it at the settle), by an undo or redo delivery, by a text whose
-        /// length no longer matches (`length`), by `reseed` and by a failed
-        /// `choose`.
+        /// `noteBurstStart(text:)`, or by `noteTypingResumed(text:)` where
+        /// none is running. Kept across typing runs, non-typing deliveries,
+        /// undo and redo, caret moves and flushes (the whole-branch review's
+        /// I2: a broken run must not forget what was typed). Ended by
+        /// `noteBurstEnd()`, by a text whose length no longer matches
+        /// (`length`), by `reseed` (which `reseed(_:carryingTypedRunsFrom:…)`
+        /// follows by carrying the runs in paragraphs the outside change left
+        /// alone), by `forgetTheEditorsStack`, by a failed `choose`, and,
+        /// once past `burstRangeLimit` runs, by the next
+        /// `noteTypingResumed(text:)`.
+        ///
+        /// Each run carries its **age**, the typing run it was typed in
+        /// (`generation` then: 1 at the start, one more at every
+        /// `noteTypingResumed` that keeps the burst), so that of two
+        /// paragraphs holding only typed characters of one id, the one
+        /// holding the oldest takes it: a line typed earlier in the burst is
+        /// the paragraph's words, the line typed above it later the new one.
         struct Burst: Sendable {
             var typed: [Range<Int>]
+            /// Each run's age, parallel to `typed`.
+            var ages: [Int]
             var length: Int
             var overflowed = false
+            var generation = 1
+
+            init(typed: [Range<Int>], ages: [Int], length: Int, generation: Int = 1) {
+                self.typed = typed
+                self.ages = ages
+                self.length = length
+                self.generation = generation
+            }
 
             mutating func apply(_ range: Range<Int>, insertedCount n: Int) {
                 let l = range.lowerBound, e = range.upperBound, delta = n - range.count
-                var next: [Range<Int>] = []
+                var next: [(Range<Int>, Int)] = []
                 next.reserveCapacity(typed.count + 1)
-                for r in typed {
-                    if r.upperBound <= l { next.append(r); continue }
-                    if r.lowerBound >= e { next.append((r.lowerBound + delta)..<(r.upperBound + delta)); continue }
-                    if r.lowerBound < l { next.append(r.lowerBound..<l) }
-                    if r.upperBound > e { next.append((e + delta)..<(r.upperBound + delta)) }
+                for (r, age) in zip(typed, ages) {
+                    if r.upperBound <= l { next.append((r, age)); continue }
+                    if r.lowerBound >= e { next.append(((r.lowerBound + delta)..<(r.upperBound + delta), age)); continue }
+                    if r.lowerBound < l { next.append((r.lowerBound..<l, age)) }
+                    if r.upperBound > e { next.append(((e + delta)..<(r.upperBound + delta), age)) }
                 }
                 if n > 0 {
                     // Still sorted: every run kept lies before `l` or after
                     // the insertion.
-                    let at = next.firstIndex { $0.lowerBound >= l } ?? next.count
-                    next.insert(l..<(l + n), at: at)
+                    let at = next.firstIndex { $0.0.lowerBound >= l } ?? next.count
+                    next.insert((l..<(l + n), generation), at: at)
                 }
-                var merged: [Range<Int>] = []
-                for r in next {
-                    if let last = merged.last, r.lowerBound <= last.upperBound {
-                        merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
+                var mergedRuns: [Range<Int>] = [], mergedAges: [Int] = []
+                for (r, age) in next {
+                    if let last = mergedRuns.last, mergedAges.last == age, r.lowerBound <= last.upperBound {
+                        mergedRuns[mergedRuns.count - 1] = last.lowerBound..<max(last.upperBound, r.upperBound)
                     } else {
-                        merged.append(r)
+                        mergedRuns.append(r)
+                        mergedAges.append(age)
                     }
                 }
-                typed = merged
+                typed = mergedRuns
+                ages = mergedAges
             }
         }
         var burst: Burst?
@@ -359,12 +388,78 @@ public enum ParagraphEditIdentity {
         /// Marks every character of `text` (the text before the burst's
         /// first edit) as pre-burst. Restarts a burst already running.
         public mutating func noteBurstStart(text: String) {
-            burst = Burst(typed: [], length: text.utf16.count)
+            burst = Burst(typed: [], ages: [], length: text.utf16.count)
         }
 
-        /// Ends the burst record (the settle).
+        /// **Typing resumes** (the editor's `typingRunStarted`): keeps a
+        /// burst already running over a text of `text`'s length, so the runs
+        /// typed before a typo fix, a paste, a click away or an undo still
+        /// count as typed, and what is typed now is younger (`Burst.ages`);
+        /// otherwise (none running, a text of another length, or a burst
+        /// past `burstRangeLimit`) starts one over `text`.
+        public mutating func noteTypingResumed(text: String) {
+            if var running = burst, !running.overflowed, running.length == text.utf16.count {
+                running.generation += 1
+                burst = running
+                return
+            }
+            noteBurstStart(text: text)
+        }
+
+        /// Whether a burst is running (the carrying reseed is asked only
+        /// then).
+        public var hasBurst: Bool { burst != nil }
+
+        /// Ends the burst record.
         public mutating func noteBurstEnd() {
             burst = nil
+        }
+
+        /// **`reseed`, carrying the burst** through a page change that did
+        /// not come through the door (a merge, a restore, an accept): each
+        /// typed run inside a paragraph whose id stands in `newIds` with
+        /// exactly the same text is moved to that paragraph's new place;
+        /// runs in a paragraph the change touched, gone, or in the blank
+        /// lines between paragraphs are dropped (none left: no burst).
+        /// `oldText` / `oldIds` are the
+        /// page the burst was measured on (its `length` must be `oldText`'s,
+        /// and the parse must give one paragraph per id); otherwise, or with
+        /// no burst, or one past `burstRangeLimit`, it is a plain `reseed`.
+        /// O(text) for the two parses; asked only where a burst is running.
+        public mutating func reseed(
+            _ paragraphs: [Paragraph], carryingTypedRunsFrom oldText: String, oldIds: [String],
+            to newText: String, newIds: [String], preservesHeldBlankLines heldBlanks: Bool
+        ) {
+            let carried = burst.flatMap { b in
+                Self.carry(b, from: Array(oldText.utf16), oldIds, to: Array(newText.utf16), newIds, heldBlanks)
+            }
+            reseed(paragraphs)
+            burst = carried
+        }
+
+        private static func carry(_ b: Burst, from old: [UInt16], _ oldIds: [String],
+                                  to new: [UInt16], _ newIds: [String], _ heldBlanks: Bool) -> Burst? {
+            guard !b.overflowed, b.length == old.count else { return nil }
+            let oldSpans = ParagraphSpans.spans(old, in: 0..<old.count, preservesHeldBlankLines: heldBlanks,
+                                                makingText: false)
+            let newSpans = ParagraphSpans.spans(new, in: 0..<new.count, preservesHeldBlankLines: heldBlanks,
+                                                makingText: false)
+            guard oldSpans.count == oldIds.count, newSpans.count == newIds.count else { return nil }
+            var placed: [String: Range<Int>] = [:]
+            for (id, span) in zip(newIds, newSpans) { placed[id] = span.range }
+            var runs: [(Range<Int>, Int)] = []
+            for (id, span) in zip(oldIds, oldSpans) {
+                let o = span.range
+                guard let n = placed[id], n.count == o.count,
+                      old[o].elementsEqual(new[n]) else { continue }
+                for (r, age) in zip(b.typed, b.ages) where r.lowerBound < o.upperBound && r.upperBound > o.lowerBound {
+                    let lo = max(r.lowerBound, o.lowerBound), hi = min(r.upperBound, o.upperBound)
+                    runs.append(((lo - o.lowerBound + n.lowerBound)..<(hi - o.lowerBound + n.lowerBound), age))
+                }
+            }
+            guard !runs.isEmpty else { return nil }
+            runs.sort { $0.0.lowerBound < $1.0.lowerBound }
+            return Burst(typed: runs.map(\.0), ages: runs.map(\.1), length: new.count, generation: b.generation)
         }
 
         /// Says the next delivery starts a new undo group. Task 4's door
@@ -633,16 +728,17 @@ public enum ParagraphEditIdentity {
 
     /// A unit's owner: `code` >= 0 is an index into `before`; <= -2 an id
     /// that is not in `before` (`foreign[-2 - code]`: a held line or a cut
-    /// coming back); -1 none. `weak` marks characters typed in the burst.
+    /// coming back); -1 none. `age` is 0 for a character not typed in the
+    /// burst, else the typing run it was typed in (`Memory.Burst.ages`).
     /// `original` marks a character that stood in that paragraph before
     /// this delivery (not one a replacement inherited, a held line took or
     /// a cut brought back): only these, and of them only written ones
     /// (`isWritten`), witness a join or a split.
     private struct Tag {
         var code: Int32
-        var weak: Bool
+        var age: Int32
         var original = false
-        static let none = Tag(code: -1, weak: false)
+        static let none = Tag(code: -1, age: 0)
     }
 
     private static func chooseAndRemember(before: [Paragraph], beforeText: String, edits: [CommittedEdit],
@@ -667,14 +763,19 @@ public enum ParagraphEditIdentity {
 
         let undoing = edits.contains { $0.act == .undo }
         let redoing = edits.contains { $0.act == .redo }
+        // An undo or redo is judged with no burst, and moves the burst it
+        // met through its edits once it is chosen (`undoOrRedo`): what it
+        // takes back of the typed runs goes, what it puts back counts as
+        // typed (the whole-branch review's I2).
+        var burstThroughTheUndo: Memory.Burst?
         if undoing || redoing {
             let act: CommittedEdit.Act = undoing ? .undo : .redo
             guard !(undoing && redoing), edits.allSatisfy({ $0.act == act }) else { return .failure(.unsupportedAct) }
+            if let burst = memory.burst, burst.length == old.count, !burst.overflowed { burstThroughTheUndo = burst }
             memory.burst = nil
         }
         if let burst = memory.burst, burst.length != old.count { memory.burst = nil }
         if memory.burst?.overflowed == true { return .failure(.staleBaseline) }
-        let bursting = memory.burst != nil
 
         var foreign: [String] = []
         func foreignCode(_ id: String) -> Int32 {
@@ -692,7 +793,9 @@ public enum ParagraphEditIdentity {
         // Rule 0: compose the edits in order inside one dirty region, never
         // copying the text outside it. The region is `old[bLo..<bHi]`
         // replaced by `region`; `regionTags` carries each unit's owner.
-        let owner = TagReader(spans: spans, typed: memory.burst?.typed ?? [])
+        let owner = TagReader(spans: spans, typed: memory.burst?.typed ?? [], ages: memory.burst?.ages ?? [])
+        // The age of what this delivery types (0: no burst).
+        let typingAge = Int32(memory.burst?.generation ?? 0)
         var bLo = 0, bHi = 0, started = false
         var region: [UInt16] = [], regionTags: [Tag] = []
         var takenCuts: [(token: String, paragraphs: [Paragraph])] = []
@@ -715,7 +818,7 @@ public enum ParagraphEditIdentity {
             }
             let a = l - bLo, b = e - bLo
             let inserted = Array(edit.replacement.utf16)
-            let inherited = regionTags[a..<b].first { $0.code != -1 }.map { Tag(code: $0.code, weak: bursting) } ?? .none
+            let inherited = regionTags[a..<b].first { $0.code != -1 }.map { Tag(code: $0.code, age: typingAge) } ?? .none
             var insertedTags = [Tag](repeating: inherited, count: inserted.count)
             if inherited.code != -1 {
                 // Whether the edit began inside a paragraph is read on the
@@ -747,7 +850,7 @@ public enum ParagraphEditIdentity {
             }
             if k == 0, let h = heldLine, edit.range.isEmpty, l == h.position, !inserted.isEmpty,
                edit.act.mayTakeAHeldLine, !inBefore(h.id) {
-                insertedTags = [Tag](repeating: Tag(code: foreignCode(h.id), weak: false), count: inserted.count)
+                insertedTags = [Tag](repeating: Tag(code: foreignCode(h.id), age: 0), count: inserted.count)
             }
             if case .paste(let token?) = edit.act, var pool = memory.takeCut(token) {
                 takenCuts.append((token, pool))
@@ -756,7 +859,7 @@ public enum ParagraphEditIdentity {
                     let id = pool.remove(at: m).id
                     guard !inBefore(id) else { continue }
                     let code = foreignCode(id)
-                    for u in piece.range { insertedTags[u] = Tag(code: code, weak: false) }
+                    for u in piece.range { insertedTags[u] = Tag(code: code, age: 0) }
                 }
             }
             region.replaceSubrange(a..<b, with: inserted)
@@ -799,27 +902,36 @@ public enum ParagraphEditIdentity {
         // `witnessed`: the owners whose own written characters (not
         // inherited ones, and not whitespace or line breaks) stand in it, which alone report a join into it or a split from
         // it, in order (`witnessOrdered`).
-        var strongOrdered: [[Int32]] = [], allOrdered: [[Int32]] = []
+        // `ordered`: its owners in unit order; `youngest`: each owner's
+        // oldest unit's age in it; `oldest`: each owner's oldest age in any.
+        var ordered: [[Int32]] = [], youngest: [[Int32: Int32]] = [], oldest: [Int32: Int32] = [:]
         var witnessOrdered: [[Int32]] = [], witnessed: [Set<Int32>] = []
         for piece in pieces {
-            var strong: [Int32] = [], all: [Int32] = [], witness: [Int32] = []
-            var seenStrong = Set<Int32>(), seenAll = Set<Int32>(), seenWitness = Set<Int32>()
+            var all: [Int32] = [], ages: [Int32: Int32] = [:], witness: [Int32] = []
+            var seenWitness = Set<Int32>()
             for u in piece.range where windowTags[u].code != -1 {
                 let t = windowTags[u]
-                if seenAll.insert(t.code).inserted { all.append(t.code) }
-                if !t.weak, seenStrong.insert(t.code).inserted { strong.append(t.code) }
+                if let a = ages[t.code] { ages[t.code] = min(a, t.age) } else { ages[t.code] = t.age; all.append(t.code) }
                 if t.original, isWritten(window[u]), seenWitness.insert(t.code).inserted { witness.append(t.code) }
             }
-            strongOrdered.append(strong)
-            allOrdered.append(all)
+            for (code, age) in ages { oldest[code] = min(oldest[code] ?? age, age) }
+            ordered.append(all)
+            youngest.append(ages)
             witnessOrdered.append(witness)
             witnessed.append(seenWitness)
         }
 
         if undoing || redoing {
-            return undoOrRedo(undoing: undoing, before: before, old: old, edit: (bLo, bHi - bLo, region),
-                              pieces: pieces.count, prefix: prefix, suffix: suffix, windowIndices: windowIndices,
-                              witnessed: witnessed, newCount: new.count, window: (lo, window), memory: &memory)
+            let result = undoOrRedo(undoing: undoing, before: before, old: old, edit: (bLo, bHi - bLo, region),
+                                    pieces: pieces.count, prefix: prefix, suffix: suffix, windowIndices: windowIndices,
+                                    witnessed: witnessed, newCount: new.count, window: (lo, window), memory: &memory)
+            if case .success = result, var burst = burstThroughTheUndo {
+                for edit in edits { burst.apply(edit.range, insertedCount: edit.replacement.utf16.count) }
+                burst.length = new.count
+                if burst.typed.count > Memory.burstRangeLimit { burst.overflowed = true }
+                memory.burst = burst
+            }
+            return result
         }
 
         let record = Memory.Record(textLo: bLo, removedUnits: Array(old[bLo..<bHi]), insertedUnitCount: region.count,
@@ -846,20 +958,23 @@ public enum ParagraphEditIdentity {
         }
 
         // Rules 2 and 5: each paragraph in the window takes the first owner
-        // among its pre-burst units that no earlier one took (the first half
-        // of a split, the upper paragraph of a join), then, if it has none,
-        // the first among all its units; one with nothing left is new.
+        // among its units that no earlier one took (the first half of a
+        // split, the upper paragraph of a join) and that no other paragraph
+        // holds older units of (pre-burst before typed, an older typing run
+        // before a younger: `Memory.Burst.ages`; b4, I2); then, if it has
+        // none, the first among all its units that no earlier one took; one
+        // with nothing left is new.
         func usable(_ code: Int32) -> Bool { code >= 0 || !inBefore(idOf(code)) }
         var taken = Set<Int32>()
         var claims = [Int32?](repeating: nil, count: pieces.count)
         for j in pieces.indices {
-            if let c = strongOrdered[j].first(where: { usable($0) && !taken.contains($0) }) {
+            if let c = ordered[j].first(where: { usable($0) && !taken.contains($0) && youngest[j][$0] == oldest[$0] }) {
                 claims[j] = c
                 taken.insert(c)
             }
         }
         for j in pieces.indices where claims[j] == nil {
-            if let c = allOrdered[j].first(where: { usable($0) && !taken.contains($0) }) {
+            if let c = ordered[j].first(where: { usable($0) && !taken.contains($0) }) {
                 claims[j] = c
                 taken.insert(c)
             }
@@ -1053,6 +1168,7 @@ public enum ParagraphEditIdentity {
     private struct TagReader {
         let spans: [ParagraphSpans.Span]
         let typed: [Range<Int>]
+        let ages: [Int]
 
         /// The first paragraph ending at or after `offset`.
         func firstEnding(atOrAfter offset: Int) -> Int? {
@@ -1101,7 +1217,7 @@ public enum ParagraphEditIdentity {
             var t = lo
             while t < typed.count, typed[t].lowerBound < r.upperBound {
                 for p in max(typed[t].lowerBound, r.lowerBound)..<min(typed[t].upperBound, r.upperBound) {
-                    out[p - r.lowerBound].weak = true
+                    out[p - r.lowerBound].age = Int32(ages[t])
                 }
                 t += 1
             }

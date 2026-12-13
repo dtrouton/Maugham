@@ -70,9 +70,17 @@ extension Document {
         case .undoGroupBoundary:
             _identityMemory.noteUndoGroupBoundary()
         case .typingRunStarted:
-            _identityMemory.noteBurstStart(text: displayText)
+            // A burst still running over this text carries on (a typo
+            // fixed by arrowing back, a paste, a click away, an undo:
+            // the whole-branch review's I2); only none, or one over
+            // another text, starts afresh.
+            _identityMemory.noteTypingResumed(text: displayText)
         case .typingRunEnded:
-            _identityMemory.noteBurstEnd()
+            // The burst outlives the run: what was typed stays typed until
+            // the page changes outside the door (`noteTextChangedOutsideTheDoor`,
+            // which carries it where the change left the words alone) or
+            // the stack changes hands.
+            break
         case .caretLeft:
             _identityMemory.release(reason: .caretLeft)
         case .unreportableEdit:
@@ -107,11 +115,25 @@ extension Document {
     /// on the order as it is now. `recomputeDisplayText()` calls it for every
     /// render that changed the page (load, merges and `takeIn`,
     /// `applyRestore`, the primitives, an accept), and the husk at `close()`.
-    func noteTextChangedOutsideTheDoor() {
+    ///
+    /// `oldText` / `oldOrder`, when given (`recomputeDisplayText`: the page
+    /// and order the door stood on before this render), carry the burst's
+    /// typed runs into the paragraphs the change left word for word
+    /// (`Memory.reseed(_:carryingTypedRunsFrom:…)`), so another device's
+    /// merge mid-typing does not forget what this writer typed (I2).
+    func noteTextChangedOutsideTheDoor(from oldText: String? = nil, oldOrder: [String]? = nil) {
         _recordedEdits = []
         _recordedEditsUnreportable = false
         lastIdentityOutcome = nil
-        reseedIdentityMemory(sequence.map { .init(id: $0, text: paragraphs[$0] ?? "") })
+        if let oldText, let oldOrder, _identityMemory.hasBurst {
+            _identityMemory.reseed(
+                sequence.map { .init(id: $0, text: paragraphs[$0] ?? "") },
+                carryingTypedRunsFrom: oldText, oldIds: oldOrder, to: displayText,
+                newIds: sequence.filter { paragraphs[$0] != nil },
+                preservesHeldBlankLines: DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines)
+        } else {
+            reseedIdentityMemory(sequence.map { .init(id: $0, text: paragraphs[$0] ?? "") })
+        }
         _identityBaselineOrder = sequence
     }
 
