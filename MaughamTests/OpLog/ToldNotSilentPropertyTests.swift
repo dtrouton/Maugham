@@ -148,7 +148,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// tearDown cost about 0.1 s of XCTest's own hand-over per test, 4 s of
     /// the suite's budget over its tests (measured 2026-12-13).
     override func setUp() {
-        startedAt = CFAbsoluteTimeGetCurrent()
+        startedAt = (CFAbsoluteTimeGetCurrent(), Self.processCPUSeconds())
         Document.checksKeptNoteMemoForTesting = true
         Document.keptNoteMemoChecksForTesting = 0
         Document.keptNoteMemoChecksHoldingRecordsForTesting = 0
@@ -159,36 +159,60 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(Document.keptNoteMemoMismatchesForTesting, [],
                        "a kept notes memo disagreed with a cold derive")
         Document.checksKeptNoteMemoForTesting = false
-        Self.timeTaken[name] = CFAbsoluteTimeGetCurrent() - startedAt
+        Self.timeTaken[name] = (CFAbsoluteTimeGetCurrent() - startedAt.wall,
+                                Self.processCPUSeconds() - startedAt.cpu)
     }
 
     // MARK: - The budget
 
     /// When this test started (`setUp`), and each test's time, setUp to
-    /// tearDown, in this process.
-    private var startedAt = 0.0
-    private static var timeTaken: [String: Double] = [:]
+    /// tearDown, in this process: wall clock and this process's CPU time.
+    /// Lifecycle: `startedAt` lives for one test; `timeTaken` for the
+    /// process, written by each tearDown and read once by the budget test.
+    private var startedAt = (wall: 0.0, cpu: 0.0)
+    private static var timeTaken: [String: (wall: Double, cpu: Double)] = [:]
+
+    /// This process's CPU time so far, in seconds.
+    private static func processCPUSeconds() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e9
+    }
 
     /// **The suite's time budget, asserted** (Denver, 2026-12-06: 24 s alone;
     /// plan 1 Task 10 made it an assertion). The sum of every other test's
     /// time in this class, asserted only where all of them ran in this
     /// process (a single test run alone asserts nothing). XCTest runs a
     /// class's tests in name order, so this one, `zz`, runs last.
+    ///
+    /// **CPU time, not the wall clock.** Alone, the two are close (the suite
+    /// waits on almost nothing), but inside the full gate the other workers
+    /// share the machine and the wall clock measured 25.5 s for a suite that
+    /// takes 14 s alone: a wall-clock budget would fail on the gate's load,
+    /// not on the suite's work. This process's CPU time is the suite's own.
+    /// The ruling's 24 s alone is held as CPU at the ratio measured alone
+    /// (`cpuBudget`).
     func test_zz_theSuiteFitsItsTimeBudget() throws {
         let others = Self.defaultTestSuite.testCaseCount - 1
         let ran = Self.timeTaken.filter { !$0.key.contains("test_zz_") }
         guard ran.count == others else {
             throw XCTSkip("\(ran.count) of the class's \(others) other tests ran here: the budget is asserted on a whole run")
         }
-        let total = ran.values.reduce(0, +)
+        let cpu = ran.values.map(\.cpu).reduce(0, +)
+        let wall = ran.values.map(\.wall).reduce(0, +)
         XCTAssertLessThanOrEqual(
-            total, Self.budget,
-            "the generated histories take \(String(format: "%.2f", total)) s against a \(Self.budget) s budget: "
-                + ran.sorted { $0.value > $1.value }.prefix(6).map { "\($0.key) \(String(format: "%.2f", $0.value))" }
-                .joined(separator: ", "))
+            cpu, Self.cpuBudget,
+            "the generated histories take \(String(format: "%.2f", cpu)) s of CPU (\(String(format: "%.2f", wall)) s wall) "
+                + "against \(Self.cpuBudget) s of CPU, the \(Self.budget) s budget alone: "
+                + ran.sorted { $0.value.cpu > $1.value.cpu }.prefix(6)
+                .map { "\($0.key) \(String(format: "%.2f", $0.value.cpu))" }.joined(separator: ", "))
     }
 
+    /// Denver's budget: the suite in 24 s, run alone, by the wall clock.
     static let budget = 24.0
+    /// The same budget in CPU seconds: alone, the suite measured 9.3 s of
+    /// CPU over 14.3 s of wall clock (2026-12-13), a ratio of 0.65, so 24 s
+    /// alone is about 15.6 s of CPU. Never raised to make room: lower the
+    /// histories per shape, or make the rig cheaper.
+    static let cpuBudget = 16.0
 
     // MARK: - The shapes
 

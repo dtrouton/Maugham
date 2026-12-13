@@ -34,6 +34,19 @@ As you type, Maugham quietly fixes things:
 
 The underlying file still contains the smart characters; nothing is lost on save.
 
+### Paragraphs keep who they are
+
+Maugham follows each paragraph by what you do to it, not by what its words look like, so its notes, to-dos, translation and history stay with it:
+
+- **Rewrite a paragraph** and it is still the same paragraph, even among identical lines: rewrite the fourth of six `CUT TO:` lines and all six keep their own notes.
+- **Press Return twice inside a paragraph** to split it: the first half stays the paragraph, the second half is new.
+- **Delete across the break between two paragraphs** to join them: the upper one stays the paragraph, and the lower one's notes are archived, as for a deleted paragraph.
+- **Cut a paragraph and paste it elsewhere** and it is the same paragraph, moved. Paste it a second time and the second is a copy. A paste with nothing selected is always a new paragraph; typing or pasting over a selection keeps the first paragraph you replaced.
+- **⌘Z after deleting a paragraph** brings it back as itself, with the notes the deletion put away open again, on your other devices too. ⇧⌘Z deletes it again.
+- **Replace All in Find in Project**, and renaming a page others link to, keep every paragraph too.
+
+A few edits can't be followed this way, so Maugham matches them by their words as it always did: dragging a paragraph within the window, or dragging it between two windows on the same chapter, and ⌘Z after your other device's changes arrived. Each such match is counted, never the words: **Project Settings ▸ Advanced** shows *Identity fallbacks: N*, then a line for each reason (for example *noReport: 3*). A few are expected. A count that climbs while you only type and undo means something isn't being followed and is worth reporting.
+
 ### Writing tables, footnotes, figures and citations
 
 The **Insert** menu puts report elements into the page you're writing. It works in a prose manuscript and is greyed out in a screenplay, in a chapter in read-through, while you read a translation, and anywhere the text isn't editable. With Brief, a research note or a field in the right column holding the cursor, the menu does nothing: click into the manuscript first. Each insert is one ⌘Z step. How these print is in [Publishing](publishing.md#tables-figures-footnotes-citations-and-cross-references).
