@@ -89,6 +89,9 @@ struct PulledUpView: View {
     @State private var coveredRegionTitle: String?
     /// The centre's details section, open or not, where there is no memory.
     @State private var detailsExpandedHere = false
+    /// A pulled-up research item's Details, open or not: this window's, shut
+    /// at first and kept across items (`InspectorResearchPanel.details`).
+    @State private var researchDetailsOpen = false
 
     // MARK: - The decisions, pure
 
@@ -600,7 +603,8 @@ struct PulledUpView: View {
         Self.researchInspector(id, showsPreview: showsPreview, readOnly: readOnly, store: store,
                                documentStore: documentStore, figureTree: figureTree,
                                editorControl: editorControl, readThrough: readThrough,
-                               window: window, figureGridPresence: figureGridPresence)
+                               window: window, figureGridPresence: figureGridPresence,
+                               researchDetails: $researchDetailsOpen)
     }
 
     /// **The pulled-up research item's inspector, as built** — a pure
@@ -610,7 +614,8 @@ struct PulledUpView: View {
         _ id: String, showsPreview: Bool, readOnly: Bool, store: ProjectStore,
         documentStore: DocumentStore, figureTree: BinderTreeSectionsState?,
         editorControl: EditorControl, readThrough: ReadThroughGate,
-        window: NSWindow?, figureGridPresence: FigureGridPresence
+        window: NSWindow?, figureGridPresence: FigureGridPresence,
+        researchDetails: Binding<Bool>? = nil
     ) -> ResearchSubjectInspector {
         ResearchSubjectInspector(
             store: store, itemID: id,
@@ -622,7 +627,8 @@ struct PulledUpView: View {
             shareIsReadOnly: editorControl.shareIsReadOnly, typography: editorControl.typography,
             window: window, presence: figureGridPresence,
             editsNotes: true,
-            researchRefusal: documentStore.researchTextRefusal(itemId: id, in: store))
+            researchRefusal: documentStore.researchTextRefusal(itemId: id, in: store),
+            details: researchDetails)
     }
 
     private func figureInspector(_ id: String) -> some View {

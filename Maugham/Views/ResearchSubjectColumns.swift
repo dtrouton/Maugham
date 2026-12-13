@@ -402,23 +402,33 @@ struct ResearchSubjectInspector: View {
     /// asked once by the mount: the second editor is locked under the
     /// centre's line.
     var researchRefusal: ResearchTextRefusal? = nil
+    /// Beside a preview, the panel folds to a Details row, open on this
+    /// binding (the window's); nil keeps a local one, shut at first.
+    var details: Binding<Bool>? = nil
+    @State private var detailsHere = false
+    /// The open Details' share of the column: the preview keeps the rest.
+    static let detailsShare: CGFloat = 0.4
     /// Whether the pulled-up note's editor is locked: read-only, or the posture.
     var locksTheNote: Bool { readOnly || researchRefusal != nil }
 
     var body: some View {
         if let itemID, let item = TreeWalk.find(id: itemID, in: store.manifest.research) {
             if showsPreview {
-                VStack(spacing: 0) {
-                    if let readThrough {
-                        ReadThroughLine(offer: readThrough.resumeOffer, window: window)
+                GeometryReader { geometry in
+                    VStack(spacing: 0) {
+                        if let readThrough {
+                            ReadThroughLine(offer: readThrough.resumeOffer, window: window)
+                        }
+                        preview(of: item)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Divider()
+                        InspectorResearchPanel(store: store, item: item, figureTree: figureTree,
+                                               figureWritesRefused: figureWritesRefused,
+                                               documentStore: documentStore, shareIsReadOnly: shareIsReadOnly,
+                                               readThrough: readThrough,
+                                               details: details ?? $detailsHere,
+                                               detailsMaxHeight: geometry.size.height * Self.detailsShare)
                     }
-                    preview(of: item)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Divider()
-                    InspectorResearchPanel(store: store, item: item, figureTree: figureTree,
-                                           figureWritesRefused: figureWritesRefused,
-                                           documentStore: documentStore, shareIsReadOnly: shareIsReadOnly,
-                                           readThrough: readThrough)
                 }
             } else {
                 InspectorResearchPanel(store: store, item: item, figureTree: figureTree,

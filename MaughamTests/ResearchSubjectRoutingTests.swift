@@ -720,8 +720,8 @@ final class ResearchSubjectRoutingTests: XCTestCase {
 
     // MARK: - Shared mounted assertions
 
-    /// The click put the note beside: the right column inspects it (its Title
-    /// field) and the centre holds no note editor. Then the explicit gesture
+    /// The click put the note beside: the right column shows it (its text in
+    /// the pulled-up view's editor) and the centre holds no note. Then the explicit gesture
     /// (`ClickRule`'s `.openInCentre`) opens it in the centre.
     private func assertTheNoteIsBesideThenInTheCentre(
         of mount: Mount, note: ResearchItem,
@@ -733,12 +733,12 @@ final class ResearchSubjectRoutingTests: XCTestCase {
                      "a click never hands the centre to research", file: file, line: line)
 
         await pumpUntil(deadline: 5) {
-            self.textFields(in: mount.window).contains { $0.stringValue == note.title }
+            self.textViews(in: mount.window).contains { $0.string.contains(Self.noteText) }
         }
         XCTAssertTrue(
-            textFields(in: mount.window).contains { $0.stringValue == note.title },
-            "the right column inspects it — InspectorResearchPanel's Title field "
-            + "carries the item's own title", file: file, line: line)
+            textViews(in: mount.window).contains { $0.string.contains(Self.noteText) },
+            "the right column shows it — the pulled-up view's second editor "
+            + "carries the note's own text (its Details start folded)", file: file, line: line)
 
         mount.probe.subject = ClickRule.resolve(
             .research(note.id), gesture: .openInCentre, current: mount.probe.subject,
@@ -1047,10 +1047,14 @@ private struct ResearchRoutingProbeView: View {
     @ViewBuilder
     private var right: some View {
         if let id = placement.inspectedItemID {
+            // As production builds it (`PulledUpView.researchInspector`): the
+            // note in its second editor, the Details folded beneath.
             ResearchSubjectInspector(store: store, itemID: id,
                                      showsPreview: placement.previewsInTheRightColumn,
+                                     documentStore: documentStore,
                                      readOnly: readThrough.refusesEdits(.research(id)),
-                                     readThrough: readThrough.refusal(.research(id)))
+                                     readThrough: readThrough.refusal(.research(id)),
+                                     editsNotes: true)
         } else if ProjectWindow.inspectorRoute(subject: probe.subject,
                                                projectType: store.manifest.type) == .canvas {
             RegionInspectorPane(model: canvasModel, pieces: [],
