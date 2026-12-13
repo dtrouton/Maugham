@@ -431,6 +431,27 @@ final class ReMintAliasTests: XCTestCase {
         }
     }
 
+    /// Whole-branch review I1 (recorded, not guessed, plan 1): a reused
+    /// anchor whose newer words the original's history does not yet hold
+    /// (the line that wrote "Alpha, more." has not arrived) is still the
+    /// original's own, its words not applied. This is the fold's rule as
+    /// released, kept: it is why Edit Anyway may not reuse a render
+    /// companion's ids (`Document.editAnywayUsesTheCompanion`) until a re-mint
+    /// can tell a companion's ids from a released reused anchor (the test
+    /// above: applying them would put a stale snapshot over newer words).
+    func test_aReusedAnchorAheadOfTheArrivedHistoryIsNotApplied() {
+        let ops = [original(),
+                   line(2, .bootstrap, device: "mac-b",
+                        changes: [("aaaa", "Alpha, more."), ("bbbb", "Bravo."), ("cccc", "Charlie.")],
+                        seq: ["aaaa", "bbbb", "cccc"], created: ["aaaa", "bbbb", "cccc"],
+                        rule: Op.wordsOnlyReMintRule)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo.", "Charlie."])
+            XCTAssertEqual(s.unmatchedCopies, [], "a reused anchor is the original's own: nothing said")
+        }
+    }
+
     /// The `.md` B copied was rendered ahead of A's log: one paragraph holds
     /// words no line holds yet. A 1:1 interior gap aliases by position, and
     /// so does the paragraph being typed at the end; A's later flush under

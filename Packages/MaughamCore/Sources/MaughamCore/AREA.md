@@ -16,7 +16,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity
 - `ReMintPlan.swift` — each re-mint aligned onto the original ids once, before the fold.
 - `Materializer.swift` — renders derived state back to anchored Markdown text.
 - `Bootstrap.swift` — first-open migration of a plain `.md` into an op log, minting the `¶id` anchors; idempotent.
-- `RenderIds.swift` — a clean render's ids, per device, for Edit Anyway.
+- `RenderIds.swift` — a clean render's ids, per device, unread (plan 2).
 - `DerivedManuscript.swift` — the one sanctioned read of a CLOSED document's content, derived from the op log (tripwire 20).
 - `DerivedManuscriptCache.swift` — per-project cache in front of `DerivedManuscript`, keyed by the doc's op-log file set.
 - `JSONLAppendStore.swift` — generic append-only JSONL file; with a `ChainPolicy` it chains, verifies and seals.

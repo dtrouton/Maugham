@@ -307,13 +307,19 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     }
 
     /// `editAnyway` with A's render companion beside the copy (recorded, not
-    /// guessed, plan 1 Task 9): B's Edit Anyway mints A's own ids, so the
-    /// history joins every paragraph by id, the twins included, and nothing
-    /// is matched by words: no note of any kind, and the net records nothing.
+    /// guessed, plan 1 Task 9). Edit Anyway does not use it (whole-branch
+    /// review I1, owed to plan 2): B mints fresh ids, and A's history reaches
+    /// B first as an older version of A's log file, without the line that
+    /// wrote the words A's companion names, then whole. Nothing leaves B's
+    /// page at the partial arrival, and the settled histories come out as
+    /// `editAnyway`'s do.
     func test_editAnywayWithCompanion_nothingLeavesThePage() async throws {
         let r = try await run(.editAnywayWithCompanion, histories: Self.histories)
         assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping, .twinsAtCopy, .twinsEqualAtMerge])
-        XCTAssertEqual(r.coverage[.companionUsed, default: 0], Self.histories, "every history used the companion whole")
+        XCTAssertEqual(r.coverage[.companionIgnored, default: 0], Self.histories,
+                       "every history had a companion naming the copy, and minted fresh beside it")
+        XCTAssertEqual(r.coverage[.historyArrivedWithoutItsNewestLine, default: 0], Self.histories,
+                       "every history's first arrival lacked A's newest line")
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
         XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
@@ -397,16 +403,17 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     /// Task 9 review I1: `editAnywayAhead`'s histories (its own seeds), with
     /// B pressing Edit Anyway over the copy and its companion, which leaves
-    /// each ahead paragraph unnamed (its words were pending on A). Every
-    /// named paragraph joins by id; each unnamed one is matched as before.
-    /// The same zeros as `editAnywayAhead`, and no ahead word lost, even
-    /// where B typed in an ahead paragraph.
+    /// each ahead paragraph unnamed (its words were pending on A). Edit
+    /// Anyway does not use the companion (whole-branch review I1, owed to
+    /// plan 2), so every figure is `editAnywayAhead`'s, and no ahead word is
+    /// lost, even where B typed in an ahead paragraph.
     func test_editAnywayAheadWithCompanion_nothingLeavesThePage() async throws {
         let r = try await run(.editAnywayAheadWithCompanion, histories: 12)
         assertCovered(
             r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint, .aheadTypedByB,
                 .twinsAtCopy, .twinsEqualAtMerge, .twinsUnequalAtMerge, .bDeletedACopyAChanged])
-        XCTAssertEqual(r.coverage[.companionUsedInPart, default: 0], 12, "every history used the companion in part")
+        XCTAssertEqual(r.coverage[.companionIgnoredInPart, default: 0], 12,
+                       "every history had a companion leaving a paragraph unnamed, and minted fresh beside it")
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.aheadTypedByB.lost, [], "no ahead word lost where B typed in an ahead paragraph")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
@@ -419,20 +426,17 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.untoldTwins, 0, "an undecided twin with no \"may appear twice\" note on its line")
         XCTAssertEqual(r.undecidedTwins, 0, "the oracle's undecided twin instances")
         XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
-        // Recorded exactly, so a change is noticed, 2026-12-13. Against
-        // `editAnywayAhead`'s same histories (stale 12, duplicates 12, where
-        // B typed ahead: shown-twice 1, stale 2, duplicates 10) the companion
-        // takes the stale versions to 9 and their notes to 9, and where B
-        // typed ahead to 0 shown twice, 0 stale, 7 notes: the twins and the
-        // copied paragraphs the companion names join by id. The stale versions
-        // left are the ahead paragraphs' copies, unnamed, each noted.
+        // The companion unused, these are `editAnywayAhead`'s own histories
+        // and its exact figures, history for history (whole-branch review I1:
+        // with the companion used, the stale versions were 9, their notes 9,
+        // and where B typed ahead 0 shown twice, 0 stale, 7 notes).
         XCTAssertEqual(r.staleSeeds, [8002, 8003, 8004, 8006, 8008, 8009, 8010, 8011], "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
-        XCTAssertEqual(r.staleShown, 9, "the stale versions over them\n\(r.firstStale)")
-        XCTAssertEqual(r.duplicates, 9, "the copies Maugham's \"may appear twice\" notes show")
+        XCTAssertEqual(r.staleShown, 12, "the stale versions over them\n\(r.firstStale)")
+        XCTAssertEqual(r.duplicates, 12, "the copies Maugham's \"may appear twice\" notes show")
         XCTAssertEqual(r.aheadTypedByB.histories, 4, "histories where B typed in an ahead paragraph")
-        XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
-        XCTAssertEqual(r.aheadTypedByB.staleShown, 0, "their stale versions")
-        XCTAssertEqual(r.aheadTypedByB.duplicates, 7, "their copies' notes")
+        XCTAssertEqual(r.aheadTypedByB.shownTwice, 1, "their shown-twice")
+        XCTAssertEqual(r.aheadTypedByB.staleShown, 2, "their stale versions")
+        XCTAssertEqual(r.aheadTypedByB.duplicates, 10, "their copies' notes")
         XCTAssertEqual(r.twinsReplacedApart, 1, "histories where the devices replaced different twins")
     }
 
@@ -1026,13 +1030,18 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Fix wave C1: B deleted its copy of a paragraph A typed on after
         /// the copy, so B never saw A's newer words.
         case bDeletedACopyAChanged
-        /// Plan 1 Task 9: B's Edit Anyway minted every paragraph under the
-        /// id A's page had at the copy (the companion was used whole).
-        case companionUsed
-        /// Task 9 review I1: the companion B's Edit Anyway read left some
-        /// paragraph unnamed (A's page was ahead of its log), and B minted
-        /// every named one under A's id.
-        case companionUsedInPart
+        /// Plan 1 Task 9, switched off by the whole-branch review's I1: A's
+        /// companion named B's copy, every paragraph, and B's Edit Anyway
+        /// still minted every id fresh (`Document.editAnywayUsesTheCompanion`).
+        case companionIgnored
+        /// The same where the companion left some paragraph unnamed (A's page
+        /// was ahead of its log, Task 9 review I1).
+        case companionIgnoredInPart
+        /// Whole-branch review I1's delivery: A's history reached B first as
+        /// an older version of A's log file, without the line that wrote the
+        /// words of a paragraph A's companion names, and B merged it before
+        /// the rest arrived.
+        case historyArrivedWithoutItsNewestLine
         /// Plan 1 Task 10 (`doorActs`): the door's acts, as counted. A
         /// deletion's ⌘Z and a cut's paste also count where a flush came
         /// between the two halves; a revert where it brought a paragraph
@@ -2021,6 +2030,11 @@ private struct History {
         let (a, b) = (rig.macs[0], rig.macs[1])
         await b.doc.close()
         for _ in 0..<Int.random(in: 1...3, using: &rng) { typeApart(0) }
+        let withCompanion = shape == .editAnywayWithCompanion
+        // The companion shape keeps A's log files as they stand before this
+        // flush: the older version iCloud may hand B first, without the line
+        // that writes the words A's companion names (whole-branch review I1).
+        let older = withCompanion ? try snapshotOps(of: a) : nil
         try await a.flush()
         let aPage = a.page().map(\.text)
         let aTexts = Set(aPage)
@@ -2033,9 +2047,14 @@ private struct History {
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
-        let withCompanion = shape == .editAnywayWithCompanion
         try await b.open(editingAnyway: withCompanion)
-        if withCompanion, b.page().map(\.id) == aIds { happened(.companionUsed) }
+        if withCompanion {
+            let named = try copiedCompanion(b)?.ids
+            XCTAssertEqual(named, aIds, "premise: A's companion names B's copy whole (seed \(seed))")
+            XCTAssertTrue(Set(b.page().map(\.id)).isDisjoint(with: aIds),
+                          "Edit Anyway mints fresh ids beside the companion (seed \(seed))")
+            if named == aIds, Set(b.page().map(\.id)).isDisjoint(with: aIds) { happened(.companionIgnored) }
+        }
         adoptCopiedTwins(1)
         let copied = b.page().map(\.text)
         try await checkReMint(b, copied: copied)
@@ -2052,9 +2071,22 @@ private struct History {
             try await b.flush()
             script.append("\(b.device) flushes")
         }
+        // Counted at the first arrival, partial or whole: a merge writes the
+        // pending typing it meets.
+        let pendingAtArrival = !b.doc.pending.isEmpty()
+        if let older {
+            let shown = b.page().map(\.text)
+            try deliver(older, of: a, to: b)
+            try await b.merge()
+            let kept = Set(b.page().map(\.text))
+            XCTAssertEqual(shown.filter { !kept.contains($0) }, [],
+                           "no words leave B's page when A's history arrives without its newest line (seed \(seed))")
+            happened(.historyArrivedWithoutItsNewestLine)
+            script.append("an older version of \(a.device)'s log arrives, without its newest line; \(b.device) merges")
+        }
         try a.send(to: b)
         happened(.historyAfterTyping)
-        if !b.doc.pending.isEmpty() { happened(.historyAfterPendingTyping) }
+        if pendingAtArrival { happened(.historyAfterPendingTyping) }
         try await b.merge()
         script.append("\(a.device)'s history arrives; \(b.device) merges")
 
@@ -2215,13 +2247,34 @@ private struct History {
     private mutating func openReMinted(_ b: SyncMac, expecting atCopy: [String]) async throws {
         let withCompanion = shape == .editAnywayAheadWithCompanion
         try await b.open(editingAnyway: withCompanion)
-        if withCompanion, let named = try copiedCompanion(b)?.ids, named.contains(nil),
-           zip(named, b.page().map(\.id)).allSatisfy({ $0 == nil || $0 == $1 }) {
-            happened(.companionUsedInPart)
+        if withCompanion, let named = try copiedCompanion(b)?.ids, named.contains(nil) {
+            let fresh = Set(b.page().map(\.id)).isDisjoint(with: named.compactMap { $0 })
+            XCTAssertTrue(fresh, "Edit Anyway mints fresh ids beside the companion (seed \(seed))")
+            if fresh { happened(.companionIgnoredInPart) }
         }
         adoptCopiedTwins(1)
         XCTAssertEqual(b.page().map(\.text), atCopy, "premise: B's re-mint shows the copied page (seed \(seed))")
         try await checkReMint(b, copied: atCopy)
+    }
+
+    /// A copy of `mac`'s own op-log files as they stand now.
+    private func snapshotOps(of mac: SyncMac) throws -> URL {
+        let ops = mac.dir.appendingPathComponent(".maugham/ops")
+        let into = TestTemp.root.appendingPathComponent("older-ops-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: ops, to: into)
+        return into
+    }
+
+    /// iCloud hands `to` the older version of `mac`'s own op-log files kept
+    /// by `snapshotOps`.
+    private func deliver(_ older: URL, of mac: SyncMac, to other: SyncMac) throws {
+        let slug = DeviceSlug.make(from: mac.device).raw
+        let theirs = other.dir.appendingPathComponent(".maugham/ops")
+        try FileManager.default.createDirectory(at: theirs, withIntermediateDirectories: true)
+        for name in try FileManager.default.contentsOfDirectory(atPath: older.path) where name.contains(".\(slug).") {
+            try Data(contentsOf: older.appendingPathComponent(name))
+                .write(to: theirs.appendingPathComponent(name), options: .atomic)
+        }
     }
 
     /// A's companion as B's copied folder holds it (B's own autosaves write

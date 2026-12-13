@@ -113,7 +113,7 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 | `.maugham/read-through.<deviceSlug>.json` | `ReadThroughStore` | per device: the pieces in read-through on this Mac |
 | `.maugham/unexplained.<deviceSlug>.json` | `UnexplainedLossStore` | per device: the safety net's record |
 | `.maugham/identity-fallbacks.<deviceSlug>.json` | `IdentityFallbackCounter` | per device: counts only |
-| `.maugham/render-ids/<docId>.<deviceSlug>.json` | `RenderIds` | per device, for Edit Anyway |
+| `.maugham/render-ids/<docId>.<deviceSlug>.json` | `RenderIds` | per device, unread (plan 2) |
 
 Two things deliberately live elsewhere:
 - **The Trash is `<project>/.trash/`** (`TrashStore.trashRoot`), not under `.maugham/`.
