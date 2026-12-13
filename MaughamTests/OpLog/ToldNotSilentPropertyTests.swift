@@ -472,7 +472,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         assertCovered(r, [.doorTyped, .doorAdded, .doorDeleted, .undoneDeletion, .undoneDeletionAcrossAFlush,
                           .cutPasteMove, .cutPasteMoveAcrossAFlush, .doorSplit, .doorJoin,
                           .checkpointReverted, .revertBroughtBack, .revertRemoved, .restored,
-                          .sharedHistory, .editedByBoth, .identicalCrossing, .revertAfterAMerge, .revertUndone])
+                          .sharedHistory, .editedByBoth, .identicalCrossing, .revertAfterAMerge, .revertUndone,
+                          .staleMirrorReopen])
         for act in Self.doorActNames {
             for moment in Self.doorMoments {
                 XCTAssertGreaterThan(r.doorCoverage["\(act)/\(moment)", default: 0], 0,
@@ -982,6 +983,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// flushed one and left the other unsaved, the words alike on both),
         /// a revert whose checkpoint outlived a merge, and a revert's ⌘Z.
         case sharedHistory, editedByBoth, identicalCrossing, revertAfterAMerge, revertUndone
+        /// Fix round 1, the pending file's one question: a Mac's autosave
+        /// mirror, then another Mac's line minted EARLIER and merged later,
+        /// then a reopen with no autosave between (`staleMirrorAfterAPeersEarlierLine`).
+        case staleMirrorReopen
     }
 
     /// `doorActs`' six acts and three moments: each pair is asserted to have
@@ -1291,6 +1296,10 @@ private struct History {
     /// The act count at which the crossing identical edits come (shared
     /// histories only); nil once they came.
     var crossAt: Int?
+    /// The act count at which a stale autosave mirror meets a peer's
+    /// earlier-minted line (about a third of door histories, drawn on
+    /// `sideRng`); nil once it came. Lifecycle: one history.
+    var staleMirrorAt: Int?
     /// Each paragraph name's editors, by their door acts, reverts and
     /// Restores: a name two Macs edited is excused from the identity check.
     var editedBy: [String: Set<Int>] = [:]
@@ -1382,6 +1391,9 @@ private struct History {
             sharedOwnership = Int.random(in: 0..<3, using: &sideRng) == 0
             checkpointsSurviveMerges = Int.random(in: 0..<3, using: &sideRng) == 0
             if sharedOwnership { crossAt = Int.random(in: 0..<10, using: &sideRng) }
+            if Int.random(in: 0..<3, using: &sideRng) == 0 {
+                staleMirrorAt = Int.random(in: 0..<10, using: &sideRng)
+            }
         }
         // The edit-anyway books hold twins (plan 5 Task 5): paragraphs 2 and
         // 5 are the same line, so words-only matching meets identical words
@@ -2270,6 +2282,11 @@ private struct History {
             try await crossIdenticalEdits()
             return
         }
+        if let at = staleMirrorAt, acts >= at {
+            staleMirrorAt = nil
+            try await staleMirrorAfterAPeersEarlierLine()
+            return
+        }
         switch Int.random(in: 0..<14, using: &rng) {
         case 0: try await doorExchange()
         case 1: try await doorAdd(m)
@@ -2323,6 +2340,37 @@ private struct History {
         let text = { (m: Int, start: String) in macs[m].page().first { $0.text.hasPrefix(start) }?.text }
         if text(a, "Beta") == text(b, "Beta"), text(a, "Gamma") == text(b, "Gamma") { happened(.identicalCrossing) }
         script.append("(crossing identical edits on Beta and Gamma)")
+    }
+
+    /// **A stale autosave mirror meets a peer's earlier-minted line** (fix
+    /// round 1, found at seed 11010): `b` adds a paragraph and saves, so its
+    /// line is minted first; `a` types and saves after it, and autosaves
+    /// with nothing unwritten (the pending file's order mirror); `b`'s line
+    /// reaches `a`; `a` dies before another autosave and opens again. The
+    /// reopen must give the page it closed on (`reopened`): the file did not
+    /// see `b`'s line, so its order is not folded over `b`'s paragraph.
+    /// Counted only when the ULID order really is the defect's (`b`'s line
+    /// sorts before `a`'s newest).
+    private mutating func staleMirrorAfterAPeersEarlierLine() async throws {
+        let (a, b) = pair()
+        let (macA, macB) = (rig.macs[a], rig.macs[b])
+        let pageB = macB.page().count
+        try await doorAdd(b)
+        guard macB.page().count > pageB else { return }
+        try await macB.flush()
+        let peerLine = macB.doc.opLogSnapshot.last?.opId ?? ""
+        doorType(a)
+        try await macA.flush()
+        try await macA.doc.performAutosave()
+        let ownNewest = macA.doc.opLogSnapshot.map(\.opId).max() ?? ""
+        try await exchange(a, b)
+        mergeCameAfterTheCheckpoint(a)
+        mergeCameAfterTheCheckpoint(b)
+        let before = macA.page()
+        try await macA.crash()
+        script.append("\(macA.device) dies with only its autosave mirror and opens again")
+        reopened(macA, before: before, at: "a stale mirror after a peer's earlier line")
+        if peerLine < ownNewest { happened(.staleMirrorReopen) }
     }
 
     /// `m` selects the paragraph named `name` and types `words` over it,

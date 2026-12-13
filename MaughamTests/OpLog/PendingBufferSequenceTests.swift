@@ -129,7 +129,10 @@ final class CrashRecoveryUsesPendingSequenceTests: XCTestCase {
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: device)
             pb.recordChange(paragraphId: mdOrder[0], prior: nil, next: "Alpha reordered.")
-            pb.setSequence(pendingOrder)
+            // Stamped as production stamps it: which lines it saw (a file
+            // without `seen` is not provably current, so its order is not
+            // asserted; recorded, not guessed, plan 1 Task 10 fix round 1).
+            pb.setSequence(pendingOrder, seen: PendingBuffer.SeenLines(opIds: try await OpLogStore(projectURL: project).load(docId: docId).map(\.opId)))
             try await pb.flushToDisk()
         }
 

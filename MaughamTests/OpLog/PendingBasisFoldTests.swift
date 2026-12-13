@@ -364,7 +364,8 @@ final class PendingBasisFoldTests: XCTestCase {
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
             pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha crashed-edit.")
-            pb.setSequence(reordered, basis: bootstrapOpId)
+            pb.setSequence(reordered, basis: bootstrapOpId,
+                           seen: PendingBuffer.SeenLines(opIds: try await OpLogStore(projectURL: project).load(docId: docId).map(\.opId)))
             try await pb.flushToDisk()
         }
 

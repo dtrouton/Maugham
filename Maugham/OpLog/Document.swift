@@ -1572,6 +1572,12 @@ public final class Document {
     /// opId order by every append path, so its last element is the newest.
     internal var currentFoldBasis: String? { _opLogMirror.last?.opId }
 
+    /// The lines this Document has folded, as the pending file records them
+    /// (`PendingBuffer.SeenLines`), so the load can ask `sawEveryLine(of:)`.
+    internal var pendingSeen: PendingBuffer.SeenLines {
+        PendingBuffer.SeenLines(opIds: _opLogMirror.lazy.map(\.opId))
+    }
+
     /// Test seam: called off the main actor with the bytes and `url`, after
     /// the run's last main-actor check and before the coordinated,
     /// permit-checked write. Tests gate (block), fail (throw) or observe a
@@ -1636,7 +1642,7 @@ public final class Document {
         // paragraph order so recovery is op-log-domain — not reconstructed from
         // the .md (ADR 0019). Stamp the basis (newest folded opId) so load can
         // tell a current pending order from one superseded by peer ops (Issue 2b).
-        pending.setSequence(self.sequence, basis: currentFoldBasis)
+        pending.setSequence(self.sequence, basis: currentFoldBasis, seen: pendingSeen)
         // The pending file is now the ONLY crash-recovery source (ADR 0019 made
         // the .md a clean derived render, no longer a fallback). A swallowed
         // `try?` here would drop the recovery mirror silently; record the
@@ -2694,7 +2700,7 @@ public final class Document {
                 // a new one recovers with no sequence. Re-persisting the
                 // forgotten-down buffer with the current order and basis makes
                 // the file say what it is.
-                pending.setSequence(self.sequence, basis: currentFoldBasis)
+                pending.setSequence(self.sequence, basis: currentFoldBasis, seen: pendingSeen)
                 do {
                     try await pending.flushToDisk()
                 } catch {
@@ -3044,7 +3050,7 @@ public final class Document {
             // failing to persist words that would be set aside anyway and
             // destroying words that would be applied, the file wins. Logged
             // either way, and the sentence says which happened.
-            pending.setSequence(self.sequence, basis: currentFoldBasis)
+            pending.setSequence(self.sequence, basis: currentFoldBasis, seen: pendingSeen)
             let rePersisted = mayWriteThePendingFile
             if rePersisted { try? await pending.flushToDisk() }
             closeBurstFlushFailures += 1

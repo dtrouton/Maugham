@@ -111,7 +111,8 @@ final class LoadBurstLabelTests: XCTestCase {
         // Order only: the basis is CURRENT and the order genuinely diverges.
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
-            pb.setSequence([ids[2], ids[0], ids[1]], basis: newest)
+            pb.setSequence([ids[2], ids[0], ids[1]], basis: newest,
+                           seen: PendingBuffer.SeenLines(opIds: try await OpLogStore(projectURL: project).load(docId: docId).map(\.opId)))
             try await pb.flushToDisk()
         }
 
