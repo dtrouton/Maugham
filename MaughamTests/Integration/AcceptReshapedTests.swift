@@ -22,7 +22,10 @@ final class AcceptReshapedTests: XCTestCase {
     /// "It was late." | "Rain." with a suggestion on "Rain." (`span` or the
     /// whole paragraph), then this Mac's join of "Rain." into "It was late."
     /// written as a rule-5 line with its record, as the join writer will.
-    private func joined(suggesting suggestion: String, span: SpanAnchor? = nil) async throws -> Joined {
+    /// `guessed`: the same line written as the word matcher's guess (a
+    /// guessed removal naming "It was late." its likely successor, Task 3).
+    private func joined(suggesting suggestion: String, span: SpanAnchor? = nil,
+                        guessed: Bool = false) async throws -> Joined {
         let url = temp.url.appendingPathComponent("ARS-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: url.appendingPathComponent("manuscript"), withIntermediateDirectories: true)
@@ -47,10 +50,10 @@ final class AcceptReshapedTests: XCTestCase {
             opId: ULID.generate(), docId: doc.docId, at: Date(), device: "m", session: "s",
             kind: .typingBurst,
             changes: [Op.ParagraphChange(paragraphId: late, prior: "It was late.", next: "It was late. Rain.")],
-            sequence: [late], removed: [Op.Removal(paragraphId: rain, witness: witness, into: late)],
-            orderRule: Op.currentOrderRule))
+            sequence: [late], removed: [Op.Removal(paragraphId: rain, witness: witness, into: late, guess: guessed)],
+            orderRule: Op.currentOrderRule, guessed: guessed ? [late] : nil))
         try await doc.handleExternalLogChange()
-        XCTAssertEqual(doc.sequence, [late], "premise: the join holds")
+        XCTAssertEqual(doc.sequence, [late], "premise: the join (or the guess) holds")
         XCTAssertEqual(doc.paragraph(id: late), "It was late. Rain.")
         return Joined(doc: doc, late: late, rain: rain, note: note)
     }
@@ -79,6 +82,24 @@ final class AcceptReshapedTests: XCTestCase {
         XCTAssertEqual(outcome.reshaped, [j.note])
         XCTAssertEqual(outcome.notice,
                        "0 of 1 accepted. One suggestion wasn’t applied — its paragraph was joined, split or moved since it was made. Make that change by hand.")
+        await j.doc.close()
+    }
+
+    /// Task 3's review, C1-G, through the Mac's real path: "Rain." pasted
+    /// onto the end of "It was late." by an edit the editor could not
+    /// describe; the matcher guesses "Rain." away into it. Accept refuses and
+    /// "It was late. Rain." keeps its words.
+    func test_aWholeParagraphSuggestionThroughAGuessedHomeIsRefused_andTheHomeKeepsItsWords() async throws {
+        let j = try await joined(suggesting: "Rain fell.", guessed: true)
+        let lines = j.doc.opLogSnapshot.count
+        do {
+            try await j.doc.acceptAnnotation(id: j.note)
+            XCTFail("refused")
+        } catch AnnotationAcceptError.suggestionParagraphReshaped(let why) {
+            XCTAssertEqual(why, .guessed)
+        }
+        XCTAssertEqual(j.doc.opLogSnapshot.count, lines, "nothing appended")
+        XCTAssertEqual(j.doc.paragraph(id: j.late), "It was late. Rain.", "the home keeps its words")
         await j.doc.close()
     }
 

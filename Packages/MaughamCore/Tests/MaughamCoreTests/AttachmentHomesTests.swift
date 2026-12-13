@@ -238,6 +238,44 @@ final class AttachmentHomesTests: XCTestCase {
         XCTAssertEqual(accept(spanned, suggestionAt: 2).plan, .splice(next: "Snow fell hard."))
     }
 
+    func test_anAcceptThroughAGuessedHomeNeverReplacesItsWords_intoAnExistingOrAMintedParagraph() {
+        // Task 3's review, C1-G: the refusal keys on any home that is not
+        // the note's own paragraph (`cause != nil`), a guess's as a join's.
+        // (1) `into` an existing paragraph: X "Rain." pasted onto the end of
+        // G "Rain came."; the matcher pairs G by likeness and guesses X away.
+        let mint = line(1, .bootstrap, changes: [("gggg", nil, "Rain came."), ("qqqq", nil, "Rain.")],
+                        seq: ["gggg", "qqqq"], created: ["gggg", "qqqq"])
+        let pasted = line(3, changes: [("gggg", "Rain came.", "Rain came. Rain.")], seq: ["gggg"],
+                          removed: [Op.Removal(paragraphId: "qqqq", witness: u(1), into: "gggg", guess: true)],
+                          guessed: ["gggg"])
+        let whole = [mint, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain.", next: "Rain fell."), pasted]
+        let state = Deriver.deriveWithSequenceFallback(ops: whole)
+        XCTAssertEqual(state.homes.home(of: "qqqq"), "gggg", "premise: the guessed home")
+        XCTAssertEqual(state.homes.cause(of: "qqqq"), .guessed)
+        let refused = accept(whole, suggestionAt: 2)
+        XCTAssertEqual(refused.target, "gggg")
+        XCTAssertEqual(refused.plan, .reshaped(.guessed), "nothing written")
+        XCTAssertEqual(state.paragraphs["gggg"], "Rain came. Rain.", "G keeps its own words")
+        // A span found twice in G: refused; once: spliced there alone.
+        let rain = SpanAnchor(quote: "Rain", prefix: "", suffix: ".", posHint: 0)
+        let twice = [mint, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain.", next: "Snow", span: rain), pasted]
+        XCTAssertEqual(accept(twice, suggestionAt: 2).plan, .reshaped(.guessed))
+        let dot = SpanAnchor(quote: "came", prefix: "Rain ", suffix: ".", posHint: 5)
+        let once = [mint, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain.", next: "fell", span: dot), pasted]
+        XCTAssertEqual(accept(once, suggestionAt: 2).plan, .splice(next: "Rain fell. Rain."))
+
+        // (2) `into` a paragraph the guessing line minted (M): the desktop's
+        // rewrite of X is not overwritten either.
+        let rewrite = line(3, changes: [("mmmm", nil, "Rain fell hard.")], seq: ["gggg", "mmmm"],
+                           removed: [Op.Removal(paragraphId: "qqqq", witness: u(1), into: "mmmm", guess: true)],
+                           created: ["mmmm"], guessed: ["mmmm"])
+        let minted = [mint, note(2, .claudeSuggestion, on: "qqqq", captured: "Rain.", next: "Rain fell."), rewrite]
+        let mintedState = Deriver.deriveWithSequenceFallback(ops: minted)
+        XCTAssertEqual(mintedState.homes.home(of: "qqqq"), "mmmm", "premise: the guessed home")
+        XCTAssertEqual(accept(minted, suggestionAt: 2).plan, .reshaped(.guessed), "nothing written")
+        XCTAssertEqual(mintedState.paragraphs["mmmm"], "Rain fell hard.", "M keeps the desktop's words")
+    }
+
     func test_anAcceptOverARemintAliasIsUnchanged() {
         // A re-mint alias is the same paragraph: no refusal.
         let reMint = line(3, .bootstrap, device: "mac-b",
