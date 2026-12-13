@@ -492,6 +492,33 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.duplicates, 0, "every paragraph joined by id, identical crossing edits included: no \"may appear twice\" note")
     }
 
+    /// **"May appear twice" notes, counted** (task 10 re-review 2, R1): the
+    /// distinct note ids over the Macs less the distinct replaced-version
+    /// ids. A replaced-version note the oracle excuses as crossed (both
+    /// Macs edited its paragraph) is still a replaced version, never a
+    /// duplicate; 5cd48c79 subtracted the notes after taking the crossed
+    /// ones out, so each crossed note was counted here too.
+    nonisolated static func duplicateCount(noteIds: [Set<String>], replacedIds: [Set<String>]) -> Int {
+        noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
+            - replacedIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
+    }
+
+    /// R1's check: one crossed replaced-version note shown on both Macs and
+    /// one possible duplicate. The count before the fix (all ids less the
+    /// notes left after the crossed one is excused) said 2; the duplicates
+    /// are 1.
+    func test_aCrossedNoteIsNotCountedAsADuplicate() {
+        let noteIds: [Set<String>] = [["mn-crossed", "mn-twice"], ["mn-crossed", "mn-twice"]]
+        let replacedIds: [Set<String>] = [["mn-crossed"], ["mn-crossed"]]
+        let crossed = 1
+        let notesLeft = replacedIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - crossed
+        XCTAssertEqual(noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - notesLeft, 2,
+                       "premise: the old count took the crossed note for a duplicate")
+        XCTAssertEqual(Self.duplicateCount(noteIds: noteIds, replacedIds: replacedIds), 1)
+        XCTAssertEqual(Self.duplicateCount(noteIds: [["mn-crossed"]], replacedIds: [["mn-crossed"]]), 0,
+                       "a crossed note alone is no duplicate")
+    }
+
     /// The texts the notes on `mac` show (the oracle's `shownByNote`), open
     /// or settled: Part 2's "a later edit replaced this version" note, its
     /// `replacedText`; Part 4's "may appear twice" note (plan 5 Task 4), the
@@ -1509,7 +1536,7 @@ private struct History {
             }
             crossedNotes = crossed.count
             notes -= crossedNotes
-            duplicates = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - notes
+            duplicates = ToldNotSilentPropertyTests.duplicateCount(noteIds: noteIds, replacedIds: replacedIds)
             notesAgree = Set(noteIds).count <= 1
             offered = ToldNotSilentPropertyTests.replacedOnly(rig.macs[0].doc.maughamNotes())
                 .filter(\.canUseTheOther).count
