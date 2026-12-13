@@ -900,5 +900,21 @@
   "evidence": {
    "property_test": "ToldNotSilentPropertyTests.test_editAnywayWithCompanion_nothingLeavesThePage (historyArrivedWithoutItsNewestLine and companionIgnored asserted at every history; no word leaves B's page at the partial arrival)"
   }
+ },
+ {
+  "claim_id": "M9-OL-061",
+  "scope": "Mac `EditorCoordinator.settleEditDelivery` (`typingRunStarted`/`typingRunEnded`) → `Document.noteEditIdentity` / `recomputeDisplayText` → Core `ParagraphEditIdentity.Memory` (`noteTypingResumed`, the burst's ages, `reseed(_:carryingTypedRunsFrom:…)`) → `choose` rules 2 and 5",
+  "kind": "POSTCONDITION",
+  "statement": "A line the writer types at a paragraph's start and splits off with Return is a new paragraph, and the paragraph's id and notes stay on its old words, however the typing was broken in one view: a typo fixed by arrowing back, a paste inside the line, a click away and back (with or without typing elsewhere), undo or redo of part of the line, a flush, or another device's merge into another paragraph mid-typing. A line typed above a paragraph typed earlier in the session splits off the same way (the older typing run is the paragraph's words), and a join still keeps the upper paragraph whatever its words' age. Two windows on one document typing into each other's broken run keep today's choice (the upper half keeps the id), owed to plan 2.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/Editor/EditIdentityEditorTests.swift: test_m1_aTypoFixedByArrowingBackMidLine, test_m2_aPasteInsideTheNewLine, test_m3_aClickAwayAndBack, test_m3b_aClickAwayTypingElsewhereAndBack, test_m4_undoAndRedoOfPartOfTheNewLine, test_m5_aFlushMidLine, test_m6_anotherDevicesEditMergesInMidLine, test_m7_aLineTypedAboveAParagraphTypedEarlierInTheSession, test_l4c_aBrokenRunInOneViewSplitsTheSameWay, test_aBurstNotedBeforeAnOutsideChangeElsewhereIsCarried, test_aBurstNotedBeforeAnEqualLengthOutsideChangeIsNotUsed, test_l4_aTypingRunDoesNotContinueAcrossTheOtherViewsEdit (owed); MaughamTests/StatementEditorIdentityTests.swift: test_statementKeystrokesAreChosen (the join)"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-76 (identity recorded at the act: the writer typed a new line, so the old words keep the paragraph); the whole-branch review of plan 1, I2 (2026-12-13), a regression against main, where the word matcher kept the id on the old words",
+  "reachability": "LIVE on one Mac — any typing at a paragraph's start broken before Return; the merge case needs a second device",
+  "evidence": {
+   "property_test": "Packages/MaughamCore/Tests/MaughamCoreTests/EditIdentityGeneratedTests.swift: test_chooseWithMemoryEqualsTheModelOverGeneratedSessions (brokenRun@paste, @undoAndRetype, @merge, @typingElsewhere each at least 15 times; \"brokenRun kept the old words' id\" asserted, 449 at the fix)"
+  }
  }
 ]

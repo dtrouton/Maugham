@@ -1540,7 +1540,7 @@
         "ruled_by": "Denver, approving a design",
         "date": "2026-12-11",
         "provenance_note": "The design's words are the agent's, approved whole; its 'Calls I made for Denver to confirm' are approved with it only as far as the design says. The lead's rulings made while building plan 1 are filed as claims whose intent says so, not here.",
-        "status": "Plan 1 built on the Mac (unreleased): the door (`Document.recordCommittedEdit` → `ParagraphEditIdentity.choose`), returns as itself, the revert and Restore through the Document, the render companion (written; Edit Anyway's use of it withdrawn to plan 2, M9-OL-060), and the fallback counter (Project Settings ▸ Advanced, 'Identity fallbacks: N'); claims M9-OL-042 to M9-OL-053. Not yet built: the guess mark and telling the writer (plan 2), join and split records (plan 2), occurrences (plan 3).",
+        "status": "Plan 1 built on the Mac (unreleased): the door (`Document.recordCommittedEdit` → `ParagraphEditIdentity.choose`), returns as itself, the revert and Restore through the Document, the render companion (written; Edit Anyway's use of it withdrawn to plan 2, M9-OL-060), and the fallback counter (Project Settings ▸ Advanced, 'Identity fallbacks: N'); claims M9-OL-042 to M9-OL-053, and M9-OL-061 (a line typed above a paragraph and split off is new, however the typing was broken). Not yet built: the guess mark and telling the writer (plan 2), join and split records (plan 2), occurrences (plan 3).",
         "supersedes_in_part": "RULING-70's lookalike counting rule for edits through the door (its note)."
       },
       "RULING-77": {

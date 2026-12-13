@@ -529,12 +529,29 @@
   }
  },
  {
+  "claim_id": "M9-OL-061",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "A line typed at a paragraph's start and split off is recorded as the new paragraph however the typing was broken; the paragraph's id and notes stay on its old words. WHY_IT_VIOLATED: a broken typing run restarted the door's burst (and a merge dropped it), so the split's first half kept the id.",
+  "intent_expressed_when": "contemporaneous — RULING-76 (2026-12-11); found by the whole-branch review of plan 1 (I2), 2026-12-13",
+  "call_path": "EditorCoordinator.settleEditDelivery (typingRunStarted restarts the burst, typingRunEnded ends it) → Document.noteEditIdentity → Memory.noteBurstStart/noteBurstEnd; recomputeDisplayText → noteTextChangedOutsideTheDoor → Memory.reseed (drops the burst) → choose rules 2 and 5 (the first half keeps)",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "1640cd6a",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-76; the whole-branch review of plan 1, I2 (2026-12-13), the lead's brief",
+   "pinned_by": "MaughamTests/Editor/EditIdentityEditorTests.swift: test_m1…test_m7, test_l4c + EditIdentityGeneratedTests.test_chooseWithMemoryEqualsTheModelOverGeneratedSessions (brokenRun@*, \"brokenRun kept the old words' id\")",
+   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiments: before 1640cd6a m1, m2, m3b, m4 and m6 give Charlie's id to the typed line; with the merge carry off m6 fails; with the run ages off m7 gives Foxtrot's id to the line above; with the resume restarting the burst the generated suite reports brokenRun@merge losing the id) and flipped VIOLATES→COMPLIES with it. Owed to plan 2: two windows on one document (l4)."
+  }
+ },
+ {
   "_summary": {
-   "reached": 44,
-   "complies": 43,
+   "reached": 45,
+   "complies": 44,
    "violates": 1,
    "no_ruling": 12,
-   "total": 56,
+   "total": 57,
    "coverage": "79%",
    "by_ruling": {
     "RULING-24": [
@@ -603,7 +620,8 @@
      "M9-OL-047",
      "M9-OL-049",
      "M9-OL-051",
-     "M9-OL-056"
+     "M9-OL-056",
+     "M9-OL-061"
     ],
     "RULING-77": [
      "M9-OL-053"
