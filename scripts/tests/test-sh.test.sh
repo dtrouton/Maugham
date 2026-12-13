@@ -62,6 +62,14 @@ grep -q '^DRYRUN.*skip_gate .*maugham-full-.*\.xcresult$' <<<"$out" || fail "ful
 out=$(CI=1 run full)
 [[ "$out" == *"skip gate: off under CI"* && "$out" != *skip_gate* ]] || fail "CI must turn the skip gate off: $out"
 
+# full ends with ToldNotSilentPropertyTests alone, as `only` runs it (its budget
+# is asserted only alone), behind the lock; the scheme run itself is not alone.
+out=$(env -u CI bash scripts/test.sh full 2>&1)
+tail -1 <<<"$out" | grep -q '^DRYRUN \[lock held: yes\] \[alone\] xcodebuild .*-only-testing:MaughamTests/ToldNotSilentPropertyTests$' \
+  || fail "full must end with ToldNotSilentPropertyTests alone: $out"
+grep '^DRYRUN.*-resultBundlePath' <<<"$out" | grep -q '\[alone\]' && fail "full's scheme run must not be alone: $out"
+run only Foo | grep -q '^DRYRUN \[lock held: yes\] \[alone\] xcodebuild .*-only-testing:MaughamTests/Foo$' || fail "only runs alone"
+
 # Dry run is MAUGHAM_TEST_DRY_RUN=1 exactly: any other value runs the real tools.
 out=$(MAUGHAM_TEST_DRY_RUN=0 run only Foo)
 [[ "$out" == *"REAL xcodebuild"* && "$out" != *DRYRUN* ]] || fail "DRY_RUN=0 must not dry-run: $out"

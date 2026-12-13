@@ -199,23 +199,24 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// process (a single test run alone asserts nothing). XCTest runs a
     /// class's tests in name order, so this one, `zz`, runs last.
     ///
-    /// **Two figures** (the lead's ruling, fix round 1 I4, for Denver to
-    /// confirm):
-    /// - **CPU time, always**: `cpuBudget`, 15.6 s of this process's CPU,
-    ///   standing for 24 s alone. Inside the full gate the other workers
-    ///   share the machine and the wall clock measured 25.5 s for a suite
-    ///   that takes 14 s alone, so a wall-clock budget there fails on the
-    ///   gate's load, not on the suite's work.
-    /// - **The wall clock, alone**: `budget`, 24 s, asserted when the class
-    ///   runs by itself through `./scripts/test.sh only`, which sets
-    ///   `TEST_RUNNER_MAUGHAM_ONLY_RUN=1` (the test reads `MAUGHAM_ONLY_RUN`).
-    ///   CPU time cannot see idle growth: an await, a sleep or XCTest's own
-    ///   hand-over (an async setUp cost 4 s of it) costs the wall clock and
-    ///   almost no CPU.
-    /// - **Under CI** (`CI=true`, which `ci.yml` hands the test host as
-    ///   `TEST_RUNNER_CI`) the CPU check prints its measurement and does not
-    ///   fail: a runner's CPU figure is unmeasured, and a red `mac-tests`
-    ///   blocks a release. To be revisited once a CI run has given a figure.
+    /// **Two figures, asserted only alone** (the lead's ruling, plan 1
+    /// wrap-up, for Denver to confirm): `cpuBudget`, 15.6 s of this
+    /// process's CPU, and `budget`, 24 s of wall clock, both asserted only
+    /// when the class runs by itself, through `./scripts/test.sh only`,
+    /// which sets `TEST_RUNNER_MAUGHAM_ONLY_RUN=1` (the test reads
+    /// `MAUGHAM_ONLY_RUN`). `./scripts/test.sh full` ends with that run, so
+    /// both are enforced before every merge and tag.
+    /// - **Inside the parallel gates** (fast, full's scheme run, CI) the test
+    ///   prints its measurements and asserts nothing. The process's CPU time
+    ///   is every thread's in the worker, so the classes before this one in
+    ///   the same worker bill to it, and contention inflates it: the fast
+    ///   gate measured 16.51 s of CPU (43 s wall) for a class that takes
+    ///   8.67 s alone, then passed on a re-run. A budget that flips under
+    ///   load is a flaky test.
+    /// - **Why both figures alone**: CPU time cannot see idle growth (an
+    ///   await, a sleep or XCTest's own hand-over: an async setUp cost 4 s
+    ///   of it costs the wall clock and almost no CPU); the wall clock is
+    ///   Denver's measure.
     func test_zz_theSuiteFitsItsTimeBudget() throws {
         let others = Self.defaultTestSuite.testCaseCount - 1
         let ran = Self.timeTaken.filter { !$0.key.contains("test_zz_") }
@@ -229,13 +230,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             + ran.sorted { $0.value.cpu > $1.value.cpu }.prefix(6)
             .map { "\($0.key) \(String(format: "%.2f", $0.value.cpu)) CPU / \(String(format: "%.2f", $0.value.wall)) wall" }
             .joined(separator: ", ")
-        print("ToldNotSilentPropertyTests budget: \(measured)")
-        let environment = ProcessInfo.processInfo.environment
-        if environment["CI"] == "true" { return }
-        XCTAssertLessThanOrEqual(cpu, Self.cpuBudget, "\(measured); against \(Self.cpuBudget) s of CPU")
-        if environment["MAUGHAM_ONLY_RUN"] == "1" {
-            XCTAssertLessThanOrEqual(wall, Self.budget, "\(measured); against \(Self.budget) s alone")
-        }
+        let alone = ProcessInfo.processInfo.environment["MAUGHAM_ONLY_RUN"] == "1"
+        print("ToldNotSilentPropertyTests budget (\(alone ? "alone: asserted" : "in a parallel gate: printed only")): \(measured)")
+        guard alone else { return }
+        XCTAssertLessThanOrEqual(cpu, Self.cpuBudget, "\(measured); against \(Self.cpuBudget) s of CPU alone")
+        XCTAssertLessThanOrEqual(wall, Self.budget, "\(measured); against \(Self.budget) s alone")
     }
 
     /// Denver's budget: the suite in 24 s, run alone, by the wall clock.
@@ -2448,7 +2447,12 @@ private struct History {
         if variant == 3 || variant == 4 { unsaved = try await unsavedReturn(a, viaRestore: variant == 3) }
         try await macA.doc.performAutosave()
         let ownNewest = macA.doc.opLogSnapshot.map(\.opId).max() ?? ""
-        seenExcludes(peerLine, in: macA)
+        let excluded = seenExcludes(peerLine, in: macA)
+        let stamped = Self.pendingSeen(macA)
+        // M8: the file on disk at the crash is the one checked above, so it
+        // really was stale there (its `seen` excludes the peer's line); a
+        // reopen from any other file is not counted.
+        let staleAtTheCrash = { excluded && stamped != nil && Self.pendingSeen(macA) == stamped }
         guard let unsaved else {
             try await exchange(a, b)
             mergeCameAfterTheCheckpoint(a)
@@ -2458,14 +2462,21 @@ private struct History {
             if let peersParagraph, !before.contains(where: { $0.id == peersParagraph }) {
                 reopenMismatches.append("\(macA.device): premise: the peer's paragraph was not on the page before the crash")
             }
+            let stale = staleAtTheCrash()
             try await macA.crash()
             script.append("\(macA.device) dies with only its autosave mirror and opens again")
             reopened(macA, before: before, at: "a stale mirror after a peer's earlier line")
-            if peerLine < ownNewest { happened(.staleMirrorReopen) }
+            if stale && peerLine < ownNewest { happened(.staleMirrorReopen) }
             return
         }
         let before = macA.page()
+        // R4: what `b`'s lines leave each paragraph saying, read from its log
+        // (what it sends), so the words of a paragraph they did not change
+        // are checked too.
+        let peersWords = Deriver.deriveWithSequenceFallback(ops: macB.doc.opLogSnapshot).paragraphs
+            .mapValues(Deriver.visibleText)
         try macB.send(to: macA)
+        let stale = staleAtTheCrash()
         try await macA.crash()
         mergeCameAfterTheCheckpoint(a)
         script.append("\(macB.device)'s line reaches \(macA.device), which dies with its unsaved \(unsaved.what) in the mirror and opens again")
@@ -2473,17 +2484,25 @@ private struct History {
         // so the page is not `before` plus one paragraph. What the file
         // must keep: the paragraphs both pages hold stand in `before`'s
         // order (a reverted move breaks it), the deleted one stays gone,
-        // and `b`'s new paragraph is on the page.
-        let after = macA.page().map(\.id)
+        // `b`'s new paragraph is on the page, and a paragraph whose words
+        // `b`'s lines leave as `a` had them keeps those words (R4: an older
+        // text restored under a kept id breaks it).
+        let page = macA.page()
+        let after = page.map(\.id)
         let common = Set(after).intersection(before.map(\.id))
         let keptOrder = after.filter(common.contains) == before.map(\.id).filter(common.contains)
         let deletionKept = unsaved.gone.map { !after.contains($0) } ?? true
         let movedStands = (unsaved.moved ?? unsaved.returned).map(after.contains) ?? true
         let peersStands = peersParagraph.map(after.contains) ?? false
-        if keptOrder && deletionKept && movedStands && peersStands {
+        let shown = Dictionary(page.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
+        let wordsChanged = before.filter { common.contains($0.id) && peersWords[$0.id] == $0.text && shown[$0.id] != $0.text }
+        let wordsKept = wordsChanged.isEmpty
+        if !stale {
+            reopenMismatches.append("\(macA.device) at a stale mirror's \(unsaved.what): the file at the crash was not the stale one checked")
+        } else if keptOrder && deletionKept && movedStands && peersStands && wordsKept {
             happened(unsaved.situation)
         } else {
-            reopenMismatches.append("\(macA.device) at a stale mirror's \(unsaved.what) (order kept \(keptOrder), deletion kept \(deletionKept), moved stands \(movedStands), peer's stands \(peersStands)): \(macA.page().map { "\($0.id) \($0.text)" }) ≠ before \(before.map { "\($0.id) \($0.text)" })")
+            reopenMismatches.append("\(macA.device) at a stale mirror's \(unsaved.what) (order kept \(keptOrder), deletion kept \(deletionKept), moved stands \(movedStands), peer's stands \(peersStands), words kept \(wordsKept): \(wordsChanged.map(\.text))): \(page.map { "\($0.id) \($0.text)" }) ≠ before \(before.map { "\($0.id) \($0.text)" })")
         }
         try await exchange(a, b)
         mergeCameAfterTheCheckpoint(b)
@@ -2574,20 +2593,29 @@ private struct History {
 
     /// M8: the pending file `mac` just wrote says it saw `mac`'s lines, and
     /// those exclude the peer's `line` (so the reopen finds it stale).
-    private mutating func seenExcludes(_ line: String, in mac: SyncMac) {
-        let file = mac.dir.appendingPathComponent(
-            ".maugham/pending/\(mac.doc.docId).\(DeviceSlug.make(from: mac.device).raw).pending.jsonl")
+    @discardableResult
+    private mutating func seenExcludes(_ line: String, in mac: SyncMac) -> Bool {
         let own = mac.doc.opLogSnapshot.map(\.opId)
-        guard let data = try? Data(contentsOf: file),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let seen = json["seen"], let bytes = try? JSONSerialization.data(withJSONObject: seen),
-              let recorded = try? JSONDecoder().decode(PendingBuffer.SeenLines.self, from: bytes) else {
+        guard let recorded = Self.pendingSeen(mac) else {
             reopenMismatches.append("\(mac.device): the autosave wrote no pending file with `seen`")
-            return
+            return false
         }
         if own.contains(line) || recorded != PendingBuffer.SeenLines(opIds: own) {
             reopenMismatches.append("\(mac.device): the pending file's `seen` does not exclude the peer's line")
+            return false
         }
+        return true
+    }
+
+    /// The `seen` of the pending file on `mac`'s disk now, nil where there is
+    /// no file or it records none.
+    private static func pendingSeen(_ mac: SyncMac) -> PendingBuffer.SeenLines? {
+        let file = mac.dir.appendingPathComponent(
+            ".maugham/pending/\(mac.doc.docId).\(DeviceSlug.make(from: mac.device).raw).pending.jsonl")
+        guard let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let seen = json["seen"], let bytes = try? JSONSerialization.data(withJSONObject: seen) else { return nil }
+        return try? JSONDecoder().decode(PendingBuffer.SeenLines.self, from: bytes)
     }
 
     /// `m` selects the paragraph named `name` and types `words` over it,

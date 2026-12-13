@@ -184,12 +184,8 @@ jobs:
         # runner has no developer, so CI opts in. Locally they usually click anyway
         # on the inactive accessory host (measured 2026-08-27) and skip by name only
         # where the click measurably fails, e.g. a locked screen.
-        # `TEST_RUNNER_CI` hands the test host `CI=true`: a suite whose time
-        # budget is unmeasured on a runner prints its figure there rather than
-        # failing (ToldNotSilentPropertyTests).
         env:
           TEST_RUNNER_MAUGHAM_ALLOW_ACTIVATION: "1"
-          TEST_RUNNER_CI: "true"
         run: |
           xcodebuild \
             -project Maugham.xcodeproj \
