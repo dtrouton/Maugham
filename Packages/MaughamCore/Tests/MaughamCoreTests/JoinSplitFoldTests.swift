@@ -235,15 +235,103 @@ final class JoinSplitFoldTests: XCTestCase {
     }
 
     func test_anUnseenEditAThirdDeviceRemovedHavingSeenItIsNotHeld() {
-        // B types "Rain, again." unseen by A's join; C saw B's words and
-        // deleted the paragraph. C's deletion covers those words (rule 3):
-        // they left by a writer's own act on words they had seen.
-        let c = line(4, device: "mac-c", seq: ["pppp", "rrrr"],
-                     removed: [Op.Removal(paragraphId: "qqqq", witness: u(3))])
-        let state = everyOrder([mint(), joinRainIntoLate(2), unseenRainEdit(3), c])
-        XCTAssertEqual(render(state), ["It was late. Rain.", "Morning came."])
+        // B types "Rain, again." unseen by A's join (its line before or after
+        // the join's); C saw B's words and deleted the paragraph. C's
+        // deletion covers those words (rule 3): they left by a writer's own
+        // act on words they had seen.
+        for (joinAt, editAt) in [(2, 3), (3, 2)] {
+            let c = line(4, device: "mac-c", seq: ["pppp", "rrrr"],
+                         removed: [Op.Removal(paragraphId: "qqqq", witness: u(editAt))])
+            let state = everyOrder([mint(), joinRainIntoLate(joinAt), unseenRainEdit(editAt), c])
+            XCTAssertEqual(render(state), ["It was late. Rain.", "Morning came."], "join \(joinAt), edit \(editAt)")
+            XCTAssertEqual(state.absorbedVersions, [], "join \(joinAt), edit \(editAt)")
+            XCTAssertEqual(state.homes.home(of: "qqqq"), "pppp", "the joined words are on the survivor")
+        }
+    }
+
+    // MARK: - A survivor removed later (the lead's ruling, 2026-12-13)
+
+    /// A plain removal of "It was late. Rain." by `device` at line `n`,
+    /// having seen the join's words for it (line `witness`).
+    private func removeLate(_ n: Int, device: String = "mac-a", witness: Int) -> Op {
+        line(n, device: device, seq: ["rrrr"], removed: [Op.Removal(paragraphId: "pppp", witness: u(witness))])
+    }
+
+    private func noteOnRain(_ n: Int) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)), device: "mac-b",
+           session: "s", kind: .claudeComment,
+           changes: [Op.ParagraphChange(paragraphId: "qqqq", prior: "Rain.", next: "")],
+           provenance: Op.Provenance(annotationBody: "Wet?"))
+    }
+
+    func test_aSurvivorRemovedHavingNotSeenTheHeldWordsLetsTheAbsorbedParagraphStandAgain() {
+        // A joins; B types in "Rain." unseen (before or after the join's
+        // line); A, not having seen B's edit, deletes "It was late. Rain.".
+        // A never saw "Rain, again.": it stands again as itself, its note
+        // back on it.
+        for (joinAt, editAt) in [(2, 3), (3, 2)] {
+            let ops = [mint(), joinRainIntoLate(joinAt), unseenRainEdit(editAt), removeLate(4, witness: joinAt), noteOnRain(5)]
+            let state = everyOrder(ops)
+            XCTAssertEqual(render(state), ["Rain, again.", "Morning came."], "join \(joinAt), edit \(editAt)")
+            XCTAssertEqual(state.homes.home(of: "qqqq"), "qqqq")
+            XCTAssertNil(state.homes.cause(of: "qqqq"))
+            XCTAssertEqual(state.absorbedVersions, [])
+            let note = AnnotationDeriver.derive(ops: ops, paragraphs: state.paragraphs, homes: state.homes)
+                .first { $0.id == u(5) }
+            XCTAssertEqual(note?.paragraphId, "qqqq", "the note is back with its paragraph")
+            XCTAssertEqual(note?.staleReason, .textChanged, "B's words changed under it")
+        }
+    }
+
+    func test_aSurvivorRemovedWithNothingHeldTakesTheAbsorbedParagraph() {
+        let state = everyOrder([mint(), joinRainIntoLate(2), removeLate(3, witness: 2), noteOnRain(4)])
+        XCTAssertEqual(render(state), ["Morning came."])
+        XCTAssertEqual(state.homes.home(of: "qqqq"), "pppp", "its notes are the survivor's orphans, swept as today")
         XCTAssertEqual(state.absorbedVersions, [])
-        XCTAssertEqual(state.homes.home(of: "qqqq"), "pppp", "the joined words are on the survivor")
+    }
+
+    func test_aSurvivorRemovedByAThirdDeviceThatSawNeitherLetsTheHeldWordsStand() {
+        // C saw the join's words for the survivor but neither B's edit nor
+        // anything of "Rain." after the join.
+        for (joinAt, editAt) in [(2, 3), (3, 2)] {
+            let state = everyOrder([mint(), joinRainIntoLate(joinAt), unseenRainEdit(editAt),
+                                    removeLate(4, device: "mac-c", witness: joinAt)])
+            XCTAssertEqual(render(state), ["Rain, again.", "Morning came."], "join \(joinAt), edit \(editAt)")
+            XCTAssertEqual(state.homes.home(of: "qqqq"), "qqqq")
+        }
+    }
+
+    func test_aSurvivorRemovedByADeviceThatSawTheHeldVersionStillLetsItStand() {
+        // C had B's edit (shown as a held version on the survivor) and
+        // deleted the survivor. Its removal's witness is the survivor's
+        // latest line, which says nothing of the held words: the log is the
+        // same as when C had not seen them, so the fold keeps them (standing
+        // again is the safe side).
+        let state = everyOrder([mint(), joinRainIntoLate(2), unseenRainEdit(3),
+                                removeLate(5, device: "mac-c", witness: 2)])
+        XCTAssertEqual(render(state), ["Rain, again.", "Morning came."])
+    }
+
+    func test_aChainEndingAtARemovedSurvivorLetsTheHeldWordsStand() {
+        // "Morning came." into "Rain." (2); "Rain. Morning came." into
+        // "It was late." (3); B types in "Morning came." unseen (4); A deletes
+        // "It was late. Rain. Morning came." (5) never having seen B's words.
+        let first = line(2, changes: [("qqqq", "Rain.", "Rain. Morning came.")], seq: ["pppp", "qqqq"],
+                         removed: [join("rrrr", into: "qqqq", witness: 1)])
+        let second = line(3, changes: [("pppp", "It was late.", "It was late. Rain. Morning came.")],
+                          seq: ["pppp"], removed: [join("qqqq", into: "pppp", witness: 2)])
+        let edit = line(4, device: "mac-b", changes: [("rrrr", "Morning came.", "Morning came early.")])
+        let gone = line(5, seq: [], removed: [Op.Removal(paragraphId: "pppp", witness: u(3))])
+        let state = everyOrder([mint(), first, second, edit, gone])
+        XCTAssertEqual(render(state), ["Morning came early."], "only the words no remover saw stand again")
+        XCTAssertEqual(state.homes.home(of: "rrrr"), "rrrr")
+        XCTAssertEqual(state.homes.home(of: "qqqq"), "pppp", "nothing held on it: taken with its survivor")
+        XCTAssertEqual(state.absorbedVersions, [])
+
+        // Nothing held anywhere: the removal takes the whole chain.
+        let none = everyOrder([mint(), first, second, gone])
+        XCTAssertEqual(render(none), [])
+        XCTAssertEqual(none.homes.home(of: "rrrr"), "pppp")
     }
 
     func test_anUnseenEditAThirdDeviceRemovedUnseenIsHeld() {
@@ -297,7 +385,13 @@ final class JoinSplitFoldTests: XCTestCase {
         let b = line(3, device: "mac-b", changes: [("qqqq", "Rain.", "Rain. It was late.")],
                      seq: ["qqqq", "rrrr"], removed: [join("pppp", into: "qqqq", witness: 1)])
         let state = everyOrder([mint(), joinRainIntoLate(2), b])
+        XCTAssertEqual(state.paragraphs, ["pppp": "It was late. Rain.", "qqqq": "Rain. It was late.",
+                                          "rrrr": "Morning came."],
+                       "each Mac's words once, in the two paragraphs themselves")
         XCTAssertEqual(Set(state.sequence), ["pppp", "qqqq", "rrrr"])
+        XCTAssertEqual(state.sequence.count, 3)
+        XCTAssertEqual(state.replaced, [])
+        XCTAssertEqual(state.absorbedVersions, [], "nothing held: no third copy in a note")
         XCTAssertEqual(state.homes.home(of: "pppp"), "pppp")
         XCTAssertEqual(state.homes.home(of: "qqqq"), "qqqq")
     }
@@ -403,10 +497,12 @@ final class JoinSplitFoldTests: XCTestCase {
 
     // MARK: - No rule-5 record: exactly as before
 
-    /// Every log with no rule-5 record derives exactly as it would with its
-    /// lines at rule 4 and every `into` and `splits` stripped: the same page,
-    /// records and notes; homes are the aliases alone; nothing is absorbed.
-    func test_aLogWithNoRule5LineDerivesAsBefore() {
+    /// Every log with no record (no `into` or `splits` on a rule-5 line;
+    /// rule-5 lines without them included, as the phone and Bootstrap write
+    /// them since Task 1) derives exactly as it would with its lines at rule 4
+    /// and every `into` and `splits` stripped: the same page, records and
+    /// notes; homes are the aliases alone; nothing is absorbed.
+    func test_aLogWithNoRecordDerivesAsBefore() {
         var rng = JoinFoldRNG(seed: 0x2a_7200)
         var logs: [[Op]] = []
         for _ in 0..<300 { logs.append(randomLog(&rng)) }
@@ -415,7 +511,7 @@ final class JoinSplitFoldTests: XCTestCase {
         logs.append([mint(), joinRainIntoLate(3, witness: 2), unseenRainEdit(2)].map(atRule4))
 
         for (i, log) in logs.enumerated() {
-            let bare = log.map(stripped)
+            let bare = log.map { atRule4(stripped($0)) }
             for derive in both {
                 let got = derive(log)
                 let want = derive(bare)
@@ -454,18 +550,20 @@ final class JoinSplitFoldTests: XCTestCase {
            orderRule: op.orderRule, created: op.created, restored: op.restored)
     }
 
-    /// A seeded log over five paragraphs, its lines at rule 3 or 4 (or old),
-    /// with edits, removals that sometimes name a survivor, splits, restores,
-    /// orders and notes.
+    /// A seeded log over five paragraphs, its lines at rule 3, 4 or 5 (or
+    /// old), with edits, removals, splits, restores, orders and notes; a
+    /// removal names a survivor, and a line splits, only below rule 5 (where
+    /// neither is a record).
     private func randomLog(_ rng: inout JoinFoldRNG) -> [Op] {
         let pool = ["aaaa", "bbbb", "cccc", "dddd", "eeee"]
         let words = ["One.", "Two.", "Three.", "Four, four.", "Five", ""]
         var ops = [line(1, .bootstrap, changes: pool.prefix(3).map { ($0, nil, words[rng.next(5)]) },
                         seq: Array(pool.prefix(3)), created: Array(pool.prefix(3)),
-                        rule: rng.next(4) == 0 ? nil : Op.toldOrderRule + rng.next(2))]
+                        rule: rng.next(4) == 0 ? nil : Op.toldOrderRule + rng.next(3))]
         let count = 2 + rng.next(6)
         for n in 2...(count + 1) {
-            let rule: Int? = rng.next(5) == 0 ? nil : Op.toldOrderRule + rng.next(2)
+            let rule: Int? = rng.next(5) == 0 ? nil : Op.toldOrderRule + rng.next(3)
+            let records = (rule ?? 0) >= Op.recordedOrderRule
             let device = ["mac-a", "mac-b", "mac-c"][rng.next(3)]
             switch rng.next(5) {
             case 0:
@@ -477,7 +575,7 @@ final class JoinSplitFoldTests: XCTestCase {
                 let into = pool[rng.next(5)]
                 ops.append(line(n, device: device, seq: rng.next(2) == 0 ? nil : pool.shuffled(using: &rng),
                                 removed: [Op.Removal(paragraphId: pid, witness: u(1 + rng.next(n - 1)),
-                                                     into: rng.next(2) == 0 ? into : nil)],
+                                                     into: !records && rng.next(2) == 0 ? into : nil)],
                                 restored: rng.next(4) == 0 ? [pool[rng.next(5)]] : nil, rule: rule))
             default:
                 let a = pool[rng.next(5)], b = pool[rng.next(5)]
@@ -486,7 +584,8 @@ final class JoinSplitFoldTests: XCTestCase {
                                           (b, nil, words[rng.next(6)])],
                                 seq: rng.next(3) == 0 ? pool.shuffled(using: &rng) : nil,
                                 created: rng.next(2) == 0 ? [b] : nil,
-                                splits: rng.next(3) == 0 ? [Op.SplitRecord(from: a, into: b)] : nil, rule: rule))
+                                splits: !records && rng.next(3) == 0 ? [Op.SplitRecord(from: a, into: b)] : nil,
+                                rule: rule))
             }
         }
         return ops

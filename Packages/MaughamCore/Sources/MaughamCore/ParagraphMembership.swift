@@ -46,10 +46,12 @@ final class DeriveCost {
 ///     covers the absorbed paragraph whatever its latest words (the join wins
 ///     over RULING-68), on three conditions: its witness line is handed, it
 ///     is newer than the absorbed paragraph's latest `restored` mark (⌘Z of
-///     the join, a Restore, a revert bring it back), and its survivor is
-///     accounted for — on the page, covered by a removal, or itself joined
-///     into one that is (a survivor not handed yet, rule 2a, leaves the
-///     absorbed paragraph standing: keep, never lose). Of two joins of one
+///     the join, a Restore, a revert bring it back), and its chain of
+///     survivors ends on the page, or at a plainly removed survivor while
+///     the absorbed paragraph has no words to hold (that remover saw only
+///     the survivor's: words it never saw stand again as themselves, the
+///     lead's ruling). A survivor not handed yet (rule 2a) or out of play
+///     leaves the absorbed paragraph standing: keep, never lose. Of two joins of one
 ///     paragraph the newest by opId holds (Denver, D8); joins into each other
 ///     hold neither (both stand). The words the joiner had not seen — the
 ///     absorbed paragraph's latest, and each open replaced version of it —
@@ -718,18 +720,13 @@ struct ParagraphMembership {
         var out: [AbsorbedVersion] = []
         for k in ids.indices {
             let pid = ids[k]
-            guard let join = cover.joined[pid], !cover.plainlyRemoved.contains(pid) else { continue }
+            guard let join = cover.joined[pid] else { continue }
             let survivor = homes.home(of: pid)
             guard cover.members.contains(survivor) else { continue }
-            let onThePage = cover.joinWitnesses[pid] ?? []
-            func hold(_ text: String, visible: String, other: String) {
-                guard !visible.isEmpty, !onThePage.contains(visible) else { return }
-                out.append(AbsorbedVersion(survivor: survivor, absorbed: pid, otherText: text,
-                                           joinedText: join.witnessText, join: join.opId, other: other))
-            }
-            hold(texts[k], visible: visibles[k], other: latest[k])
-            for held in open[k] ?? [] where held.visible != visibles[k] {
-                hold(held.record.replacedText, visible: held.visible, other: held.record.replaced)
+            for held in heldWords(k, witnessed: cover.joinWitnesses[pid] ?? [],
+                                  plainlyRemoved: cover.plainlyRemoved.contains(pid)) {
+                out.append(AbsorbedVersion(survivor: survivor, absorbed: pid, otherText: held.text,
+                                           joinedText: join.witnessText, join: join.opId, other: held.other))
             }
         }
         return out.sorted { ($0.join, $0.absorbed, $0.other) < ($1.join, $1.absorbed, $1.other) }
@@ -775,6 +772,26 @@ struct ParagraphMembership {
     /// with text is not a member.
     private func members(explaining absences: inout [String: Absence]?) -> Set<String> {
         cover(explaining: &absences).members
+    }
+
+    /// Where a join's chain of survivors ends: on the page, at a plainly
+    /// removed survivor, or nowhere it can hold.
+    private enum JoinStatus { case notHeld, onThePage, throughARemoval }
+
+    /// **The words a join of slot `k` would hold** (RULING-75; D11): its
+    /// latest words and each open replaced version, unless empty, the visible
+    /// text some join of it witnessed (on the page in that survivor), or
+    /// taken by a plain removal that saw them. Each as (raw text, the opId
+    /// that wrote it), latest first.
+    private func heldWords(_ k: Int, witnessed: Set<String>, plainlyRemoved: Bool) -> [(text: String, other: String)] {
+        guard !plainlyRemoved else { return [] }
+        var out: [(text: String, other: String)] = []
+        if !visibles[k].isEmpty, !witnessed.contains(visibles[k]) { out.append((texts[k], latest[k])) }
+        for held in open[k] ?? [] where held.visible != visibles[k]
+            && !held.visible.isEmpty && !witnessed.contains(held.visible) {
+            out.append((held.record.replacedText, held.record.replaced))
+        }
+        return out
     }
 
     /// A join that holds (rule 5): its line, its survivor (an original's id)
@@ -868,19 +885,30 @@ struct ParagraphMembership {
                 }
                 done.formUnion(path)
             }
-            // A join holds when its survivor is accounted for: standing,
-            // covered by a removal, or held by its own join. Acyclic now.
-            var holds: [String: Bool] = [:]
-            func joinHolds(_ pid: String) -> Bool {
-                if let known = holds[pid] { return known }
-                guard let survivor = edges[pid] else { holds[pid] = false; return false }
-                let accounted = result.plainlyRemoved.contains(survivor)
-                    || slot[survivor].map { standing[$0] } == true
-                    || joinHolds(survivor)
-                holds[pid] = accounted
-                return accounted
+            // A join holds when its chain ends on the page (a standing
+            // survivor, or one held by its own join that ends there), or ends
+            // at a plainly removed survivor while the absorbed paragraph has
+            // nothing to hold: that remover saw only the survivor's words, so
+            // words it never saw stand again as themselves (the lead's
+            // ruling; RULING-68's family). Acyclic now.
+            var status: [String: JoinStatus] = [:]
+            func joinStatus(_ pid: String) -> JoinStatus {
+                if let known = status[pid] { return known }
+                guard let survivor = edges[pid] else { status[pid] = .notHeld; return .notHeld }
+                var through = joinStatus(survivor)
+                if through == .notHeld {
+                    through = result.plainlyRemoved.contains(survivor) ? .throughARemoval
+                        : slot[survivor].map { standing[$0] } == true ? .onThePage : .notHeld
+                }
+                if through == .throughARemoval, let k = slot[pid],
+                   !heldWords(k, witnessed: result.joinWitnesses[pid] ?? [],
+                              plainlyRemoved: result.plainlyRemoved.contains(pid)).isEmpty {
+                    through = .notHeld
+                }
+                status[pid] = through
+                return through
             }
-            for (pid, join) in newestJoin where joinHolds(pid) { result.joined[pid] = join }
+            for (pid, join) in newestJoin where joinStatus(pid) != .notHeld { result.joined[pid] = join }
         }
 
         for k in ids.indices {
