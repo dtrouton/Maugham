@@ -1000,10 +1000,6 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// back under its own id, by seed.
         var revertMismatches: [String] = []
         var restoreMismatches: [String] = []
-        /// `doorActs`: crash moments that flushed first because a noted
-        /// paragraph had never been flushed (a known defect, excluded by
-        /// name: `History.crashWouldLoseANotedUnflushedParagraph`).
-        var excludedNotedUnflushedAtACrash = 0
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -1078,7 +1074,6 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             r.fellBack += history.fellBack.map { "seed \(seed): \($0)" }
             r.revertMismatches += history.revertMismatches.map { "seed \(seed): \($0)" }
             r.restoreMismatches += history.restoreMismatches.map { "seed \(seed): \($0)" }
-            r.excludedNotedUnflushedAtACrash += history.excludedNotedUnflushedAtACrash
         }
         XCTAssertEqual(r.unexplained, [], "the safety net recorded words leaving the page (RULING-69)")
         XCTAssertGreaterThan(Document.netWatchesForTesting - watchesBefore, 0,
@@ -1213,8 +1208,6 @@ private struct History {
     var fellBack: [String] = []
     var revertMismatches: [String] = []
     var restoreMismatches: [String] = []
-    /// Crash moments that flushed first (`crashWouldLoseANotedUnflushedParagraph`).
-    var excludedNotedUnflushedAtACrash = 0
 
     private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
 
@@ -2153,14 +2146,6 @@ private struct History {
             checkpoints[m] = nil
             script.append("\(rig.macs[o].device) sends; \(mac.device) merges before flushing")
         case "crash":
-            if crashWouldLoseANotedUnflushedParagraph(m) {
-                // Excluded, counted (`RunResult.excludedNotedUnflushedAtACrash`):
-                // a known defect, found by this shape (seed 11011), reported
-                // to the lead 2026-12-13, not this plan's to fix here.
-                try await mac.flush()
-                excludedNotedUnflushedAtACrash += 1
-                script.append("\(mac.device) flushes (a noted paragraph was never flushed: excluded)")
-            }
             try await mac.doc.performAutosave()
             try await mac.crash()
             script.append("\(mac.device) autosaves and crashes")
@@ -2191,26 +2176,6 @@ private struct History {
         if Bool.random(using: &rng), let p = rig.macs[m].page().first(where: { $0.text.hasPrefix(name) }) {
             try await addNote(m, on: p.id, name: name)
         }
-    }
-
-    /// **The one situation this shape excludes**, by name: a crash while a
-    /// paragraph that carries a note has never reached the log (it is in
-    /// the pending file only). Recovery then drops the paragraph and its
-    /// words, on the door's path and the words' alike: the recovery burst's
-    /// `created` marks are read off `givenText` (`Document+Load.swift`),
-    /// which counts the note's own line (`{pid, prior, next: ""}`) as text
-    /// given, so the new paragraph is never marked made. Reduced in the
-    /// report of plan 1 Task 10; until it is fixed the crash moment flushes
-    /// first in exactly this case, and the count says how often.
-    /// **Remove this predicate (and its count) in the whole-branch fix wave**,
-    /// with the fix that filters `givenText` to manuscript lines; its repro
-    /// is the workspace's `repro-noted-unflushed-crash.swift`.
-    private func crashWouldLoseANotedUnflushedParagraph(_ m: Int) -> Bool {
-        let doc = rig.macs[m].doc!
-        let logged = Set(doc.opLogSnapshot.filter { Deriver.appliesToManuscript($0.kind) }
-            .flatMap { $0.changes.map(\.paragraphId) })
-        let noted = Set(doc.annotations(filter: AnnotationFilter(statuses: nil)).compactMap(\.paragraphId))
-        return doc.pending.snapshot().contains { !logged.contains($0.paragraphId) && noted.contains($0.paragraphId) }
     }
 
     /// The range that takes paragraph `i` off the screen with one blank

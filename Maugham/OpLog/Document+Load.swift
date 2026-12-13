@@ -690,8 +690,16 @@ extension Document {
         // held as its latest (the basis was current, so the writer saw it; a
         // paragraph the burst also carries words for is witnessed by the burst
         // itself), and marks the ids no line had given text before.
+        // **Lines that move the prose only** (recorded, not guessed, plan 1
+        // Task 10 fix round 1), asked of `Deriver.appliesToManuscript` as the
+        // stale-pending skip below asks it: the writer's note on a paragraph
+        // that never reached the log carries `{pid, prior, next: ""}`, and
+        // counted as text given it left the paragraph unmarked, so the derive
+        // dropped it, words and note (`NotedUnflushedParagraphTests`).
         var givenText: Set<String> = []
-        for line in ops { for change in line.changes { givenText.insert(change.paragraphId) } }
+        for line in ops where Deriver.appliesToManuscript(line.kind) {
+            for change in line.changes { givenText.insert(change.paragraphId) }
+        }
         let stepTwo: (Op) -> Op = { [givenText] op in
             var given = givenText
             var created: [String] = []
