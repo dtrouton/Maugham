@@ -577,6 +577,7 @@ extension Document {
             // at the next load or merge.
             await reopenNotesOwedToReturns()
         }
+        reopenTasksOwedToReturns()
         return answers
     }
 

@@ -7,7 +7,7 @@ import MaughamCore
 /// document's log never held, with no recorded place, lands as a fresh
 /// paragraph at the end of the OPEN document's sequence; the closed-document
 /// copy is pinned separately. One the log held returns as itself
-/// (`RecoveredHistoryReturnTests`, plan 1 Task 8).
+/// (`RestoreAsItselfTests`, plan 1 Task 8).
 @MainActor
 final class RecoveredHistorySheetTests: XCTestCase {
 

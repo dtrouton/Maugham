@@ -700,7 +700,11 @@ public final class Document {
     /// change a removal of it witnessed, by any device (the editor's deletion
     /// writes no emptied text, so those are the words it took out;
     /// `deleteParagraph`'s line logged the emptied text and is its own
-    /// witness; another device's removal witnessed the words it took out,
+    /// witness, and its emptied text is the prior a return over it must
+    /// carry: the fold's standing text after that line is the emptied text,
+    /// and a return whose prior is the words it emptied is judged as typed
+    /// over words that never stood: a cold derive shows it empty (Task 8
+    /// fix round 1, M2, measured); another device's removal witnessed the words it took out,
     /// revised or not), and its latest change as this Document knows it
     /// (`latestChange`: typing flushed after an earlier return, before a
     /// deletion not yet written). Nil only for a paragraph no line of the
@@ -2694,6 +2698,10 @@ public final class Document {
             documentLog.error(
                 "burst seal failed for \(self.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+
+        // A paragraph back on the page gets its to-dos back (fix round 1,
+        // I4): synchronous, through the task door, no annotation needed.
+        if !restoredByThisLine.isEmpty { reopenTasksOwedToReturns() }
 
         // Annotation maintenance — two separate gates:
         //

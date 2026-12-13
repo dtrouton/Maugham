@@ -163,6 +163,45 @@ struct ParagraphMembership {
         }
     }
 
+    /// **The paragraphs whose creation the log trusts** (rule 2, 2a): each id
+    /// a handed manuscript line gave text (its slot; a copy's means its
+    /// root) whose creation a step-2 line marks, or an old line gave text.
+    /// For an all-old log, every id a manuscript line gave text: under the old
+    /// rule a text change is its creation. Whether it is in play or covered by
+    /// a removal is not asked: a line that writes it again with a `restored`
+    /// mark answers both (recorded, not guessed, plan 1 Task 8).
+    static func trustedCreations(
+        sortedOps: [Op], appliesToManuscript applies: [Bool], isReMint: [Bool], step2Log: Bool
+    ) -> Set<String> {
+        let plan = step2Log && isReMint.contains(true)
+            ? ReMintPlan(sortedOps: sortedOps, applies: applies, isReMint: isReMint, cost: nil) : nil
+        var membership = ParagraphMembership(
+            sortedOps: sortedOps, applies: applies, step2Log: step2Log, plan: plan, cost: nil)
+        sortedOps.withUnsafeBufferPointer { ops in
+            for i in ops.indices {
+                membership.fold(ops[i], appliesToManuscript: applies[i], isReMint: isReMint[i])
+            }
+        }
+        guard step2Log else { return Set(membership.ids) }
+        let created = membership.createdOriginals()
+        return Set(membership.ids.indices.lazy
+            .filter { membership.isTrusted($0, created: created) }
+            .map { membership.ids[$0] })
+    }
+
+    /// The ids a step-2 line marks `created`, each by its root.
+    private func createdOriginals() -> Set<String> {
+        var created: Set<String> = []
+        for id in markedCreated { created.insert(original(id)) }
+        return created
+    }
+
+    /// Rule 2's trusted creation for slot `k`: marked created, or an old line
+    /// gave it text. The one spelling `members` and `trustedCreations` share.
+    private func isTrusted(_ k: Int, created: Set<String>) -> Bool {
+        oldGaveText[k] || created.contains(ids[k])
+    }
+
     // MARK: - State
 
     private let sortedOps: [Op]
@@ -626,8 +665,7 @@ struct ParagraphMembership {
     /// with text is not a member.
     private func members(explaining absences: inout [String: Absence]?) -> Set<String> {
         let oldOrder = latestOldOrder.map { Set(originals($0)) }
-        var created: Set<String> = []
-        for id in markedCreated { created.insert(original(id)) }
+        let created = createdOriginals()
         var restoredAt: [String: String] = [:]
         for (id, opId) in latestRestore {
             let o = original(id)
@@ -654,7 +692,7 @@ struct ParagraphMembership {
             if !inPlay {
                 if let oldOrder { inPlay = oldOrder.contains(pid) } else { inPlay = oldTextBeforeAnyOrder[k] }
             }
-            let trusted = oldGaveText[k] || created.contains(pid)
+            let trusted = isTrusted(k, created: created)
             if inPlay && trusted && !covered.contains(pid) {
                 out.insert(pid)
             } else if absences != nil {

@@ -177,6 +177,16 @@ public enum TaskDeriver {
                       let status = TaskStatus(rawValue: statusRaw) else { continue }
                 if panes[id] != nil {
                     panes[id]?.status = status
+                } else if isReturnsReopen(op) {
+                    // **A return's reopen clears, never sets** (recorded, not
+                    // guessed, plan 1 Task 8 fix round 1, I4): an inline
+                    // to-do's status is its markup's, and a status override
+                    // outranks the markup on every later derive, so a reopen
+                    // that SET a status would pin the to-do against the next
+                    // checkbox toggle (which edits only the markup). The
+                    // status it carries is the markup's at the moment, for
+                    // a build that reads it as a set.
+                    overrides[id]?.status = nil
                 } else {
                     overrides[id, default: .init()].status = status
                 }
@@ -438,6 +448,16 @@ public enum TaskDeriver {
         let createdBySession: String?
         let anchorDocId: String
         let anchorParagraphId: String?
+    }
+
+    /// **The reopen a returned paragraph's to-do is owed**
+    /// (`Document.tasksOwedReopening`): a status change on an inline to-do,
+    /// stamped `.paragraphDeleted` (the deletion it answers). The one
+    /// spelling the writer and this reader share.
+    static func isReturnsReopen(_ op: Op) -> Bool {
+        op.kind == .taskStatusChange
+            && op.provenance?.synthesisSource == .paragraphDeleted
+            && (op.provenance?.taskId?.hasPrefix("inline:") ?? false)
     }
 
     /// Holds lifecycle overrides keyed by synthetic (inline / fountain) id —

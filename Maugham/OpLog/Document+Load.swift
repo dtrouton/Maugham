@@ -999,6 +999,7 @@ extension Document {
         // crash-recovery kind the fold above already makes.
         let owedReopens = doc.notesOwedReopening()
         if !owedReopens.isEmpty { await doc.reopenNotesOwedToReturns(owedReopens) }
+        doc.reopenTasksOwedToReturns()
         return doc
     }
 }

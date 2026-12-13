@@ -11079,10 +11079,10 @@ final class TripwireGrepTests: XCTestCase {
         "Document+Load.swift",
         // Asks, so where an orphan stood is read off the order lines of the
         // ops that move the prose (`RecoveredHistory.recordedPredecessors`,
-        // recorded, not guessed, plan 1 Task 8), and so the words a restored
-        // paragraph returns with are a manuscript line's, never a note's
-        // empty change (`Document.wordsToReturn`).
-        "RecoveredHistory.swift", "Document+SafetyNet.swift",
+        // recorded, not guessed, plan 1 Task 8). The words a restored
+        // paragraph returns with are a manuscript line's by
+        // `Deriver.newestText`, in `Deriver.swift` (fix round 1, M6).
+        "RecoveredHistory.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of
@@ -13776,6 +13776,7 @@ final class TripwireGrepTests: XCTestCase {
         "removeThisOne": "a text write — asks mayWriteItsText and the window's yield-aware door before deleteParagraph (counted in manuscriptWriterCallSites; plan 5 Task 4)",
         "restoreLostWords": "a text write — asks mayWriteItsText and the window's yield-aware door before returnParagraph or insertParagraph (counted in manuscriptWriterCallSites; plan 5 Task 8, plan 1 Task 8)",
         "appendTaskOpInternal": "a task op — the task door",
+        "reopenTasksOwedToReturns": "a task op through the task door (appendTaskOpInternal): a returned paragraph's to-do reopened, derived from the log (recorded, not guessed, plan 1 Task 8 fix round 1)",
         "appendTaskRewindCloser": "reached only after the doored restoreToOp",
         "applyMintedAnchors": "the load's own emission, the author's (tripwire 38), gated on mayAnchor",
         // Figure writers (report plan 6a) — a figure's content is manuscript

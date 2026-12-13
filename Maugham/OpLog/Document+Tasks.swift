@@ -1036,3 +1036,99 @@ extension Document {
         return priorities.min() ?? 0.0
     }
 }
+
+// MARK: - A returned paragraph's to-dos (recorded, not guessed, plan 1 Task 8 fix round 1)
+
+extension Document {
+
+    /// **The to-dos come back with the paragraph** (fix round 1, I4), beside
+    /// `notesOwedReopening`. The editor's deletion archives each inline to-do
+    /// whose anchor left the text (`setFullText`'s Pass 3, a `.taskArchive`
+    /// stamped `userResponse: "user-deleted"`); a paragraph that comes back
+    /// as itself brings its anchor back, and the to-do with it. A to-do is
+    /// owed a reopen when:
+    /// - its markup (a checkbox or a `[[todo:]]`, by its `t-` anchor) is in a
+    ///   paragraph on the page;
+    /// - its latest status line, in the order `TaskDeriver` reads them, is a
+    ///   deletion's archive (`"user-deleted"`) that THIS Mac wrote (`device`,
+    ///   or the author's it signs automation with): a writer who archived or
+    ///   set it by hand afterwards is never answered, and each archive has
+    ///   one answerer, the Mac that wrote it;
+    /// - and some line, by any device, marks that paragraph `restored` later
+    ///   than the archive (every return path writes one: Restore, Recovered
+    ///   History, the editor's ⌘Z through the identity door, a revert).
+    /// Once its reopen lands that is the latest line, and nothing more is
+    /// owed. Each carries the status its markup shows (for a build that reads
+    /// the reopen as a set; this one reads it as clearing the archive,
+    /// `TaskDeriver.isReturnsReopen`). Synchronous, with the same cheap exit
+    /// as the notes: one pass reading two fields per line.
+    internal func tasksOwedReopening() -> [(taskId: String, status: TaskStatus)] {
+        let mine: Set<String> = [device, Document.authorEmissionDevice(loadedAs: device)]
+        func isOwnDeletionArchive(_ op: Op) -> Bool {
+            op.kind == .taskArchive && op.provenance?.userResponse == "user-deleted" && mine.contains(op.device)
+        }
+        var anyRestore = false, anyOwnArchive = false
+        for op in _opLogMirror {
+            if !anyRestore, op.restored != nil, op.orderRule != nil { anyRestore = true }
+            if !anyOwnArchive, isOwnDeletionArchive(op) { anyOwnArchive = true }
+            if anyRestore && anyOwnArchive { break }
+        }
+        guard anyRestore && anyOwnArchive else { return [] }
+
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        // Each inline to-do on the page: its id, its paragraph, its markup.
+        var standing: [String: (paragraph: String, status: TaskStatus)] = [:]
+        for pid in sequence {
+            guard let text = paragraphs[pid], text.contains("<!--t-") else { continue }
+            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                if let m = MarkdownCheckboxScanner.match(String(line)), let a = m.anchorId {
+                    standing["inline:\(docId):\(a)"] = (root(pid), m.checked ? .done : .open)
+                }
+            }
+            for bone in FountainBoneyardScanner.matchAll(text) {
+                if let a = bone.anchorId { standing["inline:\(docId):\(a)"] = (root(pid), bone.done ? .done : .open) }
+            }
+        }
+        guard !standing.isEmpty else { return [] }
+        var latest: [String: Op] = [:]
+        var restoredAt: [String: [String]] = [:]
+        for op in _opLogMirror {
+            if op.orderRule != nil {
+                for pid in op.restored ?? [] { restoredAt[root(pid), default: []].append(op.opId) }
+            }
+            if op.kind == .taskStatusChange || op.kind == .taskArchive,
+               let tid = op.provenance?.taskId, standing[tid] != nil {
+                latest[tid] = op
+            }
+        }
+        return standing.keys.sorted().compactMap { tid in
+            guard let last = latest[tid], isOwnDeletionArchive(last), let (pid, status) = standing[tid],
+                  (restoredAt[pid] ?? []).contains(where: { $0 > last.opId }) else { return nil }
+            return (tid, status)
+        }
+    }
+
+    /// Reopens the to-dos `tasksOwedReopening` names, through the task door
+    /// (`appendTaskOpInternal`, which asks the permit and says a refusal).
+    /// Called wherever `reopenNotesOwedToReturns` is: by the burst that wrote
+    /// a `restored` mark, after each merge, after a revert, by the load.
+    /// Idempotent: derived from the log, and a landed reopen owes nothing.
+    internal func reopenTasksOwedToReturns() {
+        let owed = tasksOwedReopening()
+        guard !owed.isEmpty else { return }
+        if rejectMutationIfNotWritable("reopenTasksOwedToReturns") { return }
+        for (taskId, status) in owed {
+            appendTaskOpInternal(Op(
+                opId: ULID.generate(),
+                docId: docId, at: Date(),
+                device: device, session: session,
+                kind: .taskStatusChange,
+                changes: [], sequence: nil,
+                provenance: Op.Provenance(
+                    sessionId: session,
+                    synthesisSource: .paragraphDeleted,
+                    taskId: taskId,
+                    taskStatus: status.rawValue)))
+        }
+    }
+}

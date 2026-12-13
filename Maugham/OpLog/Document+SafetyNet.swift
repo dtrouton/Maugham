@@ -91,13 +91,19 @@ extension Document {
     /// instance, so the entry kept through a failed save never writes them
     /// twice. `keepingTheStack`: the press follows one of the same sheet's
     /// own Restores, so the stack holds that Restore's ⌘Z and no native
-    /// typing (the sheet is window-modal); it is kept. Returns the id that
-    /// stands.
+    /// typing (the sheet is window-modal); it is kept. `trustedCreations`:
+    /// `Deriver.trustedCreations` of this mirror, when a batch asked it once
+    /// for all its presses (fix round 1, M1); else asked here, and only when
+    /// the id is not standing. `unlessStanding`: where the words already
+    /// stand, the id showing them; asked after the save drains, in the turn
+    /// that writes. Returns the id that stands.
     @discardableResult
     func restoreLostWords(
         _ text: String, at place: UnexplainedLoss.Place, asParagraph paragraphId: String? = nil,
         undoManager: UndoManager?, mayWrite: (@MainActor () -> Bool)? = nil,
-        keepingTheStack: Bool = false, whenSaved: (@MainActor () -> Void)? = nil
+        keepingTheStack: Bool = false, trustedCreations: Set<String>? = nil,
+        unlessStanding: (@MainActor () -> String?)? = nil,
+        whenSaved: (@MainActor () -> Void)? = nil
     ) async throws -> String {
         try requireWritable("restoreLostWords")
         if !pending.isEmpty() { try await flushBurstNow() }
@@ -105,6 +111,11 @@ extension Document {
             throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
         }
         try Self.requireYieldAwareWrite(mayWrite, kind: .typingBurst, cause: .textNotPermitted)
+        // Asked in the same turn as the write, after the last suspension
+        // before it (fix round 1, I1): an overlapping press, or one after a
+        // failed save, finds the paragraph an earlier one set down, and
+        // writes nothing and clears no stack.
+        if let standing = unlessStanding?() { return standing }
 
         // Use The Other's choreography: the text reaches the editor as an
         // external replace, so native typing undo is dropped first and the
@@ -117,7 +128,10 @@ extension Document {
         case .top, .end: after = nil
         }
         var pid = ""
-        if let id = paragraphId, mayReturnAsItself(id) {
+        // A copy returns as its root (fix round 1, I3): every derive reads a
+        // copy's lines as the root's, so the page and a cold read agree.
+        let returning = paragraphId.map { aliases[$0] ?? $0 }
+        if let id = returning, mayReturnAsItself(id, trusted: trustedCreations) {
             // A refusal here is the door's own (the stamp, a closed piece):
             // the insert below asks the same and refuses too, so the press
             // throws rather than guessing a place.
@@ -135,6 +149,19 @@ extension Document {
         }
         let restored = pid
 
+        // **Its own ⌘Z step** (fix round 1, M4): the press lands in a Task
+        // continuation, outside any event, where the manager's implicit
+        // event group opens lazily at the registration and stays open until
+        // the next event ends: Restore All's second paragraph, or the
+        // writer's next typing, would join it. Bracketed with `groupsByEvent`
+        // off, as `EditorCoordinator.applyCommandEdit` brackets a command.
+        let um = undoManager
+        let ownGroup = um.map { $0.groupingLevel == 0 && !$0.isUndoing && !$0.isRedoing } ?? false
+        let groupedByEvent = um?.groupsByEvent ?? false
+        if ownGroup {
+            um?.groupsByEvent = false
+            um?.beginUndoGrouping()
+        }
         OpUndoRegistrar.register(
             undoManager, actionName: "Restore", target: self,
             workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
@@ -157,13 +184,18 @@ extension Document {
             redo: { [weak undoManager] doc in
                 do {
                     try await doc.restoreLostWords(
-                        text, at: place, asParagraph: paragraphId, undoManager: undoManager, mayWrite: mayWrite)
+                        text, at: place, asParagraph: returning, undoManager: undoManager, mayWrite: mayWrite)
                 } catch is PostureRefusal {
                     doc.declineUndo(.redoRestoreLostWordsText)
                 } catch {
                     netLog.error("Restore redo failed: \(error.localizedDescription, privacy: .public)")
                 }
             })
+        // Closed before the save is awaited: nothing else joins the step.
+        if ownGroup {
+            um?.endUndoGrouping()
+            um?.groupsByEvent = groupedByEvent
+        }
         try await flushBurstNow()
         whenSaved?()
         return restored
@@ -172,33 +204,46 @@ extension Document {
     /// **Whether `id` may come back as itself** (recorded, not guessed,
     /// plan 1 Task 8): it is not standing, under its own id or as a copy of
     /// the same paragraph (`aliases`), so a return cannot put one paragraph
-    /// on the page twice; this document's log has given it words
-    /// (`idsGivenText`, any device's stream), so it was this document's; and
-    /// its creation is among the log's lines (`Deriver.departed`, RULING-67),
-    /// since a line can bring back only a paragraph whose creation stands.
-    /// Otherwise Restore sets the words down as a new paragraph.
-    func mayReturnAsItself(_ id: String) -> Bool {
+    /// on the page twice; and a manuscript line of this document's log gave
+    /// it words and its creation is trusted (`Deriver.trustedCreations`,
+    /// membership rule 2, fix round 1 I2), since a line can bring back only
+    /// a paragraph whose creation stands: one named only by a note's line,
+    /// or whose creating line departed, would show here and on no cold
+    /// derive. Otherwise Restore sets the words down as a new paragraph.
+    /// `trusted`: the set, asked once for a batch; else asked here.
+    func mayReturnAsItself(_ id: String, trusted: Set<String>? = nil) -> Bool {
         let root = aliases[id] ?? id
-        guard idsGivenText.contains(id) || idsGivenText.contains(root),
-              !sequence.contains(where: { $0 == id || (aliases[$0] ?? $0) == root }) else { return false }
-        return !Deriver.departed(ops: _opLogMirror).contains(root)
+        guard !sequence.contains(where: { $0 == id || (aliases[$0] ?? $0) == root }) else { return false }
+        return (trusted ?? Deriver.trustedCreations(ops: _opLogMirror)).contains(root)
     }
 
     /// The words a paragraph returns with: the newest words a line of the
-    /// log gave it (under its id or a copy's) that show the words the writer
-    /// is restoring, so what the page never showed (a task's `t-` anchor)
-    /// returns with them; else the words as shown. Not `wordsLastSeen`: a
-    /// `deleteParagraph` line's own emptied text is its newest change.
+    /// log gave it (under its id or a copy's, by `Deriver.opOrder`) that show
+    /// the words the writer is restoring, so what the page never showed (a
+    /// task's `t-` anchor) returns with them; else the words as shown. Not
+    /// `wordsLastSeen`: a `deleteParagraph` line's own emptied text is its
+    /// newest change. A `t-` anchor that stands in another paragraph now is
+    /// left out (fix round 1, M3): one to-do is never in two paragraphs.
     func wordsToReturn(_ id: String, shown: String) -> String {
         let root = aliases[id] ?? id
         let wanted = Deriver.visibleText(shown)
-        var best: (opId: String, words: String)?
-        for op in _opLogMirror where Deriver.appliesToManuscript(op.kind) && op.opId > (best?.opId ?? "") {
-            if let change = op.changes.last(where: {
-                (aliases[$0.paragraphId] ?? $0.paragraphId) == root && Deriver.visibleText($0.next) == wanted
-            }) { best = (op.opId, change.next) }
+        var words = Deriver.newestText(of: idsSharing(root), in: _opLogMirror) {
+            Deriver.visibleText($0) == wanted
+        } ?? shown
+        let returning = TaskAnchorID.anchors(in: words)
+        guard !returning.isEmpty else { return words }
+        let standing = Set(sequence.lazy.filter { $0 != id }.flatMap { TaskAnchorID.anchors(in: self.paragraphs[$0] ?? "") })
+        for anchor in returning where standing.contains(anchor) {
+            words = words.replacingOccurrences(of: TaskAnchorID.formatComment(anchor), with: "")
         }
-        return best?.words ?? shown
+        return words
+    }
+
+    /// `root` and every copy id the log aliases onto it.
+    func idsSharing(_ root: String) -> Set<String> {
+        var ids: Set<String> = [root]
+        for (copy, original) in aliases where original == root { ids.insert(copy) }
+        return ids
     }
 
     /// **Where Recovered History puts an orphan back** (plan 1 Task 8):

@@ -480,4 +480,30 @@ final class RecoveredHistoryTests: XCTestCase {
         XCTAssertEqual(Deriver.departed(ops: [makeOp(opId: "01", changes: [change("aaaa", "A.")])]), [],
                        "an all-old log: nothing")
     }
+
+    /// **Trusted creations** (Task 8 fix round 1, I2): every id a manuscript
+    /// line gave text whose creation stands, removed or not; never one a
+    /// note's line alone names, nor one whose creating line departed. An
+    /// all-old log: every id a manuscript line gave text.
+    func test_trustedCreationsNamesWhatALineMayBringBack() {
+        let typedOnly = step2("01K0000002", device: "y", changes: [change("cccc", "Charlie.")])
+        let removal = step2("01K0000003", sequence: ["aaaa"], removed: [("bbbb", "01J0000001")])
+        let note = step2("01K0000004", kind: .claudeComment, changes: [change("dddd", "on Delta")])
+        XCTAssertEqual(Deriver.trustedCreations(ops: [step2Bootstrap, typedOnly, removal, note]), ["aaaa", "bbbb"])
+        XCTAssertEqual(Deriver.trustedCreations(ops: [makeOp(opId: "01", changes: [change("aaaa", "A.")])]), ["aaaa"],
+                       "an all-old log: its text changes are its creations")
+    }
+
+    /// **The newest text a line gave**, by `opOrder`, before a line and by a
+    /// filter (Task 8 fix round 1, M2/M6).
+    func test_newestTextReadsTheLogsOrder() {
+        let typed = step2("01K0000002", changes: [change("bbbb", "Bravo, revised.")])
+        let emptied = step2("01K0000003", changes: [change("bbbb", "")], sequence: ["aaaa"],
+                            removed: [("bbbb", "01K0000003")])
+        let log = [emptied, step2Bootstrap, typed]
+        XCTAssertEqual(Deriver.newestText(of: ["bbbb"], in: log), "")
+        XCTAssertEqual(Deriver.newestText(of: ["bbbb"], in: log, before: emptied), "Bravo, revised.")
+        XCTAssertEqual(Deriver.newestText(of: ["bbbb"], in: log) { $0 == "Bravo." }, "Bravo.")
+        XCTAssertNil(Deriver.newestText(of: ["zzzz"], in: log))
+    }
 }

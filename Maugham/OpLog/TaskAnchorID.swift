@@ -26,6 +26,14 @@ public enum TaskAnchorID {
         return String(s[range])
     }
 
+    /// Every `<!--t-XXXXXX-->` anchor in `s`, in order: their inner ids.
+    public static func anchors(in s: String) -> [String] {
+        guard s.contains("<!--t-") else { return [] }
+        return s.matches(of: anchorPattern).map { String($0.1) }
+    }
+
+    nonisolated(unsafe) private static let anchorPattern = /<!--t-([0123456789abcdefghjkmnpqrstvwxyz]{6})-->/
+
     public static func formatComment(_ id: String) -> String {
         "<!--t-\(id)-->"
     }
