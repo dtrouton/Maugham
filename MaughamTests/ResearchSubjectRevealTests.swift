@@ -76,10 +76,10 @@ final class ResearchSubjectRevealTests: XCTestCase {
                        "precondition: the tree opened the note beside")
 
         await pumpUntil(deadline: 5) {
-            self.textFields(in: mount.window).contains { $0.stringValue == note.title }
+            self.showsNoteText(in: mount.window)
         }
         XCTAssertTrue(
-            textFields(in: mount.window).contains { $0.stringValue == note.title },
+            showsNoteText(in: mount.window),
             "clicking a research row must put that item somewhere the writer "
             + "can see it. The canvas keeps the centre, so the right column is "
             + "the only place left — and it is showing Brief unless the arriving "
@@ -99,13 +99,17 @@ final class ResearchSubjectRevealTests: XCTestCase {
         mount.probe.subject?.beside = .research(note.id)
 
         await pumpUntil(deadline: 5) {
-            self.textFields(in: mount.window).contains { $0.stringValue == note.title }
+            self.showsNoteText(in: mount.window)
         }
         XCTAssertTrue(
-            textFields(in: mount.window).contains { $0.stringValue == note.title },
+            showsNoteText(in: mount.window),
             "a subject written by `handleShowLatestMCPNote` reaches the same "
             + "column a tree click does — the rule is about the subject, not "
             + "about who wrote it")
+        XCTAssertFalse(
+            collect(NSTextField.self, in: mount.window).contains { $0.stringValue == note.title },
+            "beside its preview, the item's Details start folded: its Title "
+            + "field is not drawn until the writer opens them")
     }
 
     /// **A restored subject does not move the position.** `ProjectWindow.load`
@@ -214,10 +218,10 @@ final class ResearchSubjectRevealTests: XCTestCase {
                        + "landing nowhere the writer can see")
         XCTAssertTrue(mount.probe.treeState.researchSectionExpanded)
         await pumpUntil(deadline: 5) {
-            self.textFields(in: mount.window).contains { $0.stringValue == note.title }
+            self.showsNoteText(in: mount.window)
         }
         XCTAssertTrue(
-            textFields(in: mount.window).contains { $0.stringValue == note.title },
+            showsNoteText(in: mount.window),
             "and the right column still reveals as it did before — opening the "
             + "tree is an addition to that rule, not a replacement for it")
     }
@@ -395,7 +399,11 @@ final class ResearchSubjectRevealTests: XCTestCase {
         store.documentStore = ds
         documentStores.append(ds)
         for title in notes {
-            _ = try await store.addResearchTextNote(parentId: nil, title: title)
+            let note = try await store.addResearchTextNote(parentId: nil, title: title)
+            // Its text is what the right column visibly shows: the panel's
+            // Details, with the Title field, start folded.
+            let path = try XCTUnwrap(note.path)
+            try Data(Self.noteText.utf8).write(to: store.url.appendingPathComponent(path))
         }
         await store.wordCountPopulationTask?.value
         return store
@@ -451,8 +459,11 @@ final class ResearchSubjectRevealTests: XCTestCase {
         collect(NSTableView.self, in: window).first
     }
 
-    private func textFields(in window: NSWindow) -> [NSTextField] {
-        collect(NSTextField.self, in: window)
+    private static let noteText = "Ships at anchor, unhurried."
+
+    /// The note is on screen: an editor in the window holds its text.
+    private func showsNoteText(in window: NSWindow) -> Bool {
+        collect(MaughamTextView.self, in: window).contains { $0.string.contains(Self.noteText) }
     }
 
     private func collect<T: NSView>(_ type: T.Type, in window: NSWindow) -> [T] {
