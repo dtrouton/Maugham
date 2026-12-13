@@ -252,6 +252,33 @@ final class AttachmentHomesTests: XCTestCase {
         XCTAssertEqual(accept(ok, suggestionAt: 2).plan, .splice(next: "Rain poured."))
     }
 
+    func test_theOriginalParagraphsStartIsNoCut() {
+        // Task 3 re-review, N1-a: "Night. The dog barked. Night." split after
+        // "barked."; Claude's note is on the LAST "Night" (prefix "barked. ").
+        // The note stays on P, where "Night" is found once, at P's start. P's
+        // start was never cut, so the stored prefix must be there: refused
+        // (it spliced P's first "Night").
+        let night = line(1, .bootstrap, changes: [("pppp", nil, "Night. The dog barked. Night.")], seq: ["pppp"],
+                         created: ["pppp"])
+        let cut = line(3, changes: [("pppp", "Night. The dog barked. Night.", "Night. The dog barked."),
+                                    ("ssss", nil, "Night.")],
+                       seq: ["pppp", "ssss"], created: ["ssss"], splits: [Op.SplitRecord(from: "pppp", into: "ssss")])
+        let last = SpanAnchor(quote: "Night", prefix: "Night. The dog barked. ", suffix: ".", posHint: 23)
+        let ops = [night, note(2, .claudeSuggestion, on: "pppp", captured: "Night. The dog barked. Night.",
+                               next: "Dawn", span: last), cut]
+        let got = accept(ops, suggestionAt: 2)
+        XCTAssertEqual(got.target, "pppp", "premise: the note stays on P")
+        XCTAssertEqual(got.plan, .reshaped(.split), "nothing written")
+        // Nor is the last piece's end: "Night" with the suffix ". The dog
+        // barked. Night." found once in "Night." ends that piece; it is a cut
+        // only where a later half follows.
+        let first = SpanAnchor(quote: "Night", prefix: "", suffix: ". The dog barked. Night.", posHint: 0)
+        XCTAssertEqual(SuggestionSplice.contextHolds(first, in: "Night.", cutBefore: true, cutAfter: false), false,
+                       "the end of the last piece is not a cut")
+        XCTAssertEqual(SuggestionSplice.contextHolds(first, in: "Night.", cutBefore: false, cutAfter: true), true,
+                       "a later half follows: the suffix ran past the cut")
+    }
+
     func test_aWholeParagraphSuggestionMadeBeforeASplitIsRefused() {
         // "It was late. Rain fell hard." was suggested for the whole of "It
         // was late. Rain fell."; the laptop split it. Writing it over the

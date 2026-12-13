@@ -187,7 +187,9 @@ public enum SuggestionSplice {
         guard let span, !span.quote.isEmpty,
               SpanAnchorResolver.occurrences(of: Array(SpanText.normalize(span.quote)),
                                              in: Array(SpanText.normalize(current))).count == 1,
-              contextHolds(span, in: current, cutAtTheEdges: why == .split),
+              contextHolds(span, in: current,
+                           cutBefore: why == .split && homes.cutEdges(of: paragraphId).start,
+                           cutAfter: why == .split && homes.cutEdges(of: paragraphId).end),
               let range = SpanAnchorResolver.resolveExact(anchor: span, in: current) else { return .reshaped(why) }
         let chars = Array(current)
         let inPlace = String(chars[..<range.lowerBound]) + bare + String(chars[range.upperBound...])
@@ -203,15 +205,23 @@ public enum SuggestionSplice {
     /// - an empty stored side matches whatever is there: the span began (or
     ///   ended) its paragraph, and a join or a guess may have put other words
     ///   before (or after) it;
-    /// - on a split (`cutAtTheEdges`), a stored side may also run past the
-    ///   half's edge: it matches when the words up to the edge agree with
-    ///   it (the rest went to the other half);
+    /// - on a split, a stored side may also run past an edge the split cut
+    ///   (`cutBefore`: the target is a half cut off another paragraph;
+    ///   `cutAfter`: a later half was cut off it; `ParagraphHomes.cutEdges`):
+    ///   it matches when the words up to the edge agree with it (the rest
+    ///   went to the other piece). The original paragraph's start and the
+    ///   last piece's end are no cut (re-review N1-a);
     /// - and the context must say something: one side matched in full, or
     ///   an empty side sits at its edge of the paragraph. A span that was its
     ///   whole paragraph (both sides empty) is refused, as is a span found at
     ///   a joined or guessed paragraph's start whose stored prefix is not
     ///   there.
-    static func contextHolds(_ span: SpanAnchor, in text: String, cutAtTheEdges: Bool) -> Bool {
+    ///
+    /// Left (re-review N1-b): a survivor whose own words hold the quote and
+    /// its full stored context exactly once, while the absorbed paragraph
+    /// no longer does, still splices there; telling the two apart needs the
+    /// join's witness text at Accept time, which no reader carries yet.
+    static func contextHolds(_ span: SpanAnchor, in text: String, cutBefore mayCutBefore: Bool, cutAfter mayCutAfter: Bool) -> Bool {
         func collapse(_ s: String) -> [Character] {
             Array(SpanText.normalize("x" + s + "x").dropFirst().dropLast())
         }
@@ -223,8 +233,8 @@ public enum SuggestionSplice {
         let before = Array(words[..<at.lowerBound]), after = Array(words[at.upperBound...])
         let fullBefore = !prefix.isEmpty && before.count >= prefix.count && Array(before.suffix(prefix.count)) == prefix
         let fullAfter = !suffix.isEmpty && after.count >= suffix.count && Array(after.prefix(suffix.count)) == suffix
-        let cutBefore = cutAtTheEdges && before.count < prefix.count && Array(prefix.suffix(before.count)) == before
-        let cutAfter = cutAtTheEdges && after.count < suffix.count && Array(suffix.prefix(after.count)) == after
+        let cutBefore = mayCutBefore && before.count < prefix.count && Array(prefix.suffix(before.count)) == before
+        let cutAfter = mayCutAfter && after.count < suffix.count && Array(suffix.prefix(after.count)) == after
         let prefixOK = prefix.isEmpty || fullBefore || cutBefore
         let suffixOK = suffix.isEmpty || fullAfter || cutAfter
         let says = fullBefore || fullAfter || (prefix.isEmpty && before.isEmpty) || (suffix.isEmpty && after.isEmpty)

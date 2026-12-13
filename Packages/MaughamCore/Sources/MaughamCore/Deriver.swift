@@ -328,6 +328,17 @@ public struct ParagraphHomes: Equatable, Sendable {
             .sorted { (place[$0.id] ?? .max, $0.id) < (place[$1.id] ?? .max, $1.id) }
     }
 
+    /// **Which edges of `id`'s paragraph a split cut** (Task 3 re-review
+    /// N1-a): its start, when it is a half some split cut off another
+    /// paragraph; its end, when a split cut a later half off it. The
+    /// original paragraph's start and the last piece's end were never cut.
+    /// Asked by an Accept only.
+    public func cutEdges(of id: String) -> (start: Bool, end: Bool) {
+        let original = aliases[id] ?? id
+        guard !directHalves.isEmpty else { return (false, false) }
+        return (directHalves.values.contains { $0.contains(original) }, !(directHalves[original] ?? []).isEmpty)
+    }
+
     /// True when a rule-5 split of `id`'s paragraph (through its alias) or of
     /// its home is newer than `opId` (a note's creation line): the paragraph
     /// the note was written on has been cut since.
