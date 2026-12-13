@@ -999,6 +999,7 @@ struct ParagraphMembership {
             unmatchedCopies: unmatchedCopies,
             homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes),
             guessedCopies: guessed.copies, guessedRemovals: guessedRemovals, guessCrossings: guessed.crossings, guessPairs: guessed.pairs,
+            guessCoverWords: guessed.cover,
             orderCollisions: openCollisions.map(\.collision).sorted { $0.replacedBy < $1.replacedBy })
     }
 
@@ -1062,8 +1063,8 @@ struct ParagraphMembership {
     /// that minted M, the same on every device that tells it. One per
     /// paragraph; none for a paragraph `told` already (an unmatched copy).
     private func guessedCopies(members: Set<String>, told: Set<String>)
-        -> (copies: [UnmatchedCopy], crossings: Set<String>, pairs: Set<String>) {
-        guard !guessLines.isEmpty else { return ([], [], []) }
+        -> (copies: [UnmatchedCopy], crossings: Set<String>, pairs: Set<String>, cover: [String: Set<String>]) {
+        guard !guessLines.isEmpty else { return ([], [], [], [:]) }
         var restoredAt: [String: String] = [:]
         for (id, opId) in latestRestore {
             let o = original(id)
@@ -1072,6 +1073,7 @@ struct ParagraphMembership {
         var out: [UnmatchedCopy] = []
         var crossings: Set<String> = []
         var pairs: Set<String> = []
+        var cover: [String: Set<String>] = [:]
         var named = told
         for line in guessLines {
             for (raw, witness, into) in line.removed {
@@ -1086,8 +1088,10 @@ struct ParagraphMembership {
                 }
                 guard !candidates.isEmpty else { continue }
                 let restored = restoredAt[x].map { $0 >= line.opId } ?? false
-                guard restored || Self.witnessText(witness, x, sortedOps, applies, alias) != nil else { continue }
+                let seen = Self.witnessText(witness, x, sortedOps, applies, alias)
+                guard restored || seen != nil else { continue }
                 pairs.insert(x)
+                if !restored, let seen { cover[x, default: []].insert(Deriver.visibleText(seen)) }
                 var unseen: Set<String>?
                 func seenUnseen(_ words: String) -> Bool {
                     if unseen == nil { unseen = unseenWords(of: x, after: witness) }
@@ -1114,7 +1118,7 @@ struct ParagraphMembership {
                 }
             }
         }
-        return (out, crossings, pairs)
+        return (out, crossings, pairs, cover)
     }
 
     /// The visible words each manuscript change of `pid` (through the

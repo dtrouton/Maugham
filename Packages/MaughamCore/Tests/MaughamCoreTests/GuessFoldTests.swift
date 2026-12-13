@@ -293,6 +293,7 @@ final class GuessFoldTests: XCTestCase {
                 XCTAssertEqual(state.guessedCopies, [UnmatchedCopy(paragraphId: "bbb2", reMintOpId: fallback)])
                 XCTAssertEqual(state.guessCrossings, [], "A's change gave Beta those words: typing in it ends nothing")
                 XCTAssertEqual(state.guessPairs, ["bbbb", "bbb2"], "removing either ends the copy")
+                XCTAssertEqual(state.guessCoverWords, ["bbbb": ["Beta."]], "typing Beta back to these takes it out")
                 XCTAssertEqual(state.guessedRemovals, [], "the guessed removal did not cover")
                 XCTAssertEqual(state.homes.home(of: "bbbb"), "bbbb", "nothing moves")
                 let notes = maughamNotes(ops)

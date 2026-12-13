@@ -124,6 +124,28 @@ final class GuessedCopyMemoTests: XCTestCase {
         XCTAssertEqual(mac.doc.maughamNotes(), mac.doc.coldNoteMemo().notes)
     }
 
+    /// Follow-up round, R1 (the re-review's history): the writer takes the
+    /// original back to "Beta.", the words C's guessed removal saw. The fold
+    /// now lets that removal cover, so the original leaves the log's page and
+    /// the copy's note ends; the kept memo must not hold the note.
+    func test_typingTheOriginalBackToTheWitnessedWordsEndsTheNote_keptAndColdAgree() async throws {
+        let mac = try await crossed()
+        let beta = try XCTUnwrap(mac.page().first { $0.id != Self.copy && $0.text == "Beta, again." }?.id)
+        var offset = 0
+        for (pid, text) in mac.page() {
+            if pid == beta { break }
+            offset += text.utf16.count + 2
+        }
+        let start = offset + "Beta".utf16.count
+        let after = (mac.doc.displayText as NSString).replacingCharacters(
+            in: NSRange(location: start, length: ", again".utf16.count), with: "")
+        mac.edit([CommittedEdit(range: start..<(start + ", again".utf16.count), replacement: "", act: .typing)],
+                 to: after)
+        try await mac.flush()
+        XCTAssertEqual(mac.doc.coldNoteMemo().notes, [], "premise: cold, the guess covers and nothing may appear twice")
+        XCTAssertEqual(mac.doc.maughamNotes(), [], "the kept memo agrees")
+    }
+
     /// Fix round 1, I3: a settled duplicate note (Keep Both answered) costs
     /// no derive while the writer types on in the copy, nor while they join
     /// paragraphs with Backspace elsewhere in the chapter.
