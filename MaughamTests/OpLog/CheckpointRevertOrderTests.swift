@@ -104,6 +104,101 @@ final class CheckpointRevertOrderTests: XCTestCase {
         XCTAssertNil(line.provenance?.synthesisSource, "no rewind window for TaskDeriver")
     }
 
+    // MARK: - Two Macs at once (review I3)
+
+    /// Both Macs' page and cold read, which must agree.
+    private func agreed(_ rig: SyncRig) async throws -> [String] {
+        let pages = rig.macs.map { page($0.doc) }
+        XCTAssertEqual(pages[0], pages[1], "the two Macs agree on the page")
+        XCTAssertEqual(rig.macs[0].doc.sequence, rig.macs[1].doc.sequence, "and on the order")
+        for mac in rig.macs {
+            let logged = try await mac.logged()
+            XCTAssertEqual(logged, pages[0].joined(separator: "\n\n"),
+                           "\(mac.device): a cold read of the log agrees")
+        }
+        return pages[0]
+    }
+
+    /// B reorders while A reverts, unseen by each other. The revert's line is
+    /// the newer arrangement, so the checkpoint's order stands on both Macs,
+    /// and the paragraph written since stays out (its removal is witnessed).
+    func test_aReorderOnTheOtherMacWhileARevertRuns() async throws {
+        let rig = try await SyncRig.book(Self.four, prefix: "revert-race-order")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        try await a.flush()
+        let ids = a.doc.sequence
+        let checkpointAt = try pointer(a.doc)
+        let since = a.doc.insertParagraph(after: ids[3], text: "Since.")
+        try await a.flush()
+        try await rig.settle()
+        XCTAssertTrue(b.doc.sequence.contains(since), "premise: B has the paragraph written since")
+
+        b.doc.reorder(sequence: [ids[2], ids[0], ids[1], ids[3], since])
+        try await b.flush()
+        _ = try await a.doc.revertToCheckpoint(pointer: checkpointAt, checkpointId: "ckpt-1")
+        try await rig.settle()
+
+        let final = try await agreed(rig)
+        XCTAssertEqual(final, ["Alpha.", "Beta.", "Gamma.", "Delta."])
+        XCTAssertEqual(a.doc.sequence, ids, "the checkpoint's order, the newer arrangement")
+    }
+
+    /// B edits a paragraph written since, unseen by A, while A's revert takes
+    /// it out: B's words were written over a paragraph B saw on the page, so
+    /// it comes back with them, on both Macs (RULING-68: a paragraph leaves
+    /// only by a witnessed removal, and the edit is newer than any witness).
+    func test_anEditOnTheOtherMacToAParagraphWrittenSinceBringsItBack() async throws {
+        let rig = try await SyncRig.book(Self.four, prefix: "revert-race-since")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        try await a.flush()
+        let ids = a.doc.sequence
+        let checkpointAt = try pointer(a.doc)
+        let since = a.doc.insertParagraph(after: ids[3], text: "Since.")
+        try await a.flush()
+        try await rig.settle()
+
+        b.doc.setParagraph(id: since, text: "Since, and more on B.")
+        try await b.flush()
+        _ = try await a.doc.revertToCheckpoint(pointer: checkpointAt, checkpointId: "ckpt-1")
+        try await rig.settle()
+
+        let final = try await agreed(rig)
+        XCTAssertTrue(final.contains("Since, and more on B."),
+                      "B's words come back on both Macs: \(final)")
+    }
+
+    /// B edits a paragraph A deleted after the checkpoint, unseen by A, and
+    /// A's revert brings it back with the checkpoint's words. Today's
+    /// behaviour, pinned: the Macs agree and nothing is lost from History,
+    /// but which words stand AWAITS DENVER'S RULING (a restore line records
+    /// nothing under the told rule, so B's unseen words are not raised as
+    /// changed on two devices; review concern 1).
+    func test_anEditOnTheOtherMacToADepartedParagraphWhileARevertBringsItBack() async throws {
+        let rig = try await SyncRig.book(Self.four, prefix: "revert-race-departed")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        try await a.flush()
+        let ids = a.doc.sequence
+        let checkpointAt = try pointer(a.doc)
+        try await rig.settle()
+
+        deleteBeta(a.doc)
+        try await a.flush()
+        b.doc.setParagraph(id: ids[1], text: "Beta, edited on B.")
+        try await b.flush()
+        _ = try await a.doc.revertToCheckpoint(pointer: checkpointAt, checkpointId: "ckpt-1")
+        try await rig.settle()
+
+        let final = try await agreed(rig)
+        XCTAssertEqual(final, ["Alpha.", "Beta.", "Gamma.", "Delta."], "TODAY: \(final)")
+        for mac in rig.macs {
+            XCTAssertTrue(mac.doc.opLogSnapshot.contains { $0.changes.contains { $0.next == "Beta, edited on B." } },
+                          "\(mac.device): B's words are in History")
+        }
+    }
+
     /// A paragraph that had left returns as itself, in its place, with the
     /// note the deletion's sweep archived reopened by Maugham's own line.
     func test_aParagraphThatHadLeftReturnsWithItsNoteReopened() async throws {
@@ -206,6 +301,58 @@ final class CheckpointRevertOrderTests: XCTestCase {
         let cold = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: try await doc.opLog()))
         XCTAssertEqual(cold.sequence, ["a1b2", "c3d4"], "a cold read agrees: the chapter never empties")
         await doc.close()
+    }
+
+    /// The ⌘Z of a revert on that same legacy log puts back the chapter from
+    /// before the revert, all three paragraphs in their order, in memory, in
+    /// a cold fold and in the render: the undo derives with the sequence
+    /// fallback too, and never empties the chapter (review I1).
+    func test_undoOfARevertOfALogWithNoRecordedOrderKeepsEveryParagraph() async throws {
+        let (dir, url) = try makeTestProject(prefix: "revert-legacy-undo", initialMd: "One.\n\nTwo.")
+        let opStore = OpLogStore(projectURL: dir)
+        func burst(_ changes: [Op.ParagraphChange]) -> Op {
+            Op(opId: ULID.generate(), docId: "doc-test", at: Date(), device: "m",
+               session: "legacy", kind: .typingBurst, changes: changes, sequence: nil)
+        }
+        let seed = burst([.init(paragraphId: "a1b2", prior: nil, next: "One."),
+                          .init(paragraphId: "c3d4", prior: nil, next: "Two.")])
+        try await opStore.append(seed)
+        try await opStore.append(burst([.init(paragraphId: "a1b2", prior: "One.", next: "One, since."),
+                                        .init(paragraphId: "e5f6", prior: nil, next: "Three.")]))
+        let doc = try await Document.load(url: url, device: "test", session: "s", presenter: nil)
+        let before = (doc.sequence, page(doc))
+        XCTAssertEqual(before.1, ["One, since.", "Two.", "Three."], "premise")
+
+        let um = UndoManager()
+        _ = try await doc.revertToCheckpointUndoable(
+            pointer: seed.opId, checkpointId: "ckpt-legacy", undoManager: um)
+        XCTAssertEqual(page(doc), ["One.", "Two."], "premise: reverted")
+
+        um.undo(); await doc.awaitPendingUndoWork()
+        XCTAssertEqual(doc.sequence, before.0, "⌘Z: every paragraph from before the revert, in order")
+        XCTAssertEqual(page(doc), before.1)
+        let cold = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: try await doc.opLog()))
+        XCTAssertEqual(cold.sequence, before.0, "a cold fold agrees")
+        try await doc.performAutosave()
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8)
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                       "One, since.\n\nTwo.\n\nThree.", "and the render")
+        await doc.close()
+    }
+
+    /// The refusal of an empty moment covers the ⌘Z of a rewind or a revert
+    /// as well as the revert, never History's own rewind (review I1): were
+    /// the undo's target ever to fold to nothing, the chapter stays as it is.
+    func test_anEmptyMomentIsRefusedForTheRevertAndForTheUndoLeg() {
+        let some = Deriver.deriveWithSequenceFallback(ops: [
+            Op(opId: ULID.generate(), docId: "d", at: Date(), device: "m", session: "s",
+               kind: .typingBurst, changes: [.init(paragraphId: "a1b2", prior: nil, next: "One.")],
+               sequence: ["a1b2"])])
+        let none = Deriver.deriveWithSequenceFallback(ops: [])
+        XCTAssertTrue(Document.refusesAsEmpty(act: .checkpointRevert("c"), current: some, target: none))
+        XCTAssertTrue(Document.refusesAsEmpty(act: .undoRewind, current: some, target: none))
+        XCTAssertFalse(Document.refusesAsEmpty(act: .rewind(.rewind), current: some, target: none))
+        XCTAssertFalse(Document.refusesAsEmpty(act: .undoRewind, current: some, target: some))
     }
 
     /// A checkpoint whose state holds no paragraph, over a chapter that has
@@ -414,7 +561,93 @@ final class CheckpointRevertOrderTests: XCTestCase {
         await doc.close()
     }
 
+    /// A whole-project revert registers no ⌘Z and leaves every stack as it
+    /// was, the open chapter's included (the lead's ruling on review I2): a
+    /// ⌘Z that undid only the open chapter would leave the book half
+    /// reverted under a menu item naming the whole act.
+    func test_aWholeProjectRevertRegistersNoUndoAndClearsNoStack() async throws {
+        let (store, dir) = try await openBook()
+        let doc = try await load(dir)
+        store.register(document: doc, for: "manuscript/c1.md")
+        let ids = doc.sequence
+        try await doc.flushBurstNow()
+        let checkpointAt = try pointer(doc)
+        doc.setParagraph(id: ids[0], text: "Alpha, since.")
+        try await doc.flushBurstNow()
+        let um = UndoManager()
+        final class Box: NSObject {}
+        let box = Box()
+        um.beginUndoGrouping(); um.registerUndo(withTarget: box) { _ in }; um.setActionName("Typing"); um.endUndoGrouping()
+
+        let outcome = await picker(checkpointAt, dir, store, undoManager: um).revert(.wholeProject)
+
+        XCTAssertEqual(outcome.result, "Reverted: 1 changed.")
+        XCTAssertEqual(page(doc), ["Alpha.", "Beta.", "Gamma.", "Delta."], "the open chapter shows it")
+        XCTAssertEqual(um.undoActionName, "Typing", "no ⌘Z registered, and the stack kept what it had")
+        await doc.close()
+    }
+
+    /// A revert that would be refused is said to be refused before Revert,
+    /// never promised; and the attempt leaves the undo stack as it was
+    /// (review M1).
+    func test_aRefusedRevertIsSaidBeforeAndClearsNoStack() async throws {
+        let (store, dir) = try await openBook()
+        let doc = try await load(dir)
+        store.register(document: doc, for: "manuscript/c1.md")
+        try await doc.flushBurstNow()
+        let sheet = picker("0", dir, store)
+
+        let preview = await sheet.revertPreview(for: .document("doc-test"))
+        XCTAssertEqual(preview, "Can't revert C1: the checkpoint holds none of its text.")
+
+        let um = UndoManager()
+        final class Box: NSObject {}
+        let box = Box()
+        um.beginUndoGrouping(); um.registerUndo(withTarget: box) { _ in }; um.setActionName("Typing"); um.endUndoGrouping()
+        do {
+            _ = try await doc.revertToCheckpointUndoable(pointer: "0", checkpointId: "c", undoManager: um)
+            XCTFail("refused")
+        } catch is Document.RevertRefused {}
+        XCTAssertEqual(um.undoActionName, "Typing", "the stack is as it was")
+        XCTAssertFalse(doc._undoCoherentApplyPending, "and no apply flag is left set")
+        await doc.close()
+    }
+
+    /// The notes archived with the paragraphs a revert removes are named
+    /// before and after (review M2; RULING-28, RULING-52).
+    func test_theNotesArchivedWithRemovedParagraphsAreNamedBeforeAndAfter() async throws {
+        let (store, dir) = try await openBook()
+        let first = try await load(dir)
+        let ids = first.sequence
+        try await first.flushBurstNow()
+        let checkpointAt = try pointer(first)
+        let since = first.insertParagraph(after: ids[3], text: "Since.")
+        _ = try await first.addAnnotation(kind: .comment, paragraphId: since, body: "on Since")
+        _ = try await first.addAnnotation(kind: .comment, paragraphId: since, body: "and again")
+        try await first.flushBurstNow()
+        await first.close()
+        let sheet = picker(checkpointAt, dir, store)
+
+        let preview = await sheet.revertPreview(for: .document("doc-test"))
+        let outcome = await sheet.revert(.document("doc-test"))
+
+        XCTAssertEqual(preview, "Reverting will remove 1 paragraph written since and archive 2 notes on it.")
+        XCTAssertEqual(outcome.result, "Reverted: 1 removed, 2 notes archived.")
+    }
+
     // MARK: - The sentences
+
+    /// The archive clause rides after the removal it belongs to.
+    func test_theArchiveClause() {
+        typealias C = Restore.RevertCounts
+        XCTAssertEqual(C(removed: 1, archived: 1).previewSentence,
+                       "Reverting will remove 1 paragraph written since and archive 1 note on it.")
+        XCTAssertEqual(C(changed: 2, moved: 1, removed: 3, archived: 2).previewSentence,
+                       "Reverting will change 2 paragraphs, move 1 back, remove 3 written since, and archive 2 notes on them.")
+        XCTAssertEqual(C(changed: 2, moved: 1, removed: 3, archived: 2).resultSentence,
+                       "Reverted: 2 changed, 1 moved, 3 removed, 2 notes archived.")
+        XCTAssertEqual(C(removed: 1, archived: 1).resultSentence, "Reverted: 1 removed, 1 note archived.")
+    }
 
     /// Every combination of the four clauses, the all-zero one included, for
     /// the preview and the result line; the noun rides on the first clause.

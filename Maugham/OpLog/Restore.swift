@@ -83,6 +83,12 @@ public enum Restore {
     /// - `removed`: paragraphs on the page now the checkpoint does not hold,
     ///   written since.
     ///
+    /// - `archived`: the notes archived with the removed paragraphs (the
+    ///   sweep's open notes on them, and accepts stranded on them), set by
+    ///   whoever knows the notes (`PartialRestorePicker.revertPlan` before,
+    ///   `Document.revertToCheckpoint` after); never more than zero without
+    ///   a removal.
+    ///
     /// A paragraph that both moved and changed counts once in `changed` and
     /// once in `moved`: the sentence says both things happen to it.
     public struct RevertCounts: Equatable, Sendable {
@@ -90,17 +96,21 @@ public enum Restore {
         public var moved = 0
         public var broughtBack = 0
         public var removed = 0
+        public var archived = 0
 
         public static let zero = RevertCounts()
         public var isZero: Bool { self == .zero }
 
         public static func + (a: RevertCounts, b: RevertCounts) -> RevertCounts {
             RevertCounts(changed: a.changed + b.changed, moved: a.moved + b.moved,
-                         broughtBack: a.broughtBack + b.broughtBack, removed: a.removed + b.removed)
+                         broughtBack: a.broughtBack + b.broughtBack, removed: a.removed + b.removed,
+                         archived: a.archived + b.archived)
         }
 
-        public init(changed: Int = 0, moved: Int = 0, broughtBack: Int = 0, removed: Int = 0) {
-            (self.changed, self.moved, self.broughtBack, self.removed) = (changed, moved, broughtBack, removed)
+        public init(changed: Int = 0, moved: Int = 0, broughtBack: Int = 0, removed: Int = 0,
+                    archived: Int = 0) {
+            (self.changed, self.moved, self.broughtBack, self.removed, self.archived)
+                = (changed, moved, broughtBack, removed, archived)
         }
 
         public init(from current: Deriver.DerivedState, to target: Deriver.DerivedState) {
@@ -138,8 +148,9 @@ public enum Restore {
         }
 
         /// **The sheet's preview**: "Reverting will change N paragraphs, move
-        /// M back, bring back K, and remove J written since." Each clause only
-        /// when its count is not zero; "paragraph(s)" rides on whichever
+        /// M back, bring back K, remove J written since, and archive A notes
+        /// on them." Each clause only when its count is not zero (the archive
+        /// clause follows the removal, "on it" for one paragraph); "paragraph(s)" rides on whichever
         /// clause comes first. With nothing to do: "Nothing to revert: the
         /// text is as it was then."
         public var previewSentence: String {
@@ -152,12 +163,15 @@ public enum Restore {
             if moved > 0 { clauses.append("move \(counted(moved)) back") }
             if broughtBack > 0 { clauses.append("bring back \(counted(broughtBack))") }
             if removed > 0 { clauses.append("remove \(counted(removed)) written since") }
+            if archived > 0 {
+                clauses.append("archive \(archived) note\(archived == 1 ? "" : "s") on \(removed == 1 ? "it" : "them")")
+            }
             guard !clauses.isEmpty else { return "Nothing to revert: the text is as it was then." }
             return "Reverting will \(Self.series(clauses))."
         }
 
         /// **The window's result line**: "Reverted: N changed, M moved, K
-        /// brought back, J removed." Each clause only when not zero; nil when
+        /// brought back, J removed, A notes archived." Each clause only when not zero; nil when
         /// the revert changed nothing (nothing is said).
         public var resultSentence: String? {
             let clauses = [
@@ -165,6 +179,7 @@ public enum Restore {
                 moved > 0 ? "\(moved) moved" : nil,
                 broughtBack > 0 ? "\(broughtBack) brought back" : nil,
                 removed > 0 ? "\(removed) removed" : nil,
+                archived > 0 ? "\(archived) note\(archived == 1 ? "" : "s") archived" : nil,
             ].compactMap { $0 }
             return clauses.isEmpty ? nil : "Reverted: \(clauses.joined(separator: ", "))."
         }

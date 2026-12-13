@@ -143,6 +143,10 @@ extension Document {
     public func revertToCheckpointUndoable(
         pointer: String, checkpointId: String, undoManager: UndoManager?
     ) async throws -> RewindRestoreResult {
+        // Every door before the stack is touched (review M1): writability,
+        // the restore door, and the refusal of an empty moment — a revert
+        // that will not happen costs the stack nothing.
+        try requireWritable("revertToCheckpointUndoable")
         try requireRestorePermitted()
         try await flushBurstNow()
         let preTip = currentFoldBasis
@@ -153,9 +157,12 @@ extension Document {
                 acceptResponses[src] = op.provenance?.userResponse
             }
         }
-        let wouldChange = !(Restore.RevertCounts(
-            from: Deriver.deriveWithSequenceFallback(ops: _opLogMirror),
-            to: Deriver.deriveWithSequenceFallback(ops: _opLogMirror.filter { $0.opId <= pointer })).isZero)
+        let now = Deriver.deriveWithSequenceFallback(ops: _opLogMirror)
+        let then = Deriver.deriveWithSequenceFallback(ops: _opLogMirror.filter { $0.opId <= pointer })
+        if Self.refusesAsEmpty(act: .checkpointRevert(checkpointId), current: now, target: then) {
+            throw RevertRefused()
+        }
+        let wouldChange = !Restore.RevertCounts(from: now, to: then).isZero
         // RULING-37: a revert that changes nothing costs the stack nothing.
         if wouldChange, let um = undoManager, !um.isUndoing, !um.isRedoing {
             um.removeAllActions()
@@ -274,6 +281,11 @@ extension Document {
                     // Registered while this Mac could write here; a demotion
                     // has landed since. Said, never swallowed (Task 5's rule).
                     doc.declineUndo(.restoreNotPermitted)
+                    return
+                } catch is RevertRefused {
+                    // The moment before the restore folds to no paragraph
+                    // (review I1): refused, nothing written, said.
+                    doc.notifyWriter("Couldn't undo — the text from before can't be read, so nothing was changed. History Rewind can take you back.")
                     return
                 } catch {
                     documentLog.error("restoreToOpUndoable undo: compensating restore failed (\(error.localizedDescription, privacy: .public)) — declining before any lifecycle re-accept")

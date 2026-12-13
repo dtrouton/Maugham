@@ -13732,10 +13732,11 @@ final class TripwireGrepTests: XCTestCase {
         "setFullText": "text", "setParagraph": "text", "insertParagraph": "text",
         "deleteParagraph": "text", "reorder": "text", "applyRestore": "text",
         "restoreToOp": "text", "returnParagraph": "text", "revertToCheckpoint": "text",
+        "revertToCheckpointUndoable": "text",
         // Not text writers, and where their own door is.
         "appendMirrored": "⌘S's checkpoint op — CheckpointCapture's door",
-        "restore": "private core of restoreToOp and revertToCheckpoint, reached only through them (their spellings are counted)",
-        "appendNoteAnswer": "private: appends a restore's note answers, reached only through restore",
+        "restoreChapter": "private core of restoreToOp and revertToCheckpoint, reached only through them (their spellings are counted)",
+        "appendNoteAnswer": "private: appends a restore's note answers, reached only through restoreChapter",
         "performAutosave": "writes the DERIVED .md of ops already judged",
         "flushBurstNow": "emits what setFullText/the primitives already wrote",
         "handleExternalDiskChange": "a read — another device's lines, judged by the partition",

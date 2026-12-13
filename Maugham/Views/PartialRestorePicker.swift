@@ -313,7 +313,7 @@ struct PartialRestorePicker: View {
             do {
                 let result = try await held.doc.revertToCheckpointUndoable(
                     pointer: pointer, checkpointId: checkpoint.checkpointId,
-                    undoManager: held.isTransient ? nil : undoManager)
+                    undoManager: Self.undoManager(undoManager, for: scope, transient: held.isTransient))
                 counts = counts + (result.revertCounts ?? .zero)
                 reopened.append(RevertNotes.Entry(
                     title: title(of: docId), reopened: result.reopenedAnnotationOpIds.count,
@@ -348,6 +348,18 @@ struct PartialRestorePicker: View {
         return (sentences.isEmpty ? nil : sentences.joined(separator: " "), counts.resultSentence)
     }
 
+    /// **Where a revert's ⌘Z goes** (the lead's ruling on review I2): one
+    /// open chapter's revert registers on the window's manager; a closed
+    /// piece's has no window to hold it; and a whole-project revert
+    /// registers none and clears no stack, because a ⌘Z that undid only the
+    /// open chapter would leave the book half reverted.
+    static func undoManager(
+        _ windowManager: UndoManager?, for scope: ScopeChoice, transient: Bool
+    ) -> UndoManager? {
+        guard case .document = scope, !transient else { return nil }
+        return windowManager
+    }
+
     /// `docId`'s `Document` for the revert: through the door-checked route
     /// where a book stands behind the sheet, which asks the settled posture,
     /// loads a closed piece through the promotion door and asks its stamp
@@ -378,8 +390,13 @@ struct PartialRestorePicker: View {
     /// promises is what Revert does.
     struct RevertPlan {
         let docId: String
-        /// What the revert does to the text; zero when nothing differs.
+        /// What the revert does to the text, with the notes archived on the
+        /// paragraphs it removes; zero when nothing differs or it is refused.
         let counts: Restore.RevertCounts
+        /// The revert will be refused (`Document.RevertRefused`: the
+        /// checkpoint holds none of the text), so the sheet says so instead
+        /// of promising it (review M1).
+        var refused = false
         /// Stranded (on paragraphs the revert keeps) first, then returning.
         let notes: [RewindImpact.TravelStatusChange]
         /// What the writer is told of: a deleted note still gets its line in
@@ -401,8 +418,13 @@ struct PartialRestorePicker: View {
         let then = allOps.filter { $0.opId <= pointer }
         let target = Deriver.deriveWithSequenceFallback(ops: then)
         let counts = Restore.RevertCounts(from: current, to: target)
-        // Refused (`Document.RevertRefused`) or nothing to do: no notes move.
-        guard !counts.isZero, !target.sequence.isEmpty, let moment = then.last?.opId else {
+        // Refused (`Document.RevertRefused`, the same predicate): nothing
+        // moves, and the sheet says why.
+        if Document.refusesAsEmpty(act: .checkpointRevert(checkpoint.checkpointId),
+                                   current: current, target: target) {
+            return RevertPlan(docId: docId, counts: .zero, refused: true, notes: [])
+        }
+        guard !counts.isZero, let moment = then.last?.opId else {
             return RevertPlan(docId: docId, counts: counts, notes: [])
         }
         let amendments: AnnotationAmendments
@@ -421,10 +443,24 @@ struct PartialRestorePicker: View {
         let removed = Set(current.sequence).subtracting(target.sequence)
         // A stranded accept on a paragraph the revert removes is archived
         // with it and named by no clause; the reopened are those it keeps.
-        let stranded = RewindImpact.strandedAccepts(travel, writing: written, removing: removed)
-            .filter { !removed.contains($0.paragraphId) }
+        let strandedAll = RewindImpact.strandedAccepts(travel, writing: written, removing: removed)
+        let stranded = strandedAll.filter { !removed.contains($0.paragraphId) }
+        // The notes archived with the removed paragraphs, counted as the
+        // restore archives them: the sweep's open notes on them (step 7,
+        // craft notes aside, as `RewindImpact.preview` counts it) and the
+        // accepts stranded on them (step 8), the withdrawn unnamed.
+        var withArchives = counts
+        if !removed.isEmpty {
+            let open = AnnotationDeriver.derive(
+                ops: allOps, paragraphs: current.paragraphs, amendments: amendments,
+                aliases: current.aliases)
+                .filter { $0.status == .open && $0.kind != .craftNote
+                    && $0.paragraphId.map(removed.contains) == true }
+            withArchives.archived = open.count
+                + strandedAll.filter { removed.contains($0.paragraphId) && !$0.isWithdrawn }.count
+        }
         return RevertPlan(
-            docId: docId, counts: counts,
+            docId: docId, counts: withArchives,
             notes: stranded + RewindImpact.returningAccepts(travel, writing: written))
     }
 
@@ -443,9 +479,20 @@ struct PartialRestorePicker: View {
         }
         let (writable, _) = await Self.splitByTheDoor(docs, documentStore: documentStore)
         var counts = Restore.RevertCounts.zero
-        for docId in writable { counts = counts + (await revertPlan(docId, opStore: opStore)).counts }
+        var refused: [String] = []
+        for docId in writable {
+            let plan = await revertPlan(docId, opStore: opStore)
+            if plan.refused { refused.append(title(of: docId)) }
+            counts = counts + plan.counts
+        }
+        // A refusal is said instead of a promise (review M1); "Nothing to
+        // revert" only when nothing was refused either.
+        let refusal = refused.isEmpty
+            ? nil : "Can't revert \(refused.joined(separator: ", ")): the checkpoint holds none of \(refused.count == 1 ? "its" : "their") text."
+        let textLine = counts.isZero && refusal != nil ? nil : counts.previewSentence
         return RevertNotes.joined([
-            counts.previewSentence,
+            textLine,
+            refusal,
             await revertNotes(for: scope, opStore: opStore).confirmSentence,
         ]) ?? counts.previewSentence
     }

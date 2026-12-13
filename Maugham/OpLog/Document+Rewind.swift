@@ -59,8 +59,13 @@ extension Document {
 
         // 2. Derive the current and target states from the in-memory mirror.
         let currentOps = _opLogMirror
-        return try await restore(
-            current: Deriver.derive(ops: currentOps),
+        // An undo's leg (`.undoRewind`, a rewind's or a revert's ⌘Z) derives
+        // the chapter now with the sequence fallback, as the target already
+        // is (`derive(ops:upTo:)`): a legacy log's order is synthesised, never
+        // read as empty (review I1).
+        return try await restoreChapter(
+            current: synthesisSource == .undoRewind
+                ? Deriver.deriveWithSequenceFallback(ops: currentOps) : Deriver.derive(ops: currentOps),
             target: Deriver.derive(ops: currentOps, upTo: .atOp(opId: targetOpId, at: Date())),
             moment: targetOpId, act: synthesisSource == .undoRewind ? .undoRewind : .rewind(synthesisSource),
             resolution: resolution, answeredByTheUndo: answeredByTheUndo)
@@ -97,11 +102,26 @@ extension Document {
         try await flushBurstNow()
         let currentOps = _opLogMirror
         let then = currentOps.filter { $0.opId <= pointer }
-        return try await restore(
+        return try await restoreChapter(
             current: Deriver.deriveWithSequenceFallback(ops: currentOps),
             target: Deriver.deriveWithSequenceFallback(ops: then),
             moment: then.last?.opId ?? pointer, act: .checkpointRevert(checkpointId),
             resolution: .exact, answeredByTheUndo: [])
+    }
+
+    /// Whether a restore would empty a chapter that has paragraphs, and so is
+    /// refused: a checkpoint revert, and the ⌘Z of a rewind or a revert.
+    /// History's own rewind keeps today's rule (its target is any moment the
+    /// writer scrubs to, the empty opening included).
+    static func refusesAsEmpty(
+        act: RestoreAct, current: Deriver.DerivedState, target: Deriver.DerivedState
+    ) -> Bool {
+        switch act {
+        case .checkpointRevert, .undoRewind:
+            return target.sequence.isEmpty && !current.sequence.isEmpty
+        case .rewind:
+            return false
+        }
     }
 
     /// A checkpoint revert refused before anything was written.
@@ -147,19 +167,20 @@ extension Document {
     /// `target` (the state at `moment`): the text, order and membership
     /// through `applyRestore`, then the notes (`answerTheNotesAfterRestore`).
     /// The callers have asked the doors and flushed.
-    private func restore(
+    private func restoreChapter(
         current currentState: Deriver.DerivedState, target targetState: Deriver.DerivedState,
         moment targetOpId: String, act: RestoreAct,
         resolution: RewindRestoreResult.TargetResolution, answeredByTheUndo: Set<String>
     ) async throws -> RewindRestoreResult {
-        try requireWritable("restore")
+        try requireWritable("restoreChapter")
         let currentOps = _opLogMirror
-        // A revert never empties a chapter: a checkpoint state with no
-        // paragraphs over a page that has some is refused (#163).
-        if act.checkpointId != nil, targetState.sequence.isEmpty, !currentState.sequence.isEmpty {
+        // A revert never empties a chapter, nor does the ⌘Z of one: a state
+        // with no paragraphs over a page that has some is refused, nothing
+        // written (#163; review I1 for the undo's leg).
+        if Self.refusesAsEmpty(act: act, current: currentState, target: targetState) {
             throw RevertRefused()
         }
-        let counts = act.checkpointId == nil
+        var counts = act.checkpointId == nil
             ? nil : Restore.RevertCounts(from: currentState, to: targetState)
 
         let priorCount = currentState.sequence.count
@@ -250,6 +271,9 @@ extension Document {
         let notes = try await answerTheNotesAfterRestore(
             act: act, currentOps: currentOps, current: currentState, target: targetState,
             moment: targetOpId, removedIds: removedIds, answeredByTheUndo: answeredByTheUndo)
+        // The notes archived with the paragraphs taken out: the sweep's and
+        // the stranded accepts' archives, each named (review M2).
+        counts?.archived = notes.archivedIds.count
 
         return RewindRestoreResult(
             restoreOp: stampedOp,
