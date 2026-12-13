@@ -847,7 +847,7 @@
    "ref": "MaughamTests/OpLog/PendingSawEveryLineTests.swift (main-shaped both forms and controls; Recovered History, safety-net Restore and editor ⌘Z returns; stale typing; old-format files; cleared current file; stale mark-only file; the one question and its census)"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — RULING-69 (no silent loss from the page); found by the generated door histories (seed 11010), expected on main 0071d65b (the code it reaches is unchanged since), fixed in plan 1 (92bfca19); the lead's ruling for the fix's shape",
+  "intent": "INTENTIONAL — RULING-69 (no silent loss from the page); found by the generated door histories (seed 11010), confirmed on main 0071d65b (the main-shaped repro run unchanged there, 2026-12-13: both peer-minted-first tests fail, both controls pass), fixed in plan 1 (92bfca19); the lead's ruling for the fix's shape",
   "reachability": "LIVE — two Macs; a crash within the autosave debounce after a merge brings an earlier-minted line",
   "evidence": {
    "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen, asserted non-zero; disable experiment: the one question answering current failed it and six of the new tests)"

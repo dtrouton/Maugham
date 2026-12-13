@@ -481,7 +481,7 @@
    "date": "2026-12-13",
    "authorised_by": "RULING-69; the lead's ruling to fix it in plan 1 Task 10 fix round 1 (the one question, the clear, the mark-only return)",
    "pinned_by": "MaughamTests/OpLog/PendingSawEveryLineTests.swift + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen)",
-   "note": "New claim, filed VIOLATES against the code before the fix (the main-shaped tests red at 356282dc; expected on main 0071d65b) and flipped VIOLATES→COMPLIES with it."
+   "note": "New claim, filed VIOLATES against the code before the fix (the main-shaped tests red at 356282dc, and confirmed on main 0071d65b by running the repro unchanged, 2026-12-13) and flipped VIOLATES→COMPLIES with it."
   }
  },
  {
