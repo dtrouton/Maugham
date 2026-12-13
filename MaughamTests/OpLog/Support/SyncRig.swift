@@ -15,22 +15,27 @@ enum SyncRigError: Error { case didNotSettle }
 final class SyncMac {
     let device: String
     let dir: URL
+    /// The chapter's path in the project folder.
+    let docPath: String
     var doc: Document!
     /// What the safety net recorded on this Mac (RULING-69), across reopens:
     /// every open hands the document this Mac's net.
     var losses: [UnexplainedLoss.Lost] = []
 
-    init(device: String, dir: URL) {
+    init(device: String, dir: URL, docPath: String = "manuscript/c1.md") {
         self.device = device
         self.dir = dir
+        self.docPath = docPath
     }
 
-    var url: URL { dir.appendingPathComponent("manuscript/c1.md") }
+    var url: URL { dir.appendingPathComponent(docPath) }
 
-    func open() async throws {
+    /// `editingAnyway`: the writer pressed Edit Anyway over a locked chapter
+    /// (`Document.load`'s own flag); only an open with no log reads it.
+    func open(editingAnyway: Bool = false) async throws {
         doc = try await Document.load(
             url: url, device: device, session: UUID().uuidString, presenter: nil,
-            burstIdle: .seconds(3600), burstMax: .seconds(3600))
+            burstIdle: .seconds(3600), burstMax: .seconds(3600), editingAnyway: editingAnyway)
         doc.unexplainedLossSink = { [weak self] in self?.losses += $0 }
     }
 
@@ -103,10 +108,13 @@ final class SyncRig {
 
     /// Mac A makes the book and closes it, the folder is copied to each other
     /// Mac, and all open it.
-    static func book(_ md: String, macs count: Int = 2, prefix: String) async throws -> SyncRig {
+    static func book(
+        _ md: String, macs count: Int = 2, prefix: String,
+        docPath: String = "manuscript/c1.md", type: ProjectType = .novel
+    ) async throws -> SyncRig {
         let rig = SyncRig()
-        let (dirA, _) = try makeTestProject(prefix: prefix, initialMd: md)
-        let a = SyncMac(device: "mac-a", dir: dirA)
+        let (dirA, _) = try makeTestProject(prefix: prefix, initialMd: md, docPath: docPath, type: type)
+        let a = SyncMac(device: "mac-a", dir: dirA, docPath: docPath)
         try await a.open()
         await a.doc.close()
         var all = [a]
@@ -114,7 +122,7 @@ final class SyncRig {
             let device = "mac-\(Character(UnicodeScalar(UInt8(97 + i))))"
             let dir = TestTemp.root.appendingPathComponent("\(prefix)-\(device)-\(UUID().uuidString)")
             try FileManager.default.copyItem(at: dirA, to: dir)
-            all.append(SyncMac(device: device, dir: dir))
+            all.append(SyncMac(device: device, dir: dir, docPath: docPath))
         }
         for mac in all { try await mac.open() }
         rig.macs = all
@@ -163,7 +171,7 @@ final class SyncRig {
         try FileManager.default.copyItem(at: a.dir, to: dir)
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(".maugham/ops"))
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(".maugham/pending"))
-        return SyncMac(device: device, dir: dir)
+        return SyncMac(device: device, dir: dir, docPath: a.docPath)
     }
 
     func closeAll() async {

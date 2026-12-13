@@ -21,10 +21,19 @@ public enum Bootstrap {
     ///   There is one production caller and it threads its store; a test that
     ///   wants the machine's own identities says `OpLogStore(projectURL:)` and
     ///   says it out loud.
+    /// - Parameter suppliedIds: the companion of the render this file may be
+    ///   (`RenderIds`; Edit Anyway passes `RenderIds.matching`'s answer). It is
+    ///   checked again here against the bytes this call reads — the file can
+    ///   change between the caller's read and this one — and used only where
+    ///   it `names(fileBytes:paragraphCount:)` them and no paragraph carries an
+    ///   anchor of its own: then each paragraph it names is minted under that
+    ///   id, and only the others draw fresh ones (unique against the named).
+    ///   Otherwise it is ignored whole and every id is fresh, as before.
     public static func run(
         projectURL: URL, docId: String, mdURL: URL,
         device: String, session: String,
-        opStore: OpLogStore
+        opStore: OpLogStore,
+        suppliedIds: RenderIds? = nil
     ) async throws -> Result {
         let original = (try? String(contentsOf: mdURL, encoding: .utf8)) ?? ""  // adr-0018-ok: sanctioned import read — mints ids for a new/imported plain file; not read as truth for an existing doc (ADR 0018)
         // The held-blank rule (E1) is the format's: `DocumentFormat
@@ -85,14 +94,27 @@ public enum Bootstrap {
         // mint() over the ~1.05M id space a same-pass birthday collision is
         // probable at that scale (≈55% at 1,300 paragraphs) and would
         // silently merge two paragraphs under one identity in the op log.
-        var usedIds = Set(parsed.compactMap(\.id))
+        //
+        // A supplied companion's ids come first: each is the original's own
+        // (`ReMintPlan` reads an id named before the re-mint as such), so they
+        // are excluded from the fresh mints like an anchor is. `Data(original
+        // .utf8)` is the bytes as read whenever they are UTF-8 a render could
+        // have written; any other spelling only fails the fingerprint.
+        let supplied: [String?]? = suppliedIds.flatMap { companion in
+            parsed.allSatisfy({ $0.id == nil })
+                && companion.names(fileBytes: Data(original.utf8), paragraphCount: parsed.count)
+                ? companion.ids : nil
+        }
+        var usedIds = Set(parsed.compactMap(\.id)).union((supplied ?? []).compactMap { $0 })
         var sequence: [String] = []
         var paragraphMap: [String: String] = [:]
         var changes: [Op.ParagraphChange] = []
-        for p in parsed {
+        for (index, p) in parsed.enumerated() {
             let id: String
             if let existing = p.id {
                 id = existing
+            } else if let named = supplied?[index] {
+                id = named
             } else {
                 id = ParagraphID.mintUnique(excluding: usedIds)
                 usedIds.insert(id)

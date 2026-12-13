@@ -16,7 +16,7 @@ final class DocBudgetTests: XCTestCase {
         "docs/testing/TROUBLESHOOTING.md": 4_506,
         "docs/INDEX.md": 466,
         "Maugham/Canvas/AREA.md": 7_951,
-        "Maugham/OpLog/AREA.md": 7_986,
+        "Maugham/OpLog/AREA.md": 7_985,
         "Maugham/Views/AREA.md": 7_979,
         "Maugham/Compiler/AREA.md": 7_934,
         "Maugham/Stores/AREA.md": 7_998,
@@ -25,7 +25,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Editor/AREA.md": 6_807,
         "Maugham/Updates/AREA.md": 3_997,
         "Maugham/Publish/AREA.md": 3_895,
-        "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_315,
+        "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_314,
     ]
 
     /// Repo-relative path → the longest line it may hold, in characters.

@@ -1,0 +1,248 @@
+import XCTest
+@testable import MaughamCore
+
+/// The companion file (recorded, not guessed, plan 1 Task 9): which ids a
+/// clean render was made from, and when an open may use them. The unsafe
+/// direction is "trusted when wrong", so most of these are refusals.
+final class RenderIdsTests: XCTestCase {
+
+    private let slugA = DeviceSlug.make(from: "mac-a")
+    private let slugB = DeviceSlug.make(from: "mac-b")
+
+    private func render(_ ids: [String], _ texts: [String]) -> (anchored: String, clean: String) {
+        let anchored = Materializer.materialize(
+            paragraphs: Dictionary(uniqueKeysWithValues: zip(ids, texts)), sequence: ids)
+        return (anchored, MarkdownDisplayFilter.stripAnchors(anchored))
+    }
+
+    private func companion(_ ids: [String?], for clean: String) -> RenderIds {
+        RenderIds(ids: ids, fingerprint: RenderIds.fingerprint(of: Data(clean.utf8)))
+    }
+
+    private func root() throws -> URL {
+        let dir = TestTemp.root.appendingPathComponent("RenderIds-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    // MARK: - make
+
+    func test_makeNamesEachParagraphInOrderAndOnlyTheLoggedOnes() throws {
+        let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
+        let made = try XCTUnwrap(RenderIds.make(
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false) { $0 != "cd34" })
+        XCTAssertEqual(made.ids, ["ab12", nil, "ef56"], "a paragraph whose words the log lacks is not named")
+        XCTAssertEqual(made.fingerprint, RenderIds.fingerprint(of: Data(clean.utf8)))
+        XCTAssertEqual(made.fingerprint.count, 64, "the whole SHA-256")
+        XCTAssertEqual(made.version, RenderIds.currentVersion)
+    }
+
+    func test_makeNamesNothingWhereTheLogHoldsNone() {
+        let (anchored, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        XCTAssertNil(RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in false })
+        XCTAssertNil(RenderIds.make(anchored: "", clean: "", preservesHeldBlankLines: false) { _ in true },
+                     "an empty render has no paragraph to name")
+    }
+
+    /// A paragraph holding a blank line splits on reading, so entry i would
+    /// not be the paragraph an open calls i: nothing is named. An empty
+    /// paragraph is on no page, the open's or the render's: the entries name
+    /// the paragraphs that show, in order.
+    func test_makeRefusesARenderThatDoesNotReadBackParagraphForParagraph() {
+        let (splitAnchored, splitClean) = render(["ab12", "cd34"], ["One.\n\nOne and a half.", "Two."])
+        XCTAssertNil(RenderIds.make(
+            anchored: splitAnchored, clean: splitClean, preservesHeldBlankLines: false) { _ in true })
+        let (emptyAnchored, emptyClean) = render(["ab12", "cd34", "ef56"], ["One.", "", "Three."])
+        XCTAssertEqual(RenderIds.make(
+            anchored: emptyAnchored, clean: emptyClean, preservesHeldBlankLines: false) { _ in true }?.ids,
+            ["ab12", "ef56"])
+        XCTAssertEqual(ParagraphParser.parse(emptyClean).map(\.text), ["One.", "Three."], "premise")
+    }
+
+    /// Fountain keeps a held blank line inside a paragraph; the companion is
+    /// read with the same rule as the open.
+    func test_makeReadsAHeldBlankLineAsTheFormatDoes() throws {
+        let (anchored, clean) = render(["ab12", "cd34"], ["BOB\nWait.\n  \nNo.", "CUT TO:"])
+        XCTAssertEqual(
+            RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: true) { _ in true }?.ids,
+            ["ab12", "cd34"])
+    }
+
+    // MARK: - The file
+
+    func test_oneFilePerDocumentAndDevice() throws {
+        let dir = try root()
+        let url = try RenderIds.fileURL(projectRoot: dir, docId: "d_01ABC", device: slugA)
+        XCTAssertEqual(url.lastPathComponent, "d_01ABC.\(slugA.raw).json")
+        XCTAssertEqual(url.deletingLastPathComponent().lastPathComponent, "render-ids")
+        XCTAssertEqual(url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent, ".maugham")
+        for bad in ["../x", "a.b", "", ".hidden"] {
+            XCTAssertThrowsError(try RenderIds.fileURL(projectRoot: dir, docId: bad, device: slugA), bad)
+        }
+    }
+
+    func test_writeThenRemove() throws {
+        let dir = try root()
+        let (anchored, clean) = render(["ab12"], ["One."])
+        let made = try XCTUnwrap(RenderIds.make(
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true })
+        try RenderIds.write(made, projectRoot: dir, docId: "d_x", device: slugA)
+        XCTAssertEqual(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "d_x"),
+                       made)
+        try RenderIds.remove(projectRoot: dir, docId: "d_x", device: slugA)
+        try RenderIds.remove(projectRoot: dir, docId: "d_x", device: slugA)  // nothing there: no throw
+        XCTAssertNil(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "d_x"))
+    }
+
+    // MARK: - matching: refusals
+
+    func test_aCompanionOfOtherBytesIsIgnored() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        try RenderIds.write(companion(["ab12", "cd34"], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        let (_, typedOn) = render(["ab12", "cd34"], ["One.", "Two, typed on."])
+        XCTAssertNil(RenderIds.matching(fileBytes: Data(typedOn.utf8), paragraphCount: 2, projectRoot: dir, docId: "d_x"))
+    }
+
+    func test_aMatchingFingerprintWithTheWrongCountIsIgnored() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        try RenderIds.write(companion(["ab12", "cd34", "ef56"], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        XCTAssertNil(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 2, projectRoot: dir, docId: "d_x"))
+    }
+
+    func test_duplicateMalformedOrUnnamedIdsAreIgnoredWhole() throws {
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        let bytes = Data(clean.utf8)
+        for ids: [String?] in [["ab12", "ab12"], ["ab12", "ABCD"], ["ab12", "cd3"], ["ab12", "cd345"],
+                               ["ab12", "cdi4"], ["ab12", ""], [nil, nil]] {
+            let dir = try root()
+            try RenderIds.write(companion(ids, for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"),
+                         "\(ids)")
+        }
+    }
+
+    func test_anotherVersionOrUnreadableJSONIsIgnored() throws {
+        let (_, clean) = render(["ab12"], ["One."])
+        let bytes = Data(clean.utf8)
+        let dir = try root()
+        try RenderIds.write(RenderIds(ids: ["ab12"], fingerprint: RenderIds.fingerprint(of: bytes), version: 2),
+                            projectRoot: dir, docId: "d_x", device: slugA)
+        XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 1, projectRoot: dir, docId: "d_x"))
+        try Data("not json".utf8).write(to: RenderIds.fileURL(projectRoot: dir, docId: "d_x", device: slugA))
+        XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 1, projectRoot: dir, docId: "d_x"))
+    }
+
+    /// An empty file, a file of blank lines only: no paragraph, nothing to
+    /// name, even for a companion whose fingerprint is of those very bytes.
+    func test_anEmptyOrBlankFileMatchesNothing() throws {
+        for text in ["", "\n\n  \n\n"] {
+            let dir = try root()
+            let bytes = Data(text.utf8)
+            try RenderIds.write(RenderIds(ids: [], fingerprint: RenderIds.fingerprint(of: bytes)),
+                                projectRoot: dir, docId: "d_x", device: slugA)
+            try RenderIds.write(RenderIds(ids: ["ab12"], fingerprint: RenderIds.fingerprint(of: bytes)),
+                                projectRoot: dir, docId: "d_x", device: slugB)
+            let count = ParagraphParser.parse(text).count
+            XCTAssertEqual(count, 0)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: count, projectRoot: dir, docId: "d_x"))
+        }
+    }
+
+    func test_anotherDocumentsCompanionIsNeverRead() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12"], ["One."])
+        try RenderIds.write(companion(["ab12"], for: clean), projectRoot: dir, docId: "d_xy", device: slugA)
+        XCTAssertNil(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "d_x"))
+        XCTAssertNil(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "../d_xy"))
+    }
+
+    /// A daemon flags `.maugham/` files hidden (`DotfileScan`); the listing
+    /// reads by name.
+    func test_aCompanionFlaggedHiddenIsStillRead() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12"], ["One."])
+        try RenderIds.write(companion(["ab12"], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        var url = try RenderIds.fileURL(projectRoot: dir, docId: "d_x", device: slugA)
+        var values = URLResourceValues()
+        values.isHidden = true
+        try url.setResourceValues(values)
+        XCTAssertEqual(try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isHiddenKey]).isHidden, true,
+                       "premise: the flag is set")
+        XCTAssertEqual(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "d_x")?.ids,
+                       ["ab12"])
+    }
+
+    // MARK: - matching: several devices
+
+    func test_devicesThatAgreeAreCombinedAndADisputedParagraphIsNamedByNone() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
+        let bytes = Data(clean.utf8)
+        let slugC = DeviceSlug.make(from: "mac-c")
+        try RenderIds.write(companion(["ab12", nil, "ef56"], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        try RenderIds.write(companion(["ab12", "cd34", "gh78"], for: clean), projectRoot: dir, docId: "d_x", device: slugB)
+        try RenderIds.write(companion([nil, nil, "ef56"], for: clean), projectRoot: dir, docId: "d_x", device: slugC)
+        XCTAssertEqual(RenderIds.matching(fileBytes: bytes, paragraphCount: 3, projectRoot: dir, docId: "d_x")?.ids,
+                       ["ab12", "cd34", nil],
+                       "named alike or by one: used; named differently: nobody's, whatever a third says")
+    }
+
+    func test_aCombinationThatNamesOneIdTwiceIsRefused() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        try RenderIds.write(companion(["ab12", nil], for: clean), projectRoot: dir, docId: "d_x", device: slugA)
+        try RenderIds.write(companion([nil, "ab12"], for: clean), projectRoot: dir, docId: "d_x", device: slugB)
+        XCTAssertNil(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 2, projectRoot: dir, docId: "d_x"))
+    }
+
+    // MARK: - Bootstrap(suppliedIds:)
+
+    @MainActor
+    private func bootstrap(_ text: String, supplied: RenderIds?) async throws -> [String] {
+        let dir = try root()
+        try FileManager.default.createDirectory(
+            at: dir.appendingPathComponent("manuscript"), withIntermediateDirectories: true)
+        let md = dir.appendingPathComponent("manuscript/c1.md")
+        try text.write(to: md, atomically: true, encoding: .utf8)
+        return try await Bootstrap.run(
+            projectURL: dir, docId: "d_x", mdURL: md, device: "dev", session: "s",
+            opStore: OpLogStore(projectURL: dir), suppliedIds: supplied).paragraphIds
+    }
+
+    @MainActor
+    func test_bootstrapMintsUnderTheSuppliedIdsAndFreshOnlyWhereNoneIsNamed() async throws {
+        let (_, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
+        ParagraphID.queuedForTesting = ["ab12", "ef56", "zz99"]
+        defer { ParagraphID.queuedForTesting = [] }
+        let ids = try await bootstrap(clean, supplied: companion(["ab12", nil, "ef56"], for: clean))
+        XCTAssertEqual(ids, ["ab12", "zz99", "ef56"], "a fresh mint never takes a named id")
+    }
+
+    @MainActor
+    func test_bootstrapIgnoresACompanionThatDoesNotNameTheBytesItReads() async throws {
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        let (_, other) = render(["ab12", "cd34"], ["One.", "Two, typed on."])
+        let named: Set<String> = ["ab12", "cd34"]
+        for supplied in [companion(["ab12", "cd34"], for: other),          // another render's bytes
+                         companion(["ab12", "cd34", "ef56"], for: clean),  // the wrong count
+                         companion(["ab12", "ab12"], for: clean)] {        // an id twice
+            let ids = try await bootstrap(clean, supplied: supplied)
+            XCTAssertEqual(ids.count, 2)
+            XCTAssertTrue(Set(ids).isDisjoint(with: named), "nothing taken from a refused companion: \(ids)")
+        }
+        let none = try await bootstrap(clean, supplied: nil)
+        XCTAssertTrue(Set(none).isDisjoint(with: named))
+    }
+
+    /// A file with an anchor of its own is not a clean render: its own id
+    /// stands and the companion is not used.
+    @MainActor
+    func test_bootstrapIgnoresACompanionOverAnAnchoredFile() async throws {
+        let text = "<!-- ¶ab12 -->\n\nOne.\n\nTwo."
+        let ids = try await bootstrap(text, supplied: companion([nil, "cd34"], for: text))
+        XCTAssertEqual(ids.first, "ab12")
+        XCTAssertNotEqual(ids.last, "cd34")
+    }
+}

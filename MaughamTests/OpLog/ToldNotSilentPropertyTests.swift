@@ -216,6 +216,23 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.twinsReplacedApart, 5, "histories where the devices replaced different twins")
     }
 
+    /// `editAnyway` with A's render companion beside the copy (recorded, not
+    /// guessed, plan 1 Task 9): B's Edit Anyway mints A's own ids, so the
+    /// history joins every paragraph by id, the twins included, and nothing
+    /// is matched by words: no note of any kind, and the net records nothing.
+    func test_editAnywayWithCompanion_nothingLeavesThePage() async throws {
+        let r = try await run(.editAnywayWithCompanion, histories: Self.histories)
+        assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping, .twinsAtCopy, .twinsEqualAtMerge])
+        XCTAssertEqual(r.coverage[.companionUsed, default: 0], Self.histories, "every history used the companion whole")
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+        XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
+        XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
+        XCTAssertEqual(r.notes, 0, "no two edits met, so no note")
+        XCTAssertEqual(r.duplicates, 0, "every copy joined by id: no \"may appear twice\" note")
+        XCTAssertEqual(r.undecidedTwins, 0, "no twin the oracle cannot decide")
+        XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
+    }
+
     /// N1 (design Part 4), the harder form: A's `.md` is AHEAD of its log
     /// when B copies the folder (A typed and autosaved without flushing), and
     /// structure changes on both sides before the history lands.
@@ -706,11 +723,18 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     static let histories = 20
 
+    /// The shapes where B opens A's `.md` without its history.
+    static let editAnywayShapes: Set<Shape> = [.editAnyway, .editAnywayAhead, .editAnywayWithCompanion]
+
     /// The first failing history's acts and pages, for the assertion message.
     private var firstFailure = ""
 
     enum Shape: CaseIterable {
         case apart, sameParagraph, typingUnderASync, structure, crash, editAnyway, rewind, accept, editAnywayAhead
+        /// `editAnyway` where B presses Edit Anyway over the copy, which
+        /// carries A's render companion (`RenderIds`, recorded, not guessed,
+        /// plan 1 Task 9). Last, so no other shape's seeds move.
+        case editAnywayWithCompanion
     }
 
     /// What a shape is meant to produce, counted as it happens, so no shape
@@ -728,6 +752,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Fix wave C1: B deleted its copy of a paragraph A typed on after
         /// the copy, so B never saw A's newer words.
         case bDeletedACopyAChanged
+        /// Plan 1 Task 9: B's Edit Anyway minted every paragraph under the
+        /// id A's page had at the copy (the companion was used whole).
+        case companionUsed
     }
 
     struct RunResult {
@@ -810,7 +837,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     /// Shapes whose acts across devices only append typing: no words leave a
     /// page for the net to explain beyond the words check (`run`).
-    static let shapesThatOnlyTypeOn: Set<Shape> = [.apart, .crash, .editAnyway]
+    static let shapesThatOnlyTypeOn: Set<Shape> = [.apart, .crash, .editAnyway, .editAnywayWithCompanion]
 
     func run(_ shape: Shape, histories: Int) async throws -> RunResult {
         let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
@@ -821,7 +848,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let holdingBefore = Document.keptNoteMemoChecksHoldingRecordsForTesting
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
-            let macs = shape == .editAnyway || shape == .editAnywayAhead ? 2 : i % 5 == 4 ? 3 : 2
+            let macs = Self.editAnywayShapes.contains(shape) ? 2 : i % 5 == 4 ? 3 : 2
             var history = try await History(seed: seed, macs: macs, shape: shape)
             let report = try await history.play()
             r.undecidedTwins += history.undecidedTwins
@@ -1037,7 +1064,7 @@ private struct History {
         // The edit-anyway books hold twins (plan 5 Task 5): paragraphs 2 and
         // 5 are the same line, so words-only matching meets identical words
         // on both sides, in equal numbers or not.
-        let twins = shape == .editAnyway || shape == .editAnywayAhead
+        let twins = ToldNotSilentPropertyTests.editAnywayShapes.contains(shape)
         let md = (1...6).map { twins && ($0 == 2 || $0 == 5) ? Self.twin(seed) : "Paragraph \($0) of seed \(seed)." }
             .joined(separator: "\n\n")
         rig = try await SyncRig.book(md, macs: macs, prefix: "ToldNotSilent")
@@ -1052,7 +1079,7 @@ private struct History {
     mutating func play() async throws -> PageOracle.Report {
         let report: PageOracle.Report
         do {
-            if shape == .editAnyway {
+            if shape == .editAnyway || shape == .editAnywayWithCompanion {
                 try await editAnyway()
             } else if shape == .editAnywayAhead {
                 try await editAnywayAhead()
@@ -1170,7 +1197,7 @@ private struct History {
             case 2: try await revertAnAccept(m)
             default: typeApart(m)
             }
-        case .editAnyway, .editAnywayAhead:
+        case .editAnyway, .editAnywayAhead, .editAnywayWithCompanion:
             preconditionFailure("\(shape) plays its own script")
         }
     }
@@ -1537,12 +1564,17 @@ private struct History {
         let aPage = a.page().map(\.text)
         let aTexts = Set(aPage)
         noteTwinsAtTheCopy()
+        let aIds = a.page().map(\.id)
         await a.doc.close()
-        // B's folder becomes the re-minted copy of A's, at B's own path.
+        // B's folder becomes the re-minted copy of A's, at B's own path. It
+        // holds A's render companion (A flushed, then its close rendered):
+        // the companion shape opens it with Edit Anyway, which reads it.
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
-        try await b.open()
+        let withCompanion = shape == .editAnywayWithCompanion
+        try await b.open(editingAnyway: withCompanion)
+        if withCompanion, b.page().map(\.id) == aIds { happened(.companionUsed) }
         adoptCopiedTwins(1)
         let copied = b.page().map(\.text)
         try await checkReMint(b, copied: copied)

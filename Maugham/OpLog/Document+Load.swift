@@ -554,10 +554,26 @@ extension Document {
                         : Document.rootLabelForWaiting(in: projectURL),
                     locked: locked)
             }
+            // **Edit Anyway reuses the real ids where it can** (recorded, not
+            // guessed, design part 7): a companion some device wrote beside
+            // the very render on disk names each paragraph's id, so the
+            // opening is minted under the original's own ids and nothing has
+            // to be matched by words when the log arrives. Looked up from the
+            // bytes read above — no second read; a hint checked against the
+            // file (tripwire 20), never truth — and checked again by Bootstrap
+            // against the bytes it reads. No companion, or none naming these
+            // bytes: every id fresh, as before (not a counted fallback: no
+            // `IdentityFallback.Reason` is about a load). An ordinary bootstrap
+            // (a new or imported file) never asks.
+            let suppliedIds = editingAnyway
+                ? RenderIds.matching(
+                    fileBytes: Data(storedBytes.utf8), paragraphCount: parsed.count,
+                    projectRoot: projectURL, docId: docId)
+                : nil
             _ = try await Bootstrap.run(
                 projectURL: projectURL, docId: docId,
                 mdURL: url, device: emissionDevice, session: session,
-                opStore: opStore)
+                opStore: opStore, suppliedIds: suppliedIds)
         }
         let pending = PendingBuffer(projectURL: projectURL, docId: docId, device: device)
         // RULING-54: a pending file that exists but can't be read or decoded

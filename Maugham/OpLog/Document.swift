@@ -1668,13 +1668,23 @@ public final class Document {
         // the write changes nothing here (it schedules a run of its own).
         let paragraphs = self.paragraphs
         let sequence = self.sequence
+        // The companion's inputs, taken with the snapshot (`RenderIds.make`):
+        // an id is named only where a line already holds its words — given
+        // text by a line read or written (`idsGivenText`), and nothing of it
+        // still in the pending buffer.
+        let logged = self.idsGivenText
+        let unwritten = Set(pending.snapshot().map(\.paragraphId)).union(pending.returnedIds)
+        let holdsBlanks = DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines
         // ADR 0019: the on-disk file is the clean display form (no ¶id / t-
         // anchors). The op log + in-memory NSTextStorage keep the anchors.
         let renderHook = self.autosaveRenderHook
-        let bytes = try await Self.offMain {
+        let (bytes, companion) = try await Self.offMain { () -> (String, RenderIds?) in
             renderHook?()
-            return MarkdownDisplayFilter.stripAnchors(
-                Materializer.materialize(paragraphs: paragraphs, sequence: sequence))
+            let anchored = Materializer.materialize(paragraphs: paragraphs, sequence: sequence)
+            let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+            return (clean, RenderIds.make(
+                anchored: anchored, clean: clean, preservesHeldBlankLines: holdsBlanks
+            ) { logged.contains($0) && !unwritten.contains($0) })
         }
         // The render suspended: ask again before anything reaches the disk.
         guard !isClosed, rendersToDisk else { return }
@@ -1708,6 +1718,38 @@ public final class Document {
             return
         }
         lastDiskEcho = .afterWrite(bytes: bytes)
+        await writeRenderIds(companion)
+    }
+
+    /// Test seam: runs off the main actor just before the companion is
+    /// written or removed; a throw stands for a crash between the `.md` write
+    /// and the companion's. Nil in production.
+    @ObservationIgnored internal var renderIdsWriteHook: (@Sendable () throws -> Void)?
+
+    /// **The render's companion** (`RenderIds`), written after its `.md`
+    /// landed, in the same queued run, off the main actor: this device's file
+    /// for this document replaced by `companion`, or removed where the render
+    /// could name nothing. A hint, so a failure is logged and never thrown:
+    /// the `.md` is written, and a companion left from an earlier render no
+    /// longer matches its bytes. Crash between the two writes: the same.
+    private func writeRenderIds(_ companion: RenderIds?) async {
+        let projectRoot = opStore.projectURL
+        let docId = self.docId
+        let slug = DeviceSlug.make(from: device)
+        let hook = self.renderIdsWriteHook
+        do {
+            try await Self.offMain {
+                try hook?()
+                if let companion {
+                    try RenderIds.write(companion, projectRoot: projectRoot, docId: docId, device: slug)
+                } else {
+                    try RenderIds.remove(projectRoot: projectRoot, docId: docId, device: slug)
+                }
+            }
+        } catch {
+            documentLog.error(
+                "render-ids companion not written for doc \(docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Wait until every queued autosave run has finished, including any a

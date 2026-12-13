@@ -1,0 +1,191 @@
+import CryptoKit
+import Foundation
+
+/// **The companion file: which paragraph ids a clean render was made from**
+/// (recorded, not guessed — design part 7). The `.md` on disk carries no
+/// anchors (ADR 0019), so a Mac that has the file but not yet the op log can
+/// only mint fresh ids for it, and `ReMintPlan` then matches that copy to the
+/// original by words — which raises "This paragraph may appear twice." for
+/// look-alike lines it cannot pair. This file names, in order, the id each
+/// paragraph of one exact render had, so Edit Anyway on such a Mac can mint
+/// the opening with the original's own ids (`Bootstrap.run(suppliedIds:)`):
+/// each one "named before" in the real log, which `ReMintPlan` reads as the
+/// original's own, so nothing needs matching.
+///
+/// **A hint, never truth.** It is used only where its `fingerprint` (SHA-256
+/// of the render's bytes) equals the bytes the open reads AND it names one
+/// entry per paragraph those bytes split into; anything else, and the open
+/// mints as it always did. It is not merge state: with it missing, every
+/// device behaves as before. The op log's format is unchanged.
+///
+/// **Which ids it names.** An entry is an id only where the device's log
+/// already holds that paragraph's words as rendered (`make`'s `logged`): a
+/// line written before the render, so it sorts before any open of the file
+/// (and is "named before" there), and the copy's words, which `ReMintPlan`
+/// never applies under a reused id, are words the log already has. A
+/// paragraph whose words are still in the pending buffer, or that is new
+/// since the last burst, is `nil`, and the open mints a fresh id for it alone:
+/// today's matching, for that paragraph only.
+///
+/// **One per device** (tripwire 17): `<folder>/<docId>.<slug>.json`, written
+/// by that device's own autosave only. Every device's file is read. Keyed by
+/// doc id, so a rename or move keeps it; a duplicate gets a new doc id and no
+/// file, and one left behind by a destroyed piece names an id nothing reuses.
+///
+/// **Lifecycle** (no in-memory state): written by `Document.runAutosave`
+/// after each render lands, replacing the device's last; removed there when a
+/// render cannot be read back paragraph for paragraph (`make` is nil). A
+/// crash between the `.md` write and this one, another device's render on
+/// disk (ping-pong damping), or the file arriving before or after its ops all
+/// leave a file whose fingerprint does not match the bytes: ignored. Never
+/// read by a merge, a flush or `applyExternalText`.
+public struct RenderIds: Codable, Equatable, Sendable {
+    /// Bumped only if an entry's meaning changes; a file of another version
+    /// is ignored.
+    public static let currentVersion = 1
+
+    /// The folder every companion lives in, project-relative. Spelled here only.
+    public static let folder = ".maugham/render-ids"
+
+    public var version: Int
+    /// One entry per paragraph of the render, in order: the paragraph's id,
+    /// or nil where the log did not yet hold its words (see the type's doc).
+    public var ids: [String?]
+    /// SHA-256 of the render's bytes, lowercase hex.
+    public var fingerprint: String
+
+    public init(ids: [String?], fingerprint: String, version: Int = RenderIds.currentVersion) {
+        self.version = version
+        self.ids = ids
+        self.fingerprint = fingerprint
+    }
+
+    /// SHA-256 of `bytes`, as 64 lowercase hex digits.
+    public static func fingerprint(of bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: Writing
+
+    /// **The companion of one render**, or nil when there is nothing safe to
+    /// name. `anchored` is the materialized text (`Materializer`), `clean` its
+    /// anchor-free render (the bytes written to disk). The ids are read back
+    /// from `anchored` by the same parser an open uses, and the render is
+    /// accepted only where every paragraph carries its own id and `clean`
+    /// splits into exactly as many paragraphs: so entry `i` names the
+    /// paragraph an open of `clean` calls `i`. (An empty paragraph drops its
+    /// anchor and a paragraph holding a blank line splits; either is refused.)
+    /// `logged(id)` says the log already holds that paragraph's words; other
+    /// entries are nil, and a render with no id to name gives nil.
+    public static func make(
+        anchored: String, clean: String, preservesHeldBlankLines: Bool,
+        logged: (String) -> Bool
+    ) -> RenderIds? {
+        let read = ParagraphParser.parse(anchored, preservesHeldBlankLines: preservesHeldBlankLines)
+        var seen: Set<String> = []
+        var ids: [String] = []
+        for p in read {
+            guard let id = p.id, seen.insert(id).inserted else { return nil }
+            ids.append(id)
+        }
+        let opened = ParagraphParser.parse(clean, preservesHeldBlankLines: preservesHeldBlankLines)
+        guard !ids.isEmpty, opened.count == ids.count, opened.allSatisfy({ $0.id == nil }) else { return nil }
+        let entries: [String?] = ids.map { logged($0) ? $0 : nil }
+        guard entries.contains(where: { $0 != nil }) else { return nil }
+        return RenderIds(ids: entries, fingerprint: fingerprint(of: Data(clean.utf8)))
+    }
+
+    /// Where `device`'s companion for `docId` lives. The doc id comes from
+    /// the synced manifest, so it must name a file (`requireDocId`), and the
+    /// folder is checked on disk (`resolveFile`, tripwire 58); the slug is
+    /// in the name only (tripwire 24).
+    public static func fileURL(projectRoot: URL, docId: String, device: DeviceSlug) throws -> URL {
+        let fileId = try SafeRelativePath.requireDocId(docId)
+        return try SafeRelativePath.resolveFile(
+            named: "\(fileId).\(device.raw).json", in: folder, under: projectRoot)
+    }
+
+    /// **The one writer of a companion**: `device`'s file for `docId`,
+    /// replaced atomically. Called by the clean render's writer only
+    /// (`Document.runAutosave`; `TripwireGrepTests` counts the callers).
+    public static func write(_ companion: RenderIds, projectRoot: URL, docId: String, device: DeviceSlug) throws {
+        let url = try fileURL(projectRoot: projectRoot, docId: docId, device: device)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(companion).write(to: url, options: .atomic)
+    }
+
+    /// Removes `device`'s companion for `docId`, if there is one: its last
+    /// render could not be named, and an older file must not outlive it.
+    public static func remove(projectRoot: URL, docId: String, device: DeviceSlug) throws {
+        let url = try fileURL(projectRoot: projectRoot, docId: docId, device: device)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: Reading
+
+    /// Whether this companion may name the paragraphs of `fileBytes`, split
+    /// into `paragraphCount` paragraphs: this version, the bytes' own
+    /// fingerprint, one entry per paragraph, at least one id, every id of an
+    /// id's shape and none twice. All or nothing: a companion failing any of
+    /// these is not used at all.
+    public func names(fileBytes: Data, paragraphCount: Int) -> Bool {
+        guard version == Self.currentVersion, paragraphCount > 0, ids.count == paragraphCount,
+              fingerprint == Self.fingerprint(of: fileBytes) else { return false }
+        let named = ids.compactMap { $0 }
+        return !named.isEmpty && named.allSatisfy(ParagraphID.isWellFormed)
+            && Set(named).count == named.count
+    }
+
+    /// **The companion for these bytes**, from every device's file for
+    /// `docId` that `names(fileBytes:paragraphCount:)`, or nil.
+    ///
+    /// Several devices' files can match the same bytes. Where they name a
+    /// paragraph alike (or only one names it), that id is used; where two
+    /// name it differently — their logs differed when they rendered, so
+    /// which is the paragraph's own cannot be told here — the entry is nil
+    /// and that paragraph is minted fresh. No device's file wins over
+    /// another's, so the answer does not depend on the order files arrived
+    /// in. The result is checked again as a whole (an id named at two
+    /// places after the combining is refused: nil).
+    ///
+    /// The folder is listed by name, never by the hidden flag (`DotfileScan`):
+    /// a daemon flags `.maugham/` files hidden.
+    public static func matching(
+        fileBytes: Data, paragraphCount: Int, projectRoot: URL, docId: String
+    ) -> RenderIds? {
+        guard let fileId = try? SafeRelativePath.requireDocId(docId),
+              let dir = try? SafeRelativePath.resolve(folder, under: projectRoot),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+        else { return nil }
+        let candidates = names.filter { $0.hasPrefix("\(fileId).") && $0.hasSuffix(".json") }.sorted()
+        var lists: [[String?]] = []
+        for name in candidates {
+            guard let url = try? SafeRelativePath.resolveFile(named: name, in: folder, under: projectRoot),
+                  let data = try? Data(contentsOf: url), // adr-0018-ok: a render-ids companion's JSON (ids and a fingerprint), never manuscript text
+                  let companion = try? JSONDecoder().decode(RenderIds.self, from: data),
+                  companion.names(fileBytes: fileBytes, paragraphCount: paragraphCount)
+            else { continue }
+            lists.append(companion.ids)
+        }
+        guard let first = lists.first else { return nil }
+        var combined = first
+        var disputed: Set<Int> = []
+        for list in lists.dropFirst() {
+            for i in combined.indices where !disputed.contains(i) {
+                switch (combined[i], list[i]) {
+                case (nil, let other): combined[i] = other
+                case (let mine?, let other?) where mine != other:
+                    combined[i] = nil
+                    disputed.insert(i)
+                default: break
+                }
+            }
+        }
+        let result = RenderIds(ids: combined, fingerprint: fingerprint(of: fileBytes))
+        return result.names(fileBytes: fileBytes, paragraphCount: paragraphCount) ? result : nil
+    }
+}

@@ -139,6 +139,12 @@ internal enum MaughamSidecarPath: Equatable {
     /// the file. The folder is asked of `TranslationRoundStore.directoryURL`.
     case translationRounds(relativePath: String)
 
+    /// A render's companion (`RenderIds`, `.maugham/render-ids/<docId>.<slug>
+    /// .json`): the ids a device's clean render was made from. Routing
+    /// intent: ignore — read only by Edit Anyway's open, never reactively. The
+    /// folder is asked of `RenderIds.folder` and never spelled here.
+    case renderIds(relativePath: String)
+
     /// A path under `.maugham/` that doesn't match any known subdir.
     /// Routing intent: ignore.
     case unknownSidecar(relativePath: String)
@@ -295,6 +301,10 @@ internal enum MaughamSidecarPath: Equatable {
 
         if relativePath.hasPrefix(ResearchNoteRecord.folder + "/") {
             return .researchNote(relativePath: relativePath)
+        }
+
+        if relativePath.hasPrefix(RenderIds.folder + "/") {
+            return .renderIds(relativePath: relativePath)
         }
 
         if relativePath.hasPrefix(".maugham/inbox/") {

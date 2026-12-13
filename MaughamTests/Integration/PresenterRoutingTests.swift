@@ -374,6 +374,8 @@ final class PresenterRoutingTests: XCTestCase {
             .translationRounds(relativePath: ".maugham/translations/rounds/es.json"))
         XCTAssertEqual(cls(".maugham/research-notes/res-1a2b3c4d.json"),
             .researchNote(relativePath: ".maugham/research-notes/res-1a2b3c4d.json"))
+        XCTAssertEqual(cls(".maugham/render-ids/d_01ABC.mac-a-1a2b3c4d.json"),
+            .renderIds(relativePath: ".maugham/render-ids/d_01ABC.mac-a-1a2b3c4d.json"))
 
         // Anything under the project but outside .maugham/ and not the
         // manifest is `.otherProjectFile` — the manuscript dispatch then
