@@ -97,6 +97,28 @@ public struct AbsorbedVersion: Equatable, Sendable {
     }
 }
 
+/// **Two devices rearranged one chapter while apart** (recorded, not
+/// guessed, design part 6; plan 2a Task 4; D5): a rule-5 order line
+/// rearranged the order it was arranged from (`Op.arrangedFrom`) while the
+/// arrangement standing when it folded had rearranged that order too. The
+/// newer stands; this holds the one it replaced, until a later rearrangement
+/// whose writer had seen either order, or the other order standing again,
+/// ends it. Derived by the fold; never written.
+public struct OrderCollision: Equatable, Sendable {
+    /// The arrangement replaced, as written, read through the aliases.
+    public let otherOrder: [String]
+    /// The opId of the line that wrote the arrangement replaced.
+    public let replaced: String
+    /// The opId of the line whose arrangement replaced it.
+    public let replacedBy: String
+
+    public init(otherOrder: [String], replaced: String, replacedBy: String) {
+        self.otherOrder = otherOrder
+        self.replaced = replaced
+        self.replacedBy = replacedBy
+    }
+}
+
 /// **A paragraph a guess took out, with no likely successor standing**
 /// (recorded, not guessed, plan 2a Task 3; Denver, D4): a removal the word
 /// matcher marked a guess (`Op.Removal.guess`, rule 5) covers it by the
@@ -413,6 +435,10 @@ public enum Deriver {
         /// in a candidate makes or ends nothing: it is judged on its words
         /// as minted.
         public let guessPairs: Set<String>
+        /// Rearrangements that replaced another device's unseen one
+        /// (`OrderCollision`), still open; sorted by `replacedBy`. Empty for
+        /// a log with no rule-5 line carrying `arrangedFrom`.
+        public let orderCollisions: [OrderCollision]
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
@@ -423,7 +449,8 @@ public enum Deriver {
                     absorbedVersions: [AbsorbedVersion] = [],
                     guessedCopies: [UnmatchedCopy] = [],
                     guessedRemovals: [GuessedRemoval] = [],
-                    guessCrossings: Set<String> = [], guessPairs: Set<String> = []) {
+                    guessCrossings: Set<String> = [], guessPairs: Set<String> = [],
+                    orderCollisions: [OrderCollision] = []) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
@@ -438,6 +465,7 @@ public enum Deriver {
             self.guessedRemovals = guessedRemovals
             self.guessCrossings = guessCrossings
             self.guessPairs = guessPairs
+            self.orderCollisions = orderCollisions
         }
     }
 

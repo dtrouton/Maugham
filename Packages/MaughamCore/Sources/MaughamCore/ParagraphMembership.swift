@@ -20,6 +20,11 @@ final class DeriveCost {
     /// Steps resolving joins, splits and homes: the join chains' statuses,
     /// each id's flattened home and cause, and the split records' halves.
     var homeSteps = 0
+    /// Steps reading orders with an `arrangedFrom`: each id of the line, its
+    /// base, the arrangement standing and each open collision's two orders
+    /// compared, and each id a placing line places, read out in
+    /// `resolveOrder`.
+    var orderSteps = 0
 }
 
 /// **Which paragraphs are in the manuscript, and in what order** — the fold
@@ -83,6 +88,20 @@ final class DeriveCost {
 ///   any other member goes right after its nearest member predecessor in the
 ///   newest line that names it, applied repeatedly; members no line names go
 ///   last in first-appearance order.
+/// - **Two arrangements (rule 5; plan 2a Task 4; design part 6; D2, D5).** A
+///   rule-5 order line carrying `arrangedFrom` (its base: the order its
+///   writer saw) is compared with it over the ids both hold, through the
+///   aliases. One that keeps its base's relative order moved nothing: it is
+///   no order line here, and places only the ids its base lacked, as a
+///   re-mint's order does (an addition never undoes another device's move).
+///   One that rearranged its base arranges; if the arrangement standing when
+///   it folds rearranged that base too, the newer stands and an
+///   `OrderCollision` holds the one replaced, until a later rearrangement
+///   whose writer had seen what stood, or either of its two orders, or the
+///   replaced order standing again, ends it. With no arrangement standing a
+///   line arranges. A line with no `arrangedFrom` (an older rule; the
+///   phone's and Bootstrap's rule-5 lines; every revert, rewind and their ⌘Z,
+///   RULING-74) arranges as always and never collides.
 /// - **Re-mints (plan Task 3; spec call 3; fix round 2's ruling).** A later
 ///   `.bootstrap` keeps first-bootstrap-wins: its order never arranges.
 ///   `ReMintPlan` aligns every re-mint ONCE, before the fold, over the whole
@@ -137,7 +156,10 @@ final class DeriveCost {
 /// Cost (derive is on the load path; `ReMintAliasTests` bounds its steps
 /// through `DeriveCost`): one fold, reading ops in place; per change one
 /// dictionary probe and `Deriver.visibleText` (a libc scan on plain text);
-/// per order line O(1). With a re-mint, one pre-pass more over the changes
+/// per order line O(1), or with `arrangedFrom` linear in the line, its base
+/// and the arrangement standing (hashing only where they differ, and not at
+/// all for scattered additions and deletions or a moved block), plus each
+/// open collision's two orders. With a re-mint, one pre-pass more over the changes
 /// (its visible texts are kept for the fold), and per re-mint an alignment
 /// near-linear in copy + candidates. The worst case is a member no order
 /// line names: proving it reads every distinct order line once
@@ -331,14 +353,29 @@ struct ParagraphMembership {
     private var splitRecords: [(opId: String, record: Op.SplitRecord)] = []
     /// Each id's latest `restored` mark (an opId; folded in order).
     private var latestRestore: [String: String] = [:]
-    /// Every order line that counts, oldest first, as written.
+    /// Every order line that counts, oldest first, as written, and each
+    /// one's opId. A rule-5 line with `arrangedFrom` that kept its base's
+    /// relative order is not one: it places (`placements`).
     private var arrangements: [[String]] = []
+    private var arrangementIds: [String] = []
+    /// **Rearrangements that replaced another device's unseen one, still
+    /// open** (`OrderCollision`; plan 2a Task 4): each with the order it
+    /// replaced and its own, as written (compared through the aliases). Made and ended
+    /// by `arranges(_:from:opId:)` and the order branch of `fold`, in fold
+    /// order; the result reports what is open at the end.
+    private var openCollisions: [(collision: OrderCollision, other: [String], standing: [String])] = []
 
     /// Copy id → the root it aliases (decided before the fold).
     private let alias: [String: String]
-    /// A re-mint's order, placing only its unmatched paragraphs, and where it
-    /// sits among `arrangements` (between `arrangements[at - 1]` and `[at]`).
-    private var placements: [(at: Int, line: [String], places: Set<String>)] = []
+    /// Every id that is an alias or has one (`OrderComparer`).
+    private let aliasTouched: Set<String>
+    /// A line that places without arranging: a re-mint's order, placing only
+    /// its unmatched paragraphs, or a rule-5 line that kept its
+    /// `arrangedFrom`'s relative order, placing only the ids its base did not
+    /// hold (read through the aliases); where it sits among `arrangements`
+    /// (between `arrangements[at - 1]` and `[at]`), and each id it places
+    /// with its position in `line`.
+    private var placements: [(at: Int, line: [String], places: [(position: Int, id: String)])] = []
     /// Each words-only re-mint's copies left unmatched (`UnmatchedCopy`), in
     /// fold order; `result` keeps the members.
     private var unmatched: [UnmatchedCopy] = []
@@ -349,6 +386,7 @@ struct ParagraphMembership {
         self.step2Log = step2Log
         self.cost = cost
         alias = plan?.alias ?? [:]
+        aliasTouched = Set(alias.keys).union(alias.values)
         skipText = plan?.skipText ?? []
         minted = plan?.minted ?? []
         knownVisible = plan?.visible ?? []
@@ -454,12 +492,194 @@ struct ParagraphMembership {
         // momentarily-empty `.md`. It orders nothing. A writer deleting every
         // paragraph writes a typing burst, which this guard leaves alone.
         if op.kind == .bootstrap && s.isEmpty { return }
+        // An order line recording the order it started from (rule 5; plan
+        // 2a Task 4) arranges only where it rearranged that order. A line
+        // with no `arrangedFrom` arranges whatever its rule, as always.
+        if step2, (op.orderRule ?? 0) >= Op.recordedOrderRule, let base = op.arrangedFrom, !arrangements.isEmpty {
+            guard arranges(s, from: base, opId: op.opId) else { return }
+        }
         sequence = s
         sequenceWasExplicit = true
         arrangements.append(s)
+        arrangementIds.append(op.opId)
+        if !openCollisions.isEmpty {
+            // The other order stands again (Use The Other Order, a revert to
+            // it, any line that writes it): its collision ends.
+            let orders = self.orders
+            openCollisions.removeAll { orders.compare($0.other, s).keeps }
+        }
         if !step2 {
             latestOldOrder = s
             latestOldOrderAt = position
+        }
+    }
+
+    /// **An order line with `arrangedFrom`** (rule 5; plan 2a Task 4; design
+    /// part 6; D2, D5). The line is compared with its base B over the ids
+    /// both hold, read through the aliases:
+    /// - It keeps B's relative order (its writer added, deleted, split or
+    ///   joined, but moved nothing): it places only the ids B did not hold,
+    ///   each after its nearest member predecessor in the line, and arranges
+    ///   nothing (answers false). An addition never undoes another device's
+    ///   move.
+    /// - It rearranged B: it arranges (answers true). If the arrangement
+    ///   standing (S) keeps B's relative order, its writer had seen what
+    ///   stood: every open collision ends. Otherwise S rearranged B too:
+    ///   each open collision ends whose either order B keeps (its writer had
+    ///   seen that order and moved on from it), and the line records an
+    ///   `OrderCollision` holding S, unless the line keeps S's relative
+    ///   order (both made the same move: nothing was replaced).
+    /// Called only while an arrangement stands: with none, the line has
+    /// nothing to keep and arranges.
+    private mutating func arranges(_ line: [String], from base: [String], opId: String) -> Bool {
+        let orders = self.orders
+        let kept = orders.compare(line, base, places: true)
+        if kept.keeps {
+            if !kept.places.isEmpty { placements.append((arrangements.count, line, kept.places)) }
+            return false
+        }
+        let standing = arrangements.last!
+        if orders.compare(standing, base).keeps {
+            openCollisions.removeAll()
+            return true
+        }
+        openCollisions.removeAll { orders.compare($0.other, base).keeps || orders.compare($0.standing, base).keeps }
+        if !orders.compare(standing, line).keeps {
+            openCollisions.append((OrderCollision(otherOrder: originals(standing), replaced: arrangementIds.last!,
+                                                  replacedBy: opId), standing, line))
+        }
+        return true
+    }
+
+    private var orders: OrderComparer { OrderComparer(alias: alias, aliasTouched: aliasTouched, cost: cost) }
+
+    /// `OrderComparer.compare`, for tests: whether `a` keeps `b`'s relative
+    /// order over the ids both hold through `aliases`, and the ids of `a`
+    /// that `b` does not hold, with their positions.
+    static func compareOrders(_ a: [String], _ b: [String], aliases: [String: String])
+        -> (keeps: Bool, places: [(position: Int, id: String)]) {
+        OrderComparer(alias: aliases, aliasTouched: Set(aliases.keys).union(aliases.values), cost: nil).compare(a, b, places: true)
+    }
+
+    /// **Two orders compared over the ids both hold, read through the
+    /// aliases** (plan 2a Task 4). Linear in the two orders, and in the
+    /// common case (an order line beside the order it was arranged from)
+    /// hashing only where they differ: their common prefix and suffix are the
+    /// same ids in the same places on both sides, so only the middles can
+    /// disagree, unless a middle id is or has an alias (an alias beside its
+    /// root in one order reads as one id): then both orders are read whole.
+    private struct OrderComparer {
+        let alias: [String: String]
+        let aliasTouched: Set<String>
+        let cost: DeriveCost?
+
+        /// Whether `a` keeps `b`'s relative order over the ids both hold;
+        /// with `places`, and only when it does, also each id of `a` (an
+        /// original's, once) that `b` does not hold, with its position in
+        /// `a`. Paragraph ids in one order never repeat.
+        func compare(_ a: [String], _ b: [String], places: Bool = false)
+            -> (keeps: Bool, places: [(position: Int, id: String)]) {
+            var lo = 0
+            let shorter = min(a.count, b.count)
+            while lo < shorter && a[lo] == b[lo] { lo += 1 }
+            var ha = a.count, hb = b.count
+            while ha > lo && hb > lo && a[ha - 1] == b[hb - 1] { ha -= 1; hb -= 1 }
+            cost?.orderSteps += lo + (a.count - ha)
+            let plain = alias.isEmpty
+            func touches(_ id: String) -> Bool { aliasTouched.contains(id) }
+            if let found = merged(a, lo, ha, b, lo, hb) {
+                // Ids only one side holds, a few, none of them an alias or
+                // aliased: exact as written.
+                if plain || !(found.onlyA.contains { touches(a[$0]) } || found.onlyB.contains { touches(b[$0]) }) {
+                    if found.moved { return (false, []) }
+                    return (true, places ? found.onlyA.map { ($0, a[$0]) } : [])
+                }
+            } else if turned(a, lo, ha, b, lo, hb), plain || !a[lo..<ha].contains(where: touches) {
+                return (false, [])
+            }
+            cost?.orderSteps += (ha - lo) + (hb - lo)
+            if plain || !(a[lo..<ha].contains(where: touches) || b[lo..<hb].contains(where: touches)) {
+                return walk(a, from: lo, to: ha, against: b[lo..<hb], places: places, read: nil)
+            }
+            cost?.orderSteps += a.count + b.count
+            return walk(a, from: 0, to: a.count, against: b[...], places: places, read: { alias[$0] ?? $0 })
+        }
+
+        /// **Scattered additions and deletions, without hashing.** The
+        /// middles `a[i0..<ha]` and `b[j0..<hb]` walked side by side: equal
+        /// ids pair; an id the other side lacks here is passed over when the
+        /// next id pairs (one look ahead, either side or both). Nil when that
+        /// cannot go on or passes over more than 32 ids. Otherwise the ids
+        /// passed over on each side, and whether one id was passed over on
+        /// both (it moved: some pair is out of order). Exact: when `a` keeps
+        /// `b`'s order, the next shared id is the same on both sides, so a
+        /// shared id is never passed over; so an id passed over on both sides
+        /// means it does not, and none means every shared id paired in order.
+        private func merged(_ a: [String], _ i0: Int, _ ha: Int, _ b: [String], _ j0: Int, _ hb: Int)
+            -> (onlyA: [Int], onlyB: [Int], moved: Bool)? {
+            let cap = 32
+            var i = i0, j = j0
+            var onlyA: [Int] = [], onlyB: [Int] = []
+            while i < ha && j < hb {
+                cost?.orderSteps += 1
+                if a[i] == b[j] { i += 1; j += 1; continue }
+                if i + 1 < ha && a[i + 1] == b[j] {
+                    onlyA.append(i); i += 1
+                } else if j + 1 < hb && a[i] == b[j + 1] {
+                    onlyB.append(j); j += 1
+                } else if i + 1 < ha && j + 1 < hb && a[i + 1] == b[j + 1] {
+                    onlyA.append(i); onlyB.append(j); i += 1; j += 1
+                } else {
+                    return nil
+                }
+                if onlyA.count + onlyB.count > cap { return nil }
+            }
+            guard (ha - i) + (hb - j) + onlyA.count + onlyB.count <= cap else { return nil }
+            onlyA.append(contentsOf: i..<ha)
+            onlyB.append(contentsOf: j..<hb)
+            cost?.orderSteps += onlyA.count * onlyB.count
+            let moved = onlyA.contains { x in onlyB.contains { a[x] == b[$0] } }
+            return (onlyA, onlyB, moved)
+        }
+
+        /// **A paragraph or a block moved**: the middle `a[lo..<ha]` is
+        /// `b[lo..<hb]` turned (a rotation, not the identity, for their first
+        /// ids differ), so some pair is out of order. Plain comparisons only.
+        private func turned(_ a: [String], _ lo: Int, _ ha: Int, _ b: [String], _ j0: Int, _ hb: Int) -> Bool {
+            let m = ha - lo
+            guard m >= 2, m == hb - j0, let r = (j0 + 1..<hb).first(where: { b[$0] == a[lo] }) else { return false }
+            var j = r
+            cost?.orderSteps += 2 * m
+            for i in lo..<ha {
+                if a[i] != b[j] { return false }
+                j = j + 1 == hb ? j0 : j + 1
+            }
+            return true
+        }
+
+        /// `a[from..<to]` against `b`, both read by `read` (nil: as
+        /// written, where no id repeats); a repeated reading keeps its first
+        /// place.
+        private func walk(_ a: [String], from: Int, to: Int, against b: ArraySlice<String>, places: Bool,
+                          read: ((String) -> String)?) -> (keeps: Bool, places: [(position: Int, id: String)]) {
+            var at: [String: Int] = [:]
+            at.reserveCapacity(b.count)
+            for id in b { let o = read?(id) ?? id; if at[o] == nil { at[o] = at.count } }
+            var seen: Set<String> = []
+            var last = -1
+            var keeps = true
+            var out: [(position: Int, id: String)] = []
+            for i in from..<to {
+                let o = read?(a[i]) ?? a[i]
+                if read != nil { guard seen.insert(o).inserted else { continue } }
+                if let p = at[o] {
+                    if p < last { keeps = false; break }
+                    last = p
+                } else if places {
+                    out.append((i, o))
+                }
+            }
+            return (keeps, out)
         }
     }
 
@@ -691,8 +911,8 @@ struct ParagraphMembership {
         let copy = ReMintPlan.copy(of: op)
         let skip = r < skipText.count ? skipText[r] : []
         let mintedHere = r < minted.count ? minted[r] : []
-        var places: Set<String> = []
-        for (id, text) in copy where !skip.contains(id) {
+        var places: [(position: Int, id: String)] = []
+        for (position, (id, text)) in copy.enumerated() where !skip.contains(id) {
             let isNew = slot[id] == nil && alias[id] == nil
             let k: Int
             if !isNew, mintedHere.contains(id), let existing = slot[id] {
@@ -711,7 +931,7 @@ struct ParagraphMembership {
                 oldGaveText[k] = true
                 if latestOldOrder == nil { oldTextBeforeAnyOrder[k] = true }
             }
-            if isNew { places.insert(id) }
+            if isNew { places.append((position, id)) }
         }
         if !places.isEmpty { placements.append((arrangements.count, copy.map(\.id), places)) }
         // RULING-72: a copy paragraph this re-mint minted and could not
@@ -778,7 +998,8 @@ struct ParagraphMembership {
             paragraphsHoldingReplacedVersions: Set(open.compactMap { $0.value.isEmpty ? nil : ids[$0.key] }),
             unmatchedCopies: unmatchedCopies,
             homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes),
-            guessedCopies: guessed.copies, guessedRemovals: guessedRemovals, guessCrossings: guessed.crossings, guessPairs: guessed.pairs)
+            guessedCopies: guessed.copies, guessedRemovals: guessedRemovals, guessCrossings: guessed.crossings, guessPairs: guessed.pairs,
+            orderCollisions: openCollisions.map(\.collision).sorted { $0.replacedBy < $1.replacedBy })
     }
 
     /// **A guessed removal's likely successor holds its notes** (plan 2a
@@ -1241,8 +1462,8 @@ struct ParagraphMembership {
         while !unplaced.isEmpty && (i >= 0 || p >= 0) {
             if p >= 0 && placements[p].at > i {
                 let placement = placements[p]
-                for (position, id) in placement.line.enumerated()
-                where placement.places.contains(id) && unplaced.contains(id) {
+                for (position, id) in placement.places where unplaced.contains(id) {
+                    cost?.orderSteps += 1
                     naming[id] = (placement.line, position)
                     unplaced.remove(id)
                 }

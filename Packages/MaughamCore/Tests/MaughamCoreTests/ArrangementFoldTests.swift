@@ -1,0 +1,555 @@
+import XCTest
+@testable import MaughamCore
+
+/// Recorded, not guessed, plan 2a Task 4: the fold reads `Op.arrangedFrom`,
+/// the order a device started from when it wrote an order (design part 6;
+/// D2, D5; survey design problem 1). A rule-5 line that kept its base's
+/// relative order (it added, deleted, split or joined, but moved nothing)
+/// places only its new paragraphs and arranges nothing, so an addition never
+/// undoes another device's move. A line that rearranged its base arranges;
+/// where the arrangement standing had rearranged that base too, the newer
+/// stands and the fold records an `OrderCollision`. A line with no
+/// `arrangedFrom` (an older rule, the phone's and Bootstrap's rule-5 lines,
+/// every revert, rewind and their ⌘Z, RULING-74) arranges as today and never
+/// collides. Nothing writes `arrangedFrom` yet (Task 6), so the lines are
+/// built by hand. Every rule is a function of the sorted lines: each test
+/// derives every input order, and "in both orders" swaps which device's
+/// line sorts first.
+final class ArrangementFoldTests: XCTestCase {
+
+    // MARK: - Builders (toy text)
+
+    private func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
+
+    private func line(
+        _ n: Int, _ kind: OpKind = .typingBurst, device: String = "mac-a",
+        changes: [(String, String?, String)] = [], seq: [String]? = nil, from: [String]? = nil,
+        removed: [Op.Removal]? = nil, created: [String]? = nil, restored: [String]? = nil,
+        splits: [Op.SplitRecord]? = nil, rule: Int? = Op.currentOrderRule
+    ) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: device, session: "s", kind: kind,
+           changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
+           sequence: seq, removed: removed, orderRule: rule,
+           created: created, restored: restored, splits: splits, arrangedFrom: from)
+    }
+
+    /// `op` with its rule and its `arrangedFrom` replaced.
+    private func with(_ op: Op, rule: Int?, from: [String]?) -> Op {
+        Op(opId: op.opId, docId: op.docId, at: op.at, device: op.device, session: op.session, kind: op.kind,
+           changes: op.changes, sequence: op.sequence, provenance: op.provenance, figure: op.figure,
+           removed: op.removed, orderRule: rule, created: op.created, restored: op.restored,
+           splits: op.splits, guessed: op.guessed, arrangedFrom: from, vouched: op.vouched)
+    }
+
+    private let abc = ["aaaa", "bbbb", "cccc"]
+
+    /// "One." | "Two." | "Three.", minted at line 1.
+    private func mint() -> Op {
+        line(1, .bootstrap, changes: [("aaaa", nil, "One."), ("bbbb", nil, "Two."), ("cccc", nil, "Three.")],
+             seq: abc, created: abc)
+    }
+
+    /// An order line at `n` that moves nothing but the order.
+    private func order(_ n: Int, _ seq: [String], from: [String]?, device: String = "mac-a",
+                       _ kind: OpKind = .typingBurst, rule: Int? = Op.currentOrderRule) -> Op {
+        line(n, kind, device: device, seq: seq, from: from, rule: rule)
+    }
+
+    /// "Four." added at `n` by `device` into `seq`, arranged from `from`.
+    private func addFour(_ n: Int, _ seq: [String], from: [String]?, device: String = "mac-b") -> Op {
+        line(n, device: device, changes: [("dddd", nil, "Four.")], seq: seq, from: from, created: ["dddd"])
+    }
+
+    private func removal(_ pid: String, witness: Int = 1) -> Op.Removal {
+        Op.Removal(paragraphId: pid, witness: u(witness))
+    }
+
+    private let both: [([Op]) -> Deriver.DerivedState] = [Deriver.derive, Deriver.deriveWithSequenceFallback]
+
+    /// Derives `ops` in every input order by both derives, asserts one state
+    /// per derive, and answers `derive(ops:)`'s.
+    @discardableResult
+    private func everyOrder(_ ops: [Op], file: StaticString = #filePath, line: UInt = #line) -> Deriver.DerivedState {
+        for derive in both {
+            let want = derive(ops)
+            for order in JoinSplitFoldTests.orders(ops) {
+                XCTAssertEqual(derive(order), want, "input order \(order.map { $0.opId.suffix(2) })",
+                               file: file, line: line)
+            }
+        }
+        return Deriver.derive(ops: ops)
+    }
+
+    private func render(_ s: Deriver.DerivedState) -> [String] {
+        s.sequence.map { s.paragraphs[$0] ?? "<missing \($0)>" }
+    }
+
+    private func collision(_ other: [String], _ replaced: Int, _ by: Int) -> OrderCollision {
+        OrderCollision(otherOrder: other, replaced: u(replaced), replacedBy: u(by))
+    }
+
+    // MARK: - An addition or a deletion never undoes a move (D2)
+
+    func test_anAdditionAgainstAMoveKeepsBoth_inBothOrders() {
+        for (moveAt, addAt) in [(2, 3), (3, 2)] {
+            // The desktop moves "Three." above "One."; the laptop, not having
+            // seen it, adds "Four." at the end.
+            let move = order(moveAt, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk")
+            let atEnd = everyOrder([mint(), move, addFour(addAt, abc + ["dddd"], from: abc)])
+            XCTAssertEqual(render(atEnd), ["Three.", "Four.", "One.", "Two."],
+                           "the move stands and Four. follows the paragraph it was written after")
+            XCTAssertEqual(atEnd.orderCollisions, [])
+            // In the middle.
+            let mid = everyOrder([mint(), move, addFour(addAt, ["aaaa", "dddd", "bbbb", "cccc"], from: abc)])
+            XCTAssertEqual(render(mid), ["Three.", "One.", "Four.", "Two."])
+            XCTAssertEqual(mid.orderCollisions, [])
+        }
+        // Premise: without the record, the addition saved later undoes the move.
+        let unrecorded = everyOrder([mint(), order(2, ["cccc", "aaaa", "bbbb"], from: nil),
+                                     addFour(3, abc + ["dddd"], from: nil)])
+        XCTAssertEqual(render(unrecorded), ["One.", "Two.", "Three.", "Four."])
+    }
+
+    func test_aDeletionAgainstAMoveKeepsTheMove() {
+        for (moveAt, deleteAt) in [(2, 3), (3, 2)] {
+            let move = order(moveAt, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk")
+            let delete = line(deleteAt, device: "lap", seq: ["aaaa", "cccc"], from: abc, removed: [removal("bbbb")])
+            let s = everyOrder([mint(), move, delete])
+            XCTAssertEqual(render(s), ["Three.", "One."])
+            XCTAssertEqual(s.orderCollisions, [])
+        }
+        let unrecorded = everyOrder([mint(), order(2, ["cccc", "aaaa", "bbbb"], from: nil),
+                                     line(3, seq: ["aaaa", "cccc"], removed: [removal("bbbb")])])
+        XCTAssertEqual(render(unrecorded), ["One.", "Three."], "premise: today the later deletion undoes the move")
+    }
+
+    func test_aPlacingLineThatAlsoDeletes() {
+        for (moveAt, editAt) in [(2, 3), (3, 2)] {
+            let move = order(moveAt, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk")
+            // The laptop deletes "Two." and adds "Four." at the end, in one line.
+            let edit = line(editAt, device: "lap", changes: [("dddd", nil, "Four.")], seq: ["aaaa", "cccc", "dddd"],
+                            from: abc, removed: [removal("bbbb")], created: ["dddd"])
+            let s = everyOrder([mint(), move, edit])
+            XCTAssertEqual(render(s), ["Three.", "Four.", "One."])
+            XCTAssertEqual(s.orderCollisions, [])
+        }
+    }
+
+    func test_aPlacedParagraphWhosePredecessorLeftGoesAfterTheNearestThatStands() {
+        for (addAt, deleteAt) in [(2, 3), (3, 2)] {
+            // The laptop adds "Four." after "Two."; the desktop, not having
+            // seen it, deletes "Two.".
+            let add = addFour(addAt, ["aaaa", "bbbb", "dddd", "cccc"], from: abc, device: "lap")
+            let delete = line(deleteAt, device: "desk", seq: ["aaaa", "cccc"], from: abc, removed: [removal("bbbb")])
+            let s = everyOrder([mint(), add, delete])
+            XCTAssertEqual(render(s), ["One.", "Four.", "Three."])
+            // With a move of "Three." to the top as well.
+            let move = order(4, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk2")
+            XCTAssertEqual(render(everyOrder([mint(), add, delete, move])), ["Three.", "One.", "Four."])
+        }
+    }
+
+    func test_twoAdditionsAtOneSpotBothStandTheLaterSavedNearer() {
+        for (aAt, bAt) in [(2, 3), (3, 2)] {
+            let a = addFour(aAt, ["aaaa", "dddd", "bbbb", "cccc"], from: abc, device: "lap")
+            let b = line(bAt, device: "desk", changes: [("eeee", nil, "Five.")], seq: ["aaaa", "eeee", "bbbb", "cccc"],
+                         from: abc, created: ["eeee"])
+            let s = everyOrder([mint(), a, b])
+            let later = aAt > bAt ? "Four." : "Five.", earlier = aAt > bAt ? "Five." : "Four."
+            XCTAssertEqual(render(s), ["One.", later, earlier, "Two.", "Three."])
+            XCTAssertEqual(s.orderCollisions, [])
+        }
+    }
+
+    // MARK: - Two rearrangements: the newer stands, and it is told (D5)
+
+    func test_twoRearrangementsTheNewerStandsAndCollide_inBothOrders() {
+        let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
+        // The desktop's move saved first, then the laptop's.
+        let laptopLater = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                                      order(3, twoUp, from: abc, device: "lap")])
+        XCTAssertEqual(render(laptopLater), ["Two.", "One.", "Three."])
+        XCTAssertEqual(laptopLater.orderCollisions, [collision(threeUp, 2, 3)])
+        // The laptop's saved first.
+        let desktopLater = everyOrder([mint(), order(2, twoUp, from: abc, device: "lap"),
+                                       order(3, threeUp, from: abc, device: "desk")])
+        XCTAssertEqual(render(desktopLater), ["Three.", "One.", "Two."])
+        XCTAssertEqual(desktopLater.orderCollisions, [collision(twoUp, 2, 3)])
+    }
+
+    func test_theSameMoveOnBothDevicesIsNoCollision() {
+        let threeUp = ["cccc", "aaaa", "bbbb"]
+        let s = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                            order(3, threeUp, from: abc, device: "lap")])
+        XCTAssertEqual(render(s), ["Three.", "One.", "Two."])
+        XCTAssertEqual(s.orderCollisions, [])
+        // The same move, one of them adding a paragraph as well.
+        let t = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                            addFour(3, ["cccc", "aaaa", "dddd", "bbbb"], from: abc, device: "lap")])
+        XCTAssertEqual(render(t), ["Three.", "One.", "Four.", "Two."])
+        XCTAssertEqual(t.orderCollisions, [])
+    }
+
+    func test_aCollidingLineThatAlsoAddedHoldsItsAdditionAsWritten() {
+        // The desktop moves "Three." up and adds "Four." at the end; the
+        // laptop, not having seen it, moves "Two." up.
+        let deskMove = line(2, device: "desk", changes: [("dddd", nil, "Four.")],
+                            seq: ["cccc", "aaaa", "bbbb", "dddd"], from: abc, created: ["dddd"])
+        let s = everyOrder([mint(), deskMove, order(3, ["bbbb", "aaaa", "cccc"], from: abc, device: "lap")])
+        XCTAssertEqual(render(s), ["Two.", "Four.", "One.", "Three."],
+                       "the laptop's order stands; Four. follows the paragraph it was written after")
+        XCTAssertEqual(s.orderCollisions, [collision(["cccc", "aaaa", "bbbb", "dddd"], 2, 3)])
+    }
+
+    func test_aRearrangementThatSawTheOtherDoesNotCollide() {
+        let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
+        // The laptop rearranges the desktop's order, having seen it.
+        let seen = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                               order(3, ["cccc", "bbbb", "aaaa"], from: threeUp, device: "lap")])
+        XCTAssertEqual(render(seen), ["Three.", "Two.", "One."])
+        XCTAssertEqual(seen.orderCollisions, [])
+
+        // A collision ends when a later line arranges from the order that
+        // stood after it (its writer saw it).
+        let collided = [mint(), order(2, threeUp, from: abc, device: "desk"), order(3, twoUp, from: abc, device: "lap")]
+        let ended = everyOrder(collided + [order(4, ["bbbb", "cccc", "aaaa"], from: twoUp, device: "desk")])
+        XCTAssertEqual(render(ended), ["Two.", "Three.", "One."])
+        XCTAssertEqual(ended.orderCollisions, [])
+
+        // An addition that saw it places and ends nothing.
+        let added = everyOrder(collided + [addFour(4, twoUp + ["dddd"], from: twoUp, device: "desk")])
+        XCTAssertEqual(render(added), ["Two.", "One.", "Three.", "Four."])
+        XCTAssertEqual(added.orderCollisions, [collision(threeUp, 2, 3)])
+
+        // The desktop, still not having seen the laptop's order, rearranges
+        // its own again: the first collision ends (its writer moved on from
+        // that order) and the new line collides with the laptop's.
+        let again = everyOrder(collided + [order(4, ["aaaa", "cccc", "bbbb"], from: threeUp, device: "desk")])
+        XCTAssertEqual(render(again), ["One.", "Three.", "Two."])
+        XCTAssertEqual(again.orderCollisions, [collision(twoUp, 3, 4)])
+    }
+
+    func test_aMixedAdditionAfterAnUnseenMoveAndTheWritersOwnEarlierMove() {
+        let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
+        // The desktop moved "Three." up (its own); the laptop, unseen, moved
+        // "Two." up; the desktop, not having seen the laptop's, then adds
+        // "Four." at the end of its own order.
+        let deskAdd = addFour(4, threeUp + ["dddd"], from: threeUp, device: "desk")
+        let laptopSecond = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                                       order(3, twoUp, from: abc, device: "lap"), deskAdd])
+        XCTAssertEqual(render(laptopSecond), ["Two.", "Four.", "One.", "Three."])
+        XCTAssertEqual(laptopSecond.orderCollisions, [collision(threeUp, 2, 3)], "the addition ends nothing")
+        let laptopFirst = everyOrder([mint(), order(2, twoUp, from: abc, device: "lap"),
+                                      order(3, threeUp, from: abc, device: "desk"), deskAdd])
+        XCTAssertEqual(render(laptopFirst), ["Three.", "One.", "Two.", "Four."])
+        XCTAssertEqual(laptopFirst.orderCollisions, [collision(twoUp, 2, 3)])
+    }
+
+    func test_threeDevicesRearrangingApart() {
+        let orders = [["cccc", "aaaa", "bbbb"], ["bbbb", "aaaa", "cccc"], ["aaaa", "cccc", "bbbb"]]
+        for perm in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let lines = perm.enumerated().map { at, k in order(at + 2, orders[k], from: abc, device: "mac-\(k)") }
+            let s = everyOrder([mint()] + lines)
+            XCTAssertEqual(s.sequence, orders[perm[2]], "the newest stands")
+            XCTAssertEqual(s.orderCollisions, [collision(orders[perm[0]], 2, 3), collision(orders[perm[1]], 3, 4)])
+            // A rearrangement by a writer who saw the order on the page ends both.
+            let seen = everyOrder([mint()] + lines + [order(5, orders[perm[2]].reversed(), from: orders[perm[2]])])
+            XCTAssertEqual(seen.orderCollisions, [])
+            XCTAssertEqual(seen.sequence, orders[perm[2]].reversed())
+        }
+    }
+
+    // MARK: - Lines with no record arrange as today
+
+    func test_aRevertLineArrangesAbsolutelyAndNeverCollides() {
+        let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
+        for kind in [OpKind.checkpointRestore, .claudeAcceptRevert, .typingBurst] {
+            // A revert (or the phone's or Bootstrap's rule-5 shape, a line
+            // with `sequence` and no `arrangedFrom`) saved after the move.
+            let after = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                                    order(3, abc, from: nil, device: "lap", kind)])
+            XCTAssertEqual(render(after), ["One.", "Two.", "Three."], "\(kind)")
+            XCTAssertEqual(after.orderCollisions, [])
+            // Saved before it: the move saw what stood.
+            let before = everyOrder([mint(), order(2, abc, from: nil, device: "lap", kind),
+                                     order(3, threeUp, from: abc, device: "desk")])
+            XCTAssertEqual(render(before), ["Three.", "One.", "Two."], "\(kind)")
+            XCTAssertEqual(before.orderCollisions, [])
+            // Across a collision, a revert to neither order neither collides
+            // nor ends it.
+            let across = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                                     order(3, twoUp, from: abc, device: "lap"), order(4, abc, from: nil, kind)])
+            XCTAssertEqual(render(across), ["One.", "Two.", "Three."])
+            XCTAssertEqual(across.orderCollisions, [collision(threeUp, 2, 3)])
+        }
+        // An `arrangedFrom` on a line below rule 5 is not read.
+        for rule in [nil, Op.toldOrderRule, Op.wordsOnlyReMintRule] {
+            let s = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                                with(addFour(3, abc + ["dddd"], from: abc), rule: rule, from: abc)])
+            XCTAssertEqual(render(s), ["One.", "Two.", "Three.", "Four."], "rule \(String(describing: rule))")
+            XCTAssertEqual(s.orderCollisions, [])
+        }
+    }
+
+    func test_aCollisionEndsWhenTheOtherOrderStandsAgain() {
+        let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
+        let collided = [mint(), order(2, threeUp, from: abc, device: "desk"), order(3, twoUp, from: abc, device: "lap")]
+        XCTAssertEqual(everyOrder(collided).orderCollisions, [collision(threeUp, 2, 3)], "premise")
+        let ends: [(String, Op)] = [
+            ("Use The Other Order, with the record", order(4, threeUp, from: twoUp)),
+            ("an absolute order", order(4, threeUp, from: nil)),
+            ("a revert to it", order(4, threeUp, from: nil, .checkpointRestore)),
+            ("the other order with a paragraph added", line(4, changes: [("dddd", nil, "Four.")],
+                                                            seq: ["cccc", "aaaa", "dddd", "bbbb"], created: ["dddd"])),
+        ]
+        for (name, end) in ends {
+            let s = everyOrder(collided + [end])
+            XCTAssertEqual(s.orderCollisions, [], name)
+            XCTAssertEqual(Array(render(s).prefix(2)), ["Three.", "One."], name)
+        }
+        // Ended for good: a later order elsewhere does not bring it back.
+        let later = everyOrder(collided + [order(4, threeUp, from: nil), order(5, abc, from: nil)])
+        XCTAssertEqual(later.orderCollisions, [])
+        // A collision that ended, then a third rearrangement from the order
+        // that stood before the line that ended it: a new collision.
+        let third = everyOrder(collided + [order(4, ["bbbb", "cccc", "aaaa"], from: twoUp, device: "desk"),
+                                           order(5, ["aaaa", "bbbb", "cccc"].reversed(), from: twoUp, device: "lap")])
+        XCTAssertEqual(third.orderCollisions, [collision(["bbbb", "cccc", "aaaa"], 4, 5)])
+        XCTAssertEqual(render(third), ["Three.", "Two.", "One."])
+    }
+
+    // MARK: - Held lines, aliases, joins and splits
+
+    func test_aHeldMiddleLineIsHarmlessAndHeals() {
+        let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
+        let deskMove = order(2, threeUp, from: abc, device: "desk")
+        let lapMove = order(3, twoUp, from: abc, device: "lap")
+        let deskAgain = order(4, ["cccc", "bbbb", "aaaa"], from: threeUp, device: "desk")
+        let whole = everyOrder([mint(), deskMove, lapMove, deskAgain])
+        XCTAssertEqual(render(whole), ["Three.", "Two.", "One."])
+        XCTAssertEqual(whole.orderCollisions, [collision(twoUp, 3, 4)])
+        // Without the desktop's first move: the same page, the same note.
+        let noFirst = everyOrder([mint(), lapMove, deskAgain])
+        XCTAssertEqual(render(noFirst), render(whole))
+        XCTAssertEqual(noFirst.orderCollisions, whole.orderCollisions)
+        // Without the laptop's: the desktop's alone, nothing to tell.
+        let noLaptop = everyOrder([mint(), deskMove, deskAgain])
+        XCTAssertEqual(render(noLaptop), ["Three.", "Two.", "One."])
+        XCTAssertEqual(noLaptop.orderCollisions, [])
+        // Without the desktop's second: the laptop's stands, told.
+        let noSecond = everyOrder([mint(), deskMove, lapMove])
+        XCTAssertEqual(render(noSecond), ["Two.", "One.", "Three."])
+        XCTAssertEqual(noSecond.orderCollisions, [collision(threeUp, 2, 3)])
+
+        // Additions: the laptop adds "Four." after "Three." and then "Five."
+        // after "Four."; the desktop, unseen, moves "Three." up.
+        let four = addFour(2, abc + ["dddd"], from: abc, device: "lap")
+        let five = line(3, device: "lap", changes: [("eeee", nil, "Five.")], seq: abc + ["dddd", "eeee"],
+                        from: abc + ["dddd"], created: ["eeee"])
+        let move = order(4, threeUp, from: abc, device: "desk")
+        XCTAssertEqual(render(everyOrder([mint(), four, five, move])), ["Three.", "Four.", "Five.", "One.", "Two."])
+        // Without "Four."'s line: Five. after the nearest paragraph that
+        // stands; nothing lost, nothing twice.
+        XCTAssertEqual(render(everyOrder([mint(), five, move])), ["Three.", "Five.", "One.", "Two."])
+    }
+
+    /// The base is the order the writer saw, which the fold trusts stood:
+    /// a line that kept it places only. So the base must be an order the
+    /// device took in from the log or wrote in a line (Task 6's contract):
+    /// a move held only in the base, never written, is not on the page.
+    /// Held lines: the desktop's move, then its addition written after it;
+    /// a device handed only the addition shows it in the order that stands
+    /// there until the move arrives.
+    func test_aBaseIsTrustedAsAnOrderThatStood() {
+        let threeUp = ["cccc", "aaaa", "bbbb"]
+        let move = order(2, threeUp, from: abc, device: "desk")
+        let add = addFour(3, threeUp + ["dddd"], from: threeUp, device: "desk")
+        XCTAssertEqual(render(everyOrder([mint(), move, add])), ["Three.", "One.", "Two.", "Four."])
+        // Handed the addition alone: placed after Two. in the order standing
+        // there; nothing lost, nothing twice; heals when the move arrives.
+        let alone = everyOrder([mint(), add])
+        XCTAssertEqual(render(alone), ["One.", "Two.", "Four.", "Three."])
+        XCTAssertEqual(alone.orderCollisions, [])
+    }
+
+    func test_aLineWithNoArrangementStandingArranges() {
+        // Paragraphs created by a line with no order, then one added from
+        // them: with nothing standing to keep, the line arranges.
+        let created = line(1, changes: [("aaaa", nil, "One."), ("bbbb", nil, "Two."), ("cccc", nil, "Three.")],
+                           created: abc)
+        let s = everyOrder([created, addFour(2, ["aaaa", "bbbb", "dddd", "cccc"], from: abc)])
+        XCTAssertEqual(render(s), ["One.", "Two.", "Four.", "Three."])
+        XCTAssertEqual(s.orderCollisions, [])
+    }
+
+    func test_arrangedFromIsReadThroughJoinsSplitsAndAliases() {
+        let threeUp = ["cccc", "aaaa", "bbbb"]
+        for (moveAt, editAt) in [(2, 3), (3, 2)] {
+            let move = order(moveAt, threeUp, from: abc, device: "desk")
+            // The laptop joins "Two." into "One.".
+            let join = line(editAt, device: "lap", changes: [("aaaa", "One.", "One. Two.")], seq: ["aaaa", "cccc"],
+                            from: abc, removed: [Op.Removal(paragraphId: "bbbb", witness: u(1), into: "aaaa")])
+            XCTAssertEqual(render(everyOrder([mint(), move, join])), ["Three.", "One. Two."])
+            // The laptop splits "Two." off "One. Two." (a chapter minted so).
+            let joined = line(1, .bootstrap, changes: [("aaaa", nil, "One. Two."), ("cccc", nil, "Three.")],
+                              seq: ["aaaa", "cccc"], created: ["aaaa", "cccc"])
+            let split = line(editAt, device: "lap", changes: [("aaaa", "One. Two.", "One."), ("bbbb", nil, "Two.")],
+                             seq: abc, from: ["aaaa", "cccc"], created: ["bbbb"],
+                             splits: [Op.SplitRecord(from: "aaaa", into: "bbbb")])
+            let moveC = order(moveAt, ["cccc", "aaaa"], from: ["aaaa", "cccc"], device: "desk")
+            XCTAssertEqual(render(everyOrder([joined, moveC, split])), ["Three.", "One.", "Two."])
+            // A base naming a paragraph removed since.
+            let deleted = line(editAt, device: "lap", seq: ["aaaa", "cccc"], from: abc, removed: [removal("bbbb")])
+            let s = everyOrder([mint(), move, deleted])
+            XCTAssertEqual(render(s), ["Three.", "One."])
+        }
+
+        // A re-mint's copy ids (aliases of One., Two., Three.): the desktop's
+        // move, written from the copy's ids, against the laptop's addition.
+        let copy = ["vvvv", "wwww", "xxxx"]
+        let reMint = line(2, .bootstrap, device: "desk",
+                          changes: [("vvvv", nil, "One."), ("wwww", nil, "Two."), ("xxxx", nil, "Three.")],
+                          seq: copy, created: copy)
+        for (moveAt, addAt) in [(3, 4), (4, 3)] {
+            let move = order(moveAt, ["xxxx", "vvvv", "wwww"], from: copy, device: "desk")
+            let s = everyOrder([mint(), reMint, move, addFour(addAt, abc + ["dddd"], from: abc, device: "lap")])
+            XCTAssertEqual(s.aliases["xxxx"], "cccc", "premise: the copy aliases")
+            XCTAssertEqual(render(s), ["Three.", "Four.", "One.", "Two."])
+            XCTAssertEqual(s.orderCollisions, [])
+            // Two rearrangements, one through the copy: the other order is
+            // read through the aliases.
+            let lap = order(addAt, ["bbbb", "aaaa", "cccc"], from: abc, device: "lap")
+            let t = everyOrder([mint(), reMint, move, lap])
+            let other = moveAt < addAt ? threeUp : ["bbbb", "aaaa", "cccc"]
+            XCTAssertEqual(t.orderCollisions, [collision(other, min(moveAt, addAt), max(moveAt, addAt))])
+        }
+    }
+
+    // MARK: - The comparison
+
+    /// The fold's order comparison (its shortcuts: the common prefix and
+    /// suffix, scattered additions and deletions, a moved block) against the
+    /// plain reading: both orders read through the aliases (a repeated
+    /// reading keeps its first place), compared over the ids both hold.
+    func test_theOrderComparisonAgreesWithThePlainReading() {
+        // A block of aliases moved ahead of their roots reads as no move.
+        let block = ParagraphMembership.compareOrders(["aaaa", "bbbb", "cccc", "xxxx", "yyyy"],
+                                                      ["xxxx", "yyyy", "aaaa", "bbbb", "cccc"],
+                                                      aliases: ["xxxx": "aaaa", "yyyy": "bbbb"])
+        XCTAssertTrue(block.keeps)
+        XCTAssertFalse(ParagraphMembership.compareOrders(["aaaa", "bbbb", "cccc", "xxxx", "yyyy"],
+                                                         ["xxxx", "yyyy", "aaaa", "bbbb", "cccc"], aliases: [:]).keeps)
+        var rng = MembershipRNG(seed: 0x0004_c0de)
+        let pool = (0..<40).map { String(format: "p%03d", $0) }
+        for trial in 0..<20_000 {
+            let aliases: [String: String] = trial % 3 == 0
+                ? ["p030": "p001", "p031": "p002", "p032": "p002"] : [:]
+            var b = Array(pool.shuffled(using: &rng).prefix(Int.random(in: 0...20, using: &rng)))
+            if Bool.random(using: &rng) { b.sort() }
+            var a = b
+            for _ in 0..<Int.random(in: 0...3, using: &rng) {
+                switch Int.random(in: 0..<6, using: &rng) {
+                case 0:
+                    if let id = pool.filter({ !a.contains($0) }).randomElement(using: &rng) {
+                        a.insert(id, at: Int.random(in: 0...a.count, using: &rng))
+                    }
+                case 1: if !a.isEmpty { a.remove(at: Int.random(in: 0..<a.count, using: &rng)) }
+                case 2:
+                    guard a.count > 1 else { continue }
+                    let from = Int.random(in: 0..<a.count, using: &rng)
+                    let length = Int.random(in: 1...(a.count - from), using: &rng)
+                    let block = Array(a[from..<(from + length)])
+                    a.removeSubrange(from..<(from + length))
+                    a.insert(contentsOf: block, at: Int.random(in: 0...a.count, using: &rng))
+                case 3:
+                    if !a.isEmpty, let id = pool.filter({ !a.contains($0) }).randomElement(using: &rng) {
+                        a[Int.random(in: 0..<a.count, using: &rng)] = id
+                    }
+                case 4: a.shuffle(using: &rng)
+                default:
+                    if let k = a.indices.randomElement(using: &rng), let other = pool.randomElement(using: &rng),
+                       !a.contains(other) { a.insert(other, at: k) }
+                }
+            }
+            func read(_ order: [String]) -> [String] {
+                var seen: Set<String> = []
+                return order.compactMap { let o = aliases[$0] ?? $0; return seen.insert(o).inserted ? o : nil }
+            }
+            let ra = read(a), rb = read(b)
+            let shared = Set(ra).intersection(rb)
+            let keeps = ra.filter(shared.contains) == rb.filter(shared.contains)
+            let got = ParagraphMembership.compareOrders(a, b, aliases: aliases)
+            XCTAssertEqual(got.keeps, keeps, "trial \(trial): \(a) against \(b)")
+            if keeps {
+                var seen: Set<String> = []
+                let want = a.enumerated().compactMap { i, id -> String? in
+                    let o = aliases[id] ?? id
+                    guard seen.insert(o).inserted, !rb.contains(o) else { return nil }
+                    return "\(i):\(o)"
+                }
+                XCTAssertEqual(got.places.map { "\($0.position):\($0.id)" }, want, "trial \(trial): \(a) against \(b)")
+            }
+        }
+    }
+
+    // MARK: - Old logs
+
+    /// Seeded logs whose rule-5 lines carry no `arrangedFrom` (the phone's
+    /// and Bootstrap's shape) and whose lines below rule 5 may carry one:
+    /// each derives exactly as the same log with every `arrangedFrom`
+    /// stripped, and as the same log with its rule-5 lines at rule 4.
+    func test_aLogWithNoArrangedFromDerivesAsBefore() {
+        var rng = MembershipRNG(seed: 0x0004_a44a)
+        let pool = ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff", "gggg", "hhhh"]
+        for history in 0..<300 {
+            var ops = [mint()]
+            var order = abc
+            var latest: [String: Int] = ["aaaa": 1, "bbbb": 1, "cccc": 1]
+            var text: [String: String] = ["aaaa": "One.", "bbbb": "Two.", "cccc": "Three."]
+            for n in 2..<(2 + Int.random(in: 2...10, using: &rng)) {
+                let rule: Int? = [nil, Op.toldOrderRule, Op.wordsOnlyReMintRule, Op.currentOrderRule,
+                                  Op.currentOrderRule].randomElement(using: &rng)!
+                let device = "mac-\(Int.random(in: 0..<3, using: &rng))"
+                let base = order
+                let from: [String]? = rule == Op.currentOrderRule || Bool.random(using: &rng) ? nil : base
+                switch Int.random(in: 0..<5, using: &rng) {
+                case 0:
+                    order.shuffle(using: &rng)
+                    ops.append(line(n, device: device, seq: order, from: from, rule: rule))
+                case 1:
+                    guard let id = pool.first(where: { text[$0] == nil }) else { continue }
+                    order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                    text[id] = "New \(n)."; latest[id] = n
+                    ops.append(line(n, device: device, changes: [(id, nil, text[id]!)], seq: order, from: from,
+                                    created: [id], rule: rule))
+                case 2:
+                    guard order.count > 1 else { continue }
+                    let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                    ops.append(line(n, device: device, seq: order, from: from,
+                                    removed: [removal(id, witness: latest[id]!)], rule: rule))
+                case 3:
+                    let id = order.randomElement(using: &rng)!
+                    let prior = text[id]!
+                    text[id] = prior + " More."; latest[id] = n
+                    ops.append(line(n, device: device, changes: [(id, prior, text[id]!)], rule: rule))
+                default:
+                    order = Array(order.reversed())
+                    ops.append(line(n, .checkpointRestore, device: device, seq: order, from: from, rule: rule))
+                }
+            }
+            // Lines may sort in any order: shuffle their stamps' order.
+            let shuffled = ops.shuffled(using: &rng)
+            let stripped = shuffled.map { with($0, rule: $0.orderRule, from: nil) }
+            let atFour = stripped.map {
+                $0.orderRule == Op.currentOrderRule ? with($0, rule: Op.wordsOnlyReMintRule, from: nil) : $0
+            }
+            for derive in both {
+                let got = derive(shuffled)
+                XCTAssertEqual(got, derive(stripped), "history \(history)")
+                XCTAssertEqual(got, derive(atFour), "history \(history)")
+                XCTAssertEqual(got.orderCollisions, [], "history \(history)")
+            }
+        }
+    }
+}

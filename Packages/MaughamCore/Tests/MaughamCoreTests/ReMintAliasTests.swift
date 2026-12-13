@@ -969,9 +969,10 @@ final class ReMintAliasTests: XCTestCase {
         let screenplay = repeatedTextLog()
         let chapter = thirtySixRepeatsLog()
         let byWords = repeatedTextLog(rule: Op.wordsOnlyReMintRule)
+        let arranged = longStep2Log(arranged: true)
         let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops),
                                       ("repeated", screenplay.ops), ("repeat-36", chapter.ops),
-                                      ("repeated, words only", byWords.ops)]
+                                      ("repeated, words only", byWords.ops), ("step-2, arranged", arranged.ops)]
         for (name, log) in logs {
             let (got, cost) = Deriver.deriveWithSequenceFallbackCounting(ops: log)
             let changes = log.reduce(0) { $0 + $1.changes.count }
@@ -984,6 +985,14 @@ final class ReMintAliasTests: XCTestCase {
                 // Premise: what both synced Macs show, the re-mint once.
                 XCTAssertEqual(got.sequence, step2.order)
                 XCTAssertEqual(got.paragraphs, step2.text.filter { Set(step2.order).contains($0.key) })
+            case "step-2, arranged":
+                // Every order line records the order it started from (plan
+                // 2a Task 4): additions and removals place, moves arrange.
+                XCTAssertEqual(log.count, 20_000)
+                XCTAssertEqual(got.sequence, arranged.order)
+                XCTAssertEqual(got.paragraphs, arranged.text.filter { Set(arranged.order).contains($0.key) })
+                XCTAssertEqual(got.orderCollisions, [])
+                XCTAssertGreaterThan(cost.orderSteps, 0, "premise: the orders were compared")
             case "repeat-36":
                 // A real chapter's worst repeat (the census's 36): the copy,
                 // taken after moves and with its last paragraph unflushed,
@@ -1007,6 +1016,11 @@ final class ReMintAliasTests: XCTestCase {
             XCTAssertLessThanOrEqual(cost.alignSetup, 3 * cost.alignSize, name)
             XCTAssertLessThanOrEqual(cost.alignSteps, (64 + 4 * logSize) * cost.alignSize, name)
             if name != "all-old" { XCTAssertGreaterThan(cost.alignSize, 0, "premise: \(name) aligned") }
+            // Reading orders with an `arrangedFrom` (plan 2a Task 4): each
+            // order line, its base and the arrangement standing once, each
+            // id a placing line places once.
+            let orderEntries = log.reduce(0) { $0 + ($1.sequence?.count ?? 0) + ($1.arrangedFrom?.count ?? 0) }
+            XCTAssertLessThanOrEqual(cost.orderSteps, 4 * orderEntries, name)
         }
         XCTAssertEqual(Deriver.deriveWithSequenceFallbackCounting(ops: screenplay.ops).1.copyParagraphs,
                        screenplay.order.count, "premise: the screenplay was re-minted whole")
@@ -1162,7 +1176,16 @@ final class ReMintAliasTests: XCTestCase {
     /// 20,000 step-2 lines: a 500-paragraph bootstrap, text-only typing,
     /// Returns that write an order, 500 witnessed removals, a 50-paragraph
     /// re-mint (45 copied, 5 new) and typing under its aliases.
-    private func longStep2Log() -> (ops: [Op], order: [String], text: [String: String]) {
+    /// `op` at rule 5, recording that its order was arranged from `base`.
+    private func recording(_ op: Op, from base: [String]) -> Op {
+        Op(opId: op.opId, docId: op.docId, at: op.at, device: op.device, session: op.session, kind: op.kind,
+           changes: op.changes, sequence: op.sequence, removed: op.removed, orderRule: Op.currentOrderRule,
+           created: op.created, restored: op.restored, arrangedFrom: base)
+    }
+
+    /// `arranged`: every order line records the order it started from
+    /// (rule 5, plan 2a Task 4), and one line in forty moves a paragraph.
+    private func longStep2Log(arranged: Bool = false) -> (ops: [Op], order: [String], text: [String: String]) {
         var rng = MembershipRNG(seed: 0x0162_57e2)
         var order = (0..<500).map(pid)
         var latest: [String: Int] = [:]
@@ -1189,15 +1212,24 @@ final class ReMintAliasTests: XCTestCase {
             }
             let roll = Int.random(in: 0..<40, using: &rng)
             if n % 39 == 0 && removals < 500 {
+                let before = order
                 let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
-                ops.append(line(n, seq: order, removed: [(id, latest[id]!)]))
+                let removal = line(n, seq: order, removed: [(id, latest[id]!)])
+                ops.append(arranged ? recording(removal, from: before) : removal)
                 latest[id] = nil
                 removals += 1
             } else if roll == 1 {
+                let before = order
                 let id = pid(next); next += 1
                 order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
                 text[id] = prose(&rng); latest[id] = n
-                ops.append(line(n, changes: [(id, text[id]!)], seq: order, created: [id]))
+                let addition = line(n, changes: [(id, text[id]!)], seq: order, created: [id])
+                ops.append(arranged ? recording(addition, from: before) : addition)
+            } else if arranged, roll == 3 {
+                let before = order
+                let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                ops.append(recording(line(n, seq: order), from: before))
             } else if n > 10_000, roll == 2, let a = aliases.randomElement(using: &rng), latest[a.original] != nil {
                 text[a.original] = typed(text[a.original]!, n, &rng); latest[a.original] = n
                 ops.append(line(n, device: "mac-b", changes: [(a.alias, text[a.original]!)]))
