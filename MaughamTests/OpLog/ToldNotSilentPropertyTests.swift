@@ -141,7 +141,9 @@ import XCTest
 /// shape, not 20** (the lead's ruling over Denver's confirmed 20, to be
 /// confirmed). `doorActs` joined, and the suite's budget became an assertion
 /// (`test_zz_theSuiteFitsItsTimeBudget`); at 20 the suite measured 16.1 s of
-/// CPU and 22.8 s alone against 15.6 s of CPU (fix round 1). The exact counts
+/// CPU and 22.8 s alone, and again 15.83 s of CPU and 22.53 s run alone after
+/// the fix round's last change, against 15.6 s of CPU (at 10: 8.46 s, 13.10 s
+/// wall alone). The exact counts
 /// were re-recorded at 10, each beside its 20-history figure: sameParagraph
 /// 53 notes, 32 offering (97, 66); typingUnderASync 29, 29 (77, 71);
 /// editAnyway twinsReplacedApart 3 (5). Fix round 1 widened `doorActs` (a
