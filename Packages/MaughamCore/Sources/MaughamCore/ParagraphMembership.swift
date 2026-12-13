@@ -66,10 +66,13 @@ final class DeriveCost {
 ///   (its `next` is in the standing text's lineage: the texts it descends
 ///   from through an unbroken chain of told typing or accept changes, each
 ///   but the first starting from the then-standing text; RULING-70 amended,
-///   ruling R7), the change is not applied and records nothing; nor is a
-///   restatement (its visible `next` is its `prior`: a move's or a return's
-///   words beside a `restored` mark), which changes no words, so it lapses
-///   nothing either (recorded, not guessed, plan 1). A change applied over replaced
+///   ruling R7), the change is not applied and records nothing. Nor is any
+///   change whose visible `next` is its visible `prior` (a restatement: a
+///   move's or a return's words, or a change to markup alone, such as an
+///   anchor): it changes no visible words, so over words its writer had not
+///   seen it is held off whole (its markup does not land either), records
+///   nothing and lapses nothing, returning before the lapse. The `restored`
+///   mark is not read for this (recorded, not guessed, plan 1). A change applied over replaced
 ///   words that stand again drops their record, unless it puts the
 ///   replacing version back (ruling R6: a later act replaced them; on a
 ///   told-rule line only, ruling R9, and for a kind that is never told, a
@@ -79,14 +82,16 @@ final class DeriveCost {
 ///   whose replacing text that was on to its own words (`advanceRecords`:
 ///   a record follows its replacing version; Denver, 2026-12-06). At the
 ///   end, records for non-members, or whose words stand again (ruling R5),
-///   are dropped. A told-rule revert (`claudeAcceptRevert`; plan 4, Task 4)
-///   whose visible `prior` is not the standing text records the standing
+///   are dropped. A told-rule revert (`claudeAcceptRevert`, plan 4 Task 4; a
+///   `checkpointRestore`, the checkpoint revert's and the rewind's line and
+///   their ⌘Z's, the lead's ruling of 2026-12-13) whose visible `prior` is
+///   not the standing text records the standing
 ///   words too, replacing an open record that holds the same words; it is
 ///   always applied (the typed-on-top exception is not asked: the words it
 ///   puts back usually predate the standing version, though under clock skew
 ///   that version can have been typed on the revert), starts no lineage,
-///   advances nothing, and ends a record only as R9 says. A restore records
-///   nothing.
+///   advances nothing, and ends a record only as R9 says. A restore line's
+///   `prior` for a paragraph it brings back is the words its Mac last saw.
 ///
 /// The caller sorts by `Deriver.opOrder` and answers `appliesToManuscript`
 /// for each op (the one classifier, asked in `Deriver.swift`, tripwire 44).
@@ -301,11 +306,13 @@ struct ParagraphMembership {
         let toldRule = (op.orderRule ?? 0) >= Op.toldOrderRule
         let told = appliesToManuscript && toldRule
             && (op.kind == .typingBurst || op.kind == .claudeAccept)
-        // A revert under the rule records the words it replaced unseen as a
-        // told change does (plan 4, Task 4), but it is not a continuation:
-        // it starts no lineage, is never held off as typed-on-top, and ends
-        // a record only where its `prior` stands (R9).
-        let toldRevert = appliesToManuscript && toldRule && op.kind == .claudeAcceptRevert
+        // A revert under the rule (a Reopen & Revert, plan 4 Task 4; a
+        // checkpoint revert or a rewind, the lead's ruling of 2026-12-13)
+        // records the words it replaced unseen as a told change does, but it
+        // is not a continuation: it starts no lineage, is never held off as
+        // typed-on-top, and ends a record only where its `prior` stands (R9).
+        let toldRevert = appliesToManuscript && toldRule
+            && (op.kind == .claudeAcceptRevert || op.kind == .checkpointRestore)
         // Remove This One's exact removal of a copy that later history
         // aliased onto an original (fix round 1, I1): its emptying of the
         // copy is not read onto the original. Empty for every other line.
@@ -389,17 +396,27 @@ struct ParagraphMembership {
         sequenceWasExplicit = true
     }
 
-    /// The told rule, before a told-rule change with a `prior` is applied:
-    /// when the paragraph's slot exists and the change's `prior` is not the
-    /// words that stand, an open record whose words are its `prior` lapses
-    /// (its writer had them). Then, unless the change removes the words or
-    /// restates them: if the standing version was typed on top of this
-    /// change's words (they are in its `lineage`: RULING-70 amended, ruling
-    /// R7, any depth) the answer names the slot and the change is not
-    /// applied; otherwise the standing words are recorded as replaced. Also
-    /// answers the change's visible text when it computed it, else `visible`.
+    /// The told rule, before a told-rule change with a `prior` is applied,
+    /// when the paragraph's slot exists and the change's visible `prior` is
+    /// not the words that stand (else nothing happens here):
+    /// 1. A change (not a revert) whose visible `next` is its visible
+    ///    `prior` changes no visible words: a move's or a return's
+    ///    restatement, or markup alone. It is held off (the answer names the
+    ///    slot, so it is not applied and its markup does not land), records
+    ///    nothing and lapses nothing: it returns before step 2. The
+    ///    `restored` mark is not read.
+    /// 2. An open record whose words are its `prior` lapses (its writer had
+    ///    them).
+    /// 3. Unless the change empties the paragraph or its words are the
+    ///    standing ones: if the standing version was typed on top of this
+    ///    change's words (they are in its `lineage`: RULING-70 amended,
+    ///    ruling R7, any depth) the answer names the slot and the change is
+    ///    not applied; otherwise the standing words are recorded as replaced.
+    /// Also answers the change's visible text when it computed it, else
+    /// `visible`.
     ///
-    /// `isRevert` (a told-rule Reopen & Revert, plan 4 Task 4): a revert puts
+    /// `isRevert` (a told-rule Reopen & Revert, plan 4 Task 4; a checkpoint
+    /// revert, a rewind or their ⌘Z, the lead's ruling of 2026-12-13): a revert puts
     /// back words from before an accept, so they can sit in the standing
     /// version's lineage though that version was usually not typed on the
     /// revert; the typed-on-top exception is not asked and the revert is
@@ -418,10 +435,11 @@ struct ParagraphMembership {
         let standing = visibles[k]
         guard priorVisible != standing else { return (visible, nil) }
         let next = visible ?? Deriver.visibleText(change.next)
-        // A restatement (a move's or a return's words, `next` its `prior`)
-        // changes no words: over words its writer had not seen it is held
-        // off like a version typed on top of, lapsing and recording nothing
-        // (recorded, not guessed, plan 1: the revert across a merge).
+        // A change of no visible words (a move's or a return's restatement,
+        // or markup alone; the `restored` mark is not read) over words its
+        // writer had not seen is held off like a version typed on top of,
+        // lapsing and recording nothing (recorded, not guessed, plan 1: the
+        // revert across a merge).
         if !isRevert && next == priorVisible { return (next, k) }
         open[k]?.removeAll { $0.visible == priorVisible }
         guard !next.isEmpty && next != standing else { return (next, nil) }

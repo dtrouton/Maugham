@@ -200,11 +200,12 @@ final class CheckpointRevertOrderTests: XCTestCase {
     }
 
     /// B edits a paragraph A deleted after the checkpoint, unseen by A, and
-    /// A's revert brings it back with the checkpoint's words. Today's
-    /// behaviour, pinned: the Macs agree and nothing is lost from History,
-    /// but which words stand AWAITS DENVER'S RULING (a restore line records
-    /// nothing under the told rule, so B's unseen words are not raised as
-    /// changed on two devices; review concern 1).
+    /// A's revert brings it back with the checkpoint's words. The lead's
+    /// ruling (2026-12-13, review I2 of the fold guard): the revert stands
+    /// on both Macs and B's unseen words wait in a "changed on two devices"
+    /// note (RULING-69); the restore line's `prior` is the words A last saw.
+    /// (Until then it recorded nothing and B's words were in History only.)
+    /// More shapes in `RestoreOverUnseenWordsTests`.
     func test_anEditOnTheOtherMacToADepartedParagraphWhileARevertBringsItBack() async throws {
         let rig = try await SyncRig.book(Self.four, prefix: "revert-race-departed")
         self.rig = rig
@@ -222,10 +223,11 @@ final class CheckpointRevertOrderTests: XCTestCase {
         try await rig.settle()
 
         let final = try await agreed(rig)
-        XCTAssertEqual(final, ["Alpha.", "Beta.", "Gamma.", "Delta."], "TODAY: \(final)")
+        XCTAssertEqual(final, ["Alpha.", "Beta.", "Gamma.", "Delta."], "the revert stands: \(final)")
         for mac in rig.macs {
-            XCTAssertTrue(mac.doc.opLogSnapshot.contains { $0.changes.contains { $0.next == "Beta, edited on B." } },
-                          "\(mac.device): B's words are in History")
+            XCTAssertEqual(mac.doc.maughamNotes().map(\.replacedText), ["Beta, edited on B."],
+                           "\(mac.device): B's words wait in the note")
+            XCTAssertEqual(mac.doc.maughamNotes().map(\.paragraphId), [ids[1]], "\(mac.device): on Beta")
         }
     }
 

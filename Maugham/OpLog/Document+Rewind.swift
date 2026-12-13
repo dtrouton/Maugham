@@ -713,7 +713,8 @@ extension Document {
             device: device,
             session: session,
             sourceCheckpoint: sourceCheckpoint,
-            synthesisSource: synthesisSource)
+            synthesisSource: synthesisSource,
+            lastSeen: { self.wordsLastSeen(of: $0) })
 
         let baseOp: Op
         if let built = buildResult {

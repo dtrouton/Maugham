@@ -141,6 +141,18 @@ final class ReturnOverAnUnseenRevertTests: XCTestCase {
         try await settleAndAssert(a, b, twoId: twoId, want: ["One.", "Three.", "Two."])
     }
 
+    /// Review M3: B's cut and paste is autosaved, not flushed, and B dies;
+    /// the reopen's recovered line is the same restatement, held off alike.
+    func test_aCutAndPasteRecoveredAfterACrashLeavesTheRevertsWords() async throws {
+        let (a, b) = try await restoredOnA(.checkpointRevert, prefix: "unseen-revert-cut-crash")
+        let twoId = b.page()[1].id
+        cutAndPasteTwo(b)
+        try await b.doc.performAutosave()
+        try await b.crash()
+        XCTAssertEqual(b.page().map(\.text), ["One.", "Two. [b]", "Three."], "premise: B's move survived the crash")
+        try await settleAndAssert(a, b, twoId: twoId)
+    }
+
     // MARK: - A return
 
     func test_anUndoneDeletionOverAnUnseenRevertLeavesTheRevertsWords() async throws {

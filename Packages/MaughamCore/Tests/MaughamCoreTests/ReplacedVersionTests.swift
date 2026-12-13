@@ -106,12 +106,13 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
-    /// A restore records nothing. (A revert did too until plan 4, Task 4; it
-    /// now records, `test_twoEditsFromOneStartRecordTheEarlier`.)
-    func test_aRestoreRecordsNothing() {
+    /// A restore (a checkpoint revert, a rewind) over words its Mac had not
+    /// seen records them as a revert does (the lead's ruling, 2026-12-13;
+    /// until then a restore recorded nothing), and is applied as always.
+    func test_aRestoreRecordsAsARevertDoes() {
         for derive in both {
             let s = derive(collision(bKind: .checkpointRestore))
-            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.replaced, [collisionRecord])
             XCTAssertEqual(s.paragraphs, ["pppp": "One B."], "applied as always")
         }
     }
@@ -331,12 +332,17 @@ final class ReplacedVersionTests: XCTestCase {
     }
 
     /// The mirror on a Mac: a restore from a device that had not seen the
-    /// choice (its `prior` is B's words) leaves the record to show.
+    /// choice (its `prior` is B's words) leaves A's words to show. Since the
+    /// lead's ruling of 2026-12-13 it records them itself, as the revert
+    /// above does: the record names Use The Other's line and the restore.
     func test_R9_aStaleRestoreOverTheChoiceLeavesTheRecordToShow() {
         let ops = collision() + [line(4, changes: [("pppp", "One B.", "One A.")]),
                                  line(5, .checkpointRestore, device: "mac-c",
                                       changes: [("pppp", "One B.", "One.")])]
-        assertEveryOrder(ops, [collisionRecord])
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(4),
+                            replacedBy: u(5), replacingText: "One.")
+        ])
         XCTAssertEqual(Deriver.derive(ops: ops).paragraphs, ["pppp": "One."])
     }
 
@@ -808,6 +814,142 @@ final class ReplacedVersionTests: XCTestCase {
             XCTAssertEqual(derive(saw).paragraphs, ["pppp": "Two."])
             XCTAssertEqual(derive(old).paragraphs, ["pppp": "Two. [b]"], "an untold line cannot say what it saw")
             XCTAssertEqual(derive(old).replaced, [])
+        }
+    }
+
+    // MARK: - A restatement: the reviewer's missing cases (M3, M4)
+
+    /// M3: the standing text another device emptied unseen (an Accept's
+    /// revert, or an older build's line). Held off, the paragraph keeps
+    /// what that line left, the emptied text, and nothing is recorded: the
+    /// move or return does not bring the old words back. (The emptying line
+    /// writes no removal, so the paragraph stays in the order with no words,
+    /// as it stood on the emptying Mac before the move.)
+    func test_aRestatementOverAnEmptiedParagraphLeavesItEmptied() {
+        for (kind, rule) in [(OpKind.claudeAcceptRevert, Op.toldOrderRule), (.typingBurst, 2)] {
+            let emptied = [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+                           line(2, device: "mac-b", changes: [("pppp", "Two.", "Two. [b]")]),
+                           line(3, kind, changes: [("pppp", "Two. [b]", "")], seq: ["pppp"], rule: rule)]
+            let ops = emptied + [line(5, device: "mac-b", changes: [("pppp", "Two. [b]", "Two. [b]")],
+                                      seq: ["pppp"], restored: ["pppp"])]
+            assertEveryOrder(ops, [])
+            for derive in both {
+                XCTAssertEqual(derive(ops).paragraphs, ["pppp": ""], "\(kind): the old words are not brought back")
+                XCTAssertEqual(derive(ops).paragraphs, derive(emptied).paragraphs, "\(kind): as the emptying left it")
+                XCTAssertEqual(derive(ops).sequence, derive(emptied).sequence, "\(kind)")
+            }
+        }
+    }
+
+    /// M1: an anchor-only splice (its visible words unchanged) over words
+    /// its writer had not seen is held off: the anchor does not land, and no
+    /// word moves.
+    func test_anAnchorOnlySpliceOverUnseenWordsIsHeldOff() {
+        var ops = revertThenRestated()
+        ops[3] = line(5, device: "mac-b", changes: [("pppp", "Two. [b]", "Two. [b]<!--t-abcdef-->")])
+        XCTAssertEqual(Deriver.visibleText("Two. [b]<!--t-abcdef-->"), "Two. [b]", "premise: a visible-only change")
+        assertEveryOrder(ops, [])
+        for derive in both { XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."]) }
+    }
+
+    /// M4: a device holding A's restore and B's restatement but not yet B's
+    /// typing reads "Two.", as every device holding all of it does.
+    func test_aDeviceHoldingPartOfTheHistoryReadsTheSamePage() {
+        let all = revertThenRestated()
+        let part = all.filter { $0.opId != u(2) }
+        for derive in both {
+            XCTAssertEqual(derive(part).paragraphs, ["pppp": "Two."], "without B's typing")
+            XCTAssertEqual(derive(part).replaced, [])
+            XCTAssertEqual(derive(all).paragraphs, derive(part).paragraphs, "the rest arrives")
+        }
+    }
+
+    // MARK: - A restore over words its writer had not seen tells (the lead's ruling, I2)
+
+    /// B typed "Two. [b]"; A merged it; B typed " [c]", which A has not got;
+    /// A reverts Two to the checkpoint's "Two." (a restore line, its `prior`
+    /// what A saw). The revert stands (RULING-74), and " [c]" waits in a
+    /// replaced-version note (RULING-69, -70), as under a Reopen & Revert.
+    private func restoreOverUnseenTyping(_ restorePrior: String = "Two. [b]", rule: Int? = Op.toldOrderRule) -> [Op] {
+        [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+         line(2, device: "mac-b", changes: [("pppp", "Two.", "Two. [b]")]),
+         line(3, device: "mac-b", changes: [("pppp", "Two. [b]", "Two. [b] [c]")]),
+         line(4, .checkpointRestore, changes: [("pppp", restorePrior, "Two.")], seq: ["pppp"], rule: rule)]
+    }
+
+    func test_aRestoreOverUnseenTypingStandsAndRecordsIt() {
+        let ops = restoreOverUnseenTyping()
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "Two. [b] [c]", replaced: u(3),
+                            replacedBy: u(4), replacingText: "Two.")
+        ])
+        for derive in both { XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."], "the revert stands") }
+    }
+
+    /// The control: a revert over the words its Mac saw tells nothing.
+    func test_aRestoreOverSeenWordsRecordsNothing() {
+        let ops = restoreOverUnseenTyping("Two. [b] [c]")
+        assertEveryOrder(ops, [])
+        for derive in both { XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."]) }
+    }
+
+    /// An older build's restore line cannot say what it saw: as before.
+    func test_aRestoreBelowTheToldRuleRecordsNothing() {
+        let ops = restoreOverUnseenTyping(rule: 2)
+        for derive in both {
+            XCTAssertEqual(derive(ops).replaced, [])
+            XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."])
+        }
+    }
+
+    /// Use The Other on that note types " [c]"'s version back over the
+    /// revert, having seen it: the note goes (R5) and nothing loops.
+    func test_useTheOtherOverARestoresNoteEndsIt() {
+        let ops = restoreOverUnseenTyping() + [line(6, changes: [("pppp", "Two.", "Two. [b] [c]")])]
+        assertEveryOrder(ops, [])
+        for derive in both { XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two. [b] [c]"]) }
+    }
+
+    /// The restore brings back a paragraph A had deleted, which B typed in
+    /// unseen (RULING-68 kept it, with B's words). The line's `prior` is
+    /// the words A last saw (its deletion's witness): the revert stands and
+    /// B's words wait in a note.
+    func test_aRestoreBringingBackAParagraphTypedInUnseenRecordsIt() {
+        let ops = [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+                   line(2, seq: [], removed: [("pppp", 1)]),
+                   line(3, device: "mac-b", changes: [("pppp", "Two.", "Two. [c]")]),
+                   line(4, .checkpointRestore, changes: [("pppp", "Two.", "Two.")], seq: ["pppp"],
+                        restored: ["pppp"])]
+        assertEveryOrder(ops, [
+            ReplacedVersion(paragraphId: "pppp", replacedText: "Two. [c]", replaced: u(3),
+                            replacedBy: u(4), replacingText: "Two.")
+        ])
+        for derive in both {
+            XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."])
+            XCTAssertEqual(derive(ops).sequence, ["pppp"])
+        }
+    }
+
+    /// The unseen change is B's deletion: of a paragraph the revert
+    /// rewrites (the removal saw other words, so Two comes back with the
+    /// revert's), or of one it brings back (the mark is newer than both
+    /// removals). No words were replaced unseen: nothing is recorded.
+    func test_aRestoreOverAnUnseenDeletionRecordsNothing() {
+        let rewrites = [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+                        line(2, device: "mac-b", changes: [("pppp", "Two.", "Two. [b]")]),
+                        line(3, device: "mac-b", seq: [], removed: [("pppp", 2)]),
+                        line(4, .checkpointRestore, changes: [("pppp", "Two. [b]", "Two.")], seq: ["pppp"])]
+        let bringsBack = [line(1, .bootstrap, changes: [("pppp", nil, "Two.")], seq: ["pppp"], created: ["pppp"]),
+                          line(2, seq: [], removed: [("pppp", 1)]),
+                          line(3, device: "mac-b", seq: [], removed: [("pppp", 1)]),
+                          line(4, .checkpointRestore, changes: [("pppp", "Two.", "Two.")], seq: ["pppp"],
+                               restored: ["pppp"])]
+        for ops in [rewrites, bringsBack] {
+            assertEveryOrder(ops, [])
+            for derive in both {
+                XCTAssertEqual(derive(ops).paragraphs, ["pppp": "Two."])
+                XCTAssertEqual(derive(ops).sequence, ["pppp"])
+            }
         }
     }
 }

@@ -473,7 +473,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                           .checkpointReverted, .revertBroughtBack, .revertRemoved, .restored,
                           .sharedHistory, .editedByBoth, .identicalCrossing, .revertAfterAMerge, .revertUndone,
                           .staleMirrorReopen, .staleMirrorKeptAMove, .staleMirrorKeptADeletion,
-                          .staleMirrorAfterARestore, .staleMirrorAfterAReturn])
+                          .staleMirrorAfterARestore, .staleMirrorAfterAReturn, .revertOverUnseenWords])
         for act in Self.doorActNames {
             for moment in Self.doorMoments {
                 XCTAssertGreaterThan(r.doorCoverage["\(act)/\(moment)", default: 0], 0,
@@ -489,6 +489,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
         XCTAssertEqual(r.notes, 0, "one writer per paragraph, no checkpoint across a merge: no two edits met, so no note")
         XCTAssertEqual(r.duplicates, 0, "every paragraph joined by id, identical crossing edits included: no \"may appear twice\" note")
+        print("doorActs: revertOverUnseenWords \(r.coverage[.revertOverUnseenWords, default: 0]), "
+              + "crossedNotes \(r.crossedNotes), excusedByARemovedNote \(r.excusedByARemovedNote)")
     }
 
     /// **"May appear twice" notes, counted** (task 10 re-review 2, R1): the
@@ -518,12 +520,46 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                        "a crossed note alone is no duplicate")
     }
 
+    /// The name the words at `text`'s start stand for: the longest key of
+    /// `renamed` it starts with (ties to the smaller key), so the answer
+    /// never hangs on the dictionary's order (review M5).
+    nonisolated static func renamedName(_ text: String, _ renamed: [String: String]) -> String? {
+        renamed.filter { text.hasPrefix($0.key) }
+            .max { ($0.key.count, $1.key) < ($1.key.count, $0.key) }?.value
+    }
+
+    /// Review M5: where two typed-in words both start a text, the longer one
+    /// names it, whatever order the dictionary iterates in.
+    func test_aRenamedTextIsNamedByItsLongestMatchInAnyOrder() {
+        let renamed = ["Beta": "{P3}", "Beta, again": "{P9}", "Gamma": "{P4}"]
+        for _ in 0..<20 {
+            let shuffled = Dictionary(uniqueKeysWithValues: renamed.shuffled().map { ($0.key, $0.value) })
+            XCTAssertEqual(Self.renamedName("Beta, again.", shuffled), "{P9}")
+            XCTAssertEqual(Self.renamedName("Beta.", shuffled), "{P3}")
+            XCTAssertEqual(Self.renamedName("Gamma, again.", shuffled), "{P4}")
+            XCTAssertNil(Self.renamedName("Delta.", shuffled))
+        }
+    }
+
     /// The texts the notes on `mac` show (the oracle's `shownByNote`), open
     /// or settled: Part 2's "a later edit replaced this version" note, its
     /// `replacedText`; Part 4's "may appear twice" note (plan 5 Task 4), the
     /// copy's words, which stand on the page beside the version it may repeat.
     nonisolated static func notedTexts(_ mac: SyncMac) -> [String] {
         MainActor.assumeIsolated { shownTexts(mac.doc?.maughamNotes() ?? []) }
+    }
+
+    /// The words `mac`'s replaced-version notes show, by the paragraph each
+    /// is on (read through the re-mint aliases): the oracle's `notedOn`.
+    nonisolated static func notedOn(_ mac: SyncMac) -> [String: [String]] {
+        MainActor.assumeIsolated {
+            guard let doc = mac.doc else { return [:] }
+            var out: [String: [String]] = [:]
+            for note in replacedOnly(doc.maughamNotes()) {
+                out[doc.aliases[note.paragraphId] ?? note.paragraphId, default: []].append(note.replacedText)
+            }
+            return out
+        }
     }
 
     /// The texts `notes` show, by kind (`notedTexts`).
@@ -562,7 +598,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_editAnywayAhead_aMovedAheadParagraphStandsTwice() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", prefix: "ToldNotSilentN1Twice")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts)
+        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Three.", "Three. [a1]")
@@ -693,7 +729,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     private func adjacentSwap(_ timing: SwapTiming) async throws -> (PageOracle.Report, [String: [String]]) {
         let rig = try await SyncRig.book("Ex.\n\nAitch one.\n\nAitch two.\n\nWhy.", prefix: "ToldNotSilentN1Swap")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts)
+        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Aitch one.", "Aitch one. [a1]")
@@ -746,7 +782,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     private func lateOpen(bFlushes: Bool) async throws -> (PageOracle.Report, [String: [String]]) {
         let rig = try await SyncRig.book("Ex.\n\nAitch.\n\nWhy.", prefix: "ToldNotSilentN1Late")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts)
+        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Aitch.", "Aitch. [a1]")
@@ -851,7 +887,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_structure_aPastedLookalikeLeavesTheOriginalItsId() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nAdded [2].\n\nThree.", prefix: "ToldNotSilentReduced")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts)
+        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
         let original = try XCTUnwrap(a.page().first { $0.text == "Added [2]." }?.id)
         oracle.begin(rig)
         oracle.type(on: a, "One.", "One.\n\nAdded [8].")
@@ -899,7 +935,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_sameParagraph_aReplacedVersionWhoseParagraphTheOtherMacRemoves() async throws {
         let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", prefix: "ToldNotSilentI4")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts)
+        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
         let alpha = try XCTUnwrap(a.page().first { $0.text == "Alpha." }?.id)
         oracle.begin(rig)
         oracle.type(on: a, "Alpha.", "Alpha. [a1]")
@@ -1022,6 +1058,10 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// brought back by Recovered History's Restore (written at once), or
         /// by ⌘Z after the flush (its mark unwritten, `PendingBuffer.returned`).
         case staleMirrorAfterARestore, staleMirrorAfterAReturn
+        /// Round 2 (the lead's ruling on review I2): a revert over words its
+        /// Mac had not seen, both Macs then showing the note that holds them
+        /// (`revertOverUnseenWords`).
+        case revertOverUnseenWords
     }
 
     /// `doorActs`' six acts and three moments: each pair is asserted to have
@@ -1113,6 +1153,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Macs' acts may meet on one paragraph (shared ownership, or a
         /// checkpoint kept across a merge): the told rule's, allowed there.
         var crossedNotes = 0
+        /// Lost-looking words the oracle excused as seen in a note on a
+        /// paragraph a writer took off (`PageOracle.Report.excusedByARemovedNote`).
+        var excusedByARemovedNote = 0
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -1163,6 +1206,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             } else {
                 r.notes += history.notes
                 r.crossedNotes += history.crossedNotes
+                r.excusedByARemovedNote += report.excusedByARemovedNote
                 r.duplicates += history.duplicates
                 r.offered += history.offered
                 r.offeredAfterTypingOn += history.offeredAfterTypingOn
@@ -1233,7 +1277,7 @@ private struct History {
     let shape: ToldNotSilentPropertyTests.Shape
     let rig: SyncRig
     var rng: HistoryRNG
-    var oracle = PageOracle(shownByNote: ToldNotSilentPropertyTests.notedTexts)
+    var oracle = PageOracle(shownByNote: ToldNotSilentPropertyTests.notedTexts, notedOn: ToldNotSilentPropertyTests.notedOn)
     var acts = 0
     /// Per paragraph id, its latest version's writer and the act that wrote
     /// it (absent: the book's own text, which every Mac holds).
@@ -1336,6 +1380,12 @@ private struct History {
     /// earlier-minted line (about a third of door histories, drawn on
     /// `sideRng`); nil once it came. Lifecycle: one history.
     var staleMirrorAt: Int?
+    /// The act count at which a revert meets words its Mac had not seen
+    /// (every door history, once), and the stream that draws it and its
+    /// choices, so no other stream draws differently. Lifecycle: one
+    /// history; nil once it came.
+    var unseenRevertAt: Int?
+    var unseenRng: HistoryRNG
     /// Each paragraph name's editors, by their door acts, reverts and
     /// Restores: a name two Macs edited is excused from the identity check.
     var editedBy: [String: Set<Int>] = [:]
@@ -1429,6 +1479,7 @@ private struct History {
         self.shape = shape
         rng = HistoryRNG(seed: seed)
         sideRng = HistoryRNG(seed: seed ^ 0x5348_4152_4544_0001)
+        unseenRng = HistoryRNG(seed: seed ^ 0x554E_5345_454E_0002)
         if shape == .doorActs {
             sharedOwnership = Int.random(in: 0..<3, using: &sideRng) == 0
             checkpointsSurviveMerges = Int.random(in: 0..<3, using: &sideRng) == 0
@@ -1436,6 +1487,7 @@ private struct History {
             // Every door history meets a stale mirror once (fix round 2: its
             // variants, M2 and N4, each need the histories to cover them).
             staleMirrorAt = Int.random(in: 0..<10, using: &sideRng)
+            unseenRevertAt = Int.random(in: 0..<10, using: &unseenRng)
         }
         // The edit-anyway books hold twins (plan 5 Task 5): paragraphs 2 and
         // 5 are the same line, so words-only matching meets identical words
@@ -2227,8 +2279,9 @@ private struct History {
     /// The book paragraph a text belongs to: its name, or the name the
     /// words that replaced it stand for (`renamed`).
     private func nameOf(_ text: String) -> String? {
-        Self.name(text) ?? renamed.first { text.hasPrefix($0.key) }?.value
+        Self.name(text) ?? ToldNotSilentPropertyTests.renamedName(text, renamed)
     }
+
 
     private static func name(_ text: String) -> String? {
         guard text.hasPrefix("{"), let close = text.firstIndex(of: "}") else { return nil }
@@ -2349,6 +2402,11 @@ private struct History {
             try await staleMirrorAfterAPeersEarlierLine()
             return
         }
+        if let at = unseenRevertAt, acts >= at {
+            unseenRevertAt = nil
+            try await revertOverUnseenWords()
+            return
+        }
         switch Int.random(in: 0..<14, using: &rng) {
         case 0: try await doorExchange()
         case 1: try await doorAdd(m)
@@ -2369,6 +2427,102 @@ private struct History {
         try await exchange(a, b)
         mergeCameAfterTheCheckpoint(a)
         mergeCameAfterTheCheckpoint(b)
+    }
+
+    /// **A revert over words its Mac had not seen tells** (round 2, the
+    /// lead's ruling on review I2). Two Macs agree; `a` takes a checkpoint;
+    /// `b` types in a paragraph both show, and `a` merges it; `b` types
+    /// again, unsent; `a` reverts to its checkpoint (a later opId than
+    /// `b`'s second typing). The Macs exchange, and on each the paragraph
+    /// shows the checkpoint's words and a replaced-version note on it holds
+    /// `b`'s unseen words, offered beside them. A Mac without that note is
+    /// a `revertMismatches` entry; counted (`revertOverUnseenWords`) only
+    /// where both show it.
+    ///
+    /// The oracle needs no change for it: `b`'s second words were never on
+    /// `a`'s page, so `a`'s revert is not their seen-and-replaced excuse,
+    /// and they must stand or be shown by a note (`leftThePage`). The note
+    /// is on a paragraph both Macs edited, so the history's note count
+    /// excuses it (`crossedNotes`); the check here is what asks for it.
+    private mutating func revertOverUnseenWords() async throws {
+        var idx = Array(rig.macs.indices)
+        idx.shuffle(using: &unseenRng)
+        let (a, b) = (idx[0], idx[1])
+        let (macA, macB) = (rig.macs[a], rig.macs[b])
+        try await exchange(a, b)
+        mergeCameAfterTheCheckpoint(a)
+        mergeCameAfterTheCheckpoint(b)
+        let onB = macB.page()
+        let both = macA.page().filter { p in Self.name(p.text) != nil && onB.contains { $0 == p } }
+        guard let target = both.randomElement(using: &unseenRng) else { return }
+        try await macA.flush()
+        guard let pointer = macA.doc.opLogSnapshot.map(\.opId).max() else { return }
+        func typeOnB(_ words: String) {
+            let paras = macB.page().map(\.text)
+            guard let i = macB.page().firstIndex(where: { $0.id == target.id }) else { return }
+            let end = Self.starts(paras)[i] + paras[i].utf16.count
+            door(b, "types \(words) in \(target.id) (to be reverted unseen)",
+                 [CommittedEdit(range: end..<end, replacement: " \(words)", act: .typing)])
+        }
+        typeOnB(token)
+        try await macB.flush()
+        try macB.send(to: macA)
+        try await macA.merge()
+        mergeCameAfterTheCheckpoint(a)
+        typeOnB(token)
+        try await macB.flush()
+        guard let unseen = macB.page().first(where: { $0.id == target.id })?.text,
+              macA.page().first(where: { $0.id == target.id })?.text != unseen else { return }
+        let before = macA.page()
+        let um = UndoManager()
+        try await oracle.asyncWriterAct(on: macA, restoring: true) {
+            _ = try await macA.doc.revertToCheckpointUndoable(
+                pointer: pointer, checkpointId: "ckpt-unseen-\(seed)-\(acts)", undoManager: um)
+        }
+        noteEditors(a, before: before, after: macA.page())
+        coldRead(macA, "revert over unseen words", into: &revertMismatches)
+        script.append("\(macA.device) reverts \(target.id) to \(target.text.debugDescription) over \(unseen.debugDescription), unseen")
+        acts += 1
+        try await exchange(a, b)
+        var told = 0
+        for mac in [macA, macB] {
+            let notes = ToldNotSilentPropertyTests.replacedOnly(mac.doc.maughamNotes())
+            let holds = notes.contains { note in
+                guard case .replacedVersion(let facts) = note.kind else { return false }
+                return note.paragraphId == target.id && facts.replacedText == unseen
+                    && facts.standingText == target.text && facts.canUseTheOther
+            }
+            let shows = mac.page().first { $0.id == target.id }?.text
+            if holds && shows == target.text {
+                told += 1
+            } else {
+                revertMismatches.append("unseen words not told on \(mac.device): \(target.id) shows \(shows.debugDescription), "
+                    + "notes \(notes.map(\.replacedText)) (want \(unseen.debugDescription) beside \(target.text.debugDescription))")
+            }
+        }
+        if told == 2 { happened(.revertOverUnseenWords) }
+        // Half the time the reverting writer presses ⌘Z: the words it saw
+        // come back, and `b`'s, still off the page, stay in the note.
+        guard Bool.random(using: &unseenRng) else { return }
+        let reverted = macA.page()
+        try await oracle.asyncWriterAct(on: macA, restoring: true) {
+            um.undo()
+            await macA.doc.awaitPendingUndoWork()
+        }
+        noteEditors(a, before: reverted, after: macA.page())
+        coldRead(macA, "⌘Z of a revert over unseen words", into: &revertMismatches)
+        happened(.revertUndone)
+        script.append("\(macA.device) presses ⌘Z")
+        acts += 1
+        let seen = before.first { $0.id == target.id }?.text
+        let shows = macA.page().first { $0.id == target.id }?.text
+        let stillNoted = ToldNotSilentPropertyTests.replacedOnly(macA.doc.maughamNotes()).contains {
+            $0.paragraphId == target.id && $0.replacedText == unseen
+        }
+        if shows != seen || !stillNoted {
+            revertMismatches.append("⌘Z of a revert over unseen words on \(macA.device): \(target.id) shows "
+                + "\(shows.debugDescription) (want \(seen.debugDescription)), \(unseen.debugDescription) noted: \(stillNoted)")
+        }
     }
 
     /// **Two identical edits crossing** (fix round 1, I1; the silent

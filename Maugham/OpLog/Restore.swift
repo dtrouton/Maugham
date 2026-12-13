@@ -27,7 +27,8 @@ public enum Restore {
         device: String,
         session: String,
         sourceCheckpoint: String,
-        synthesisSource: SynthesisSource? = nil
+        synthesisSource: SynthesisSource? = nil,
+        lastSeen: (String) -> String? = { _ in nil }
     ) -> Op? {
         // A legacy log with no order derives an empty sequence through
         // `derive`; its members are then every paragraph it holds.
@@ -49,7 +50,13 @@ public enum Restore {
             guard let next = target.paragraphs[pid] else { continue }
             let comesBack = inTarget.contains(pid) && !inCurrent.contains(pid)
             guard curr != next || comesBack else { continue }
-            changes.append(.init(paragraphId: pid, prior: curr, next: next))
+            // A paragraph off the page now has no current text: its `prior`
+            // is the words this Mac last saw of it (`lastSeen`), so a return
+            // over words another device typed unseen is told, not silent
+            // (the lead's ruling, 2026-12-13; `ParagraphMembership`'s told
+            // revert).
+            let prior = curr ?? (comesBack ? lastSeen(pid) : nil)
+            changes.append(.init(paragraphId: pid, prior: prior, next: next))
             if comesBack { restored.append(pid) }
         }
         guard !changes.isEmpty else { return nil }
