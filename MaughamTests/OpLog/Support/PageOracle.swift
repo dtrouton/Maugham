@@ -36,7 +36,13 @@ import XCTest
 @MainActor
 struct PageOracle {
     struct Violation: Equatable, CustomStringConvertible {
-        enum Kind { case leftThePage, screensDisagree, folderDisagrees }
+        enum Kind {
+            case leftThePage, screensDisagree, folderDisagrees
+            /// A note the writer placed on a paragraph is not open on that
+            /// paragraph (the one whose text holds its name) on some Mac:
+            /// `text` says which note, where and how (`identityViolations`).
+            case noteLeftItsParagraph
+        }
         let kind: Kind
         let mac: String        // the device that typed it, "opening" for the book's own text, or whose screen differs
         let text: String       // the typed version, or "" for a disagreement
@@ -112,6 +118,18 @@ struct PageOracle {
         let before = snapshot(mac)
         try act()
         record(mac, before, restoring: false, file: file, line: line)
+    }
+
+    /// `writerAct` for a synchronous act that puts earlier text back (an
+    /// undo of a deletion, the paste of a cut): see
+    /// `asyncWriterAct(on:restoring:_:)`.
+    mutating func writerAct(
+        on mac: SyncMac, restoring: Bool, file: StaticString = #filePath, line: UInt = #line,
+        _ act: () throws -> Void
+    ) rethrows {
+        let before = snapshot(mac)
+        try act()
+        record(mac, before, restoring: restoring, file: file, line: line)
     }
 
     /// Wrap ONE asynchronous writer act (a rewind, an accept). Its own name,
@@ -230,6 +248,53 @@ struct PageOracle {
     private func instancesSurelyReplaced(_ text: String) -> Int {
         let most = (replacedInstances[text] ?? [:]).values.map(\.count).max() ?? 0
         return min(most, (baseline ?? []).filter { $0 == text }.count)
+    }
+
+    // MARK: Identity (recorded, not guessed, plan 1 Task 10)
+
+    /// **Which paragraph each placed note belongs to**, by the writer's acts
+    /// and never by an id: the note id → its paragraph's NAME, a token the
+    /// generator writes at the paragraph's start and every act it makes
+    /// keeps there (typing appends, a split leaves it in the first half, a
+    /// join in the upper paragraph, a move, an undo, a restore or a revert
+    /// carries the paragraph whole). The caller says when a note is placed
+    /// (`expect`), and when the writer's own act takes its paragraph off the
+    /// page (`forget`: a deletion, the lower half of a join, a revert's
+    /// removal), and again when an act brings it back (`expect`).
+    private var notesOn: [String: String] = [:]
+
+    mutating func expect(note: String, onParagraphNamed name: String) { notesOn[note] = name }
+    mutating func forget(note: String) { notesOn[note] = nil }
+    var expectedNotes: [String: String] { notesOn }
+
+    /// Each expected note, on each Mac: open, and on the paragraph whose
+    /// text holds its name (its id read through the Mac's re-mint aliases).
+    /// `read` names the reading in the message ("live", "cold").
+    func identityViolations(_ rig: SyncRig, read: String) -> [Violation] {
+        var out: [Violation] = []
+        for mac in rig.macs {
+            guard let doc = mac.doc else { continue }
+            let notes = Dictionary(
+                doc.annotations(filter: AnnotationFilter(statuses: nil)).map { ($0.id, $0) },
+                uniquingKeysWith: { a, _ in a })
+            let page = Dictionary(mac.page().map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
+            for (note, name) in notesOn.sorted(by: { $0.key < $1.key }) {
+                let found = notes[note]
+                let pid = found?.paragraphId.map { doc.aliases[$0] ?? $0 }
+                let text = pid.flatMap { page[$0] }
+                guard let found, found.status == .open, let text, text.contains(name) else {
+                    let shows = mac.page().first { $0.text.contains(name) }?.text ?? "nothing"
+                    let how = found.map { "\($0.status) on \(text.map(\.debugDescription) ?? "no paragraph on the page")" }
+                        ?? "missing"
+                    out.append(Violation(
+                        kind: .noteLeftItsParagraph, mac: mac.device,
+                        text: "\(read): note \(note) for \(name) is \(how); \(name) shows \(shows.debugDescription)",
+                        act: -1))
+                    continue
+                }
+            }
+        }
+        return out
     }
 
     /// A test seam: a typed version no screen ever showed, so a check that

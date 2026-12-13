@@ -21,6 +21,11 @@ final class SyncMac {
     /// What the safety net recorded on this Mac (RULING-69), across reopens:
     /// every open hands the document this Mac's net.
     var losses: [UnexplainedLoss.Lost] = []
+    /// The editor view this Mac's door acts come from (`edit`): one per open,
+    /// as one text view reports for as long as it lives. A crash's reopen is
+    /// a new view, so the door forgets the old one's undo stack (it would
+    /// anyway: the new `Document` starts with a blank memory).
+    private(set) var reporter = EditIdentityReporter()
 
     init(device: String, dir: URL, docPath: String = "manuscript/c1.md") {
         self.device = device
@@ -37,6 +42,25 @@ final class SyncMac {
             url: url, device: device, session: UUID().uuidString, presenter: nil,
             burstIdle: .seconds(3600), burstMax: .seconds(3600), editingAnyway: editingAnyway)
         doc.unexplainedLossSink = { [weak self] in self?.losses += $0 }
+        reporter = EditIdentityReporter()
+    }
+
+    /// **A door act** (recorded, not guessed, plan 1 Task 10): the writer's
+    /// edit as the editor hands it over, by the editor's own path. Each act
+    /// starts an undo group, as the text view's undo manager opens one for a
+    /// paste, a cut, a deletion or a new typing run (an undo or redo closes
+    /// its own); then each committed edit (UTF-16 ranges into the text
+    /// before it, after the edits before it) goes to the door from this
+    /// Mac's reporter, and the binding delivers the whole text, which the
+    /// door checks the edits reproduce. Never sets an identity itself: the
+    /// door chooses it, or falls back counted (`doc.lastIdentityOutcome` is
+    /// nil after a fallback).
+    func edit(_ edits: [CommittedEdit], to text: String) {
+        if !edits.contains(where: { $0.act == .undo || $0.act == .redo }) {
+            doc.noteEditIdentity(.undoGroupBoundary, from: reporter)
+        }
+        for edit in edits { doc.recordCommittedEdit(edit, from: reporter) }
+        doc.setFullText(text)
     }
 
     /// The writer types: one replacement in the text, as the editor sends it.
