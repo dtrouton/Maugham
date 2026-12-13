@@ -473,7 +473,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                           .cutPasteMove, .cutPasteMoveAcrossAFlush, .doorSplit, .doorJoin,
                           .checkpointReverted, .revertBroughtBack, .revertRemoved, .restored,
                           .sharedHistory, .editedByBoth, .identicalCrossing, .revertAfterAMerge, .revertUndone,
-                          .staleMirrorReopen])
+                          .staleMirrorReopen, .staleMirrorKeptAMove, .staleMirrorKeptADeletion,
+                          .staleMirrorAfterARestore, .staleMirrorAfterAReturn])
         for act in Self.doorActNames {
             for moment in Self.doorMoments {
                 XCTAssertGreaterThan(r.doorCoverage["\(act)/\(moment)", default: 0], 0,
@@ -987,6 +988,14 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// mirror, then another Mac's line minted EARLIER and merged later,
         /// then a reopen with no autosave between (`staleMirrorAfterAPeersEarlierLine`).
         case staleMirrorReopen
+        /// Fix round 2 (M2): the same act with the writer's unsaved move, or
+        /// unsaved deletion, in the stale file; the peer's line reaches the
+        /// folder while the Mac is down, so the reopen rebases the file.
+        case staleMirrorKeptAMove, staleMirrorKeptADeletion
+        /// Fix round 2 (N4): the same after a return: a written deletion
+        /// brought back by Recovered History's Restore (written at once), or
+        /// by ⌘Z after the flush (its mark unwritten, `PendingBuffer.returned`).
+        case staleMirrorAfterARestore, staleMirrorAfterAReturn
     }
 
     /// `doorActs`' six acts and three moments: each pair is asserted to have
@@ -1126,7 +1135,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                 r.aheadTypedByB.duplicates += history.duplicates
                 r.aheadTypedByB.unnotedStale += history.unnotedStale
             } else {
-                if history.ownersCross { r.crossedNotes += history.notes } else { r.notes += history.notes }
+                r.notes += history.notes
+                r.crossedNotes += history.crossedNotes
                 r.duplicates += history.duplicates
                 r.offered += history.offered
                 r.offeredAfterTypingOn += history.offeredAfterTypingOn
@@ -1250,8 +1260,11 @@ private struct History {
     /// instances.
     var untoldTwins = 0
     /// Maugham's replaced-version notes after the settle, distinct by id
-    /// over the Macs.
+    /// over the Macs, less `crossedNotes`.
     var notes = 0
+    /// Of the replaced-version notes, those on a paragraph both Macs edited
+    /// (`editedBy`), allowed (fix round 2, N3).
+    var crossedNotes = 0
     /// Its "may appear twice" notes, the same way (plan 5 Task 4).
     var duplicates = 0
     /// Of Mac 0's notes, those offering Use The Other (`canUseTheOther`).
@@ -1290,9 +1303,6 @@ private struct History {
     /// This history's checkpoints outlive a merge, so a revert meets
     /// another Mac's lines (I1).
     var checkpointsSurviveMerges = false
-    /// Two Macs' acts may meet on one paragraph here: replaced-version
-    /// notes are the told rule's, allowed (`RunResult.crossedNotes`).
-    var ownersCross: Bool { sharedOwnership || checkpointsSurviveMerges }
     /// The act count at which the crossing identical edits come (shared
     /// histories only); nil once they came.
     var crossAt: Int?
@@ -1391,9 +1401,9 @@ private struct History {
             sharedOwnership = Int.random(in: 0..<3, using: &sideRng) == 0
             checkpointsSurviveMerges = Int.random(in: 0..<3, using: &sideRng) == 0
             if sharedOwnership { crossAt = Int.random(in: 0..<10, using: &sideRng) }
-            if Int.random(in: 0..<3, using: &sideRng) == 0 {
-                staleMirrorAt = Int.random(in: 0..<10, using: &sideRng)
-            }
+            // Every door history meets a stale mirror once (fix round 2: its
+            // variants, M2 and N4, each need the histories to cover them).
+            staleMirrorAt = Int.random(in: 0..<10, using: &sideRng)
         }
         // The edit-anyway books hold twins (plan 5 Task 5): paragraphs 2 and
         // 5 are the same line, so words-only matching meets identical words
@@ -1485,6 +1495,20 @@ private struct History {
                 Set(ToldNotSilentPropertyTests.replacedOnly($0.doc.maughamNotes()).map(\.id))
             }
             notes = replacedIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
+            // **Per paragraph, not per history** (fix round 2, N3): a note on
+            // a paragraph both Macs edited is the told rule's (`crossedNotes`);
+            // every other note still counts, in a shared history too.
+            var crossed: Set<String> = []
+            for mac in rig.macs {
+                for note in ToldNotSilentPropertyTests.replacedOnly(mac.doc.maughamNotes()) {
+                    guard case .replacedVersion(let replaced) = note.kind,
+                          let name = Self.name(replaced.replacedText) ?? Self.name(replaced.standingText),
+                          (editedBy[name]?.count ?? 0) > 1 else { continue }
+                    crossed.insert(note.id)
+                }
+            }
+            crossedNotes = crossed.count
+            notes -= crossedNotes
             duplicates = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - notes
             notesAgree = Set(noteIds).count <= 1
             offered = ToldNotSilentPropertyTests.replacedOnly(rig.macs[0].doc.maughamNotes())
@@ -2351,26 +2375,178 @@ private struct History {
     /// see `b`'s line, so its order is not folded over `b`'s paragraph.
     /// Counted only when the ULID order really is the defect's (`b`'s line
     /// sorts before `a`'s newest).
+    ///
+    /// **Fix round 2 (M2, M8, N4).** Every door history meets it once (at a
+    /// step drawn on `sideRng`), in one of five variants by its seed: as
+    /// above; or `a` also, before the autosave, moves a paragraph (cut and
+    /// paste) unsaved, deletes one unsaved, or deletes one, flushes, and
+    /// brings it back unsaved by Recovered History's Restore or by ⌘Z. In
+    /// those four, `b`'s line reaches `a`'s folder with no merge, and `a`
+    /// dies. The file is stale and holds the
+    /// move, deletion or return: the reopen keeps it (the paragraphs both
+    /// pages hold in the order they had, the deleted one gone, the returned
+    /// one back, `b`'s paragraph on the page). Before the crash the pending
+    /// file is read: its `seen` is `a`'s lines, which exclude `b`'s.
     private mutating func staleMirrorAfterAPeersEarlierLine() async throws {
         let (a, b) = pair()
         let (macA, macB) = (rig.macs[a], rig.macs[b])
-        let pageB = macB.page().count
+        // By the history's seed, not a draw: five variants over twelve
+        // histories, each met at least twice (a draw left one unmet).
+        let variant = Int(seed % 5)
+        let idsB = Set(macB.page().map(\.id))
         try await doorAdd(b)
-        guard macB.page().count > pageB else { return }
+        let peersParagraph = macB.page().first { !idsB.contains($0.id) }?.id
+        guard peersParagraph != nil else { return }
         try await macB.flush()
         let peerLine = macB.doc.opLogSnapshot.last?.opId ?? ""
         doorType(a)
         try await macA.flush()
+        var unsaved: Stage?
+        if variant == 1 { unsaved = try await unsavedMove(a) }
+        if variant == 2 { unsaved = try await unsavedDeletion(a) }
+        if variant == 3 || variant == 4 { unsaved = try await unsavedReturn(a, viaRestore: variant == 3) }
         try await macA.doc.performAutosave()
         let ownNewest = macA.doc.opLogSnapshot.map(\.opId).max() ?? ""
-        try await exchange(a, b)
-        mergeCameAfterTheCheckpoint(a)
-        mergeCameAfterTheCheckpoint(b)
+        seenExcludes(peerLine, in: macA)
+        guard let unsaved else {
+            try await exchange(a, b)
+            mergeCameAfterTheCheckpoint(a)
+            mergeCameAfterTheCheckpoint(b)
+            let before = macA.page()
+            // N4's premise: the merge put the peer's paragraph on the page.
+            if let peersParagraph, !before.contains(where: { $0.id == peersParagraph }) {
+                reopenMismatches.append("\(macA.device): premise: the peer's paragraph was not on the page before the crash")
+            }
+            try await macA.crash()
+            script.append("\(macA.device) dies with only its autosave mirror and opens again")
+            reopened(macA, before: before, at: "a stale mirror after a peer's earlier line")
+            if peerLine < ownNewest { happened(.staleMirrorReopen) }
+            return
+        }
         let before = macA.page()
+        try macB.send(to: macA)
         try await macA.crash()
-        script.append("\(macA.device) dies with only its autosave mirror and opens again")
-        reopened(macA, before: before, at: "a stale mirror after a peer's earlier line")
-        if peerLine < ownNewest { happened(.staleMirrorReopen) }
+        mergeCameAfterTheCheckpoint(a)
+        script.append("\(macB.device)'s line reaches \(macA.device), which dies with its unsaved \(unsaved.what) in the mirror and opens again")
+        // `b`'s other unsent lines arrive too (its joins, deletions, typing),
+        // so the page is not `before` plus one paragraph. What the file
+        // must keep: the paragraphs both pages hold stand in `before`'s
+        // order (a reverted move breaks it), the deleted one stays gone,
+        // and `b`'s new paragraph is on the page.
+        let after = macA.page().map(\.id)
+        let common = Set(after).intersection(before.map(\.id))
+        let keptOrder = after.filter(common.contains) == before.map(\.id).filter(common.contains)
+        let deletionKept = unsaved.gone.map { !after.contains($0) } ?? true
+        let movedStands = (unsaved.moved ?? unsaved.returned).map(after.contains) ?? true
+        let peersStands = peersParagraph.map(after.contains) ?? false
+        if keptOrder && deletionKept && movedStands && peersStands {
+            happened(unsaved.situation)
+        } else {
+            reopenMismatches.append("\(macA.device) at a stale mirror's \(unsaved.what) (order kept \(keptOrder), deletion kept \(deletionKept), moved stands \(movedStands), peer's stands \(peersStands)): \(macA.page().map { "\($0.id) \($0.text)" }) ≠ before \(before.map { "\($0.id) \($0.text)" })")
+        }
+        try await exchange(a, b)
+        mergeCameAfterTheCheckpoint(b)
+    }
+
+    /// What the stale-mirror act left unsaved, and the situation it counts.
+    private struct Stage {
+        let what: String
+        let situation: ToldNotSilentPropertyTests.Situation
+        var moved: String? = nil
+        var gone: String? = nil
+        var returned: String? = nil
+    }
+
+    /// `m` deletes a paragraph it owns and flushes (the deletion written),
+    /// then brings it back: Recovered History's Restore (written at the
+    /// press), or ⌘Z (its mark unwritten).
+    private mutating func unsavedReturn(_ m: Int, viaRestore: Bool) async throws -> Stage? {
+        let mac = rig.macs[m]
+        let page = mac.page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return nil }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        let gone = page[i]
+        let name = Self.name(gone.text)
+        door(m, "deletes paragraph \(i)", [CommittedEdit(range: whole.range, replacement: "", act: .typing)])
+        notes(of: name, back: false)
+        try await mac.flush()
+        script.append("\(mac.device) flushes")
+        if viaRestore {
+            let orphan = RecoveredHistoryReport.Orphan(
+                paragraphId: gone.id, text: gone.text,
+                recordedPredecessors: RecoveredHistory.recordedPredecessors(of: [gone.id], in: mac.doc.opLogSnapshot)[gone.id])
+            let before = mac.page()
+            try await oracle.asyncWriterAct(on: mac, restoring: true) {
+                _ = try await RecoveredHistorySheet.append(orphan, to: mac.doc, postureNow: { nil })
+            }
+            noteEditors(m, before: before, after: mac.page())
+            script.append("\(mac.device) restores \(gone.text.debugDescription) from Recovered History")
+        } else {
+            let at = whole.range.lowerBound
+            door(m, "undoes the deletion after the flush, unsaved", moving: true,
+                 [CommittedEdit(range: at..<at, replacement: whole.text, act: .undo)])
+        }
+        notes(of: name, back: true)
+        // Recovered History's Restore writes its line at once (the sheet's
+        // press), so its file holds no mark: the variant is a written return
+        // meeting a stale mirror. ⌘Z leaves the mark unwritten.
+        guard mac.page().contains(where: { $0.id == gone.id }),
+              viaRestore || mac.doc.pending.returnedIds.contains(gone.id) else { return nil }
+        return Stage(what: viaRestore ? "Restore" : "⌘Z return",
+                     situation: viaRestore ? .staleMirrorAfterARestore : .staleMirrorAfterAReturn,
+                     returned: gone.id)
+    }
+
+    /// `m` cuts a paragraph it owns and pastes it elsewhere, unsaved.
+    private mutating func unsavedMove(_ m: Int) async throws -> Stage? {
+        let page = rig.macs[m].page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return nil }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        let marker = "cut-\(seed)-\(acts)-stale"
+        door(m, "cuts paragraph \(i), to move it unsaved", [CommittedEdit(range: whole.range, replacement: "", act: .cut(token: marker))])
+        let name = Self.name(page[i].text)
+        notes(of: name, back: false)
+        let paras = rig.macs[m].page().map(\.text)
+        let j = (i == 0) ? paras.count : 0
+        let at: Int, pasted: String
+        if j < paras.count {
+            (at, pasted) = (Self.starts(paras)[j], page[i].text + "\n\n")
+        } else {
+            (at, pasted) = (Self.starts(paras)[j - 1] + paras[j - 1].utf16.count, "\n\n" + page[i].text)
+        }
+        door(m, "pastes it at \(j)", moving: true,
+             [CommittedEdit(range: at..<at, replacement: pasted, act: .paste(token: marker))])
+        notes(of: name, back: true)
+        return Stage(what: "move", situation: .staleMirrorKeptAMove, moved: page[i].id)
+    }
+
+    /// `m` deletes a paragraph it owns, unsaved.
+    private mutating func unsavedDeletion(_ m: Int) async throws -> Stage? {
+        let page = rig.macs[m].page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return nil }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        door(m, "deletes paragraph \(i), unsaved", [CommittedEdit(range: whole.range, replacement: "", act: .typing)])
+        notes(of: Self.name(page[i].text), back: false)
+        departed[m, default: []].append((page[i].id, page[i].text))
+        return Stage(what: "deletion", situation: .staleMirrorKeptADeletion, gone: page[i].id)
+    }
+
+    /// M8: the pending file `mac` just wrote says it saw `mac`'s lines, and
+    /// those exclude the peer's `line` (so the reopen finds it stale).
+    private mutating func seenExcludes(_ line: String, in mac: SyncMac) {
+        let file = mac.dir.appendingPathComponent(
+            ".maugham/pending/\(mac.doc.docId).\(DeviceSlug.make(from: mac.device).raw).pending.jsonl")
+        let own = mac.doc.opLogSnapshot.map(\.opId)
+        guard let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let seen = json["seen"], let bytes = try? JSONSerialization.data(withJSONObject: seen),
+              let recorded = try? JSONDecoder().decode(PendingBuffer.SeenLines.self, from: bytes) else {
+            reopenMismatches.append("\(mac.device): the autosave wrote no pending file with `seen`")
+            return
+        }
+        if own.contains(line) || recorded != PendingBuffer.SeenLines(opIds: own) {
+            reopenMismatches.append("\(mac.device): the pending file's `seen` does not exclude the peer's line")
+        }
     }
 
     /// `m` selects the paragraph named `name` and types `words` over it,
