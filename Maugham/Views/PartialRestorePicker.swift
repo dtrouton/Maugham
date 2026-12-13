@@ -351,8 +351,10 @@ struct PartialRestorePicker: View {
     /// **Where a revert's ⌘Z goes** (the lead's ruling on review I2): one
     /// open chapter's revert registers on the window's manager; a closed
     /// piece's has no window to hold it; and a whole-project revert
-    /// registers none and clears no stack, because a ⌘Z that undid only the
-    /// open chapter would leave the book half reverted.
+    /// registers none, because a ⌘Z that undid only the open chapter would
+    /// leave the book half reverted. The wrapper then clears no stack itself;
+    /// an open chapter whose text the revert changes clears its own window's
+    /// steps through the editor's external apply, as any external apply does.
     static func undoManager(
         _ windowManager: UndoManager?, for scope: ScopeChoice, transient: Bool
     ) -> UndoManager? {

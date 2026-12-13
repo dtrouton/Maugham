@@ -110,16 +110,19 @@ extension Document {
     }
 
     /// Whether a restore would empty a chapter that has paragraphs, and so is
-    /// refused: a checkpoint revert, and the ⌘Z of a rewind or a revert.
-    /// History's own rewind keeps today's rule (its target is any moment the
-    /// writer scrubs to, the empty opening included).
+    /// refused: a checkpoint revert only (the brief's rule; whether a
+    /// checkpoint taken of a really empty chapter should be revertable is
+    /// Denver's call). Never History's own rewind (any moment the writer
+    /// scrubs to, the empty opening included), and never the ⌘Z of either:
+    /// a chapter can really be empty, and ⌘Z back to it must work
+    /// (re-review N1).
     static func refusesAsEmpty(
         act: RestoreAct, current: Deriver.DerivedState, target: Deriver.DerivedState
     ) -> Bool {
         switch act {
-        case .checkpointRevert, .undoRewind:
+        case .checkpointRevert:
             return target.sequence.isEmpty && !current.sequence.isEmpty
-        case .rewind:
+        case .rewind, .undoRewind:
             return false
         }
     }
@@ -174,9 +177,9 @@ extension Document {
     ) async throws -> RewindRestoreResult {
         try requireWritable("restoreChapter")
         let currentOps = _opLogMirror
-        // A revert never empties a chapter, nor does the ⌘Z of one: a state
-        // with no paragraphs over a page that has some is refused, nothing
-        // written (#163; review I1 for the undo's leg).
+        // A revert never empties a chapter: a checkpoint state with no
+        // paragraphs over a page that has some is refused, nothing written
+        // (#163). A ⌘Z back to a really empty chapter is not (N1).
         if Self.refusesAsEmpty(act: act, current: currentState, target: targetState) {
             throw RevertRefused()
         }

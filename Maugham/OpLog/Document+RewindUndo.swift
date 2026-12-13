@@ -282,11 +282,6 @@ extension Document {
                     // has landed since. Said, never swallowed (Task 5's rule).
                     doc.declineUndo(.restoreNotPermitted)
                     return
-                } catch is RevertRefused {
-                    // The moment before the restore folds to no paragraph
-                    // (review I1): refused, nothing written, said.
-                    doc.notifyWriter("Couldn't undo — the text from before can't be read, so nothing was changed. History Rewind can take you back.")
-                    return
                 } catch {
                     documentLog.error("restoreToOpUndoable undo: compensating restore failed (\(error.localizedDescription, privacy: .public)) — declining before any lifecycle re-accept")
                     return

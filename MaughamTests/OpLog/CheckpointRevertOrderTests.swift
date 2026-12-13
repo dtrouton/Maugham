@@ -144,6 +144,36 @@ final class CheckpointRevertOrderTests: XCTestCase {
         XCTAssertEqual(a.doc.sequence, ids, "the checkpoint's order, the newer arrangement")
     }
 
+    /// The acts swapped: A reverts first; then B, not having merged A's line,
+    /// reorders and flushes. The deciding rule is the newest arrangement
+    /// line (`ParagraphMembership.resolveOrder`): B's reorder sorts after A's
+    /// restore, so B's order stands on both Macs. Membership is still the
+    /// checkpoint's: A's removal witnessed the paragraph written since, and
+    /// B's line only arranged it (no edit), so it stays out (RULING-68).
+    func test_aReorderOnTheOtherMacAfterARevertItHasNotSeen() async throws {
+        let rig = try await SyncRig.book(Self.four, prefix: "revert-race-order-after")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        try await a.flush()
+        let ids = a.doc.sequence
+        let checkpointAt = try pointer(a.doc)
+        let since = a.doc.insertParagraph(after: ids[3], text: "Since.")
+        try await a.flush()
+        try await rig.settle()
+        XCTAssertTrue(b.doc.sequence.contains(since), "premise: B has the paragraph written since")
+
+        _ = try await a.doc.revertToCheckpoint(pointer: checkpointAt, checkpointId: "ckpt-1")
+        try await a.flush()
+        b.doc.reorder(sequence: [ids[2], ids[0], ids[1], ids[3], since])
+        try await b.flush()
+        try await rig.settle()
+
+        let final = try await agreed(rig)
+        XCTAssertEqual(final, ["Gamma.", "Alpha.", "Beta.", "Delta."],
+                       "B's newer arrangement, without the paragraph A's revert took out")
+        XCTAssertEqual(a.doc.sequence, [ids[2], ids[0], ids[1], ids[3]])
+    }
+
     /// B edits a paragraph written since, unseen by A, while A's revert takes
     /// it out: B's words were written over a paragraph B saw on the page, so
     /// it comes back with them, on both Macs (RULING-68: a paragraph leaves
@@ -340,19 +370,56 @@ final class CheckpointRevertOrderTests: XCTestCase {
         await doc.close()
     }
 
-    /// The refusal of an empty moment covers the ⌘Z of a rewind or a revert
-    /// as well as the revert, never History's own rewind (review I1): were
-    /// the undo's target ever to fold to nothing, the chapter stays as it is.
-    func test_anEmptyMomentIsRefusedForTheRevertAndForTheUndoLeg() {
+    /// The refusal of an empty moment is the checkpoint revert's alone:
+    /// never History's own rewind, and never the ⌘Z of either, whose target
+    /// is a state the chapter really had (re-review N1).
+    func test_anEmptyMomentIsRefusedForTheRevertOnly() {
         let some = Deriver.deriveWithSequenceFallback(ops: [
             Op(opId: ULID.generate(), docId: "d", at: Date(), device: "m", session: "s",
                kind: .typingBurst, changes: [.init(paragraphId: "a1b2", prior: nil, next: "One.")],
                sequence: ["a1b2"])])
         let none = Deriver.deriveWithSequenceFallback(ops: [])
         XCTAssertTrue(Document.refusesAsEmpty(act: .checkpointRevert("c"), current: some, target: none))
-        XCTAssertTrue(Document.refusesAsEmpty(act: .undoRewind, current: some, target: none))
+        XCTAssertFalse(Document.refusesAsEmpty(act: .undoRewind, current: some, target: none),
+                       "a chapter can really be empty: ⌘Z back to it is never refused")
         XCTAssertFalse(Document.refusesAsEmpty(act: .rewind(.rewind), current: some, target: none))
         XCTAssertFalse(Document.refusesAsEmpty(act: .undoRewind, current: some, target: some))
+    }
+
+    /// A chapter can really be empty, and ⌘Z back to it works (re-review
+    /// N1): every word deleted, then History's Restore of an earlier moment,
+    /// or a single open chapter's Revert, then ⌘Z — the chapter is empty
+    /// again, in memory and in a cold fold, and ⇧⌘Z brings the text back.
+    func test_undoBackToAnEmptiedChapterWorks_afterARestoreAndAfterARevert() async throws {
+        for viaRevert in [false, true] {
+            let doc = try await open("Alpha.\n\nBeta.", prefix: "revert-undo-empty-\(viaRevert)")
+            try await doc.flushBurstNow()
+            let earlier = try pointer(doc)
+            doc.recordCommittedEdit(CommittedEdit(
+                range: 0..<doc.displayText.utf16.count, replacement: "", act: .typing))
+            doc.setFullText("")
+            try await doc.flushBurstNow()
+            XCTAssertEqual(doc.sequence, [], "premise: the chapter is empty")
+
+            let um = UndoManager()
+            if viaRevert {
+                _ = try await doc.revertToCheckpointUndoable(
+                    pointer: earlier, checkpointId: "ckpt-1", undoManager: um)
+            } else {
+                _ = try await doc.restoreToOpUndoable(opId: earlier, undoManager: um)
+            }
+            XCTAssertEqual(page(doc), ["Alpha.", "Beta."], "premise: the text is back (revert: \(viaRevert))")
+
+            um.undo(); await doc.awaitPendingUndoWork()
+            XCTAssertEqual(doc.sequence, [], "⌘Z: empty again, as it was (revert: \(viaRevert))")
+            XCTAssertEqual(doc.displayText, "")
+            let cold = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: try await doc.opLog()))
+            XCTAssertEqual(cold.sequence, [], "a cold fold agrees (revert: \(viaRevert))")
+
+            um.redo(); await doc.awaitPendingUndoWork()
+            XCTAssertEqual(page(doc), ["Alpha.", "Beta."], "⇧⌘Z: back again (revert: \(viaRevert))")
+            await doc.close()
+        }
     }
 
     /// A checkpoint whose state holds no paragraph, over a chapter that has
@@ -561,11 +628,14 @@ final class CheckpointRevertOrderTests: XCTestCase {
         await doc.close()
     }
 
-    /// A whole-project revert registers no ⌘Z and leaves every stack as it
-    /// was, the open chapter's included (the lead's ruling on review I2): a
-    /// ⌘Z that undid only the open chapter would leave the book half
-    /// reverted under a menu item naming the whole act.
-    func test_aWholeProjectRevertRegistersNoUndoAndClearsNoStack() async throws {
+    /// **The Document layer only**: a whole-project revert registers no ⌘Z,
+    /// and its wrapper (`revertToCheckpointUndoable` with no manager) clears
+    /// no stack (the lead's ruling on review I2: a ⌘Z that undid only the
+    /// open chapter would leave the book half reverted). No editor is
+    /// mounted here: in the app, an open chapter whose text the revert
+    /// changes clears its own window's steps through the editor's external
+    /// apply, as any external apply does, and that clear stays (re-review N2).
+    func test_aWholeProjectRevertRegistersNoUndoAndItsWrapperClearsNoStack() async throws {
         let (store, dir) = try await openBook()
         let doc = try await load(dir)
         store.register(document: doc, for: "manuscript/c1.md")
@@ -583,7 +653,8 @@ final class CheckpointRevertOrderTests: XCTestCase {
 
         XCTAssertEqual(outcome.result, "Reverted: 1 changed.")
         XCTAssertEqual(page(doc), ["Alpha.", "Beta.", "Gamma.", "Delta."], "the open chapter shows it")
-        XCTAssertEqual(um.undoActionName, "Typing", "no ⌘Z registered, and the stack kept what it had")
+        XCTAssertEqual(um.undoActionName, "Typing",
+                       "no ⌘Z registered, and the wrapper left the stack as it was")
         await doc.close()
     }
 
@@ -624,6 +695,11 @@ final class CheckpointRevertOrderTests: XCTestCase {
         let since = first.insertParagraph(after: ids[3], text: "Since.")
         _ = try await first.addAnnotation(kind: .comment, paragraphId: since, body: "on Since")
         _ = try await first.addAnnotation(kind: .comment, paragraphId: since, body: "and again")
+        // A craft note on it is neither swept nor counted (re-review M2): the
+        // sweep and the preview share one filter (open, not a craft note), and
+        // a craft note derives no paragraph at all (`AnnotationDeriver`), so
+        // neither can reach it on a removed paragraph.
+        let craft = try await first.addAnnotation(kind: .craftNote, paragraphId: since, body: "craft")
         try await first.flushBurstNow()
         await first.close()
         let sheet = picker(checkpointAt, dir, store)
@@ -633,6 +709,11 @@ final class CheckpointRevertOrderTests: XCTestCase {
 
         XCTAssertEqual(preview, "Reverting will remove 1 paragraph written since and archive 2 notes on it.")
         XCTAssertEqual(outcome.result, "Reverted: 1 removed, 2 notes archived.")
+        let after = try await load(dir)
+        XCTAssertFalse(after.opLogSnapshot.contains {
+            $0.kind == .claudeArchive && $0.provenance?.sourceAnnotationId == craft
+        }, "the craft note was not archived")
+        await after.close()
     }
 
     // MARK: - The sentences
