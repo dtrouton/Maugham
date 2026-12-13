@@ -85,8 +85,10 @@ final class ArrangementFoldTests: XCTestCase {
         s.sequence.map { s.paragraphs[$0] ?? "<missing \($0)>" }
     }
 
-    private func collision(_ other: [String], _ replaced: Int, _ by: Int) -> OrderCollision {
-        OrderCollision(otherOrder: other, replaced: u(replaced), replacedBy: u(by))
+    /// The collision whose order `other`, written at line `replaced` by
+    /// `device`, line `by` replaced.
+    private func collision(_ other: [String], _ replaced: Int, _ by: Int, _ device: String) -> OrderCollision {
+        OrderCollision(otherOrder: other, replaced: u(replaced), replacedDevice: device, replacedBy: u(by))
     }
 
     // MARK: - An addition or a deletion never undoes a move (D2)
@@ -170,12 +172,12 @@ final class ArrangementFoldTests: XCTestCase {
         let laptopLater = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
                                       order(3, twoUp, from: abc, device: "lap")])
         XCTAssertEqual(render(laptopLater), ["Two.", "One.", "Three."])
-        XCTAssertEqual(laptopLater.orderCollisions, [collision(threeUp, 2, 3)])
+        XCTAssertEqual(laptopLater.orderCollisions, [collision(threeUp, 2, 3, "desk")])
         // The laptop's saved first.
         let desktopLater = everyOrder([mint(), order(2, twoUp, from: abc, device: "lap"),
                                        order(3, threeUp, from: abc, device: "desk")])
         XCTAssertEqual(render(desktopLater), ["Three.", "One.", "Two."])
-        XCTAssertEqual(desktopLater.orderCollisions, [collision(twoUp, 2, 3)])
+        XCTAssertEqual(desktopLater.orderCollisions, [collision(twoUp, 2, 3, "lap")])
     }
 
     func test_theSameMoveOnBothDevicesIsNoCollision() {
@@ -199,10 +201,10 @@ final class ArrangementFoldTests: XCTestCase {
         let s = everyOrder([mint(), deskMove, order(3, ["bbbb", "aaaa", "cccc"], from: abc, device: "lap")])
         XCTAssertEqual(render(s), ["Two.", "Four.", "One.", "Three."],
                        "the laptop's order stands; Four. follows the paragraph it was written after")
-        XCTAssertEqual(s.orderCollisions, [collision(["cccc", "aaaa", "bbbb", "dddd"], 2, 3)])
+        XCTAssertEqual(s.orderCollisions, [collision(["cccc", "aaaa", "bbbb", "dddd"], 2, 3, "desk")])
     }
 
-    func test_aRearrangementThatSawTheOtherDoesNotCollide() {
+    func test_aRearrangementEndsTheNoteOnlyWhereItsWriterSawBothOrders() {
         let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
         // The laptop rearranges the desktop's order, having seen it.
         let seen = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
@@ -210,24 +212,50 @@ final class ArrangementFoldTests: XCTestCase {
         XCTAssertEqual(render(seen), ["Three.", "Two.", "One."])
         XCTAssertEqual(seen.orderCollisions, [])
 
-        // A collision ends when a later line arranges from the order that
-        // stood after it (its writer saw it).
+        // A collision ends when the device whose order was replaced
+        // arranges from the order that stood after it: it knew its own order
+        // and has now seen the other.
         let collided = [mint(), order(2, threeUp, from: abc, device: "desk"), order(3, twoUp, from: abc, device: "lap")]
         let ended = everyOrder(collided + [order(4, ["bbbb", "cccc", "aaaa"], from: twoUp, device: "desk")])
         XCTAssertEqual(render(ended), ["Two.", "Three.", "One."])
         XCTAssertEqual(ended.orderCollisions, [])
+        // The same line from the laptop (it never saw the desktop's order;
+        // its base is its own) leaves the note: the fold cannot tell it saw.
+        let continued = everyOrder(collided + [order(4, ["bbbb", "cccc", "aaaa"], from: twoUp, device: "lap")])
+        XCTAssertEqual(render(continued), ["Two.", "Three.", "One."])
+        XCTAssertEqual(continued.orderCollisions, [collision(threeUp, 2, 3, "desk")])
+        // A third device's, having seen the laptop's order only: it stays too.
+        let third = everyOrder(collided + [order(4, ["bbbb", "cccc", "aaaa"], from: twoUp, device: "phone")])
+        XCTAssertEqual(third.orderCollisions, [collision(threeUp, 2, 3, "desk")])
 
         // An addition that saw it places and ends nothing.
         let added = everyOrder(collided + [addFour(4, twoUp + ["dddd"], from: twoUp, device: "desk")])
         XCTAssertEqual(render(added), ["Two.", "One.", "Three.", "Four."])
-        XCTAssertEqual(added.orderCollisions, [collision(threeUp, 2, 3)])
+        XCTAssertEqual(added.orderCollisions, [collision(threeUp, 2, 3, "desk")])
 
         // The desktop, still not having seen the laptop's order, rearranges
         // its own again: the first collision ends (its writer moved on from
         // that order) and the new line collides with the laptop's.
         let again = everyOrder(collided + [order(4, ["aaaa", "cccc", "bbbb"], from: threeUp, device: "desk")])
         XCTAssertEqual(render(again), ["One.", "Three.", "Two."])
-        XCTAssertEqual(again.orderCollisions, [collision(twoUp, 3, 4)])
+        XCTAssertEqual(again.orderCollisions, [collision(twoUp, 3, 4, "lap")])
+    }
+
+    /// C1 (fix round 1): a reorganisation is several drags. A device that
+    /// keeps rearranging its own order, never having seen the other
+    /// device's, leaves the note, whichever device's lines sort later.
+    func test_aDeviceContinuingItsOwnReorganisationKeepsTheNote_inBothOrders() {
+        let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
+        let laptopLater = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
+                                      order(3, twoUp, from: abc, device: "lap"),
+                                      order(4, ["bbbb", "cccc", "aaaa"], from: twoUp, device: "lap")])
+        XCTAssertEqual(render(laptopLater), ["Two.", "Three.", "One."])
+        XCTAssertEqual(laptopLater.orderCollisions, [collision(threeUp, 2, 3, "desk")])
+        let desktopLater = everyOrder([mint(), order(2, twoUp, from: abc, device: "lap"),
+                                       order(3, threeUp, from: abc, device: "desk"),
+                                       order(4, ["cccc", "bbbb", "aaaa"], from: threeUp, device: "desk")])
+        XCTAssertEqual(render(desktopLater), ["Three.", "Two.", "One."])
+        XCTAssertEqual(desktopLater.orderCollisions, [collision(twoUp, 2, 3, "lap")])
     }
 
     func test_aMixedAdditionAfterAnUnseenMoveAndTheWritersOwnEarlierMove() {
@@ -239,11 +267,11 @@ final class ArrangementFoldTests: XCTestCase {
         let laptopSecond = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
                                        order(3, twoUp, from: abc, device: "lap"), deskAdd])
         XCTAssertEqual(render(laptopSecond), ["Two.", "Four.", "One.", "Three."])
-        XCTAssertEqual(laptopSecond.orderCollisions, [collision(threeUp, 2, 3)], "the addition ends nothing")
+        XCTAssertEqual(laptopSecond.orderCollisions, [collision(threeUp, 2, 3, "desk")], "the addition ends nothing")
         let laptopFirst = everyOrder([mint(), order(2, twoUp, from: abc, device: "lap"),
                                       order(3, threeUp, from: abc, device: "desk"), deskAdd])
         XCTAssertEqual(render(laptopFirst), ["Three.", "One.", "Two.", "Four."])
-        XCTAssertEqual(laptopFirst.orderCollisions, [collision(twoUp, 2, 3)])
+        XCTAssertEqual(laptopFirst.orderCollisions, [collision(twoUp, 2, 3, "lap")])
     }
 
     func test_threeDevicesRearrangingApart() {
@@ -252,11 +280,23 @@ final class ArrangementFoldTests: XCTestCase {
             let lines = perm.enumerated().map { at, k in order(at + 2, orders[k], from: abc, device: "mac-\(k)") }
             let s = everyOrder([mint()] + lines)
             XCTAssertEqual(s.sequence, orders[perm[2]], "the newest stands")
-            XCTAssertEqual(s.orderCollisions, [collision(orders[perm[0]], 2, 3), collision(orders[perm[1]], 3, 4)])
-            // A rearrangement by a writer who saw the order on the page ends both.
-            let seen = everyOrder([mint()] + lines + [order(5, orders[perm[2]].reversed(), from: orders[perm[2]])])
-            XCTAssertEqual(seen.orderCollisions, [])
-            XCTAssertEqual(seen.sequence, orders[perm[2]].reversed())
+            let first = collision(orders[perm[0]], 2, 3, "mac-\(perm[0])")
+            let second = collision(orders[perm[1]], 3, 4, "mac-\(perm[1])")
+            XCTAssertEqual(s.orderCollisions, [first, second])
+            // The newest's own writer rearranging on: it saw neither
+            // replaced order, so both stay (C1).
+            let newest = orders[perm[2]], onward = ["cccc", "bbbb", "aaaa"]  // none of the three
+            let own = everyOrder([mint()] + lines + [order(5, onward, from: newest, device: "mac-\(perm[2])")])
+            XCTAssertEqual(own.orderCollisions, [first, second])
+            XCTAssertEqual(own.sequence, onward)
+            // The second order's device, having seen the page: its note ends,
+            // the first stays (it never saw the first order).
+            let second5 = order(5, onward, from: newest, device: "mac-\(perm[1])")
+            let seenBySecond = everyOrder([mint()] + lines + [second5])
+            XCTAssertEqual(seenBySecond.orderCollisions, [first])
+            // Then the first order's device, having seen the page: both gone.
+            let first6 = order(6, newest, from: onward, device: "mac-\(perm[0])")
+            XCTAssertEqual(everyOrder([mint()] + lines + [second5, first6]).orderCollisions, [])
         }
     }
 
@@ -281,7 +321,7 @@ final class ArrangementFoldTests: XCTestCase {
             let across = everyOrder([mint(), order(2, threeUp, from: abc, device: "desk"),
                                      order(3, twoUp, from: abc, device: "lap"), order(4, abc, from: nil, kind)])
             XCTAssertEqual(render(across), ["One.", "Two.", "Three."])
-            XCTAssertEqual(across.orderCollisions, [collision(threeUp, 2, 3)])
+            XCTAssertEqual(across.orderCollisions, [collision(threeUp, 2, 3, "desk")])
         }
         // An `arrangedFrom` on a line below rule 5 is not read.
         for rule in [nil, Op.toldOrderRule, Op.wordsOnlyReMintRule] {
@@ -295,7 +335,7 @@ final class ArrangementFoldTests: XCTestCase {
     func test_aCollisionEndsWhenTheOtherOrderStandsAgain() {
         let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
         let collided = [mint(), order(2, threeUp, from: abc, device: "desk"), order(3, twoUp, from: abc, device: "lap")]
-        XCTAssertEqual(everyOrder(collided).orderCollisions, [collision(threeUp, 2, 3)], "premise")
+        XCTAssertEqual(everyOrder(collided).orderCollisions, [collision(threeUp, 2, 3, "desk")], "premise")
         let ends: [(String, Op)] = [
             ("Use The Other Order, with the record", order(4, threeUp, from: twoUp)),
             ("an absolute order", order(4, threeUp, from: nil)),
@@ -315,7 +355,7 @@ final class ArrangementFoldTests: XCTestCase {
         // that stood before the line that ended it: a new collision.
         let third = everyOrder(collided + [order(4, ["bbbb", "cccc", "aaaa"], from: twoUp, device: "desk"),
                                            order(5, ["aaaa", "bbbb", "cccc"].reversed(), from: twoUp, device: "lap")])
-        XCTAssertEqual(third.orderCollisions, [collision(["bbbb", "cccc", "aaaa"], 4, 5)])
+        XCTAssertEqual(third.orderCollisions, [collision(["bbbb", "cccc", "aaaa"], 4, 5, "desk")])
         XCTAssertEqual(render(third), ["Three.", "Two.", "One."])
     }
 
@@ -328,11 +368,21 @@ final class ArrangementFoldTests: XCTestCase {
         let deskAgain = order(4, ["cccc", "bbbb", "aaaa"], from: threeUp, device: "desk")
         let whole = everyOrder([mint(), deskMove, lapMove, deskAgain])
         XCTAssertEqual(render(whole), ["Three.", "Two.", "One."])
-        XCTAssertEqual(whole.orderCollisions, [collision(twoUp, 3, 4)])
-        // Without the desktop's first move: the same page, the same note.
+        XCTAssertEqual(whole.orderCollisions, [collision(twoUp, 3, 4, "lap")])
+        // Without the desktop's first move: the same page; no note yet, for
+        // the desktop's base is an order this device cannot account for
+        // (I1, fix round 1); the note appears when the first move lands.
         let noFirst = everyOrder([mint(), lapMove, deskAgain])
         XCTAssertEqual(render(noFirst), render(whole))
-        XCTAssertEqual(noFirst.orderCollisions, whole.orderCollisions)
+        XCTAssertEqual(noFirst.orderCollisions, [])
+        // The desktop's second move alone: one device rearranged, no note;
+        // the first move landing leaves the second's page.
+        let alone = everyOrder([mint(), deskAgain])
+        XCTAssertEqual(render(alone), ["Three.", "Two.", "One."])
+        XCTAssertEqual(alone.orderCollisions, [])
+        let landed = everyOrder([mint(), deskMove, deskAgain])
+        XCTAssertEqual(render(landed), ["Three.", "Two.", "One."])
+        XCTAssertEqual(landed.orderCollisions, [])
         // Without the laptop's: the desktop's alone, nothing to tell.
         let noLaptop = everyOrder([mint(), deskMove, deskAgain])
         XCTAssertEqual(render(noLaptop), ["Three.", "Two.", "One."])
@@ -340,7 +390,7 @@ final class ArrangementFoldTests: XCTestCase {
         // Without the desktop's second: the laptop's stands, told.
         let noSecond = everyOrder([mint(), deskMove, lapMove])
         XCTAssertEqual(render(noSecond), ["Two.", "One.", "Three."])
-        XCTAssertEqual(noSecond.orderCollisions, [collision(threeUp, 2, 3)])
+        XCTAssertEqual(noSecond.orderCollisions, [collision(threeUp, 2, 3, "desk")])
 
         // Additions: the laptop adds "Four." after "Three." and then "Five."
         // after "Four."; the desktop, unseen, moves "Three." up.
@@ -422,8 +472,53 @@ final class ArrangementFoldTests: XCTestCase {
             let lap = order(addAt, ["bbbb", "aaaa", "cccc"], from: abc, device: "lap")
             let t = everyOrder([mint(), reMint, move, lap])
             let other = moveAt < addAt ? threeUp : ["bbbb", "aaaa", "cccc"]
-            XCTAssertEqual(t.orderCollisions, [collision(other, min(moveAt, addAt), max(moveAt, addAt))])
+            XCTAssertEqual(t.orderCollisions, [collision(other, min(moveAt, addAt), max(moveAt, addAt),
+                                                         moveAt < addAt ? "desk" : "lap")])
         }
+    }
+
+    /// M4 (fix round 1): open collisions stay at most one per device, so
+    /// the per-line cost of comparing them is bounded by the devices. Seeded
+    /// histories of three devices that move and add from their own view of
+    /// the chapter and now and then take in the whole log, every line
+    /// recording its base; the stamps carry clock skew.
+    func test_openCollisionsStayAtMostOnePerDevice() {
+        var rng = MembershipRNG(seed: 0x0004_0c01)
+        let devices = ["mac-a", "mac-b", "mac-c"]
+        var most = 0
+        for history in 0..<300 {
+            var ops = [mint()]
+            var view = Dictionary(uniqueKeysWithValues: devices.map { ($0, abc) })
+            var used: Set<Int> = [1]
+            var fresh = 0
+            for step in 0..<Int.random(in: 4...24, using: &rng) {
+                let device = devices.randomElement(using: &rng)!
+                var n = 10 + step * 10 + Int.random(in: -15...15, using: &rng)
+                while !used.insert(n).inserted || n < 2 { n += 1 }
+                let base = view[device]!
+                var next = base
+                switch Int.random(in: 0..<10, using: &rng) {
+                case 0..<5:
+                    guard next.count > 1 else { continue }
+                    let id = next.remove(at: Int.random(in: 0..<next.count, using: &rng))
+                    next.insert(id, at: Int.random(in: 0...next.count, using: &rng))
+                    ops.append(order(n, next, from: base, device: device))
+                case 5..<7:
+                    fresh += 1
+                    let id = String(format: "n%03d", fresh)
+                    next.insert(id, at: Int.random(in: 0...next.count, using: &rng))
+                    ops.append(line(n, device: device, changes: [(id, nil, "New \(fresh).")], seq: next,
+                                    from: base, created: [id]))
+                default:
+                    next = Deriver.derive(ops: ops).sequence
+                }
+                view[device] = next
+            }
+            let open = Deriver.derive(ops: ops).orderCollisions.count
+            most = max(most, open)
+            XCTAssertLessThanOrEqual(open, devices.count, "history \(history)")
+        }
+        XCTAssertGreaterThan(most, 0, "premise: some histories collide")
     }
 
     // MARK: - The comparison

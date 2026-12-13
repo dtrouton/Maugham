@@ -358,6 +358,7 @@ struct ParagraphMembership {
     /// relative order is not one: it places (`placements`).
     private var arrangements: [[String]] = []
     private var arrangementIds: [String] = []
+    private var arrangementDevices: [String] = []
     /// **Rearrangements that replaced another device's unseen one, still
     /// open** (`OrderCollision`; plan 2a Task 4): each with the order it
     /// replaced and its own, as written (compared through the aliases). Made and ended
@@ -496,12 +497,13 @@ struct ParagraphMembership {
         // 2a Task 4) arranges only where it rearranged that order. A line
         // with no `arrangedFrom` arranges whatever its rule, as always.
         if step2, (op.orderRule ?? 0) >= Op.recordedOrderRule, let base = op.arrangedFrom, !arrangements.isEmpty {
-            guard arranges(s, from: base, opId: op.opId) else { return }
+            guard arranges(s, from: base, opId: op.opId, device: op.device) else { return }
         }
         sequence = s
         sequenceWasExplicit = true
         arrangements.append(s)
         arrangementIds.append(op.opId)
+        arrangementDevices.append(op.device)
         if !openCollisions.isEmpty {
             // The other order stands again (Use The Other Order, a revert to
             // it, any line that writes it): its collision ends.
@@ -522,16 +524,25 @@ struct ParagraphMembership {
     ///   each after its nearest member predecessor in the line, and arranges
     ///   nothing (answers false). An addition never undoes another device's
     ///   move.
-    /// - It rearranged B: it arranges (answers true). If the arrangement
-    ///   standing (S) keeps B's relative order, its writer had seen what
-    ///   stood: every open collision ends. Otherwise S rearranged B too:
-    ///   each open collision ends whose either order B keeps (its writer had
-    ///   seen that order and moved on from it), and the line records an
-    ///   `OrderCollision` holding S, unless the line keeps S's relative
-    ///   order (both made the same move: nothing was replaced).
+    /// - It rearranged B: it arranges (answers true). An open collision ends
+    ///   where B keeps its replaced order (the writer saw that order and
+    ///   moved on from it), or where B keeps S or the collision's standing
+    ///   order and the writer is the replaced order's device (it knew its own order and
+    ///   has now seen the other; fix round 1, C1: a base keeping the standing
+    ///   order says nothing about the replaced one, for the device that wrote
+    ///   the standing order rearranging on has that base too). If the
+    ///   arrangement standing (S) does not keep B, S rearranged B too: the
+    ///   line records an `OrderCollision` holding S, unless the line keeps
+    ///   S's relative order (both made the same move: nothing was replaced),
+    ///   or B is an order this device cannot account for (I1: it keeps no
+    ///   earlier arrangement, so B's own move is held; no note until it
+    ///   lands).
+    /// "Keeps" is judged over the ids both orders hold, so two orders
+    /// sharing at most one id keep each other (M1: a chapter mostly deleted
+    /// on one side ends or suppresses a note about paragraphs gone).
     /// Called only while an arrangement stands: with none, the line has
     /// nothing to keep and arranges.
-    private mutating func arranges(_ line: [String], from base: [String], opId: String) -> Bool {
+    private mutating func arranges(_ line: [String], from base: [String], opId: String, device: String) -> Bool {
         let orders = self.orders
         let kept = orders.compare(line, base, places: true)
         if kept.keeps {
@@ -539,16 +550,38 @@ struct ParagraphMembership {
             return false
         }
         let standing = arrangements.last!
-        if orders.compare(standing, base).keeps {
-            openCollisions.removeAll()
-            return true
+        let sawStanding = orders.compare(standing, base).keeps
+        openCollisions.removeAll {
+            orders.compare($0.other, base).keeps
+                || ($0.collision.replacedDevice == device
+                    && (sawStanding || orders.compare($0.standing, base).keeps))
         }
-        openCollisions.removeAll { orders.compare($0.other, base).keeps || orders.compare($0.standing, base).keeps }
-        if !orders.compare(standing, line).keeps {
+        if !sawStanding, !orders.compare(standing, line).keeps,
+           accountsFor(base, orders) {
             openCollisions.append((OrderCollision(otherOrder: originals(standing), replaced: arrangementIds.last!,
-                                                  replacedBy: opId), standing, line))
+                                                  replacedDevice: arrangementDevices.last!, replacedBy: opId),
+                                   standing, line))
         }
         return true
+    }
+
+    /// **Whether a base is an order this device could have seen** (fix
+    /// round 1, I1): it keeps some counted arrangement before the one
+    /// standing. A page keeps the order of the arrangement that stood under
+    /// it (placed paragraphs only hang between its ids), so a base from no
+    /// handed arrangement is a page whose own move is held. Newest first,
+    /// at most 64 arrangements back; past that, yes (err toward telling: a
+    /// device apart for more than 64 of the other's rearrangements).
+    private func accountsFor(_ base: [String], _ orders: OrderComparer) -> Bool {
+        var k = arrangements.count - 2
+        var looked = 0
+        while k >= 0 {
+            if looked == 64 { return true }
+            if orders.compare(arrangements[k], base).keeps { return true }
+            k -= 1
+            looked += 1
+        }
+        return false
     }
 
     private var orders: OrderComparer { OrderComparer(alias: alias, aliasTouched: aliasTouched, cost: cost) }

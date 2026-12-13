@@ -1018,7 +1018,12 @@ final class ReMintAliasTests: XCTestCase {
             if name != "all-old" { XCTAssertGreaterThan(cost.alignSize, 0, "premise: \(name) aligned") }
             // Reading orders with an `arrangedFrom` (plan 2a Task 4): each
             // order line, its base and the arrangement standing once, each
-            // id a placing line places once.
+            // id a placing line places once. The factor assumes the standing
+            // arrangement and each open collision's two orders are about a
+            // line's length (a chapter) and that open collisions stay few
+            // (`ArrangementFoldTests.test_openCollisionsStayAtMostOnePerDevice`);
+            // this log collides nowhere, so a colliding line's look-back
+            // (`accountsFor`, at most 64 comparisons) is not in it.
             let orderEntries = log.reduce(0) { $0 + ($1.sequence?.count ?? 0) + ($1.arrangedFrom?.count ?? 0) }
             XCTAssertLessThanOrEqual(cost.orderSteps, 4 * orderEntries, name)
         }

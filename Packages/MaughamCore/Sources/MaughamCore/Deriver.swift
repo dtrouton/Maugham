@@ -101,20 +101,25 @@ public struct AbsorbedVersion: Equatable, Sendable {
 /// guessed, design part 6; plan 2a Task 4; D5): a rule-5 order line
 /// rearranged the order it was arranged from (`Op.arrangedFrom`) while the
 /// arrangement standing when it folded had rearranged that order too. The
-/// newer stands; this holds the one it replaced, until a later rearrangement
-/// whose writer had seen either order, or the other order standing again,
-/// ends it. Derived by the fold; never written.
+/// newer stands; this holds the one it replaced, until the replaced order's
+/// device rearranges from the order standing, any device rearranges from the
+/// replaced order, or the replaced order stands again. Derived by the fold;
+/// never written.
 public struct OrderCollision: Equatable, Sendable {
     /// The arrangement replaced, as written, read through the aliases.
     public let otherOrder: [String]
     /// The opId of the line that wrote the arrangement replaced.
     public let replaced: String
+    /// The device that wrote it (`Op.device`): only its own later
+    /// rearrangement from the order standing says it saw both.
+    public let replacedDevice: String
     /// The opId of the line whose arrangement replaced it.
     public let replacedBy: String
 
-    public init(otherOrder: [String], replaced: String, replacedBy: String) {
+    public init(otherOrder: [String], replaced: String, replacedDevice: String, replacedBy: String) {
         self.otherOrder = otherOrder
         self.replaced = replaced
+        self.replacedDevice = replacedDevice
         self.replacedBy = replacedBy
     }
 }
