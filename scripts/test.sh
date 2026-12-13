@@ -296,6 +296,9 @@ case "$MODE" in
       if [[ "$cls" == */* ]]; then ONLY_ARGS+=("-only-testing:$cls"); else ONLY_ARGS+=("-only-testing:MaughamTests/$cls"); fi
     done
     echo "▸ Mac scheme, only: $*"
+    # The classes run by themselves: a suite with a wall-clock budget "alone"
+    # asserts it only here (ToldNotSilentPropertyTests, MAUGHAM_ONLY_RUN).
+    export TEST_RUNNER_MAUGHAM_ONLY_RUN=1
     # shellcheck disable=SC2086
     run_cmd xcodebuild -project Maugham.xcodeproj -scheme Maugham test \
       CODE_SIGNING_ALLOWED=NO $TIMEOUTS "${ONLY_ARGS[@]}"
