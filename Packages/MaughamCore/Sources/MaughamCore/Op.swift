@@ -31,13 +31,64 @@ public struct Op: Codable, Equatable, Sendable {
     /// newer than the paragraph's latest restore. Nil on every other op, and
     /// then absent from the line.
     public let restored: [String]?
+    /// A paragraph this rule-5 line cut in two: the first half keeps `from`'s
+    /// id and `into` is the id the second half was minted under. Nil on every
+    /// other line, and then absent from the line.
+    public let splits: [SplitRecord]?
+    /// Paragraph ids whose copy on this rule-5 line is a guess (the fold fell
+    /// back to matching by words, not by a recorded edit). Nil on every other
+    /// line, and then absent from the line.
+    public let guessed: [String]?
+    /// The paragraph ids, in order, a rule-5 line's `sequence` was arranged
+    /// from (the order the writer saw). Nil on every other line, and then
+    /// absent from the line.
+    public let arrangedFrom: [String]?
+    /// Paragraphs whose words the writer vouched for at open, each with the
+    /// witness change that covers it. Nil on every other line, and then absent
+    /// from the line.
+    public let vouched: [Vouch]?
 
     /// The value `orderRule` carries on a line this build writes. Every
     /// non-nil value is a step-2 line to the fold; 3 adds that its changes'
     /// `prior` is the text the writer saw (`toldOrderRule`); 4 adds that a
     /// re-mint written under it is matched by its words alone
-    /// (`wordsOnlyReMintRule`).
-    public static let currentOrderRule = 4
+    /// (`wordsOnlyReMintRule`); 5 adds that the line may carry the records
+    /// (`recordedOrderRule`).
+    public static let currentOrderRule = 5
+
+    /// The first `orderRule` whose lines may carry the records: a removal's
+    /// `into` and `guess`, and a line's `splits`, `guessed`, `arranged_from`
+    /// and `vouched`. A field is written only by a line at this rule or later
+    /// and read only on one.
+    public static let recordedOrderRule = 5
+
+    /// A split: `from` was cut in two and `into` is the new second half.
+    public struct SplitRecord: Codable, Equatable, Sendable {
+        public let from: String
+        public let into: String
+
+        public init(from: String, into: String) {
+            self.from = from
+            self.into = into
+        }
+    }
+
+    /// A vouch: the writer vouched for `paragraphId`'s words; `witness` is the
+    /// opId of the change that covers it.
+    public struct Vouch: Codable, Equatable, Sendable {
+        public let paragraphId: String
+        public let witness: String
+
+        enum CodingKeys: String, CodingKey {
+            case paragraphId = "paragraph_id"
+            case witness
+        }
+
+        public init(paragraphId: String, witness: String) {
+            self.paragraphId = paragraphId
+            self.witness = witness
+        }
+    }
 
     /// The first `orderRule` under which a re-mint (a later `.bootstrap`) is
     /// matched to the original by its words alone, never by position,
@@ -64,20 +115,34 @@ public struct Op: Codable, Equatable, Sendable {
         /// true (nil otherwise), so every other line's bytes, and what its
         /// chain and seal cover, are as they were.
         public let exact: Bool?
+        /// A join: the paragraph this one's words were joined into (rule 5).
+        /// Nil on a plain removal, and then absent from the line.
+        public let into: String?
+        /// The removal is a guess the fold made, not the writer's act (rule
+        /// 5). Written only when true (nil otherwise), as `exact`.
+        public let guess: Bool?
 
         /// The removal means `paragraphId` only.
         public var isExact: Bool { exact == true }
+
+        /// The removal was guessed.
+        public var isGuess: Bool { guess == true }
 
         enum CodingKeys: String, CodingKey {
             case paragraphId = "paragraph_id"
             case witness
             case exact
+            case into
+            case guess
         }
 
-        public init(paragraphId: String, witness: String, exact: Bool = false) {
+        public init(paragraphId: String, witness: String, exact: Bool = false,
+                    into: String? = nil, guess: Bool = false) {
             self.paragraphId = paragraphId
             self.witness = witness
             self.exact = exact ? true : nil
+            self.into = into
+            self.guess = guess ? true : nil
         }
     }
 
@@ -298,7 +363,8 @@ public struct Op: Codable, Equatable, Sendable {
         case docId = "doc_id"
         case at, device, session, kind, changes, sequence, provenance, figure, removed
         case orderRule = "order_rule"
-        case created, restored
+        case created, restored, splits, guessed, vouched
+        case arrangedFrom = "arranged_from"
     }
 
     public init(
@@ -307,7 +373,9 @@ public struct Op: Codable, Equatable, Sendable {
         sequence: [String]? = nil, provenance: Provenance? = nil,
         figure: FigureOpPayload? = nil,
         removed: [Removal]? = nil, orderRule: Int? = nil,
-        created: [String]? = nil, restored: [String]? = nil
+        created: [String]? = nil, restored: [String]? = nil,
+        splits: [SplitRecord]? = nil, guessed: [String]? = nil,
+        arrangedFrom: [String]? = nil, vouched: [Vouch]? = nil
     ) {
         self.opId = opId
         self.docId = docId
@@ -323,6 +391,10 @@ public struct Op: Codable, Equatable, Sendable {
         self.orderRule = orderRule
         self.created = created
         self.restored = restored
+        self.splits = splits
+        self.guessed = guessed
+        self.arrangedFrom = arrangedFrom
+        self.vouched = vouched
     }
 
     /// Returns a copy of this op with `opId` replaced. All other fields are
@@ -338,14 +410,18 @@ public struct Op: Codable, Equatable, Sendable {
     private func copy(
         opId newOpId: String? = nil, sequence newSequence: [String]?? = nil,
         removed newRemoved: [Removal]?? = nil, orderRule newOrderRule: Int?? = nil,
-        created newCreated: [String]?? = nil, restored newRestored: [String]?? = nil
+        created newCreated: [String]?? = nil, restored newRestored: [String]?? = nil,
+        splits newSplits: [SplitRecord]?? = nil, guessed newGuessed: [String]?? = nil,
+        arrangedFrom newArrangedFrom: [String]?? = nil, vouched newVouched: [Vouch]?? = nil
     ) -> Op {
         Op(
             opId: newOpId ?? opId, docId: docId, at: at, device: device,
             session: session, kind: kind, changes: changes,
             sequence: newSequence ?? sequence, provenance: provenance, figure: figure,
             removed: newRemoved ?? removed, orderRule: newOrderRule ?? orderRule,
-            created: newCreated ?? created, restored: newRestored ?? restored)
+            created: newCreated ?? created, restored: newRestored ?? restored,
+            splits: newSplits ?? splits, guessed: newGuessed ?? guessed,
+            arrangedFrom: newArrangedFrom ?? arrangedFrom, vouched: newVouched ?? vouched)
     }
 
     /// **This line as a step-2 build writes it** (issue #162, spec
@@ -359,7 +435,9 @@ public struct Op: Codable, Equatable, Sendable {
     /// The one place a Mac writer marks a line, so a writer cannot set the
     /// marker and forget a field, or copy a line and drop one.
     public func markedStepTwo(
-        removed: [Removal] = [], created: [String] = [], restored: [String] = []
+        removed: [Removal] = [], created: [String] = [], restored: [String] = [],
+        splits: [SplitRecord] = [], guessed: [String] = [],
+        arrangedFrom: [String] = [], vouched: [Vouch] = []
     ) -> Op {
         guard Deriver.appliesToManuscript(kind) else { return self }
         func merged<T>(_ old: [T]?, _ new: [T]) -> [T]? {
@@ -370,7 +448,11 @@ public struct Op: Codable, Equatable, Sendable {
             removed: .some(merged(self.removed, removed)),
             orderRule: .some(Op.currentOrderRule),
             created: .some(merged(self.created, created)),
-            restored: .some(merged(self.restored, restored)))
+            restored: .some(merged(self.restored, restored)),
+            splits: .some(merged(self.splits, splits)),
+            guessed: .some(merged(self.guessed, guessed)),
+            arrangedFrom: .some(merged(self.arrangedFrom, arrangedFrom)),
+            vouched: .some(merged(self.vouched, vouched)))
     }
 
     /// A copy of this line with `sequence` replaced, every other field kept.

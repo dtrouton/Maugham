@@ -49,7 +49,7 @@ final class ReplacedVersionTests: XCTestCase {
     /// words-only re-mint rule, is still a told-rule line: `>= toldOrderRule`).
     func test_theToldRuleHoldsUnderTheCurrentRule() {
         XCTAssertEqual(Op.toldOrderRule, 3)
-        XCTAssertEqual(Op.currentOrderRule, 4)
+        XCTAssertEqual(Op.currentOrderRule, 5)
         XCTAssertGreaterThanOrEqual(Op.currentOrderRule, Op.toldOrderRule)
     }
 

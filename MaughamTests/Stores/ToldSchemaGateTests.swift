@@ -4,7 +4,7 @@ import MaughamCore
 
 /// **The Mac raises a book to this build's number when it opens it, and
 /// keeps it raised** (told-not-silent plan 4, Task 2, for 11; plan 5 Task 3,
-/// R-A, for 12).
+/// R-A, for 12; recorded-not-guessed plan 2a, for 13).
 ///
 /// An older build does not know order rule 3 (at 10) or words-only re-mint
 /// matching under order rule 4 (at 11), so it must refuse a book whose log
@@ -27,10 +27,13 @@ final class ToldSchemaGateTests: XCTestCase {
 
     /// The number this build raises a book to (`currentSchemaVersion`),
     /// written out for the same reason.
-    private let thisBuilds = 12
+    private let thisBuilds = 13
 
     /// The number a told-rule build without words-only matching wrote.
     private let beforeWordsOnly = 11
+
+    /// The number a words-only build (before the records, order rule 5) wrote.
+    private let beforeRecords = 12
 
     private var projectURL: URL!
 
@@ -202,7 +205,7 @@ final class ToldSchemaGateTests: XCTestCase {
         let session = try await ProjectSession.open(url: projectURL)
         let bytes = try Data(contentsOf: manifestURL)
 
-        for ceiling in [beforeTheTold, beforeWordsOnly] {
+        for ceiling in [beforeTheTold, beforeWordsOnly, beforeRecords] {
             XCTAssertThrowsError(try ProjectManifest.decodeGuardingSchema(bytes, ceiling: ceiling)) {
                 XCTAssertEqual($0 as? ProjectManifest.SchemaTooNewError,
                                .init(found: thisBuilds, supported: ceiling))
@@ -211,10 +214,10 @@ final class ToldSchemaGateTests: XCTestCase {
         await session.close()
     }
 
-    /// Plan 5, R-A: a book a told-rule build (11) left is raised to 12 at
+    /// Plan 5, R-A: a book a told-rule build (11) left is raised to this build's number at
     /// open, and only the number changes; the phone's told rule still holds
     /// there (`holdsTheToldRule` asks for 11).
-    func test_openingABookAtElevenRaisesItToTwelve() async throws {
+    func test_openingABookAtElevenRaisesItToThisBuildsNumber() async throws {
         try await settleTheBook()
         try writeManifestSchema(beforeWordsOnly)
         let before = try manifestOnDisk()
@@ -230,7 +233,27 @@ final class ToldSchemaGateTests: XCTestCase {
         await session.close()
     }
 
+    /// Recorded-not-guessed plan 2a: a book a words-only build (12) left is
+    /// raised to 13 at open, by the open and not by content; only the number
+    /// changes. An old build with the book already open is the inherited limit.
+    func test_openingABookAtTwelveRaisesItToThirteen() async throws {
+        try await settleTheBook()
+        try writeManifestSchema(beforeRecords)
+        let before = try manifestOnDisk()
+
+        let session = try await ProjectSession.open(url: projectURL)
+
+        XCTAssertEqual(numberOnDisk(), 13)
+        var after = try manifestOnDisk()
+        after.schemaVersion = before.schemaVersion
+        XCTAssertEqual(after, before, "only the number changed")
+        XCTAssertEqual(session.projectStore.manifest.schemaVersion, 13)
+        await session.close()
+    }
+
     func test_thisBuildsNumberIsTheCurrentSchema() {
+        XCTAssertEqual(ProjectManifest.currentSchemaVersion, 13, "the literal this suite is written for")
+        XCTAssertEqual(beforeRecords, ProjectManifest.currentSchemaVersion - 1)
         XCTAssertEqual(thisBuilds, ProjectManifest.currentSchemaVersion)
         XCTAssertEqual(beforeWordsOnly, ProjectManifest.toldSchemaVersion)
     }

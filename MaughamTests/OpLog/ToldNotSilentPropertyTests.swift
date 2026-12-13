@@ -1438,12 +1438,13 @@ private struct History {
     /// The repeated line of an edit-anyway book (plan 5 Task 5).
     static func twin(_ seed: UInt64) -> String { "He waited, seed \(seed)." }
 
-    /// B's re-mint is written under order rule 4 (words only, RULING-72),
+    /// B's re-mint is written under order rule 4 or later (words only, RULING-72),
     /// and the copy holds the book's twins as the copied page had them.
     private mutating func checkReMint(_ b: SyncMac, copied: [String]) async throws {
         let ops = try await b.doc.opLog()
         let reMint = ops.last { $0.device == b.device && $0.kind == .bootstrap }
-        XCTAssertEqual(reMint?.orderRule, Op.wordsOnlyReMintRule, "premise: B re-mints under rule 4 (seed \(seed))")
+        XCTAssertGreaterThanOrEqual(reMint?.orderRule ?? 0, Op.wordsOnlyReMintRule,
+                                    "premise: B re-mints under the words-only rule or a later one (seed \(seed))")
         if copied.filter({ $0 == Self.twin(seed) }).count > 1 { happened(.twinsAtCopy) }
     }
 

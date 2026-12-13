@@ -108,6 +108,7 @@ final class PhoneReviewPassReadTests: XCTestCase {
     @MainActor
     func test_aManifestOneSchemaAheadIsRefusedByThePhonesOwnGate() async throws {
         let tooNew = ProjectManifest.currentSchemaVersion + 1
+        XCTAssertEqual(tooNew, 14, "schema 14 is the first a build at 13 cannot read")
         let json = """
         {
           "author" : "Tester",
