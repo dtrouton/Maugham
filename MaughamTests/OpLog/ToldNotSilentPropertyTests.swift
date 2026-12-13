@@ -2202,6 +2202,9 @@ private struct History {
     /// given, so the new paragraph is never marked made. Reduced in the
     /// report of plan 1 Task 10; until it is fixed the crash moment flushes
     /// first in exactly this case, and the count says how often.
+    /// **Remove this predicate (and its count) in the whole-branch fix wave**,
+    /// with the fix that filters `givenText` to manuscript lines; its repro
+    /// is the workspace's `repro-noted-unflushed-crash.swift`.
     private func crashWouldLoseANotedUnflushedParagraph(_ m: Int) -> Bool {
         let doc = rig.macs[m].doc!
         let logged = Set(doc.opLogSnapshot.filter { Deriver.appliesToManuscript($0.kind) }
