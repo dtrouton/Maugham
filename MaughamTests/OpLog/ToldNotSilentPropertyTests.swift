@@ -468,8 +468,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// **Granularity** (m1): a split and a join are single deliveries, so no
     /// sync or crash falls between Return and Return, or Backspace and
     /// Backspace; and no typing-run or caret note is sent, so the door's
-    /// burst memory (and Task 4's parked case) is Core's session generator's
-    /// to cover, not this shape's.
+    /// burst memory (and the broken typing run, I2: `brokenRunThenSplit`) is
+    /// Core's session generator's to cover, not this shape's.
     func test_doorActs_keepEveryNoteOnItsParagraph() async throws {
         let r = try await run(.doorActs, histories: Self.doorHistories)
         assertCovered(r, [.doorTyped, .doorAdded, .doorDeleted, .undoneDeletion, .undoneDeletionAcrossAFlush,
@@ -477,7 +477,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                           .checkpointReverted, .revertBroughtBack, .revertRemoved, .restored,
                           .sharedHistory, .editedByBoth, .identicalCrossing, .revertAfterAMerge, .revertUndone,
                           .staleMirrorReopen, .staleMirrorKeptAMove, .staleMirrorKeptADeletion,
-                          .staleMirrorAfterARestore, .staleMirrorAfterAReturn, .revertOverUnseenWords])
+                          .staleMirrorAfterARestore, .staleMirrorAfterAReturn, .revertOverUnseenWords,
+                          .revertUndoneOnBothMacs])
         for act in Self.doorActNames {
             for moment in Self.doorMoments {
                 XCTAssertGreaterThan(r.doorCoverage["\(act)/\(moment)", default: 0], 0,
@@ -1071,6 +1072,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Mac had not seen, both Macs then showing the note that holds them
         /// (`revertOverUnseenWords`).
         case revertOverUnseenWords
+        /// Its ⌘Z, exchanged: both Macs show the words the reverting Mac
+        /// saw and keep the unseen ones in the note (fix round N3).
+        case revertUndoneOnBothMacs
     }
 
     /// `doorActs`' six acts and three moments: each pair is asserted to have
@@ -2567,15 +2571,27 @@ private struct History {
         happened(.revertUndone)
         script.append("\(macA.device) presses ⌘Z")
         acts += 1
+        // The ⌘Z reaches `b` too (fix round N3): after an exchange both
+        // Macs show the words `a` saw, and both still hold `b`'s unseen
+        // words in the note; `b`'s page and a cold read of it are checked
+        // as `a`'s are.
+        try await exchange(a, b)
+        coldRead(macB, "⌘Z of a revert over unseen words, on the other Mac", into: &revertMismatches)
         let seen = before.first { $0.id == target.id }?.text
-        let shows = macA.page().first { $0.id == target.id }?.text
-        let stillNoted = ToldNotSilentPropertyTests.replacedOnly(macA.doc.maughamNotes()).contains {
-            $0.paragraphId == target.id && $0.replacedText == unseen
+        var undoneOnBoth = 0
+        for mac in [macA, macB] {
+            let shows = mac.page().first { $0.id == target.id }?.text
+            let stillNoted = ToldNotSilentPropertyTests.replacedOnly(mac.doc.maughamNotes()).contains {
+                $0.paragraphId == target.id && $0.replacedText == unseen
+            }
+            if shows != seen || !stillNoted {
+                revertMismatches.append("⌘Z of a revert over unseen words on \(mac.device): \(target.id) shows "
+                    + "\(shows.debugDescription) (want \(seen.debugDescription)), \(unseen.debugDescription) noted: \(stillNoted)")
+            } else {
+                undoneOnBoth += 1
+            }
         }
-        if shows != seen || !stillNoted {
-            revertMismatches.append("⌘Z of a revert over unseen words on \(macA.device): \(target.id) shows "
-                + "\(shows.debugDescription) (want \(seen.debugDescription)), \(unseen.debugDescription) noted: \(stillNoted)")
-        }
+        if undoneOnBoth == 2 { happened(.revertUndoneOnBothMacs) }
     }
 
     /// **Two identical edits crossing** (fix round 1, I1; the silent
