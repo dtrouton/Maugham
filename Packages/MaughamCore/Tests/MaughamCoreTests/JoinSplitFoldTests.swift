@@ -345,6 +345,46 @@ final class JoinSplitFoldTests: XCTestCase {
         XCTAssertEqual(state.absorbedVersions.map(\.otherText), ["Rain, again."])
     }
 
+    func test_aWitnessOfAJoinWhoseSurvivorIsNotOnThePageIsNotOnThePage() {
+        // B types "Rain." to "Rain, B." (2), mints "Snow." (3) and joins
+        // "Rain, B." into it (4); A, unseen, joins "Rain." into "It was
+        // late." (5, newer). Where B's "Snow." has arrived, "Rain, B." is on
+        // the page in it. On a device whose fold lacks line 3 (rule 2a: the
+        // survivor's creation untrusted), "Rain, B." is on no page: it waits
+        // on "It was late. Rain." (I3).
+        let edit = line(2, device: "mac-b", changes: [("qqqq", "Rain.", "Rain, B.")])
+        let snow = line(3, device: "mac-b", changes: [("tttt", nil, "Snow.")], seq: ["pppp", "qqqq", "tttt", "rrrr"],
+                        created: ["tttt"])
+        let bJoin = line(4, device: "mac-b", changes: [("tttt", "Snow.", "Rain, B. Snow.")],
+                         seq: ["pppp", "tttt", "rrrr"], removed: [join("qqqq", into: "tttt", witness: 2)])
+        let full = everyOrder([mint(), edit, snow, bJoin, joinRainIntoLate(5)])
+        XCTAssertEqual(full.paragraphs["tttt"], "Rain, B. Snow.")
+        XCTAssertEqual(full.absorbedVersions, [], "B's words are on the page")
+
+        let subset = everyOrder([mint(), edit, bJoin, joinRainIntoLate(5)])
+        XCTAssertNil(subset.paragraphs["tttt"], "premise: the survivor's creation has not arrived")
+        XCTAssertEqual(subset.absorbedVersions.map(\.otherText), ["Rain, B."], "on no page: it waits")
+
+        // The ruling's arm reads the same set: A then deletes "It was late.
+        // Rain." having seen only its own words. On the subset, "Rain, B."
+        // was held, so it stands again; never taken with A's survivor.
+        let gone = line(6, seq: ["rrrr"], removed: [Op.Removal(paragraphId: "pppp", witness: u(5))])
+        let removed = everyOrder([mint(), edit, bJoin, joinRainIntoLate(5), gone])
+        XCTAssertEqual(render(removed), ["Rain, B.", "Morning came."])
+    }
+
+    func test_aHeldParagraphIsAbsentAsJoinedNotRemoved() {
+        // Its words wait on the survivor; nobody deleted it (review M2).
+        let held = Deriver.absences(ops: [mint(), joinRainIntoLate(2), unseenRainEdit(3)])
+        XCTAssertEqual(held.map(\.id), ["qqqq"])
+        XCTAssertEqual(held.map(\.absence), [.joined])
+        XCTAssertEqual(Deriver.departedOrOutOfPlay(ops: [mint(), joinRainIntoLate(2), unseenRainEdit(3)]), [],
+                       "the safety net still judges it as a removal")
+        let gone = Deriver.absences(ops: [mint(), line(2, seq: ["pppp", "rrrr"],
+                                                       removed: [Op.Removal(paragraphId: "qqqq", witness: u(1))])])
+        XCTAssertEqual(gone.map(\.absence), [.removed])
+    }
+
     // MARK: - Chains, two joins, cycles, re-mints
 
     func test_aChainOfJoinsResolves() {
@@ -378,22 +418,68 @@ final class JoinSplitFoldTests: XCTestCase {
         }
     }
 
-    func test_twoJoinsIntoEachOtherKeepBothParagraphs() {
+    func test_twoJoinsIntoEachOther_theNewestHolds() {
         // A joins "Rain." into "It was late."; B (its order had them the
-        // other way round) joins "It was late." into "Rain.". Each join's
-        // survivor is the other's absorbed paragraph: neither holds, both stand.
-        let b = line(3, device: "mac-b", changes: [("qqqq", "Rain.", "Rain. It was late.")],
-                     seq: ["qqqq", "rrrr"], removed: [join("pppp", into: "qqqq", witness: 1)])
-        let state = everyOrder([mint(), joinRainIntoLate(2), b])
-        XCTAssertEqual(state.paragraphs, ["pppp": "It was late. Rain.", "qqqq": "Rain. It was late.",
-                                          "rrrr": "Morning came."],
-                       "each Mac's words once, in the two paragraphs themselves")
-        XCTAssertEqual(Set(state.sequence), ["pppp", "qqqq", "rrrr"])
-        XCTAssertEqual(state.sequence.count, 3)
-        XCTAssertEqual(state.replaced, [])
-        XCTAssertEqual(state.absorbedVersions, [], "nothing held: no third copy in a note")
-        XCTAssertEqual(state.homes.home(of: "pppp"), "pppp")
-        XCTAssertEqual(state.homes.home(of: "qqqq"), "qqqq")
+        // other way round) joins "It was late." into "Rain.". The older join
+        // is cut (the lead's ruling, I2): the newest holds, and the other
+        // Mac's joined paragraph waits on the standing one. Every sentence
+        // once on the page; nothing lost.
+        for (aAt, bAt) in [(2, 3), (3, 2)] {
+            let a = joinRainIntoLate(aAt)
+            let b = line(bAt, device: "mac-b", changes: [("qqqq", "Rain.", "Rain. It was late.")],
+                         seq: ["qqqq", "rrrr"], removed: [join("pppp", into: "qqqq", witness: 1)])
+            let state = everyOrder([mint(), a, b])
+            if bAt > aAt {
+                XCTAssertEqual(render(state), ["Rain. It was late.", "Morning came."], "each sentence once")
+                XCTAssertEqual(state.absorbedVersions, [
+                    AbsorbedVersion(survivor: "qqqq", absorbed: "pppp", otherText: "It was late. Rain.",
+                                    joinedText: "It was late.", join: u(bAt), other: u(aAt))
+                ], "A's joined paragraph waits on the one that stands")
+                XCTAssertEqual(state.homes.home(of: "pppp"), "qqqq")
+                XCTAssertEqual(state.homes.home(of: "qqqq"), "qqqq")
+            } else {
+                XCTAssertEqual(render(state), ["It was late. Rain.", "Morning came."], "each sentence once")
+                XCTAssertEqual(state.absorbedVersions, [
+                    AbsorbedVersion(survivor: "pppp", absorbed: "qqqq", otherText: "Rain. It was late.",
+                                    joinedText: "Rain.", join: u(aAt), other: u(bAt))
+                ])
+                XCTAssertEqual(state.homes.home(of: "qqqq"), "pppp")
+                XCTAssertEqual(state.homes.home(of: "pppp"), "pppp")
+            }
+            XCTAssertEqual(state.replaced, [])
+        }
+    }
+
+    func test_threeJoinsInARing_theOldestIsCut() {
+        // Three Macs, none seeing the others: "Rain." into "It was late.",
+        // "Morning came." into "Rain.", "It was late." into "Morning came.".
+        // Whichever join is oldest is cut; the paragraph it would have taken
+        // stands, the other two wait on it, and no sentence shows twice.
+        let joins: [(absorbed: String, survivor: String, next: String)] = [
+            ("qqqq", "pppp", "It was late. Rain."),
+            ("rrrr", "qqqq", "Rain. Morning came."),
+            ("pppp", "rrrr", "Morning came. It was late.")
+        ]
+        let words = ["pppp": "It was late.", "qqqq": "Rain.", "rrrr": "Morning came."]
+        for oldest in 0..<3 {
+            var ops = [mint()]
+            for k in 0..<3 {
+                let j = joins[(oldest + k) % 3]
+                ops.append(line(2 + k, device: "mac-\(j.survivor)", changes: [(j.survivor, words[j.survivor], j.next)],
+                                seq: [j.survivor], removed: [join(j.absorbed, into: j.survivor, witness: 1)]))
+            }
+            let state = everyOrder(ops)
+            let cut = joins[oldest]
+            XCTAssertEqual(state.sequence, [cut.absorbed], "the oldest join's paragraph stands alone")
+            XCTAssertEqual(state.paragraphs[cut.absorbed], joins.first { $0.survivor == cut.absorbed }!.next)
+            XCTAssertEqual(state.absorbedVersions.count, 2, "the two held paragraphs wait on it")
+            XCTAssertEqual(Set(state.absorbedVersions.map(\.survivor)), [cut.absorbed])
+            for id in ["pppp", "qqqq", "rrrr"] { XCTAssertEqual(state.homes.home(of: id), cut.absorbed) }
+            // Nothing lost: every sentence is on the page or waiting.
+            let kept = render(state) + state.absorbedVersions.map(\.otherText)
+            for w in words.values { XCTAssertTrue(kept.contains { $0.contains(w) }, "\(w) kept") }
+            XCTAssertEqual(render(state).count, 1)
+        }
     }
 
     func test_aJoinOfAReMintCopyMeansItsOriginal() {
@@ -493,6 +579,52 @@ final class JoinSplitFoldTests: XCTestCase {
             XCTAssertEqual(state.replaced.map(\.replacedText),
                            [splitLater ? "It was late. Rain fell hard." : "It was late."])
         }
+    }
+
+    // MARK: - Cost (I4)
+
+    /// A 2,000-link join chain (paragraphs merged from the bottom with
+    /// Backspace) and a 2,000-link split chain (a pasted block broken top
+    /// down) derive in steps linear in the links (`DeriveCost.homeSteps`,
+    /// beside the long-log bound in `ReMintAliasTests`), and a note at the
+    /// top of the split chain finds its words at the bottom.
+    func test_longJoinAndSplitChainsDeriveInLinearSteps() throws {
+        let n = 2_000
+        func id(_ k: Int) -> String { String(format: "c%03x", k) }
+        let names = (0...n).map(id)
+        var joins = [line(1, .bootstrap, changes: names.map { ($0, nil, "w \($0).") }, seq: names, created: names)]
+        // Line 1 + i joins id(n - i + 1) into id(n - i); its witness is the
+        // line that last gave the absorbed paragraph its words.
+        for i in 1...n {
+            let absorbed = n - i + 1, survivor = n - i
+            joins.append(line(1 + i, changes: [(id(survivor), "w \(id(survivor)).", "w \(id(survivor)) +.")],
+                              removed: [join(id(absorbed), into: id(survivor), witness: i == 1 ? 1 : i)]))
+        }
+        let (joined, joinCost) = Deriver.deriveWithSequenceFallbackCounting(ops: joins)
+        XCTAssertEqual(joined.sequence, [id(0)], "premise: the chain holds")
+        XCTAssertEqual(joined.homes.home(of: id(n)), id(0))
+        XCTAssertEqual(joinCost.passes, 1)
+        XCTAssertLessThanOrEqual(joinCost.homeSteps, 8 * n, "join chain")
+
+        var splits = [line(1, .bootstrap, changes: [(id(0), nil, "w0.")], seq: [id(0)], created: [id(0)])]
+        for k in 1...n {
+            let words = k == n ? "Snow at the end." : "w\(k)."
+            splits.append(line(1 + k, changes: [(id(k - 1), "w\(k - 1).", "w\(k - 1)"), (id(k), nil, words)],
+                               created: [id(k)], splits: [Op.SplitRecord(from: id(k - 1), into: id(k))]))
+        }
+        let (split, splitCost) = Deriver.deriveWithSequenceFallbackCounting(ops: splits)
+        XCTAssertEqual(split.sequence.count, n + 1, "premise: every half stands")
+        XCTAssertEqual(splitCost.passes, 1)
+        XCTAssertLessThanOrEqual(splitCost.homeSteps, 8 * n, "split chain")
+
+        let span = SpanAnchor(quote: "Snow at the end", prefix: "", suffix: ".", posHint: 0)
+        let onTop = Op(opId: u(n + 2), docId: "d_test", at: Date(timeIntervalSince1970: 0), device: "mac-a",
+                       session: "s", kind: .claudeComment,
+                       changes: [Op.ParagraphChange(paragraphId: id(0), prior: "w0.", next: "")],
+                       provenance: Op.Provenance(annotationBody: "n", spanQuote: span.quote, spanPrefix: span.prefix,
+                                                 spanSuffix: span.suffix, spanPosHint: span.posHint))
+        let found = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: splits + [onTop]).first)
+        XCTAssertEqual(found.paragraphId, id(n), "the note finds its words at the bottom of the chain")
     }
 
     // MARK: - No rule-5 record: exactly as before

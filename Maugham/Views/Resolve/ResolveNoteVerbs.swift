@@ -531,7 +531,8 @@ struct ResolveNoteVerbs {
         if let accept = error as? AnnotationAcceptError {
             switch accept {
             case .paragraphChangedDuringThePress: return MaughamNoteRow.changedSinceLine
-            case .suggestionAnchorLost, .suggestionChangedSinceApplied: return notAnsweredLine
+            case .suggestionAnchorLost, .suggestionChangedSinceApplied, .suggestionParagraphReshaped:
+                return notAnsweredLine
             }
         }
         guard let error = error as? MaughamNoteError else {

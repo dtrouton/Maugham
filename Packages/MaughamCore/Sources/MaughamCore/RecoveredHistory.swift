@@ -142,7 +142,8 @@ public enum RecoveredHistory {
     }
 
     /// **Returned paragraphs someone deleted having seen their words**
-    /// (step 2 of #162): not lost words, so not orphans. Judged over BOTH op
+    /// (step 2 of #162), or a join holds (their words are in its survivor):
+    /// not lost words, so not orphans. Judged over BOTH op
     /// sets: a removal covers a paragraph only when its witness saw the
     /// paragraph's newest words, so words in the returned file the deleter
     /// never saw uncover it (RULING-68). With the file moved they bring it
@@ -154,7 +155,7 @@ public enum RecoveredHistory {
     /// over-reporting words is the safe side (fix round 1, I2).
     private static func removedOverBoth(_ current: [Op], _ returned: [Op], _ both: [Op]?) -> Set<String> {
         Set(Deriver.absences(ops: both ?? union(current, returned))
-            .filter { $0.absence == .removed }.map(\.id))
+            .filter { $0.absence == .removed || $0.absence == .joined }.map(\.id))
     }
 
     /// Local opId-keyed union of the two op sets, deduped first-occurrence-

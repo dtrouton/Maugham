@@ -109,6 +109,10 @@ struct AnnotationWriter: Sendable {
         /// and its paragraph has changed since: the Mac's
         /// `suggestionChangedSinceApplied`, from the same Core plan.
         case suggestionChangedSinceApplied(annotationId: String)
+        /// `makeAccept` was refused because the suggestion's paragraph was
+        /// joined, split or guessed away since it was made: the Mac's
+        /// `suggestionParagraphReshaped`, from the same Core plan (C1).
+        case suggestionParagraphReshaped(annotationId: String, why: SuggestionSplice.Reshaped)
         /// `makeAccept` was given merged ops in which this annotation's latest
         /// withdraw/reopen op is a WITHDRAW: the writer deleted it (possibly on
         /// another device) and a stale view must not splice its text anyway
@@ -220,11 +224,18 @@ struct AnnotationWriter: Sendable {
             // at all has nothing to judge by, and falls back as before.
             var writeId = pid
             let current: String
+            // The paragraph the note was LEFT on (its creation line's), for
+            // the reshaped rule (C1): `annotation.paragraphId` is where it
+            // stands now, its home or a half.
+            var anchored = pid
+            var homes = ParagraphHomes.none
             if let loaded {
                 let state = Deriver.deriveWithSequenceFallback(ops: loaded.ops)
+                homes = state.homes
+                anchored = loaded.ops.first { $0.opId == annotation.id }?.changes.first?.paragraphId ?? pid
                 if state.sequence.isEmpty && state.paragraphs.isEmpty {
                     current = annotation.priorText ?? ""
-                } else if let target = SuggestionSplice.acceptTarget(paragraphId: pid, in: state) {
+                } else if let target = SuggestionSplice.acceptTarget(paragraphId: pid, span: annotation.span, in: state) {
                     writeId = target.id
                     current = target.text
                 } else {
@@ -243,10 +254,10 @@ struct AnnotationWriter: Sendable {
             // `.nothingLoaded` (no ops) leaves only the hand-typed arm.
             let history = loaded ?? .nothingLoaded
             switch SuggestionSplice.planAccept(
-                annotationId: annotation.id, paragraphId: writeId, suggestion: bare,
+                annotationId: annotation.id, anchoredOn: anchored, paragraphId: writeId, suggestion: bare,
                 span: annotation.span,
                 paragraph: current, ops: history.ops,
-                amendments: history.amendments) {
+                amendments: history.amendments, homes: homes) {
             case .statusOnly:
                 changes = []
             case .splice(let next):
@@ -257,6 +268,8 @@ struct AnnotationWriter: Sendable {
                 throw WriteError.suggestionAnchorLost(annotationId: annotation.id)
             case .changedSinceApplied:
                 throw WriteError.suggestionChangedSinceApplied(annotationId: annotation.id)
+            case .reshaped(let why):
+                throw WriteError.suggestionParagraphReshaped(annotationId: annotation.id, why: why)
             }
         } else {
             // comment/query/craftNote: nothing to materialize.
@@ -703,6 +716,8 @@ extension AnnotationWriter.WriteError: LocalizedError {
             return "The passage this suggestion would replace is no longer in the paragraph. The suggestion stays open — ask Claude for a fresh one."
         case .suggestionChangedSinceApplied:
             return SuggestionSplice.changedSinceAppliedSentence
+        case .suggestionParagraphReshaped(_, let why):
+            return SuggestionSplice.reshapedSentence(why)
         case .annotationWithdrawn:
             return "You deleted this suggestion on another device, so it can no longer be applied."
         case .acceptsInTheTable:

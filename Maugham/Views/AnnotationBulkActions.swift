@@ -221,12 +221,16 @@ enum AnnotationBulkActions {
         /// paragraph has changed since. Counted apart: a fresh suggestion is
         /// not the recourse.
         var changedSinceApplied: [String] = []
+        /// Accepts refused because the suggestion's paragraph was joined,
+        /// split or guessed away since it was made (C1). The recourse is the
+        /// writer's own hand.
+        var reshaped: [String] = []
         /// Anything else that threw. Logged individually; counted here so the
         /// notice can say the run was incomplete rather than implying success.
         var failed: [String] = []
 
         var attempted: Int {
-            succeeded.count + anchorLost.count + changedSinceApplied.count + failed.count
+            succeeded.count + anchorLost.count + changedSinceApplied.count + reshaped.count + failed.count
         }
 
         /// ONE summary for the whole batch, or nil when everything landed. A
@@ -234,7 +238,8 @@ enum AnnotationBulkActions {
         /// making it ordinary; no notice at all would be the M5-AN-050 silence
         /// back again, forty notes at a time.
         var notice: String? {
-            guard !anchorLost.isEmpty || !changedSinceApplied.isEmpty || !failed.isEmpty else { return nil }
+            guard !anchorLost.isEmpty || !changedSinceApplied.isEmpty || !reshaped.isEmpty || !failed.isEmpty
+            else { return nil }
             var parts = ["\(succeeded.count) of \(attempted) \(verb.pastTense)."]
             if anchorLost.count == 1 {
                 parts.append(
@@ -260,6 +265,16 @@ enum AnnotationBulkActions {
                     "\(changedSinceApplied.count) suggestions were applied once "
                     + "and their paragraphs have changed since, so they weren’t "
                     + "applied again.")
+            }
+            if reshaped.count == 1 {
+                parts.append(
+                    "One suggestion wasn’t applied — its paragraph was joined, "
+                    + "split or moved since it was made. Make that change by hand.")
+            } else if reshaped.count > 1 {
+                parts.append(
+                    "\(reshaped.count) suggestions weren’t applied — their "
+                    + "paragraphs were joined, split or moved since they were "
+                    + "made. Make those changes by hand.")
             }
             if failed.count == 1 {
                 parts.append("One more could not be completed.")
@@ -311,6 +326,8 @@ enum AnnotationBulkActions {
             } catch let error as AnnotationAcceptError
                         where error == .suggestionChangedSinceApplied {
                 outcome.changedSinceApplied.append(id)
+            } catch AnnotationAcceptError.suggestionParagraphReshaped {
+                outcome.reshaped.append(id)
             } catch {
                 documentLog.error("bulk \(verb.pastTense, privacy: .public) failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 outcome.failed.append(id)

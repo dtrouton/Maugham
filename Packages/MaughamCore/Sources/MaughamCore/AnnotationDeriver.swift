@@ -171,20 +171,23 @@ public enum AnnotationDeriver {
             }
             var resolvedSpanRange: Range<Int>?
             var movedToHalf = false
-            if let span, let pid = paragraphId {
+            var halfWasJoined = false
+            if let span, let pid = paragraphId, let anchored {
                 resolvedSpanRange = resolveSpan(span, in: pid)
                 // **A span note follows its words to a split half** (design
-                // part 4): where its span no longer resolves in its paragraph
-                // but resolves in exactly one half split off it, it stands
-                // there. In none or several, it stays.
+                // part 4; I1): where its span no longer resolves in its home
+                // but resolves in exactly one half split off the paragraph it
+                // was left on or off its home (each half read through its own
+                // home), it stands there. In none or several, it stays.
                 if resolvedSpanRange == nil {
-                    let found = homes.splitHalves(of: pid).compactMap { half in
-                        resolveSpan(span, in: half).map { (half, $0) }
+                    let found = homes.halfMoves(of: anchored).compactMap { half in
+                        resolveSpan(span, in: half.id).map { (half, $0) }
                     }
                     if found.count == 1 {
-                        paragraphId = found[0].0
+                        paragraphId = found[0].0.id
                         resolvedSpanRange = found[0].1
                         movedToHalf = true
+                        halfWasJoined = found[0].0.joined
                     }
                 }
             }
@@ -207,14 +210,17 @@ public enum AnnotationDeriver {
             }()
             let figureIsStale = (figureResolution == .orphaned)
             let figureIsWaiting = (figureResolution == .waiting)
-            // The first reason that holds: a join, a split, a guess, then the
-            // words' change (the one reason before the records). A guess
+            // The first reason that holds: a move to a half, a join, a
+            // guess, then the words' change (the one reason before the
+            // records). A guess
             // holds until the note is answered: its latest honoured lifecycle
             // line (an accept, a rejection, an archive, a stet, a reopen, a
             // revert) sorts after the guessing line (plan 2a Task 3).
             let staleReason: Annotation.StaleReason? = {
+                // A note that followed its words to a half: a split, or a
+                // join where one stands on the way to that half (I1).
+                if movedToHalf { return halfWasJoined ? .joined : .split }
                 if homeCause == .joined { return .joined }
-                if movedToHalf { return .split }
                 if let guess = anchored.flatMap({ homes.guess(of: $0, noteCreatedBy: op.opId) }),
                    !(lifecycle.map { $0.opId > guess } ?? false) {
                     return .guessed

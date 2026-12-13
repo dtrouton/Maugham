@@ -241,7 +241,7 @@ enum RewindImpact {
         // as the accept resolved it); nil where it is not in that text.
         func resolved(_ s: (pid: String, bare: String, span: SpanAnchor?),
                       in side: Deriver.DerivedState) -> (id: String, holds: Bool)? {
-            SuggestionSplice.acceptTarget(paragraphId: s.pid, in: side).map {
+            SuggestionSplice.acceptTarget(paragraphId: s.pid, span: s.span, in: side).map {
                 ($0.id, SuggestionSplice.stands(suggestion: s.bare, span: s.span, in: $0.text))
             }
         }

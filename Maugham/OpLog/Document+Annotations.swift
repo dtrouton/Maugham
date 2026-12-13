@@ -11,6 +11,12 @@ public enum AnnotationAcceptError: Error, Equatable {
     /// Applied once and its paragraph has changed since
     /// (`SuggestionSplice.AcceptPlan.changedSinceApplied`). Told the same way.
     case suggestionChangedSinceApplied
+    /// The paragraph the suggestion was left on was joined into another,
+    /// split, or taken out by a guess since, and the splice would land
+    /// anywhere but one exact occurrence of its span
+    /// (`SuggestionSplice.AcceptPlan.reshaped`, C1). Told with
+    /// `SuggestionSplice.reshapedSentence`.
+    case suggestionParagraphReshaped(SuggestionSplice.Reshaped)
     /// The paragraph the press would write changed while the press saved the
     /// writer's unsaved typing first (`flushBurstNow` waits for a merge in
     /// flight): another device's words arrived that the writer never had on
@@ -600,8 +606,9 @@ extension Document {
             // The paragraph in the text the note means (final review F1, C2):
             // its own id, or the one its re-minted copy folds onto. Gone from
             // the text: refused (RULING-5), never spliced into `orig.prior`.
+            let span = SuggestionSplice.spanAnchor(from: creation.provenance)
             guard let target = SuggestionSplice.acceptTarget(
-                paragraphId: orig.paragraphId, sequence: sequence,
+                paragraphId: orig.paragraphId, span: span, sequence: sequence,
                 paragraphs: paragraphs, homes: homes) else {
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
                 throw AnnotationAcceptError.suggestionAnchorLost
@@ -617,10 +624,13 @@ extension Document {
             // tripwire 19). A status-only accept moves no words, so — like a
             // textless accept — it does not ask the yield-aware `.writeText`
             // question; a splice still does.
+            // A paragraph joined, split or guessed away since the note was
+            // made takes a splice only at one exact occurrence of its span
+            // (C1): the survivor's own words are never replaced.
             switch SuggestionSplice.planAccept(
-                annotationId: id, paragraphId: pid, suggestion: orig.next,
-                span: SuggestionSplice.spanAnchor(from: creation.provenance),
-                paragraph: current, ops: _opLogMirror, amendments: annotationAmendments) {
+                annotationId: id, anchoredOn: orig.paragraphId, paragraphId: pid, suggestion: orig.next,
+                span: span, paragraph: current, ops: _opLogMirror, amendments: annotationAmendments,
+                homes: homes) {
             case .statusOnly:
                 changes = []
             case .splice(let next):
@@ -633,6 +643,9 @@ extension Document {
             case .changedSinceApplied:
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
                 throw AnnotationAcceptError.suggestionChangedSinceApplied
+            case .reshaped(let why):
+                try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
+                throw AnnotationAcceptError.suggestionParagraphReshaped(why)
             }
         case .comment, .query, .craftNote:
             changes = []

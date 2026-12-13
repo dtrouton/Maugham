@@ -139,8 +139,22 @@ public struct ParagraphHomes: Equatable, Sendable {
     /// paragraph it was joined into (an original's id). Only joins that hold
     /// (`ParagraphMembership`); acyclic.
     private let joinedInto: [String: String]
-    /// Each paragraph → the members split off it, at any depth, in page order.
-    private let halves: [String: [String]]
+    /// Each paragraph (an original's id) → the paragraphs a rule-5 split
+    /// cut directly off it (originals' ids), as recorded, whether or not they
+    /// stand now; deduplicated and sorted. Read at any depth only when a note
+    /// asks (`halfMoves(of:)`), so a long chain of splits costs its length
+    /// once per asking note, never its square per derive (I4).
+    private let directHalves: [String: [String]]
+    /// Each paragraph (an original's id) → the newest rule-5 line splitting
+    /// it.
+    private let newestSplit: [String: String]
+    /// Each member → its place in the page's order.
+    private let place: [String: Int]
+    /// Each key of `joinedInto` or `guessedInto` → its home and its cause,
+    /// flattened once at build (path-compressed; I4): `home(of:)` and
+    /// `cause(of:)` are one lookup each.
+    private let flatHome: [String: String]
+    private let flatCause: [String: Cause]
     /// Each paragraph a guessed removal took off the page (an original's id)
     /// → its likely successor (an original's id), only where the successor's
     /// home stands; never a key of `joinedInto`; acyclic with it.
@@ -156,34 +170,123 @@ public struct ParagraphHomes: Equatable, Sendable {
 
     /// Homes from re-mint aliases alone (a log with no join or split record).
     public init(aliases: [String: String]) {
-        self.init(aliases: aliases, joinedInto: [:], halves: [:])
+        self.init(aliases: aliases, joinedInto: [:])
     }
 
-    init(aliases: [String: String], joinedInto: [String: String], halves: [String: [String]],
+    init(aliases: [String: String], joinedInto: [String: String],
+         directHalves: [String: [String]] = [:], newestSplit: [String: String] = [:],
+         place: [String: Int] = [:],
          guessedInto: [String: String] = [:], guessLine: [String: String] = [:],
-         guessedAt: [String: String] = [:]) {
+         guessedAt: [String: String] = [:], cost: DeriveCost? = nil) {
         self.aliases = aliases
         self.joinedInto = joinedInto
-        self.halves = halves
+        self.directHalves = directHalves
+        self.newestSplit = newestSplit
+        self.place = place
         self.guessedInto = guessedInto
         self.guessLine = guessLine
         self.guessedAt = guessedAt
+        (flatHome, flatCause) = Self.flatten(joinedInto: joinedInto, guessedInto: guessedInto, cost: cost)
+    }
+
+    /// **Each id's home and cause, once** (I4): every walk ends where an
+    /// earlier one did or at a paragraph with nowhere to go, and each id is
+    /// resolved once on the way back, so a chain of n joins costs O(n), not
+    /// O(n²). The cause is `.joined` where any step of the way is a join, else
+    /// `.guessed` (the walk `cause(of:)` always described). The joins that
+    /// hold and the guessed successors are acyclic (`ParagraphMembership`);
+    /// a loop, were one ever built, is resolved by the step-by-step walk.
+    private static func flatten(
+        joinedInto: [String: String], guessedInto: [String: String], cost: DeriveCost?
+    ) -> ([String: String], [String: Cause]) {
+        guard !joinedInto.isEmpty || !guessedInto.isEmpty else { return ([:], [:]) }
+        var home: [String: String] = [:]
+        var cause: [String: Cause] = [:]
+        func next(_ id: String) -> String? { joinedInto[id] ?? guessedInto[id] }
+        for start in Array(joinedInto.keys) + Array(guessedInto.keys) where home[start] == nil {
+            var path: [String] = []
+            var onPath: Set<String> = []
+            var at = start
+            while home[at] == nil, let into = next(at), onPath.insert(at).inserted {
+                path.append(at)
+                at = into
+                cost?.homeSteps += 1
+            }
+            if onPath.contains(at) {
+                // A loop: unreachable by construction; walk each step by step.
+                for id in path {
+                    var to = id, seen: Set<String> = [], why: Cause?
+                    while let into = next(to), seen.insert(to).inserted {
+                        why = joinedInto[to] != nil || why == .joined ? .joined : .guessed
+                        to = into
+                    }
+                    home[id] = to
+                    cause[id] = why
+                }
+                continue
+            }
+            let end = home[at] ?? at
+            var why = cause[at]
+            for id in path.reversed() {
+                why = joinedInto[id] != nil || why == .joined ? .joined : .guessed
+                home[id] = end
+                cause[id] = why
+                cost?.homeSteps += 1
+            }
+        }
+        return (home, cause)
     }
 
     /// The paragraph holding `id`'s attachments: its re-mint alias's original,
     /// then the paragraph each join or guessed removal took it into,
     /// transitively; else `id`.
     public func home(of id: String) -> String {
-        var at = aliases[id] ?? id
-        var seen: Set<String> = []
-        while let into = joinedInto[at] ?? guessedInto[at], seen.insert(at).inserted { at = into }
-        return at
+        let original = aliases[id] ?? id
+        return flatHome[original] ?? original
     }
 
-    /// The members split off `id` (through its alias), at any depth, in page
-    /// order; empty when none.
+    /// The paragraphs on the page holding a half split off `id`'s paragraph
+    /// (`halfMoves(of:)`), in page order; empty when none.
     public func splitHalves(of id: String) -> [String] {
-        halves[aliases[id] ?? id] ?? []
+        halfMoves(of: id).map(\.id)
+    }
+
+    /// **Where a note left on `id` may find its words after a split** (I1):
+    /// every half split off `id`'s paragraph (through its alias) or off its
+    /// home, at any depth, each read through its own home, members only,
+    /// never the note's home itself, deduplicated, in page order. `joined`
+    /// says a join stands on the way: the note's paragraph was joined before
+    /// the split, or the half was joined since. Walked when a note asks: its
+    /// cost is the halves below the note's paragraph.
+    public func halfMoves(of id: String) -> [(id: String, joined: Bool)] {
+        guard !directHalves.isEmpty else { return [] }
+        let original = aliases[id] ?? id
+        let noteHome = home(of: id)
+        var found: [String: Bool] = [:]
+        func walk(from root: String, throughAJoin: Bool) {
+            var stack = directHalves[root] ?? []
+            var seen: Set<String> = [root]
+            while let half = stack.popLast() {
+                guard seen.insert(half).inserted else { continue }
+                stack.append(contentsOf: directHalves[half] ?? [])
+                let at = home(of: half)
+                guard at != noteHome, place[at] != nil else { continue }
+                let joined = throughAJoin || cause(of: half) == .joined
+                found[at] = found[at].map { $0 && joined } ?? joined
+            }
+        }
+        walk(from: original, throughAJoin: false)
+        if noteHome != original { walk(from: noteHome, throughAJoin: true) }
+        return found.map { (id: $0.key, joined: $0.value) }
+            .sorted { (place[$0.id] ?? .max, $0.id) < (place[$1.id] ?? .max, $1.id) }
+    }
+
+    /// True when a rule-5 split of `id`'s paragraph (through its alias) or of
+    /// its home is newer than `opId` (a note's creation line): the paragraph
+    /// the note was written on has been cut since.
+    public func wasSplit(_ id: String, after opId: String) -> Bool {
+        let original = aliases[id] ?? id
+        return [original, home(of: id)].contains { newestSplit[$0].map { $0 > opId } ?? false }
     }
 
     /// Why `id`'s attachments are not on its own paragraph: `.joined` when a
@@ -191,16 +294,7 @@ public struct ParagraphHomes: Equatable, Sendable {
     /// the page; else `.guessed` when a guessed removal did; nil when it is
     /// its own.
     public func cause(of id: String) -> Cause? {
-        var at = aliases[id] ?? id
-        var seen: Set<String> = []
-        var cause: Cause?
-        while seen.insert(at).inserted {
-            if joinedInto[at] != nil { return .joined }
-            guard let into = guessedInto[at] else { break }
-            cause = .guessed
-            at = into
-        }
-        return cause
+        flatCause[aliases[id] ?? id]
     }
 
     /// **The guess a note on `id` has not been answered since**, if any: the
@@ -478,7 +572,7 @@ public enum Deriver {
     /// (`UnexplainedLoss`, RULING-69): such a paragraph leaving is no loss.
     /// A removal is not here: the net judges it by what its writer saw.
     public static func departedOrOutOfPlay(ops: [Op]) -> Set<String> {
-        Set(absences(ops: ops).filter { $0.absence != .removed }.map(\.id))
+        Set(absences(ops: ops).filter { $0.absence == .departed || $0.absence == .outOfPlay }.map(\.id))
     }
 
     /// **The paragraphs a step-2 log leaves off because their creation is

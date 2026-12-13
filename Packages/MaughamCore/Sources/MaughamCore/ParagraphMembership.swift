@@ -17,6 +17,9 @@ final class DeriveCost {
     var alignSetup = 0
     /// Anchor, gap, greedy and leftover steps of the alignments.
     var alignSteps = 0
+    /// Steps resolving joins, splits and homes: the join chains' statuses,
+    /// each id's flattened home and cause, and the split records' halves.
+    var homeSteps = 0
 }
 
 /// **Which paragraphs are in the manuscript, and in what order** — the fold
@@ -52,11 +55,13 @@ final class DeriveCost {
 ///     the survivor's: words it never saw stand again as themselves, the
 ///     lead's ruling). A survivor not handed yet (rule 2a) or out of play
 ///     leaves the absorbed paragraph standing: keep, never lose. Of two joins of one
-///     paragraph the newest by opId holds (Denver, D8); joins into each other
-///     hold neither (both stand). The words the joiner had not seen — the
+///     paragraph the newest by opId holds (Denver, D8); in joins into each
+///     other the oldest of the ring is cut, the rest hold (the lead's ruling).
+///     The words the joiner had not seen — the
 ///     absorbed paragraph's latest, and each open replaced version of it —
-///     wait on the survivor as `AbsorbedVersion`s, unless they are a join's
-///     witness words (on the page already) or a plain removal took them
+///     wait on the survivor as `AbsorbedVersion`s, unless they are the
+///     witness words of a join whose chain ends on the page or at a plain
+///     removal (seen there), or a plain removal took them
 ///     having seen them.
 /// - **Guessed** (rule 5; plan 2a Task 3; D4). A removal marked `guess` is
 ///   judged by rule 3 as any removal, never as a join (RULING-68 holds). One
@@ -163,6 +168,10 @@ struct ParagraphMembership {
         /// A step-2 removal covers it (rule 3): someone deleted it having
         /// seen its latest words.
         case removed
+        /// A join holds it off the page (rule 5, RULING-75): its words are in
+        /// its survivor, or wait there as `AbsorbedVersion`s. Read as a
+        /// removal by both readers until 2b gives held words a surface.
+        case joined
         /// Its creation is not among the handed lines (rule 2a, RULING-67).
         case departed
         /// An old order line left it out and no step-2 text brought it back.
@@ -315,8 +324,9 @@ struct ParagraphMembership {
     /// duplicate's evidence (`guessedCopies`).
     private var guessLines: [(opId: String, removed: [(paragraphId: String, witness: String, into: String?)],
                               minted: [(id: String, visible: String, guessed: Bool)])] = []
-    /// Each rule-5 line's split records (`Op.SplitRecord`), as written.
-    private var splitRecords: [Op.SplitRecord] = []
+    /// Each rule-5 line's split records (`Op.SplitRecord`), as written, with
+    /// the line's opId.
+    private var splitRecords: [(opId: String, record: Op.SplitRecord)] = []
     /// Each id's latest `restored` mark (an opId; folded in order).
     private var latestRestore: [String: String] = [:]
     /// Every order line that counts, oldest first, as written.
@@ -415,7 +425,7 @@ struct ParagraphMembership {
                                      records ? r.into : nil, records && r.isGuess))
                 }
             }
-            if records, let splits = op.splits { splitRecords.append(contentsOf: splits) }
+            if records, let splits = op.splits { splitRecords.append(contentsOf: splits.map { (op.opId, $0) }) }
             if records, appliesToManuscript {
                 let guessed = Set(op.guessed ?? [])
                 for id in guessed { guessedMarks[id] = op.opId }
@@ -747,11 +757,13 @@ struct ParagraphMembership {
             let o = original(id)
             if guessedAt[o].map({ opId > $0 }) ?? true { guessedAt[o] = opId }
         }
+        let splits = splitRecordsByParagraph()
         let homes = ParagraphHomes(
             aliases: alias, joinedInto: joinedInto,
-            halves: splitHalves(members: members, sequence: sequence),
+            directHalves: splits.halves, newestSplit: splits.newest,
+            place: splits.halves.isEmpty ? [:] : Dictionary(sequence.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a }),
             guessedInto: guessedInto, guessLine: guessedInto.keys.reduce(into: [:]) { $0[$1] = cover.guessedOut[$1]?.opId },
-            guessedAt: guessedAt)
+            guessedAt: guessedAt, cost: cost)
         let unmatchedCopies = unmatched.filter { members.contains($0.paragraphId) }
         let guessedRemovals = cover.guessedOut.compactMap { pid, guess -> GuessedRemoval? in
             guard guessedInto[pid] == nil, let k = slot[pid] else { return nil }
@@ -883,28 +895,22 @@ struct ParagraphMembership {
         return out.sorted { ($0.join, $0.absorbed, $0.other) < ($1.join, $1.absorbed, $1.other) }
     }
 
-    /// Each paragraph's halves (rule-5 `splits`, through the aliases), at
-    /// any depth, members only, in page order.
-    private func splitHalves(members: Set<String>, sequence: [String]) -> [String: [String]] {
-        guard !splitRecords.isEmpty else { return [:] }
+    /// The rule-5 split records by paragraph (through the aliases): the
+    /// halves cut directly off each, deduplicated and sorted, and its newest
+    /// split line. One pass over the records (I4); the halves are read at
+    /// depth only when a note asks (`ParagraphHomes.halfMoves(of:)`).
+    private func splitRecordsByParagraph() -> (halves: [String: [String]], newest: [String: String]) {
+        guard !splitRecords.isEmpty else { return ([:], [:]) }
         var direct: [String: Set<String>] = [:]
-        for record in splitRecords {
+        var newest: [String: String] = [:]
+        for (opId, record) in splitRecords {
+            cost?.homeSteps += 1
             let from = original(record.from), into = original(record.into)
-            if from != into { direct[from, default: []].insert(into) }
+            guard from != into else { continue }
+            direct[from, default: []].insert(into)
+            if newest[from].map({ opId > $0 }) ?? true { newest[from] = opId }
         }
-        let place = Dictionary(sequence.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        var out: [String: [String]] = [:]
-        for from in direct.keys {
-            var reached: Set<String> = []
-            var stack = Array(direct[from]!)
-            while let half = stack.popLast() {
-                guard half != from, reached.insert(half).inserted else { continue }
-                stack.append(contentsOf: direct[half] ?? [])
-            }
-            let halves = reached.filter { members.contains($0) }.sorted { place[$0, default: .max] < place[$1, default: .max] }
-            if !halves.isEmpty { out[from] = halves }
-        }
-        return out
+        return (direct.mapValues { $0.sorted() }, newest)
     }
 
     private func members() -> Set<String> {
@@ -988,8 +994,10 @@ struct ParagraphMembership {
         }
         var result = Cover()
         // The newest join of each paragraph whose witness is handed and that
-        // is newer than its latest restore (Denver, D8).
+        // is newer than its latest restore (Denver, D8), and every such join's
+        // survivor and visible witness words (I3 reads them).
         var newestJoin: [String: Join] = [:]
+        var joinsOf: [String: [(survivor: String, witness: String)]] = [:]
         // A guessed removal is judged by rule 3 as any removal (never a
         // join); the newest covering guess per paragraph, and the paragraphs
         // a removal of the writer's own covers.
@@ -1008,7 +1016,7 @@ struct ParagraphMembership {
             if !r.guess, let into = r.into {
                 let survivor = original(into)
                 guard survivor != pid else { continue }
-                result.joinWitnesses[pid, default: []].insert(Deriver.visibleText(seen))
+                joinsOf[pid, default: []].append((survivor, Deriver.visibleText(seen)))
                 if newestJoin[pid].map({ r.opId > $0.opId }) ?? true {
                     newestJoin[pid] = Join(opId: r.opId, survivor: survivor, witnessText: seen)
                 }
@@ -1033,7 +1041,12 @@ struct ParagraphMembership {
         }
 
         if !newestJoin.isEmpty {
-            // Joins into each other (a cycle) hold neither: both stand.
+            // Joins into each other (a cycle): the oldest join of the ring by
+            // opId is cut and the newer ones hold (the lead's ruling, I2), so
+            // the paragraph the cut join would have taken stands and the
+            // others' joined words wait on it as absorbed versions. Each
+            // paragraph has one newest join, so each ring is found once,
+            // whatever paragraph the walk starts from.
             var edges = newestJoin.mapValues(\.survivor)
             var done: Set<String> = []
             for start in ids where edges[start] != nil && !done.contains(start) {
@@ -1041,8 +1054,12 @@ struct ParagraphMembership {
                 var index: [String: Int] = [:]
                 var at = start
                 while !done.contains(at) {
+                    cost?.homeSteps += 1
                     if let loop = index[at] {
-                        for id in path[loop...] { edges[id] = nil }
+                        let ring = path[loop...]
+                        if let oldest = ring.min(by: { newestJoin[$0]!.opId < newestJoin[$1]!.opId }) {
+                            edges[oldest] = nil
+                        }
                         break
                     }
                     index[at] = path.count
@@ -1052,30 +1069,64 @@ struct ParagraphMembership {
                 }
                 done.formUnion(path)
             }
+            // Where a survivor's chain ends: on the page (a standing
+            // survivor), at a plainly removed one, or nowhere it can hold.
+            func end(_ survivor: String) -> JoinStatus {
+                result.plainlyRemoved.contains(survivor) ? .throughARemoval
+                    : slot[survivor].map { standing[$0] } == true ? .onThePage : .notHeld
+            }
+            // Each held paragraph's status, survivors first: one walk per
+            // chain to where an earlier walk ended, each link judged once on
+            // the way back (I4; no recursion per link). `judge` sees the
+            // status the chain reaches through the survivor.
+            func statuses(_ judge: (String, JoinStatus) -> JoinStatus) -> [String: JoinStatus] {
+                var out: [String: JoinStatus] = [:]
+                for start in edges.keys where out[start] == nil {
+                    var path: [String] = []
+                    var at = start
+                    while out[at] == nil, let next = edges[at] {
+                        path.append(at)
+                        at = next
+                        cost?.homeSteps += 1
+                    }
+                    for pid in path.reversed() {
+                        let survivor = edges[pid]!
+                        let reached = out[survivor] ?? .notHeld
+                        out[pid] = judge(pid, reached != .notHeld ? reached : end(survivor))
+                        cost?.homeSteps += 1
+                    }
+                }
+                return out
+            }
+            // **Which witness words a join put somewhere a reader saw them**
+            // (I3): a join's witness counts only where its survivor's chain
+            // ends on the page, or at a plainly removed paragraph (whose
+            // remover saw them there). A survivor that is not on the page
+            // (its creation untrusted, out of play) shows them to no one, so
+            // they are held. Judged on the chains before the ruling's arm
+            // below, which reads this same set (so it cannot depend on it),
+            // and the absorbed versions read it too.
+            let plain = statuses { _, reached in reached }
+            for (pid, joins) in joinsOf {
+                for join in joins {
+                    let reached = plain[join.survivor] ?? .notHeld
+                    let through = reached != .notHeld ? reached : end(join.survivor)
+                    if through != .notHeld { result.joinWitnesses[pid, default: []].insert(join.witness) }
+                }
+            }
             // A join holds when its chain ends on the page (a standing
             // survivor, or one held by its own join that ends there), or ends
             // at a plainly removed survivor while the absorbed paragraph has
             // nothing to hold: that remover saw only the survivor's words, so
             // words it never saw stand again as themselves (the lead's
-            // ruling; RULING-68's family). Acyclic now.
-            var status: [String: JoinStatus] = [:]
-            func joinStatus(_ pid: String) -> JoinStatus {
-                if let known = status[pid] { return known }
-                guard let survivor = edges[pid] else { status[pid] = .notHeld; return .notHeld }
-                var through = joinStatus(survivor)
-                if through == .notHeld {
-                    through = result.plainlyRemoved.contains(survivor) ? .throughARemoval
-                        : slot[survivor].map { standing[$0] } == true ? .onThePage : .notHeld
-                }
-                if through == .throughARemoval, let k = slot[pid],
-                   !heldWords(k, witnessed: result.joinWitnesses[pid] ?? [],
-                              plainlyRemoved: result.plainlyRemoved.contains(pid)).isEmpty {
-                    through = .notHeld
-                }
-                status[pid] = through
-                return through
+            // ruling; RULING-68's family).
+            let status = statuses { pid, reached in
+                guard reached == .throughARemoval, let k = slot[pid],
+                      !heldWords(k, witnessed: result.joinWitnesses[pid] ?? [],
+                                 plainlyRemoved: result.plainlyRemoved.contains(pid)).isEmpty else { return reached }
+                return .notHeld
             }
-            for (pid, join) in newestJoin where joinStatus(pid) != .notHeld { result.joined[pid] = join }
+            for (pid, join) in newestJoin where (status[pid] ?? .notHeld) != .notHeld { result.joined[pid] = join }
         }
 
         for k in ids.indices {
@@ -1088,7 +1139,9 @@ struct ParagraphMembership {
                 result.guessedOut[pid] = guess
             }
             if !(standing[k] && !covered), absences != nil {
-                absences?[pid] = covered ? .removed : (!isTrusted(k, created: created) ? .departed : .outOfPlay)
+                absences?[pid] = result.plainlyRemoved.contains(pid) ? .removed
+                    : result.joined[pid] != nil ? .joined
+                    : !isTrusted(k, created: created) ? .departed : .outOfPlay
             }
         }
         return result

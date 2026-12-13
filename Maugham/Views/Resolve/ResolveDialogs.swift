@@ -239,6 +239,9 @@ struct ResolveDialogs: ViewModifier {
         if target?.acceptRefusal == .suggestionChangedSinceApplied {
             return SuggestionSplice.changedSinceAppliedSentence
         }
+        if case .suggestionParagraphReshaped(let why)? = target?.acceptRefusal {
+            return SuggestionSplice.reshapedSentence(why)
+        }
         let quoted: String
         if let quote = target?.annotation.span?.quote, !quote.isEmpty {
             quoted = " (\u{201C}\(quote)\u{201D})"
