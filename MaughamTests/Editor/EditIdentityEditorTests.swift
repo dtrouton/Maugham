@@ -1334,6 +1334,9 @@ final class EditIdentityEditorTests: XCTestCase {
         XCTAssertTrue(host.contains("editIdentityDocument: ObjectIdentifier(doc)"))
         let statement = try SourceTree.read("Maugham/Views/StatementEditorHost.swift")
         XCTAssertTrue(statement.contains(
+            "editIdentityDocumentAtTheCall: { [target] in target.document.map(ObjectIdentifier.init) }"),
+            "two windows on one statement are known as one document at a drop")
+        XCTAssertTrue(statement.contains(
             "onCommittedEdit: { [target] in target.document?.recordCommittedEdit($0, from: $1) }"))
         XCTAssertTrue(statement.contains(
             "onEditIdentityNote: { [target] in target.document?.noteEditIdentity($0, from: $1) }"))

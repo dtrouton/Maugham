@@ -98,6 +98,10 @@ struct EditorSurfaceConfiguration {
         /// it is known for the move it is (`MaughamTextView
         /// .performDragOperation`). Nil where the door is not wired.
         var editIdentityDocument: ObjectIdentifier? = nil
+        /// The same, asked at each drop, for a surface whose document binds
+        /// and rebinds under a mounted view (the statement editor); wins over
+        /// `editIdentityDocument` where set.
+        var editIdentityDocumentAtTheCall: (() -> ObjectIdentifier?)? = nil
         /// Fired when the cursor's screenplay element changes (or after retokenize).
         /// Delivers a gutter abbreviation ("CHAR", "SCENE", "DLG", etc.) or nil
         /// in prose mode. Omit at call sites that don't need element tracking.
@@ -355,6 +359,7 @@ struct EditorSurface: NSViewRepresentable {
         coordinator.onCommittedEdit = cb.onCommittedEdit
         coordinator.onEditIdentityNote = cb.onEditIdentityNote
         coordinator.editIdentityDocument = cb.editIdentityDocument
+        coordinator.editIdentityDocumentAtTheCall = cb.editIdentityDocumentAtTheCall
         coordinator.onElementChanged = cb.onElementChanged
         coordinator.onMetricsChanged = cb.onMetricsChanged
         coordinator.wikiLinkResolverForClick = pp.wikiLinkClickResolver

@@ -1285,12 +1285,17 @@ struct StatementEditorHost: View {
             // `Document`'s next `setFullText`, read at the call (the box binds
             // and releases documents under a mounted editor; none bound, a
             // draft, reports nowhere). The essay's coordinates are the whole
-            // statement's (`write`). `editIdentityDocument` stays nil: the
-            // callbacks are wired once, at mount, before a document may be
-            // bound, and a drag within this view is a move by `source === self`.
+            // statement's (`write`). The bound document is named to a drop
+            // too, asked at the drop, since the callbacks are wired once, at
+            // mount, before a document may be bound. Today one statement has
+            // one editor (a second pane waits for the holder, `load`), so no
+            // drag runs between two views of one statement; were that ever
+            // loosened, such a drag would be a move within one document and
+            // fall back at both halves, as the manuscript editor's does.
             callbacks: .init(
                 onCommittedEdit: { [target] in target.document?.recordCommittedEdit($0, from: $1) },
-                onEditIdentityNote: { [target] in target.document?.noteEditIdentity($0, from: $1) }),
+                onEditIdentityNote: { [target] in target.document?.noteEditIdentity($0, from: $1) },
+                editIdentityDocumentAtTheCall: { [target] in target.document.map(ObjectIdentifier.init) }),
             paragraphProviders: .init(
                 wikiLinkResolver: { store.resolveDocumentId(forTitle: $0) != nil },
                 wikiLinkClickResolver: { store.resolveDocumentId(forTitle: $0) },

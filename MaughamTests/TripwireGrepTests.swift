@@ -17108,13 +17108,42 @@ extension TripwireGrepTests {
         "StatementEditorHost.swift": 1,  // the statement editor's binding (`write`)
     ]
 
+    /// **The writers that may say "I cannot say exactly"** (`reporting:`
+    /// naming `.unreported`, which the door counts `.noReport`), per file,
+    /// one reason per site. Every other reporting call names only `.edits`.
+    static let setFullTextUnreportedSites: [String: [String]] = [
+        "ProjectStore+Search.swift": [
+            "a figure text edit's unwrite, where the inverse of its edits cannot be built",
+        ],
+        "ProjectStore+Statements.swift": [
+            "mutateStatementText with no describer: the proposal gate's rollback and its whole-essay rewrite",
+        ],
+        "StatementEditorHost.swift": [
+            "the deposit, where the recomposition put back more than the words at the essay's end",
+        ],
+        "TestEditTool.swift": [
+            "test_apply_edit called without edits (test-only tool)",
+        ],
+    ]
+
+    struct SetFullTextCall: Equatable {
+        let line: Int
+        /// The call's own argument list, parentheses included.
+        let arguments: String
+        var reports: Bool { arguments.range(of: #"\breporting\s*:"#, options: .regularExpression) != nil }
+        var reportsNil: Bool { arguments.range(of: #"\breporting\s*:\s*nil\b"#, options: .regularExpression) != nil }
+        var unreported: Int {
+            arguments.components(separatedBy: ".unreported").count - 1
+        }
+    }
+
     /// Each `setFullText(` call in masked `code` (a declaration excepted),
-    /// by line, and whether its own argument list names `reporting:`.
-    static func setFullTextCalls(in code: String) -> [(line: Int, reports: Bool)] {
+    /// by line, with its own argument list.
+    static func setFullTextCalls(in code: String) -> [SetFullTextCall] {
         // swiftlint:disable:next force_try
         let call = try! NSRegularExpression(pattern: #"(?<!func )\bsetFullText\s*\("#)
         let ns = code as NSString
-        var out: [(line: Int, reports: Bool)] = []
+        var out: [SetFullTextCall] = []
         for match in call.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
             var depth = 0, i = NSMaxRange(match.range) - 1
             let open = i
@@ -17125,26 +17154,38 @@ extension TripwireGrepTests {
             }
             let arguments = ns.substring(with: NSRange(location: open, length: min(i, ns.length - 1) - open + 1))
             let line = ns.substring(to: match.range.location).filter { $0 == "\n" }.count + 1
-            out.append((line, arguments.range(of: #"\breporting\s*:"#, options: .regularExpression) != nil))
+            out.append(SetFullTextCall(line: line, arguments: arguments))
         }
         return out
     }
 
-    static func setFullTextCallProblems(_ found: [String: [(line: Int, reports: Bool)]]) -> [String] {
+    static func setFullTextCallProblems(_ found: [String: [SetFullTextCall]],
+                                        unreported named: [String: [String]] = setFullTextUnreportedSites) -> [String] {
         var problems: [String] = []
-        for file in Set(found.keys).union(setFullTextEditorBindings.keys).sorted() {
-            let silent = (found[file] ?? []).filter { !$0.reports }
-            let named = setFullTextEditorBindings[file] ?? 0
-            if silent.count != named {
+        for file in Set(found.keys).union(setFullTextEditorBindings.keys).union(named.keys).sorted() {
+            let calls = found[file] ?? []
+            let silent = calls.filter { !$0.reports }
+            let bindings = setFullTextEditorBindings[file] ?? 0
+            if silent.count != bindings {
                 problems.append("\(file): \(silent.count) setFullText( calls without reporting: "
-                    + "(lines \(silent.map(\.line))), \(named) named editor bindings")
+                    + "(lines \(silent.map(\.line))), \(bindings) named editor bindings")
+            }
+            let nils = calls.filter(\.reportsNil)
+            if !nils.isEmpty {
+                problems.append("\(file): reporting: nil at lines \(nils.map(\.line)); name .edits or .unreported")
+            }
+            let unreported = calls.filter(\.reports).map(\.unreported).reduce(0, +)
+            let reasons = named[file] ?? []
+            if unreported != reasons.count {
+                problems.append("\(file): \(unreported) .unreported reports, "
+                    + "named sites: \(reasons)")
             }
         }
         return problems
     }
 
     func test_everySetFullTextCallerNamesItsAct() throws {
-        var found: [String: [(line: Int, reports: Bool)]] = [:]
+        var found: [String: [SetFullTextCall]] = [:]
         var takers: [String: Int] = [:]
         for file in try Self.maskedFiles(in: [sourceDir], mentioning: ["setFullText", "takeTheWritersReport"]) {
             let code = file.code.joined(separator: "\n")
@@ -17158,17 +17199,18 @@ extension TripwireGrepTests {
         XCTAssertTrue(problems.isEmpty,
             "Every setFullText( caller outside an editor view's binding says what it did for the "
             + "identity door in the same call: `setFullText(text, reporting: .edits(…))` with the edits "
-            + "it made (`.inPlace` where no paragraph boundary moves), or `reporting: .unreported`. "
-            + "A new editor binding is named in `setFullTextEditorBindings` and wires the side channel. "
+            + "it made (`.inPlace` where no paragraph boundary moves), or `.unreported` at a site named "
+            + "in `setFullTextUnreportedSites` with its reason; never `reporting: nil`. A new editor "
+            + "binding is named in `setFullTextEditorBindings` and wires the side channel. "
             + "Problems:\n" + problems.joined(separator: "\n"))
         XCTAssertEqual(takers, ["Document.swift": 1],
             "a writer's report reaches the door only through setFullText(_:reporting:)")
     }
 
-    /// CONTROL: a silent caller in an unnamed file, and a second silent
-    /// caller in a binding's file, are each caught; a reporting call (on one
-    /// line or several) passes; a comment, a string and the declaration are
-    /// not callers.
+    /// CONTROL: a silent caller in an unnamed file, a second silent caller
+    /// in a binding's file, `reporting: nil` and an unnamed `.unreported` are
+    /// each caught; a reporting call (on one line or several) passes; a
+    /// comment, a string and the declaration are not callers.
     func test_theWriterActCensusFiresOnPlantedOffenders() throws {
         let planted = """
         func setFullText(_ text: String, reporting report: WriterReport? = nil) {}
@@ -17177,27 +17219,50 @@ extension TripwireGrepTests {
         doc.setFullText(text, reporting: .edits(e))
         doc.setFullText(
             f(text),
-            reporting: .unreported)
+            reporting: e.map(WriterReport.edits) ?? .unreported)
         doc.setFullText(text)
         doc.setFullText(f(x), postEditCursor: 3)
+        doc.setFullText(text, reporting: nil)
         """
         let code = String(decoding: SourceTree.mask(planted), as: UTF8.self)
         let calls = Self.setFullTextCalls(in: code)
-        XCTAssertEqual(calls.map(\.line), [4, 5, 8, 9], "four callers: not the declaration, the comment or the string")
-        XCTAssertEqual(calls.map(\.reports), [true, true, false, false])
-        var production: [String: [(line: Int, reports: Bool)]] = [:]
+        XCTAssertEqual(calls.map(\.line), [4, 5, 8, 9, 10], "five callers: not the declaration, the comment or the string")
+        XCTAssertEqual(calls.map(\.reports), [true, true, false, false, true])
+        XCTAssertEqual(calls.map(\.reportsNil), [false, false, false, false, true])
+        XCTAssertEqual(calls.map(\.unreported), [0, 1, 0, 0, 0])
+
+        // The production shape: each binding file's silent call, and one
+        // `.unreported` call per named reason.
+        var production: [String: [SetFullTextCall]] = [:]
         for (file, n) in Self.setFullTextEditorBindings {
-            production[file] = Array(repeating: (1, false), count: n) + [(2, true)]
+            production[file, default: []] += Array(repeating: SetFullTextCall(line: 1, arguments: "(t)"), count: n)
         }
-        XCTAssertEqual(Self.setFullTextCallProblems(production), [], "control: the named bindings and reporters pass")
+        for (file, reasons) in Self.setFullTextUnreportedSites {
+            production[file, default: []] += reasons.map { _ in
+                SetFullTextCall(line: 2, arguments: "(t, reporting: e.map(WriterReport.edits) ?? .unreported)")
+            }
+        }
+        XCTAssertEqual(Self.setFullTextCallProblems(production), [], "control: the named bindings and sites pass")
+
         var withPlanted = production
         withPlanted["Planted.swift"] = calls
-        XCTAssertEqual(Self.setFullTextCallProblems(withPlanted),
-                       ["Planted.swift: 2 setFullText( calls without reporting: (lines [8, 9]), 0 named editor bindings"],
-                       "a silent caller outside a binding is caught")
-        production["EditorHost.swift"]!.append((9, false))
-        XCTAssertEqual(Self.setFullTextCallProblems(production),
+        XCTAssertEqual(Self.setFullTextCallProblems(withPlanted), [
+            "Planted.swift: 2 setFullText( calls without reporting: (lines [8, 9]), 0 named editor bindings",
+            "Planted.swift: reporting: nil at lines [10]; name .edits or .unreported",
+            "Planted.swift: 1 .unreported reports, named sites: []",
+        ], "a silent caller, a nil report and an unnamed .unreported are each caught")
+
+        var secondSilent = production
+        secondSilent["EditorHost.swift"]!.append(SetFullTextCall(line: 9, arguments: "(t)"))
+        XCTAssertEqual(Self.setFullTextCallProblems(secondSilent),
                        ["EditorHost.swift: 2 setFullText( calls without reporting: (lines [1, 9]), 1 named editor bindings"],
                        "a second silent caller in a binding's file is caught")
+
+        var namedButGone = production
+        namedButGone["TestEditTool.swift"] = []
+        XCTAssertEqual(Self.setFullTextCallProblems(namedButGone),
+                       ["TestEditTool.swift: 0 .unreported reports, named sites: [\"test_apply_edit called without edits (test-only tool)\"]"],
+                       "a named site that no longer says .unreported is caught")
     }
+
 }

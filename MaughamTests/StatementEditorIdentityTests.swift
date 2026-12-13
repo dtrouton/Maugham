@@ -139,4 +139,24 @@ final class StatementEditorIdentityTests: XCTestCase {
         XCTAssertNil(m.document.lastIdentityOutcome)
         XCTAssertEqual(m.counter.counts, ["inconsistent": 1])
     }
+
+    /// **A cross-window drag on one statement cannot happen, and if it ever
+    /// could it would fall back** (fix round 2, item 1). A statement has one
+    /// holder at a time: a second pane on a statement another pane holds waits
+    /// for the holder to let go (`StatementEditorHost.load` →
+    /// `waitForStatementRelease`) behind its placeholder, so no second editor
+    /// exists to drag to or from. The editor still names its bound document
+    /// to a drop, asked at the drop (`editIdentityDocumentAtTheCall`), so
+    /// were the one-holder gate loosened, a drag between two views of one
+    /// statement would be the move it is and fall back at both halves, as
+    /// the manuscript editor's does (`EditIdentityEditorTests.test_l1_…`).
+    func test_oneStatementHasOneEditor_andItNamesItsBoundDocumentToADrop() async throws {
+        let a = try await mount(essay: "One here.\n\nTwo here.", named: "statement-door-two-windows")
+        XCTAssertEqual(a.textView.coordinator?.editIdentityDocument, ObjectIdentifier(a.document),
+                       "the editor names the bound statement to a drop")
+        let second = await a.fixture.host(kind: .intent, subject: .item(a.fixture.documentItemId))
+        XCTAssertNil(a.fixture.firstTextView(in: second),
+                     "a second pane on a held statement waits behind its placeholder: no second editor")
+        XCTAssertNotNil(a.fixture.firstTextView(in: a.window), "the holder keeps its editor")
+    }
 }

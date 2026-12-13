@@ -237,6 +237,40 @@ final class WriterEditIdentityTests: XCTestCase {
         XCTAssertEqual(counter.counts, ["inconsistent": 1])
     }
 
+    /// The check by offsets: each edit's range is in the text before THAT
+    /// edit, so an earlier edit's length change on a line above shifts the
+    /// lines below and a second edit on one line sees the first's result.
+    func test_theInPlaceCheckReadsEachEditAgainstTheTextBeforeIt() {
+        let keep = Document.inPlaceEditsKeepEveryLine
+        let text = "Alpha [[Old]] one.\n\nBravo [[Old]] two.\r\nCharlie."
+        let long = "A much longer new name than before"
+        let second = ("Alpha [[\(long)]] one.\n\nBravo " as NSString).length
+        XCTAssertTrue(keep([
+            CommittedEdit(range: 8..<11, replacement: long, act: .inPlace),
+            CommittedEdit(range: (second + 2)..<(second + 5), replacement: "Newer name", act: .inPlace),
+            CommittedEdit(range: (second + 2)..<(second + 7), replacement: "N", act: .inPlace),
+        ], text), "a rename on two lines, the second shifted by the first, then on the same line again")
+        // The shift the other way: a shortened line above, then an edit that
+        // runs past Bravo's line end only once the shift is read.
+        let past = ("Alpha [[O]] one.\n\nBravo [[Old]] two." as NSString).length
+        XCTAssertFalse(keep([
+            CommittedEdit(range: 8..<11, replacement: "O", act: .inPlace),
+            CommittedEdit(range: (past - 1)..<(past + 1), replacement: "", act: .inPlace),
+        ], text), "an edit across Bravo's line end, offset by the line above, is refused")
+        XCTAssertTrue(keep([CommittedEdit(range: 0..<0, replacement: "x", act: .inPlace)], "a"))
+        // Refusals: a range crossing a line end, past the text, or on the
+        // empty line between CR and LF.
+        XCTAssertFalse(keep([CommittedEdit(range: 16..<20, replacement: "", act: .inPlace)], text))
+        XCTAssertFalse(keep([CommittedEdit(range: 200..<200, replacement: "x", act: .inPlace)], text))
+        let crlf = ("Alpha [[Old]] one.\n\nBravo [[Old]] two.\r" as NSString).length
+        XCTAssertFalse(keep([CommittedEdit(range: crlf..<crlf, replacement: "x", act: .inPlace)], text))
+        // Emptying a line, blanking it, writing into an empty one, or making an anchor line.
+        XCTAssertFalse(keep([CommittedEdit(range: 0..<1, replacement: "", act: .inPlace)], "a\nb"))
+        XCTAssertFalse(keep([CommittedEdit(range: 0..<1, replacement: " ", act: .inPlace)], "a\nb"))
+        XCTAssertFalse(keep([CommittedEdit(range: 2..<2, replacement: "y", act: .inPlace)], "a\n\nb"))
+        XCTAssertFalse(keep([CommittedEdit(range: 0..<1, replacement: "<!-- x -->", act: .inPlace)], "a\nb"))
+    }
+
     // MARK: - A figure's relabel, and its unwrite
 
     /// The relabel's sites (the line's label and file, two references) are

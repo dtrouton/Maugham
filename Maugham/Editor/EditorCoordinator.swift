@@ -147,8 +147,17 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// judges this view's delivery against another view's undo, redo or
     /// burst memory. Lives as long as the coordinator.
     let editIdentityReporter = EditIdentityReporter()
-    /// The document the reports go to (`EditingCallbacks.editIdentityDocument`).
-    var editIdentityDocument: ObjectIdentifier?
+    /// The document the reports go to (`EditingCallbacks.editIdentityDocument`),
+    /// or, for a surface whose document binds after mount, the one bound at
+    /// the moment of asking (`EditingCallbacks.editIdentityDocumentAtTheCall`,
+    /// which wins). Read by a drop to tell a move between two views of one
+    /// document (`MaughamTextView.performDragOperation`).
+    var editIdentityDocument: ObjectIdentifier? {
+        get { editIdentityDocumentAtTheCall?() ?? fixedEditIdentityDocument }
+        set { fixedEditIdentityDocument = newValue }
+    }
+    private var fixedEditIdentityDocument: ObjectIdentifier?
+    var editIdentityDocumentAtTheCall: (() -> ObjectIdentifier?)?
 
     /// **The act a paste, cut or drop in flight gives the edits it makes**
     /// (`reportingEdits(as:_:)`). Created by `MaughamTextView`'s paste, cut

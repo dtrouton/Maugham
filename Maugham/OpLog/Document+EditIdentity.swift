@@ -264,27 +264,56 @@ extension Document {
     /// outside `CharacterSet.whitespaces`, as the parser's blank test reads
     /// it) and is not an anchor-looking line (`<!--` first), before and after.
     /// Stricter than the parser by design: a Fountain held blank, an emptied
-    /// line or a comment line refuses. Cost: each edit's line, and one copy
-    /// of the text per edit; asked only of all-`.inPlace` deliveries.
+    /// line or a comment line refuses.
+    ///
+    /// By offsets: no edit adds or removes a line end (checked first), so
+    /// the lines stay the before-text's lines, and an edit touches only its
+    /// own. One pass over the text finds its line starts (and takes its
+    /// UTF-16 once, to copy a line from); each edit finds
+    /// its line by a binary search over those starts shifted by the edits
+    /// already applied to lines above it, and copies that one line. Cost:
+    /// one pass over the text per delivery, never per edit, then per edit
+    /// its line plus O(edits · log lines); asked only of all-`.inPlace`
+    /// deliveries.
     static func inPlaceEditsKeepEveryLine(_ edits: [CommittedEdit], in before: String) -> Bool {
         func isNewline(_ u: UInt16) -> Bool { (0x0A...0x0D).contains(u) || u == 0x85 || u == 0x2028 || u == 0x2029 }
-        func lineIsWrittenProse(_ text: [UInt16], around at: Int) -> Bool {
-            var lo = at, hi = at
-            while lo > 0, !isNewline(text[lo - 1]) { lo -= 1 }
-            while hi < text.count, !isNewline(text[hi]) { hi += 1 }
-            let line = String(decoding: text[lo..<hi], as: UTF16.self)
-            return line.unicodeScalars.contains { !CharacterSet.whitespaces.contains($0) }
-                && !line.trimmingCharacters(in: .whitespaces).hasPrefix("<!--")
+        func isWrittenProse(_ line: [UInt16]) -> Bool {
+            let s = String(decoding: line, as: UTF16.self)
+            return s.unicodeScalars.contains { !CharacterSet.whitespaces.contains($0) }
+                && !s.trimmingCharacters(in: .whitespaces).hasPrefix("<!--")
         }
-        var text = Array(before.utf16)
+        // Each line's [start, end) in the text before, end at its terminator.
+        var starts: [Int] = [0], ends: [Int] = []
+        var offset = 0
+        for u in before.utf16 {
+            if isNewline(u) { ends.append(offset); starts.append(offset + 1) }
+            offset += 1
+        }
+        ends.append(offset)
+        let units = Array(before.utf16)
+        // The lines edits have rewritten so far, and each one's length change.
+        var rewritten: [Int: [UInt16]] = [:]
+        var delta: [Int: Int] = [:]
+        func start(_ i: Int) -> Int { starts[i] + delta.reduce(0) { $1.key < i ? $0 + $1.value : $0 } }
         for edit in edits {
             let l = edit.range.lowerBound, e = edit.range.upperBound
-            guard l >= 0, l <= e, e <= text.count else { return false }
             let inserted = Array(edit.replacement.utf16)
-            guard !text[l..<e].contains(where: isNewline), !inserted.contains(where: isNewline),
-                  lineIsWrittenProse(text, around: l) else { return false }
-            text.replaceSubrange(l..<e, with: inserted)
-            guard lineIsWrittenProse(text, around: l) else { return false }
+            guard l >= 0, l <= e, !inserted.contains(where: isNewline) else { return false }
+            // The last line whose (shifted) start is at or before l.
+            var lo = 0, hi = starts.count - 1
+            while lo < hi {
+                let mid = (lo + hi + 1) / 2
+                if start(mid) <= l { lo = mid } else { hi = mid - 1 }
+            }
+            let lineStart = start(lo)
+            let line = rewritten[lo] ?? Array(units[starts[lo]..<ends[lo]])
+            // Past the line's end, the replaced units would hold its terminator.
+            guard e - lineStart <= line.count, isWrittenProse(line) else { return false }
+            var after = line
+            after.replaceSubrange((l - lineStart)..<(e - lineStart), with: inserted)
+            guard isWrittenProse(after) else { return false }
+            rewritten[lo] = after
+            delta[lo, default: 0] += inserted.count - (e - l)
         }
         return true
     }
