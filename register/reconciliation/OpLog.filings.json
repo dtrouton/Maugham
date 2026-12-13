@@ -410,9 +410,9 @@
   "outcome": "COMPLIES",
   "ruling": "RULING-76",
   "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
-  "why_in_scope": "Edit Anyway reuses the identities the writing device recorded instead of matching words (the design's part 7).",
+  "why_in_scope": "The writing device records the identities each render was made from (the design's part 7); Edit Anyway's use of them is withdrawn to plan 2 (M9-OL-060).",
   "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
-  "call_path": "runAutosave → RenderIds companion; DocumentStore.editAnyway → Document.load(editingAnyway:) → Bootstrap.run(suppliedIds:)",
+  "call_path": "runAutosave → RenderIds companion; Bootstrap.run(suppliedIds:) (no production open passes one until plan 2)",
   "violation_or_enhancement": "neither — born with the milestone"
  },
  {
@@ -427,7 +427,7 @@
   "clause_that_reaches_it": "In a screenplay, some lines raising \"may appear twice\" is acceptable for now; the real fix is to reduce the fuzzing.",
   "why_in_scope": "The claim is the case the ruling accepts: no companion, word matching, the note may appear.",
   "intent_expressed_when": "contemporaneous — Denver, 2026-12-11",
-  "call_path": "DocumentStore.editAnyway → Bootstrap.run (no companion) → word matching",
+  "call_path": "DocumentStore.editAnyway → Bootstrap.run (fresh ids, with or without a companion) → word matching",
   "violation_or_enhancement": "neither — born with the milestone"
  },
  {
@@ -512,13 +512,30 @@
   }
  },
  {
+  "claim_id": "M9-OL-060",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
+  "why_in_scope": "Edit Anyway mints fresh ids beside a companion, so a history arriving without its newest line leaves the copy's words on the page, told by a \"may appear twice\" note. WHY_IT_VIOLATED: the companion's ids made the copy a reused anchor, whose words the fold never applies.",
+  "intent_expressed_when": "contemporaneous — RULING-69; found by the whole-branch review of plan 1 (I1), 2026-12-13",
+  "call_path": "DocumentStore.editAnyway → Document.load(editingAnyway:) → RenderIds.matching → Bootstrap.run(suppliedIds:) → (history arrives) ReMintPlan reused anchor → ParagraphMembership.foldReMint",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "d5c8a4f0",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling of 2026-12-13 on the whole-branch review's I1 (the fallback, taken because the fold rule changes a released log's page)",
+   "pinned_by": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_aHistoryArrivingWithoutItsNewestLineLeavesTheCopysWordsOnThePage + ToldNotSilentPropertyTests.test_editAnywayWithCompanion_nothingLeavesThePage (historyArrivedWithoutItsNewestLine)",
+   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiment, the switch on: B's page falls to \"One.\" and the net records \"One. More.\"; the generated shape loses words at the partial arrival in all 10 histories) and flipped VIOLATES→COMPLIES with it."
+  }
+ },
+ {
   "_summary": {
-   "reached": 43,
-   "complies": 42,
+   "reached": 44,
+   "complies": 43,
    "violates": 1,
    "no_ruling": 12,
-   "total": 55,
-   "coverage": "78%",
+   "total": 56,
+   "coverage": "79%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -556,7 +573,8 @@
      "M9-OL-040",
      "M9-OL-055",
      "M9-OL-057",
-     "M9-OL-059"
+     "M9-OL-059",
+     "M9-OL-060"
     ],
     "RULING-7": [
      "M9-OL-002",
