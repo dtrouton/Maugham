@@ -276,11 +276,12 @@ public enum Deriver {
         /// with no join record.
         public let absorbedVersions: [AbsorbedVersion]
         /// **The crossing duplicate through the fallback** (M9-OL-058,
-        /// RULING-72): paragraphs a rule-5 line minted and marked guessed
-        /// while its guessed removal of another paragraph did not cover (an
-        /// unseen change brought that one back, RULING-68), whose words as
-        /// minted equal words that paragraph was given unseen by the removal
-        /// or holds now. Members only, both of them; a paragraph already in
+        /// RULING-72): paragraphs a rule-5 line minted while its guessed
+        /// removal of another paragraph did not cover (an unseen change
+        /// brought that one back, RULING-68): the removal's `into`, whatever
+        /// its words, or one the line marked guessed whose words as minted
+        /// equal words that paragraph was given unseen by the removal or
+        /// holds now. Members only, both of them; a paragraph already in
         /// `unmatchedCopies` is not repeated. `reMintOpId` is the guessing
         /// line's opId. `MaughamNotes` tells each as an unmatched copy. In
         /// fold order; empty for a log with no guess mark.

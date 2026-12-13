@@ -44,12 +44,15 @@ extension Document {
         /// Nil otherwise, and then every append re-derives.
         var held: [String: String]?
         /// Every paragraph holding a replaced version (`DerivedState
-        /// .paragraphsHoldingReplacedVersions`): a line naming one re-derives.
+        /// .paragraphsHoldingReplacedVersions`), and every copy that may
+        /// appear twice (`unmatchedCopies`, `guessedCopies`: the note shows
+        /// the copy's words now): a line naming one re-derives.
         var noted: Set<String> = []
 
         /// **The rule, in one sentence:** a local typing line that sorts
         /// last, restores nothing, names no paragraph holding a replaced
-        /// version (`noted`: no change, removal or creation of one), and
+        /// version or a copy (`noted`: no change, removal or creation of
+        /// one), removes nothing while a copy is noted, and
         /// whose every change either starts from the words standing (visible
         /// `prior` equals the held text's) or makes a paragraph the line
         /// itself created, cannot make a replaced version — the fold records
@@ -63,6 +66,12 @@ extension Document {
                   op.restored?.isEmpty ?? true
             else { return nil }
             let created = Set(op.created ?? [])
+            // A guessed copy's note lasts while the paragraph its guess did
+            // not take out stands (plan 2a Task 3): with a copy noted, a
+            // line that removes anything re-derives.
+            if !(op.removed ?? []).isEmpty, notes.contains(where: {
+                if case .possibleDuplicate = $0.kind { return true } else { return false }
+            }) { return nil }
             if !noted.isEmpty {
                 guard noted.isDisjoint(with: created),
                       !op.changes.contains(where: { noted.contains($0.paragraphId) }),
@@ -118,7 +127,9 @@ extension Document {
             && _opLogMirror.lazy.filter { $0.kind == .bootstrap }.dropFirst().allSatisfy(\.changes.isEmpty)
         return MaughamNoteMemo(notes: notes, replacedRaw: raw,
                                held: holdsText ? state.paragraphs : nil,
-                               noted: state.paragraphsHoldingReplacedVersions)
+                               noted: state.paragraphsHoldingReplacedVersions
+                                   .union(state.unmatchedCopies.map(\.paragraphId))
+                                   .union(state.guessedCopies.map(\.paragraphId)))
     }
 
     #if DEBUG
