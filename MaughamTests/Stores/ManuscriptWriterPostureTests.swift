@@ -198,12 +198,14 @@ final class ManuscriptWriterPostureTests: XCTestCase {
         let text = doc.displayText
 
         XCTAssertFalse(RecoveredHistorySheet.mayAppend(to: doc, posture: nil))
-        XCTAssertEqual(RecoveredHistorySheet.append(orphan, to: doc, posture: nil), "")
+        let refused = try await RecoveredHistorySheet.append(orphan, to: doc, postureNow: { nil })
+        XCTAssertNil(refused)
         XCTAssertEqual(doc.displayText, text, "nothing was appended")
 
         doc.stamp(localWritePermit: .unrestricted)
         XCTAssertTrue(RecoveredHistorySheet.mayAppend(to: doc, posture: nil))
-        XCTAssertNotEqual(RecoveredHistorySheet.append(orphan, to: doc, posture: nil), "")
+        let landed = try await RecoveredHistorySheet.append(orphan, to: doc, postureNow: { nil })
+        XCTAssertNotNil(landed)
         XCTAssertTrue(doc.displayText.hasSuffix("Lost words."))
         await doc.close()
     }
@@ -263,7 +265,8 @@ final class ManuscriptWriterPostureTests: XCTestCase {
 
         XCTAssertFalse(RecoveredHistorySheet.mayAppend(to: doc, posture: yielding))
         let before = doc.sequence.count
-        XCTAssertEqual(RecoveredHistorySheet.append(orphan, to: doc, posture: yielding), "")
+        let refused = try await RecoveredHistorySheet.append(orphan, to: doc, postureNow: { yielding })
+        XCTAssertNil(refused)
         XCTAssertEqual(doc.sequence.count, before, "nothing was appended")
 
         XCTAssertTrue(RecoveredHistorySheet.mayAppend(

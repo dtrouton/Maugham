@@ -5,10 +5,12 @@ import MaughamCore
 /// The read-only report `HistoryPane`'s Retry surfaces when a returned
 /// set-aside op-log file carries paragraphs the merged draft doesn't have
 /// (Plan B, spec §5's writer-facing half). Each orphan's text is copyable;
-/// "Append to End" lands it as an ordinary paragraph via `insertParagraph` —
-/// a freshly minted id and a fresh op, not a resurrection of the orphan's
-/// original one (this is a merge decision the writer makes, not the history
-/// silently rejoining the draft).
+/// "Restore" puts it back through `Document.restoreLostWords` (recorded, not
+/// guessed, plan 1 Task 8): as itself, under its own id, after the paragraph
+/// that stood before it, where it was this document's and is not standing,
+/// so its notes and translation are attached again; otherwise as a new
+/// paragraph there. Either way it is the writer's press, never the history
+/// silently rejoining the draft, and ⌘Z takes it out.
 struct RecoveredHistorySheet: View {
     let report: RecoveredHistoryReport
     /// The OPEN document only — the register's Append constraint. `nil` when
@@ -25,16 +27,19 @@ struct RecoveredHistorySheet: View {
     /// yield-aware `DocumentStore.posture(forDocId:)`, read fresh on every
     /// press so a yield (or Edit Anyway lifting it) since the sheet opened is
     /// honoured. `nil` where no store stands behind the sheet: the stamp alone.
-    let postureNow: () -> Posture?
+    let postureNow: @MainActor () -> Posture?
+    /// The window's undo manager (the editor's), so ⌘Z takes a Restore out:
+    /// the sheet's own environment is the sheet's window.
+    let undoManager: UndoManager?
     let onDismiss: () -> Void
 
     @State private var appendedIds: Set<String> = []
     /// What the door said, when a press reached it after a demotion.
     @State private var refusal: String?
 
-    /// The sentence a refused Append says.
+    /// The sentence a refused Restore says.
     static let refusedSentence =
-        "This Mac may not change this text, so nothing was appended."
+        "This Mac may not change this text, so nothing was restored."
 
     /// **The door** (re-review item 1, #74): may this press write? The
     /// Document's own stamp, re-stamped on every trust change, AND the
@@ -50,26 +55,34 @@ struct RecoveredHistorySheet: View {
     /// nil. Pinned as a `static let` (not inlined) so the copy is testable
     /// without mounting the sheet — same discipline as `HistoryPane`'s
     /// notice statics.
-    static let documentClosedReason = "Open the document to append"
+    static let documentClosedReason = "Open the document to restore"
 
-    /// Appends `orphan.text` as a new paragraph after `document`'s current
-    /// last paragraph. `sequence.last` is read fresh on every call (not
-    /// captured once), so repeated appends land in the order the writer
-    /// clicked them. `insertParagraph` treats a `nil` `after` (an empty
-    /// document) the same as an append, so this is correct there too.
+    /// **Restores `orphan`** (recorded, not guessed, plan 1 Task 8): through
+    /// `Document.restoreLostWords`, the safety net's own Restore, as itself
+    /// where it may be (`Document.mayReturnAsItself`), at
+    /// `Document.restorePlace(for:)`: after the nearest paragraph before it in
+    /// the order that last held it that stands now, the chapter's end when
+    /// none does. Read fresh on every press, so orphans restored one after
+    /// another rebuild their own order. Saved at once; ⌘Z takes it out.
     ///
     /// A `static` function over an explicit `Document` argument rather than
-    /// a private method on the view — testable directly without mounting,
-    /// matching `HistoryPane.predecessorIndex`'s pattern for view-adjacent
-    /// pure logic.
+    /// a private method on the view — testable directly without mounting.
     ///
-    /// Returns "" and writes nothing where this Mac may not write the text
-    /// (`mayAppend(to:posture:)`); the sheet asks first and says so.
+    /// The door is asked at the press (`mayAppend(to:posture:)`, with
+    /// `postureNow()`), and again by `restoreLostWords` and its ⌘Z, each
+    /// reading `postureNow()` then. Returns the id that stands; nil when
+    /// the press's door refuses and nothing was written. A refusal further
+    /// in (a closed piece, a failed save) throws, for the sheet to say.
+    /// `keepingTheStack`: an earlier Restore in this sheet registered its ⌘Z.
     @discardableResult
     static func append(_ orphan: RecoveredHistoryReport.Orphan, to document: Document,
-                       posture: Posture?) -> String {
-        guard mayAppend(to: document, posture: posture) else { return "" }
-        return document.insertParagraph(after: document.sequence.last, text: orphan.text)
+                       postureNow: @escaping @MainActor () -> Posture?,
+                       undoManager: UndoManager? = nil, keepingTheStack: Bool = false) async throws -> String? {
+        guard mayAppend(to: document, posture: postureNow()) else { return nil }
+        return try await document.restoreLostWords(
+            orphan.text, at: document.restorePlace(for: orphan), asParagraph: orphan.paragraphId,
+            undoManager: undoManager, mayWrite: { postureNow()?.allows(.writeText) ?? true },
+            keepingTheStack: keepingTheStack)
     }
 
     var body: some View {
@@ -105,7 +118,7 @@ struct RecoveredHistorySheet: View {
                 Text(refusal).font(.caption).foregroundStyle(.secondary)
             }
             if !report.orphans.isEmpty, mayAppend {
-                Button("Append All to End", action: appendAll)
+                Button("Restore All", action: appendAll)
                     .disabled(document == nil || allAppended)
             }
             Button("Done", action: onDismiss)
@@ -135,17 +148,11 @@ struct RecoveredHistorySheet: View {
             EmptyView()
         } else if let document {
             if appendedIds.contains(orphan.id) {
-                Label("Appended", systemImage: "checkmark")
+                Label("Restored", systemImage: "checkmark")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Button("Append to End") {
-                    let posture = postureNow()
-                    guard Self.mayAppend(to: document, posture: posture) else {
-                        refusal = Self.refusedSentence
-                        return
-                    }
-                    Self.append(orphan, to: document, posture: posture)
-                    appendedIds.insert(orphan.id)
+                Button("Restore") {
+                    Task { await restore([orphan], to: document) }
                 }
                 .controlSize(.small)
                 .buttonStyle(.bordered)
@@ -158,13 +165,23 @@ struct RecoveredHistorySheet: View {
 
     private func appendAll() {
         guard let document else { return }
-        let posture = postureNow()
-        guard Self.mayAppend(to: document, posture: posture) else {
-            refusal = Self.refusedSentence
-            return
-        }
-        for orphan in report.orphans where !appendedIds.contains(orphan.id) {
-            Self.append(orphan, to: document, posture: posture)
+        Task { await restore(report.orphans.filter { !appendedIds.contains($0.id) }, to: document) }
+    }
+
+    /// Restores each of `orphans` in the report's order, each its own ⌘Z;
+    /// stops, and says why, at the first one that does not land.
+    private func restore(_ orphans: [RecoveredHistoryReport.Orphan], to document: Document) async {
+        for orphan in orphans {
+            do {
+                guard try await Self.append(orphan, to: document, postureNow: postureNow, undoManager: undoManager,
+                                            keepingTheStack: !appendedIds.isEmpty) != nil else {
+                    refusal = Self.refusedSentence
+                    return
+                }
+            } catch {
+                refusal = (error as? LocalizedError)?.errorDescription ?? Self.refusedSentence
+                return
+            }
             appendedIds.insert(orphan.id)
         }
     }

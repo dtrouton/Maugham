@@ -63,13 +63,24 @@ extension Document {
     }
 }
 
-// MARK: - Restore (plan 5 Task 8)
+// MARK: - Restore (plan 5 Task 8; recorded, not guessed, plan 1 Task 8)
 
 extension Document {
 
-    /// **Restore** a recorded loss's words: a new paragraph at `place`
-    /// (`UnexplainedLoss.restorePlace`) through the ordinary insert, saved at
-    /// once; ⌘Z takes it out again while it still holds those words.
+    /// **Restore** a recorded loss's words, or Recovered History's orphan:
+    /// the paragraph back **as itself** where it can be, else a new one, at
+    /// `place`, saved at once; ⌘Z takes it out again while it still holds
+    /// those words.
+    ///
+    /// **As itself** (design part 3): when `paragraphId` may return as
+    /// itself (`mayReturnAsItself`), it comes back through the one door,
+    /// `returnParagraph`, under its own id, so its notes reopen (the sweep's
+    /// archives, `reopenNotesOwedToReturns`, after the burst that writes the
+    /// mark) and its translation, keyed by the id, is attached again. Its
+    /// words are the ones the log last held for it when they show what the
+    /// writer is restoring (`wordsToReturn`), so a task's `t-` anchor comes
+    /// back with them. Otherwise, or when the return is refused, a new
+    /// paragraph through the ordinary insert, as before.
     ///
     /// The writer's unsaved typing is saved first. Asks the text's doors
     /// before it writes: the Document's stamp (`mayWriteItsText`) and the
@@ -78,11 +89,15 @@ extension Document {
     /// copy of them that survives a quit. A second press while they stand
     /// is refused by `UnexplainedLoss.wordsStand`, which counts them back by
     /// instance, so the entry kept through a failed save never writes them
-    /// twice. Returns the new id.
+    /// twice. `keepingTheStack`: the press follows one of the same sheet's
+    /// own Restores, so the stack holds that Restore's ⌘Z and no native
+    /// typing (the sheet is window-modal); it is kept. Returns the id that
+    /// stands.
     @discardableResult
     func restoreLostWords(
-        _ text: String, at place: UnexplainedLoss.Place, undoManager: UndoManager?,
-        mayWrite: (@MainActor () -> Bool)? = nil, whenSaved: (@MainActor () -> Void)? = nil
+        _ text: String, at place: UnexplainedLoss.Place, asParagraph paragraphId: String? = nil,
+        undoManager: UndoManager?, mayWrite: (@MainActor () -> Bool)? = nil,
+        keepingTheStack: Bool = false, whenSaved: (@MainActor () -> Void)? = nil
     ) async throws -> String {
         try requireWritable("restoreLostWords")
         if !pending.isEmpty() { try await flushBurstNow() }
@@ -94,27 +109,38 @@ extension Document {
         // Use The Other's choreography: the text reaches the editor as an
         // external replace, so native typing undo is dropped first and the
         // apply is flagged undo-coherent before the write.
-        if let um = undoManager, !um.isUndoing, !um.isRedoing { um.removeAllActions() }
+        if !keepingTheStack, let um = undoManager, !um.isUndoing, !um.isRedoing { um.removeAllActions() }
         _undoCoherentApplyPending = true
         let after: String?
         switch place {
         case .after(let id): after = sequence.contains(id) ? id : nil
         case .top, .end: after = nil
         }
-        let pid = insertParagraph(after: after, text: text)
-        guard !pid.isEmpty else {
-            throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
+        var pid = ""
+        if let id = paragraphId, mayReturnAsItself(id) {
+            // A refusal here is the door's own (the stamp, a closed piece):
+            // the insert below asks the same and refuses too, so the press
+            // throws rather than guessing a place.
+            let at = place == .top ? nil : (after ?? sequence.last)
+            if returnParagraph(id: id, after: at, text: wordsToReturn(id, shown: text)) { pid = id }
         }
-        if place == .top, sequence.first != pid {
-            reorder(sequence: [pid] + sequence.filter { $0 != pid })
+        if pid.isEmpty {
+            pid = insertParagraph(after: after, text: text)
+            guard !pid.isEmpty else {
+                throw PostureRefusal(kind: .typingBurst, leftAsItWas: "the text", cause: .textNotPermitted)
+            }
+            if place == .top, sequence.first != pid {
+                reorder(sequence: [pid] + sequence.filter { $0 != pid })
+            }
         }
+        let restored = pid
 
         OpUndoRegistrar.register(
             undoManager, actionName: "Restore", target: self,
             workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
             undo: { doc in
-                guard doc.sequence.contains(pid),
-                      doc.paragraphs[pid].map(Deriver.visibleText) == Deriver.visibleText(text) else {
+                guard doc.sequence.contains(restored),
+                      doc.paragraphs[restored].map(Deriver.visibleText) == Deriver.visibleText(text) else {
                     doc.declineUndo(.restoreLostWords)
                     return
                 }
@@ -122,13 +148,16 @@ extension Document {
                     doc.declineUndo(.restoreLostWordsText)
                     return
                 }
+                // Through the removal door at the flush (`removals`), as any
+                // deletion: the line names the paragraph, never a rewrite.
                 doc._undoCoherentApplyPending = true
-                doc.deleteParagraph(id: pid)
+                doc.deleteParagraph(id: restored)
                 await doc.refusingLoudly { try await doc.flushBurstNow() }
             },
             redo: { [weak undoManager] doc in
                 do {
-                    try await doc.restoreLostWords(text, at: place, undoManager: undoManager, mayWrite: mayWrite)
+                    try await doc.restoreLostWords(
+                        text, at: place, asParagraph: paragraphId, undoManager: undoManager, mayWrite: mayWrite)
                 } catch is PostureRefusal {
                     doc.declineUndo(.redoRestoreLostWordsText)
                 } catch {
@@ -137,6 +166,55 @@ extension Document {
             })
         try await flushBurstNow()
         whenSaved?()
-        return pid
+        return restored
+    }
+
+    /// **Whether `id` may come back as itself** (recorded, not guessed,
+    /// plan 1 Task 8): it is not standing, under its own id or as a copy of
+    /// the same paragraph (`aliases`), so a return cannot put one paragraph
+    /// on the page twice; this document's log has given it words
+    /// (`idsGivenText`, any device's stream), so it was this document's; and
+    /// its creation is among the log's lines (`Deriver.departed`, RULING-67),
+    /// since a line can bring back only a paragraph whose creation stands.
+    /// Otherwise Restore sets the words down as a new paragraph.
+    func mayReturnAsItself(_ id: String) -> Bool {
+        let root = aliases[id] ?? id
+        guard idsGivenText.contains(id) || idsGivenText.contains(root),
+              !sequence.contains(where: { $0 == id || (aliases[$0] ?? $0) == root }) else { return false }
+        return !Deriver.departed(ops: _opLogMirror).contains(root)
+    }
+
+    /// The words a paragraph returns with: the newest words a line of the
+    /// log gave it (under its id or a copy's) that show the words the writer
+    /// is restoring, so what the page never showed (a task's `t-` anchor)
+    /// returns with them; else the words as shown. Not `wordsLastSeen`: a
+    /// `deleteParagraph` line's own emptied text is its newest change.
+    func wordsToReturn(_ id: String, shown: String) -> String {
+        let root = aliases[id] ?? id
+        let wanted = Deriver.visibleText(shown)
+        var best: (opId: String, words: String)?
+        for op in _opLogMirror where Deriver.appliesToManuscript(op.kind) && op.opId > (best?.opId ?? "") {
+            if let change = op.changes.last(where: {
+                (aliases[$0.paragraphId] ?? $0.paragraphId) == root && Deriver.visibleText($0.next) == wanted
+            }) { best = (op.opId, change.next) }
+        }
+        return best?.words ?? shown
+    }
+
+    /// **Where Recovered History puts an orphan back** (plan 1 Task 8):
+    /// after the nearest paragraph before it in the order that last held it
+    /// (`RecoveredHistoryReport.Orphan.recordedPredecessors`) that stands
+    /// now, under its own id or a copy's; first when it was first there;
+    /// the chapter's end when none of them stands or no order held it.
+    func restorePlace(for orphan: RecoveredHistoryReport.Orphan) -> UnexplainedLoss.Place {
+        guard let predecessors = orphan.recordedPredecessors else { return .end }
+        if predecessors.isEmpty { return .top }
+        for p in predecessors {
+            let root = aliases[p] ?? p
+            if let standing = sequence.first(where: { $0 == p }) ?? sequence.first(where: { (aliases[$0] ?? $0) == root }) {
+                return .after(standing)
+            }
+        }
+        return .end
     }
 }

@@ -175,7 +175,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 
 ### History, rewind, checkpoints, restore
 - `HistoryPane.swift` — forensic timeline. Children: `HistoryPaneNotices.swift` (`HeldLineNoticeRow`, `SetAsideRecordsDisclosure`), `HistoryPaneTimeline.swift`, `HistoryRow.swift`, `HistoryPaneVerbs.swift` (tripwire 50), `HistoryPaneStatics.swift`.
-- `RecoveredHistorySheet.swift` — the copyable orphan report with Append to End.
+- `RecoveredHistorySheet.swift` — the copyable orphan report; Restore returns each as itself.
 - `RewindWindow.swift`, `RewindTickLayout.swift`, `RewindAction.swift`, `RewindScope.swift` — the per-doc rewind modal, its scrubber decimation, its terminal actions, its scope.
 - `PartialRestorePicker.swift` — checkpoint-row reverts, per document or project: each chapter's words, order and membership through its `Document` (#163); each registered figure behind its `.editFigure` door (`withFigureHost`); said before and after;
 - `CheckpointLabelPromptSheet.swift` — the label sheet for ⌘⇧S and Snapshot here.
@@ -467,7 +467,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **History reloads on `.maughamQuarantineRecordsChanged`, and resolves events and banners in ONE off-actor `reloadChain` read.**
 - **Set-aside counts CHANGES** (op lines, deduped by identity, minus applied ops), asked once over every record and grouped by reason afterwards; acknowledging puts down the sentence, never the forensics.
 - **The project section's events are pure**, at the top of the timeline, never interleaved, and no sentence carries a date. Count `TrustEvent.Kind.allCases`, never a number in prose. `readUnsigned(…, onlyIfNarrowed: true)` is a cost rule.
-- **Append to End lands orphans against the OPEN document only.**
+- **Recovered History restores against the OPEN document only.**
 - **The recovery models own behaviour; their views are thin** (`RecoveryPaneModelTests`, `RecoveryBannerTests`).
 - **Recovery pollers are cancelled in `onDisappear` / `stopWatching`**; the pane is mounted `.id(ObjectIdentifier(paneModel))`.
 - **The pane auto-opens; the banner only offers a reopen**: an open read-only view is never yanked away.

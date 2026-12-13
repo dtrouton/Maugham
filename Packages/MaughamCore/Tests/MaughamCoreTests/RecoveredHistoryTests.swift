@@ -43,7 +43,7 @@ final class RecoveredHistoryTests: XCTestCase {
             currentOps: currentOps, returnedOps: returnedOps, mergeHappened: true)
 
         XCTAssertEqual(report.orphans, [
-            RecoveredHistoryReport.Orphan(paragraphId: "bbbb", text: "returned-b")
+            RecoveredHistoryReport.Orphan(paragraphId: "bbbb", text: "returned-b", recordedPredecessors: ["aaaa"])
         ])
         XCTAssertFalse(report.redundant)
     }
@@ -349,7 +349,7 @@ final class RecoveredHistoryTests: XCTestCase {
             currentOps: current, returnedOps: returned, mergeHappened: true).orphans, [])
         XCTAssertEqual(RecoveredHistory.report(
             currentOps: current, returnedOps: returned, mergeHappened: false).orphans,
-            [.init(paragraphId: "bbbb", text: "Bravo, unseen.")])
+            [.init(paragraphId: "bbbb", text: "Bravo, unseen.", recordedPredecessors: ["aaaa"])])
     }
 
     /// Fix round 1, I2: a paragraph the draft lacks because its creation is
@@ -366,7 +366,7 @@ final class RecoveredHistoryTests: XCTestCase {
                        "premise: it is not in the draft")
         let report = RecoveredHistory.report(
             currentOps: current, returnedOps: [creating], mergeHappened: false)
-        XCTAssertEqual(report.orphans, [.init(paragraphId: "cccc", text: "Charlie.")])
+        XCTAssertEqual(report.orphans, [.init(paragraphId: "cccc", text: "Charlie.", recordedPredecessors: ["bbbb", "aaaa"])])
     }
 
     /// Fix round 1, I2 (the reviewer's scenario B): two files of one document
@@ -393,7 +393,7 @@ final class RecoveredHistoryTests: XCTestCase {
         for merged in [true, false] {
             XCTAssertEqual(RecoveredHistory.report(
                 currentOps: current, returnedOps: returned, mergeHappened: merged).orphans,
-                [.init(paragraphId: "bbbb", text: "Bravo.")], "mergeHappened: \(merged)")
+                [.init(paragraphId: "bbbb", text: "Bravo.", recordedPredecessors: ["aaaa"])], "mergeHappened: \(merged)")
         }
     }
 
@@ -432,5 +432,52 @@ final class RecoveredHistoryTests: XCTestCase {
         XCTAssertFalse(empty.redundant,
                        "nothing was delivered, so there is nothing for sync to have "
                        + "already delivered — vacuous truth would read as 'all clean'")
+    }
+
+    // MARK: - Where an orphan stood (recorded, not guessed, plan 1 Task 8)
+
+    /// Each orphan carries the ids before it in the newest order line that
+    /// names it, either log's, nearest first: `afterParagraphId` is the
+    /// nearest. A newer order in the current log that still names it wins
+    /// over the returned file's older one.
+    func test_anOrphanCarriesWhereItStoodInTheNewestOrderThatHeldIt() {
+        let returned = [step2("01K0000002", device: "y", changes: [change("cccc", "Charlie, typed on Y.")],
+                              sequence: ["aaaa", "cccc", "bbbb"])]
+        let creating = step2("01K0000001", device: "x", kind: .typingBurst,
+                             changes: [change("cccc", "Charlie.")],
+                             sequence: ["aaaa", "bbbb", "cccc"], created: ["cccc"])
+        // The current log moved it after Bravo, then removed it having seen
+        // "Charlie." only; Y's words uncover it.
+        let current = [step2Bootstrap, creating,
+                       step2("01K0000003", sequence: ["aaaa", "bbbb"], removed: [("cccc", "01K0000001")])]
+        let report = RecoveredHistory.report(currentOps: current, returnedOps: returned, mergeHappened: false)
+        XCTAssertEqual(report.orphans.map(\.paragraphId), ["cccc"], "premise: Y's words are lost to the draft")
+        XCTAssertEqual(report.orphans.first?.recordedPredecessors, ["aaaa"],
+                       "Y's order, the newest that names it, put it after Alpha")
+        XCTAssertEqual(report.orphans.first?.afterParagraphId, "aaaa")
+    }
+
+    /// First in the order that held it: `[]`, no predecessor. Named by no
+    /// order line at all: `nil`.
+    func test_firstInItsOrderIsEmpty_inNoOrderIsNil() {
+        let ops = [step2("01K0000001", changes: [change("aaaa", "A."), change("bbbb", "B.")],
+                         sequence: ["bbbb", "aaaa"], created: ["aaaa", "bbbb"]),
+                   step2("01K0000002", changes: [change("cccc", "C.")], created: ["cccc"])]
+        let places = RecoveredHistory.recordedPredecessors(of: ["aaaa", "bbbb", "cccc"], in: ops)
+        XCTAssertEqual(places["bbbb"], [])
+        XCTAssertEqual(places["aaaa"], ["bbbb"])
+        XCTAssertNil(places["cccc"])
+        XCTAssertNil(RecoveredHistoryReport.Orphan(paragraphId: "bbbb", text: "B.", recordedPredecessors: [])
+            .afterParagraphId)
+    }
+
+    /// A paragraph whose creation is not among the lines is departed; one a
+    /// removal covers, or a member, is not.
+    func test_departedNamesOnlyAParagraphWhoseCreationIsMissing() {
+        let typedOnly = step2("01K0000002", device: "y", changes: [change("cccc", "Charlie.")])
+        let removal = step2("01K0000003", sequence: ["aaaa"], removed: [("bbbb", "01J0000001")])
+        XCTAssertEqual(Deriver.departed(ops: [step2Bootstrap, typedOnly, removal]), ["cccc"])
+        XCTAssertEqual(Deriver.departed(ops: [makeOp(opId: "01", changes: [change("aaaa", "A.")])]), [],
+                       "an all-old log: nothing")
     }
 }

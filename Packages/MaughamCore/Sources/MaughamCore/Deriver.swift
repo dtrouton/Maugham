@@ -285,6 +285,16 @@ public enum Deriver {
         Set(absences(ops: ops).filter { $0.absence != .removed }.map(\.id))
     }
 
+    /// **The paragraphs a step-2 log leaves off because their creation is
+    /// not among its lines** (rule 2a, RULING-67), by id; empty for an
+    /// all-old log. A later line cannot bring one back under its own id: the
+    /// id is not new, so no line marks it created. The Mac's Restore and
+    /// Recovered History ask it before they return a paragraph as itself
+    /// (recorded, not guessed, plan 1 Task 8).
+    public static func departed(ops: [Op]) -> Set<String> {
+        Set(absences(ops: ops).filter { $0.absence == .departed }.map(\.id))
+    }
+
     /// The log sorted by `opOrder`, each op classified once
     /// (`appliesToManuscript`), each later bootstrap marked a re-mint, and
     /// whether any line is a step-2 line.

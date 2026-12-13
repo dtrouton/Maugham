@@ -322,6 +322,8 @@ struct HistoryPane: View {
                     postureNow: { [weak store = documentStore, docId = activeDocId] in
                         store?.posture(forDocId: docId)
                     },
+                    // The window's, so ⌘Z takes a Restore out (plan 1 Task 8).
+                    undoManager: undoManager,
                     onDismiss: { showingRecoveredHistorySheet = false })
             }
         }
