@@ -468,12 +468,29 @@
   "violation_or_enhancement": "neither — born with the milestone"
  },
  {
+  "claim_id": "M9-OL-057",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
+  "why_in_scope": "Another Mac's paragraph left this Mac's page at a reopen, by no act of this writer, with nothing told. WHY_IT_VIOLATED: the load called a pending file current when its basis equalled the newest opId by ULID; a peer's line minted earlier and delivered later sorts before the basis, so the file's old order was folded and its step-2 removal took the peer's paragraph out.",
+  "intent_expressed_when": "contemporaneous — RULING-69, and the defect found by the generator, 2026-12-13",
+  "call_path": "Document.runAutosave (the mirror) → merge → crash → Document.load → PendingBuffer.sawEveryLine(of:) → the order-only or changes fold",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "92bfca19",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling to fix it in plan 1 Task 10 fix round 1 (the one question, the clear, the mark-only return)",
+   "pinned_by": "MaughamTests/OpLog/PendingSawEveryLineTests.swift + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen)",
+   "note": "New claim, filed VIOLATES against the code before the fix (the main-shaped tests red at 356282dc; expected on main 0071d65b) and flipped VIOLATES→COMPLIES with it."
+  }
+ },
+ {
   "_summary": {
-   "reached": 40,
-   "complies": 40,
+   "reached": 41,
+   "complies": 41,
    "violates": 0,
    "no_ruling": 12,
-   "total": 52,
+   "total": 53,
    "coverage": "77%",
    "by_ruling": {
     "RULING-24": [
@@ -510,7 +527,8 @@
     "RULING-69": [
      "M9-OL-039",
      "M9-OL-040",
-     "M9-OL-055"
+     "M9-OL-055",
+     "M9-OL-057"
     ],
     "RULING-7": [
      "M9-OL-002",

@@ -836,5 +836,21 @@
   "evidence": {
    "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (shared-ownership histories' crossing edits; disable experiment: the same edits as unreported whole-text writes showed a paragraph twice)"
   }
+ },
+ {
+  "claim_id": "M9-OL-057",
+  "scope": "Mac `Document.load` crash recovery ← `PendingBuffer.sawEveryLine(of:)` (the pending file's `seen`)",
+  "kind": "POSTCONDITION",
+  "statement": "A pending file's order is folded only where the file saw every line the load folds (its recorded set of opIds equals theirs). A file that did not (a peer's line minted earlier and delivered after the autosave, a set-aside file, lines withheld, or a file from before the field) recovers its unwritten words and places what the writer made or brought back after its predecessor in the merged order, and never removes a paragraph it does not name. A current file that folds nothing is cleared; a file holding only return marks writes them against the page as it stands.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/PendingSawEveryLineTests.swift (main-shaped both forms and controls; Recovered History, safety-net Restore and editor ⌘Z returns; stale typing; old-format files; cleared current file; stale mark-only file; the one question and its census)"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-69 (no silent loss from the page); found by the generated door histories (seed 11010), expected on main 0071d65b (the code it reaches is unchanged since), fixed in plan 1 (92bfca19); the lead's ruling for the fix's shape",
+  "reachability": "LIVE — two Macs; a crash within the autosave debounce after a merge brings an earlier-minted line",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen, asserted non-zero; disable experiment: the one question answering current failed it and six of the new tests)"
+  }
  }
 ]
