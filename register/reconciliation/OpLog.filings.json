@@ -424,7 +424,7 @@
   "claim_id": "M9-OL-053",
   "outcome": "COMPLIES",
   "ruling": "RULING-77",
-  "clause_that_reaches_it": "After Edit Anyway in a screenplay, some copied lines raising \"may appear twice\" is acceptable for now.",
+  "clause_that_reaches_it": "In a screenplay, some lines raising \"may appear twice\" is acceptable for now; the real fix is to reduce the fuzzing.",
   "why_in_scope": "The claim is the case the ruling accepts: no companion, word matching, the note may appear.",
   "intent_expressed_when": "contemporaneous — Denver, 2026-12-11",
   "call_path": "DocumentStore.editAnyway → Bootstrap.run (no companion) → word matching",
@@ -436,13 +436,45 @@
   "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. Filed with plan 1 Task 10 (it was added unfiled in Task 8)."
  },
  {
+  "claim_id": "M9-OL-054",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The placement rule and the sheet's words are the lead's ruling on Denver's behalf, to be confirmed (claim intent); RULING-76 reaches the identity (M9-OL-049), not the place or the words. File it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-055",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words. ... a silent loss from the page on a common path is fixed now",
+  "why_in_scope": "A crash before the history is written is a common path; the paragraph, its words and its note left the page with nothing told. WHY_IT_VIOLATED: the recovery burst marked as made only the ids no line had given text, and counted the note's own line (`{pid, prior, next: \"\"}`) as text given, so the new paragraph was never marked made and the derive dropped it.",
+  "intent_expressed_when": "contemporaneous — RULING-69, and the defect found by the generator, 2026-12-13",
+  "call_path": "Document.load → crash recovery (Document+Load.swift `givenText`) → stepTwo's created marks → Deriver.derive (ParagraphMembership, trusted creation)",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "4a800411",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling to fix it in plan 1 Task 10 fix round 1",
+   "pinned_by": "MaughamTests/OpLog/NotedUnflushedParagraphTests.swift: test_aNotedParagraphNeverFlushedSurvivesACrash + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (its crash moment, no longer excluded)",
+   "note": "New claim, filed VIOLATES against the code before the fix (confirmed on main 0071d65b; the test failed before the fix: the page was [\"Alpha.\", \"Beta.\"] and no note open) and flipped VIOLATES→COMPLIES with it."
+  }
+ },
+ {
+  "claim_id": "M9-OL-056",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act. Guessing from the words is kept only as a named fallback, counted by reason, never recorded as the writer's act.",
+  "why_in_scope": "Through the door each edit keeps its paragraph's id, so the crossing settles with each paragraph once; the duplicate is the guessing the ruling keeps only as a counted fallback.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "EditorHost → Document.recordCommittedEdit → setFullText → ParagraphEditIdentity.choose; unreported: setFullText → RenderFilter.restorePairs (counted noReport)",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
   "_summary": {
-   "reached": 38,
-   "complies": 38,
+   "reached": 40,
+   "complies": 40,
    "violates": 0,
-   "no_ruling": 11,
-   "total": 49,
-   "coverage": "78%",
+   "no_ruling": 12,
+   "total": 52,
+   "coverage": "77%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -477,7 +509,8 @@
     ],
     "RULING-69": [
      "M9-OL-039",
-     "M9-OL-040"
+     "M9-OL-040",
+     "M9-OL-055"
     ],
     "RULING-7": [
      "M9-OL-002",
@@ -504,7 +537,8 @@
      "M9-OL-045",
      "M9-OL-047",
      "M9-OL-049",
-     "M9-OL-051"
+     "M9-OL-051",
+     "M9-OL-056"
     ],
     "RULING-77": [
      "M9-OL-053"

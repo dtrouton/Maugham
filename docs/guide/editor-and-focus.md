@@ -41,11 +41,11 @@ Maugham follows each paragraph by what you do to it, not by what its words look 
 - **Rewrite a paragraph** and it is still the same paragraph, even among identical lines: rewrite the fourth of six `CUT TO:` lines and all six keep their own notes.
 - **Press Return twice inside a paragraph** to split it: the first half stays the paragraph, the second half is new.
 - **Delete across the break between two paragraphs** to join them: the upper one stays the paragraph, and the lower one's notes are archived, as for a deleted paragraph.
-- **Cut a paragraph and paste it elsewhere** and it is the same paragraph, moved. Paste it a second time and the second is a copy. A paste with nothing selected is always a new paragraph; typing or pasting over a selection keeps the first paragraph you replaced.
+- **Cut a paragraph and paste it elsewhere** and it is the same paragraph, moved. Paste it a second time and the second is a copy. Pasting copied text (not a cut's first paste) with nothing selected always makes a new paragraph; typing or pasting over a selection keeps the first paragraph you replaced.
 - **⌘Z after deleting a paragraph** brings it back as itself, with the notes the deletion put away open again, on your other devices too. ⇧⌘Z deletes it again.
 - **Replace All in Find in Project**, and renaming a page others link to, keep every paragraph too.
 
-A few edits can't be followed this way, so Maugham matches them by their words as it always did: dragging a paragraph within the window, or dragging it between two windows on the same chapter, and ⌘Z after your other device's changes arrived. Each such match is counted, never the words: **Project Settings ▸ Advanced** shows *Identity fallbacks: N*, then a line for each reason (for example *noReport: 3*). A few are expected. A count that climbs while you only type and undo means something isn't being followed and is worth reporting.
+A few edits can't be followed this way, so Maugham matches them by their words as it always did: dragging a paragraph within the chapter, and ⌘Z after your other device's changes arrived. Each such match is counted, never the words: **Project Settings ▸ Advanced** shows *Identity fallbacks: N*, then a line for each reason (for example *noReport: 3*). A few are expected. A count that climbs while you only type and undo means something isn't being followed and is worth reporting.
 
 ### Writing tables, footnotes, figures and citations
 

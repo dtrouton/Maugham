@@ -449,7 +449,7 @@
   "intent": "INTENTIONAL — RULING-70 (Denver, 2026-12-04, amended the same day); a record following its replacing version is Denver's decision of 2026-12-06 (design, 'Decided by Denver, 2026-12-06'); the recording rule, the lapse and rulings R1, R5 and R6 are the build controller's calls (told-not-silent plan 2), listed in the design for Denver",
   "reachability": "LIVE — two Macs change one paragraph while apart; or a sync lands under unsaved typing in the paragraph it changed",
   "evidence": {
-   "property_test": "ToldNotSilentPropertyTests (generated multi-Mac histories judged by PageOracle: sameParagraph 97 replaced versions → 97 notes, 66 offering Use The Other at the settle, all 66 still offering it after Mac 0 types on each one's paragraph; typingUnderASync 77 → 77, 71 offering, 71 after; editAnywayAhead 2 lost → 0 lost and 2 notes); ReplacedVersionTests.test_theRecordsAreIndependentOfInputOrder"
+   "property_test": "ToldNotSilentPropertyTests (generated multi-Mac histories judged by PageOracle, at 10 histories per shape (20 before 2026-12-13, figures in brackets): sameParagraph 53 replaced versions → 53 notes (97), 32 offering Use The Other at the settle (66), all still offering it after Mac 0 types on each one's paragraph; typingUnderASync 29 → 29 (77), 29 offering (71), 29 after; editAnywayAhead 2 lost → 0 lost and 2 notes); ReplacedVersionTests.test_theRecordsAreIndependentOfInputOrder"
   },
   "fix_history": "Before told-not-silent plan 2 the later change stood and the replaced version left the page with no trace (plan 1's page oracle: 97 and 77 lost versions over 20 histories each)"
  },
@@ -633,7 +633,7 @@
   "claim_id": "M9-OL-044",
   "scope": "`ParagraphEditIdentity` (MaughamCore) — a replacement over a selection",
   "kind": "POSTCONDITION",
-  "statement": "Replacing a non-empty selection, typed or pasted, keeps the identity of the first paragraph it replaces (only up to the replacement's first paragraph break); a paste with nothing selected is a new paragraph, and a paragraph pasted whole at another's start in one delivery is new while the old words keep their id.",
+  "statement": "Replacing a non-empty selection, typed or pasted, keeps the identity of the first paragraph it replaces (only up to the replacement's first paragraph break; at a paragraph's start a replacement opening with blank lines, \"\\n\\nx\" typed over a whole paragraph, lets x keep that paragraph's id); a paste of copied text (not a cut's first paste) with nothing selected is a new paragraph, and a paragraph pasted whole at another's start in one delivery is new while the old words keep their id.",
   "source": {
    "type": "PRODUCTION",
    "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/ParagraphEditIdentityTests.swift: test_a2_selectAndTypeOverALookAlike_keepsItsId, test_aPasteOverASelectionKeepsTheReplacedParagraph, test_aPasteWithNothingSelectedIsACopy, test_aReplacementInheritsOnlyUpToItsFirstParagraphBreak, test_e4_aPastedCopyAboveItsOriginal_isNew"
@@ -713,13 +713,13 @@
   "claim_id": "M9-OL-049",
   "scope": "Mac `Document.restoreLostWords(asParagraph:)` ← the safety net's Restore and `RecoveredHistorySheet.append`",
   "kind": "POSTCONDITION",
-  "statement": "The safety net's Restore and Recovered History's Restore bring a lost paragraph back as itself: the same id, after the nearest paragraph that stood before it and still stands (from the order lines alone), with its words as the log last held them; its swept notes reopen, its translation is attached again, and its deleted to-do reopens. Each press is its own ⌘Z, which takes the paragraph out through the removal door; overlapping presses set an orphan down once; a cold derive agrees on both Macs. The button says Restore.",
+  "statement": "The safety net's Restore and Recovered History's Restore bring a lost paragraph back as itself: the same id, with its words as the log last held them; its swept notes reopen, its translation is attached again, and its deleted to-do reopens. Each press is its own ⌘Z, which takes the paragraph out through the removal door; overlapping presses set an orphan down once; a cold derive agrees on both Macs. Where it goes and what the sheet says are M9-OL-054.",
   "source": {
    "type": "PRODUCTION",
    "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_restoreBringsTheParagraphBackAsItself_onBothMacs_andAfterAColdReload, test_recoveredHistoryRestoresTheOrphanAsItselfInItsPlace_onBothMacs_andAfterAColdReload, test_recoveredHistoryPlacesAfterTheNearestRecordedPredecessorThatStands, test_undoOfARestoreRemovesTheReturnedParagraph_andRedoReturnsItAgain, test_twoOverlappingRestoresOfOneOrphanSetItDownOnce, test_restoreAllPutsTwoAdjacentOrphansBackInTheirRecordedOrder_eachItsOwnUndo; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — RULING-76 ('anything restored comes back as itself, in its place', goal 2) and the design's call 5 (after its nearest earlier neighbour), approved with the design",
+  "intent": "INTENTIONAL — RULING-76 ('anything restored comes back as itself', the design's goal 2, approved with the design)",
   "reachability": "LIVE — the safety net's Restore; History ▸ Recovered History ▸ Restore",
   "evidence": {
    "property_test": null
@@ -783,10 +783,58 @@
    "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_withoutACompanionTheSameScreenplayMayAppearTwice"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — RULING-77 (acceptable for now; the fix is to reduce the fuzzing)",
+  "intent": "INTENTIONAL — RULING-77 (in a screenplay, some lines raising \"may appear twice\" is acceptable for now; the real fix is to reduce the fuzzing)",
   "reachability": "LIVE — Edit Anyway where the other Mac's companion has not arrived or names other bytes",
   "evidence": {
    "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-054",
+  "scope": "Mac `Document.restorePlace(for:)` and `RecoveredHistorySheet` ← the safety net's Restore and Recovered History's Restore",
+  "kind": "POSTCONDITION",
+  "statement": "A restored paragraph is set down after the nearest paragraph that stood before it in the last order line holding it and still stands, read off the order lines alone; first where it was first; at the chapter's end where none stands or no order line held it. The sheet's words: \"Restore\", \"Restore All\", \"Restored\", \"This Mac may not change this text, so nothing was restored.\", \"Open the document to restore\".",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/RestoreAsItselfTests.swift: test_recoveredHistoryRestoresTheOrphanAsItselfInItsPlace_onBothMacs_andAfterAColdReload, test_recoveredHistoryPlacesAfterTheNearestRecordedPredecessorThatStands, test_restoreAllPutsTwoAdjacentOrphansBackInTheirRecordedOrder_eachItsOwnUndo; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph (every generated Restore's place against its recorded predecessors)"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 8 dispatch: the placement rule; Task 8 concern 2: the wording); split from M9-OL-049 in Task 10 fix round 1",
+  "reachability": "LIVE — the safety net's Restore; History ▸ Recovered History ▸ Restore and Restore All",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (its Restore place check; disable experiment: `restorePlace` answering the chapter's end failed it)"
+  }
+ },
+ {
+  "claim_id": "M9-OL-055",
+  "scope": "Mac `Document.load` crash recovery (`givenText`, the recovery burst's `created` marks)",
+  "kind": "POSTCONDITION",
+  "statement": "A paragraph the writer added and put a note on, that never reached the log before a crash, comes back at the next open with its words, and its note open on it; a note's own line (`{pid, prior, next: \"\"}`) does not count as text given.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/NotedUnflushedParagraphTests.swift: test_aNotedParagraphNeverFlushedSurvivesACrash, test_aParagraphWithNoNoteSurvivesACrash, test_aNotedParagraphSurvivesACleanReopen, test_aNotedParagraphUnflushedAtAMergeSurvivesTheNextBurst"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-69 (words never leave the page silently); a defect found by the generated door histories (seed 11011), confirmed on main 0071d65b, fixed in plan 1 (4a800411)",
+  "reachability": "LIVE — add a paragraph, put a note on it, crash before the history is written (30 s idle or ⌘S)",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (its crash moment, unexcluded since the fix)"
+  }
+ },
+ {
+  "claim_id": "M9-OL-056",
+  "scope": "Mac `Document.setFullText` through the door ← two Macs' identical edits crossing",
+  "kind": "POSTCONDITION",
+  "statement": "Two Macs typing the same words into two short paragraphs in crossed order (each saving its first edit and leaving its second unsaved) settle with each paragraph once, under its own id, with no note, when the edits come through the door. The same acts as unreported whole-text writes still reach the word matcher's bigram margin and show one paragraph twice, silently (confirmed on main 0071d65b by running the repro, 2026-12-13); that path is a counted fallback.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CrossingIdenticalEditsTests.swift: test_crossingIdenticalEditsThroughTheDoor_showEachParagraphOnce, test_control_crossingIdenticalWholeTextWrites_reachTheFallbacksDuplicate (strict expected failure)"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-76 (identity recorded from the edits; the matcher only as a counted fallback); the fallback's duplicate predates the branch",
+  "reachability": "LIVE — two Macs editing the same paragraphs apart; the duplicate only where a write reaches the fallback",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (shared-ownership histories' crossing edits; disable experiment: the same edits as unreported whole-text writes showed a paragraph twice)"
   }
  }
 ]
