@@ -495,12 +495,29 @@
   }
  },
  {
+  "claim_id": "M9-OL-059",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
+  "why_in_scope": "A revert or rewind over another Mac's unseen words now stands and tells: the words wait in a replaced-version note on every Mac. WHY_IT_VIOLATED: the fold recorded nothing for a restore line, and a brought-back paragraph's line carried no prior.",
+  "intent_expressed_when": "contemporaneous — RULING-69; found by the fold guard review (I2), 2026-12-13",
+  "call_path": "PartialRestorePicker / History ▸ Revert here… / rewind → Document.revertToCheckpointUndoable / restoreToOp → restoreChapter → applyRestore → Restore.buildRestoreOp → Deriver → ParagraphMembership.fold",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "43c4a603",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling of 2026-12-13 on the fold guard review's I2 (the revert stands and tells)",
+   "pinned_by": "MaughamTests/OpLog/RestoreOverUnseenWordsTests.swift + Packages/MaughamCore/Tests/MaughamCoreTests/ReplacedVersionTests.swift (restore cases) + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (revertOverUnseenWords)",
+   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiment: with the fold's restore clause and the writer's prior removed, six of the nine two-Mac tests, the departed-paragraph test and the door generator fail; the controls pass) and flipped VIOLATES→COMPLIES with it."
+  }
+ },
+ {
   "_summary": {
-   "reached": 42,
-   "complies": 41,
+   "reached": 43,
+   "complies": 42,
    "violates": 1,
    "no_ruling": 12,
-   "total": 54,
+   "total": 55,
    "coverage": "78%",
    "by_ruling": {
     "RULING-24": [
@@ -538,7 +555,8 @@
      "M9-OL-039",
      "M9-OL-040",
      "M9-OL-055",
-     "M9-OL-057"
+     "M9-OL-057",
+     "M9-OL-059"
     ],
     "RULING-7": [
      "M9-OL-002",
