@@ -58,9 +58,20 @@ final class DeriveCost {
 ///     wait on the survivor as `AbsorbedVersion`s, unless they are a join's
 ///     witness words (on the page already) or a plain removal took them
 ///     having seen them.
+/// - **Guessed** (rule 5; plan 2a Task 3; D4). A removal marked `guess` is
+///   judged by rule 3 as any removal, never as a join (RULING-68 holds). One
+///   that covers a paragraph no removal of the writer's own covers and no
+///   join holds: its `into`, when that successor's way home ends on the
+///   page, holds the paragraph's notes (`.guessed`); else the paragraph is a
+///   `GuessedRemoval`. One that does not cover, beside a paragraph its line
+///   minted and marked `guessed` whose minted words the standing paragraph
+///   holds now or was given unseen by it, makes that one a guessed copy
+///   (M9-OL-058). An id in `guessed` stales notes made before the line.
+///   Every guess rule keys on a mark's presence on a rule-5 line.
 /// - **Homes and splits** (rule 5). `ParagraphHomes`: an id's re-mint alias,
-///   then each join that holds, transitively; a rule-5 line's `splits` name
-///   the halves cut off a paragraph. Notes only; the page is untouched.
+///   then each join that holds or guessed successor, transitively; a rule-5
+///   line's `splits` name the halves cut off a paragraph. Notes only; the
+///   page is untouched.
 /// - **Order (rule 4).** The newest order line arranges the members it names;
 ///   any other member goes right after its nearest member predecessor in the
 ///   newest line that names it, applied repeatedly; members no line names go
@@ -289,9 +300,20 @@ struct ParagraphMembership {
     // the aliases.
     private var markedCreated: Set<String> = []
     /// `exact`: Remove This One's, never read through the aliases. `into`:
-    /// a join's survivor (a rule-5 removal naming one, not a guess), as
-    /// written; nil for every other removal.
-    private var removals: [(opId: String, paragraphId: String, witness: String, exact: Bool, into: String?)] = []
+    /// a join's survivor, or a guessed removal's likely successor (a rule-5
+    /// removal naming one), as written; nil for every other removal. `guess`:
+    /// the removal is marked a guess on a rule-5 line.
+    private var removals: [(opId: String, paragraphId: String, witness: String, exact: Bool, into: String?,
+                            guess: Bool)] = []
+    /// Each id a rule-5 line marks `guessed` (as written) → the newest such
+    /// line's opId (folded in order).
+    private var guessedMarks: [String: String] = [:]
+    /// Each rule-5 line carrying a guessed removal and minting paragraphs it
+    /// marks `guessed`: its removals' (paragraph, witness) as written, and
+    /// each such minted id with the visible words the line gave it. The
+    /// crossing duplicate's evidence (`guessedCopies`).
+    private var guessLines: [(opId: String, removed: [(paragraphId: String, witness: String)],
+                              minted: [(id: String, visible: String)])] = []
     /// Each rule-5 line's split records (`Op.SplitRecord`), as written.
     private var splitRecords: [Op.SplitRecord] = []
     /// Each id's latest `restored` mark (an opId; folded in order).
@@ -389,10 +411,26 @@ struct ParagraphMembership {
             if let removed = op.removed {
                 for r in removed {
                     removals.append((op.opId, r.paragraphId, r.witness, r.isExact,
-                                     records && !r.isGuess ? r.into : nil))
+                                     records ? r.into : nil, records && r.isGuess))
                 }
             }
             if records, let splits = op.splits { splitRecords.append(contentsOf: splits) }
+            if records, appliesToManuscript, let guessed = op.guessed, !guessed.isEmpty {
+                for id in guessed { guessedMarks[id] = op.opId }
+                let guessRemovals = (op.removed ?? []).filter(\.isGuess)
+                let created = Set(op.created ?? [])
+                if !guessRemovals.isEmpty {
+                    var minted: [(id: String, visible: String)] = []
+                    for id in guessed where created.contains(id) {
+                        if let change = op.changes.last(where: { $0.paragraphId == id }) {
+                            minted.append((id, Deriver.visibleText(change.next)))
+                        }
+                    }
+                    if !minted.isEmpty {
+                        guessLines.append((op.opId, guessRemovals.map { ($0.paragraphId, $0.witness) }, minted))
+                    }
+                }
+            }
             if let restored = op.restored { for pid in restored { latestRestore[pid] = op.opId } }
         }
 
@@ -700,15 +738,114 @@ struct ParagraphMembership {
             .flatMap { k in open[k]!.filter { $0.visible != visibles[k] }.map(\.record) }
             .sorted { ($0.replacedBy, $0.paragraphId) < ($1.replacedBy, $1.paragraphId) }
         let sequence = resolveOrder(of: members)
+        let joinedInto = cover.joined.mapValues(\.survivor)
+        let guessedInto = guessedSuccessors(cover, joinedInto: joinedInto)
+        var guessedAt: [String: String] = [:]
+        for (id, opId) in guessedMarks {
+            let o = original(id)
+            if guessedAt[o].map({ opId > $0 }) ?? true { guessedAt[o] = opId }
+        }
         let homes = ParagraphHomes(
-            aliases: alias, joinedInto: cover.joined.mapValues(\.survivor),
-            halves: splitHalves(members: members, sequence: sequence))
+            aliases: alias, joinedInto: joinedInto,
+            halves: splitHalves(members: members, sequence: sequence),
+            guessedInto: guessedInto, guessLine: guessedInto.keys.reduce(into: [:]) { $0[$1] = cover.guessedOut[$1]?.opId },
+            guessedAt: guessedAt)
+        let unmatchedCopies = unmatched.filter { members.contains($0.paragraphId) }
+        let guessedRemovals = cover.guessedOut.compactMap { pid, guess -> GuessedRemoval? in
+            guard guessedInto[pid] == nil, let k = slot[pid] else { return nil }
+            return GuessedRemoval(paragraphId: pid, text: texts[k], cause: guess.opId)
+        }.sorted { ($0.cause, $0.paragraphId) < ($1.cause, $1.paragraphId) }
         return Deriver.DerivedState(
             paragraphs: paragraphs, sequence: sequence, latestChange: latestChange,
             aliases: alias, replaced: replaced,
             paragraphsHoldingReplacedVersions: Set(open.compactMap { $0.value.isEmpty ? nil : ids[$0.key] }),
-            unmatchedCopies: unmatched.filter { members.contains($0.paragraphId) },
-            homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes))
+            unmatchedCopies: unmatchedCopies,
+            homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes),
+            guessedCopies: guessedCopies(members: members, told: Set(unmatchedCopies.map(\.paragraphId))),
+            guessedRemovals: guessedRemovals)
+    }
+
+    /// **A guessed removal's likely successor holds its notes** (plan 2a
+    /// Task 3): each paragraph only guesses took out whose newest guess names
+    /// a successor (`into`, through the aliases) whose way home — through the
+    /// joins that hold and the other successors — ends on the page. A way
+    /// that ends off the page or loops holds nothing: that paragraph is a
+    /// `GuessedRemoval` and its notes stay on it. Never a joined paragraph.
+    private func guessedSuccessors(_ cover: Cover, joinedInto: [String: String]) -> [String: String] {
+        var candidate: [String: String] = [:]
+        for (pid, guess) in cover.guessedOut {
+            if let into = guess.into, into != pid { candidate[pid] = into }
+        }
+        guard !candidate.isEmpty else { return [:] }
+        // Along a way that ends on the page every edge ends there too, so
+        // keeping exactly the candidates whose walk ends on the page is
+        // closed under the walk (one answer, whatever the dictionary order).
+        var out: [String: String] = [:]
+        for (pid, into) in candidate {
+            var at = into
+            var seen: Set<String> = [pid]
+            while seen.insert(at).inserted, let next = joinedInto[at] ?? candidate[at] { at = next }
+            if cover.members.contains(at) { out[pid] = into }
+        }
+        return out
+    }
+
+    /// **The crossing duplicate through the fallback** (M9-OL-058, RULING-72;
+    /// plan 2a Task 3): on a rule-5 line, a guessed removal of X that did not
+    /// cover (X stands: another device's unseen change brought it back,
+    /// RULING-68, or a restore did) beside a paragraph M the line minted and
+    /// marked guessed: M is a copy when both stand and M's words as the line
+    /// minted them equal X's words now, or words a change X's removal never
+    /// saw gave it (any change of X sorting after the removal's witness). So
+    /// typing on in either afterwards does not end the note, as an unmatched
+    /// copy's (R-G). One per paragraph, the first in fold order; none for a
+    /// paragraph `told` already (an unmatched copy).
+    private func guessedCopies(members: Set<String>, told: Set<String>) -> [UnmatchedCopy] {
+        guard !guessLines.isEmpty else { return [] }
+        var out: [UnmatchedCopy] = []
+        var named = told
+        for line in guessLines {
+            for (raw, witness) in line.removed {
+                let x = original(raw)
+                guard members.contains(x), let kx = slot[x] else { continue }
+                var unseen: Set<String>?
+                for (rawM, words) in line.minted {
+                    let m = original(rawM)
+                    guard m != x, members.contains(m), !named.contains(m) else { continue }
+                    var isCopy = words == visibles[kx]
+                    if !isCopy {
+                        if unseen == nil { unseen = unseenWords(of: x, after: witness) }
+                        isCopy = unseen!.contains(words)
+                    }
+                    if isCopy {
+                        out.append(UnmatchedCopy(paragraphId: m, reMintOpId: line.opId))
+                        named.insert(m)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The visible words each manuscript change of `pid` (through the
+    /// aliases) sorting after `witness` gave it: words a removal witnessed by
+    /// `witness` never saw. A binary search, then a scan of the later lines;
+    /// asked only for a guessed removal that did not cover.
+    private func unseenWords(of pid: String, after witness: String) -> Set<String> {
+        sortedOps.withUnsafeBufferPointer { ops in
+            var lo = 0, hi = ops.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if ops[mid].opId <= witness { lo = mid + 1 } else { hi = mid }
+            }
+            var out: Set<String> = []
+            for i in lo..<ops.count where applies[i] {
+                for c in ops[i].changes where original(c.paragraphId) == pid {
+                    out.insert(Deriver.visibleText(c.next))
+                }
+            }
+            return out
+        }
     }
 
     /// **What each join held** (RULING-75; Denver, D11): for each paragraph
@@ -811,6 +948,12 @@ struct ParagraphMembership {
         var joined: [String: Join] = [:]
         var plainlyRemoved: Set<String> = []
         var joinWitnesses: [String: Set<String>] = [:]
+        /// Each paragraph only guesses took out (plan 2a Task 3): it stood
+        /// by rules 2 and 2a, a guessed removal covers it by rule 3, no
+        /// removal of the writer's own does and no join holds it. The newest
+        /// such guess's line and its likely successor (an original's id), if
+        /// it names one.
+        var guessedOut: [String: (opId: String, into: String?)] = [:]
     }
 
     private func cover() -> Cover {
@@ -833,6 +976,11 @@ struct ParagraphMembership {
         // The newest join of each paragraph whose witness is handed and that
         // is newer than its latest restore (Denver, D8).
         var newestJoin: [String: Join] = [:]
+        // A guessed removal is judged by rule 3 as any removal (never a
+        // join); the newest covering guess per paragraph, and the paragraphs
+        // a removal of the writer's own covers.
+        var newestGuess: [String: (opId: String, into: String?)] = [:]
+        var writerRemoved: Set<String> = []
         for r in removals {
             // An exact removal means its id only: once that id aliases onto
             // an original it removes nothing (the copy is not drawn; the
@@ -843,7 +991,7 @@ struct ParagraphMembership {
             guard let k = slot[pid], let seen = Self.witnessText(r.witness, pid, sortedOps, applies, alias) else {
                 continue
             }
-            if let into = r.into {
+            if !r.guess, let into = r.into {
                 let survivor = original(into)
                 guard survivor != pid else { continue }
                 result.joinWitnesses[pid, default: []].insert(Deriver.visibleText(seen))
@@ -852,6 +1000,11 @@ struct ParagraphMembership {
                 }
             } else if Deriver.visibleText(seen) == visibles[k] {
                 result.plainlyRemoved.insert(pid)
+                if !r.guess {
+                    writerRemoved.insert(pid)
+                } else if newestGuess[pid].map({ r.opId > $0.opId }) ?? true {
+                    newestGuess[pid] = (r.opId, r.into.map(original))
+                }
             }
         }
 
@@ -916,7 +1069,11 @@ struct ParagraphMembership {
             let covered = result.plainlyRemoved.contains(pid) || result.joined[pid] != nil
             if standing[k] && !covered {
                 result.members.insert(pid)
-            } else if absences != nil {
+            } else if standing[k], result.joined[pid] == nil, !writerRemoved.contains(pid),
+                      let guess = newestGuess[pid] {
+                result.guessedOut[pid] = guess
+            }
+            if !(standing[k] && !covered), absences != nil {
                 absences?[pid] = covered ? .removed : (!isTrusted(k, created: created) ? .departed : .outOfPlay)
             }
         }

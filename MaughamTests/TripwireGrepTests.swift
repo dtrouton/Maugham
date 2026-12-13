@@ -15308,8 +15308,21 @@ extension TripwireGrepTests {
     static func isRemovalBuildLine(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("//") { return false }
-        return trimmed.contains("Removal(paragraphId:")
-            || (trimmed.contains("witness:") && trimmed.contains(".init(paragraphId:"))
+        // `Removal(` as a whole name (`Op.Removal(`, `[Removal(`), not the
+        // tail of another type's (`GuessedRemoval(paragraphId:`, plan 2a
+        // Task 3: a derived record, not a removal).
+        var wholeName = false
+        var from = trimmed.startIndex
+        while !wholeName, let hit = trimmed.range(of: "Removal(paragraphId:", range: from..<trimmed.endIndex) {
+            if hit.lowerBound == trimmed.startIndex {
+                wholeName = true
+            } else {
+                let before = trimmed[trimmed.index(before: hit.lowerBound)]
+                wholeName = !(before.isLetter || before.isNumber || before == "_")
+            }
+            from = hit.upperBound
+        }
+        return wholeName || (trimmed.contains("witness:") && trimmed.contains(".init(paragraphId:"))
     }
 
     /// Where a removal may be built: the door, `Document.removals(leavingOut:
@@ -15354,12 +15367,15 @@ extension TripwireGrepTests {
         let c = [Removal(paragraphId: id, witness: w)]
         let d = Document.removals(leavingOut: o, changes: [], opId: x, basis: b,
                                   latestChange: l, aliases: [:], heldWitnesses: [:])
+        let e = GuessedRemoval(paragraphId: id, text: t, cause: c)
+        let f = [Op.Removal(paragraphId: id, witness: w), GuessedRemoval(paragraphId: id, text: t, cause: c)]
         """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
         let hits = try grepSwift(
             in: [tmp], patterns: [], allowed: [], excludeLine: nil,
             extraOffender: Self.isRemovalBuildLine)
-        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4],
-                       "the three spellings, not the comment or the door's call:\n"
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4, 8],
+                       "the three spellings (and one beside a derived `GuessedRemoval`), not the comment, "
+                       + "the door's call or a `GuessedRemoval` alone:\n"
                        + hits.joined(separator: "\n"))
     }
 }

@@ -146,7 +146,7 @@ public enum MaughamNotes {
     public static func isNoteId(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
 
     /// One note per record in `state.replaced` and one per copy in
-    /// `state.unmatchedCopies`. A note is settled when the latest honoured
+    /// `state.unmatchedCopies` or `state.guessedCopies`. A note is settled when the latest honoured
     /// stet-or-reopen line naming its id (`provenance.sourceAnnotationId`)
     /// is a stet; open when there is none or the latest is a reopen.
     /// Honoured is `AnnotationDeriver`'s own predicate
@@ -156,7 +156,10 @@ public enum MaughamNotes {
         ops: [Op], state: Deriver.DerivedState, docId: String,
         amendments: AnnotationAmendments = .honourEverything
     ) -> [MaughamNote] {
-        guard !state.replaced.isEmpty || !state.unmatchedCopies.isEmpty else { return [] }
+        // A guessed copy (the fallback's crossing duplicate, plan 2a Task 3)
+        // is told exactly as an unmatched copy: "may appear twice".
+        let unmatched = state.unmatchedCopies + state.guessedCopies
+        guard !state.replaced.isEmpty || !unmatched.isEmpty else { return [] }
         var replacedRecords: [String: ReplacedVersion] = [:]
         for record in state.replaced {
             let id = id(docId: docId, paragraphId: record.paragraphId,
@@ -164,11 +167,11 @@ public enum MaughamNotes {
             replacedRecords[id] = record
         }
         var copies: [String: UnmatchedCopy] = [:]
-        for copy in state.unmatchedCopies {
+        for copy in unmatched {
             copies[duplicateId(docId: docId, paragraphId: copy.paragraphId, reMint: copy.reMintOpId)] = copy
         }
         var at: [String: Date] = [:]
-        let causes = Set(state.replaced.map(\.replacedBy)).union(state.unmatchedCopies.map(\.reMintOpId))
+        let causes = Set(state.replaced.map(\.replacedBy)).union(unmatched.map(\.reMintOpId))
         var answer: [String: Op] = [:]
         for op in ops {
             if causes.contains(op.opId), at[op.opId] == nil { at[op.opId] = op.at }

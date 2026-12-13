@@ -208,11 +208,17 @@ public enum AnnotationDeriver {
             let figureIsStale = (figureResolution == .orphaned)
             let figureIsWaiting = (figureResolution == .waiting)
             // The first reason that holds: a join, a split, a guess, then the
-            // words' change (the one reason before the records).
+            // words' change (the one reason before the records). A guess
+            // holds until the note is answered: its latest honoured lifecycle
+            // line (an accept, a rejection, an archive, a stet, a reopen, a
+            // revert) sorts after the guessing line (plan 2a Task 3).
             let staleReason: Annotation.StaleReason? = {
                 if homeCause == .joined { return .joined }
                 if movedToHalf { return .split }
-                if homeCause == .guessed { return .guessed }
+                if let guess = anchored.flatMap({ homes.guess(of: $0, noteCreatedBy: op.opId) }),
+                   !(lifecycle.map { $0.opId > guess } ?? false) {
+                    return .guessed
+                }
                 return paragraphStale || spanIsStale || figureIsStale ? .textChanged : nil
             }()
             // The cell a figure suggestion proposes rides as the creation
