@@ -353,6 +353,40 @@ final class ArrangementFoldTests: XCTestCase {
         }
     }
 
+    /// Fix round 3: the residual's tempting fix ("every base id an earlier
+    /// arrangement lacks was placed after it") would hide this true note for
+    /// good. The laptop places "Four." after "One."; the desktop, not having
+    /// seen it, moves "Three." up; from the page the phone moves, and the
+    /// laptop, not having seen the phone's move, moves too. The phone's move
+    /// is told, in every input order.
+    func test_aMoveFromAPageHoldingAParagraphTheStandingArrangementLacksIsTold() {
+        let four = line(2, device: "lap", changes: [("dddd", nil, "Four.")], seq: ["aaaa", "dddd", "bbbb", "cccc"],
+                        from: abc, created: ["dddd"])
+        let deskMove = order(3, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk")
+        let page = ["cccc", "aaaa", "dddd", "bbbb"]
+        let phoneMove = order(4, ["aaaa", "cccc", "dddd", "bbbb"], from: page, device: "phone")
+        let lapMove = order(5, ["cccc", "bbbb", "aaaa", "dddd"], from: page, device: "lap")
+        let s = everyOrder([mint(), four, deskMove, phoneMove, lapMove])
+        XCTAssertEqual(render(s), ["Three.", "Two.", "One.", "Four."])
+        XCTAssertEqual(s.orderCollisions, [collision(["aaaa", "cccc", "dddd", "bbbb"], 4, 5, "phone")])
+    }
+
+    /// Fix round 3: a device cannot disagree with itself. Under a clock
+    /// that stepped back, the desktop's second move (written from its first)
+    /// sorts before the first; the order that sorts later stands, and no note
+    /// names the desktop against itself.
+    func test_aDeviceNeverCollidesWithItself_underABackwardClock() {
+        let first = order(3, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk")
+        let second = order(2, ["cccc", "bbbb", "aaaa"], from: ["cccc", "aaaa", "bbbb"], device: "desk")
+        let s = everyOrder([mint(), first, second])
+        XCTAssertEqual(render(s), ["Three.", "One.", "Two."])
+        XCTAssertEqual(s.orderCollisions, [])
+        // The same lines from two devices: told.
+        let apart = everyOrder([mint(), first, order(2, ["cccc", "bbbb", "aaaa"], from: ["cccc", "aaaa", "bbbb"],
+                                                     device: "lap")])
+        XCTAssertEqual(apart.orderCollisions, [collision(["cccc", "bbbb", "aaaa"], 2, 3, "lap")])
+    }
+
     func test_aMixedAdditionAfterAnUnseenMoveAndTheWritersOwnEarlierMove() {
         let threeUp = ["cccc", "aaaa", "bbbb"], twoUp = ["bbbb", "aaaa", "cccc"]
         // The desktop moved "Three." up (its own); the laptop, unseen, moved

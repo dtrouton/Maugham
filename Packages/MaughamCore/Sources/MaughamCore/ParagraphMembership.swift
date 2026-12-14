@@ -590,7 +590,9 @@ struct ParagraphMembership {
     ///   arrangement standing (S) does not keep B, S rearranged B too: the
     ///   line records an `OrderCollision` holding S, unless the line keeps
     ///   S's relative order (both made the same move: nothing was replaced),
-    ///   or B is an order this device cannot account for (I1: it keeps no
+    ///   or S is the line's own device's (fix round 3: a device cannot
+    ///   disagree with itself; under a clock that stepped back, the order
+    ///   that sorts later stands), or B is an order this device cannot account for (I1: it keeps no
     ///   earlier arrangement, so B's own move is held; no note until it
     ///   lands).
     /// "Keeps" is judged over the ids both orders hold, so two orders
@@ -607,8 +609,8 @@ struct ParagraphMembership {
         }
         let standing = arrangements.last!
         openCollisions.removeAll { $0.collision.replacedDevice == device || orders.compare($0.other, base).keeps }
-        if !orders.compare(standing, base).keeps, !orders.compare(standing, line).keeps,
-           accountsFor(base, orders) {
+        if arrangementDevices.last! != device, !orders.compare(standing, base).keeps,
+           !orders.compare(standing, line).keeps, accountsFor(base, orders) {
             openCollisions.append((OrderCollision(otherOrder: originals(standing), replaced: arrangementIds.last!,
                                                   replacedDevice: arrangementDevices.last!, replacedBy: opId),
                                    standing, line))
@@ -629,6 +631,19 @@ struct ParagraphMembership {
     /// every burst; `resolveOrder` skips them too), at most 64 distinct
     /// ones; past that, yes (err toward telling: a device apart for more
     /// than 64 of the other's distinct rearrangements).
+    ///
+    /// Residual (fix round 3, kept): an older arrangement that predates the
+    /// paragraph a held move moved can keep the base, so the interim false
+    /// note returns. Mint [a,b]; the laptop adds c, an arrangement [a,b,c]
+    /// (no record, or a placing line followed by a laptop move [a,c,b]); the
+    /// desktop moves c up ([c,a,b], held) then b up from it: handed without
+    /// the held line, the mint keeps [c,a,b] and the laptop's order is
+    /// offered until the held line lands. Requiring every base id an
+    /// arrangement lacks to have been placed after it hides a true note for
+    /// good: the laptop places x after a; the desktop, unseen, moves c up;
+    /// from the page [c,a,x,b] the phone moves, and the laptop, not having
+    /// seen it, moves: the desktop's move lacks x, placed before it, so the
+    /// phone's move would never be told.
     private func accountsFor(_ base: [String], _ orders: OrderComparer) -> Bool {
         let baseIds = Set(base.map { alias[$0] ?? $0 })
         cost?.orderSteps += base.count
