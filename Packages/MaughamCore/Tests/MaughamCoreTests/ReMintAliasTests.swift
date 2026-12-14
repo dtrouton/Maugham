@@ -1067,7 +1067,11 @@ final class ReMintAliasTests: XCTestCase {
         // ceiling is a little over twice its debug measure. Fix round 1, E:
         // the base is expanded from its difference inside the derive (the
         // decode it saves is larger), so the arranged log now measures near
-        // 6.3× in debug and its ceiling is 14× (was 10×).
+        // 6.3× in debug and its ceiling is 14× (was 10×). Re-review M-N1:
+        // a line that keeps its base is now placed from its record without
+        // expanding it, which spares placing lines only; this log's order
+        // lines arrange (moves, removals), so it re-measured 6.5–7.4× in
+        // debug and the ceiling stays 14×.
         // These ceilings are loose on purpose: a wall clock on shared runners
         // is a backstop. The bound is `DeriveCost`'s step counts above,
         // exact and machine-independent (review M4).

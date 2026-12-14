@@ -569,8 +569,14 @@ struct ParagraphMembership {
         // An order line recording the order it started from (rule 5; plan
         // 2a Task 4) arranges only where it rearranged that order. A line
         // with no `arrangedFrom` arranges whatever its rule, as always.
-        if step2, (op.orderRule ?? 0) >= Op.recordedOrderRule, op.arrangedRecord != nil, !arrangements.isEmpty,
-           let base = op.arrangedFrom {
+        if step2, (op.orderRule ?? 0) >= Op.recordedOrderRule, let record = op.arrangedRecord, !arrangements.isEmpty {
+            if let places = placesKeepingItsBase(record, line: s, restored: op.restored ?? []) {
+                if !places.isEmpty { placements.append((arrangements.count, s, places)) }
+                return
+            }
+            // The expansion's steps (M-N1): the line, and each id put back.
+            cost?.orderSteps += s.count + (record.put?.count ?? 0) + (record.full?.count ?? 0)
+            let base = record.expanded(against: op.sequence)
             guard arranges(s, from: base, restored: op.restored ?? [], opId: op.opId, device: op.device) else { return }
         } else if op.kind == .checkpointRestore, !openCollisions.isEmpty {
             // A checkpoint revert, a rewind or their ⌘Z (RULING-74: never
@@ -626,6 +632,31 @@ struct ParagraphMembership {
     /// on one side ends or suppresses a note about paragraphs gone).
     /// Called only while an arrangement stands: with none, the line has
     /// nothing to keep and arranges.
+    /// **A line that keeps its base, read off its record without expanding
+    /// it** (re-review M-N1). Where no id the record puts back is on the line,
+    /// every id both hold is on the common run, so the line keeps its base's
+    /// order and the paragraphs it places are exactly the ids it `drop`s, at
+    /// their places on the line: `compare(line, base, places: true)`'s answer,
+    /// without the base. Nil (expand and compare) for a whole base, a line
+    /// that returns paragraphs (B′ needs the base), more than `fewIds` ids
+    /// dropped and put, or any id an alias touches. O(line × few) comparisons.
+    private func placesKeepingItsBase(_ record: ArrangedBase, line: [String], restored: [String])
+        -> [(position: Int, id: String)]? {
+        guard record.full == nil, restored.isEmpty else { return nil }
+        let drop = record.drop ?? [], put = record.put ?? []
+        guard drop.count + put.count <= ArrangedBase.fewIds else { return nil }
+        if !aliasTouched.isEmpty, (drop + put.map(\.id)).contains(where: aliasTouched.contains)
+            || line.contains(where: aliasTouched.contains) { return nil }
+        cost?.orderSteps += line.count * (drop.count + put.count)
+        for p in put where line.contains(p.id) { return nil }
+        var places: [(position: Int, id: String)] = []
+        for id in drop {
+            guard let i = line.firstIndex(of: id) else { return nil }
+            places.append((i, id))
+        }
+        return places.sorted { $0.position < $1.position }
+    }
+
     private mutating func arranges(_ line: [String], from recorded: [String], restored: [String],
                                    opId: String, device: String) -> Bool {
         let orders = self.orders
