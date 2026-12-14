@@ -177,6 +177,47 @@ final class ArrangementRecordTests: XCTestCase {
         }
     }
 
+    /// Review I2: A types "Four." after "Three.", autosaves and dies before
+    /// the flush. B moves "Three." up; C, having seen B's move, moves "One."
+    /// to the end, sorting after B. Both reach A's folder; A opens again.
+    /// The stale file only added, so its recovered line is a placement: its
+    /// base is the order the log derives (not the file's `taken`, which
+    /// would make it a rearrangement A never made, standing over C's move
+    /// with a note). C's move stands, no note, on every Mac and cold.
+    func test_aStaleFilesRecoveryThatOnlyAddedIsAPlacement() async throws {
+        let rig = try await SyncRig.book(Self.book, macs: 3, prefix: "arranged-stale-recovery")
+        rigs.append(rig)
+        let a = rig.macs[0], b = rig.macs[1], c = rig.macs[2]
+        addFour(a)
+        try await a.doc.performAutosave()
+        moveThreeUp(b)
+        try await b.flush()
+        try b.send(to: c)
+        try await c.merge()
+        XCTAssertEqual(c.page().map(\.text), ["Three.", "One.", "Two."], "premise: C saw B's move")
+        c.edit([CommittedEdit(range: "Three.\n\n".utf16.count..<"Three.\n\nOne.\n\n".utf16.count, replacement: "",
+                              act: .cut(token: "one"))], to: "Three.\n\nTwo.")
+        let end = "Three.\n\nTwo.".utf16.count
+        c.edit([CommittedEdit(range: end..<end, replacement: "\n\nOne.", act: .paste(token: "one"))],
+               to: "Three.\n\nTwo.\n\nOne.")
+        try await c.flush()
+        try b.send(to: a)
+        try c.send(to: a)
+        let derived = Deriver.deriveWithSequenceFallback(ops: try await ops(a)).sequence
+        try await a.crash()
+        let all = try await ops(a)
+        let recovered = try XCTUnwrap(all.last { $0.provenance?.synthesisSource == .pendingRecovery })
+        XCTAssertEqual(recovered.arrangedFrom, derived, "the base is the order the log derived")
+        try await rig.settle()
+        for mac in [a, b, c] {
+            XCTAssertEqual(mac.page().map(\.text), ["Three.", "Four.", "Two.", "One."], "\(mac.device): C's move stands")
+            let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+            XCTAssertEqual(state.orderCollisions, [], "\(mac.device): A moved nothing")
+            let cold = try await mac.logged()
+            XCTAssertEqual(cold, "Three.\n\nFour.\n\nTwo.\n\nOne.", "\(mac.device): cold")
+        }
+    }
+
     func test_aCrashBeforeTheFlushRecoversTheMoveWithItsBase() async throws {
         let rig = try await rig("arranged-crash")
         let a = rig.macs[0]

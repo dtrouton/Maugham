@@ -762,10 +762,11 @@ extension Document {
         // the burst would have: a join on its removal, a split beside the
         // half's creation (`Document.recordedLine`).
         let pendingJoins = pending.joinMarks(), pendingSplits = pending.splitMarks()
-        // The order a recovered order says it was arranged from (D5): the
-        // file's `taken` (or the order an earlier merge saved, `PendingBuffer
-        // .arrangedFrom`), set below once the file's `taken` is judged; the
-        // order the log derives where the file has none to give.
+        // The order a recovered order says it was arranged from (D5), asked
+        // of `Document.rebasedLineBase` as the live merge asks it, once the
+        // file's `taken` is judged below: the base a merge saved, else
+        // `taken` where the file's order rearranges it, else the order the
+        // log derives (review I2).
         var arrangedBase = derivedSequenceBeforeRecovery
         // A closure, not a nested `func`: the writability census reads each
         // `func` as its own writer (`ReadOnlyRecoveryTests`).
@@ -914,7 +915,9 @@ extension Document {
         // The order a stale file is rebased from (M2): what it took in, unless
         // an own later order supersedes it or the file predates the field.
         let takenIn = anOwnOrderIsNewer ? nil : pending.orderTakenIn
-        if let takenIn { arrangedBase = pending.arrangedFrom ?? takenIn }
+        arrangedBase = Document.rebasedLineBase(
+            saved: takenIn == nil ? nil : pending.savedArrangedFrom, taken: takenIn,
+            page: pending.sequence) ?? derivedSequenceBeforeRecovery
         var heldAtRecovery = takenIn == nil ? [:] : pending.witnesses
         for (id, witness) in heldAtRecovery {
             if let own = newestOwnLine[id] ?? newestOwnLine[recoveryAliases[id] ?? id] {

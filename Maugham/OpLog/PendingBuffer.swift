@@ -126,10 +126,10 @@ public final class PendingBuffer {
     /// (`Stamp.arrangedFrom`); nil: `taken` is. Lifecycle `takenIn`'s.
     private var arrangedOverride: [String]?
 
-    /// What the crash recovery's order line was arranged from, as the file
-    /// recorded it: `arrangedFrom` where the stamp named one, else `taken`
-    /// (nil for a file from before the fields).
-    public var arrangedFrom: [String]? { arrangedOverride ?? takenIn }
+    /// The base a merge saved for the writer's unsaved rearrangement, as the
+    /// file recorded it (`Stamp.arrangedFrom`); nil where none was saved.
+    /// The recovery asks `Document.rebasedLineBase` with it.
+    public var savedArrangedFrom: [String]? { arrangedOverride }
 
     /// **The log's order as the Document last took it in, when it stamped
     /// `seq`** (`Document.orderTakenIn`; fix round 2, M2), and for each

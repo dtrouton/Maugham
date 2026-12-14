@@ -312,11 +312,7 @@ extension Document {
             // The writer's unsaved rearrangement is kept over the merged
             // order; its line will say it started from this base, an order
             // that stood (`arrangedFromOverride`, carry (a)).
-            let inBase = Set(base), inLive = Set(live)
-            if arrangedFromOverride == nil,
-               base.filter(inLive.contains) != live.filter(inBase.contains) {
-                arrangedFromOverride = base
-            }
+            arrangedFromOverride = Document.rebasedLineBase(saved: arrangedFromOverride, taken: base, page: live)
             sequence = Document.rebasedOrder(
                 base: base, live: live, merged: state.sequence,
                 edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))

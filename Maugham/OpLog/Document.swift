@@ -1725,15 +1725,37 @@ public final class Document {
     /// writer began rearranging: a merge that keeps the writer's unsaved
     /// reorder (`rebasedOrder`) takes the merged order in as the new basis,
     /// and recording THAT would claim the writer rearranged an order they
-    /// never saw. Lifecycle: set by the merge (`handleExternalLogChange`),
-    /// only when the screen's order rearranges the merge's base and it is
-    /// nil, to that base (so a second merge keeps the first one's); ended
+    /// never saw. Lifecycle: set by the merge (`handleExternalLogChange`,
+    /// through `rebasedLineBase`), only when the screen's order rearranges
+    /// the merge's base and it is nil, to that base (so a second merge keeps
+    /// the first one's); ended
     /// (nil) by the next own line that carries an order (`noteWritten`) and
     /// by a merge where the writer's re-minted copy stands; a flush writes it
     /// and then ends it; the autosave stamps it into the pending file
     /// (`Stamp.arrangedFrom`), so a crash's recovery burst writes it;
     /// `applyExternalText` leaves it. Read by `arrangedFrom`.
     @ObservationIgnored internal var arrangedFromOverride: [String]?
+
+    /// **The order a rebased line was arranged from** (Task 6 review I2):
+    /// one answer for the live merge and the crash recovery, which both
+    /// rebase the writer's order (`page`) from the order it took in
+    /// (`taken`) onto the log's.
+    /// - The base a merge saved for an unsaved rearrangement (`saved`).
+    /// - Else `taken`, only where the page rearranges it over the ids both
+    ///   hold (the writer moved something: that is the order they moved
+    ///   from).
+    /// - Else nil: the order the log derives. A page that only added,
+    ///   deleted or returned keeps the derived order's arrangement, peers'
+    ///   moves included, so its line is a placement; `taken` there would
+    ///   record a rearrangement the writer never made.
+    internal nonisolated static func rebasedLineBase(
+        saved: [String]?, taken: [String]?, page: [String]
+    ) -> [String]? {
+        if let saved { return saved }
+        guard let taken else { return nil }
+        let inTaken = Set(taken), onPage = Set(page)
+        return taken.filter(onPage.contains) != page.filter(inTaken.contains) ? taken : nil
+    }
 
     /// The order the next line that carries one says it was arranged from:
     /// the one an earlier merge saved (`arrangedFromOverride`), else the
