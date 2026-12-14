@@ -755,17 +755,13 @@ public final class Document {
                   page?.contains(half) ?? true || joinedOn.contains(half) else { return nil }
             return Op.SplitRecord(from: from, into: half)
         }
-        // The order the line rearranged (D5): only on a line that carries
-        // one, and not on one that brings back a paragraph its base does not
-        // hold (a paste or ⌘Z of a paragraph a flushed line took out). The
-        // fold reads such a paragraph as placed, and a placed id the standing
-        // arrangement still names keeps its old place: the writer's move of
-        // it would be lost. Such a line puts its order back absolutely, as a
-        // restore does. Census: `test_arrangedFromIsWrittenInOneFunction`.
-        let inBase = Set(base)
-        let returnsUnheld = (restored + (op.restored ?? [])).contains { !inBase.contains($0) }
+        // The order the line rearranged (D5), on every line that carries
+        // one. A line bringing back a paragraph its base lacks is compared by
+        // the fold against the base with the return in it (review I1), so
+        // the base is written as it stood. Census:
+        // `test_arrangedFromIsWrittenInOneFunction`.
         return op.markedStepTwo(removed: removed, created: created, restored: restored, splits: splits,
-                                arrangedFrom: op.sequence == nil || returnsUnheld ? [] : base)
+                                arrangedFrom: op.sequence == nil ? [] : base)
     }
 
     /// **What a line carries when the writer takes out one of two paragraphs

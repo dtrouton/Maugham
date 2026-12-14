@@ -126,6 +126,45 @@ final class ArrangementFoldTests: XCTestCase {
         XCTAssertEqual(render(unrecorded), ["One.", "Three."], "premise: today the later deletion undoes the move")
     }
 
+    // MARK: - A returning line is compared against its base with the return in it (Task 6 review I1)
+
+    /// The laptop deletes "Two." and saves (a placement), then ⌘Z brings it
+    /// back where it was and saves; the desktop, not having seen either,
+    /// moves "Three." to the top. Both stand, no note, in both sort orders:
+    /// the return went back to its old place (its base with "Two." after
+    /// "One.", the paragraph it followed in the standing arrangement).
+    func test_aReturnToItsOldPlaceAgainstAPeersMoveIsAPlacement_inBothOrders() {
+        for (moveAt, returnAt) in [(3, 4), (4, 3)] {
+            let delete = line(2, device: "lap", seq: ["aaaa", "cccc"], from: abc, removed: [removal("bbbb")])
+            let move = order(moveAt, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk")
+            let back = line(returnAt, device: "lap", changes: [("bbbb", nil, "Two.")], seq: abc,
+                            from: ["aaaa", "cccc"], restored: ["bbbb"])
+            let s = everyOrder([mint(), delete, move, back])
+            XCTAssertEqual(render(s), ["Three.", "One.", "Two."], "move \(moveAt), return \(returnAt): both stand")
+            XCTAssertEqual(s.orderCollisions, [], "move \(moveAt), return \(returnAt)")
+        }
+    }
+
+    /// The laptop cuts "Two." and saves, then pastes it after "Three." and
+    /// saves: a move. The desktop, not having seen it, moves "Three." to the
+    /// top. The newer stands and the other is told, in both sort orders.
+    func test_aPasteElsewhereAgainstAPeersMoveIsAMove_theNewerStandsAndIsTold() {
+        let cut = line(2, device: "lap", seq: ["aaaa", "cccc"], from: abc, removed: [removal("bbbb")])
+        let deskOrder = ["cccc", "aaaa", "bbbb"], lapOrder = ["aaaa", "cccc", "bbbb"]
+        // The paste saved last.
+        var s = everyOrder([mint(), cut, order(3, deskOrder, from: abc, device: "desk"),
+                            line(4, device: "lap", changes: [("bbbb", nil, "Two.")], seq: lapOrder,
+                                 from: ["aaaa", "cccc"], restored: ["bbbb"])])
+        XCTAssertEqual(render(s), ["One.", "Three.", "Two."], "the paste, newer, stands")
+        XCTAssertEqual(s.orderCollisions, [collision(deskOrder, 3, 4, "desk")], "the desktop's move is told")
+        // The desktop's move saved last.
+        s = everyOrder([mint(), cut, line(3, device: "lap", changes: [("bbbb", nil, "Two.")], seq: lapOrder,
+                                          from: ["aaaa", "cccc"], restored: ["bbbb"]),
+                        order(4, deskOrder, from: abc, device: "desk")])
+        XCTAssertEqual(render(s), ["Three.", "One.", "Two."], "the move, newer, stands")
+        XCTAssertEqual(s.orderCollisions, [collision(lapOrder, 3, 4, "lap")], "the paste is told")
+    }
+
     func test_aPlacingLineThatAlsoDeletes() {
         for (moveAt, editAt) in [(2, 3), (3, 2)] {
             let move = order(moveAt, ["cccc", "aaaa", "bbbb"], from: abc, device: "desk")

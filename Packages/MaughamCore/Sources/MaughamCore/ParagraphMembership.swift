@@ -564,7 +564,7 @@ struct ParagraphMembership {
         // 2a Task 4) arranges only where it rearranged that order. A line
         // with no `arrangedFrom` arranges whatever its rule, as always.
         if step2, (op.orderRule ?? 0) >= Op.recordedOrderRule, let base = op.arrangedFrom, !arrangements.isEmpty {
-            guard arranges(s, from: base, opId: op.opId, device: op.device) else { return }
+            guard arranges(s, from: base, restored: op.restored ?? [], opId: op.opId, device: op.device) else { return }
         } else if op.kind == .checkpointRestore, !openCollisions.isEmpty {
             // A checkpoint revert, a rewind or their ⌘Z (RULING-74: never
             // recorded) is its writer choosing another order there: the
@@ -619,8 +619,10 @@ struct ParagraphMembership {
     /// on one side ends or suppresses a note about paragraphs gone).
     /// Called only while an arrangement stands: with none, the line has
     /// nothing to keep and arranges.
-    private mutating func arranges(_ line: [String], from base: [String], opId: String, device: String) -> Bool {
+    private mutating func arranges(_ line: [String], from recorded: [String], restored: [String],
+                                   opId: String, device: String) -> Bool {
         let orders = self.orders
+        let base = withReturns(recorded, line: line, restored: restored)
         let kept = orders.compare(line, base, places: true)
         if kept.keeps {
             if !kept.places.isEmpty { placements.append((arrangements.count, line, kept.places)) }
@@ -635,6 +637,46 @@ struct ParagraphMembership {
                                    standing, line))
         }
         return true
+    }
+
+    /// **A returning line's base, with its returns in it** (Task 6 review
+    /// I1). A line that brings back paragraphs (`restored`) its recorded
+    /// base B lacks (a ⌘Z of a saved deletion, a paste of a paragraph cut
+    /// in an earlier save) is compared against B′: B with each such
+    /// paragraph inserted after its nearest predecessor among B's ids in
+    /// the arrangement standing when the line folds (else at the front), in
+    /// that arrangement's order. So a return to its old place keeps B′ and
+    /// only places, as today (a peer's unseen move stands), and a return
+    /// elsewhere is a move: it arranges, and the collision test runs against
+    /// B′, in both sort orders. A paragraph the standing arrangement does
+    /// not name stays out of B′ (it is placed). Pure: the line, its record
+    /// and the standing arrangement, all from the sorted log; B′ is never
+    /// written. O(line + arrangement), and only on a returning line.
+    private func withReturns(_ base: [String], line: [String], restored: [String]) -> [String] {
+        guard !restored.isEmpty, let standing = arrangements.last else { return base }
+        func root(_ id: String) -> String { alias[id] ?? id }
+        let inBase = Set(base.map(root)), onLine = Set(line.map(root))
+        let returning = Set(restored.map(root)).filter { onLine.contains($0) && !inBase.contains($0) }
+        guard !returning.isEmpty else { return base }
+        cost?.orderSteps += standing.count + base.count
+        var after: [String: [String]] = [:], atFront: [String] = []
+        var predecessor: String?
+        var placed: Set<String> = []
+        for id in standing {
+            let r = root(id)
+            if inBase.contains(r) {
+                predecessor = r
+            } else if returning.contains(r), placed.insert(r).inserted {
+                if let p = predecessor { after[p, default: []].append(r) } else { atFront.append(r) }
+            }
+        }
+        guard !placed.isEmpty else { return base }
+        var out = atFront
+        for id in base {
+            out.append(id)
+            if let xs = after.removeValue(forKey: root(id)) { out += xs }
+        }
+        return out
     }
 
     /// **Whether a base is an order this device could have seen** (fix

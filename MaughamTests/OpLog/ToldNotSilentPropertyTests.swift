@@ -2760,10 +2760,11 @@ private struct History {
         // Each pair both pages hold keeps `before`'s order, except where
         // `b`'s page put them the other way (`b` moved one, unseen here) and
         // neither is `a`'s own unsaved move or return: there `b`'s order
-        // stands. A returned paragraph goes back after the paragraph it
-        // followed on `a`'s page; where `b` moved another between them,
-        // which of the two it then precedes is the placement's choice, so
-        // its pairs are not asked (`movedStands` asks that it is back).
+        // stands. A returned paragraph keeps `before`'s order with every
+        // paragraph `b` did not move, unless `b` moved the paragraph it
+        // followed on `a`'s page (then where it goes among `b`'s moved
+        // paragraphs is the placement's choice). "Moved on `b`'s page": off
+        // a longest common subsequence of the two pages' shared order.
         func rank(_ ids: [String]) -> [String: Int] {
             Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         }
@@ -2771,10 +2772,20 @@ private struct History {
         let shared = before.map(\.id).filter(common.contains)
         let ownMove = Set([unsaved.moved].compactMap { $0 })
         let placed = unsaved.returned
+        let peerShared = peersOrder.filter { rb[$0] != nil && $0 != placed }
+        let peerMoved = Self.offALongestCommonRun(before.map(\.id).filter { peerShared.contains($0) }, peerShared)
+        let placedPredecessor: String? = placed.flatMap { r in
+            guard let i = before.firstIndex(where: { $0.id == r }), i > 0 else { return nil }
+            return before[i - 1].id
+        }
         let keptOrder = shared.indices.allSatisfy { i in
             shared[(i + 1)...].allSatisfy { y in
                 let x = shared[i]
-                if x == placed || y == placed { return true }
+                if x == placed || y == placed {
+                    let other = x == placed ? y : x
+                    if peerMoved.contains(other) || placedPredecessor.map(peerMoved.contains) == true { return true }
+                    return (ra[x]! < ra[y]!) == (rb[x]! < rb[y]!)
+                }
                 var want = rb[x]! < rb[y]!
                 if let px = rp[x], let py = rp[y], (px < py) != want, !ownMove.contains(x), !ownMove.contains(y) {
                     want = px < py
@@ -2797,6 +2808,24 @@ private struct History {
         }
         try await exchange(a, b)
         mergeCameAfterTheCheckpoint(b)
+    }
+
+    /// The ids of `a` off one longest common subsequence of `a` and `b`
+    /// (both orders of the same ids): the ones `b` moved, against `a`.
+    static func offALongestCommonRun(_ a: [String], _ b: [String]) -> Set<String> {
+        let n = a.count, m = b.count
+        guard n > 0, m > 0 else { return Set(a) }
+        var t = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            for j in stride(from: m - 1, through: 0, by: -1) {
+                t[i][j] = a[i] == b[j] ? t[i + 1][j + 1] + 1 : max(t[i + 1][j], t[i][j + 1])
+            }
+        }
+        var on: Set<String> = [], i = 0, j = 0
+        while i < n && j < m {
+            if a[i] == b[j] { on.insert(a[i]); i += 1; j += 1 } else if t[i + 1][j] >= t[i][j + 1] { i += 1 } else { j += 1 }
+        }
+        return Set(a).subtracting(on)
     }
 
     /// What the stale-mirror act left unsaved, and the situation it counts.
