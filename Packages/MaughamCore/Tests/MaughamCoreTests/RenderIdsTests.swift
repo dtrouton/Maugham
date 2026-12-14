@@ -17,9 +17,15 @@ final class RenderIdsTests: XCTestCase {
 
     /// Each paragraph's witness, as a renderer's `latestChange` names it.
     static func witness(_ id: String) -> String? { "01JDW" + id }
+    /// The vouch a render hands `make` for `id`: its witness, and a told
+    /// prior for `ef56` alone (a creation's or an untold witness's is nil).
+    static func vouch(_ id: String) -> Op.Vouch? {
+        witness(id).map { Op.Vouch(paragraphId: id, witness: $0, prior: id == "ef56" ? .init(text: "Was.") : nil) }
+    }
 
     private func companion(_ ids: [String?], for clean: String) -> RenderIds {
         RenderIds(ids: ids, witnesses: ids.map { $0.flatMap(Self.witness) },
+                  priors: ids.map { $0.flatMap(Self.vouch)?.prior },
                   fingerprint: RenderIds.fingerprint(of: Data(clean.utf8)))
     }
 
@@ -34,7 +40,7 @@ final class RenderIdsTests: XCTestCase {
     func test_makeNamesEachParagraphInOrderAndOnlyTheLoggedOnes() throws {
         let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
         let made = try XCTUnwrap(RenderIds.make(
-            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { $0 != "cd34" }, witness: Self.witness))
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { $0 != "cd34" }, vouch: Self.vouch))
         XCTAssertEqual(made.ids, ["ab12", nil, "ef56"], "a paragraph whose words the log lacks is not named")
         XCTAssertEqual(made.fingerprint, RenderIds.fingerprint(of: Data(clean.utf8)))
         XCTAssertEqual(made.fingerprint.count, 64, "the whole SHA-256")
@@ -48,17 +54,17 @@ final class RenderIdsTests: XCTestCase {
         let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
         let made = try XCTUnwrap(RenderIds.make(
             anchored: anchored, clean: clean, preservesHeldBlankLines: false,
-            logged: { $0 != "cd34" }, witness: { $0 == "ef56" ? nil : Self.witness($0) }))
+            logged: { $0 != "cd34" }, vouch: { $0 == "ef56" ? nil : Self.vouch($0) }))
         XCTAssertEqual(made.ids, ["ab12", nil, nil])
         XCTAssertEqual(made.witnesses, [Self.witness("ab12"), nil, nil])
-        XCTAssertEqual(made.vouches, [Op.Vouch(paragraphId: "ab12", witness: Self.witness("ab12")!)])
+        XCTAssertEqual(made.vouches, [Self.vouch("ab12")!])
         XCTAssertEqual(made.version, 2)
     }
 
     func test_makeNamesNothingWhereTheLogHoldsNone() {
         let (anchored, clean) = render(["ab12", "cd34"], ["One.", "Two."])
-        XCTAssertNil(RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in false }, witness: Self.witness))
-        XCTAssertNil(RenderIds.make(anchored: "", clean: "", preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness),
+        XCTAssertNil(RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in false }, vouch: Self.vouch))
+        XCTAssertNil(RenderIds.make(anchored: "", clean: "", preservesHeldBlankLines: false, logged: { _ in true }, vouch: Self.vouch),
                      "an empty render has no paragraph to name")
     }
 
@@ -69,10 +75,10 @@ final class RenderIdsTests: XCTestCase {
     func test_makeRefusesARenderThatDoesNotReadBackParagraphForParagraph() {
         let (splitAnchored, splitClean) = render(["ab12", "cd34"], ["One.\n\nOne and a half.", "Two."])
         XCTAssertNil(RenderIds.make(
-            anchored: splitAnchored, clean: splitClean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness))
+            anchored: splitAnchored, clean: splitClean, preservesHeldBlankLines: false, logged: { _ in true }, vouch: Self.vouch))
         let (emptyAnchored, emptyClean) = render(["ab12", "cd34", "ef56"], ["One.", "", "Three."])
         XCTAssertEqual(RenderIds.make(
-            anchored: emptyAnchored, clean: emptyClean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness)?.ids,
+            anchored: emptyAnchored, clean: emptyClean, preservesHeldBlankLines: false, logged: { _ in true }, vouch: Self.vouch)?.ids,
             ["ab12", "ef56"])
         XCTAssertEqual(ParagraphParser.parse(emptyClean).map(\.text), ["One.", "Three."], "premise")
     }
@@ -94,7 +100,7 @@ final class RenderIdsTests: XCTestCase {
         for (what, texts) in cases {
             let (anchored, clean) = render(["ab12", "cd34", "ef56"], texts)
             XCTAssertNil(RenderIds.make(
-                anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness), what)
+                anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true }, vouch: Self.vouch), what)
         }
         let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", onlyAnAnchor, anAnchorLine])
         XCTAssertEqual(ParagraphParser.parse(anchored).count, ParagraphParser.parse(clean).count,
@@ -107,7 +113,7 @@ final class RenderIdsTests: XCTestCase {
     func test_makeReadsAHeldBlankLineAsTheFormatDoes() throws {
         let (anchored, clean) = render(["ab12", "cd34"], ["BOB\nWait.\n  \nNo.", "CUT TO:"])
         XCTAssertEqual(
-            RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: true, logged: { _ in true }, witness: Self.witness)?.ids,
+            RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: true, logged: { _ in true }, vouch: Self.vouch)?.ids,
             ["ab12", "cd34"])
     }
 
@@ -128,7 +134,7 @@ final class RenderIdsTests: XCTestCase {
         let dir = try root()
         let (anchored, clean) = render(["ab12"], ["One."])
         let made = try XCTUnwrap(RenderIds.make(
-            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness))
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true }, vouch: Self.vouch))
         try RenderIds.write(made, projectRoot: dir, docId: "d_x", device: slugA)
         XCTAssertEqual(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "d_x"),
                        made)
@@ -219,6 +225,13 @@ final class RenderIdsTests: XCTestCase {
                             projectRoot: strayDir, docId: "d_x", device: slugA)
         XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: strayDir, docId: "d_x"),
                      "a witness for an unnamed entry")
+        for priors: [Op.Vouch.Prior?] in [[nil], [nil, .init(text: "x")]] {
+            let dir = try root()
+            try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["w1", nil], priors: priors, fingerprint: fingerprint),
+                                projectRoot: dir, docId: "d_x", device: slugA)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"),
+                         "priors \(priors): a missing entry or one for an unnamed entry")
+        }
         let oldDir = try root()
         let v1 = #"{"fingerprint":"\#(fingerprint)","ids":["ab12","cd34"],"version":1}"#
         try FileManager.default.createDirectory(
@@ -291,16 +304,20 @@ final class RenderIdsTests: XCTestCase {
         let dir = try root()
         let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
         let fingerprint = RenderIds.fingerprint(of: Data(clean.utf8))
-        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD02", nil], fingerprint: fingerprint),
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD02", nil],
+                                      priors: [.init(text: "two"), nil], fingerprint: fingerprint),
                             projectRoot: dir, docId: "d_x", device: slugA)
-        try RenderIds.write(RenderIds(ids: ["ab12", "cd34"], witnesses: ["01JD05", "01JD03"], fingerprint: fingerprint),
+        try RenderIds.write(RenderIds(ids: ["ab12", "cd34"], witnesses: ["01JD05", "01JD03"],
+                                      priors: [.init(text: "five"), .init(text: "three")], fingerprint: fingerprint),
                             projectRoot: dir, docId: "d_x", device: slugB)
-        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD04", nil], fingerprint: fingerprint),
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD04", nil],
+                                      priors: [.init(text: "four"), nil], fingerprint: fingerprint),
                             projectRoot: dir, docId: "d_x", device: DeviceSlug.make(from: "mac-c"))
         let combined = try XCTUnwrap(RenderIds.matching(
             fileBytes: Data(clean.utf8), paragraphCount: 2, projectRoot: dir, docId: "d_x"))
         XCTAssertEqual(combined.ids, ["ab12", "cd34"])
         XCTAssertEqual(combined.witnesses, ["01JD05", "01JD03"])
+        XCTAssertEqual(combined.priors, [.init(text: "five"), .init(text: "three")], "each witness keeps its own prior")
     }
 
     func test_aCombinationThatNamesOneIdTwiceIsRefused() throws {
@@ -340,9 +357,9 @@ final class RenderIdsTests: XCTestCase {
         defer { ParagraphID.queuedForTesting = [] }
         let (ids, line) = try await bootstrapLine(clean, supplied: companion(["ab12", nil, "ef56"], for: clean))
         XCTAssertEqual(ids, ["ab12", "zz99", "ef56"], "a fresh mint never takes a named id")
-        XCTAssertEqual(line?.vouched, [Op.Vouch(paragraphId: "ab12", witness: Self.witness("ab12")!),
-                                       Op.Vouch(paragraphId: "ef56", witness: Self.witness("ef56")!)],
-                       "each id taken from the companion is vouched for with its witness; a fresh one is not")
+        XCTAssertEqual(line?.vouched, [Self.vouch("ab12")!, Self.vouch("ef56")!],
+                       "each id taken from the companion is vouched for with its witness and prior; a fresh one is not")
+        XCTAssertEqual(line?.vouched?.last?.prior, Op.Vouch.Prior(text: "Was."), "premise: a prior is carried")
         XCTAssertEqual(line?.orderRule, Op.currentOrderRule)
     }
 

@@ -1285,8 +1285,11 @@ extension ReMintAliasTests {
     /// every id reused from the companion and vouched for with `witnesses`
     /// (nil: the line carries no vouch for it, as every released build's).
     private func editAnyway(_ n: Int, _ texts: [String], witnesses: [Int?], device: String = "mac-e",
-                            ids: [String] = ["aaaa", "bbbb", "cccc"]) -> Op {
-        let vouched = zip(ids, witnesses).compactMap { id, w in w.map { Op.Vouch(paragraphId: id, witness: u($0)) } }
+                            ids: [String] = ["aaaa", "bbbb", "cccc"], priors: [Op.Vouch.Prior?]? = nil) -> Op {
+        let priors = priors ?? Array(repeating: nil, count: ids.count)
+        let vouched = ids.indices.compactMap { i in
+            witnesses[i].map { Op.Vouch(paragraphId: ids[i], witness: u($0), prior: priors[i]) }
+        }
         return Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
                   device: device, session: "s", kind: .bootstrap,
                   changes: zip(ids, texts).map { Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
@@ -1408,6 +1411,91 @@ extension ReMintAliasTests {
         assertPage([a, added, e], ["Alpha.", "CUT TO:", "CUT TO:"], "whole")
         for history in [[a, e], [a, added, e]] {
             XCTAssertEqual(Deriver.derive(ops: history).sequence, ["aaaa", "dddd", "cccc"], "in the copy's place")
+        }
+    }
+
+    /// **The stand-in is judged as its witness will be** (the lead's ruling 2,
+    /// hole 2). Phone P typed "Alpha, P." over "Alpha." before A's witness W
+    /// ("Alpha, more.", prior "Alpha.": A never saw P's words) and E has P's
+    /// line but not W: E's page shows the vouched words AND tells P's, at
+    /// once, as the whole history will; the record is keyed on W's opId, so
+    /// its note keeps its id (and an answer) when W arrives (ruling 5).
+    func test_unseenWordsBeforeTheWitnessAreToldWhileItIsMissing() {
+        let x = aTypes(2, "Alpha.", "Alpha, P.", device: "phone-p")
+        let w = aTypes(3, "Alpha.", "Alpha, more.")
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [3, 1, 1],
+                           priors: [.init(text: "Alpha."), nil, nil])
+        let page = ["Alpha, more.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), x, e], page, replaced: ["Alpha, P."], "the witness missing")
+        assertPage([aBootstrap(), x, w, e], page, replaced: ["Alpha, P."], "whole")
+        for history in [[aBootstrap(), x, e], [aBootstrap(), x, w, e]] {
+            let r = Deriver.derive(ops: history).replaced
+            XCTAssertEqual(r.map(\.replaced), [u(2)], "P's line wrote the replaced words")
+            XCTAssertEqual(r.map(\.replacedBy), [u(3)], "W replaced them, in either state: the note's id holds")
+        }
+        // A line after W that never saw it (P again, over "Alpha."): it
+        // replaces the vouched words, keyed on W as it will be.
+        let z = aTypes(6, "Alpha.", "Alpha, Z.", device: "phone-p")
+        assertPage([aBootstrap(), z, e], ["Alpha, Z.", "Bravo.", "Charlie."], replaced: ["Alpha, more."],
+                   "a later unseen line, the witness missing")
+        for history in [[aBootstrap(), z, e], [aBootstrap(), w, z, e]] {
+            XCTAssertEqual(Deriver.derive(ops: history).replaced.map(\.replaced), [u(3)],
+                           "the vouched words are W's, in either state")
+        }
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), z, e]).latestChange["aaaa"], u(6))
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), x, e]).latestChange["aaaa"], u(5),
+                       "the Mac's look-ups get the handed line standing in for W")
+    }
+
+    /// **The stand-in shows what the whole history shows** (the lead's ruling
+    /// 1's stop condition): for every subset of the other lines (A's
+    /// bootstrap, P's unseen line before W, A's line after W, P's unseen line
+    /// after W, A's removal witnessed by W, E's own typing, P taking its words
+    /// back after W), in three input
+    /// orders, the history without W gives the page, the copies and the
+    /// replaced versions (by text and by id) the same history plus W gives.
+    /// Once with W a told typing change, once a told revert.
+    func test_theStandInShowsWhatTheWholeHistoryShows() {
+        for revert in [false, true] {
+            let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                       session: "s", kind: revert ? .checkpointRestore : .typingBurst,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha, more.")],
+                       orderRule: Op.currentOrderRule)
+            XCTAssertEqual(Op.Vouch.Prior.judging(w.changes[0], of: w), .init(text: "Alpha.", revert: revert),
+                           "premise: the companion's prior is the shared judging's")
+            let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [3, 1, 1],
+                               priors: [Op.Vouch.Prior.judging(w.changes[0], of: w), nil, nil])
+            let removal = Op(opId: u(7), docId: "d_test", at: Date(timeIntervalSince1970: 7), device: "mac-a",
+                             session: "s", kind: .typingBurst, changes: [], sequence: ["bbbb", "cccc"],
+                             removed: [Op.Removal(paragraphId: "aaaa", witness: u(3))], orderRule: Op.currentOrderRule)
+            let others = [aBootstrap(),
+                          aTypes(2, "Alpha.", "Alpha, P.", device: "phone-p"),
+                          aTypes(4, "Alpha, more.", "Alpha, most."),
+                          aTypes(6, "Alpha.", "Alpha, Z.", device: "phone-p"),
+                          removal,
+                          aTypes(8, "Alpha, more.", "Alpha, typed on E.", device: "mac-e"),
+                          // P takes its own words back, never having seen W: W
+                          // was typed on top of "Alpha.", so it is held off
+                          // (the lineage the prior's TEXT seeds; a hash could not).
+                          aTypes(9, "Alpha, P.", "Alpha.", device: "phone-p")]
+            func seen(_ ops: [Op], _ derive: ([Op]) -> Deriver.DerivedState) -> String {
+                let s = derive(ops)
+                return "\(render(s)) copies \(s.unmatchedCopies.map(\.paragraphId)) replaced "
+                    + "\(s.replaced.map { [$0.paragraphId, $0.replacedText, $0.replaced, $0.replacedBy] })"
+            }
+            var failures = 0
+            for mask in 0..<(1 << others.count) {
+                let handed = others.indices.filter { mask & (1 << $0) != 0 }.map { others[$0] } + [e]
+                for order in [handed, Array(handed.reversed()), Array(handed.dropFirst() + handed.prefix(1))] {
+                    for derive in both where failures < 3 {
+                        let partial = seen(order, derive), whole = seen(order + [w], derive)
+                        if partial != whole {
+                            failures += 1
+                            XCTFail("revert \(revert), handed \(handed.map { $0.opId.suffix(2) }):\n without W \(partial)\n with W    \(whole)")
+                        }
+                    }
+                }
+            }
         }
     }
 

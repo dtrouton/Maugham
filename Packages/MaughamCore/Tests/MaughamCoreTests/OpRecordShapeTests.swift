@@ -41,7 +41,7 @@ final class OpRecordShapeTests: XCTestCase {
              orderRule: Op.recordedOrderRule, created: ["cccc"], restored: ["dddd"],
              splits: [Op.SplitRecord(from: "aaaa", into: "eeee")],
              guessed: ["ffff"], arrangedFrom: ["aaaa", "bbbb"],
-             vouched: [Op.Vouch(paragraphId: "gggg", witness: "01V")])
+             vouched: [Op.Vouch(paragraphId: "gggg", witness: "01V", prior: .init(text: "Was.", revert: true))])
     }
 
     // MARK: - The numbers
@@ -62,7 +62,7 @@ final class OpRecordShapeTests: XCTestCase {
         XCTAssertEqual(back.splits, [Op.SplitRecord(from: "aaaa", into: "eeee")])
         XCTAssertEqual(back.guessed, ["ffff"])
         XCTAssertEqual(back.arrangedFrom, ["aaaa", "bbbb"])
-        XCTAssertEqual(back.vouched, [Op.Vouch(paragraphId: "gggg", witness: "01V")])
+        XCTAssertEqual(back.vouched, [Op.Vouch(paragraphId: "gggg", witness: "01V", prior: .init(text: "Was.", revert: true))])
         XCTAssertEqual(back.removed?.first?.into, "aaaa")
         XCTAssertEqual(back.removed?.first?.isGuess, true)
     }
@@ -70,9 +70,19 @@ final class OpRecordShapeTests: XCTestCase {
     func test_theWireNamesAreTheBriefs() throws {
         let json = try XCTUnwrap(String(data: encoder().encode(fullyPopulated()), encoding: .utf8))
         for key in ["\"splits\"", "\"guessed\"", "\"arranged_from\"", "\"vouched\"",
-                    "\"into\"", "\"guess\"", "\"from\"", "\"paragraph_id\"", "\"witness\""] {
+                    "\"into\"", "\"guess\"", "\"from\"", "\"paragraph_id\"", "\"witness\"",
+                    "\"prior\":{", "\"text\"", "\"revert\""] {
             XCTAssertTrue(json.contains(key), "missing \(key) in \(json)")
         }
+    }
+
+    /// A vouch's `prior` is absent when nil, and its `revert` when false.
+    func test_aVouchsPriorAndRevertAreWrittenOnlyWhenPresent() throws {
+        let bare = try XCTUnwrap(String(data: encoder().encode(Op.Vouch(paragraphId: "G", witness: "V")), encoding: .utf8))
+        XCTAssertEqual(bare, #"{"paragraph_id":"G","witness":"V"}"#)
+        let told = try XCTUnwrap(String(data: encoder().encode(
+            Op.Vouch(paragraphId: "G", witness: "V", prior: .init(text: "One."))), encoding: .utf8))
+        XCTAssertEqual(told, #"{"paragraph_id":"G","prior":{"text":"One."},"witness":"V"}"#)
     }
 
     // MARK: - An existing line's bytes

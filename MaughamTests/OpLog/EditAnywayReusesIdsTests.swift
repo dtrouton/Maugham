@@ -193,6 +193,63 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         }
     }
 
+    // MARK: - Words the witness never saw (the lead's rulings 2 and 5)
+
+    /// Three Macs. P types "One. P." over "One." and flushes; A, never having
+    /// seen it, types "One. More." over "One.", flushes and autosaves, so its
+    /// companion vouches for the paragraph with that line (W) and its prior.
+    /// E presses Edit Anyway over A's render; P's history reaches E, and A's
+    /// only as far as its bootstrap. E's page shows "One. More." and tells
+    /// P's words at once (a replaced version), as the whole history will.
+    /// The writer answers Keep This; A's history then arrives whole: the
+    /// note keeps its id and stays answered, and the page does not move.
+    func test_wordsTheWitnessNeverSawAreToldBeforeItArrivesAndTheAnswerHolds() async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.", macs: 3, prefix: "EditAnywayStandIn")
+        self.rig = rig
+        let (a, p, e) = (rig.macs[0], rig.macs[1], rig.macs[2])
+        await e.doc.close()
+        let ids = a.page().map(\.id)
+        try await a.flush()
+        let older = TestTemp.root.appendingPathComponent("EditAnywayStandIn-older-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: a.dir.appendingPathComponent(".maugham/ops"), to: older)
+        p.type("One.", "One. P.")
+        try await p.flush()
+        a.type("One.", "One. More.")
+        try await a.flush()
+        try await a.doc.performAutosave()
+        let x = try XCTUnwrap(p.doc._opLogMirror.last { $0.device == p.device }?.opId)
+        let w = try XCTUnwrap(a.doc._opLogMirror.last { $0.device == a.device }?.opId)
+        XCTAssertLessThan(x, w, "premise: P's line sorts before A's witness")
+        XCTAssertEqual(try companion(a)?.priors.first, Op.Vouch.Prior(text: "One."),
+                       "premise: the companion carries W's told prior")
+
+        let copy = try rig.reMintedCopy(of: a, device: e.device)
+        try FileManager.default.removeItem(at: e.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: e.dir)
+        try await e.open(editingAnyway: true)
+        for name in try FileManager.default.contentsOfDirectory(atPath: older.path) {
+            try FileManager.default.copyItem(
+                at: older.appendingPathComponent(name),
+                to: e.dir.appendingPathComponent(".maugham/ops").appendingPathComponent(name))
+        }
+        try p.send(to: e)
+        try await e.merge()
+        XCTAssertEqual(e.page().map(\.text), ["One. More.", "Two."], "the words the writer was looking at")
+        XCTAssertEqual(e.page().map(\.id), ids)
+        let notes = e.doc.maughamNotes()
+        XCTAssertEqual(notes.count, 1, "P's words, told before W arrives: \(notes)")
+        let note = try XCTUnwrap(notes.first)
+        XCTAssertEqual(note.paragraphId, ids[0])
+        try await e.doc.keepThis(noteId: note.id, undoManager: nil)
+        XCTAssertEqual(e.doc.maughamNotes().first?.status, .settled, "premise: answered")
+
+        try a.send(to: e)
+        try await e.merge()
+        XCTAssertEqual(e.page().map(\.text), ["One. More.", "Two."], "W arriving moves nothing")
+        XCTAssertEqual(e.doc.maughamNotes().map(\.id), [note.id], "the same note, by id")
+        XCTAssertEqual(e.doc.maughamNotes().first?.status, .settled, "and still answered")
+    }
+
     // MARK: - A companion with nil entries, and several devices' (review I1)
 
     /// A's `.md` is ahead of its log: A typed in Beta and autosaved without

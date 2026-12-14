@@ -17317,8 +17317,8 @@ extension TripwireGrepTests {
     /// `MarkdownDisplayFilter.stripAnchors(` over a `materialize(`) AND
     /// writes a file (`.write(to:`, `coordinatedWrite(`, `performFileSave(`,
     /// `scheduleFileSave(`) without naming the render's ids
-    /// (`RenderIds.make(`) with each id's witness read off the mirror
-    /// (`witness:` and `latestChange`) and writing them (`writeRenderIds(`), as
+    /// (`RenderIds.make(`) with each id's vouch read off the mirror
+    /// (`vouch:` and `latestChange`) and writing them (`writeRenderIds(`), as
     /// `file: func`. Function-scoped, so a function that only compares a
     /// render with the disk (the load's divergence check, the external-change
     /// guard) is not a writer. Comment lines do not count.
@@ -17334,7 +17334,7 @@ extension TripwireGrepTests {
                 let renders = joined.contains("MarkdownDisplayFilter.stripAnchors(") && joined.contains("materialize(")
                 let writes = ["write(to:", "coordinatedWrite(", "performFileSave(", "scheduleFileSave("]
                     .contains { joined.contains($0) }
-                let companion = ["RenderIds.make(", "witness:", "latestChange", "writeRenderIds("]
+                let companion = ["RenderIds.make(", "vouch:", "latestChange", "writeRenderIds("]
                     .allSatisfy { joined.contains($0) }
                 if renders, writes, !companion {
                     offenders.append("\(url.lastPathComponent): \(name)")
@@ -17379,7 +17379,7 @@ extension TripwireGrepTests {
     /// `Document.writeRenderIds`, counted over the Mac app, Core and the phone.
     func test_everyCleanRenderWrittenToDiskWritesItsCompanion() throws {
         XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: sourceDir), [],
-                       "a function writes the op log's clean render without RenderIds.make (witnessed by latestChange) and writeRenderIds: write its companion")
+                       "a function writes the op log's clean render without RenderIds.make (vouched off latestChange) and writeRenderIds: write its companion")
         let core = repoRoot.appendingPathComponent("Packages/MaughamCore/Sources", isDirectory: true)
         let phone = repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: core.path) && FileManager.default.fileExists(atPath: phone.path),
@@ -17413,7 +17413,7 @@ extension TripwireGrepTests {
                 try Data(clean.utf8).write(to: url, options: .atomic)
                 await doc.writeRenderIds(RenderIds.make(
                     anchored: anchored, clean: clean, preservesHeldBlankLines: false,
-                    logged: { _ in true }, witness: { latestChange[$0] }))
+                    logged: { _ in true }, vouch: { latestChange[$0].map { Op.Vouch(paragraphId: "x", witness: $0) } }))
             }
             static func witnessesNothing(_ doc: Document, to url: URL) async throws {
                 let anchored = doc.materialize()
@@ -17421,7 +17421,7 @@ extension TripwireGrepTests {
                 try Data(clean.utf8).write(to: url, options: .atomic)
                 await doc.writeRenderIds(RenderIds.make(
                     anchored: anchored, clean: clean, preservesHeldBlankLines: false,
-                    logged: { _ in true }, witness: { _ in nil }))
+                    logged: { _ in true }, vouch: { _ in nil }))
             }
             static func makesButNeverWrites(_ doc: Document, to url: URL) throws {
                 let anchored = doc.materialize()
@@ -17430,7 +17430,7 @@ extension TripwireGrepTests {
                 let latestChange = doc.latestChange
                 let companion = RenderIds.make(
                     anchored: anchored, clean: clean, preservesHeldBlankLines: false,
-                    logged: { _ in true }, witness: { latestChange[$0] })
+                    logged: { _ in true }, vouch: { latestChange[$0].map { Op.Vouch(paragraphId: "x", witness: $0) } })
                 // await doc.writeRenderIds(companion)
                 _ = companion
             }

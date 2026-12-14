@@ -44,8 +44,8 @@ public struct Op: Codable, Equatable, Sendable {
     /// absent from the line.
     public let arrangedFrom: [String]?
     /// Paragraphs whose words the writer vouched for at open, each with the
-    /// witness change that covers it. Nil on every other line, and then absent
-    /// from the line.
+    /// witness change that covers it and that change's told-rule `prior`.
+    /// Nil on every other line, and then absent from the line.
     public let vouched: [Vouch]?
 
     /// The value `orderRule` carries on a line this build writes. Every
@@ -74,19 +74,39 @@ public struct Op: Codable, Equatable, Sendable {
     }
 
     /// A vouch: the writer vouched for `paragraphId`'s words; `witness` is the
-    /// opId of the change that covers it.
+    /// opId of the change that covers it, and `prior` what the told rule
+    /// would judge that change by (nil: a creation, or a change the told
+    /// rule does not judge), so its stand-in is judged as it will be.
     public struct Vouch: Codable, Equatable, Sendable {
         public let paragraphId: String
         public let witness: String
+        public let prior: Prior?
+
+        /// A witness change's visible `prior` (`Deriver.visibleText`, the
+        /// told rule's one normaliser), and whether that change is a told
+        /// revert (judged as one) rather than a told typing or accept change.
+        public struct Prior: Codable, Equatable, Sendable {
+            public let text: String
+            /// Written only when true.
+            public let revert: Bool?
+
+            public var isRevert: Bool { revert == true }
+
+            public init(text: String, revert: Bool = false) {
+                self.text = text
+                self.revert = revert ? true : nil
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
             case paragraphId = "paragraph_id"
-            case witness
+            case witness, prior
         }
 
-        public init(paragraphId: String, witness: String) {
+        public init(paragraphId: String, witness: String, prior: Prior? = nil) {
             self.paragraphId = paragraphId
             self.witness = witness
+            self.prior = prior
         }
     }
 

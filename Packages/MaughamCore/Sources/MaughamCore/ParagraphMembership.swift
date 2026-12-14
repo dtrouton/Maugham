@@ -81,9 +81,11 @@ final class DeriveCost {
 ///   made before the line.
 ///   Every guess rule keys on a mark's presence on a rule-5 line.
 /// - **Vouched** (rule 5; plan 2a Task 5). An id a rule-5 bootstrap marks
-///   `vouched` is its root's own, never a copy; its words fold where the
-///   witness sorts while the witness is not handed, and stand in for it as a
-///   removal's witness (`VouchedWords`). Keyed on the mark's presence.
+///   `vouched` is its root's own, never a copy. While the witness is not
+///   handed the vouch stands in for it: its words fold where the witness
+///   sorts, judged by the told rule by the witness's `prior`, records keyed
+///   on the witness's opId, and they serve as a removal's witness words
+///   (`VouchedWords`). Keyed on the mark's presence.
 /// - **Homes and splits** (rule 5). `ParagraphHomes`: an id's re-mint alias,
 ///   then each join that holds or guessed successor, transitively; a rule-5
 ///   line's `splits` name the halves cut off a paragraph. Notes only; the
@@ -407,15 +409,31 @@ struct ParagraphMembership {
     // MARK: - The fold
 
     /// The vouched words placed before the line at `i` (`VouchedWords`): each
-    /// folded as its witness would be, with no `prior` (it records nothing and
-    /// ends no record), its text a step-2 text putting it in play, and the
-    /// vouching bootstrap its `latestChange`.
+    /// folded as its witness's stand-in, at the witness's opId, its text a
+    /// step-2 text putting it in play, and judged by the told rule as the
+    /// witness will be (`Op.Vouch.Prior`: a told change, a told revert, or no
+    /// prior, which records nothing and ends no record). The derived
+    /// `latestChange` names the vouching bootstrap instead (`result`).
     private mutating func foldVouched(before i: Int) {
         while vouchedFolded < vouchedWords.placed.count, vouchedWords.placed[vouchedFolded].at <= i {
             let v = vouchedWords.placed[vouchedFolded]
             vouchedFolded += 1
             position += 1
-            let k = foldText(v.text, of: v.paragraphId, at: v.opId, visible: nil)
+            let change = Op.ParagraphChange(paragraphId: v.paragraphId, prior: v.prior?.text, next: v.text)
+            var known: String?
+            var ends: EndsRecords = .never
+            if let prior = v.prior {
+                let note = noteReplaced(by: change, prior: prior.text, in: v.witness, visible: nil,
+                                        isRevert: prior.isRevert)
+                known = note.visible
+                if !prior.isRevert, let k = note.typedOnTop {
+                    step2TextAt[k] = position
+                    continue
+                }
+                ends = prior.isRevert ? .ifPriorStands(prior.text) : .always
+            }
+            let k = foldText(v.text, of: v.paragraphId, at: v.witness, visible: known,
+                             writerPrior: v.prior.flatMap { $0.isRevert ? nil : $0.text }, endsRecords: ends)
             step2TextAt[k] = position
         }
     }
@@ -427,15 +445,14 @@ struct ParagraphMembership {
         if isReMint { return foldReMint(op, appliesToManuscript: appliesToManuscript) }
         let step2 = op.orderRule != nil
         let toldRule = (op.orderRule ?? 0) >= Op.toldOrderRule
-        let told = appliesToManuscript && toldRule
-            && (op.kind == .typingBurst || op.kind == .claudeAccept)
+        let judging = appliesToManuscript ? op.toldJudging : nil
+        let told = judging == .change
         // A revert under the rule (a Reopen & Revert, plan 4 Task 4; a
         // checkpoint revert or a rewind, the lead's ruling of 2026-12-13)
         // records the words it replaced unseen as a told change does, but it
         // is not a continuation: it starts no lineage, is never held off as
         // typed-on-top, and ends a record only where its `prior` stands (R9).
-        let toldRevert = appliesToManuscript && toldRule
-            && (op.kind == .claudeAcceptRevert || op.kind == .checkpointRestore)
+        let toldRevert = judging == .revert
         // Remove This One's exact removal of a copy that later history
         // aliased onto an original (fix round 1, I1): its emptying of the
         // copy is not read onto the original. Empty for every other line.
@@ -1035,9 +1052,11 @@ struct ParagraphMembership {
         }
         let cover = self.cover()
         let members = cover.members
+        let standIns = vouchedWords.standIns
         for k in ids.indices where members.contains(ids[k]) {
             paragraphs[ids[k]] = texts[k]
-            latestChange[ids[k]] = latest[k]
+            // An unhanded witness's words name their vouching bootstrap.
+            latestChange[ids[k]] = standIns.isEmpty ? latest[k] : (standIns[latest[k]] ?? latest[k])
         }
         // Slots in first-appearance order, so the sort's input is fixed. A
         // record is owed only while its paragraph is on the page and its
