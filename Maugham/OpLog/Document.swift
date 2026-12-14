@@ -1748,7 +1748,10 @@ public final class Document {
                 vouch: { id in
                     let root = aliases[id] ?? id
                     guard let opId = latestChange[root] ?? latestChange[id] else { return nil }
-                    guard let line = lineOf[opId] else { return Op.Vouch(paragraphId: id, witness: opId) }
+                    // A witness line not in the mirror cannot say what the told
+                    // rule judges it by: the entry is left unnamed, never a
+                    // prior-less vouch for a line that may be told.
+                    guard let line = lineOf[opId] else { return nil }
                     return Op.Vouch.rendered(id, root: root, latest: line, aliases: aliases)
                 }))
         }

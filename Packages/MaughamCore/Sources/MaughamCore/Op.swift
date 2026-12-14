@@ -44,7 +44,8 @@ public struct Op: Codable, Equatable, Sendable {
     /// absent from the line.
     public let arrangedFrom: [String]?
     /// Paragraphs whose words the writer vouched for at open, each with the
-    /// witness change that covers it and that change's told-rule `prior`.
+    /// witness change that covers it, that change's told-rule `prior`, and
+    /// whether it restored the paragraph.
     /// Nil on every other line, and then absent from the line.
     public let vouched: [Vouch]?
 
@@ -74,13 +75,19 @@ public struct Op: Codable, Equatable, Sendable {
     }
 
     /// A vouch: the writer vouched for `paragraphId`'s words; `witness` is the
-    /// opId of the change that covers it, and `prior` what the told rule
-    /// would judge that change by (nil: a creation, or a change the told
-    /// rule does not judge), so its stand-in is judged as it will be.
+    /// opId of the change that covers it, `prior` what the told rule would
+    /// judge that change by (nil: a creation, or a change the told rule does
+    /// not judge), and `restores` that the witness line brought the paragraph
+    /// back (its `restored` names it), so its stand-in is judged and restores
+    /// as it will.
     public struct Vouch: Codable, Equatable, Sendable {
         public let paragraphId: String
         public let witness: String
         public let prior: Prior?
+        /// Written only when true.
+        public let restores: Bool?
+
+        public var isRestoring: Bool { restores == true }
 
         /// A witness change's visible `prior` (`Deriver.visibleText`, the
         /// told rule's one normaliser), and whether that change is a told
@@ -100,13 +107,14 @@ public struct Op: Codable, Equatable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case paragraphId = "paragraph_id"
-            case witness, prior
+            case witness, prior, restores
         }
 
-        public init(paragraphId: String, witness: String, prior: Prior? = nil) {
+        public init(paragraphId: String, witness: String, prior: Prior? = nil, restores: Bool = false) {
             self.paragraphId = paragraphId
             self.witness = witness
             self.prior = prior
+            self.restores = restores ? true : nil
         }
     }
 

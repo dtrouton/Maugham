@@ -404,7 +404,8 @@ struct ParagraphMembership {
         skipText = plan?.skipText ?? []
         minted = plan?.minted ?? []
         knownVisible = plan?.visible ?? []
-        vouchedWords = step2Log ? VouchedWords(sortedOps: sortedOps, applies: applies) : VouchedWords(sortedOps: [], applies: [])
+        vouchedWords = step2Log ? VouchedWords(sortedOps: sortedOps, applies: applies, alias: alias)
+            : VouchedWords(sortedOps: [], applies: [])
     }
 
     // MARK: - The fold
@@ -420,6 +421,12 @@ struct ParagraphMembership {
             let v = vouchedWords.placed[vouchedFolded]
             vouchedFolded += 1
             position += 1
+            cost?.changes += 1
+            // A witness that brought the paragraph back restores it at the
+            // witness's opId, as the line will (its `restored` mark).
+            if v.restores, latestRestore[v.paragraphId].map({ v.witness > $0 }) ?? true {
+                latestRestore[v.paragraphId] = v.witness
+            }
             let change = Op.ParagraphChange(paragraphId: v.paragraphId, prior: v.prior?.text, next: v.text)
             var known: String?
             var ends: EndsRecords = .never
@@ -1088,11 +1095,10 @@ struct ParagraphMembership {
         }
         let cover = self.cover()
         let members = cover.members
-        let standIns = vouchedWords.standIns
         for k in ids.indices where members.contains(ids[k]) {
             paragraphs[ids[k]] = texts[k]
             // An unhanded witness's words name their vouching bootstrap.
-            latestChange[ids[k]] = standIns.isEmpty ? latest[k] : (standIns[latest[k]] ?? latest[k])
+            latestChange[ids[k]] = vouchedWords.standIn(for: latest[k], root: ids[k]) ?? latest[k]
         }
         // Slots in first-appearance order, so the sort's input is fixed. A
         // record is owed only while its paragraph is on the page and its
@@ -1550,7 +1556,7 @@ struct ParagraphMembership {
     /// (`VouchedWords`: the renderer's line, known by its words).
     private func seenText(_ witness: String, _ pid: String) -> String? {
         Self.witnessText(witness, pid, sortedOps, applies, alias)
-            ?? (vouchedWords.isEmpty ? nil : vouchedWords.seen(witness: witness, paragraph: pid, original: original))
+            ?? (vouchedWords.isEmpty ? nil : vouchedWords.seen(witness: witness, root: original(pid)))
     }
 
     /// The raw text the witness line gave `pid` (read through the aliases),

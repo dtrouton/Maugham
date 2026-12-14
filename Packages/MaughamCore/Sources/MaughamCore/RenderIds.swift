@@ -34,7 +34,9 @@ import Foundation
 /// **One per device** (tripwire 17): `<folder>/<docId>.<slug>.json`, written
 /// by that device's own autosave only. Every device's file is read. Keyed by
 /// doc id, so a rename or move keeps it; a duplicate gets a new doc id and no
-/// file, and one left behind by a destroyed piece names an id nothing reuses.
+/// file. A destroyed piece's companion shares its op logs' fate: both stay on
+/// disk (`TrashStore.permanentlyDelete` and `sweep` remove neither), the logs
+/// with every word, the companion with its priors; it names ids nothing reuses.
 ///
 /// **Lifecycle** (no in-memory state): written by `Document.runAutosave`
 /// after each render lands, replacing the device's last; removed there when a
@@ -64,15 +66,19 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// (`Op.Vouch.Prior.judging`); nil for an unnamed entry, a creation, or a
     /// witness the told rule does not judge.
     public var priors: [Op.Vouch.Prior?]
+    /// One per entry: whether the witness brought the paragraph back (its
+    /// `restored` names it); false for an unnamed entry.
+    public var restores: [Bool]
     /// SHA-256 of the render's bytes, lowercase hex.
     public var fingerprint: String
 
-    public init(ids: [String?], witnesses: [String?], priors: [Op.Vouch.Prior?]? = nil, fingerprint: String,
-                version: Int = RenderIds.currentVersion) {
+    public init(ids: [String?], witnesses: [String?], priors: [Op.Vouch.Prior?]? = nil, restores: [Bool]? = nil,
+                fingerprint: String, version: Int = RenderIds.currentVersion) {
         self.version = version
         self.ids = ids
         self.witnesses = witnesses
         self.priors = priors ?? Array(repeating: nil, count: ids.count)
+        self.restores = restores ?? Array(repeating: false, count: ids.count)
         self.fingerprint = fingerprint
     }
 
@@ -81,7 +87,7 @@ public struct RenderIds: Codable, Equatable, Sendable {
     public var vouches: [Op.Vouch] {
         ids.indices.compactMap { i in
             guard let id = ids[i], let witness = witnesses[i] else { return nil }
-            return Op.Vouch(paragraphId: id, witness: witness, prior: priors[i])
+            return Op.Vouch(paragraphId: id, witness: witness, prior: priors[i], restores: restores[i])
         }
     }
 
@@ -130,14 +136,16 @@ public struct RenderIds: Codable, Equatable, Sendable {
         var entries: [String?] = []
         var witnesses: [String?] = []
         var priors: [Op.Vouch.Prior?] = []
+        var restores: [Bool] = []
         for id in ids {
-            let v = logged(id) ? vouch(id).flatMap { $0.witness.isEmpty ? nil : $0 } : nil
+            let v = logged(id) ? vouch(id).flatMap { ULID.isWellFormed($0.witness) ? $0 : nil } : nil
             entries.append(v == nil ? nil : id)
             witnesses.append(v?.witness)
             priors.append(v?.prior)
+            restores.append(v?.isRestoring ?? false)
         }
         guard entries.contains(where: { $0 != nil }) else { return nil }
-        return RenderIds(ids: entries, witnesses: witnesses, priors: priors,
+        return RenderIds(ids: entries, witnesses: witnesses, priors: priors, restores: restores,
                          fingerprint: fingerprint(of: Data(clean.utf8)))
     }
 
@@ -179,17 +187,20 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// Whether this companion may name the paragraphs of `fileBytes`, split
     /// into `paragraphCount` paragraphs: this version, the bytes' own
     /// fingerprint, one entry per paragraph, at least one id, every id of an
-    /// id's shape and none twice, a non-empty witness exactly where an id is
-    /// named, and a prior only where one is. All or nothing: a companion failing any of these is not used
+    /// id's shape and none twice, a witness of an opId's shape
+    /// (`ULID.isWellFormed`) exactly where an id is named, and a prior or a
+    /// restore only where one is. All or nothing: a companion failing any of these is not used
     /// at all.
     public func names(fileBytes: Data, paragraphCount: Int) -> Bool {
         guard version == Self.currentVersion, paragraphCount > 0, ids.count == paragraphCount,
               witnesses.count == paragraphCount, priors.count == paragraphCount,
+              restores.count == paragraphCount,
               fingerprint == Self.fingerprint(of: fileBytes) else { return false }
-        for (id, witness) in zip(ids, witnesses) where (id == nil) != (witness == nil) || witness == "" {
+        for (id, witness) in zip(ids, witnesses)
+        where (id == nil) != (witness == nil) || witness.map({ !ULID.isWellFormed($0) }) ?? false {
             return false
         }
-        for (id, prior) in zip(ids, priors) where id == nil && prior != nil { return false }
+        for i in ids.indices where ids[i] == nil && (priors[i] != nil || restores[i]) { return false }
         let named = ids.compactMap { $0 }
         return !named.isEmpty && named.allSatisfy(ParagraphID.isWellFormed)
             && Set(named).count == named.count
@@ -238,7 +249,7 @@ public struct RenderIds: Codable, Equatable, Sendable {
         var lists: [RenderIds] = []
         for name in candidates {
             guard let url = try? SafeRelativePath.resolveFile(named: name, in: folder, under: projectRoot),
-                  let data = try? Data(contentsOf: url), // adr-0018-ok: a render-ids companion's JSON (ids, witnesses, the witnesses' told-rule priors and a fingerprint); a prior is a comparand the fold judges by, never text put on the page
+                  let data = try? Data(contentsOf: url), // adr-0018-ok: a render-ids companion's JSON (ids, witnesses, the witnesses' told-rule priors and restores, and a fingerprint); a prior is a comparand the fold judges by, never text put on the page
                   let companion = try? JSONDecoder().decode(RenderIds.self, from: data),
                   companion.names(fileBytes: fileBytes, paragraphCount: paragraphCount)
             else { continue }
@@ -248,6 +259,7 @@ public struct RenderIds: Codable, Equatable, Sendable {
         var combined = first.ids
         var witnesses = first.witnesses
         var priors = first.priors
+        var restores = first.restores
         var disputed: Set<Int> = []
         for list in lists.dropFirst() {
             for i in combined.indices where !disputed.contains(i) {
@@ -256,21 +268,25 @@ public struct RenderIds: Codable, Equatable, Sendable {
                     combined[i] = other
                     witnesses[i] = list.witnesses[i]
                     priors[i] = list.priors[i]
+                    restores[i] = list.restores[i]
                 case (let mine?, let other?) where mine != other:
                     combined[i] = nil
                     witnesses[i] = nil
                     priors[i] = nil
+                    restores[i] = false
                     disputed.insert(i)
                 case (_?, _?):
                     if let theirs = list.witnesses[i], theirs > (witnesses[i] ?? "") {
                         witnesses[i] = theirs
                         priors[i] = list.priors[i]
+                        restores[i] = list.restores[i]
                     }
                 default: break
                 }
             }
         }
-        let result = RenderIds(ids: combined, witnesses: witnesses, priors: priors, fingerprint: fingerprint(of: fileBytes))
+        let result = RenderIds(ids: combined, witnesses: witnesses, priors: priors, restores: restores,
+                               fingerprint: fingerprint(of: fileBytes))
         return result.names(fileBytes: fileBytes, paragraphCount: paragraphCount) ? result : nil
     }
 }

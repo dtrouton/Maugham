@@ -16,7 +16,8 @@ final class RenderIdsTests: XCTestCase {
     }
 
     /// Each paragraph's witness, as a renderer's `latestChange` names it.
-    static func witness(_ id: String) -> String? { "01JDW" + id }
+    /// A well-formed opId per id (a companion refuses any other witness).
+    static func witness(_ id: String) -> String? { "01JD000000000000000000" + id.uppercased() }
     /// The vouch a render hands `make` for `id`: its witness, and a told
     /// prior for `ef56` alone (a creation's or an untold witness's is nil).
     static func vouch(_ id: String) -> Op.Vouch? {
@@ -59,6 +60,30 @@ final class RenderIdsTests: XCTestCase {
         XCTAssertEqual(made.witnesses, [Self.witness("ab12"), nil, nil])
         XCTAssertEqual(made.vouches, [Self.vouch("ab12")!])
         XCTAssertEqual(made.version, 2)
+        let shapeless = try XCTUnwrap(RenderIds.make(
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true },
+            vouch: { $0 == "cd34" ? Op.Vouch(paragraphId: $0, witness: "not-an-op-id") : Self.vouch($0) }))
+        XCTAssertEqual(shapeless.ids, ["ab12", nil, "ef56"], "a witness that is not an opId names nothing (review M5)")
+    }
+
+    /// Review I1: what a render vouches, read off its latest line. A return
+    /// (its `restored` names the paragraph, read through the aliases) vouches
+    /// `restores`; a stand-in passes its own vouch on, `restores` with it; a
+    /// told change carries its prior.
+    func test_aRenderVouchesTheRestoreItsWitnessMade() {
+        let w = Self.witness("ab12")!
+        let ret = Op(opId: w, docId: "d_x", at: Date(), device: "mac-a", session: "s", kind: .typingBurst,
+                     changes: [Op.ParagraphChange(paragraphId: "cp01", prior: "One.", next: "One.")],
+                     sequence: ["cp01"], orderRule: Op.currentOrderRule, restored: ["cp01"])
+        let v = Op.Vouch.rendered("ab12", root: "ab12", latest: ret, aliases: ["cp01": "ab12"])
+        XCTAssertEqual(v, Op.Vouch(paragraphId: "ab12", witness: w, prior: .init(text: "One."), restores: true))
+        let other = Op.Vouch.rendered("cd34", root: "cd34", latest: ret, aliases: ["cp01": "ab12"])
+        XCTAssertFalse(other.isRestoring, "a return of another paragraph restores nothing here")
+        let standIn = Op(opId: "01JD0000000000000000000009", docId: "d_x", at: Date(), device: "mac-e", session: "s",
+                         kind: .bootstrap, changes: [Op.ParagraphChange(paragraphId: "ab12", prior: nil, next: "One.")],
+                         sequence: ["ab12"], orderRule: Op.currentOrderRule, created: ["ab12"], vouched: [v])
+        XCTAssertEqual(Op.Vouch.rendered("ab12", root: "ab12", latest: standIn, aliases: [:]), v,
+                       "a stand-in passes its witness, prior and restore on")
     }
 
     func test_makeNamesNothingWhereTheLogHoldsNone() {
@@ -196,7 +221,7 @@ final class RenderIdsTests: XCTestCase {
         let bytes = Data(clean.utf8)
         let dir = try root()
         for version in [1, 3] {
-            try RenderIds.write(RenderIds(ids: ["ab12"], witnesses: ["01JDW1"], fingerprint: RenderIds.fingerprint(of: bytes),
+            try RenderIds.write(RenderIds(ids: ["ab12"], witnesses: ["01JD0000000000000000000001"], fingerprint: RenderIds.fingerprint(of: bytes),
                                           version: version),
                                 projectRoot: dir, docId: "d_x", device: slugA)
             XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 1, projectRoot: dir, docId: "d_x"),
@@ -225,13 +250,34 @@ final class RenderIdsTests: XCTestCase {
                             projectRoot: strayDir, docId: "d_x", device: slugA)
         XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: strayDir, docId: "d_x"),
                      "a witness for an unnamed entry")
+        let w1 = try XCTUnwrap(Self.witness("ab12"))
         for priors: [Op.Vouch.Prior?] in [[nil], [nil, .init(text: "x")]] {
             let dir = try root()
-            try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["w1", nil], priors: priors, fingerprint: fingerprint),
+            try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: [w1, nil], priors: priors, fingerprint: fingerprint),
                                 projectRoot: dir, docId: "d_x", device: slugA)
             XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"),
                          "priors \(priors): a missing entry or one for an unnamed entry")
         }
+        for restores in [[false], [false, true]] {
+            let dir = try root()
+            try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: [w1, nil], restores: restores, fingerprint: fingerprint),
+                                projectRoot: dir, docId: "d_x", device: slugA)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"),
+                         "restores \(restores): a missing entry or one for an unnamed entry")
+        }
+        // Review M5: a witness must have an opId's shape.
+        for bad in ["w1", "01JDW1", "01JD0000000000000000000IL1", "01JD00000000000000000000001"] {
+            let dir = try root()
+            try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: [bad, nil], fingerprint: fingerprint),
+                                projectRoot: dir, docId: "d_x", device: slugA)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"),
+                         "a witness \(bad) that is not an opId")
+        }
+        let good = try root()
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: [w1, nil], fingerprint: fingerprint),
+                            projectRoot: good, docId: "d_x", device: slugA)
+        XCTAssertNotNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: good, docId: "d_x"),
+                        "control: a well-formed witness is believed")
         let oldDir = try root()
         let v1 = #"{"fingerprint":"\#(fingerprint)","ids":["ab12","cd34"],"version":1}"#
         try FileManager.default.createDirectory(
@@ -250,7 +296,7 @@ final class RenderIdsTests: XCTestCase {
             let bytes = Data(text.utf8)
             try RenderIds.write(RenderIds(ids: [], witnesses: [], fingerprint: RenderIds.fingerprint(of: bytes)),
                                 projectRoot: dir, docId: "d_x", device: slugA)
-            try RenderIds.write(RenderIds(ids: ["ab12"], witnesses: ["01JDW1"], fingerprint: RenderIds.fingerprint(of: bytes)),
+            try RenderIds.write(RenderIds(ids: ["ab12"], witnesses: ["01JD0000000000000000000001"], fingerprint: RenderIds.fingerprint(of: bytes)),
                                 projectRoot: dir, docId: "d_x", device: slugB)
             let count = ParagraphParser.parse(text).count
             XCTAssertEqual(count, 0)
@@ -304,19 +350,19 @@ final class RenderIdsTests: XCTestCase {
         let dir = try root()
         let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
         let fingerprint = RenderIds.fingerprint(of: Data(clean.utf8))
-        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD02", nil],
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD0000000000000000000002", nil],
                                       priors: [.init(text: "two"), nil], fingerprint: fingerprint),
                             projectRoot: dir, docId: "d_x", device: slugA)
-        try RenderIds.write(RenderIds(ids: ["ab12", "cd34"], witnesses: ["01JD05", "01JD03"],
+        try RenderIds.write(RenderIds(ids: ["ab12", "cd34"], witnesses: ["01JD0000000000000000000005", "01JD0000000000000000000003"],
                                       priors: [.init(text: "five"), .init(text: "three")], fingerprint: fingerprint),
                             projectRoot: dir, docId: "d_x", device: slugB)
-        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD04", nil],
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD0000000000000000000004", nil],
                                       priors: [.init(text: "four"), nil], fingerprint: fingerprint),
                             projectRoot: dir, docId: "d_x", device: DeviceSlug.make(from: "mac-c"))
         let combined = try XCTUnwrap(RenderIds.matching(
             fileBytes: Data(clean.utf8), paragraphCount: 2, projectRoot: dir, docId: "d_x"))
         XCTAssertEqual(combined.ids, ["ab12", "cd34"])
-        XCTAssertEqual(combined.witnesses, ["01JD05", "01JD03"])
+        XCTAssertEqual(combined.witnesses, ["01JD0000000000000000000005", "01JD0000000000000000000003"])
         XCTAssertEqual(combined.priors, [.init(text: "five"), .init(text: "three")], "each witness keeps its own prior")
     }
 

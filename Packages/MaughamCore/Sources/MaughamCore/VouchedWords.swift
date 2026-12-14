@@ -15,10 +15,8 @@ import Foundation
 /// **The rule.** A vouched id's words are folded as if its witness line had
 /// arrived: at the witness's place in the sorted log (the first line sorting
 /// after it), or at the bootstrap's own place when the witness sorts after
-/// the bootstrap (clock skew: no older line of the renderer can then sort
-/// between the two unsaid; one that does is told by the line itself), and
-/// only while the witness is not handed; once it is, the root's own history
-/// decides. The bootstrap's own change for a vouched id is never applied at
+/// the bootstrap (clock skew), and only while the witness is not handed;
+/// once it is, the root's own history decides. The bootstrap's own change for a vouched id is never applied at
 /// its line. So a partial delivery shows the words the writer was looking
 /// at, never older ones; a line sorting after the witness (a newer line of
 /// the renderer's, the writer's own typing, a removal, a join, a split, a
@@ -29,15 +27,33 @@ import Foundation
 /// will be (words its renderer never saw become a replaced version), and
 /// any record it makes or ends is keyed on the witness's opId, so a note
 /// keeps its id (and its answer) when the witness arrives. Only the
-/// derived `latestChange` names the bootstrap instead (`standIns`: the
-/// Mac's look-ups need a handed line). A vouch with no `prior` (a creation,
-/// or a witness the told rule does not judge) records nothing and ends no
-/// record. A pure function of the sorted lines.
+/// derived `latestChange` names the bootstrap instead (`standIns`, per
+/// witness and paragraph: the Mac's look-ups need a handed line). A vouch
+/// with no `prior` (a creation, or a witness the told rule does not judge)
+/// records nothing and ends no record. A witness that brought the paragraph
+/// back (`Op.Vouch.restores`) restores it at the witness's opId, so a removal
+/// sorting before it does not take the paragraph off. A pure function of the
+/// sorted lines.
 ///
-/// **A witness not handed is still a witness** for a removal or a join that
-/// names it: `seen(witness:paragraph:)` gives the vouched words, so a
+/// **A witness not handed is still a witness** for a removal, a join or a
+/// guess that names it: `seen(witness:root:)` gives the vouched words, so a
 /// deletion the renderer made after the witness covers on this device as it
 /// will once the witness lands.
+///
+/// **Not stood in for (stated, not hidden).**
+/// - *Absences and order* (review I3; the project owner decides whether the
+///   order is vouched too): the vouch carries a paragraph's words, never the
+///   renderer's removals or moves. A paragraph the renderer had deleted or
+///   joined away shows on the partial page (after a join its words show
+///   twice) until the line that removed it arrives, and a move shows the
+///   older order until then
+///   (`ReMintAliasTests.test_anAbsenceIsNotVouched_aJoinedParagraphShowsUntilItsLineArrives`).
+/// - *A skewed witness once it arrives* (review I2, held for a ruling):
+///   when the witness sorts after the bootstrap and the writer typed in the
+///   paragraph between the two, a witness with no `prior` (a creation, a
+///   split's new half) or a told revert folds over that typing on arrival:
+///   a creation silently, a revert told. A told typing witness is held off
+///   as typed on top.
 struct VouchedWords {
     /// One vouched id's words to fold before the line at `at`.
     struct Placed {
@@ -50,15 +66,22 @@ struct VouchedWords {
         let opId: String
         /// The witness's told-rule `prior`, or nil.
         let prior: Op.Vouch.Prior?
+        /// The witness brought the paragraph back (`Op.Vouch.restores`).
+        let restores: Bool
     }
 
     /// In fold order: by place, then witness, then line, then the line's own order.
     private(set) var placed: [Placed] = []
-    /// Witness → each (paragraph as written, raw words) a vouch gives it.
-    private var byWitness: [String: [(paragraphId: String, text: String)]] = [:]
-    /// Each placed (unhanded) witness → the vouching bootstrap that stands in
-    /// for it as a paragraph's `latestChange`.
-    private(set) var standIns: [String: String] = [:]
+    /// (witness, root) → the raw words a vouch gives that paragraph.
+    private var byWitness: [Key: String] = [:]
+    /// Each placed vouch's (witness, root) → the vouching bootstrap that
+    /// stands in for the witness as that paragraph's `latestChange`.
+    private(set) var standIns: [Key: String] = [:]
+
+    struct Key: Hashable {
+        let witness: String
+        let root: String
+    }
 
     var isEmpty: Bool { placed.isEmpty && byWitness.isEmpty }
 
@@ -72,7 +95,8 @@ struct VouchedWords {
         return Set(vouched.map(\.paragraphId)).intersection(created).intersection(given)
     }
 
-    init(sortedOps: [Op], applies: [Bool]) {
+    init(sortedOps: [Op], applies: [Bool], alias: [String: String] = [:]) {
+        let original: (String) -> String = { alias[$0] ?? $0 }
         var placed: [(Placed, Int)] = []
         sortedOps.withUnsafeBufferPointer { ops in
             for i in ops.indices where applies[i] && ops[i].kind == .bootstrap {
@@ -89,7 +113,8 @@ struct VouchedWords {
                 }
                 for (k, pid) in order.enumerated() {
                     let vouch = vouchOf[pid]!, w = vouch.witness, words = text[pid]!
-                    byWitness[w, default: []].append((pid, words))
+                    let key = Key(witness: w, root: original(pid))
+                    byWitness[key] = words
                     var lo = 0, hi = ops.count
                     while lo < hi {
                         let mid = (lo + hi) / 2
@@ -103,21 +128,29 @@ struct VouchedWords {
                     }
                     guard !handed else { continue }
                     placed.append((Placed(at: min(j, i), witness: w, line: i, paragraphId: pid, text: words,
-                                          opId: ops[i].opId, prior: vouch.prior), k))
+                                          opId: ops[i].opId, prior: vouch.prior, restores: vouch.isRestoring), k))
                 }
             }
         }
         self.placed = placed.sorted {
             ($0.0.at, $0.0.witness, $0.0.line, $0.1) < ($1.0.at, $1.0.witness, $1.0.line, $1.1)
         }.map(\.0)
-        // The newest vouching line stands in (the first in fold order wins a tie).
-        for p in self.placed where standIns[p.witness].map({ p.opId > $0 }) ?? true { standIns[p.witness] = p.opId }
+        // The newest vouching line stands in, per paragraph (review M1).
+        for p in self.placed {
+            let key = Key(witness: p.witness, root: original(p.paragraphId))
+            if standIns[key].map({ p.opId > $0 }) ?? true { standIns[key] = p.opId }
+        }
     }
 
-    /// The raw words a vouch gives `pid` (read through `original`) under
+    /// The bootstrap standing in for `witness` as `root`'s `latestChange`, or nil.
+    func standIn(for witness: String, root: String) -> String? {
+        standIns.isEmpty ? nil : standIns[Key(witness: witness, root: root)]
+    }
+
+    /// The raw words a vouch gives `root` (an original's id) under
     /// `witness`, or nil.
-    func seen(witness: String, paragraph pid: String, original: (String) -> String) -> String? {
-        byWitness[witness]?.last { original($0.paragraphId) == pid }?.text
+    func seen(witness: String, root: String) -> String? {
+        byWitness.isEmpty ? nil : byWitness[Key(witness: witness, root: root)]
     }
 }
 
@@ -166,10 +199,12 @@ extension Op.Vouch {
         if !vouchedHere.isEmpty,
            let v = (op.vouched ?? []).filter({ vouchedHere.contains($0.paragraphId) && reads($0.paragraphId) })
             .max(by: { $0.witness < $1.witness }) {
-            return Op.Vouch(paragraphId: id, witness: v.witness, prior: v.prior)
+            return Op.Vouch(paragraphId: id, witness: v.witness, prior: v.prior, restores: v.isRestoring)
         }
         let exact = Deriver.exactAliased(op, aliases: aliases)
         let change = op.changes.last { reads($0.paragraphId) && !exact.contains($0.paragraphId) }
-        return Op.Vouch(paragraphId: id, witness: op.opId, prior: change.flatMap { Prior.judging($0, of: op) })
+        let restores = (op.restored ?? []).contains(where: reads)
+        return Op.Vouch(paragraphId: id, witness: op.opId, prior: change.flatMap { Prior.judging($0, of: op) },
+                        restores: restores)
     }
 }

@@ -1508,55 +1508,144 @@ extension ReMintAliasTests {
     }
 
     /// **The stand-in shows what the whole history shows** (the lead's ruling
-    /// 1's stop condition): for every subset of the other lines (A's
-    /// bootstrap, P's unseen line before W, A's line after W, P's unseen line
-    /// after W, A's removal witnessed by W, E's own typing, P taking its words
-    /// back after W), in three input
-    /// orders, the history without W gives the page, the copies and the
-    /// replaced versions (by text and by id) the same history plus W gives.
-    /// Once with W a told typing change, once a told revert.
+    /// 1's stop condition; fix round 1: review I1 and M6). For every subset
+    /// of up to four of the other lines, and all of them, in three input
+    /// orders, under both derives, the history without W gives the page, the
+    /// copies and the replaced versions (by text and by id) that the same
+    /// history plus W gives. W is each of: a told typing change, a told
+    /// revert, a return carrying `restored`, and a checkpoint revert that
+    /// brought the paragraph back; every W also carries the order as it
+    /// stood (as every burst does). E's vouches are made by
+    /// `Op.Vouch.rendered`, the Mac's own function.
     func test_theStandInShowsWhatTheWholeHistoryShows() {
-        for revert in [false, true] {
-            let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
-                       session: "s", kind: revert ? .checkpointRestore : .typingBurst,
+        let order = ["aaaa", "bbbb", "cccc"]
+        let kinds: [(String, OpKind, [String]?)] = [
+            ("told change", .typingBurst, nil), ("told revert", .checkpointRestore, nil),
+            ("return", .typingBurst, ["aaaa"]), ("restoring revert", .checkpointRestore, ["aaaa"])]
+        for (name, kind, restored) in kinds {
+            let w = Op(opId: u(4), docId: "d_test", at: Date(timeIntervalSince1970: 4), device: "mac-a",
+                       session: "s", kind: kind,
                        changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha, more.")],
-                       orderRule: Op.currentOrderRule)
-            XCTAssertEqual(Op.Vouch.Prior.judging(w.changes[0], of: w), .init(text: "Alpha.", revert: revert),
-                           "premise: the companion's prior is the shared judging's")
-            let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [3, 1, 1],
-                               priors: [Op.Vouch.Prior.judging(w.changes[0], of: w), nil, nil])
-            let removal = Op(opId: u(7), docId: "d_test", at: Date(timeIntervalSince1970: 7), device: "mac-a",
-                             session: "s", kind: .typingBurst, changes: [], sequence: ["bbbb", "cccc"],
-                             removed: [Op.Removal(paragraphId: "aaaa", witness: u(3))], orderRule: Op.currentOrderRule)
-            let others = [aBootstrap(),
-                          aTypes(2, "Alpha.", "Alpha, P.", device: "phone-p"),
-                          aTypes(4, "Alpha, more.", "Alpha, most."),
-                          aTypes(6, "Alpha.", "Alpha, Z.", device: "phone-p"),
-                          removal,
-                          aTypes(8, "Alpha, more.", "Alpha, typed on E.", device: "mac-e"),
-                          // P takes its own words back, never having seen W: W
-                          // was typed on top of "Alpha.", so it is held off
-                          // (the lineage the prior's TEXT seeds; a hash could not).
-                          aTypes(9, "Alpha, P.", "Alpha.", device: "phone-p")]
+                       sequence: order, orderRule: Op.currentOrderRule, restored: restored)
+            func vouches(_ witnessOfA: Op) -> [Op.Vouch] {
+                [Op.Vouch.rendered("aaaa", root: "aaaa", latest: witnessOfA, aliases: [:]),
+                 Op.Vouch.rendered("bbbb", root: "bbbb", latest: aBootstrap(), aliases: [:]),
+                 Op.Vouch.rendered("cccc", root: "cccc", latest: aBootstrap(), aliases: [:])]
+            }
+            func bootstrap(_ n: Int, _ device: String) -> Op {
+                Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)), device: device,
+                   session: "s", kind: .bootstrap,
+                   changes: zip(order, ["Alpha, more.", "Bravo.", "Charlie."]).map {
+                       Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
+                   sequence: order, orderRule: Op.currentOrderRule, created: order, vouched: vouches(w))
+            }
+            let e = bootstrap(20, "mac-e")
+            XCTAssertEqual(e.vouched?.first?.isRestoring, restored != nil, "premise (\(name)): the vouch says W restores")
+            func removal(_ n: Int, _ device: String, witness: Int, into: String? = nil, guess: Bool = false,
+                         changes: [Op.ParagraphChange] = [], seq: [String] = ["bbbb", "cccc"]) -> Op {
+                Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)), device: device,
+                   session: "s", kind: .typingBurst, changes: changes, sequence: seq,
+                   removed: [Op.Removal(paragraphId: "aaaa", witness: u(witness), into: into, guess: guess)],
+                   orderRule: Op.currentOrderRule)
+            }
+            let split = Op(opId: u(13), docId: "d_test", at: Date(timeIntervalSince1970: 13), device: "mac-a",
+                           session: "s", kind: .typingBurst,
+                           changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha, more.", next: "Alpha,"),
+                                     Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "more.")],
+                           sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                           created: ["dddd"], splits: [Op.SplitRecord(from: "aaaa", into: "dddd")])
+            let others: [Op] = [
+                aBootstrap(),
+                aTypes(2, "Alpha.", "Alpha, P.", device: "phone-p"),        // P, unseen by W, before it
+                removal(3, "mac-a", witness: 1),                              // A's removal before W
+                aTypes(6, "Alpha, more.", "Alpha, most."),                    // A after W
+                aTypes(7, "Alpha.", "Alpha, Z.", device: "phone-p"),          // P, unseen, after W
+                removal(8, "mac-a", witness: 4),                              // A's removal witnessed by W
+                aTypes(10, "Alpha, P.", "Alpha.", device: "phone-p"),         // P takes its words back
+                removal(11, "phone-p", witness: 4, guess: true),              // a guessed removal naming W
+                removal(12, "mac-a", witness: 4, into: "bbbb",                // a join witnessed by W
+                        changes: [Op.ParagraphChange(paragraphId: "bbbb", prior: "Bravo.", next: "Alpha, more. Bravo.")],
+                        seq: ["bbbb", "cccc"]),
+                split,                                                        // a split of W's words
+                aTypes(21, "Alpha, more.", "Alpha, typed on E.", device: "mac-e"), // E's own typing
+                bootstrap(23, "mac-f")]                                       // a second Edit Anyway
             func seen(_ ops: [Op], _ derive: ([Op]) -> Deriver.DerivedState) -> String {
                 let s = derive(ops)
                 return "\(render(s)) copies \(s.unmatchedCopies.map(\.paragraphId)) replaced "
                     + "\(s.replaced.map { [$0.paragraphId, $0.replacedText, $0.replaced, $0.replacedBy] })"
             }
             var failures = 0
-            for mask in 0..<(1 << others.count) {
+            for mask in 0..<(1 << others.count) where mask.nonzeroBitCount <= 4 || mask == (1 << others.count) - 1 {
                 let handed = others.indices.filter { mask & (1 << $0) != 0 }.map { others[$0] } + [e]
-                for order in [handed, Array(handed.reversed()), Array(handed.dropFirst() + handed.prefix(1))] {
+                for o in [handed, Array(handed.reversed()), Array(handed.dropFirst() + handed.prefix(1))] {
                     for derive in both where failures < 3 {
-                        let partial = seen(order, derive), whole = seen(order + [w], derive)
+                        let partial = seen(o, derive), whole = seen(o + [w], derive)
                         if partial != whole {
                             failures += 1
-                            XCTFail("revert \(revert), handed \(handed.map { $0.opId.suffix(2) }):\n without W \(partial)\n with W    \(whole)")
+                            XCTFail("\(name), handed \(handed.map { $0.opId.suffix(2) }):\n without W \(partial)\n with W    \(whole)")
                         }
                     }
                 }
             }
         }
+    }
+
+    /// Review I1: A deleted the paragraph, then brought it back (W, a return
+    /// carrying `restored`); E has the deletion but not W. E's page keeps the
+    /// paragraph, as the `.md` the writer saw did, and W's arrival moves nothing.
+    func test_aWitnessThatBroughtTheParagraphBackKeepsItOnThePage() {
+        let deletion = Op(opId: u(2), docId: "d_test", at: Date(timeIntervalSince1970: 2), device: "mac-a",
+                          session: "s", kind: .typingBurst, changes: [], sequence: ["bbbb", "cccc"],
+                          removed: [Op.Removal(paragraphId: "aaaa", witness: u(1))], orderRule: Op.currentOrderRule)
+        for kind in [OpKind.typingBurst, .checkpointRestore] {
+            let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                       session: "s", kind: kind,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha.")],
+                       sequence: ["aaaa", "bbbb", "cccc"], orderRule: Op.currentOrderRule, restored: ["aaaa"])
+            let e = editAnyway(5, ["Alpha.", "Bravo.", "Charlie."], witnesses: [3, 1, 1])
+            let vouched = Op(opId: e.opId, docId: e.docId, at: e.at, device: e.device, session: e.session,
+                             kind: e.kind, changes: e.changes, sequence: e.sequence, orderRule: e.orderRule,
+                             created: e.created,
+                             vouched: [Op.Vouch.rendered("aaaa", root: "aaaa", latest: w, aliases: [:])]
+                                + (e.vouched ?? []).dropFirst())
+            assertPage([aBootstrap(), deletion, vouched], ["Alpha.", "Bravo.", "Charlie."], "\(kind): the witness missing")
+            assertPage([aBootstrap(), deletion, w, vouched], ["Alpha.", "Bravo.", "Charlie."], "\(kind): whole")
+        }
+    }
+
+    /// Review M1: E vouches `aaaa` under W and F vouches `bbbb` under the same
+    /// W, leaving `aaaa` unnamed (its words were pending on F's renderer):
+    /// each paragraph's `latestChange` is the bootstrap that vouched for IT.
+    func test_twoEditAnywaysVouchingOneWitnessForDifferentParagraphs() {
+        let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                   session: "s", kind: .typingBurst,
+                   changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha, more."),
+                             Op.ParagraphChange(paragraphId: "bbbb", prior: "Bravo.", next: "Bravo, more.")],
+                   orderRule: Op.currentOrderRule)
+        let e = editAnyway(5, ["Alpha, more.", "Bravo, more.", "Charlie."], witnesses: [3, nil, 1])
+        let f = editAnyway(6, ["Alpha, more.", "Bravo, more.", "Charlie."], witnesses: [nil, 3, 1], device: "mac-f")
+        let s = Deriver.derive(ops: [aBootstrap(), e, f])
+        XCTAssertEqual(s.latestChange["aaaa"], u(5), "E stands in for W as aaaa's line, not F")
+        XCTAssertEqual(s.latestChange["bbbb"], u(6), "F stands in for W as bbbb's line")
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), w, e, f]).latestChange["aaaa"], u(3), "W handed: W")
+    }
+
+    /// **Absences are not vouched** (review I3; the project owner decides
+    /// whether the order is vouched too, so this pins today's behaviour). A
+    /// joined `bbbb` into `aaaa` (W); E has A's bootstrap but not W: E's
+    /// page shows the joined words AND `bbbb`, which the `.md` did not; when W
+    /// arrives its removal takes `bbbb` out.
+    func test_anAbsenceIsNotVouched_aJoinedParagraphShowsUntilItsLineArrives() {
+        let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                   session: "s", kind: .typingBurst,
+                   changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha. Bravo.")],
+                   sequence: ["aaaa", "cccc"],
+                   removed: [Op.Removal(paragraphId: "bbbb", witness: u(1), into: "aaaa")],
+                   orderRule: Op.currentOrderRule)
+        let e = editAnyway(5, ["Alpha. Bravo.", "Charlie."], witnesses: [3, 1], ids: ["aaaa", "cccc"],
+                           priors: [.init(text: "Alpha."), nil])
+        assertPage([aBootstrap(), e], ["Alpha. Bravo.", "Bravo.", "Charlie."], "W missing: today, bbbb still shows")
+        assertPage([aBootstrap(), w, e], ["Alpha. Bravo.", "Charlie."], "W arrived: healed")
     }
 
     /// The witness is itself a re-mint: F used E's companion, whose witness
@@ -1629,12 +1718,18 @@ extension ReMintAliasTests {
     /// at the re-mint's own place; an older line of A's sorting between them
     /// cannot put its words over the vouched ones unsaid.
     func test_aWitnessSortingAfterTheReMint() {
-        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [6, 1, 1])
+        // W's vouch carries its told prior, as the Mac's always does now.
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [6, 1, 1],
+                           priors: [.init(text: "Alpha, less."), nil, nil])
         let w = aTypes(6, "Alpha, less.", "Alpha, more.")
         let older = aTypes(4, "Alpha.", "Alpha, less.")
-        assertPage([aBootstrap(), e], ["Alpha, more.", "Bravo.", "Charlie."], "witness missing")
-        assertPage([aBootstrap(), older, w, e], ["Alpha, more.", "Bravo.", "Charlie."], "whole")
-        assertPage([aBootstrap(), older, e], ["Alpha, less.", "Bravo.", "Charlie."], replaced: ["Alpha, more."],
-                   "an older line between them: shown, the vouched words held beside it")
+        let page = ["Alpha, more.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), e], page, replaced: ["Alpha."],
+                   "witness and A's older line missing: told as W itself would be in [bootstrap, W]")
+        assertPage([aBootstrap(), w, e], page, replaced: ["Alpha."], "W without A's older line: the same")
+        assertPage([aBootstrap(), older, w, e], page, "whole")
+        assertPage([aBootstrap(), older, e], page,
+                   "A's older line between them: W was typed on top of it, so it is held off, unsaid")
     }
+
 }

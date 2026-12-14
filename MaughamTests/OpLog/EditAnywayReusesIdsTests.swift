@@ -414,11 +414,12 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         try await assertIgnored("another fingerprint") { c, a in
             c.fingerprint = RenderIds.fingerprint(of: Data("Some other render.".utf8))
         }
-        try await assertIgnored("one entry too many") { c, _ in c.ids.append("zz99"); c.witnesses.append("01JDZZ") }
+        try await assertIgnored("one entry too many") { c, _ in c.ids.append("zz99"); c.witnesses.append("01JDZZZZZZZZZZZZZZZZZZZZZZ") }
         try await assertIgnored("an id twice") { c, _ in c.ids[1] = c.ids[0] }
         try await assertIgnored("a malformed id") { c, _ in c.ids[1] = "IIII" }
         try await assertIgnored("a witness missing") { c, _ in c.witnesses[1] = nil }
         try await assertIgnored("fewer witnesses") { c, _ in c.witnesses.removeLast() }
+        try await assertIgnored("a witness that is not an opId") { c, _ in c.witnesses[1] = "not-an-op-id" }
         try await assertIgnored("version 1") { c, _ in c.version = 1 }
     }
 
