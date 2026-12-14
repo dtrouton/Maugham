@@ -102,16 +102,18 @@ public struct AbsorbedVersion: Equatable, Sendable {
 /// rearranged the order it was arranged from (`Op.arrangedFrom`) while the
 /// arrangement standing when it folded had rearranged that order too. The
 /// newer stands; this holds the one it replaced, until the replaced order's
-/// device rearranges from the order standing, any device rearranges from the
-/// replaced order, or the replaced order stands again. Derived by the fold;
-/// never written.
+/// device arranges again (a recorded rearrangement, a checkpoint revert or a
+/// rewind), any device rearranges from the replaced order, or the replaced
+/// order stands again. Derived by the fold; never written.
 public struct OrderCollision: Equatable, Sendable {
     /// The arrangement replaced, as written, read through the aliases.
     public let otherOrder: [String]
     /// The opId of the line that wrote the arrangement replaced.
     public let replaced: String
-    /// The device that wrote it (`Op.device`): only its own later
-    /// rearrangement from the order standing says it saw both.
+    /// The device that wrote it (`Op.device`, this Mac's or phone's author
+    /// id from `DeviceIdentity`, tripwire 35): its own later arranging line
+    /// ends the note. A device whose id changed since (a reinstall, a new
+    /// key) never matches, so its note waits for Keep This.
     public let replacedDevice: String
     /// The opId of the line whose arrangement replaced it.
     public let replacedBy: String

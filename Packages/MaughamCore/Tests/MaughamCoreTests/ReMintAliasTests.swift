@@ -970,9 +970,11 @@ final class ReMintAliasTests: XCTestCase {
         let chapter = thirtySixRepeatsLog()
         let byWords = repeatedTextLog(rule: Op.wordsOnlyReMintRule)
         let arranged = longStep2Log(arranged: true)
+        let colliding = collidingLog()
         let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops),
                                       ("repeated", screenplay.ops), ("repeat-36", chapter.ops),
-                                      ("repeated, words only", byWords.ops), ("step-2, arranged", arranged.ops)]
+                                      ("repeated, words only", byWords.ops), ("step-2, arranged", arranged.ops),
+                                      ("two devices apart", colliding.ops)]
         for (name, log) in logs {
             let (got, cost) = Deriver.deriveWithSequenceFallbackCounting(ops: log)
             let changes = log.reduce(0) { $0 + $1.changes.count }
@@ -993,6 +995,16 @@ final class ReMintAliasTests: XCTestCase {
                 XCTAssertEqual(got.paragraphs, arranged.text.filter { Set(arranged.order).contains($0.key) })
                 XCTAssertEqual(got.orderCollisions, [])
                 XCTAssertGreaterThan(cost.orderSteps, 0, "premise: the orders were compared")
+            case "two devices apart":
+                // Two Macs moving and adding apart between syncs (fix round
+                // 2, N3): the colliding path, its look-back and each open
+                // note's comparisons run under the bound below.
+                XCTAssertEqual(log.count, 10_000)
+                XCTAssertEqual(Set(got.sequence), colliding.ids, "nothing lost")
+                XCTAssertEqual(got.sequence.count, colliding.ids.count, "nothing twice")
+                XCTAssertGreaterThan(colliding.collided, 0, "premise: the devices collided")
+                XCTAssertFalse(got.orderCollisions.isEmpty, "premise: a note is open at the end")
+                XCTAssertLessThanOrEqual(got.orderCollisions.count, 2)
             case "repeat-36":
                 // A real chapter's worst repeat (the census's 36): the copy,
                 // taken after moves and with its last paragraph unflushed,
@@ -1015,7 +1027,9 @@ final class ReMintAliasTests: XCTestCase {
             let logSize = Int(log2(Double(max(cost.alignSize, 2)))) + 2
             XCTAssertLessThanOrEqual(cost.alignSetup, 3 * cost.alignSize, name)
             XCTAssertLessThanOrEqual(cost.alignSteps, (64 + 4 * logSize) * cost.alignSize, name)
-            if name != "all-old" { XCTAssertGreaterThan(cost.alignSize, 0, "premise: \(name) aligned") }
+            if !["all-old", "two devices apart"].contains(name) {
+                XCTAssertGreaterThan(cost.alignSize, 0, "premise: \(name) aligned")
+            }
             // Reading orders with an `arrangedFrom` (plan 2a Task 4): each
             // order line, its base and the arrangement standing once, each
             // id a placing line places once. The factor assumes the standing
@@ -1186,6 +1200,52 @@ final class ReMintAliasTests: XCTestCase {
         Op(opId: op.opId, docId: op.docId, at: op.at, device: op.device, session: op.session, kind: op.kind,
            changes: op.changes, sequence: op.sequence, removed: op.removed, orderRule: Op.currentOrderRule,
            created: op.created, restored: op.restored, arrangedFrom: base)
+    }
+
+    /// Two Macs, each moving and adding from its own view of a 500-paragraph
+    /// chapter, every order line recording its base; every 2,500 lines
+    /// both take in the whole log. `collided` counts the stretches in which
+    /// a sync found both devices had moved.
+    private func collidingLog() -> (ops: [Op], ids: Set<String>, collided: Int) {
+        var rng = MembershipRNG(seed: 0x0004_c011)
+        let start = (0..<500).map(pid)
+        var text: [String: String] = [:]
+        for id in start { text[id] = prose(&rng) }
+        var ops = [line(1, .bootstrap, changes: start.map { ($0, text[$0]!) }, seq: start, created: start)]
+        var view = ["mac-a": start, "mac-b": start]
+        var moved: Set<String> = []
+        var collided = 0
+        var next = 500
+        for n in 2...10_000 {
+            if n % 2500 == 0 {
+                if moved.count == 2 { collided += 1 }
+                moved = []
+                let page = Deriver.derive(ops: ops).sequence
+                view = ["mac-a": page, "mac-b": page]
+            }
+            let device = Bool.random(using: &rng) ? "mac-a" : "mac-b"
+            let before = view[device]!
+            var order = before
+            switch Int.random(in: 0..<40, using: &rng) {
+            case 1:
+                let id = pid(next); next += 1
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                text[id] = prose(&rng)
+                ops.append(recording(line(n, device: device, changes: [(id, text[id]!)], seq: order, created: [id]),
+                                     from: before))
+            case 3:
+                let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                ops.append(recording(line(n, device: device, seq: order), from: before))
+                moved.insert(device)
+            default:
+                let id = order.randomElement(using: &rng)!
+                text[id] = typed(text[id]!, n, &rng)
+                ops.append(line(n, device: device, changes: [(id, text[id]!)]))
+            }
+            view[device] = order
+        }
+        return (ops, Set((0..<next).map(pid)), collided)
     }
 
     /// `arranged`: every order line records the order it started from
