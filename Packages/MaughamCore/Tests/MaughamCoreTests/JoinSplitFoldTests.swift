@@ -118,6 +118,49 @@ final class JoinSplitFoldTests: XCTestCase {
         }
     }
 
+    /// Fix round 2 (the lead's ruling, RULING-70): A's ⌘Z of the join,
+    /// saved, is A's own told line, written without B's words. It stands
+    /// ("Rain." back as itself) and B's unseen words, which the join held,
+    /// become one replaced version on "Rain."; the survivor holds nothing.
+    /// Both sort orders of B's edit against the join, every input order.
+    func test_undoingAJoinOverAnUnseenEditTellsTheHeldWordsAsReplaced_inBothOrders() {
+        for (joinAt, editAt) in [(3, 2), (2, 3)] {
+            let undo = line(4, changes: [("qqqq", "Rain.", "Rain."), ("pppp", "It was late. Rain.", "It was late.")],
+                            seq: ["pppp", "qqqq", "rrrr"], restored: ["qqqq"])
+            let state = everyOrder([mint(), joinRainIntoLate(joinAt), unseenRainEdit(editAt), undo])
+            XCTAssertEqual(render(state), ["It was late.", "Rain.", "Morning came."], "join \(joinAt), edit \(editAt)")
+            XCTAssertEqual(state.absorbedVersions, [], "join \(joinAt), edit \(editAt): the survivor holds nothing")
+            XCTAssertEqual(state.replaced, [
+                ReplacedVersion(paragraphId: "qqqq", replacedText: "Rain, again.", replaced: u(editAt),
+                                replacedBy: u(4), replacingText: "Rain.")
+            ], "join \(joinAt), edit \(editAt): B's words, once, on Rain")
+        }
+        // The ⌘Z ended the join: a later return of "Rain." over B's later
+        // unseen edit is an ordinary restatement, held off and untold.
+        let undone = line(3, changes: [("qqqq", "Rain.", "Rain."), ("pppp", "It was late. Rain.", "It was late.")],
+                          seq: ["pppp", "qqqq", "rrrr"], restored: ["qqqq"])
+        let again = line(5, changes: [("qqqq", "Rain.", "Rain.")], seq: ["pppp", "qqqq", "rrrr"], restored: ["qqqq"])
+        let later = everyOrder([mint(), joinRainIntoLate(2), undone, unseenRainEdit(4), again])
+        XCTAssertEqual(render(later), ["It was late.", "Rain, again.", "Morning came."])
+        XCTAssertEqual(later.replaced, [])
+        // A saw B's words before joining (no held version): its ⌘Z returns
+        // them; nothing to tell.
+        let seenUndo = line(4, changes: [("qqqq", "Rain, again.", "Rain, again."),
+                                         ("pppp", "It was late. Rain, again.", "It was late.")],
+                            seq: ["pppp", "qqqq", "rrrr"], restored: ["qqqq"])
+        let seen = everyOrder([mint(), unseenRainEdit(2), joinRainIntoLate(3, witness: 2, rainSeen: "Rain, again."), seenUndo])
+        XCTAssertEqual(render(seen), ["It was late.", "Rain, again.", "Morning came."])
+        XCTAssertEqual(seen.replaced, [])
+        XCTAssertEqual(seen.absorbedVersions, [])
+        // Premise: a ⌘Z of a plain deletion over the same unseen edit keeps
+        // today's rule (the restatement is held off; B's words stand, untold).
+        let delete = line(2, seq: ["pppp", "rrrr"], removed: [Op.Removal(paragraphId: "qqqq", witness: u(1))])
+        let back = line(4, changes: [("qqqq", "Rain.", "Rain.")], seq: ["pppp", "qqqq", "rrrr"], restored: ["qqqq"])
+        let plain = everyOrder([mint(), delete, unseenRainEdit(3), back])
+        XCTAssertEqual(render(plain), ["It was late.", "Rain, again.", "Morning came."])
+        XCTAssertEqual(plain.replaced, [])
+    }
+
     func test_aJoinWhoseWitnessHasNotArrivedKeepsTheAbsorbedParagraph() {
         // B typed "Rain, again." at 2; A saw it and joined at 3; line 2 has
         // not arrived here. The join cannot say what its writer saw: the
@@ -164,12 +207,19 @@ final class JoinSplitFoldTests: XCTestCase {
         XCTAssertNil(state.homes.cause(of: "qqqq"))
 
         // With B's unseen edit in either order, nothing leaves the page.
+        // B's edit after the ⌘Z saw "Rain." standing: it stands. B's edit
+        // between the join and the ⌘Z was held by the join; the ⌘Z, A's own
+        // told line, stands and tells it (fix round 2, the lead's ruling;
+        // this case read "Rain, again." untold before).
         for (undoAt, editAt) in [(3, 4), (4, 3)] {
             let u2 = line(undoAt, changes: [("pppp", "It was late. Rain.", "It was late."), ("qqqq", "Rain.", "Rain.")],
                           seq: ["pppp", "qqqq", "rrrr"], restored: ["qqqq"])
             let s = everyOrder([mint(), joinRainIntoLate(2), u2, unseenRainEdit(editAt)])
-            XCTAssertEqual(render(s), ["It was late.", "Rain, again.", "Morning came."], "undo \(undoAt), edit \(editAt)")
+            XCTAssertEqual(render(s), ["It was late.", editAt > undoAt ? "Rain, again." : "Rain.", "Morning came."],
+                           "undo \(undoAt), edit \(editAt)")
             XCTAssertEqual(s.absorbedVersions, [])
+            XCTAssertEqual(s.replaced.map(\.replacedText), editAt > undoAt ? [] : ["Rain, again."],
+                           "undo \(undoAt), edit \(editAt)")
         }
 
         // A `restored` mark on the join line itself (at the join): the removal
