@@ -834,6 +834,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     {
         do {
             try await rig.settle()
+            try checkTheFoldReadsDifferencesAsWholeBases(rig)
             let report = try await oracle.check(rig)
             var pages: [String: [String]] = [:]
             for mac in rig.macs { pages[mac.device] = mac.page().map(\.text) }
@@ -844,6 +845,28 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         } catch {
             await rig.closeAll()
             throw error
+        }
+    }
+
+    /// Fix round 1, E: each Mac's log as written (each `arranged_from` a
+    /// difference from its line's order) derives as the same log carrying
+    /// whole bases, and no line the door wrote needed the whole base.
+    private func checkTheFoldReadsDifferencesAsWholeBases(_ rig: SyncRig) throws {
+        let enc = JSONEncoder(), dec = JSONDecoder()
+        enc.dateEncodingStrategy = JSONLAppendStore<Op>.dateEncoding
+        dec.dateDecodingStrategy = JSONLAppendStore<Op>.dateDecoding
+        for mac in rig.macs {
+            let ops = mac.doc.opLogSnapshot
+            XCTAssertFalse(ops.contains { $0.arrangedRecord?.isFull == true }, "\(mac.device): a whole base was written")
+            guard ops.contains(where: { $0.arrangedRecord != nil }) else { continue }
+            let whole = try ops.map { op -> Op in
+                guard let base = op.arrangedFrom else { return op }
+                var object = try XCTUnwrap(JSONSerialization.jsonObject(with: enc.encode(op)) as? [String: Any])
+                object["arranged_from"] = ["full": base]
+                return try dec.decode(Op.self, from: JSONSerialization.data(withJSONObject: object))
+            }
+            XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: ops), Deriver.deriveWithSequenceFallback(ops: whole),
+                           "\(mac.device): differences and whole bases fold alike")
         }
     }
 

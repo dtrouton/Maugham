@@ -40,9 +40,14 @@ public struct Op: Codable, Equatable, Sendable {
     /// line, and then absent from the line.
     public let guessed: [String]?
     /// The paragraph ids, in order, a rule-5 line's `sequence` was arranged
-    /// from (the order the writer saw). Nil on every other line, and then
-    /// absent from the line.
-    public let arrangedFrom: [String]?
+    /// from (the order the writer saw). Nil on every other line. Expanded
+    /// from `arrangedRecord` on each ask (fix round 1, E): read it once.
+    public var arrangedFrom: [String]? { arrangedRecord?.expanded(against: sequence) }
+    /// `arrangedFrom` as the line carries it (`arranged_from`): its
+    /// difference from `sequence`, or the whole base where a difference
+    /// cannot name it exactly (`ArrangedBase`). Nil on every other line, and
+    /// then absent from the line.
+    public let arrangedRecord: ArrangedBase?
     /// Paragraphs whose words the writer vouched for at open, each with the
     /// witness change that covers it, that change's told-rule `prior`, and
     /// whether it restored the paragraph.
@@ -392,7 +397,7 @@ public struct Op: Codable, Equatable, Sendable {
         case at, device, session, kind, changes, sequence, provenance, figure, removed
         case orderRule = "order_rule"
         case created, restored, splits, guessed, vouched
-        case arrangedFrom = "arranged_from"
+        case arrangedRecord = "arranged_from"
     }
 
     public init(
@@ -421,7 +426,35 @@ public struct Op: Codable, Equatable, Sendable {
         self.restored = restored
         self.splits = splits
         self.guessed = guessed
-        self.arrangedFrom = arrangedFrom
+        self.arrangedRecord = arrangedFrom.map { ArrangedBase.encoding($0, against: sequence) }
+        self.vouched = vouched
+    }
+
+    /// The memberwise init with the record as the line carries it (`copy`).
+    private init(
+        opId: String, docId: String, at: Date, device: String,
+        session: String, kind: OpKind, changes: [ParagraphChange],
+        sequence: [String]?, provenance: Provenance?, figure: FigureOpPayload?,
+        removed: [Removal]?, orderRule: Int?, created: [String]?, restored: [String]?,
+        splits: [SplitRecord]?, guessed: [String]?, arrangedRecord: ArrangedBase?, vouched: [Vouch]?
+    ) {
+        self.opId = opId
+        self.docId = docId
+        self.at = at
+        self.device = device
+        self.session = session
+        self.kind = kind
+        self.changes = changes
+        self.sequence = sequence
+        self.provenance = provenance
+        self.figure = figure
+        self.removed = removed
+        self.orderRule = orderRule
+        self.created = created
+        self.restored = restored
+        self.splits = splits
+        self.guessed = guessed
+        self.arrangedRecord = arrangedRecord
         self.vouched = vouched
     }
 
@@ -442,14 +475,25 @@ public struct Op: Codable, Equatable, Sendable {
         splits newSplits: [SplitRecord]?? = nil, guessed newGuessed: [String]?? = nil,
         arrangedFrom newArrangedFrom: [String]?? = nil, vouched newVouched: [Vouch]?? = nil
     ) -> Op {
-        Op(
+        // The record is relative to `sequence`: kept as carried where
+        // neither changes, else re-written so the base it names is the same.
+        let sequence = newSequence ?? self.sequence
+        let record: ArrangedBase?
+        if let newArrangedFrom {
+            record = newArrangedFrom.map { ArrangedBase.encoding($0, against: sequence) }
+        } else if newSequence != nil, let base = arrangedFrom {
+            record = ArrangedBase.encoding(base, against: sequence)
+        } else {
+            record = arrangedRecord
+        }
+        return Op(
             opId: newOpId ?? opId, docId: docId, at: at, device: device,
             session: session, kind: kind, changes: changes,
-            sequence: newSequence ?? sequence, provenance: provenance, figure: figure,
+            sequence: sequence, provenance: provenance, figure: figure,
             removed: newRemoved ?? removed, orderRule: newOrderRule ?? orderRule,
             created: newCreated ?? created, restored: newRestored ?? restored,
             splits: newSplits ?? splits, guessed: newGuessed ?? guessed,
-            arrangedFrom: newArrangedFrom ?? arrangedFrom, vouched: newVouched ?? vouched)
+            arrangedRecord: record, vouched: newVouched ?? vouched)
     }
 
     /// **This line as a step-2 build writes it** (issue #162, spec

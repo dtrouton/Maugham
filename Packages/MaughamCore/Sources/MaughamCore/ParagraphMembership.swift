@@ -563,7 +563,8 @@ struct ParagraphMembership {
         // An order line recording the order it started from (rule 5; plan
         // 2a Task 4) arranges only where it rearranged that order. A line
         // with no `arrangedFrom` arranges whatever its rule, as always.
-        if step2, (op.orderRule ?? 0) >= Op.recordedOrderRule, let base = op.arrangedFrom, !arrangements.isEmpty {
+        if step2, (op.orderRule ?? 0) >= Op.recordedOrderRule, op.arrangedRecord != nil, !arrangements.isEmpty,
+           let base = op.arrangedFrom {
             guard arranges(s, from: base, restored: op.restored ?? [], opId: op.opId, device: op.device) else { return }
         } else if op.kind == .checkpointRestore, !openCollisions.isEmpty {
             // A checkpoint revert, a rewind or their ⌘Z (RULING-74: never

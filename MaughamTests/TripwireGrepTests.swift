@@ -15470,10 +15470,12 @@ extension TripwireGrepTests {
     /// `markedStepTwo`; the rest are its callers (the burst, the crash
     /// recovery's two arms), the pending file's record of a merge's saved
     /// base (`PendingBuffer.Stamp`, the autosave's stamp), the Document's
-    /// own answer, and the field's definition in `Op`. A revert, a rewind
-    /// and their ⌘Z never name it (a restore puts an order back absolutely).
+    /// own answer, and the field's definition in `Op` (fix round 1, E: 7 → 6,
+    /// the copy now carries the on-disk record, `arrangedRecord`, under its
+    /// own name). A revert, a rewind and their ⌘Z never name it (a restore
+    /// puts an order back absolutely).
     static let arrangedFromAllowed: [String: Int] = [
-        "Document.swift": 4, "Document+Load.swift": 2, "PendingBuffer.swift": 3, "Op.swift": 7,
+        "Document.swift": 4, "Document+Load.swift": 2, "PendingBuffer.swift": 3, "Op.swift": 6,
     ]
 
     func test_arrangedFromIsWrittenInOneFunction() throws {
@@ -17619,14 +17621,15 @@ extension TripwireGrepTests {
     /// render companion that names the very bytes the bootstrap read. A second
     /// writer (a merge, a revert, MCP, the phone) would make the fold apply
     /// words no companion vouched for: a stale snapshot over newer words,
-    /// silently. `Op.swift` declares and carries the field; `Bootstrap.swift`
+    /// silently. `Op.swift` declares and carries the field (5 → 6 in fix round
+    /// 1, E: the private init `copy` uses carries it too); `Bootstrap.swift`
     /// is the one place it is set, counted over the Mac app, Core and the phone.
     func test_aVouchIsWrittenByBootstrapAlone() throws {
         let core = repoRoot.appendingPathComponent("Packages/MaughamCore/Sources", isDirectory: true)
         let phone = repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: core.path) && FileManager.default.fileExists(atPath: phone.path),
                       "premise: the census walks Core and the phone")
-        XCTAssertEqual(try Self.vouchedSites(in: [sourceDir, core, phone]), ["Op.swift": 5, "Bootstrap.swift": 4],
+        XCTAssertEqual(try Self.vouchedSites(in: [sourceDir, core, phone]), ["Op.swift": 6, "Bootstrap.swift": 4],
                        "a vouch is set only in Bootstrap.run (Op.swift declares and carries it)")
     }
 

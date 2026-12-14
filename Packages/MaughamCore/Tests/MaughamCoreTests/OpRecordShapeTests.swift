@@ -76,6 +76,19 @@ final class OpRecordShapeTests: XCTestCase {
         }
     }
 
+    /// `arranged_from` is the base's difference from the line's `sequence`
+    /// (fix round 1, E; schema 13 is unreleased, so the field was replaced,
+    /// not added): here `sequence` is ["aaaa"], so the base puts "bbbb"
+    /// after "aaaa".
+    func test_arrangedFromIsWrittenAsADifference() throws {
+        let json = try XCTUnwrap(String(data: encoder().encode(fullyPopulated()), encoding: .utf8))
+        XCTAssertTrue(json.contains(#""arranged_from":{"put":[["bbbb","aaaa"]]}"#), json)
+        let full = #"{"arranged_from":{"full":["bbbb","aaaa","bbbb"]},"at":"1970-01-01T00:01:40.000Z","changes":[],"device":"mac-a","doc_id":"d_test","kind":"typing_burst","op_id":"01OP","order_rule":5,"sequence":["aaaa"],"session":"s"}"#
+        let op = try decoder().decode(Op.self, from: Data(full.utf8))
+        XCTAssertEqual(op.arrangedFrom, ["bbbb", "aaaa", "bbbb"], "a whole base reads as written")
+        XCTAssertEqual(String(decoding: try encoder().encode(op), as: UTF8.self), full, "and writes back byte for byte")
+    }
+
     /// A vouch's `prior` is absent when nil, and its `revert` and `restores` when false.
     func test_aVouchsPriorRevertAndRestoresAreWrittenOnlyWhenPresent() throws {
         let bare = try XCTUnwrap(String(data: encoder().encode(Op.Vouch(paragraphId: "G", witness: "V")), encoding: .utf8))
@@ -151,10 +164,13 @@ final class OpRecordShapeTests: XCTestCase {
         let before = Mirror(reflecting: op).children.filter { $0.label != "sequence" }
         let after = Mirror(reflecting: copied).children.filter { $0.label != "sequence" }
         XCTAssertEqual(before.count, after.count)
-        for (b, a) in zip(before, after) {
+        for (b, a) in zip(before, after) where b.label != "arrangedRecord" {
             XCTAssertEqual(String(describing: b.value), String(describing: a.value),
                            "copy dropped or changed \(b.label ?? "?")")
         }
+        // The record is relative to the line's order (fix round 1, E): with a
+        // new order it is re-written, and names the same base.
+        XCTAssertEqual(copied.arrangedFrom, op.arrangedFrom, "copy changed the base")
         XCTAssertEqual(copied.sequence, ["A", "B"])
     }
 
