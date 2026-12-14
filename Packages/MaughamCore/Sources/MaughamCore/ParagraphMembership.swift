@@ -366,11 +366,6 @@ struct ParagraphMembership {
     private var splitRecords: [(opId: String, record: Op.SplitRecord)] = []
     /// Each id's latest `restored` mark (an opId; folded in order).
     private var latestRestore: [String: String] = [:]
-    /// Each paragraph (an original's id) a rule-5 join took out, by that
-    /// join's line, as the sorted log has folded so far; a plain removal or
-    /// a line restoring it ends the entry. Read by a told return of it: an
-    /// undone join (fix round 2).
-    private var joinedOutBy: [String: String] = [:]
     /// Every order line that counts, oldest first, as written, and each
     /// one's opId. A rule-5 line with `arrangedFrom` that kept its base's
     /// relative order is not one: it places (`placements`).
@@ -504,10 +499,7 @@ struct ParagraphMembership {
                 }
                 if told, let prior = change.prior {
                     priorVisible = Deriver.visibleText(prior)
-                    let undoesAJoin = step2 && joinedOutBy[original(change.paragraphId)] != nil
-                        && op.restored?.contains(change.paragraphId) == true
-                    let note = noteReplaced(by: change, prior: priorVisible!, in: op.opId, visible: known,
-                                            undoesAJoin: undoesAJoin)
+                    let note = noteReplaced(by: change, prior: priorVisible!, in: op.opId, visible: known)
                     known = note.visible
                     if let k = note.typedOnTop {
                         // The standing version was typed on top of this one:
@@ -539,11 +531,6 @@ struct ParagraphMembership {
                 for r in removed {
                     removals.append((op.opId, r.paragraphId, r.witness, r.isExact,
                                      records ? r.into : nil, records && r.isGuess))
-                    if records, r.into != nil {
-                        joinedOutBy[original(r.paragraphId)] = op.opId
-                    } else {
-                        joinedOutBy[original(r.paragraphId)] = nil
-                    }
                 }
             }
             if records, let splits = op.splits { splitRecords.append(contentsOf: splits.map { (op.opId, $0) }) }
@@ -564,12 +551,7 @@ struct ParagraphMembership {
                     }
                 }
             }
-            if let restored = op.restored {
-                for pid in restored {
-                    latestRestore[pid] = op.opId
-                    joinedOutBy[original(pid)] = nil
-                }
-            }
+            if let restored = op.restored { for pid in restored { latestRestore[pid] = op.opId } }
         }
 
         guard let s = op.sequence else { return }
@@ -913,14 +895,6 @@ struct ParagraphMembership {
     /// Also answers the change's visible text when it computed it, else
     /// `visible`.
     ///
-    /// `undoesAJoin` (fix round 2, the lead's ruling under RULING-70): a
-    /// told line restoring a paragraph a join holds out (⌘Z of the join,
-    /// saved) is its writer's own told line, written without the words it
-    /// did not see. It stands even where it restates its `prior` (rule 1 is
-    /// not asked) or the standing words were typed on top of it (rule 3's
-    /// exception is not asked), and the standing words, which the join was
-    /// holding, are recorded as replaced on the returned paragraph.
-    ///
     /// `isRevert` (a told-rule Reopen & Revert, plan 4 Task 4; a checkpoint
     /// revert, a rewind or their ⌘Z, the lead's ruling of 2026-12-13): a revert puts
     /// back words from before an accept, so they can sit in the standing
@@ -935,7 +909,7 @@ struct ParagraphMembership {
     /// Keep This) does not settle the new one, whose id differs.
     private mutating func noteReplaced(
         by change: Op.ParagraphChange, prior priorVisible: String, in opId: String, visible: String?,
-        isRevert: Bool = false, undoesAJoin: Bool = false
+        isRevert: Bool = false
     ) -> (visible: String?, typedOnTop: Int?) {
         guard let k = existingSlot(change.paragraphId) else { return (visible, nil) }
         let standing = visibles[k]
@@ -946,12 +920,12 @@ struct ParagraphMembership {
         // writer had not seen is held off like a version typed on top of,
         // lapsing and recording nothing (recorded, not guessed, plan 1: the
         // revert across a merge).
-        if !isRevert && !undoesAJoin && next == priorVisible { return (next, k) }
+        if !isRevert && next == priorVisible { return (next, k) }
         open[k]?.removeAll { $0.visible == priorVisible }
         guard !next.isEmpty && next != standing else { return (next, nil) }
         if isRevert {
             open[k]?.removeAll { $0.visible == standing }
-        } else if !undoesAJoin, lineage[k].contains(next) {
+        } else if lineage[k].contains(next) {
             return (next, k)
         }
         let record = ReplacedVersion(
