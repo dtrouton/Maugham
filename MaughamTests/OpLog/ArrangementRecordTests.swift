@@ -254,6 +254,71 @@ final class ArrangementRecordTests: XCTestCase {
         }
     }
 
+    /// Review cannot-verify 2: a merge lands while A's burst carrying a move
+    /// is on disk but not yet in the mirror (`burstAppendDidLandForTesting`,
+    /// the seam the append already has), and A moves again before the next
+    /// save. The second line's base is an order A's window showed, and both
+    /// Macs settle on the cold derive.
+    func test_aMergeDuringAnInFlightMoveThenAnotherMove() async throws {
+        let rig = try await rig("arranged-in-flight")
+        let a = rig.macs[0], b = rig.macs[1]
+        moveOneDown(b)
+        try await b.flush()
+        var shown: [[String]] = [a.page().map(\.id)]
+        moveThreeUp(a)
+        shown.append(a.page().map(\.id))
+        let bOps = try await ops(b)
+        let bLine = try XCTUnwrap(bOps.last { $0.device == b.device }?.opId)
+        var merging: Task<Void, Error>?
+        var overrideAfterLanding: [String]?
+        a.doc.burstAppendDidLandForTesting = {
+            try b.send(to: a)
+            // The merge runs while this burst is still landing; its tail
+            // (its own flush) waits for this burst, so it is not awaited
+            // here: only until it has taken B's line in.
+            merging = Task { @MainActor in try await a.merge() }
+            for _ in 0..<5_000 where !a.doc.opLogSnapshot.contains(where: { $0.opId == bLine }) {
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            XCTAssertTrue(a.doc.opLogSnapshot.contains { $0.opId == bLine }, "premise: the merge took B's line in")
+            XCTAssertNotNil(a.doc.arrangedFromOverride, "premise: the merge saved the base of A's kept move")
+            shown.append(a.page().map(\.id))
+            // A moves "Two." to the top, unsaved, while the first line is
+            // still landing.
+            let text = a.doc.displayText
+            let paras = text.components(separatedBy: "\n\n")
+            let i = try XCTUnwrap(paras.firstIndex(of: "Two."))
+            var moved = paras
+            moved.remove(at: i)
+            moved.insert("Two.", at: 0)
+            let start = paras[..<i].reduce(0) { $0 + $1.utf16.count + 2 }
+            let cutRange = i == paras.count - 1
+                ? (start - 2)..<text.utf16.count : start..<(start + "Two.\n\n".utf16.count)
+            a.edit([CommittedEdit(range: cutRange, replacement: "", act: .cut(token: "two-up"))],
+                   to: paras.filter { $0 != "Two." }.joined(separator: "\n\n"))
+            a.edit([CommittedEdit(range: 0..<0, replacement: "Two.\n\n", act: .paste(token: "two-up"))],
+                   to: moved.joined(separator: "\n\n"))
+            shown.append(a.page().map(\.id))
+        }
+        try await a.flush()
+        try await merging?.value
+        XCTAssertNil(a.doc.burstAppendDidLandForTesting, "premise: the seam ran")
+        overrideAfterLanding = a.doc.arrangedFromOverride
+        try await a.flush()
+        let mine = try await ops(a).filter { $0.device == a.device && $0.arrangedFrom != nil }
+        XCTAssertEqual(mine.count, 2, "premise: two order lines")
+        let second = try XCTUnwrap(mine.last?.arrangedFrom)
+        XCTAssertEqual(second, shown[2], "the second base is the page A moved \"Two.\" on")
+        XCTAssertTrue(shown.contains(second), "the second base \(second) is an order A showed: \(shown); override after the landing \(String(describing: overrideAfterLanding)); lines \(mine.map { "\($0.sequence ?? []) from \($0.arrangedFrom ?? [])" })")
+        try await rig.settle()
+        for mac in [a, b] {
+            let cold = try await mac.logged()
+            XCTAssertEqual(mac.page().map(\.text).joined(separator: "\n\n"), cold, "\(mac.device): page == cold")
+            XCTAssertEqual(mac.page().first?.text, "Two.", "\(mac.device): A's newest move stands")
+        }
+        XCTAssertEqual(a.page().map(\.text), b.page().map(\.text), "the Macs agree")
+    }
+
     func test_aCrashBeforeTheFlushRecoversTheMoveWithItsBase() async throws {
         let rig = try await rig("arranged-crash")
         let a = rig.macs[0]
