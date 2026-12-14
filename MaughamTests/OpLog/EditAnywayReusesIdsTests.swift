@@ -2,14 +2,17 @@ import XCTest
 @testable import MaughamCore
 @testable import Maugham
 
-/// Recorded, not guessed — plan 1 Task 9: every clean render has a companion
-/// naming the ids it was made from (`RenderIds`). Edit Anyway does NOT use it
-/// yet (`Document.editAnywayUsesTheCompanion`, whole-branch review I1, owed
-/// to plan 2): its opening mints fresh ids as before plan 1, and the words-only
-/// matching says "may appear twice" where it cannot pair a copy. What this
-/// suite pins: the switch is off beside a companion that names the file, a
-/// history that arrives missing its newest line takes no words off the page,
-/// and every autosave still writes the companion.
+/// Recorded, not guessed — plan 1 Task 9 and plan 2a Task 5: every clean
+/// render has a companion naming the ids it was made from and each id's
+/// witness (`RenderIds`), and Edit Anyway on a Mac that has the file but not
+/// its history mints the opening under those ids, vouching for each
+/// (`Op.vouched`), so the history joins every paragraph by id when it
+/// arrives: no "may appear twice". A history that arrives in part (missing
+/// the line that wrote a named paragraph's newest words) takes no word off
+/// the page: the fold reads a vouched id's words where its witness sorts
+/// (`VouchedWords`). A companion that does not name the bytes on disk (stale,
+/// another version, malformed) is ignored, and Edit Anyway matches by words
+/// as before.
 @MainActor
 final class EditAnywayReusesIdsTests: XCTestCase {
 
@@ -93,40 +96,40 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         try await rig!.settle()
     }
 
-    // MARK: - The companion is not used (owed to plan 2)
+    // MARK: - The companion is used
 
-    /// A companion that names B's file exactly is on disk, and B presses
-    /// Edit Anyway: the opening still mints fresh ids, and the history is
-    /// matched by words when it arrives, as without a companion: the look-alike
-    /// `CUT TO:` the history no longer stands in its stretch shows twice,
-    /// said, and nothing leaves the page.
-    func test_editAnywayMintsFreshIdsBesideACompanionThatNamesTheFile() async throws {
+    /// B presses Edit Anyway over the copy and A's companion: the opening is
+    /// minted under A's own ids, each vouched for with its witness, and when
+    /// A's history arrives every paragraph joins by id: none twice, no note,
+    /// A's change and deletion standing, B's typing kept, the comment on the
+    /// fourth cut.
+    func test_editAnywayOverAScreenplayJoinsEveryParagraphById() async throws {
         let (a, b, noteId, copied) = try await screenplayCopiedToB()
-        let bytes = try Data(contentsOf: b.url)
-        XCTAssertEqual(
-            RenderIds.matching(fileBytes: bytes, paragraphCount: copied.count, projectRoot: b.dir, docId: a.doc.docId)?.ids,
-            copied, "premise: the companion names B's file, paragraph for paragraph")
+        let aIds = a.page().map(\.id)
         try await b.open(editingAnyway: true)
         let reMint = try XCTUnwrap(b.doc._opLogMirror.last { $0.kind == .bootstrap })
-        XCTAssertTrue(Set(reMint.sequence ?? []).isDisjoint(with: copied), "the opening mints fresh ids")
+        XCTAssertEqual(reMint.sequence, copied, "the opening is minted under A's own ids, in the copy's order")
+        XCTAssertEqual(reMint.vouched?.map(\.paragraphId), copied, "each id vouched for")
+        XCTAssertEqual(b.doc.maughamNotes(), [], "nothing said before the history arrives")
 
         try await bTypesAndTheHistoryArrives(a, b)
         for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.id), aIds,
+                           "\(mac.device): every paragraph joined by id, none twice, A's deletion standing")
+            XCTAssertEqual(mac.doc.maughamNotes(), [], "\(mac.device): no \"may appear twice\", no replaced version")
             XCTAssertTrue(mac.page().contains { $0.text == "Bob walks in, take 2, typed on B." },
                           "\(mac.device): B's typing kept")
+            XCTAssertEqual(mac.page().filter { $0.text == "CUT TO:" }.count, 10)
             XCTAssertEqual(mac.page().filter { $0.text == "SMASH CUT TO:" }.count, 1, "A's change stands")
-            XCTAssertGreaterThan(
-                mac.doc.maughamNotes().filter { if case .possibleDuplicate = $0.kind { return true } else { return false } }.count, 0,
-                "\(mac.device): the unpaired copy is said")
             let note = try XCTUnwrap(mac.doc.annotations(filter: AnnotationFilter(statuses: nil)).first { $0.id == noteId })
-            XCTAssertEqual(mac.page().first { $0.id == note.paragraphId }?.text, "CUT TO:",
-                           "\(mac.device): the comment is on a cut")
+            XCTAssertEqual(mac.page().filter { $0.text == "CUT TO:" }.map(\.id)[3], note.paragraphId,
+                           "\(mac.device): the comment is on the fourth cut")
         }
     }
 
     /// The control: the same copy opened WITHOUT a companion is matched by
     /// words, and the `CUT TO:` the history no longer holds in its stretch
-    /// shows twice, said (RULING-77). Plan 2's companion is to remove it.
+    /// shows twice, said (RULING-77). This is what the companion removes.
     func test_withoutACompanionTheSameScreenplayMayAppearTwice() async throws {
         let (a, b, _, _) = try await screenplayCopiedToB()
         try FileManager.default.removeItem(at: b.dir.appendingPathComponent(RenderIds.folder))
@@ -140,15 +143,13 @@ final class EditAnywayReusesIdsTests: XCTestCase {
     // MARK: - The history arrives missing its newest line (whole-branch review I1)
 
     /// A's paragraph says "One." in A's log; A types "One. More.", flushes
-    /// and autosaves, so the `.md` and its companion (naming the paragraph)
-    /// say "One. More.". B's folder gets the `.md` and the companion but no
-    /// history, and B presses Edit Anyway. Then A's history reaches B as an
-    /// older version of A's log file, up to "One." only. With the companion's
-    /// ids reused, B's page fell to "One." and only the safety net offered
-    /// "One. More." back (the review's I1). With fresh ids: "One. More." stays
-    /// on B's page beside A's logged "One.", said by a "may appear twice"
-    /// note. When the rest of A's history arrives, one paragraph says
-    /// "One. More.", under A's id, with no note, on both Macs.
+    /// and autosaves, so the `.md` and its companion (naming the paragraph,
+    /// witnessed by that line) say "One. More.". B's folder gets the `.md`
+    /// and the companion but no history, and B presses Edit Anyway. Then A's
+    /// history reaches B as an older version of A's log file, up to "One."
+    /// only. B's page keeps "One. More.", under A's id, unnoted: no word
+    /// leaves it (plan 1 had to mint fresh ids here and show both, said).
+    /// When the rest of A's history arrives nothing changes.
     func test_aHistoryArrivingWithoutItsNewestLineLeavesTheCopysWordsOnThePage() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.", prefix: "EditAnywayPartialHistory")
         self.rig = rig
@@ -162,12 +163,15 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         a.type("One.", "One. More.")
         try await a.flush()
         try await a.doc.performAutosave()
+        let witness = try XCTUnwrap(a.doc._opLogMirror.last { $0.device == a.device }?.opId)
         XCTAssertEqual(try companion(a)?.ids, ids, "premise: A's companion names both paragraphs")
+        XCTAssertEqual(try companion(a)?.witnesses.first, witness, "premise: witnessed by A's newest line")
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
         try await b.open(editingAnyway: true)
         XCTAssertEqual(b.page().map(\.text), ["One. More.", "Two."], "premise: B shows the copy")
+        XCTAssertEqual(b.page().map(\.id), ids, "premise: under A's ids")
 
         for name in try FileManager.default.contentsOfDirectory(atPath: older.path) {
             try FileManager.default.copyItem(
@@ -175,12 +179,10 @@ final class EditAnywayReusesIdsTests: XCTestCase {
                 to: b.dir.appendingPathComponent(".maugham/ops").appendingPathComponent(name))
         }
         try await b.merge()
-        XCTAssertEqual(Set(b.page().map(\.text)), ["One.", "One. More.", "Two."],
+        XCTAssertEqual(b.page().map(\.text), ["One. More.", "Two."],
                        "B's page keeps the words it showed while A's newest line is missing")
-        let copyId = try XCTUnwrap(b.page().first { $0.text == "One. More." }?.id)
-        XCTAssertEqual(
-            b.doc.maughamNotes().compactMap { if case .possibleDuplicate = $0.kind { return $0.paragraphId } else { return nil } },
-            [copyId], "the copy beside A's older words is said")
+        XCTAssertEqual(b.page().map(\.id), ids, "under A's ids, once")
+        XCTAssertEqual(b.doc.maughamNotes(), [], "nothing to say: no copy, no replaced version")
         XCTAssertEqual(b.losses.map(\.text), [], "nothing left B's page for the safety net to offer back")
 
         try await rig.settle()
@@ -189,6 +191,188 @@ final class EditAnywayReusesIdsTests: XCTestCase {
             XCTAssertEqual(mac.page().map(\.id), ids, "\(mac.device): under A's ids")
             XCTAssertEqual(mac.doc.maughamNotes(), [], "\(mac.device): no note once the whole history is in")
         }
+    }
+
+    // MARK: - A companion with nil entries, and several devices' (review I1)
+
+    /// A's `.md` is ahead of its log: A typed in Beta and autosaved without
+    /// flushing, so A's companion leaves Beta unnamed and B's Edit Anyway
+    /// mints Beta fresh. A's history reaches B WITHOUT that burst (A has not
+    /// flushed; it may never, after a crash): B's page keeps the words its
+    /// copy showed beside A's logged Beta, said by a "may appear twice" note.
+    func test_aParagraphAheadOfItsLogKeepsTheCopysWordsWhenTheHistoryArrivesWithoutThem() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", prefix: "EditAnywayAhead")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        await b.doc.close()
+        let ids = a.page().map(\.id)
+        a.type("Beta.", "Beta, ahead.")
+        try await a.doc.performAutosave()
+        XCTAssertEqual(try companion(a)?.ids, [ids[0], nil, ids[2]], "premise: Beta's words are pending on A")
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        try await b.open(editingAnyway: true)
+        XCTAssertEqual(b.page().map(\.id)[0], ids[0], "premise: the companion is used")
+        XCTAssertNotEqual(b.page().map(\.id)[1], ids[1], "the unnamed paragraph is minted fresh")
+
+        try a.send(to: b)
+        try await b.merge()
+        let gamma = try XCTUnwrap(b.page().first { $0.text == "Gamma." }?.id)
+        b.doc.setParagraph(id: gamma, text: "Gamma, typed on B.")
+        try await b.flush()
+        XCTAssertEqual(b.page().map(\.text), ["Alpha.", "Beta, ahead.", "Beta.", "Gamma, typed on B."],
+                       "the ahead words stay on B's page while A's burst has not arrived")
+        XCTAssertEqual(b.page().map(\.id), [ids[0], b.page()[1].id, ids[1], ids[2]],
+                       "Alpha, A's Beta and Gamma joined by id; the copy's Beta its own")
+        let notes = b.doc.maughamNotes()
+        XCTAssertEqual(notes.map(\.paragraphId), [b.page()[1].id], "one note, on the copy's Beta")
+        if case .possibleDuplicate = notes.first?.kind {} else { XCTFail("a \"may appear twice\" note: \(notes)") }
+    }
+
+    /// Three Macs: A and C rendered the same bytes, each with a paragraph
+    /// its pending buffer held (A's Gamma, C's Beta), so each companion names
+    /// what the other cannot. B, with the `.md` and both companions but no
+    /// history, uses Edit Anyway: the combination names every paragraph,
+    /// and all three settle to one page, one set of ids and one set of notes.
+    func test_threeMacsWhoseCompanionsEachNameWhatTheOtherCannotSettleAsOne() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.\n\nDelta.", macs: 3, prefix: "EditAnywayThree")
+        self.rig = rig
+        let (a, b, c) = (rig.macs[0], rig.macs[1], rig.macs[2])
+        await b.doc.close()
+        let ids = a.page().map(\.id)
+        XCTAssertEqual(c.page().map(\.id), ids, "premise: one book")
+        let noteId = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[2], body: "on Gamma")
+        a.type("Beta.", "Beta, again.")
+        c.type("Gamma.", "Gamma, again.")
+        try await c.flush()
+        try await rig.exchange(a, c)
+        a.type("Gamma, again.", "Gamma, again!")
+        a.type("Gamma, again!", "Gamma, again.")
+        c.type("Beta, again.", "Beta, again!")
+        c.type("Beta, again!", "Beta, again.")
+        try await a.doc.performAutosave()
+        try await c.doc.performAutosave()
+        XCTAssertEqual(try Data(contentsOf: a.url), try Data(contentsOf: c.url), "premise: the same bytes")
+        XCTAssertEqual(try companion(a)?.ids, [ids[0], ids[1], nil, ids[3]], "premise: A cannot name Gamma")
+        XCTAssertEqual(try companion(c)?.ids, [ids[0], nil, ids[2], ids[3]], "premise: C cannot name Beta")
+
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        let cCompanion = try companionURL(c)
+        try FileManager.default.copyItem(
+            at: cCompanion,
+            to: b.dir.appendingPathComponent(RenderIds.folder).appendingPathComponent(cCompanion.lastPathComponent))
+        try await b.open(editingAnyway: true)
+        XCTAssertEqual(b.page().map(\.id), ids, "the two companions together name every paragraph")
+
+        b.doc.setParagraph(id: ids[3], text: "Delta, typed on B.")
+        try await b.flush()
+        try await rig.settle()
+        for mac in [a, b, c] {
+            XCTAssertEqual(mac.page().map(\.id), ids, "\(mac.device): every paragraph joined by id")
+            XCTAssertEqual(mac.page().map(\.text), ["Alpha.", "Beta, again.", "Gamma, again.", "Delta, typed on B."],
+                           "\(mac.device)")
+            XCTAssertEqual(mac.doc.maughamNotes(), [], "\(mac.device): no \"may appear twice\", no replaced version")
+            let note = try XCTUnwrap(
+                mac.doc.annotations(filter: AnnotationFilter(statuses: nil)).first { $0.id == noteId }, mac.device)
+            XCTAssertEqual(note.paragraphId, ids[2], "\(mac.device): the comment is on Gamma")
+        }
+    }
+
+    // MARK: - Clock skew (review M2)
+
+    /// A's clock runs ahead of B's, so the line that created a paragraph A's
+    /// companion names sorts AFTER B's re-mint. Built here by writing the
+    /// line after the re-mint, with A's companion naming the paragraph as a
+    /// skewed A would have, under a witness B never receives (the vouch then
+    /// reads at the re-mint's own place). The vouched id is the original's
+    /// own: A's later creation folds into the same paragraph, one paragraph,
+    /// no words lost, and no note on either Mac (plan 1 pinned a "may appear
+    /// twice" here, the I3 skew rule for a fresh copy, which an unvouched
+    /// copy still keeps).
+    func test_aCreationLineThatSortsAfterTheReMintStillGivesOneParagraph() async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "EditAnywaySkew")
+        self.rig = rig
+        let (a, b) = (rig.macs[0], rig.macs[1])
+        await b.doc.close()
+        a.doc.setFullText(a.doc.displayText + "\n\nGamma, added.")
+        let added = a.page().map(\.id)[2]
+        try await a.doc.performAutosave()
+        let copy = try rig.reMintedCopy(of: a, device: b.device)
+        try FileManager.default.removeItem(at: b.dir)
+        try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+        let url = b.dir.appendingPathComponent(RenderIds.folder)
+            .appendingPathComponent(try companionURL(a).lastPathComponent)
+        var skewed = try JSONDecoder().decode(RenderIds.self, from: Data(contentsOf: url))
+        XCTAssertNil(skewed.ids[2], "premise: an unskewed A does not name a paragraph no line holds")
+        skewed.ids[2] = added
+        skewed.witnesses[2] = "7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+        try JSONEncoder().encode(skewed).write(to: url)
+        try await b.open(editingAnyway: true)
+        XCTAssertEqual(b.page().map(\.id), a.page().map(\.id), "premise: B's re-mint names A's paragraph")
+        let reMint = try XCTUnwrap(b.doc._opLogMirror.last { $0.kind == .bootstrap }?.opId)
+
+        try await a.flush()
+        let creation = try XCTUnwrap(a.doc._opLogMirror.last { $0.device == a.device }?.opId)
+        XCTAssertGreaterThan(creation, reMint, "premise: A's creation line sorts after B's re-mint")
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.text), ["Alpha.", "Beta.", "Gamma, added."],
+                           "\(mac.device): one paragraph, no words lost")
+            XCTAssertEqual(mac.page().map(\.id), a.page().map(\.id), "\(mac.device)")
+            XCTAssertEqual(mac.doc.maughamNotes(), [], "\(mac.device): nothing to say")
+        }
+    }
+
+    // MARK: - A companion that does not name the file is ignored
+
+    /// Opens B with Edit Anyway over a companion `spoil` has changed, and
+    /// asserts the opening took no id from it.
+    private func assertIgnored(_ what: String, _ spoil: (inout RenderIds, SyncMac) throws -> Void) async throws {
+        let (a, b, _, _) = try await screenplayCopiedToB()
+        let url = b.dir.appendingPathComponent(RenderIds.folder)
+            .appendingPathComponent(try companionURL(a).lastPathComponent)
+        var tampered = try JSONDecoder().decode(RenderIds.self, from: Data(contentsOf: url))
+        try spoil(&tampered, a)
+        try JSONEncoder().encode(tampered).write(to: url)
+        try await b.open(editingAnyway: true)
+        // Bootstrap vouches for every id it takes from a companion, so no
+        // vouch is the proof none was taken. (Not "disjoint from A's ids": a
+        // fresh mint may by chance equal one of A's, one in 32⁴ per pair.)
+        let reMint = try XCTUnwrap(b.doc._opLogMirror.last { $0.kind == .bootstrap })
+        XCTAssertNil(reMint.vouched, "\(what): no id taken from the companion")
+        XCTAssertNotEqual(reMint.sequence, a.page().map(\.id), "\(what): the opening is not A's ids")
+        await rig?.closeAll()
+        rig = nil
+    }
+
+    /// A companion of other bytes (A's later render, whose companion reached
+    /// B before the `.md` it describes), one naming one entry too many, a
+    /// repeated or malformed id, a witness missing for a named id or one for
+    /// an unnamed entry, or a version-1 file: each ignored whole, never used
+    /// in part; B mints fresh and matches by words as before.
+    func test_aCompanionThatDoesNotNameTheFileIsIgnoredWhole() async throws {
+        try await assertIgnored("another fingerprint") { c, a in
+            c.fingerprint = RenderIds.fingerprint(of: Data("Some other render.".utf8))
+        }
+        try await assertIgnored("one entry too many") { c, _ in c.ids.append("zz99"); c.witnesses.append("01JDZZ") }
+        try await assertIgnored("an id twice") { c, _ in c.ids[1] = c.ids[0] }
+        try await assertIgnored("a malformed id") { c, _ in c.ids[1] = "IIII" }
+        try await assertIgnored("a witness missing") { c, _ in c.witnesses[1] = nil }
+        try await assertIgnored("fewer witnesses") { c, _ in c.witnesses.removeLast() }
+        try await assertIgnored("version 1") { c, _ in c.version = 1 }
+    }
+
+    /// An ordinary open with no log (a new or imported file) never reads a
+    /// companion, even one that names its bytes: only Edit Anyway does.
+    func test_anOpenThatIsNotEditAnywayNeverUsesACompanion() async throws {
+        let (a, b, _, _) = try await screenplayCopiedToB()
+        try await b.open()
+        let reMint = try XCTUnwrap(b.doc._opLogMirror.last { $0.kind == .bootstrap })
+        XCTAssertNil(reMint.vouched, "no id taken from the companion (see `assertIgnored`)")
+        XCTAssertNotEqual(reMint.sequence, a.page().map(\.id))
     }
 
     // MARK: - Writing it
@@ -204,7 +388,9 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         let ids = a.page().map(\.id)
         XCTAssertEqual(companionFiles(a), [try companionURL(a).lastPathComponent], "one file, this device's")
         let bytes = try Data(contentsOf: a.url)
-        XCTAssertEqual(try companion(a), RenderIds(ids: ids, fingerprint: RenderIds.fingerprint(of: bytes)))
+        let witnesses = ids.map { a.doc.latestChange[$0] }
+        XCTAssertFalse(witnesses.contains(nil), "premise: every paragraph's latest line is known")
+        XCTAssertEqual(try companion(a), RenderIds(ids: ids, witnesses: witnesses, fingerprint: RenderIds.fingerprint(of: bytes)))
 
         a.type("Beta.", "Beta, typed.")
         a.doc.setFullText(a.doc.displayText + "\n\nDelta.")
@@ -220,6 +406,8 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         try await a.flush()
         try await a.doc.performAutosave()
         XCTAssertEqual(try companion(a)?.ids, a.page().map(\.id), "once the burst is written, every id is named")
+        XCTAssertEqual(try companion(a)?.witnesses, a.page().map { a.doc.latestChange[$0.id] },
+                       "each witnessed by the line that wrote its words")
     }
 
     /// A crash between the `.md` write and the companion's leaves the

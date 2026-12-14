@@ -10,7 +10,11 @@ import Foundation
 ///    `created` less any id named before it (the first bootstrap, an
 ///    earlier step-2 line's `created`, an earlier old line's order, an
 ///    earlier re-mint's copy): such an id is a REUSED anchor, the original's
-///    own, and never applies its text (final review F2(a)). An old re-mint's
+///    own, and never applies its text at its line (final review F2(a)). An id
+///    the re-mint vouches for (`Op.vouched`, plan 2a Task 5) is reused whether
+///    or not anything named it before (the root's creation may not have
+///    arrived); its words are folded where its witness sorts (`VouchedWords`).
+///    An old re-mint's
 ///    copy ids are every id it gives text (the first re-mint to claim an id
 ///    has it).
 /// 2. Each id's visible texts, kept only where some re-mint holds that text.
@@ -101,10 +105,15 @@ struct ReMintPlan {
                 var reusedHere: Set<String> = []
                 var mints: [String]
                 if op.orderRule != nil {
+                    // A vouched id is the original's own even where its
+                    // root's creation has not arrived: never a mint, so never
+                    // aligned onto a look-alike nor said "may appear twice".
+                    let vouched = VouchedWords.ids(of: op)
                     mints = []
                     for id in op.created ?? [] {
-                        if namedBefore.contains(id) { reusedHere.insert(id) } else { mints.append(id) }
+                        if namedBefore.contains(id) || vouched.contains(id) { reusedHere.insert(id) } else { mints.append(id) }
                     }
+                    namedBefore.formUnion(vouched)
                 } else {
                     mints = copy.map(\.id)
                 }
@@ -207,7 +216,8 @@ struct ReMintPlan {
                     aligning.append(item)
                 } else if reused[r].contains(item.id) {
                     // A reused anchor: the original's own, its words not
-                    // applied, whatever they were.
+                    // applied here, whatever they were (a vouched one's are
+                    // folded where its witness sorts: `VouchedWords`).
                     skip.insert(item.id)
                     usedRoots.insert(resolve(item.id))
                 } else {

@@ -80,6 +80,10 @@ final class DeriveCost {
 ///   given unseen; other words make none. An id in `guessed` stales notes
 ///   made before the line.
 ///   Every guess rule keys on a mark's presence on a rule-5 line.
+/// - **Vouched** (rule 5; plan 2a Task 5). An id a rule-5 bootstrap marks
+///   `vouched` is its root's own, never a copy; its words fold where the
+///   witness sorts while the witness is not handed, and stand in for it as a
+///   removal's witness (`VouchedWords`). Keyed on the mark's presence.
 /// - **Homes and splits** (rule 5). `ParagraphHomes`: an id's re-mint alias,
 ///   then each join that holds or guessed successor, transitively; a rule-5
 ///   line's `splits` name the halves cut off a paragraph. Notes only; the
@@ -176,13 +180,23 @@ struct ParagraphMembership {
             ? ReMintPlan(sortedOps: sortedOps, applies: applies, isReMint: isReMint, cost: cost) : nil
         var membership = ParagraphMembership(
             sortedOps: sortedOps, applies: applies, step2Log: step2Log, plan: plan, cost: cost)
+        foldAll(&membership, sortedOps, applies, isReMint)
+        cost?.passes += 1
+        return membership.result(synthesizeOrder: synthesizeOrder)
+    }
+
+    /// Folds every line in order, each vouched id's words before the line
+    /// its witness sorts before (`VouchedWords`).
+    private static func foldAll(
+        _ membership: inout ParagraphMembership, _ sortedOps: [Op], _ applies: [Bool], _ isReMint: [Bool]
+    ) {
         sortedOps.withUnsafeBufferPointer { ops in
             for i in ops.indices {
+                membership.foldVouched(before: i)
                 membership.fold(ops[i], appliesToManuscript: applies[i], isReMint: isReMint[i])
             }
         }
-        cost?.passes += 1
-        return membership.result(synthesizeOrder: synthesizeOrder)
+        membership.foldVouched(before: .max)
     }
 
     /// Why a paragraph with text is not a member of a step-2 log
@@ -221,11 +235,7 @@ struct ParagraphMembership {
             ? ReMintPlan(sortedOps: sortedOps, applies: applies, isReMint: isReMint, cost: nil) : nil
         var membership = ParagraphMembership(
             sortedOps: sortedOps, applies: applies, step2Log: true, plan: plan, cost: nil)
-        sortedOps.withUnsafeBufferPointer { ops in
-            for i in ops.indices {
-                membership.fold(ops[i], appliesToManuscript: applies[i], isReMint: isReMint[i])
-            }
-        }
+        foldAll(&membership, sortedOps, applies, isReMint)
         var absences: [String: Absence] = [:]
         _ = membership.members(absences: &absences)
         return membership.ids.indices.compactMap { k in
@@ -249,11 +259,7 @@ struct ParagraphMembership {
             ? ReMintPlan(sortedOps: sortedOps, applies: applies, isReMint: isReMint, cost: nil) : nil
         var membership = ParagraphMembership(
             sortedOps: sortedOps, applies: applies, step2Log: step2Log, plan: plan, cost: nil)
-        sortedOps.withUnsafeBufferPointer { ops in
-            for i in ops.indices {
-                membership.fold(ops[i], appliesToManuscript: applies[i], isReMint: isReMint[i])
-            }
-        }
+        foldAll(&membership, sortedOps, applies, isReMint)
         guard step2Log else { return Set(membership.ids) }
         let created = membership.createdOriginals()
         return Set(membership.ids.indices.lazy
@@ -291,6 +297,10 @@ struct ParagraphMembership {
     private let knownVisible: [String]
     private var visibleCursor = 0
     private var reMintsFolded = 0
+    /// Edit Anyway's vouched words, each placed where its witness sorts
+    /// (empty for a log with no vouch), and how many are folded so far.
+    private let vouchedWords: VouchedWords
+    private var vouchedFolded = 0
 
     // Paragraphs, by slot. A slot's order is first-appearance order.
     private var slot: [String: Int] = [:]
@@ -391,9 +401,24 @@ struct ParagraphMembership {
         skipText = plan?.skipText ?? []
         minted = plan?.minted ?? []
         knownVisible = plan?.visible ?? []
+        vouchedWords = step2Log ? VouchedWords(sortedOps: sortedOps, applies: applies) : VouchedWords(sortedOps: [], applies: [])
     }
 
     // MARK: - The fold
+
+    /// The vouched words placed before the line at `i` (`VouchedWords`): each
+    /// folded as its witness would be, with no `prior` (it records nothing and
+    /// ends no record), its text a step-2 text putting it in play, and the
+    /// vouching bootstrap its `latestChange`.
+    private mutating func foldVouched(before i: Int) {
+        while vouchedFolded < vouchedWords.placed.count, vouchedWords.placed[vouchedFolded].at <= i {
+            let v = vouchedWords.placed[vouchedFolded]
+            vouchedFolded += 1
+            position += 1
+            let k = foldText(v.text, of: v.paragraphId, at: v.opId, visible: nil)
+            step2TextAt[k] = position
+        }
+    }
 
     /// Folds one op. `isReMint` is a later `.bootstrap` (first-bootstrap-wins).
     private mutating func fold(_ op: Op, appliesToManuscript: Bool, isReMint: Bool) {
@@ -415,6 +440,10 @@ struct ParagraphMembership {
         // aliased onto an original (fix round 1, I1): its emptying of the
         // copy is not read onto the original. Empty for every other line.
         let exactAliased = Self.exactAliased(op, alias)
+        // A first bootstrap's vouched ids (Edit Anyway where the original's
+        // bootstrap has not arrived): their words are folded where their
+        // witness sorts, never at this line. Empty for every other line.
+        let vouchedHere = VouchedWords.ids(of: op)
 
         if appliesToManuscript {
             for change in op.changes {
@@ -425,6 +454,7 @@ struct ParagraphMembership {
                     visibleCursor += 1
                 }
                 if !exactAliased.isEmpty, exactAliased.contains(change.paragraphId) { continue }
+                if !vouchedHere.isEmpty, vouchedHere.contains(change.paragraphId) { continue }
                 var priorVisible: String?
                 if toldRevert, let prior = change.prior {
                     known = noteReplaced(by: change, prior: Deriver.visibleText(prior), in: op.opId,
@@ -944,7 +974,19 @@ struct ParagraphMembership {
         let copy = ReMintPlan.copy(of: op)
         let skip = r < skipText.count ? skipText[r] : []
         let mintedHere = r < minted.count ? minted[r] : []
+        // A vouched id (plan 2a Task 5) is the original's own: its words are
+        // folded where its witness sorts (`VouchedWords`), never here. The
+        // re-mint's mark counts as its creation, so it stands where the
+        // root's creation has not arrived, as today's fresh copy would; and
+        // its order places it.
+        let vouchedHere = VouchedWords.ids(of: op)
         var places: [(position: Int, id: String)] = []
+        if step2, !vouchedHere.isEmpty {
+            for (position, item) in copy.enumerated() where vouchedHere.contains(item.id) {
+                markedCreated.insert(item.id)
+                places.append((position, item.id))
+            }
+        }
         for (position, (id, text)) in copy.enumerated() where !skip.contains(id) {
             let isNew = slot[id] == nil && alias[id] == nil
             let k: Int
@@ -1121,7 +1163,7 @@ struct ParagraphMembership {
                 }
                 guard !candidates.isEmpty else { continue }
                 let restored = restoredAt[x].map { $0 >= line.opId } ?? false
-                let seen = Self.witnessText(witness, x, sortedOps, applies, alias)
+                let seen = seenText(witness, x)
                 guard restored || seen != nil else { continue }
                 pairs.insert(x)
                 if !restored, let seen { cover[x, default: []].insert(Deriver.visibleText(seen)) }
@@ -1311,7 +1353,7 @@ struct ParagraphMembership {
             if r.exact, alias[r.paragraphId] != nil { continue }
             let pid = original(r.paragraphId)
             if let restore = restoredAt[pid], r.opId <= restore { continue }
-            guard let k = slot[pid], let seen = Self.witnessText(r.witness, pid, sortedOps, applies, alias) else {
+            guard let k = slot[pid], let seen = seenText(r.witness, pid) else {
                 continue
             }
             if !r.guess, let into = r.into {
@@ -1446,6 +1488,14 @@ struct ParagraphMembership {
             }
         }
         return result
+    }
+
+    /// The raw text the witness line gave `pid`, or, where that line is not
+    /// handed, the words a vouch gives `pid` under that witness
+    /// (`VouchedWords`: the renderer's line, known by its words).
+    private func seenText(_ witness: String, _ pid: String) -> String? {
+        Self.witnessText(witness, pid, sortedOps, applies, alias)
+            ?? (vouchedWords.isEmpty ? nil : vouchedWords.seen(witness: witness, paragraph: pid, original: original))
     }
 
     /// The raw text the witness line gave `pid` (read through the aliases),

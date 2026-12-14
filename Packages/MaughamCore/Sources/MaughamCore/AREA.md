@@ -13,15 +13,16 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity
 - `SynthesisSource.swift` — typed cause of a synthesised op (rewind, pending recovery, anchor splice…); snake_case on disk (tripwire 12).
 - `Deriver.swift` — ops → `DerivedState`; owns `appliesToManuscript`, the one which-ops-become-words classifier.
 - `ParagraphMembership.swift` — `Deriver`'s fold: members, order, unseen replaced versions, attachments' homes (`ParagraphHomes`), word-matcher guesses (`GuessedRemoval`, `guessedCopies`).
-- `ReMintPlan.swift` — each re-mint aligned onto the original ids once, before the fold.
+- `ReMintPlan.swift` — each re-mint aligned onto the original ids, before the fold.
 - `Materializer.swift` — renders derived state back to anchored Markdown text.
-- `Bootstrap.swift` — first-open migration of a plain `.md` into an op log, minting the `¶id` anchors; idempotent.
-- `RenderIds.swift` — a clean render's ids, per device, not yet read.
+- `Bootstrap.swift` — a plain `.md`'s first open: its op log and `¶id` anchors; idempotent.
+- `RenderIds.swift` — a clean render's ids and witnesses, per device.
+- `VouchedWords.swift` — Edit Anyway's vouched words, folded where their witness sorts.
 - `DerivedManuscript.swift` — the one sanctioned read of a CLOSED document's content, derived from the op log (tripwire 20).
 - `DerivedManuscriptCache.swift` — per-project cache in front of `DerivedManuscript`, keyed by the doc's op-log file set.
 - `JSONLAppendStore.swift` — generic append-only JSONL file; with a `ChainPolicy` it chains, verifies and seals.
 - `PartitionedJSONLFile.swift` — `<stem>.<deviceSlug>.jsonl` naming for project-scope per-device sidecars (ADR 0012).
-- `ParseDiagnostics.swift` — what a JSONL load skipped, as reportable data instead of a silent drop.
+- `ParseDiagnostics.swift` — what a JSONL load skipped, as reportable data.
 - `DeviceSlug.swift` — the filename-safe device slug; private init, built only by `make(from:)` (tripwire 24).
 - `OpLogStore.swift` — the per-document op-log store and its door: append, sign, chain-seal, the write-permit question (tripwire 46), the loads that need its trust cache, and one-line forwarders to the six files below.
 - `OpLogFiles.swift` — op-log file names and globs: doc id + `DeviceSlug` → filename and back (tripwire 24).
@@ -30,7 +31,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("Chain, identity
 - `StreamCensus.swift` — truncated and absent streams and the lost-history derivation.
 - `LocalWritePermitBuilder.swift` — builds `LocalWritePermit` behind `OpLogStore.localWritePermit`; `startedBy`, `unownedPiece` (tripwire 46).
 - `SegmentSealer.swift` — rotates a device's own live tail into a signed `.mzseg`, and `SegmentSignature` (tripwire 17).
-- `OpLogStore+Testing.swift` — the single-identity convenience init kept for suites that predate actors.
+- `OpLogStore+Testing.swift` — the single-identity init for suites that predate actors.
 - `OpLogChain.swift` — the chained wire format and its pure verifier; the one recogniser of seal lines (tripwire 37).
 - `OpLogSegment.swift` — the sealed, compressed, checksummed `.mzseg` container for a closed segment (ADR 0016).
 - `OpLogDeviceState.swift` — the chain heads this device remembers, verified segments, acknowledged losses; also `ChainPolicy`.

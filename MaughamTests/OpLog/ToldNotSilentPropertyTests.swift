@@ -307,17 +307,17 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     }
 
     /// `editAnyway` with A's render companion beside the copy (recorded, not
-    /// guessed, plan 1 Task 9). Edit Anyway does not use it (whole-branch
-    /// review I1, owed to plan 2): B mints fresh ids, and A's history reaches
-    /// B first as an older version of A's log file, without the line that
+    /// guessed, plan 1 Task 9; used since plan 2a Task 5): B mints the
+    /// opening under A's ids, each vouched for, and A's history reaches B
+    /// first as an older version of A's log file, without the line that
     /// wrote the words A's companion names, then whole. Nothing leaves B's
-    /// page at the partial arrival, and the settled histories come out as
-    /// `editAnyway`'s do.
+    /// page at the partial arrival and nothing is said "may appear twice";
+    /// the settled histories join every paragraph by id.
     func test_editAnywayWithCompanion_nothingLeavesThePage() async throws {
         let r = try await run(.editAnywayWithCompanion, histories: Self.histories)
         assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping, .twinsAtCopy, .twinsEqualAtMerge])
-        XCTAssertEqual(r.coverage[.companionIgnored, default: 0], Self.histories,
-                       "every history had a companion naming the copy, and minted fresh beside it")
+        XCTAssertEqual(r.coverage[.companionUsed, default: 0], Self.histories,
+                       "every history had a companion naming the copy, and minted under it")
         XCTAssertEqual(r.coverage[.historyArrivedWithoutItsNewestLine, default: 0], Self.histories,
                        "every history's first arrival lacked A's newest line")
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
@@ -404,16 +404,16 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// Task 9 review I1: `editAnywayAhead`'s histories (its own seeds), with
     /// B pressing Edit Anyway over the copy and its companion, which leaves
     /// each ahead paragraph unnamed (its words were pending on A). Edit
-    /// Anyway does not use the companion (whole-branch review I1, owed to
-    /// plan 2), so every figure is `editAnywayAhead`'s, and no ahead word is
-    /// lost, even where B typed in an ahead paragraph.
+    /// Anyway mints the named paragraphs under A's ids, vouched for, and the
+    /// unnamed ones fresh (plan 2a Task 5); no ahead word is lost, even where
+    /// B typed in an ahead paragraph.
     func test_editAnywayAheadWithCompanion_nothingLeavesThePage() async throws {
         let r = try await run(.editAnywayAheadWithCompanion, histories: 12)
         assertCovered(
             r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint, .aheadTypedByB,
                 .twinsAtCopy, .twinsEqualAtMerge, .twinsUnequalAtMerge, .bDeletedACopyAChanged])
-        XCTAssertEqual(r.coverage[.companionIgnoredInPart, default: 0], 12,
-                       "every history had a companion leaving a paragraph unnamed, and minted fresh beside it")
+        XCTAssertEqual(r.coverage[.companionUsedInPart, default: 0], 12,
+                       "every history had a companion leaving a paragraph unnamed, and minted under the rest")
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.aheadTypedByB.lost, [], "no ahead word lost where B typed in an ahead paragraph")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
@@ -426,17 +426,21 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.untoldTwins, 0, "an undecided twin with no \"may appear twice\" note on its line")
         XCTAssertEqual(r.undecidedTwins, 0, "the oracle's undecided twin instances")
         XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
-        // The companion unused, these are `editAnywayAhead`'s own histories
-        // and its exact figures, history for history (whole-branch review I1:
-        // with the companion used, the stale versions were 9, their notes 9,
-        // and where B typed ahead 0 shown twice, 0 stale, 7 notes).
+        // `editAnywayAhead`'s own histories with the companion used (plan 2a
+        // Task 5; re-recorded from 12/12 and 1/2/10, the figures plan 1's
+        // whole-branch review I1 measured with the companion on): a named
+        // paragraph is A's own by id, so the copies of the repeated line the
+        // companion names no longer stand beside A's (three fewer stale
+        // versions and notes; where B typed ahead, no shown-twice and no
+        // stale version left). What remains is each ahead paragraph the
+        // companion could not name, minted fresh and told "may appear twice".
         XCTAssertEqual(r.staleSeeds, [8002, 8003, 8004, 8006, 8008, 8009, 8010, 8011], "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
-        XCTAssertEqual(r.staleShown, 12, "the stale versions over them\n\(r.firstStale)")
-        XCTAssertEqual(r.duplicates, 12, "the copies Maugham's \"may appear twice\" notes show")
+        XCTAssertEqual(r.staleShown, 9, "the stale versions over them\n\(r.firstStale)")
+        XCTAssertEqual(r.duplicates, 9, "the copies Maugham's \"may appear twice\" notes show")
         XCTAssertEqual(r.aheadTypedByB.histories, 4, "histories where B typed in an ahead paragraph")
-        XCTAssertEqual(r.aheadTypedByB.shownTwice, 1, "their shown-twice")
-        XCTAssertEqual(r.aheadTypedByB.staleShown, 2, "their stale versions")
-        XCTAssertEqual(r.aheadTypedByB.duplicates, 10, "their copies' notes")
+        XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
+        XCTAssertEqual(r.aheadTypedByB.staleShown, 0, "their stale versions")
+        XCTAssertEqual(r.aheadTypedByB.duplicates, 7, "their copies' notes")
         XCTAssertEqual(r.twinsReplacedApart, 1, "histories where the devices replaced different twins")
     }
 
@@ -1031,13 +1035,14 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Fix wave C1: B deleted its copy of a paragraph A typed on after
         /// the copy, so B never saw A's newer words.
         case bDeletedACopyAChanged
-        /// Plan 1 Task 9, switched off by the whole-branch review's I1: A's
-        /// companion named B's copy, every paragraph, and B's Edit Anyway
-        /// still minted every id fresh (`Document.editAnywayUsesTheCompanion`).
-        case companionIgnored
+        /// Plan 1 Task 9, on since plan 2a Task 5: A's companion named B's
+        /// copy, every paragraph, and B's Edit Anyway minted every id under
+        /// it, each vouched for (`Op.vouched`).
+        case companionUsed
         /// The same where the companion left some paragraph unnamed (A's page
-        /// was ahead of its log, Task 9 review I1).
-        case companionIgnoredInPart
+        /// was ahead of its log, Task 9 review I1): the named ids taken, the
+        /// unnamed minted fresh.
+        case companionUsedInPart
         /// Whole-branch review I1's delivery: A's history reached B first as
         /// an older version of A's log file, without the line that wrote the
         /// words of a paragraph A's companion names, and B merged it before
@@ -2056,9 +2061,8 @@ private struct History {
         if withCompanion {
             let named = try copiedCompanion(b)?.ids
             XCTAssertEqual(named, aIds, "premise: A's companion names B's copy whole (seed \(seed))")
-            XCTAssertTrue(Set(b.page().map(\.id)).isDisjoint(with: aIds),
-                          "Edit Anyway mints fresh ids beside the companion (seed \(seed))")
-            if named == aIds, Set(b.page().map(\.id)).isDisjoint(with: aIds) { happened(.companionIgnored) }
+            XCTAssertEqual(b.page().map(\.id), aIds, "Edit Anyway mints under the companion's ids (seed \(seed))")
+            if named == aIds, b.page().map(\.id) == aIds { happened(.companionUsed) }
         }
         adoptCopiedTwins(1)
         let copied = b.page().map(\.text)
@@ -2086,6 +2090,11 @@ private struct History {
             let kept = Set(b.page().map(\.text))
             XCTAssertEqual(shown.filter { !kept.contains($0) }, [],
                            "no words leave B's page when A's history arrives without its newest line (seed \(seed))")
+            let duplicates = b.doc.maughamNotes().filter {
+                if case .possibleDuplicate = $0.kind { return true } else { return false }
+            }
+            XCTAssertEqual(duplicates.map(\.paragraphId), [],
+                           "no \"may appear twice\" at the partial arrival: every id is A's own (seed \(seed))")
             happened(.historyArrivedWithoutItsNewestLine)
             script.append("an older version of \(a.device)'s log arrives, without its newest line; \(b.device) merges")
         }
@@ -2253,9 +2262,16 @@ private struct History {
         let withCompanion = shape == .editAnywayAheadWithCompanion
         try await b.open(editingAnyway: withCompanion)
         if withCompanion, let named = try copiedCompanion(b)?.ids, named.contains(nil) {
-            let fresh = Set(b.page().map(\.id)).isDisjoint(with: named.compactMap { $0 })
-            XCTAssertTrue(fresh, "Edit Anyway mints fresh ids beside the companion (seed \(seed))")
-            if fresh { happened(.companionIgnoredInPart) }
+            // Named ids taken in place and vouched; the rest fresh, i.e. not
+            // vouched (Bootstrap vouches every id it takes).
+            let page = b.page().map(\.id)
+            let vouched = Set(b.doc._opLogMirror.last { $0.device == b.device && $0.kind == .bootstrap }?
+                .vouched?.map(\.paragraphId) ?? [])
+            let used = page.count == named.count
+                && zip(page, named).allSatisfy { id, name in name.map { $0 == id } ?? true }
+                && vouched == Set(named.compactMap { $0 })
+            XCTAssertTrue(used, "Edit Anyway mints under the named ids and fresh elsewhere (seed \(seed))")
+            if used { happened(.companionUsedInPart) }
         }
         adoptCopiedTwins(1)
         XCTAssertEqual(b.page().map(\.text), atCopy, "premise: B's re-mint shows the copied page (seed \(seed))")

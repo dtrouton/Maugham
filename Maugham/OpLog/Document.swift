@@ -1723,6 +1723,11 @@ public final class Document {
         // still in the pending buffer.
         let logged = self.idsGivenText
         let unwritten = Set(pending.snapshot().map(\.paragraphId)).union(pending.returnedIds)
+        // Each named id's witness: the line this Document holds as its latest
+        // change, by the root a copy id means (`noteWritten`, `takeIn`). The
+        // open that reuses the id vouches for it with this (`Op.vouched`).
+        let latestChange = self.latestChange
+        let aliases = self.aliases
         let holdsBlanks = DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines
         // ADR 0019: the on-disk file is the clean display form (no ¶id / t-
         // anchors). The op log + in-memory NSTextStorage keep the anchors.
@@ -1732,8 +1737,9 @@ public final class Document {
             let anchored = Materializer.materialize(paragraphs: paragraphs, sequence: sequence)
             let clean = MarkdownDisplayFilter.stripAnchors(anchored)
             return (clean, RenderIds.make(
-                anchored: anchored, clean: clean, preservesHeldBlankLines: holdsBlanks
-            ) { logged.contains($0) && !unwritten.contains($0) })
+                anchored: anchored, clean: clean, preservesHeldBlankLines: holdsBlanks,
+                logged: { logged.contains($0) && !unwritten.contains($0) },
+                witness: { latestChange[aliases[$0] ?? $0] ?? latestChange[$0] }))
         }
         // The render suspended: ask again before anything reaches the disk.
         guard !isClosed, rendersToDisk else { return }

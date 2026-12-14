@@ -15,8 +15,12 @@ final class RenderIdsTests: XCTestCase {
         return (anchored, MarkdownDisplayFilter.stripAnchors(anchored))
     }
 
+    /// Each paragraph's witness, as a renderer's `latestChange` names it.
+    static func witness(_ id: String) -> String? { "01JDW" + id }
+
     private func companion(_ ids: [String?], for clean: String) -> RenderIds {
-        RenderIds(ids: ids, fingerprint: RenderIds.fingerprint(of: Data(clean.utf8)))
+        RenderIds(ids: ids, witnesses: ids.map { $0.flatMap(Self.witness) },
+                  fingerprint: RenderIds.fingerprint(of: Data(clean.utf8)))
     }
 
     private func root() throws -> URL {
@@ -30,17 +34,31 @@ final class RenderIdsTests: XCTestCase {
     func test_makeNamesEachParagraphInOrderAndOnlyTheLoggedOnes() throws {
         let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
         let made = try XCTUnwrap(RenderIds.make(
-            anchored: anchored, clean: clean, preservesHeldBlankLines: false) { $0 != "cd34" })
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { $0 != "cd34" }, witness: Self.witness))
         XCTAssertEqual(made.ids, ["ab12", nil, "ef56"], "a paragraph whose words the log lacks is not named")
         XCTAssertEqual(made.fingerprint, RenderIds.fingerprint(of: Data(clean.utf8)))
         XCTAssertEqual(made.fingerprint.count, 64, "the whole SHA-256")
         XCTAssertEqual(made.version, RenderIds.currentVersion)
     }
 
+    /// Plan 2a Task 5: each named entry carries its witness, the line whose
+    /// words the render shows (the renderer's `latestChange`); a paragraph
+    /// whose witness the renderer does not know is not named.
+    func test_makeNamesEachIdsWitnessAndNoIdWithoutOne() throws {
+        let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
+        let made = try XCTUnwrap(RenderIds.make(
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false,
+            logged: { $0 != "cd34" }, witness: { $0 == "ef56" ? nil : Self.witness($0) }))
+        XCTAssertEqual(made.ids, ["ab12", nil, nil])
+        XCTAssertEqual(made.witnesses, [Self.witness("ab12"), nil, nil])
+        XCTAssertEqual(made.vouches, [Op.Vouch(paragraphId: "ab12", witness: Self.witness("ab12")!)])
+        XCTAssertEqual(made.version, 2)
+    }
+
     func test_makeNamesNothingWhereTheLogHoldsNone() {
         let (anchored, clean) = render(["ab12", "cd34"], ["One.", "Two."])
-        XCTAssertNil(RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in false })
-        XCTAssertNil(RenderIds.make(anchored: "", clean: "", preservesHeldBlankLines: false) { _ in true },
+        XCTAssertNil(RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in false }, witness: Self.witness))
+        XCTAssertNil(RenderIds.make(anchored: "", clean: "", preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness),
                      "an empty render has no paragraph to name")
     }
 
@@ -51,10 +69,10 @@ final class RenderIdsTests: XCTestCase {
     func test_makeRefusesARenderThatDoesNotReadBackParagraphForParagraph() {
         let (splitAnchored, splitClean) = render(["ab12", "cd34"], ["One.\n\nOne and a half.", "Two."])
         XCTAssertNil(RenderIds.make(
-            anchored: splitAnchored, clean: splitClean, preservesHeldBlankLines: false) { _ in true })
+            anchored: splitAnchored, clean: splitClean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness))
         let (emptyAnchored, emptyClean) = render(["ab12", "cd34", "ef56"], ["One.", "", "Three."])
         XCTAssertEqual(RenderIds.make(
-            anchored: emptyAnchored, clean: emptyClean, preservesHeldBlankLines: false) { _ in true }?.ids,
+            anchored: emptyAnchored, clean: emptyClean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness)?.ids,
             ["ab12", "ef56"])
         XCTAssertEqual(ParagraphParser.parse(emptyClean).map(\.text), ["One.", "Three."], "premise")
     }
@@ -76,7 +94,7 @@ final class RenderIdsTests: XCTestCase {
         for (what, texts) in cases {
             let (anchored, clean) = render(["ab12", "cd34", "ef56"], texts)
             XCTAssertNil(RenderIds.make(
-                anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true }, what)
+                anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness), what)
         }
         let (anchored, clean) = render(["ab12", "cd34", "ef56"], ["One.", onlyAnAnchor, anAnchorLine])
         XCTAssertEqual(ParagraphParser.parse(anchored).count, ParagraphParser.parse(clean).count,
@@ -89,7 +107,7 @@ final class RenderIdsTests: XCTestCase {
     func test_makeReadsAHeldBlankLineAsTheFormatDoes() throws {
         let (anchored, clean) = render(["ab12", "cd34"], ["BOB\nWait.\n  \nNo.", "CUT TO:"])
         XCTAssertEqual(
-            RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: true) { _ in true }?.ids,
+            RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: true, logged: { _ in true }, witness: Self.witness)?.ids,
             ["ab12", "cd34"])
     }
 
@@ -110,7 +128,7 @@ final class RenderIdsTests: XCTestCase {
         let dir = try root()
         let (anchored, clean) = render(["ab12"], ["One."])
         let made = try XCTUnwrap(RenderIds.make(
-            anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true })
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true }, witness: Self.witness))
         try RenderIds.write(made, projectRoot: dir, docId: "d_x", device: slugA)
         XCTAssertEqual(RenderIds.matching(fileBytes: Data(clean.utf8), paragraphCount: 1, projectRoot: dir, docId: "d_x"),
                        made)
@@ -171,11 +189,44 @@ final class RenderIdsTests: XCTestCase {
         let (_, clean) = render(["ab12"], ["One."])
         let bytes = Data(clean.utf8)
         let dir = try root()
-        try RenderIds.write(RenderIds(ids: ["ab12"], fingerprint: RenderIds.fingerprint(of: bytes), version: 2),
-                            projectRoot: dir, docId: "d_x", device: slugA)
-        XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 1, projectRoot: dir, docId: "d_x"))
+        for version in [1, 3] {
+            try RenderIds.write(RenderIds(ids: ["ab12"], witnesses: ["01JDW1"], fingerprint: RenderIds.fingerprint(of: bytes),
+                                          version: version),
+                                projectRoot: dir, docId: "d_x", device: slugA)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 1, projectRoot: dir, docId: "d_x"),
+                         "version \(version)")
+        }
         try Data("not json".utf8).write(to: RenderIds.fileURL(projectRoot: dir, docId: "d_x", device: slugA))
         XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 1, projectRoot: dir, docId: "d_x"))
+    }
+
+    /// A companion whose witnesses do not stand beside its ids one for one
+    /// (a missing, extra, empty or stray witness) is ignored whole; so is a
+    /// version-1 file, which carries no witnesses at all.
+    func test_aCompanionWhoseWitnessesDoNotMatchItsIdsIsIgnoredWhole() throws {
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        let bytes = Data(clean.utf8)
+        let fingerprint = RenderIds.fingerprint(of: bytes)
+        for witnesses: [String?] in [["w1"], ["w1", "w2", "w3"], ["w1", nil], ["w1", ""], [nil, "w2"]] {
+            let dir = try root()
+            try RenderIds.write(RenderIds(ids: ["ab12", "cd34"], witnesses: witnesses, fingerprint: fingerprint),
+                                projectRoot: dir, docId: "d_x", device: slugA)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"),
+                         "\(witnesses)")
+        }
+        let strayDir = try root()
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["w1", "w2"], fingerprint: fingerprint),
+                            projectRoot: strayDir, docId: "d_x", device: slugA)
+        XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: strayDir, docId: "d_x"),
+                     "a witness for an unnamed entry")
+        let oldDir = try root()
+        let v1 = #"{"fingerprint":"\#(fingerprint)","ids":["ab12","cd34"],"version":1}"#
+        try FileManager.default.createDirectory(
+            at: RenderIds.fileURL(projectRoot: oldDir, docId: "d_x", device: slugA).deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        try Data(v1.utf8).write(to: RenderIds.fileURL(projectRoot: oldDir, docId: "d_x", device: slugA))
+        XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: oldDir, docId: "d_x"),
+                     "a plan-1 companion names no witness: never used")
     }
 
     /// An empty file, a file of blank lines only: no paragraph, nothing to
@@ -184,9 +235,9 @@ final class RenderIdsTests: XCTestCase {
         for text in ["", "\n\n  \n\n"] {
             let dir = try root()
             let bytes = Data(text.utf8)
-            try RenderIds.write(RenderIds(ids: [], fingerprint: RenderIds.fingerprint(of: bytes)),
+            try RenderIds.write(RenderIds(ids: [], witnesses: [], fingerprint: RenderIds.fingerprint(of: bytes)),
                                 projectRoot: dir, docId: "d_x", device: slugA)
-            try RenderIds.write(RenderIds(ids: ["ab12"], fingerprint: RenderIds.fingerprint(of: bytes)),
+            try RenderIds.write(RenderIds(ids: ["ab12"], witnesses: ["01JDW1"], fingerprint: RenderIds.fingerprint(of: bytes)),
                                 projectRoot: dir, docId: "d_x", device: slugB)
             let count = ParagraphParser.parse(text).count
             XCTAssertEqual(count, 0)
@@ -233,6 +284,25 @@ final class RenderIdsTests: XCTestCase {
                        "named alike or by one: used; named differently: nobody's, whatever a third says")
     }
 
+    /// Two devices name one paragraph alike from different lines (each log
+    /// held those words): the newest witness is kept; an id one device alone
+    /// names keeps that device's witness.
+    func test_devicesNamingAnIdAlikeKeepTheNewestWitness() throws {
+        let dir = try root()
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        let fingerprint = RenderIds.fingerprint(of: Data(clean.utf8))
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD02", nil], fingerprint: fingerprint),
+                            projectRoot: dir, docId: "d_x", device: slugA)
+        try RenderIds.write(RenderIds(ids: ["ab12", "cd34"], witnesses: ["01JD05", "01JD03"], fingerprint: fingerprint),
+                            projectRoot: dir, docId: "d_x", device: slugB)
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: ["01JD04", nil], fingerprint: fingerprint),
+                            projectRoot: dir, docId: "d_x", device: DeviceSlug.make(from: "mac-c"))
+        let combined = try XCTUnwrap(RenderIds.matching(
+            fileBytes: Data(clean.utf8), paragraphCount: 2, projectRoot: dir, docId: "d_x"))
+        XCTAssertEqual(combined.ids, ["ab12", "cd34"])
+        XCTAssertEqual(combined.witnesses, ["01JD05", "01JD03"])
+    }
+
     func test_aCombinationThatNamesOneIdTwiceIsRefused() throws {
         let dir = try root()
         let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
@@ -245,14 +315,22 @@ final class RenderIdsTests: XCTestCase {
 
     @MainActor
     private func bootstrap(_ text: String, supplied: RenderIds?) async throws -> [String] {
+        try await bootstrapLine(text, supplied: supplied).ids
+    }
+
+    /// The bootstrap's ids and the line it wrote.
+    @MainActor
+    private func bootstrapLine(_ text: String, supplied: RenderIds?) async throws -> (ids: [String], line: Op?) {
         let dir = try root()
         try FileManager.default.createDirectory(
             at: dir.appendingPathComponent("manuscript"), withIntermediateDirectories: true)
         let md = dir.appendingPathComponent("manuscript/c1.md")
         try text.write(to: md, atomically: true, encoding: .utf8)
-        return try await Bootstrap.run(
+        let store = OpLogStore(projectURL: dir)
+        let ids = try await Bootstrap.run(
             projectURL: dir, docId: "d_x", mdURL: md, device: "dev", session: "s",
-            opStore: OpLogStore(projectURL: dir), suppliedIds: supplied).paragraphIds
+            opStore: store, suppliedIds: supplied).paragraphIds
+        return (ids, try await store.load(docId: "d_x").first { $0.kind == .bootstrap })
     }
 
     @MainActor
@@ -260,8 +338,12 @@ final class RenderIdsTests: XCTestCase {
         let (_, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
         ParagraphID.queuedForTesting = ["ab12", "ef56", "zz99"]
         defer { ParagraphID.queuedForTesting = [] }
-        let ids = try await bootstrap(clean, supplied: companion(["ab12", nil, "ef56"], for: clean))
+        let (ids, line) = try await bootstrapLine(clean, supplied: companion(["ab12", nil, "ef56"], for: clean))
         XCTAssertEqual(ids, ["ab12", "zz99", "ef56"], "a fresh mint never takes a named id")
+        XCTAssertEqual(line?.vouched, [Op.Vouch(paragraphId: "ab12", witness: Self.witness("ab12")!),
+                                       Op.Vouch(paragraphId: "ef56", witness: Self.witness("ef56")!)],
+                       "each id taken from the companion is vouched for with its witness; a fresh one is not")
+        XCTAssertEqual(line?.orderRule, Op.currentOrderRule)
     }
 
     @MainActor
@@ -272,12 +354,14 @@ final class RenderIdsTests: XCTestCase {
         for supplied in [companion(["ab12", "cd34"], for: other),          // another render's bytes
                          companion(["ab12", "cd34", "ef56"], for: clean),  // the wrong count
                          companion(["ab12", "ab12"], for: clean)] {        // an id twice
-            let ids = try await bootstrap(clean, supplied: supplied)
+            let (ids, line) = try await bootstrapLine(clean, supplied: supplied)
             XCTAssertEqual(ids.count, 2)
             XCTAssertTrue(Set(ids).isDisjoint(with: named), "nothing taken from a refused companion: \(ids)")
+            XCTAssertNil(line?.vouched, "nothing vouched for")
         }
-        let none = try await bootstrap(clean, supplied: nil)
+        let (none, line) = try await bootstrapLine(clean, supplied: nil)
         XCTAssertTrue(Set(none).isDisjoint(with: named))
+        XCTAssertNil(line?.vouched)
     }
 
     /// A file with an anchor of its own is not a clean render: its own id

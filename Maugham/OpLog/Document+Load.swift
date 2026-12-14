@@ -34,23 +34,6 @@ public enum DocumentRecoveryError: Error, Equatable {
 
 extension Document {
 
-    /// **Edit Anyway does not use the render companion yet** (whole-branch
-    /// review I1; owed to plan 2). The companion's ids come from the other
-    /// Mac's log, but that log reaches this Mac file by file, in any version:
-    /// where it arrives missing the line that wrote a named paragraph's
-    /// words, the re-mint fold reads the reused id as the original's own and
-    /// never applies the copy's words, so the page fell back to older words
-    /// with only the safety net to say so. The fold cannot apply them
-    /// instead: a released log's reused anchor whose words the original never
-    /// showed would then put a stale snapshot over newer words, silently
-    /// (`ReMintAliasTests.test_aReusedAnchorNeverAppliesTheSnapshotsWords`).
-    /// Off, Edit Anyway mints fresh ids as before and the words-only matching
-    /// tells ("may appear twice") until the history is whole. The companion is
-    /// still written by every autosave; `Bootstrap.run(suppliedIds:)` still
-    /// takes one. One switch, for plan 2, which must first let the fold tell a
-    /// companion's ids from a released reused anchor.
-    static let editAnywayUsesTheCompanion = false
-
     /// Drop orphan paragraphs from the op-log-derived state: entries in
     /// `paragraphs` whose ids the current `sequence` no longer references.
     /// The deriver's `typing_burst` fold updates paragraph entries but never
@@ -617,18 +600,20 @@ extension Document {
                         : Document.rootLabelForWaiting(in: projectURL),
                     locked: locked)
             }
-            // **Edit Anyway would reuse the real ids** (recorded, not guessed,
-            // design part 7) — OFF until plan 2 (`editAnywayUsesTheCompanion`):
-            // a companion some device wrote beside the very render on disk
-            // names each paragraph's id, so the opening would be minted under
-            // the original's own ids. Looked up from the bytes read above — no
-            // second read; a hint checked against the file (tripwire 20),
-            // never truth — and checked again by Bootstrap against the bytes
-            // it reads. Off, or no companion naming these bytes: every id
-            // fresh, matched by words when the log arrives (not a counted
-            // fallback: no `IdentityFallback.Reason` is about a load). An
-            // ordinary bootstrap (a new or imported file) never asks.
-            let suppliedIds = editingAnyway && Self.editAnywayUsesTheCompanion
+            // **Edit Anyway reuses the real ids** (recorded, not guessed,
+            // design part 7; plan 2a Task 5): a companion some device wrote
+            // beside the very render on disk names each paragraph's id and
+            // its witness, so the opening is minted under the original's own
+            // ids, each vouched for (`Op.vouched`; the fold reads its words
+            // where the witness sorts, `VouchedWords`). Looked up from the
+            // bytes read above — no second read; a hint checked against the
+            // file (tripwire 20), never truth — and checked again by Bootstrap
+            // against the bytes it reads. No companion naming these bytes
+            // (missing, stale, another version, malformed): every id fresh,
+            // matched by words when the log arrives (not a counted fallback:
+            // no `IdentityFallback.Reason` is about a load). An ordinary
+            // bootstrap (a new or imported file) never asks.
+            let suppliedIds = editingAnyway
                 ? RenderIds.matching(
                     fileBytes: Data(storedBytes.utf8), paragraphCount: parsed.count,
                     projectRoot: projectURL, docId: docId)

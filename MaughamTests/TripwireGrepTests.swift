@@ -17316,8 +17316,9 @@ extension TripwireGrepTests {
     /// Every function under `dir` that renders the op log clean (a
     /// `MarkdownDisplayFilter.stripAnchors(` over a `materialize(`) AND
     /// writes a file (`.write(to:`, `coordinatedWrite(`, `performFileSave(`,
-    /// `scheduleFileSave(`) without both naming the render's ids
-    /// (`RenderIds.make(`) and writing them (`writeRenderIds(`), as
+    /// `scheduleFileSave(`) without naming the render's ids
+    /// (`RenderIds.make(`) with each id's witness read off the mirror
+    /// (`witness:` and `latestChange`) and writing them (`writeRenderIds(`), as
     /// `file: func`. Function-scoped, so a function that only compares a
     /// render with the disk (the load's divergence check, the external-change
     /// guard) is not a writer. Comment lines do not count.
@@ -17333,7 +17334,9 @@ extension TripwireGrepTests {
                 let renders = joined.contains("MarkdownDisplayFilter.stripAnchors(") && joined.contains("materialize(")
                 let writes = ["write(to:", "coordinatedWrite(", "performFileSave(", "scheduleFileSave("]
                     .contains { joined.contains($0) }
-                if renders, writes, !(joined.contains("RenderIds.make(") && joined.contains("writeRenderIds(")) {
+                let companion = ["RenderIds.make(", "witness:", "latestChange", "writeRenderIds("]
+                    .allSatisfy { joined.contains($0) }
+                if renders, writes, !companion {
                     offenders.append("\(url.lastPathComponent): \(name)")
                 }
             }
@@ -17376,7 +17379,7 @@ extension TripwireGrepTests {
     /// `Document.writeRenderIds`, counted over the Mac app, Core and the phone.
     func test_everyCleanRenderWrittenToDiskWritesItsCompanion() throws {
         XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: sourceDir), [],
-                       "a function writes the op log's clean render without RenderIds.make and writeRenderIds: write its companion")
+                       "a function writes the op log's clean render without RenderIds.make (witnessed by latestChange) and writeRenderIds: write its companion")
         let core = repoRoot.appendingPathComponent("Packages/MaughamCore/Sources", isDirectory: true)
         let phone = repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: core.path) && FileManager.default.fileExists(atPath: phone.path),
@@ -17388,7 +17391,8 @@ extension TripwireGrepTests {
     /// CONTROL for the census above: a planted writer of the clean render
     /// without a companion is caught, and so is one that makes the companion
     /// but whose `writeRenderIds(` call was deleted (a comment naming it does
-    /// not count); one with both, and a function that only compares a render
+    /// not count), and one whose companion names no witness off the mirror;
+    /// one with all of them, and a function that only compares a render
     /// with the disk, are not; planted door calls in a second directory are
     /// counted.
     func test_theCleanRenderCompanionCensusFiresOnAPlantedOffender() throws {
@@ -17405,14 +17409,28 @@ extension TripwireGrepTests {
             static func remembers(_ doc: Document, to url: URL) async throws {
                 let anchored = doc.materialize()
                 let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+                let latestChange = doc.latestChange
                 try Data(clean.utf8).write(to: url, options: .atomic)
-                await doc.writeRenderIds(RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true })
+                await doc.writeRenderIds(RenderIds.make(
+                    anchored: anchored, clean: clean, preservesHeldBlankLines: false,
+                    logged: { _ in true }, witness: { latestChange[$0] }))
+            }
+            static func witnessesNothing(_ doc: Document, to url: URL) async throws {
+                let anchored = doc.materialize()
+                let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+                try Data(clean.utf8).write(to: url, options: .atomic)
+                await doc.writeRenderIds(RenderIds.make(
+                    anchored: anchored, clean: clean, preservesHeldBlankLines: false,
+                    logged: { _ in true }, witness: { _ in nil }))
             }
             static func makesButNeverWrites(_ doc: Document, to url: URL) throws {
                 let anchored = doc.materialize()
                 let clean = MarkdownDisplayFilter.stripAnchors(anchored)
                 try Data(clean.utf8).write(to: url, options: .atomic)
-                let companion = RenderIds.make(anchored: anchored, clean: clean, preservesHeldBlankLines: false) { _ in true }
+                let latestChange = doc.latestChange
+                let companion = RenderIds.make(
+                    anchored: anchored, clean: clean, preservesHeldBlankLines: false,
+                    logged: { _ in true }, witness: { latestChange[$0] })
                 // await doc.writeRenderIds(companion)
                 _ = companion
             }
@@ -17425,7 +17443,7 @@ extension TripwireGrepTests {
         }
         """.write(to: dir.appendingPathComponent("Planted.swift"), atomically: true, encoding: .utf8)
         XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: dir),
-                       ["Planted.swift: forgets", "Planted.swift: makesButNeverWrites"])
+                       ["Planted.swift: forgets", "Planted.swift: makesButNeverWrites", "Planted.swift: witnessesNothing"])
         let second = TestTemp.root.appendingPathComponent("tripwire-render-ids-phone-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: second) }
@@ -17435,6 +17453,64 @@ extension TripwireGrepTests {
         XCTAssertEqual(try Self.renderIdsWriteSites(in: [dir, second]),
                        ["Planted.swift": 1, "PhonePlanted.swift": 1],
                        "the planted calls are counted, the comment is not")
+    }
+
+    // MARK: - A vouch is written by Bootstrap alone (recorded, not guessed, plan 2a Task 5)
+
+    /// Production lines naming the `vouched:` label (an argument or a
+    /// declaration), per file, over every directory in `dirs`. Comment lines
+    /// do not count.
+    private static func vouchedSites(in dirs: [URL]) throws -> [String: Int] {
+        var sites: [String: Int] = [:]
+        for dir in dirs {
+            guard let walker = SourceTreeCache.enumerator(at: dir) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let text = try SourceTreeCache.text(url)
+                guard text.contains("vouched:") else { continue }
+                for line in text.split(separator: "\n") {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    guard !trimmed.hasPrefix("//") else { continue }
+                    if trimmed.contains("vouched:") { sites[url.lastPathComponent, default: 0] += 1 }
+                }
+            }
+        }
+        return sites
+    }
+
+    /// **Tripwire: only `Bootstrap.run` vouches for an id.** A vouch tells
+    /// the fold that a re-minted id is the original's own and that its words
+    /// stand where the witness sorts (`VouchedWords`); it is earned only by a
+    /// render companion that names the very bytes the bootstrap read. A second
+    /// writer (a merge, a revert, MCP, the phone) would make the fold apply
+    /// words no companion vouched for: a stale snapshot over newer words,
+    /// silently. `Op.swift` declares and carries the field; `Bootstrap.swift`
+    /// is the one place it is set, counted over the Mac app, Core and the phone.
+    func test_aVouchIsWrittenByBootstrapAlone() throws {
+        let core = repoRoot.appendingPathComponent("Packages/MaughamCore/Sources", isDirectory: true)
+        let phone = repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: core.path) && FileManager.default.fileExists(atPath: phone.path),
+                      "premise: the census walks Core and the phone")
+        XCTAssertEqual(try Self.vouchedSites(in: [sourceDir, core, phone]), ["Op.swift": 5, "Bootstrap.swift": 4],
+                       "a vouch is set only in Bootstrap.run (Op.swift declares and carries it)")
+    }
+
+    /// CONTROL for the census above: a planted second writer is counted, in
+    /// either directory; a comment naming the label is not.
+    func test_theVouchCensusFiresOnAPlantedOffender() throws {
+        let dir = TestTemp.root.appendingPathComponent("tripwire-vouched-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try """
+        // A comment naming vouched: is not a writer.
+        func revert(_ op: Op, _ v: [Op.Vouch]) -> Op { op.markedStepTwo(created: [], vouched: v) }
+        """.write(to: dir.appendingPathComponent("Planted.swift"), atomically: true, encoding: .utf8)
+        let second = TestTemp.root.appendingPathComponent("tripwire-vouched-phone-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: second) }
+        try "func p(_ op: Op) -> Op { op.with(vouched: .some([])) }"
+            .write(to: second.appendingPathComponent("PhonePlanted.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try Self.vouchedSites(in: [dir]), ["Planted.swift": 1], "the planted call, not the comment")
+        XCTAssertEqual(try Self.vouchedSites(in: [dir, second]), ["Planted.swift": 1, "PhonePlanted.swift": 1])
     }
 
 }

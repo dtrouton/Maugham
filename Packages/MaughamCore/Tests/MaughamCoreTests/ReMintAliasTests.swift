@@ -435,10 +435,10 @@ final class ReMintAliasTests: XCTestCase {
     /// anchor whose newer words the original's history does not yet hold
     /// (the line that wrote "Alpha, more." has not arrived) is still the
     /// original's own, its words not applied. This is the fold's rule as
-    /// released, kept: it is why Edit Anyway may not reuse a render
-    /// companion's ids (`Document.editAnywayUsesTheCompanion`) until a re-mint
-    /// can tell a companion's ids from a released reused anchor (the test
-    /// above: applying them would put a stale snapshot over newer words).
+    /// released, kept: Edit Anyway reuses a render companion's ids only with
+    /// a vouch (plan 2a Task 5, the "Vouched ids" pins below), so a re-mint
+    /// tells them from a released reused anchor (the test above: applying an
+    /// unvouched anchor's words would put a stale snapshot over newer words).
     func test_aReusedAnchorAheadOfTheArrivedHistoryIsNotApplied() {
         let ops = [original(),
                    line(2, .bootstrap, device: "mac-b",
@@ -1252,5 +1252,241 @@ final class ReMintAliasTests: XCTestCase {
 private extension Deriver.DerivedState {
     func withLatestChange(_ l: [String: String]) -> Deriver.DerivedState {
         Deriver.DerivedState(paragraphs: paragraphs, sequence: sequence, latestChange: l)
+    }
+}
+
+// MARK: - Vouched ids (recorded, not guessed, plan 2a Task 5)
+
+/// Edit Anyway's re-mint reuses a render companion's ids and VOUCHES for
+/// each (`Op.vouched`): the id is the original's own, and its words are the
+/// words the witness line (the renderer's `latestChange`) gave it. The fold
+/// reads a vouched id's words as if its witness line had arrived, at the
+/// witness's place in the sorted log: so a partial delivery shows the words
+/// the writer was looking at, never older ones; the whole history arriving
+/// changes nothing visible; a newer line arriving out of order wins. A
+/// reused anchor with no vouch (every released build's) keeps today's rule
+/// (`test_aReusedAnchorNeverAppliesTheSnapshotsWords`,
+/// `test_aReusedAnchorAheadOfTheArrivedHistoryIsNotApplied`, untouched).
+extension ReMintAliasTests {
+
+    /// A's step-2 bootstrap at `u(1)`: aaaa "Alpha." bbbb "Bravo." cccc "Charlie.".
+    private func aBootstrap() -> Op { original() }
+
+    /// A told typing line on `aaaa` from `prior` to `next`.
+    private func aTypes(_ n: Int, _ prior: String, _ next: String, device: String = "mac-a",
+                        id: String = "aaaa") -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: device, session: "s", kind: .typingBurst,
+           changes: [Op.ParagraphChange(paragraphId: id, prior: prior, next: next)],
+           orderRule: Op.currentOrderRule)
+    }
+
+    /// E's Edit Anyway: a rule-5 bootstrap over `texts` (aaaa, bbbb, cccc),
+    /// every id reused from the companion and vouched for with `witnesses`
+    /// (nil: the line carries no vouch for it, as every released build's).
+    private func editAnyway(_ n: Int, _ texts: [String], witnesses: [Int?], device: String = "mac-e",
+                            ids: [String] = ["aaaa", "bbbb", "cccc"]) -> Op {
+        let vouched = zip(ids, witnesses).compactMap { id, w in w.map { Op.Vouch(paragraphId: id, witness: u($0)) } }
+        return Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+                  device: device, session: "s", kind: .bootstrap,
+                  changes: zip(ids, texts).map { Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
+                  sequence: ids, orderRule: Op.currentOrderRule, created: ids,
+                  vouched: vouched.isEmpty ? nil : vouched)
+    }
+
+    /// Every order of `ops` (the derive sorts; the fold must not care).
+    private func everyOrder(_ ops: [Op]) -> [[Op]] {
+        guard ops.count > 1 else { return [ops] }
+        return ops.indices.flatMap { i -> [[Op]] in
+            var rest = ops
+            let first = rest.remove(at: i)
+            return everyOrder(rest).map { [first] + $0 }
+        }
+    }
+
+    private func assertPage(_ ops: [Op], _ page: [String], replaced: [String] = [], _ what: String,
+                            file: StaticString = #filePath, line: UInt = #line) {
+        // One failure per call is enough to read: the derive sorts, so every
+        // order answers alike or the first that differs says so.
+        for order in everyOrder(ops) {
+            for derive in both {
+                let s = derive(order)
+                let got = (render(s), s.unmatchedCopies.map(\.paragraphId), s.replaced.map(\.replacedText))
+                guard got.0 != page || !got.1.isEmpty || got.2 != replaced else { continue }
+                XCTAssertEqual(got.0, page, "\(what) (order \(order.map { $0.opId.suffix(2) }))", file: file, line: line)
+                XCTAssertEqual(got.1, [], "\(what): a vouched id is the original's own, never a copy",
+                               file: file, line: line)
+                XCTAssertEqual(got.2, replaced, "\(what): the replaced versions", file: file, line: line)
+                return
+            }
+        }
+    }
+
+    /// The whole-branch review's I1 sketch: A's history reaches E without the
+    /// line that wrote "Alpha, more." (the companion's witness). E's page
+    /// keeps the words it showed.
+    func test_aVouchedIdShowsItsWordsWhileItsWitnessIsMissing() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        assertPage([aBootstrap(), e], ["Alpha, more.", "Bravo.", "Charlie."], "the witness missing")
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), e]).latestChange["aaaa"], u(3),
+                       "the line holding the words on this device is the re-mint")
+        assertPage([e], ["Alpha, more.", "Bravo.", "Charlie."], "nothing of A's history handed")
+    }
+
+    /// The witness arrives: the vouch steps aside and the root's own history
+    /// decides, which shows the same words.
+    func test_aVouchedIdDefersToItsWitnessOnceHanded() {
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        assertPage([aBootstrap(), w, e], ["Alpha, more.", "Bravo.", "Charlie."], "the whole history")
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), w, e]).latestChange["aaaa"], u(2))
+        assertPage([w, e], ["Alpha, more.", "Bravo.", "Charlie."], "the witness without the root's creation")
+    }
+
+    /// A's segment holding the witness has not arrived; A's NEWER segment
+    /// has. The newer words win, whether the newer line sorts before or
+    /// after E's re-mint, and no version is said replaced (its writer had
+    /// the vouched words in front of it).
+    func test_aVouchedIdNeverStandsOverANewerLine() {
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        for (what, newer) in [("before the re-mint", aTypes(3, "Alpha, more.", "Alpha, newest.")),
+                              ("after the re-mint", aTypes(7, "Alpha, more.", "Alpha, newest."))] {
+            assertPage([aBootstrap(), newer, e], ["Alpha, newest.", "Bravo.", "Charlie."], "newer line \(what)")
+            assertPage([aBootstrap(), aTypes(2, "Alpha.", "Alpha, more."), newer, e],
+                       ["Alpha, newest.", "Bravo.", "Charlie."], "newer line \(what), whole")
+        }
+    }
+
+    /// The released rule, beside it: a rule-5 bootstrap that reuses an id
+    /// without a vouch (Bootstrap's seed path; the phone and Bootstrap stamp
+    /// rule 5 with no record) never applies its words.
+    func test_anUnvouchedReusedAnchorIsUnchanged() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo, other.", "Charlie."], witnesses: [nil, nil, nil])
+        XCTAssertNil(e.vouched, "premise: no record")
+        assertPage([aBootstrap(), e], ["Alpha.", "Bravo.", "Charlie."], "no vouch: the original's words")
+        assertPage([aBootstrap(), aTypes(2, "Bravo.", "Bravo, newer.", id: "bbbb"), e],
+                   ["Alpha.", "Bravo, newer.", "Charlie."], "no vouch: never over newer words")
+    }
+
+    /// E types in a vouched paragraph before A's history arrives (its prior
+    /// is the vouched words). It stands, unnoted, while the witness is
+    /// missing and once it lands; a newer line of A's that E never saw is
+    /// said replaced by E's typing, in either place.
+    func test_typingInAVouchedParagraphBeforeTheHistory() {
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let t = aTypes(6, "Alpha, more.", "Alpha, more, typed on E.", device: "mac-e")
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let typed = ["Alpha, more, typed on E.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), e, t], typed, "the witness missing")
+        assertPage([aBootstrap(), w, e, t], typed, "the witness handed")
+        assertPage([e, t], typed, "nothing of A's")
+        let newer = aTypes(3, "Alpha, more.", "Alpha, newest.")
+        assertPage([aBootstrap(), newer, e, t], typed, replaced: ["Alpha, newest."], "A's unseen newer line, witness missing")
+        assertPage([aBootstrap(), w, newer, e, t], typed, replaced: ["Alpha, newest."], "A's unseen newer line, whole")
+        let later = aTypes(7, "Alpha, more.", "Alpha, later.")
+        assertPage([aBootstrap(), e, t, later], ["Alpha, later.", "Bravo.", "Charlie."],
+                   replaced: ["Alpha, more, typed on E."], "A's later line, unseen by E's typing, witness missing")
+        assertPage([aBootstrap(), w, e, t, later], ["Alpha, later.", "Bravo.", "Charlie."],
+                   replaced: ["Alpha, more, typed on E."], "the same, whole")
+    }
+
+    /// A paragraph A added after its bootstrap (its creating line, the
+    /// witness, has not arrived) and that repeats another's words (`CUT
+    /// TO:`): E's vouch keeps it the original's own, never a copy aligned
+    /// onto the look-alike (one `CUT TO:` would leave the page) nor said
+    /// "may appear twice"; when the line arrives nothing changes.
+    func test_aVouchedIdWhoseCreationHasNotArrived() {
+        let a = line(1, .bootstrap, changes: [("aaaa", "Alpha."), ("cccc", "CUT TO:")],
+                     seq: ["aaaa", "cccc"], created: ["aaaa", "cccc"], rule: Op.currentOrderRule)
+        let added = Op(opId: u(2), docId: "d_test", at: Date(timeIntervalSince1970: 2), device: "mac-a",
+                       session: "s", kind: .typingBurst,
+                       changes: [Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "CUT TO:")],
+                       sequence: ["aaaa", "dddd", "cccc"], orderRule: Op.currentOrderRule, created: ["dddd"])
+        let e = editAnyway(3, ["Alpha.", "CUT TO:", "CUT TO:"], witnesses: [1, 2, 1],
+                           ids: ["aaaa", "dddd", "cccc"])
+        assertPage([a, e], ["Alpha.", "CUT TO:", "CUT TO:"], "the creating line missing")
+        assertPage([a, added, e], ["Alpha.", "CUT TO:", "CUT TO:"], "whole")
+        for history in [[a, e], [a, added, e]] {
+            XCTAssertEqual(Deriver.derive(ops: history).sequence, ["aaaa", "dddd", "cccc"], "in the copy's place")
+        }
+    }
+
+    /// The witness is itself a re-mint: F used E's companion, whose witness
+    /// for aaaa is E's re-mint (the line holding the words on E).
+    func test_aWitnessThatIsItselfAReMint() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let f = editAnyway(4, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [3, 1, 1], device: "mac-f")
+        let page = ["Alpha, more.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), f], page, "E's re-mint not handed")
+        assertPage([aBootstrap(), e, f], page, "E's re-mint handed, A's witness not")
+        assertPage([aBootstrap(), aTypes(2, "Alpha.", "Alpha, more."), e, f], page, "whole")
+    }
+
+    /// Two Macs' Edit Anyways vouch one id from two renders: the newer
+    /// witness's words stand, whichever re-mint sorts first.
+    func test_oneIdVouchedByTwoEditAnyways() {
+        let w1 = aTypes(2, "Alpha.", "Alpha, more.")
+        let w2 = aTypes(3, "Alpha, more.", "Alpha, most.")
+        let e = editAnyway(6, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let f = editAnyway(5, ["Alpha, most.", "Bravo.", "Charlie."], witnesses: [3, 1, 1], device: "mac-f")
+        let page = ["Alpha, most.", "Bravo.", "Charlie."]
+        for history in [[aBootstrap(), e, f], [aBootstrap(), w1, e, f], [aBootstrap(), w2, e, f],
+                        [aBootstrap(), w1, w2, e, f], [e, f]] {
+            assertPage(history, page, "witnesses handed: \(history.map(\.opId))")
+        }
+    }
+
+    /// The arrived history removed, joined or split the vouched paragraph
+    /// after the witness: the partial delivery shows what the whole does.
+    func test_aVouchedIdsRootRemovedJoinedOrSplitAfterItsWitness() {
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let removal = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                         session: "s", kind: .typingBurst, changes: [], sequence: ["bbbb", "cccc"],
+                         removed: [Op.Removal(paragraphId: "aaaa", witness: u(2))], orderRule: Op.currentOrderRule)
+        assertPage([aBootstrap(), removal, e], ["Bravo.", "Charlie."], "removed, witness missing")
+        assertPage([aBootstrap(), w, removal, e], ["Bravo.", "Charlie."], "removed, whole")
+        let join = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                      session: "s", kind: .typingBurst,
+                      changes: [Op.ParagraphChange(paragraphId: "bbbb", prior: "Bravo.", next: "Alpha, more. Bravo.")],
+                      sequence: ["bbbb", "cccc"],
+                      removed: [Op.Removal(paragraphId: "aaaa", witness: u(2), into: "bbbb")],
+                      orderRule: Op.currentOrderRule)
+        assertPage([aBootstrap(), join, e], ["Alpha, more. Bravo.", "Charlie."], "joined, witness missing")
+        assertPage([aBootstrap(), w, join, e], ["Alpha, more. Bravo.", "Charlie."], "joined, whole")
+        let split = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                       session: "s", kind: .typingBurst,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha, more.", next: "Alpha,"),
+                                 Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "more.")],
+                       sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                       created: ["dddd"], splits: [Op.SplitRecord(from: "aaaa", into: "dddd")])
+        assertPage([aBootstrap(), split, e], ["Alpha,", "more.", "Bravo.", "Charlie."], "split, witness missing")
+        assertPage([aBootstrap(), w, split, e], ["Alpha,", "more.", "Bravo.", "Charlie."], "split, whole")
+    }
+
+    /// A revert or restore of the root sorting after the witness: its words
+    /// stand, partial or whole.
+    func test_aRestoreOfTheRootAfterTheWitness() {
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let revert = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                        session: "s", kind: .checkpointRestore,
+                        changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha, more.", next: "Alpha.")],
+                        sequence: ["aaaa", "bbbb", "cccc"], orderRule: Op.currentOrderRule, restored: ["aaaa"])
+        assertPage([aBootstrap(), revert, e], ["Alpha.", "Bravo.", "Charlie."], "reverted, witness missing")
+        assertPage([aBootstrap(), w, revert, e], ["Alpha.", "Bravo.", "Charlie."], "reverted, whole")
+    }
+
+    /// Clock skew: the witness sorts AFTER E's re-mint. The vouch then reads
+    /// at the re-mint's own place; an older line of A's sorting between them
+    /// cannot put its words over the vouched ones unsaid.
+    func test_aWitnessSortingAfterTheReMint() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [6, 1, 1])
+        let w = aTypes(6, "Alpha, less.", "Alpha, more.")
+        let older = aTypes(4, "Alpha.", "Alpha, less.")
+        assertPage([aBootstrap(), e], ["Alpha, more.", "Bravo.", "Charlie."], "witness missing")
+        assertPage([aBootstrap(), older, w, e], ["Alpha, more.", "Bravo.", "Charlie."], "whole")
+        assertPage([aBootstrap(), older, e], ["Alpha, less.", "Bravo.", "Charlie."], replaced: ["Alpha, more."],
+                   "an older line between them: shown, the vouched words held beside it")
     }
 }

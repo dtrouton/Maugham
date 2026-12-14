@@ -8,8 +8,8 @@ import Foundation
 /// original by words — which raises "This paragraph may appear twice." for
 /// look-alike lines it cannot pair. This file names, in order, the id each
 /// paragraph of one exact render had, so Edit Anyway on such a Mac can mint
-/// the opening with the original's own ids (`Bootstrap.run(suppliedIds:)`):
-/// each one "named before" in the real log, which `ReMintPlan` reads as the
+/// the opening with the original's own ids (`Bootstrap.run(suppliedIds:)`),
+/// each vouched for (`Op.vouched`), which `ReMintPlan` reads as the
 /// original's own, so nothing needs matching.
 ///
 /// **A hint, never truth.** It is used only where its `fingerprint` (SHA-256
@@ -19,13 +19,15 @@ import Foundation
 /// device behaves as before. The op log's format is unchanged.
 ///
 /// **Which ids it names.** An entry is an id only where the device's log
-/// already holds that paragraph's words as rendered (`make`'s `logged`): a
-/// line written before the render, so it sorts before any open of the file
-/// (and is "named before" there), and the copy's words, which `ReMintPlan`
-/// never applies under a reused id, are words the log already has. A
-/// paragraph whose words are still in the pending buffer, or that is new
-/// since the last burst, is `nil`, and the open mints a fresh id for it alone:
-/// today's matching, for that paragraph only.
+/// already holds that paragraph's words as rendered (`make`'s `logged`) and
+/// the device knows the line that wrote them (`witness`: its
+/// `latestChange`). The open vouches for each id it takes with that witness
+/// (`Op.vouched`), and the fold reads the vouched words as if the witness
+/// had arrived, at its place in the log: older words never stand over them,
+/// and a newer line still wins (`VouchedWords`). A paragraph whose words are
+/// still in the pending buffer, that is new since the last burst, or whose
+/// witness the device does not know is `nil`, and the open mints a fresh id
+/// for it alone: today's matching, for that paragraph only.
 ///
 /// **One per device** (tripwire 17): `<folder>/<docId>.<slug>.json`, written
 /// by that device's own autosave only. Every device's file is read. Keyed by
@@ -41,8 +43,9 @@ import Foundation
 /// read by a merge, a flush or `applyExternalText`.
 public struct RenderIds: Codable, Equatable, Sendable {
     /// Bumped only if an entry's meaning changes; a file of another version
-    /// is ignored.
-    public static let currentVersion = 1
+    /// is ignored. 2: each named id carries its witness (plan 2a Task 5); a
+    /// version-1 file, which names none, is never used.
+    public static let currentVersion = 2
 
     /// The folder every companion lives in, project-relative. Spelled here only.
     public static let folder = ".maugham/render-ids"
@@ -51,13 +54,27 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// One entry per paragraph of the render, in order: the paragraph's id,
     /// or nil where the log did not yet hold its words (see the type's doc).
     public var ids: [String?]
+    /// One per entry: the opId of the line whose words the render shows for
+    /// that id (the device's `latestChange`); nil exactly where `ids` is.
+    public var witnesses: [String?]
     /// SHA-256 of the render's bytes, lowercase hex.
     public var fingerprint: String
 
-    public init(ids: [String?], fingerprint: String, version: Int = RenderIds.currentVersion) {
+    public init(ids: [String?], witnesses: [String?], fingerprint: String,
+                version: Int = RenderIds.currentVersion) {
         self.version = version
         self.ids = ids
+        self.witnesses = witnesses
         self.fingerprint = fingerprint
+    }
+
+    /// Each named entry as the vouch an open writes for it (`Op.vouched`),
+    /// in order.
+    public var vouches: [Op.Vouch] {
+        zip(ids, witnesses).compactMap { id, witness in
+            guard let id, let witness else { return nil }
+            return Op.Vouch(paragraphId: id, witness: witness)
+        }
     }
 
     /// SHA-256 of `bytes`, as 64 lowercase hex digits.
@@ -76,11 +93,12 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// one at its index: so entry `i` names the paragraph an open of `clean`
     /// calls `i`. (A paragraph holding a blank line splits, and one that is
     /// only a task anchor vanishes; either is refused.)
-    /// `logged(id)` says the log already holds that paragraph's words; other
-    /// entries are nil, and a render with no id to name gives nil.
+    /// `logged(id)` says the log already holds that paragraph's words, and
+    /// `witness(id)` names the line that wrote them; an entry lacking either
+    /// is nil, and a render with no id to name gives nil.
     public static func make(
         anchored: String, clean: String, preservesHeldBlankLines: Bool,
-        logged: (String) -> Bool
+        logged: (String) -> Bool, witness: (String) -> String?
     ) -> RenderIds? {
         let read = ParagraphParser.parse(anchored, preservesHeldBlankLines: preservesHeldBlankLines)
         var seen: Set<String> = []
@@ -100,9 +118,15 @@ public struct RenderIds: Codable, Equatable, Sendable {
             != Deriver.visibleText(anchoredParagraph.text) {
             return nil
         }
-        let entries: [String?] = ids.map { logged($0) ? $0 : nil }
+        var entries: [String?] = []
+        var witnesses: [String?] = []
+        for id in ids {
+            let w = logged(id) ? witness(id).flatMap { $0.isEmpty ? nil : $0 } : nil
+            entries.append(w == nil ? nil : id)
+            witnesses.append(w)
+        }
         guard entries.contains(where: { $0 != nil }) else { return nil }
-        return RenderIds(ids: entries, fingerprint: fingerprint(of: Data(clean.utf8)))
+        return RenderIds(ids: entries, witnesses: witnesses, fingerprint: fingerprint(of: Data(clean.utf8)))
     }
 
     /// Where `device`'s companion for `docId` lives. The doc id comes from
@@ -143,11 +167,16 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// Whether this companion may name the paragraphs of `fileBytes`, split
     /// into `paragraphCount` paragraphs: this version, the bytes' own
     /// fingerprint, one entry per paragraph, at least one id, every id of an
-    /// id's shape and none twice. All or nothing: a companion failing any of
-    /// these is not used at all.
+    /// id's shape and none twice, and a non-empty witness exactly where an id
+    /// is named. All or nothing: a companion failing any of these is not used
+    /// at all.
     public func names(fileBytes: Data, paragraphCount: Int) -> Bool {
         guard version == Self.currentVersion, paragraphCount > 0, ids.count == paragraphCount,
+              witnesses.count == paragraphCount,
               fingerprint == Self.fingerprint(of: fileBytes) else { return false }
+        for (id, witness) in zip(ids, witnesses) where (id == nil) != (witness == nil) || witness == "" {
+            return false
+        }
         let named = ids.compactMap { $0 }
         return !named.isEmpty && named.allSatisfy(ParagraphID.isWellFormed)
             && Set(named).count == named.count
@@ -162,8 +191,12 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// which is the paragraph's own cannot be told here — the entry is nil
     /// and that paragraph is minted fresh. No device's file wins over
     /// another's, so the answer does not depend on the order files arrived
-    /// in. The result is checked again as a whole (an id named at two
-    /// places after the combining is refused: nil).
+    /// in. Where they name it alike under different witnesses (each device's
+    /// log held those words, written by different lines), the newest witness
+    /// by opId is kept: the vouch then reads the words at the latest place
+    /// they were written, so a line between the two witnesses (words since
+    /// typed back) cannot stand over them. The result is checked again as a
+    /// whole (an id named at two places after the combining is refused: nil).
     ///
     /// **Why entry by entry** (Task 9 review M4; kept by ruling): each named
     /// id is one its device's log held with exactly those words, so any
@@ -189,30 +222,36 @@ public struct RenderIds: Codable, Equatable, Sendable {
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
         else { return nil }
         let candidates = names.filter { $0.hasPrefix("\(fileId).") && $0.hasSuffix(".json") }.sorted()
-        var lists: [[String?]] = []
+        var lists: [RenderIds] = []
         for name in candidates {
             guard let url = try? SafeRelativePath.resolveFile(named: name, in: folder, under: projectRoot),
-                  let data = try? Data(contentsOf: url), // adr-0018-ok: a render-ids companion's JSON (ids and a fingerprint), never manuscript text
+                  let data = try? Data(contentsOf: url), // adr-0018-ok: a render-ids companion's JSON (ids, witnesses and a fingerprint), never manuscript text
                   let companion = try? JSONDecoder().decode(RenderIds.self, from: data),
                   companion.names(fileBytes: fileBytes, paragraphCount: paragraphCount)
             else { continue }
-            lists.append(companion.ids)
+            lists.append(companion)
         }
         guard let first = lists.first else { return nil }
-        var combined = first
+        var combined = first.ids
+        var witnesses = first.witnesses
         var disputed: Set<Int> = []
         for list in lists.dropFirst() {
             for i in combined.indices where !disputed.contains(i) {
-                switch (combined[i], list[i]) {
-                case (nil, let other): combined[i] = other
+                switch (combined[i], list.ids[i]) {
+                case (nil, let other?):
+                    combined[i] = other
+                    witnesses[i] = list.witnesses[i]
                 case (let mine?, let other?) where mine != other:
                     combined[i] = nil
+                    witnesses[i] = nil
                     disputed.insert(i)
+                case (_?, _?):
+                    if let theirs = list.witnesses[i], theirs > (witnesses[i] ?? "") { witnesses[i] = theirs }
                 default: break
                 }
             }
         }
-        let result = RenderIds(ids: combined, fingerprint: fingerprint(of: fileBytes))
+        let result = RenderIds(ids: combined, witnesses: witnesses, fingerprint: fingerprint(of: fileBytes))
         return result.names(fileBytes: fileBytes, paragraphCount: paragraphCount) ? result : nil
     }
 }
