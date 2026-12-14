@@ -24,7 +24,7 @@ Every file in `Maugham/OpLog/` appears once.
 - `FigureRender.swift` — a table's `figures/<name>.csv`: computed values, written through `coordinatedWrite`, never read.
 
 ### Typing, echo, recovery
-- `PendingBuffer.swift` — the burst buffer mirrored to the pending file (`{ basis?, changes, returned?, seen?, sequence, taken?, witnesses? }`).
+- `PendingBuffer.swift` — the burst buffer mirrored to the pending file (its shape: the header doc).
 - `BurstScheduler.swift` — closes a burst on idle or on maximum age.
 - `EchoState.swift` — the bytes landed and in flight; private init; factories `initialLoad`, `afterWrite`; moves `writing`, `writeFailed`.
 - `RecoveryCause.swift` — why a load refused, for the recovery ladder.

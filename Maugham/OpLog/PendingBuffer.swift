@@ -22,7 +22,7 @@ import MaughamCore
 /// are abandoned by design — the buffer is ephemeral crash-recovery state (real
 /// edits already hit the op log at each burst boundary), so no migration.
 ///
-/// The on-disk payload is a single JSON object `{ basis?, changes, returned?, seen?, sequence, taken?, witnesses?, writtenAt? }`
+/// The on-disk payload is a single JSON object `{ arranged?, basis?, changes, joins?, returned?, seen?, sequence, splits?, taken?, witnesses?, writtenAt? }`
 /// (`writtenAt`, this device's wall-clock ms at the write, #152 I1 ruling)
 /// (ADR 0019; `basis` added Issue 2b, 2026-07-01): the durable paragraph order
 /// travels WITH the un-bursted changes, so a hard-crash mid-reorder recovers from
@@ -93,12 +93,19 @@ public final class PendingBuffer {
         public let seen: SeenLines?
         public let orderTakenIn: [String]?
         public let witnesses: [String: String]?
+        /// The order the writer's unwritten order was arranged from, where it
+        /// is not `orderTakenIn` (`Document._arrangedFromOverride`: a merge
+        /// kept the writer's own rearrangement; empty: none stood). Nil: it
+        /// is `orderTakenIn`.
+        public let arrangedFrom: [String]?
 
-        public init(basis: String?, seen: SeenLines?, orderTakenIn: [String]?, witnesses: [String: String]?) {
+        public init(basis: String?, seen: SeenLines?, orderTakenIn: [String]?, witnesses: [String: String]?,
+                    arrangedFrom: [String]? = nil) {
             self.basis = basis
             self.seen = seen
             self.orderTakenIn = orderTakenIn
             self.witnesses = witnesses
+            self.arrangedFrom = arrangedFrom
         }
 
         public static let unrecorded = Stamp(basis: nil, seen: nil, orderTakenIn: nil, witnesses: nil)
@@ -112,7 +119,17 @@ public final class PendingBuffer {
         seenLines = stamp.seen
         takenIn = stamp.orderTakenIn
         takenWitnesses = stamp.witnesses
+        arrangedOverride = stamp.arrangedFrom
     }
+
+    /// The order the file's order was arranged from where it is not `taken`
+    /// (`Stamp.arrangedFrom`); nil: `taken` is. Lifecycle `takenIn`'s.
+    private var arrangedOverride: [String]?
+
+    /// What the crash recovery's order line was arranged from, as the file
+    /// recorded it: `arrangedFrom` where the stamp named one, else `taken`
+    /// (nil for a file from before the fields).
+    public var arrangedFrom: [String]? { arrangedOverride ?? takenIn }
 
     /// **The log's order as the Document last took it in, when it stamped
     /// `seq`** (`Document.orderTakenIn`; fix round 2, M2), and for each
@@ -271,6 +288,15 @@ public final class PendingBuffer {
             var once: Set<String> = []
             takenIn = taken.map { readAs[$0] ?? $0 }.filter { once.insert($0).inserted }
         }
+        if let arranged = arrangedOverride {
+            var once: Set<String> = []
+            arrangedOverride = arranged.map { readAs[$0] ?? $0 }.filter { once.insert($0).inserted }
+        }
+        // Joins and splits name paragraphs as the order does (Task 6).
+        joins = Dictionary(joins.map { (readAs[$0.key] ?? $0.key, readAs[$0.value] ?? $0.value) },
+                           uniquingKeysWith: { first, _ in first }).filter { $0.key != $0.value }
+        splits = Dictionary(splits.map { (readAs[$0.key] ?? $0.key, readAs[$0.value] ?? $0.value) },
+                            uniquingKeysWith: { first, _ in first }).filter { $0.key != $0.value }
         // A return follows its paragraph onto the original, as the order
         // does (fix round 1, M2): spent under the copy's id, the original's
         // words went out with no `restored`, and the removal its copy's
@@ -332,6 +358,91 @@ public final class PendingBuffer {
         returned[id] = returnSerial
     }
 
+    /// **Joined and split, not yet written** (plan 2a Task 6): each paragraph
+    /// a join the identity door chose took off the page → the paragraph its
+    /// words went into (`joins`, absorbed → survivor), and each new paragraph
+    /// a split the door chose cut off another → that paragraph (`splits`,
+    /// half → from).
+    ///
+    /// - Created by `Document.setFullText` from a chosen delivery's outcome
+    ///   (`ParagraphEditIdentity.Outcome.absorbed`/`.split`); a delivery
+    ///   that fell back records neither, and a counted fallback drops both
+    ///   maps (`dropJoinsAndSplits`: which paragraph is which was guessed, so
+    ///   no earlier record about it is kept). A half joined back into the
+    ///   paragraph it was cut from before any line wrote it cancels both
+    ///   (`recordJoin`): Return then Backspace leaves no record.
+    /// - Ended by the burst that writes them: `emitBurst` reads both maps with
+    ///   the snapshot (`joinMarks`, `splitMarks`), hands them to the line
+    ///   (`Document.removals` writes a join as its removal's `into`,
+    ///   `Document.recordedLine` a split beside the half's `created`), and
+    ///   after the append lands spends exactly the entries it read
+    ///   (`forgetJoins`, `forgetSplits`); one recorded during the append is
+    ///   the next burst's.
+    /// - Dropped when the absorbed paragraph comes back (`dropJoin`, from
+    ///   `Document.returnParagraph`: a `.returned` slot, a restore). A join
+    ///   whose survivor left the page before the flush is written as a plain
+    ///   removal (the door follows `joins` only to a paragraph the line keeps).
+    /// - A merge's `rebase` leaves them; its `rename` reads their ids through
+    ///   the copies, as it reads the order. `applyExternalText` does not reach
+    ///   here.
+    /// - A crash: `flushToDisk` writes them (`DiskState.joins`, `.splits`), so
+    ///   the recovery burst writes them (`Document.load`); a file from before
+    ///   the fields loads none. `clear` and `clearInMemoryOnly` drop them.
+    private var joins: [String: String] = [:]
+    private var splits: [String: String] = [:]
+
+    /// A join the door chose: `absorbed`'s words now stand in `survivor`.
+    /// Where `absorbed` is a half not yet written and `survivor` the paragraph
+    /// it was cut from, the split is undone: both are dropped.
+    public func recordJoin(absorbed: String, into survivor: String) {
+        guard absorbed != survivor else { return }
+        if splits[absorbed] == survivor {
+            // Undone before any line said it: what pointed at the half points
+            // at the paragraph its words went back into.
+            splits[absorbed] = nil
+            joins[absorbed] = nil
+            for (id, into) in joins where into == absorbed { joins[id] = survivor }
+            for (half, from) in splits where from == absorbed { splits[half] = survivor }
+            return
+        }
+        joins[absorbed] = survivor
+    }
+
+    /// A split the door chose: `half` is new and holds words of `from`.
+    public func recordSplit(half: String, from: String) {
+        guard half != from else { return }
+        splits[half] = from
+    }
+
+    /// `id` is back on the page: a join of it is no longer the writer's.
+    public func dropJoin(absorbed id: String) {
+        joins[id] = nil
+    }
+
+    /// Which paragraph is which was guessed (a counted fallback): no record
+    /// made before it is kept.
+    public func dropJoinsAndSplits() {
+        joins.removeAll()
+        splits.removeAll()
+    }
+
+    /// The joins as they stand (absorbed → survivor), for a burst to read
+    /// beside `snapshot()` and hand back to `forgetJoins` once it has landed.
+    public func joinMarks() -> [String: String] { joins }
+
+    /// The splits as they stand (half → from); see `joinMarks`.
+    public func splitMarks() -> [String: String] { splits }
+
+    /// Spends the joins a landed burst read, and none changed since.
+    public func forgetJoins(_ read: [String: String]) {
+        for (id, survivor) in read where joins[id] == survivor { joins[id] = nil }
+    }
+
+    /// Spends the splits a landed burst read, and none changed since.
+    public func forgetSplits(_ read: [String: String]) {
+        for (half, from) in read where splits[half] == from { splits[half] = nil }
+    }
+
     /// The paragraphs marked returned and not yet written.
     public var returnedIds: Set<String> { Set(returned.keys) }
 
@@ -371,6 +482,14 @@ public final class PendingBuffer {
         /// from before the fields.
         let taken: [String]?
         let witnesses: [String: String]?
+        /// The order the file's order was arranged from where it is not
+        /// `taken` (`arrangedOverride`); nil in a file from before the field
+        /// and wherever it is `taken`.
+        let arranged: [String]?
+        /// The joins and splits not yet written (`joins`, `splits`), omitted
+        /// when there are none; nil in a file from before the fields.
+        let joins: [String: String]?
+        let splits: [String: String]?
     }
 
     /// When the file this instance last read was written (`DiskState
@@ -413,7 +532,9 @@ public final class PendingBuffer {
             writtenAt: writtenAt.map(Self.millis) ?? writtenAtNowMillis(),
             returned: returned.isEmpty ? nil : returned.keys.sorted(),
             seen: seenLines, taken: takenIn,
-            witnesses: (takenWitnesses?.isEmpty ?? true) ? nil : takenWitnesses)
+            witnesses: (takenWitnesses?.isEmpty ?? true) ? nil : takenWitnesses,
+            arranged: arrangedOverride,
+            joins: joins.isEmpty ? nil : joins, splits: splits.isEmpty ? nil : splits)
         let bytes = try enc.encode(state)
         try bytes.write(to: url, options: .atomic)
         lastKnownBytes = bytes
@@ -485,7 +606,10 @@ public final class PendingBuffer {
         seenLines = state.seen
         takenIn = state.taken
         takenWitnesses = state.witnesses
+        arrangedOverride = state.arranged
         writtenAtMillis = state.writtenAt
+        joins = state.joins ?? [:]
+        splits = state.splits ?? [:]
         for change in state.changes { buffer[change.paragraphId] = change }
         for id in state.returned ?? [] { markReturned(id) }
         return .loaded
@@ -539,13 +663,14 @@ public final class PendingBuffer {
                     prior: change.next, next: current.next)
             }
         }
-        let settled = buffer.isEmpty && orderingSettled
+        let settled = buffer.isEmpty && orderingSettled && joins.isEmpty && splits.isEmpty
         if settled {
             seq = []
             basisOpId = nil
             seenLines = nil
             takenIn = nil
             takenWitnesses = nil
+            arrangedOverride = nil
         }
         return settled
     }
@@ -583,11 +708,14 @@ public final class PendingBuffer {
     public func clearInMemoryOnly() {
         buffer.removeAll()
         returned.removeAll()
+        joins.removeAll()
+        splits.removeAll()
         seq = []
         basisOpId = nil
         seenLines = nil
         takenIn = nil
         takenWitnesses = nil
+        arrangedOverride = nil
     }
 
     /// This device's pending-buffer file. `flushToDisk`/`loadFromDisk`/`clear`

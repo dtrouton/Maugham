@@ -1424,6 +1424,13 @@ private struct History {
     var metBefore: [String: Int] = [:]
     /// The notes placed on each named paragraph, by name.
     var notesByName: [String: [String]] = [:]
+    /// Each paragraph the door joined into the one above (plan 2a Task 6):
+    /// its name → the upper paragraph's. Its notes follow it there, open
+    /// (RULING-13), and the joined text still holds its name, so they are
+    /// expected on it by that name; an act that takes the upper paragraph
+    /// away takes them too, and an act that brings it back alone ends the
+    /// entry.
+    var joinedInto: [String: String] = [:]
     /// Per Mac, its checkpoint: the newest op its log held after a flush,
     /// and its page then. Ended by any merge on that Mac (another Mac's lines
     /// would then sort among its own, and the revert's target is no longer
@@ -1578,7 +1585,9 @@ private struct History {
             if shape == .doorActs {
                 // Identity, live on every Mac, then cold: each Mac's folder
                 // opened afresh, as a third Mac's first open reads it.
-                let excused = Set(editedBy.filter { $0.value.count > 1 }.keys)
+                // A paragraph joined into one both Macs edited goes with it.
+                let both = Set(editedBy.filter { $0.value.count > 1 }.keys)
+                let excused = both.union(both.flatMap { namesJoined(into: $0) })
                 if !excused.isEmpty { happened(.editedByBoth) }
                 report.violations += oracle.identityViolations(rig, read: "live", excusing: excused)
                 for mac in rig.macs {
@@ -2388,9 +2397,23 @@ private struct History {
     /// or are expected on it again (`back`).
     private mutating func notes(of name: String?, back: Bool) {
         guard let name else { return }
-        for note in notesByName[name] ?? [] {
-            if back { oracle.expect(note: note, onParagraphNamed: name) } else { oracle.forget(note: note) }
+        // Brought back as its own paragraph: no longer joined.
+        if back { joinedInto[name] = nil }
+        for named in [name] + namesJoined(into: name) {
+            for note in notesByName[named] ?? [] {
+                if back { oracle.expect(note: note, onParagraphNamed: named) } else { oracle.forget(note: note) }
+            }
         }
+    }
+
+    /// The names joined into `name`'s paragraph, through joins of joins.
+    private func namesJoined(into name: String) -> [String] {
+        func home(_ n: String) -> String {
+            var at = n, seen: Set<String> = []
+            while let up = joinedInto[at], seen.insert(at).inserted { at = up }
+            return at
+        }
+        return joinedInto.keys.filter { home($0) == name }.sorted()
     }
 
     /// The screen indices of the paragraphs `m` owns.
@@ -2715,6 +2738,10 @@ private struct History {
         // are checked too.
         let peersWords = Deriver.deriveWithSequenceFallback(ops: macB.doc.opLogSnapshot).paragraphs
             .mapValues(Deriver.visibleText)
+        // And the order `b` arranged, which `a`'s page never saw: a move of
+        // `b`'s stands over `a`'s lines that only added, deleted or returned
+        // (plan 2a Task 6, D5: they record the order they started from).
+        let peersOrder = macB.page().map(\.id)
         try macB.send(to: macA)
         let stale = staleAtTheCrash()
         try await macA.crash()
@@ -2723,14 +2750,38 @@ private struct History {
         // `b`'s other unsent lines arrive too (its joins, deletions, typing),
         // so the page is not `before` plus one paragraph. What the file
         // must keep: the paragraphs both pages hold stand in `before`'s
-        // order (a reverted move breaks it), the deleted one stays gone,
+        // order, but for a pair `b` moved (a reverted move breaks it), the deleted one stays gone,
         // `b`'s new paragraph is on the page, and a paragraph whose words
         // `b`'s lines leave as `a` had them keeps those words (R4: an older
         // text restored under a kept id breaks it).
         let page = macA.page()
         let after = page.map(\.id)
         let common = Set(after).intersection(before.map(\.id))
-        let keptOrder = after.filter(common.contains) == before.map(\.id).filter(common.contains)
+        // Each pair both pages hold keeps `before`'s order, except where
+        // `b`'s page put them the other way (`b` moved one, unseen here) and
+        // neither is `a`'s own unsaved move or return: there `b`'s order
+        // stands. A returned paragraph goes back after the paragraph it
+        // followed on `a`'s page; where `b` moved another between them,
+        // which of the two it then precedes is the placement's choice, so
+        // its pairs are not asked (`movedStands` asks that it is back).
+        func rank(_ ids: [String]) -> [String: Int] {
+            Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        }
+        let (rb, rp, ra) = (rank(before.map(\.id)), rank(peersOrder), rank(after))
+        let shared = before.map(\.id).filter(common.contains)
+        let ownMove = Set([unsaved.moved].compactMap { $0 })
+        let placed = unsaved.returned
+        let keptOrder = shared.indices.allSatisfy { i in
+            shared[(i + 1)...].allSatisfy { y in
+                let x = shared[i]
+                if x == placed || y == placed { return true }
+                var want = rb[x]! < rb[y]!
+                if let px = rp[x], let py = rp[y], (px < py) != want, !ownMove.contains(x), !ownMove.contains(y) {
+                    want = px < py
+                }
+                return (ra[x]! < ra[y]!) == want
+            }
+        }
         let deletionKept = unsaved.gone.map { !after.contains($0) } ?? true
         let movedStands = (unsaved.moved ?? unsaved.returned).map(after.contains) ?? true
         let peersStands = peersParagraph.map(after.contains) ?? false
@@ -3021,12 +3072,26 @@ private struct History {
         let t = token
         door(m, "splits paragraph \(i) at word \(k) \(t)",
              [CommittedEdit(range: space..<(space + 1), replacement: " \(t)\n\n\(t)b ", act: .typing)])
+        // A name joined into this paragraph whose words went to the second
+        // half: its notes are whole-paragraph notes, which stay on the first
+        // half (plan 2a Task 2), so they are this paragraph's now.
+        if let upper = Self.name(page[i].text) {
+            let second = words[k...].joined(separator: " ")
+            for lower in namesJoined(into: upper) where second.contains(lower) {
+                for note in notesByName[lower] ?? [] { oracle.expect(note: note, onParagraphNamed: upper) }
+                notesByName[upper, default: []] += notesByName[lower] ?? []
+                notesByName[lower] = nil
+                joinedInto[lower] = nil
+            }
+        }
         happened(.doorSplit)
         try await moment(m, after: "split")
     }
 
     /// Two neighbours `m` owns become one: the upper keeps its identity and
-    /// notes; the lower's notes leave with it (plan 2 moves them).
+    /// notes; the lower's notes follow it into the upper, open (plan 2a
+    /// Task 6), where the door chose the join; a delivery that fell back
+    /// records none, and they leave with the lower paragraph.
     private mutating func doorJoin(_ m: Int) async throws {
         let page = rig.macs[m].page()
         let mine = Set(owned(m))
@@ -3036,7 +3101,12 @@ private struct History {
         let t = token
         door(m, "joins paragraphs \(i) and \(i + 1) \(t)",
              [CommittedEdit(range: (starts[i] + paras[i].utf16.count)..<starts[i + 1], replacement: " \(t) ", act: .typing)])
-        notes(of: Self.name(paras[i + 1]), back: false)
+        if let lower = Self.name(paras[i + 1]), let upper = Self.name(paras[i]),
+           !(rig.macs[m].doc.lastIdentityOutcome?.absorbed.isEmpty ?? true) {
+            joinedInto[lower] = upper
+        } else {
+            notes(of: Self.name(paras[i + 1]), back: false)
+        }
         happened(.doorJoin)
         try await moment(m, after: "join")
     }

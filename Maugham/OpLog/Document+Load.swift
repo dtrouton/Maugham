@@ -757,6 +757,16 @@ extension Document {
         // file never saw keeps the paragraph (RULING-68), judged by the
         // deriver as a merge's held witness is.
         let givenTextAtRecovery = givenText
+        // The joins and splits the crashed session's door chose and no line
+        // wrote (`PendingBuffer.joins`/`.splits`, plan 2a Task 6), written as
+        // the burst would have: a join on its removal, a split beside the
+        // half's creation (`Document.recordedLine`).
+        let pendingJoins = pending.joinMarks(), pendingSplits = pending.splitMarks()
+        // The order a recovered order says it was arranged from (D5): the
+        // file's `taken` (or the order an earlier merge saved, `PendingBuffer
+        // .arrangedFrom`), set below once the file's `taken` is judged; the
+        // order the log derives where the file has none to give.
+        var arrangedBase = derivedSequenceBeforeRecovery
         // A closure, not a nested `func`: the writability census reads each
         // `func` as its own writer (`ReadOnlyRecoveryTests`).
         let stepTwo: (Op, [String: String]) -> Op = { op, held in
@@ -765,7 +775,10 @@ extension Document {
             for change in op.changes where given.insert(change.paragraphId).inserted {
                 created.append(change.paragraphId)
             }
-            guard let order = op.sequence else { return op.markedStepTwo(created: created) }
+            guard let order = op.sequence else {
+                return Document.recordedLine(op, removed: [], created: created, splits: pendingSplits,
+                                             arrangedFrom: [])
+            }
             // Through the one removal door (final review F1, C1): a copy id
             // in the pending order or changes means its original, so a root
             // still named (as a copy) is never taken out. Made and taken out
@@ -777,8 +790,9 @@ extension Document {
                 basis: derivedSequenceBeforeRecovery,
                 latestChange: derivedBeforeRecovery.latestChange,
                 aliases: derivedBeforeRecovery.aliases, heldWitnesses: held,
-                exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)))
-            return op.markedStepTwo(removed: removed, created: created)
+                exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)), joins: pendingJoins)
+            return Document.recordedLine(op, removed: removed, created: created, splits: pendingSplits,
+                                         arrangedFrom: arrangedBase)
         }
 
         // Issue 2b — basis-aware staleness. The pending file's `sequence` was
@@ -900,6 +914,7 @@ extension Document {
         // The order a stale file is rebased from (M2): what it took in, unless
         // an own later order supersedes it or the file predates the field.
         let takenIn = anOwnOrderIsNewer ? nil : pending.orderTakenIn
+        if let takenIn { arrangedBase = pending.arrangedFrom ?? takenIn }
         var heldAtRecovery = takenIn == nil ? [:] : pending.witnesses
         for (id, witness) in heldAtRecovery {
             if let own = newestOwnLine[id] ?? newestOwnLine[recoveryAliases[id] ?? id] {

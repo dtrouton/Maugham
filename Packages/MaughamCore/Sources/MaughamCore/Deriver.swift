@@ -174,9 +174,11 @@ public struct ParagraphHomes: Equatable, Sendable {
     /// asks (`halfMoves(of:)`), so a long chain of splits costs its length
     /// once per asking note, never its square per derive (I4).
     private let directHalves: [String: [String]]
-    /// Each paragraph (an original's id) → the newest rule-5 line splitting
-    /// it.
-    private let newestSplit: [String: String]
+    /// Each paragraph (an original's id) → each half a rule-5 split cut
+    /// directly off it → the newest line that did. A half whose way home is
+    /// the paragraph's own (it was joined back) leaves it whole again
+    /// (`wasSplit`, plan 2a Task 6: Return then Backspace).
+    private let splitLines: [String: [String: String]]
     /// Each member → its place in the page's order.
     private let place: [String: Int]
     /// Each key of `joinedInto` or `guessedInto` → its home and its cause,
@@ -210,14 +212,14 @@ public struct ParagraphHomes: Equatable, Sendable {
     }
 
     init(aliases: [String: String], joinedInto: [String: String],
-         directHalves: [String: [String]] = [:], newestSplit: [String: String] = [:],
+         directHalves: [String: [String]] = [:], splitLines: [String: [String: String]] = [:],
          place: [String: Int] = [:],
          guessedInto: [String: String] = [:], guessLine: [String: String] = [:],
          guessedAt: [String: String] = [:], cost: DeriveCost? = nil) {
         self.aliases = aliases
         self.joinedInto = joinedInto
         self.directHalves = directHalves
-        self.newestSplit = newestSplit
+        self.splitLines = splitLines
         self.place = place
         self.guessedInto = guessedInto
         self.guessLine = guessLine
@@ -291,6 +293,55 @@ public struct ParagraphHomes: Equatable, Sendable {
         return (home, cause, move, mark)
     }
 
+    /// **A writer's own joins and splits, before its log is taken in again**
+    /// (plan 2a Task 6): these homes, plus `joins` (absorbed → survivor, as
+    /// the writer's lines wrote them or will) and `splits` (each with the line
+    /// that wrote it; nil: not written yet, newer than every note), over the
+    /// writer's page `order`. Ids are read through the aliases; a join of a
+    /// paragraph into itself, or one that would close a loop, is left out; a
+    /// join here replaces the fold's for the same paragraph (the writer's is
+    /// newer, D8). The next derive of the log says the same once these lines
+    /// are in it; the fold alone decides which joins HOLD against other
+    /// devices (`ParagraphMembership`), so this is for the writer's own page.
+    public func adding(
+        joins: [String: String], splits: [(from: String, into: String, line: String?)], order: [String]
+    ) -> ParagraphHomes {
+        guard !joins.isEmpty || !splits.isEmpty else { return self }
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        var joined = joinedInto
+        for (absorbed, survivor) in joins.sorted(by: { $0.key < $1.key }) {
+            let a = root(absorbed), s = root(survivor)
+            guard a != s else { continue }
+            // Would `s`'s way home reach `a`? Then the join closes a loop.
+            var at = s, seen: Set<String> = [a]
+            var loops = false
+            while let next = joined[at] ?? guessedInto[at] {
+                if next == a { loops = true; break }
+                guard seen.insert(next).inserted else { break }
+                at = next
+            }
+            if !loops { joined[a] = s }
+        }
+        var halves = directHalves
+        var lines = splitLines
+        // Not written yet: newer than any note's creation line (a ULID).
+        let unwritten = "~"
+        for split in splits {
+            let from = root(split.from), half = root(split.into)
+            guard from != half else { continue }
+            var list = halves[from] ?? []
+            if !list.contains(half) { list.append(half); list.sort() }
+            halves[from] = list
+            let line = split.line ?? unwritten
+            if lines[from]?[half].map({ line > $0 }) ?? true { lines[from, default: [:]][half] = line }
+        }
+        var place: [String: Int] = [:]
+        for (i, id) in order.enumerated() where place[root(id)] == nil { place[root(id)] = i }
+        return ParagraphHomes(aliases: aliases, joinedInto: joined, directHalves: halves, splitLines: lines,
+                              place: place, guessedInto: guessedInto.filter { joined[$0.key] == nil },
+                              guessLine: guessLine, guessedAt: guessedAt)
+    }
+
     /// The paragraph holding `id`'s attachments: its re-mint alias's original,
     /// then the paragraph each join or guessed removal took it into,
     /// transitively; else `id`.
@@ -347,11 +398,17 @@ public struct ParagraphHomes: Equatable, Sendable {
     }
 
     /// True when a rule-5 split of `id`'s paragraph (through its alias) or of
-    /// its home is newer than `opId` (a note's creation line): the paragraph
-    /// the note was written on has been cut since.
+    /// its home is newer than `opId` (a note's creation line) and the half it
+    /// cut has not gone back into the note's paragraph: the paragraph the
+    /// note was written on has been cut since. A half joined back (Return,
+    /// then Backspace or ⌘Z, across two saves) leaves the paragraph whole:
+    /// its words are all in it again (plan 2a Task 6).
     public func wasSplit(_ id: String, after opId: String) -> Bool {
         let original = aliases[id] ?? id
-        return [original, home(of: id)].contains { newestSplit[$0].map { $0 > opId } ?? false }
+        let noteHome = home(of: id)
+        return [original, noteHome].contains { from in
+            (splitLines[from] ?? [:]).contains { half, line in line > opId && home(of: half) != noteHome }
+        }
     }
 
     /// Why `id`'s attachments are not on its own paragraph: `.joined` when a

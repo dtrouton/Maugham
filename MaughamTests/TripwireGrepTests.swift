@@ -15388,6 +15388,142 @@ extension TripwireGrepTests {
                        + "the door's call or a `GuessedRemoval` alone:\n"
                        + hits.joined(separator: "\n"))
     }
+
+    // MARK: - Joins, splits and arrangements are recorded in one function each (plan 2a Task 6)
+
+    /// A line that records a join or a split: a removal built with `into:`
+    /// (`isRemovalBuildLine`), or an `Op.SplitRecord(` built. A comment may
+    /// name either; the type's declaration is not a build.
+    static func isJoinOrSplitRecordLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return false }
+        return (isRemovalBuildLine(line) && trimmed.contains("into:"))
+            || (trimmed.contains("SplitRecord(") && !trimmed.contains("struct SplitRecord"))
+    }
+
+    /// The function body starting at `signature` in `text`, to its closing
+    /// brace at four spaces' indent.
+    private func body(of signature: String, in text: String) throws -> Substring {
+        let start = try XCTUnwrap(text.range(of: signature), "no \(signature)")
+        let end = try XCTUnwrap(text.range(of: "\n    }\n", range: start.upperBound..<text.endIndex))
+        return text[start.lowerBound..<end.upperBound]
+    }
+
+    /// The Mac records a join only as the removal door's `into` (resolved
+    /// through the pending joins, `Document.resolvedJoins`) and a split only
+    /// in `Document.recordedLine`, beside the half's creation: a second
+    /// builder would write a join over a survivor the line left out, or a
+    /// split for a half no line created. The phone and MaughamCore build
+    /// neither (the fold only reads them).
+    func test_joinAndSplitRecordsAreBuiltInOneFunction() throws {
+        let hits = try grepSwift(
+            in: deviceIdentityRoots, patterns: [], allowed: [],
+            excludeLine: nil, extraOffender: Self.isJoinOrSplitRecordLine)
+        var byFile: [String: Int] = [:]
+        for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
+        XCTAssertEqual(byFile, ["Document.swift": 3],
+            "A join (a removal's `into`) and a split (`Op.SplitRecord`) are built in production only "
+            + "in `Document.removals` and `Document.recordedLine`. Hits:\n" + hits.joined(separator: "\n"))
+        let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let removals = try body(of: "internal nonisolated static func removals(", in: door)
+        XCTAssertEqual(removals.split(separator: "\n").filter { Self.isJoinOrSplitRecordLine(String($0)) }.count, 2,
+                       "the door's two joins: a removal witnessed by the line, one by a held witness")
+        let recorded = try body(of: "internal nonisolated static func recordedLine(", in: door)
+        XCTAssertEqual(recorded.split(separator: "\n").filter { Self.isJoinOrSplitRecordLine(String($0)) }.count, 1,
+                       "`recordedLine`'s one split")
+    }
+
+    /// CONTROL for the census above.
+    func test_theJoinAndSplitCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-joins-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // Op.Removal(paragraphId: id, witness: w, into: s) in prose is fine.
+        let a = Op.Removal(paragraphId: id, witness: w, into: s)
+        let b = Op.Removal(paragraphId: id, witness: w)
+        let c = [Op.SplitRecord(from: p, into: h)]
+        public struct SplitRecord: Codable {
+        let d: Op.Removal = .init(paragraphId: id, witness: w, exact: false, into: s)
+        let e = Join(from: a, into: b)
+        """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
+        let hits = try grepSwift(
+            in: [tmp], patterns: [], allowed: [], excludeLine: nil,
+            extraOffender: Self.isJoinOrSplitRecordLine)
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 4, 6],
+                       "a join, a split and a join through `.init`; not the comment, a plain removal, "
+                       + "the type's declaration or the door's own `Join`:\n" + hits.joined(separator: "\n"))
+    }
+
+    /// A line that names the order a line was arranged from: the field's
+    /// label, the copy's, or its JSON key. A comment may name them.
+    static func isArrangedFromLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return false }
+        return trimmed.contains("arrangedFrom:") || trimmed.contains("ArrangedFrom:")
+            || trimmed.contains("\"arranged_from\"")
+    }
+
+    /// Where the order a line was arranged from is named, by file. The Mac
+    /// WRITES it onto a line in one place, `Document.recordedLine`'s
+    /// `markedStepTwo`; the rest are its callers (the burst, the crash
+    /// recovery's two arms), the pending file's record of a merge's saved
+    /// base (`PendingBuffer.Stamp`, the autosave's stamp), the Document's
+    /// own answer, and the field's definition in `Op`. A revert, a rewind
+    /// and their ⌘Z never name it (a restore puts an order back absolutely).
+    static let arrangedFromAllowed: [String: Int] = [
+        "Document.swift": 4, "Document+Load.swift": 2, "PendingBuffer.swift": 3, "Op.swift": 7,
+    ]
+
+    func test_arrangedFromIsWrittenInOneFunction() throws {
+        let hits = try grepSwift(
+            in: deviceIdentityRoots, patterns: [], allowed: [],
+            excludeLine: nil, extraOffender: Self.isArrangedFromLine)
+        var byFile: [String: Int] = [:]
+        for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
+        XCTAssertEqual(byFile, Self.arrangedFromAllowed,
+            "A line's `arrangedFrom` is written only by `Document.recordedLine`; a new writer passes "
+            + "its base to it. Hits:\n" + hits.joined(separator: "\n"))
+        let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let recorded = try body(of: "internal nonisolated static func recordedLine(", in: door)
+        let lines = recorded.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.filter(Self.isArrangedFromLine).count, 1,
+                       "`recordedLine` writes the base it is handed (`arrangedFrom base:`), once")
+        // Every Mac hit outside `recordedLine`, `PendingBuffer` and the
+        // Document's own answer is an argument to `recordedLine(`.
+        let load = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document+Load.swift"))
+        for text in [load, door] {
+            let all = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            for (i, line) in all.enumerated() where Self.isArrangedFromLine(line) {
+                if lines.contains(line) || line.contains("PendingBuffer.Stamp") || line.contains("witnesses: witnesses")
+                    || line.contains("internal var arrangedFrom") { continue }
+                let call = all[max(0, i - 8)...i].joined(separator: "\n")
+                XCTAssertTrue(call.contains("recordedLine("), "an `arrangedFrom` outside `recordedLine`'s call:\n\(call)")
+            }
+        }
+    }
+
+    /// CONTROL for the census above.
+    func test_theArrangedFromCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-arranged-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // op.markedStepTwo(arrangedFrom: base) in prose is fine.
+        let a = op.markedStepTwo(arrangedFrom: base)
+        let b = op.with(newArrangedFrom: base)
+        let c = ["arranged_from": base]
+        let d = op.arrangedFrom
+        """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
+        let hits = try grepSwift(
+            in: [tmp], patterns: [], allowed: [], excludeLine: nil,
+            extraOffender: Self.isArrangedFromLine)
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4],
+                       "the label, the copy's label and the JSON key; not the comment or a read:\n"
+                       + hits.joined(separator: "\n"))
+    }
 }
 
 // MARK: - Every spawned process is a named one; every `claude` spawn is sealed

@@ -458,6 +458,45 @@ public final class Document {
     /// next load derives it from the log.
     @ObservationIgnored internal var homes: ParagraphHomes = .none
 
+    /// **The joins and splits this Document's own lines wrote since it last
+    /// took the log in** (plan 2a Task 6): absorbed → survivor, and each
+    /// split with the line that wrote it. `homes` is the log as last taken
+    /// in, so without these a note on a paragraph joined here would show on
+    /// a paragraph off the page, and the sweep would archive it, until the
+    /// next merge. Lifecycle: added to by `noteWritten` (every rule-5 line
+    /// this Document appends); a `restored` mark on a later own line drops
+    /// the join of that paragraph; emptied by `takeIn` (load, merge,
+    /// adoption), whose `homes` then holds them; a flush and
+    /// `applyExternalText` leave them; a crash loses nothing (the next load
+    /// derives them). Read only by `liveHomes`.
+    @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: String] = [:]
+    @ObservationIgnored internal var splitsWrittenSinceTakeIn: [(from: String, into: String, line: String)] = []
+
+    /// **Where each id's attachments live on this page now** (plan 2a Task
+    /// 6): `homes`, plus the joins and splits this Document wrote since
+    /// (`joinsWrittenSinceTakeIn`) and those it holds unwritten
+    /// (`PendingBuffer.joins`/`.splits`, the joins resolved as the line will
+    /// write them, `resolvedJoins`). What a note's paragraph, an Accept's
+    /// target and the sweep read, so a joined paragraph's notes are on its
+    /// survivor at once and the sweep archives none of them. `homes` itself
+    /// when there is nothing of this Document's own (no cost).
+    internal var liveHomes: ParagraphHomes {
+        let pendingJoins = pending.joinMarks(), pendingSplits = pending.splitMarks()
+        guard !(joinsWrittenSinceTakeIn.isEmpty && splitsWrittenSinceTakeIn.isEmpty
+                && pendingJoins.isEmpty && pendingSplits.isEmpty) else { return homes }
+        let page = Set(sequence)
+        var joins = joinsWrittenSinceTakeIn
+        for (absorbed, survivor) in Document.resolvedJoins(pendingJoins, keeps: page.contains) {
+            joins[absorbed] = survivor
+        }
+        var splits: [(from: String, into: String, line: String?)] =
+            splitsWrittenSinceTakeIn.map { ($0.from, $0.into, $0.line) }
+        for (half, from) in pendingSplits.sorted(by: { $0.key < $1.key }) where page.contains(half) {
+            splits.append((from: from, into: half, line: nil))
+        }
+        return homes.adding(joins: joins, splits: splits, order: sequence)
+    }
+
     /// A merge's adoption of the log that could not run yet: the next burst
     /// that leaves nothing unwritten runs it (`adoptTheLogIfSettled`).
     @ObservationIgnored internal var _adoptionOwed = false
@@ -534,6 +573,19 @@ public final class Document {
             if exactAliased.contains(change.paragraphId) { continue }
             latestChange[aliases[change.paragraphId] ?? change.paragraphId] = op.opId
         }
+        // The joins and splits this line records stand in the log from now;
+        // until the log is taken in again they are this Document's to read
+        // (`liveHomes`). A paragraph it brings back is no longer joined.
+        if (op.orderRule ?? 0) >= Op.recordedOrderRule {
+            for removal in op.removed ?? [] where !removal.isGuess {
+                if let into = removal.into { joinsWrittenSinceTakeIn[removal.paragraphId] = into }
+            }
+            for split in op.splits ?? [] {
+                splitsWrittenSinceTakeIn.append((from: split.from, into: split.into, line: op.opId))
+            }
+        }
+        for id in op.restored ?? [] { joinsWrittenSinceTakeIn[id] = nil }
+        if op.sequence != nil { arrangedFromOverride = nil }
         for removal in op.removed ?? [] {
             exactRemovals.remove(removal.paragraphId)
             if exactAliased.contains(removal.paragraphId) {
@@ -555,6 +607,8 @@ public final class Document {
         orderTakenIn = state.sequence
         aliases = state.aliases
         homes = state.homes
+        joinsWrittenSinceTakeIn = [:]
+        splitsWrittenSinceTakeIn = []
         unmatchedCopyWords = Document.copyWords(state.unmatchedCopies, in: _opLogMirror)
         for op in ops { for change in op.changes { idsGivenText.insert(change.paragraphId) } }
         let held = Set(orderTakenIn)
@@ -587,12 +641,32 @@ public final class Document {
     /// over the order it last took in, its latest changes, its aliases and
     /// the witnesses it holds.
     internal func removals(
-        leavingOut order: [String], changes: [Op.ParagraphChange], opId: String
+        leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
+        joins: [String: String] = [:]
     ) -> [Op.Removal] {
         Document.removals(
             leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
             latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses,
-            exact: exactRemovals.union(unmatchedCopyWords.keys))
+            exact: exactRemovals.union(unmatchedCopyWords.keys), joins: joins)
+    }
+
+    /// **Where each pending join's words stand on a page** (plan 2a Task 6):
+    /// each absorbed id → the paragraph its words went into, followed through
+    /// the other pending joins (A into B, then B into C before one line: A's
+    /// words are in C) to one the page keeps (`keeps`). A join whose way ends
+    /// at a paragraph the page does not keep (its survivor deleted before the
+    /// flush) is no join: the absorbed paragraph's removal is plain.
+    /// One answer for the line (`removals`) and the live notes (`liveHomes`).
+    internal nonisolated static func resolvedJoins(
+        _ joins: [String: String], keeps: (String) -> Bool
+    ) -> [String: String] {
+        var out: [String: String] = [:]
+        for (absorbed, survivor) in joins {
+            var at = survivor, seen: Set<String> = [absorbed]
+            while !keeps(at), seen.insert(at).inserted, let next = joins[at] { at = next }
+            if keeps(at), at != absorbed { out[absorbed] = at }
+        }
+        return out
     }
 
     /// **The one door a manuscript `Op.Removal` is built through** (final
@@ -615,10 +689,16 @@ public final class Document {
     internal nonisolated static func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
         basis: [String], latestChange: [String: String], aliases: [String: String],
-        heldWitnesses: [String: String], exact: Set<String> = []
+        heldWitnesses: [String: String], exact: Set<String> = [], joins: [String: String] = [:]
     ) -> [Op.Removal] {
         func root(_ id: String) -> String { aliases[id] ?? id }
         let kept = Set(order.map(root))
+        // `joins` (plan 2a Task 6): the joins the identity door chose and no
+        // line has written (`PendingBuffer.joins`, absorbed → survivor). A
+        // removal of an absorbed paragraph names where its words went
+        // (`into`), only where they stand on this line's page; nil: plain.
+        let joinedInto = joins.isEmpty ? [:] : resolvedJoins(joins) { kept.contains(root($0)) }
+        func into(_ id: String, _ r: String) -> String? { joinedInto[id] ?? joinedInto[r] }
         let changedHere = Set(changes.map { root($0.paragraphId) })
         let held = Set(basis)
         var candidates = basis
@@ -643,13 +723,49 @@ public final class Document {
             guard !kept.contains(r), named.insert(r).inserted else { continue }
             let isExact = r == id && exact.contains(id)
             if changedHere.contains(r) {
-                out.append(.init(paragraphId: r, witness: opId, exact: isExact))
+                out.append(.init(paragraphId: r, witness: opId, exact: isExact, into: into(id, r)))
             } else if let witness = heldWitnesses[r] ?? heldWitnesses[id]
                         ?? latestChange[r] ?? latestChange[id] {
-                out.append(.init(paragraphId: r, witness: witness, exact: isExact))
+                out.append(.init(paragraphId: r, witness: witness, exact: isExact, into: into(id, r)))
             }
         }
         return out
+    }
+
+    /// **The one function a manuscript line's join and split records reach
+    /// it through** (plan 2a Task 6), beside its step-2 marks: the burst's
+    /// line and the crash recovery's. `removed` comes from the removal door
+    /// (`removals`, which writes a join as a removal's `into`); `splits` are
+    /// the splits the door chose and no line has written (`PendingBuffer
+    /// .splits`, half → from), written as `SplitRecord(from:into:)` beside
+    /// the line that marks the half `created`, and only where the half
+    /// stands on this line's page or its words went on by a join (a half
+    /// deleted before the flush cut nothing a reader needs). And, on a line
+    /// that carries an order, the order it was arranged from (`base`).
+    /// Census: `TripwireGrepTests.test_joinAndSplitRecordsAreBuiltInOneFunction`.
+    internal nonisolated static func recordedLine(
+        _ op: Op, removed: [Op.Removal], created: [String], restored: [String] = [],
+        splits pending: [String: String], arrangedFrom base: [String]
+    ) -> Op {
+        let made = Set(created)
+        let page = op.sequence.map(Set.init)
+        let joinedOn = Set(removed.filter { $0.into != nil }.map(\.paragraphId))
+        let splits = pending.keys.sorted().compactMap { half -> Op.SplitRecord? in
+            guard let from = pending[half], made.contains(half),
+                  page?.contains(half) ?? true || joinedOn.contains(half) else { return nil }
+            return Op.SplitRecord(from: from, into: half)
+        }
+        // The order the line rearranged (D5): only on a line that carries
+        // one, and not on one that brings back a paragraph its base does not
+        // hold (a paste or ⌘Z of a paragraph a flushed line took out). The
+        // fold reads such a paragraph as placed, and a placed id the standing
+        // arrangement still names keeps its old place: the writer's move of
+        // it would be lost. Such a line puts its order back absolutely, as a
+        // restore does. Census: `test_arrangedFromIsWrittenInOneFunction`.
+        let inBase = Set(base)
+        let returnsUnheld = (restored + (op.restored ?? [])).contains { !inBase.contains($0) }
+        return op.markedStepTwo(removed: removed, created: created, restored: restored, splits: splits,
+                                arrangedFrom: op.sequence == nil || returnsUnheld ? [] : base)
     }
 
     /// **What a line carries when the writer takes out one of two paragraphs
@@ -867,7 +983,7 @@ public final class Document {
         invalidateTasksCache()
         if let netBefore {
             watchTheNet(before: netBefore, arrived: arrived, ops: _opLogMirror, departed: departed.ids,
-                        departedLines: departed.lines)
+                        departedLines: departed.lines, absorbed: state.absorbedVersions)
         }
         if rendersOnItsOwnAccount { autosaveScheduler.schedule(()) }
     }
@@ -999,9 +1115,9 @@ public final class Document {
     /// reseeded first. (An `Array ==` on the same buffer costs nothing.)
     @ObservationIgnored internal var _identityBaselineOrder: [String] = []
 
-    /// **Test and diagnostic state: the last answer the door chose from
-    /// edits**, so a join's `absorbed` and a split's `split` are readable
-    /// (plan 2 records them; this plan acts on neither). Set by every
+    /// **The last answer the door chose from edits**: its join's `absorbed`
+    /// and split's `split` are held pending by `recordTheDeliverysJoinsAndSplits`
+    /// (plan 2a Task 6); tests read the rest. Set by every
     /// delivery `choose` answered; nil after a fallback and after
     /// `noteTextChangedOutsideTheDoor()`. Never persisted; a crash, a merge
     /// and `applyExternalText` leave nothing behind.
@@ -1604,8 +1720,29 @@ public final class Document {
         }
         return PendingBuffer.Stamp(
             basis: currentFoldBasis, seen: seenLinesFolded,
-            orderTakenIn: orderTakenIn, witnesses: witnesses)
+            orderTakenIn: orderTakenIn, witnesses: witnesses, arrangedFrom: arrangedFromOverride)
     }
+
+    /// **The order the writer's unsaved rearrangement started from, where a
+    /// merge has since moved `orderTakenIn` past it** (plan 2a Task 6, carry
+    /// (a)). A line's `arrangedFrom` must be an order that stood when the
+    /// writer began rearranging: a merge that keeps the writer's unsaved
+    /// reorder (`rebasedOrder`) takes the merged order in as the new basis,
+    /// and recording THAT would claim the writer rearranged an order they
+    /// never saw. Lifecycle: set by the merge (`handleExternalLogChange`),
+    /// only when the screen's order rearranges the merge's base and it is
+    /// nil, to that base (so a second merge keeps the first one's); ended
+    /// (nil) by the next own line that carries an order (`noteWritten`) and
+    /// by a merge where the writer's re-minted copy stands; a flush writes it
+    /// and then ends it; the autosave stamps it into the pending file
+    /// (`Stamp.arrangedFrom`), so a crash's recovery burst writes it;
+    /// `applyExternalText` leaves it. Read by `arrangedFrom`.
+    @ObservationIgnored internal var arrangedFromOverride: [String]?
+
+    /// The order the next line that carries one says it was arranged from:
+    /// the one an earlier merge saved (`arrangedFromOverride`), else the
+    /// order taken in.
+    internal var arrangedFrom: [String] { arrangedFromOverride ?? orderTakenIn }
 
     /// **The lines `_opLogMirror` holds, as the pending file records them**
     /// (fix round 2, M1): added to line by line in `appendToMirror`, and
@@ -2216,6 +2353,7 @@ public final class Document {
         // A paragraph the door saw come back is marked returned, so the burst
         // that writes its words brings it back on every device.
         recordTheDeliverysReturns()
+        recordTheDeliverysJoinsAndSplits(pairs)
 
         // Tickle the burst scheduler so the typing_burst op fires on
         // idle / max thresholds.
@@ -2380,6 +2518,7 @@ public final class Document {
         if rejectMutationIfNotWritable("returnParagraph") { return false }
         if sequence.contains(id) {
             pending.markReturned(id)
+            pending.dropJoin(absorbed: id)
             return true
         }
         if rejectTextWriteIfNotPermitted("returnParagraph") { return false }
@@ -2399,6 +2538,7 @@ public final class Document {
         markOrderingChanged()
         pending.recordChange(paragraphId: id, prior: wordsLastSeen(of: id), next: text)
         pending.markReturned(id)
+        pending.dropJoin(absorbed: id)
         burstScheduler.recordActivity()
         autosaveScheduler.schedule(())
         noteLocalEdit()
@@ -2612,6 +2752,9 @@ public final class Document {
         // snapshot, spent only once the line lands. A paragraph marked and on
         // the page is written even when nothing else is (`nothingUnwritten`).
         let returnMarks = pending.returnedMarks()
+        // Joined and split, not yet written (`PendingBuffer.joins`, plan 2a
+        // Task 6): read with the snapshot, spent only once the line lands.
+        let joinMarks = pending.joinMarks(), splitMarks = pending.splitMarks()
         // The paragraphs this line brings back (`restored`), whose notes the
         // deletion sweep archived are reopened once it has landed.
         var restoredByThisLine: [String] = []
@@ -2690,17 +2833,19 @@ public final class Document {
                 provenance: isTheAnchorSpliceAlone
                     ? Op.Provenance(synthesisSource: .anchorSplice)
                     : nil
-            ).markedStepTwo(
+            )
+            let line = Document.recordedLine(
+                op,
                 removed: removals(
-                    leavingOut: order ?? sequence, changes: carried, opId: opId),
+                    leavingOut: order ?? sequence, changes: carried, opId: opId, joins: joinMarks),
                 created: mints(in: carried),
-                restored: restored)
-            try await opStore.append(op)
+                restored: restored, splits: splitMarks, arrangedFrom: arrangedFrom)
+            try await opStore.append(line)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil
                 try await landed()
             }
-            appendToMirror(op)
+            appendToMirror(line)
             // Spent, whichever way it was answered: the buffer this recording
             // described has just gone out.
             _pendingIsTheAnchorSpliceAlone = nil
@@ -2743,6 +2888,8 @@ public final class Document {
             // or an ordering change made during the append keeps both, and the
             // autosave that change scheduled rewrites the file from them.
             pending.forgetReturned(returnMarks)
+            pending.forgetJoins(joinMarks)
+            pending.forgetSplits(splitMarks)
             restoredByThisLine = restored
             let settled = pending.forgetEmitted(
                 changes, orderingSettled: orderingSettled)

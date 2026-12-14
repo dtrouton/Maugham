@@ -297,6 +297,51 @@ final class AttachmentHomesTests: XCTestCase {
         XCTAssertEqual(accept(after, suggestionAt: 4).plan, .splice(next: "It was very late."))
     }
 
+    /// Plan 2a Task 6, carry (c): Return then Backspace across two saves (a
+    /// split written, then its half joined back into the paragraph it was
+    /// cut from) leaves the paragraph whole: an earlier whole-paragraph
+    /// suggestion on it is accepted as on any paragraph. A half joined into
+    /// ANOTHER paragraph still refuses (its words went elsewhere).
+    func test_aHalfJoinedBackLeavesTheParagraphWholeForAnAccept() {
+        let suggestion = note(2, .claudeSuggestion, on: "pppp", captured: "It was late. Rain fell.",
+                              next: "It was late. Rain fell hard.")
+        let back = line(4, changes: [("pppp", "It was late.", "It was late. Rain fell.")], seq: ["pppp"],
+                        removed: [Op.Removal(paragraphId: "ssss", witness: u(3), into: "pppp")])
+        let ops = [start(), suggestion, split(3), back]
+        XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: ops).sequence, ["pppp"], "premise: one paragraph")
+        XCTAssertEqual(accept(ops, suggestionAt: 2).plan, .splice(next: "It was late. Rain fell hard."))
+        XCTAssertEqual(accept([start(), suggestion, split(3)], suggestionAt: 2).plan, .reshaped(.split),
+                       "premise: refused while the half stands")
+
+        // The half joined into a third paragraph: still cut.
+        let three = line(1, .bootstrap, changes: [("pppp", nil, "It was late. Rain fell."), ("tttt", nil, "Then.")],
+                         seq: ["pppp", "tttt"], created: ["pppp", "tttt"])
+        let cut = line(3, changes: [("pppp", "It was late. Rain fell.", "It was late."), ("ssss", nil, "Rain fell.")],
+                       seq: ["pppp", "ssss", "tttt"], created: ["ssss"], splits: [Op.SplitRecord(from: "pppp", into: "ssss")])
+        let onward = line(4, changes: [("tttt", "Then.", "Rain fell. Then.")], seq: ["pppp", "tttt"],
+                          removed: [Op.Removal(paragraphId: "ssss", witness: u(3), into: "tttt")])
+        XCTAssertEqual(accept([three, suggestion, cut, onward], suggestionAt: 2).plan, .reshaped(.split))
+    }
+
+    /// Plan 2a Task 6: a writer's own joins and splits, before its log is
+    /// taken in again, over the fold's homes (`ParagraphHomes.adding`).
+    func test_aWritersOwnJoinsAndSplitsAddToTheFoldsHomes() {
+        let fold = Deriver.deriveWithSequenceFallback(ops: [mint()]).homes
+        XCTAssertEqual(fold.adding(joins: [:], splits: [], order: []), fold, "nothing added: the same homes")
+        let live = fold.adding(joins: ["qqqq": "pppp"], splits: [(from: "rrrr", into: "ssss", line: nil)],
+                               order: ["pppp", "rrrr", "ssss"])
+        XCTAssertEqual(live.home(of: "qqqq"), "pppp")
+        XCTAssertEqual(live.cause(of: "qqqq"), .joined)
+        XCTAssertEqual(live.splitHalves(of: "rrrr"), ["ssss"])
+        XCTAssertTrue(live.wasSplit("rrrr", after: u(99)), "an unwritten split is newer than every note")
+        XCTAssertFalse(live.wasSplit("pppp", after: u(99)))
+        // A join that would close a loop, and one into itself, are left out.
+        let loop = live.adding(joins: ["pppp": "qqqq", "rrrr": "rrrr"], splits: [], order: ["pppp", "rrrr"])
+        XCTAssertEqual(loop.home(of: "pppp"), "pppp")
+        XCTAssertEqual(loop.home(of: "qqqq"), "pppp")
+        XCTAssertEqual(loop.home(of: "rrrr"), "rrrr")
+    }
+
     func test_aSpanSuggestionFollowsItsWordsToTheSplitHalf() {
         // The span went to the half: the accept writes there, on both apps
         // (the Mac asks from the id the note was left on, the phone from the

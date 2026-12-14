@@ -1130,7 +1130,7 @@ struct ParagraphMembership {
         let splits = splitRecordsByParagraph()
         let homes = ParagraphHomes(
             aliases: alias, joinedInto: joinedInto,
-            directHalves: splits.halves, newestSplit: splits.newest,
+            directHalves: splits.halves, splitLines: splits.lines,
             place: splits.halves.isEmpty ? [:] : Dictionary(sequence.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a }),
             guessedInto: guessedInto, guessLine: guessedInto.keys.reduce(into: [:]) { $0[$1] = cover.guessedOut[$1]?.opId },
             guessedAt: guessedAt, cost: cost)
@@ -1312,21 +1312,21 @@ struct ParagraphMembership {
     }
 
     /// The rule-5 split records by paragraph (through the aliases): the
-    /// halves cut directly off each, deduplicated and sorted, and its newest
-    /// split line. One pass over the records (I4); the halves are read at
+    /// halves cut directly off each, deduplicated and sorted, and each half's
+    /// newest split line. One pass over the records (I4); the halves are read at
     /// depth only when a note asks (`ParagraphHomes.halfMoves(of:)`).
-    private func splitRecordsByParagraph() -> (halves: [String: [String]], newest: [String: String]) {
+    private func splitRecordsByParagraph() -> (halves: [String: [String]], lines: [String: [String: String]]) {
         guard !splitRecords.isEmpty else { return ([:], [:]) }
         var direct: [String: Set<String>] = [:]
-        var newest: [String: String] = [:]
+        var lines: [String: [String: String]] = [:]
         for (opId, record) in splitRecords {
             cost?.homeSteps += 1
             let from = original(record.from), into = original(record.into)
             guard from != into else { continue }
             direct[from, default: []].insert(into)
-            if newest[from].map({ opId > $0 }) ?? true { newest[from] = opId }
+            if lines[from]?[into].map({ opId > $0 }) ?? true { lines[from, default: [:]][into] = opId }
         }
-        return (direct.mapValues { $0.sorted() }, newest)
+        return (direct.mapValues { $0.sorted() }, lines)
     }
 
     private func members() -> Set<String> {

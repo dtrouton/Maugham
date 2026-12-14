@@ -275,6 +275,26 @@ extension Document {
         }
     }
 
+    /// **The joins and splits the delivery `setFullText` just applied** (plan
+    /// 2a Task 6): each `absorbed` join and each `split` the door chose from
+    /// the editor's edits is held pending (`PendingBuffer.recordJoin`,
+    /// `.recordSplit`) for the burst that writes it; `pairs` are the
+    /// delivery's ids, in the order of `lastIdentityOutcome.slots`. A delivery
+    /// that fell back recorded neither (`lastIdentityOutcome` is nil); a
+    /// counted fallback dropped what was pending (`fallBack`). The note list
+    /// is marked to be worked out again (not bumped: no observable write on
+    /// the keystroke), so a joined paragraph's notes show on its survivor the
+    /// next time anything reads them. Called once the order stands, after
+    /// `recordTheDeliverysReturns`.
+    internal func recordTheDeliverysJoinsAndSplits(_ pairs: [(id: String, text: String)]) {
+        guard let outcome = lastIdentityOutcome, !(outcome.absorbed.isEmpty && outcome.split.isEmpty) else { return }
+        for split in outcome.split where split.newIndex < pairs.count {
+            pending.recordSplit(half: pairs[split.newIndex].id, from: split.from)
+        }
+        for join in outcome.absorbed { pending.recordJoin(absorbed: join.from, into: join.into) }
+        _annotationsCacheValid = false
+    }
+
     /// **Whether in-place edits can move no paragraph boundary.** A boundary
     /// moves only where a line ends, becomes blank or stops being blank, or
     /// becomes or stops being a `<!-- ¶id -->` anchor line (`ParagraphSpans`'s
@@ -348,7 +368,13 @@ extension Document {
         _ reason: IdentityFallback.Reason?, displayParsed: [ParsedParagraph],
         priorByIdStripped: [String: String], keepingMemoryIfIdsStand: Bool = false
     ) -> [(id: String, text: String)] {
-        if let reason { noteIdentityFallback(reason) }
+        if let reason {
+            noteIdentityFallback(reason)
+            // The words chose which paragraph is which: a join or split held
+            // from an earlier delivery names ids this one may have moved, so
+            // none is written (plan 2a Task 6; a guess is Task 7's to mark).
+            pending.dropJoinsAndSplits()
+        }
         lastIdentityOutcome = nil
         let pairs = RenderFilter.restorePairs(
             priorByIdStripped: priorByIdStripped,

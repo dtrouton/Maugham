@@ -216,6 +216,9 @@ extension Document {
 
         // — capture AFTER the restore (for the fire-time guard + the undo work) —
         let postParagraphs = paragraphs
+        // And the order (M1, plan 2a Task 6): a peer's move merged since is
+        // the document changing as surely as their words.
+        let postSequence = sequence
         let restoreChangedText = preParagraphs != postParagraphs
         // Creation ids of accepts the restore reopened (status → .open) on
         // SURVIVING paragraphs: the undo re-accepts these status-only.
@@ -245,7 +248,7 @@ extension Document {
                 // post-restore state. Native typing actions above us already
                 // unwound; anything else — a cross-device merge — means decline
                 // (History Rewind is the tool for that tangle), never clobber.
-                guard doc.paragraphs == postParagraphs else {
+                guard doc.paragraphs == postParagraphs, doc.sequence == postSequence else {
                     // RULING-7 / M4-RW-026. The decline is correct and stays;
                     // what was wrong is that only the log heard it, while the
                     // writer pressed ⌘Z on a menu item reading "Undo Restore

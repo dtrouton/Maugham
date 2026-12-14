@@ -36,7 +36,7 @@ extension Document {
     /// with their lines (RULING-67). Records and logs what it finds.
     func watchTheNet(
         before: [UnexplainedLoss.Paragraph], arrived: [Op], ops: [Op], departed: Set<String>,
-        departedLines: [Op] = []
+        departedLines: [Op] = [], absorbed: [AbsorbedVersion] = []
     ) {
         guard let sink = unexplainedLossSink, let after = pageForTheNet() else { return }
         Document.netWatchesForTesting += 1
@@ -45,6 +45,13 @@ extension Document {
             departedLines: departedLines, aliases: aliases,
             witnessLine: { id in ops.last { $0.opId == id } },
             notes: { self.maughamNotes() },
+            held: {
+                var held: [String: Set<String>] = [:]
+                for version in absorbed {
+                    held[version.absorbed, default: []].insert(Deriver.visibleText(version.otherText))
+                }
+                return held
+            },
             absences: {
                 // An all-old log's page is its newest order line alone: what
                 // that line leaves out is out of play, and the net cannot tell

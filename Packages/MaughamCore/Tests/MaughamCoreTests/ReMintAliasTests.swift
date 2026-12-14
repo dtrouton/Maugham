@@ -1058,6 +1058,22 @@ final class ReMintAliasTests: XCTestCase {
             XCTAssertLessThanOrEqual(current / legacy, 3.0,
                 "\(name): derive took \(current) s against today's \(legacy) s (best of 11)")
         }
+        // Plan 2a Task 6: the arranged log (every order line carrying its
+        // base) and two devices apart (the colliding path), each against
+        // today's deriver over the same lines (which reads no base), with
+        // its own ceiling. Measured 2026-12-14 near 4.6× and 11.8× in a
+        // debug build (3.4× and 7.0× in release: 21 ms each); CI's runners
+        // read about twice the dev machine's ratios (0071d65b), so each
+        // ceiling is a little over twice its debug measure.
+        for (name, log, ceiling) in [("step-2, arranged", arranged.ops, 10.0), ("two devices apart", colliding.ops, 25.0)] {
+            var legacy = Double.infinity, current = Double.infinity
+            for _ in 0..<11 {
+                legacy = min(legacy, seconds(clock.measure { _ = LegacyDeriver.deriveWithSequenceFallback(ops: log) }))
+                current = min(current, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: log) }))
+            }
+            XCTAssertLessThanOrEqual(current / legacy, ceiling,
+                "\(name): derive took \(current) s against today's \(legacy) s (best of 11)")
+        }
     }
 
     /// A screenplay of 330 scenes: a slugline, action, `CUT TO:` on all but

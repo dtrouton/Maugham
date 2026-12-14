@@ -507,6 +507,45 @@ final class CheckpointRevertOrderTests: XCTestCase {
         await doc.close()
     }
 
+    /// M1 (plan 2a Task 6): B moves a paragraph after A's revert, and the
+    /// move merges into A; then A presses ⌘Z on the revert. The words are as
+    /// the revert left them, but the order is B's: the undo is declined, as
+    /// for words, and B's order stands on both Macs. (It used to compare the
+    /// words alone, and undid B's move untold.)
+    func test_undoOfARevertIsDeclinedAfterAnotherMacsMoveMerges() async throws {
+        let rig = try await SyncRig.book(Self.four, prefix: "revert-undo-move")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        try await a.flush()
+        let ids = a.doc.sequence
+        let checkpointAt = try pointer(a.doc)
+        _ = a.doc.insertParagraph(after: ids[3], text: "Since.")
+        try await a.flush()
+        try await rig.settle()
+
+        let um = UndoManager()
+        _ = try await a.doc.revertToCheckpointUndoable(
+            pointer: checkpointAt, checkpointId: "ckpt-1", undoManager: um)
+        try await rig.settle()
+        XCTAssertEqual(b.doc.sequence, ids, "premise: B has the revert")
+
+        let moved = [ids[2], ids[0], ids[1], ids[3]]
+        b.doc.reorder(sequence: moved)
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        XCTAssertEqual(a.doc.sequence, moved, "premise: B's move merged into A")
+        XCTAssertEqual(page(a.doc).sorted(), ["Alpha.", "Beta.", "Delta.", "Gamma."], "premise: the same words")
+        let lines = a.doc.opLogSnapshot.count
+
+        um.undo(); await a.doc.awaitPendingUndoWork()
+        XCTAssertEqual(a.doc.sequence, moved, "declined: B's order stands")
+        XCTAssertEqual(a.doc.opLogSnapshot.count, lines, "and nothing was written")
+        try await rig.settle()
+        let final = try await agreed(rig)
+        XCTAssertEqual(final, ["Gamma.", "Alpha.", "Beta.", "Delta."])
+    }
+
     /// A task paragraph written before the checkpoint and deleted since comes
     /// back with the revert as the same task: the restore writes the log's
     /// own words, anchor included (unlike the door's return, Task 5's gap).

@@ -309,6 +309,14 @@ extension Document {
             }
             leftWithTheirLines = departedOps.isEmpty ? [] : Set(withDeparted)
                 .subtracting(state.sequence)
+            // The writer's unsaved rearrangement is kept over the merged
+            // order; its line will say it started from this base, an order
+            // that stood (`arrangedFromOverride`, carry (a)).
+            let inBase = Set(base), inLive = Set(live)
+            if arrangedFromOverride == nil,
+               base.filter(inLive.contains) != live.filter(inBase.contains) {
+                arrangedFromOverride = base
+            }
             sequence = Document.rebasedOrder(
                 base: base, live: live, merged: state.sequence,
                 edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
@@ -344,7 +352,7 @@ extension Document {
         // The copy standing is no deletion of the original's paragraphs: the
         // writer's next line (the first step-2 line here) leaves them to the
         // deriver's re-mint fold, which lands the copy on them.
-        if copyStands { orderTakenIn = sequence }
+        if copyStands { orderTakenIn = sequence; arrangedFromOverride = nil }
         // P3a Task 6 fix round 1: and the permits those ops' amendments were
         // written under, re-collected by the load above. A merge is how another
         // device's edit or withdrawal arrives, and the rule that judges it has
@@ -369,7 +377,7 @@ extension Document {
             : (leftWithTheirLines, departedOps)
         if let netBefore {
             watchTheNet(before: netBefore, arrived: newOps, ops: ops, departed: leftWithTheirLines,
-                        departedLines: departedOps)
+                        departedLines: departedOps, absorbed: state.absorbedVersions)
         }
 
         // M3 P2 Task 9 — the open half of the cross-device gap. A peer's note

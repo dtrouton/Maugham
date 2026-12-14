@@ -80,7 +80,7 @@ extension Document {
     private func rebuildAnnotationsCache() {
         _annotationsCache = AnnotationDeriver.derive(
             ops: _opLogMirror, paragraphs: paragraphs,
-            amendments: annotationAmendments, homes: homes)
+            amendments: annotationAmendments, homes: liveHomes)
         _annotationsCacheValid = true
     }
 
@@ -609,7 +609,7 @@ extension Document {
             let span = SuggestionSplice.spanAnchor(from: creation.provenance)
             guard let target = SuggestionSplice.acceptTarget(
                 paragraphId: orig.paragraphId, span: span, sequence: sequence,
-                paragraphs: paragraphs, homes: homes) else {
+                paragraphs: paragraphs, homes: liveHomes) else {
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
                 throw AnnotationAcceptError.suggestionAnchorLost
             }
@@ -630,7 +630,7 @@ extension Document {
             switch SuggestionSplice.planAccept(
                 annotationId: id, anchoredOn: orig.paragraphId, paragraphId: pid, suggestion: orig.next,
                 span: span, paragraph: current, ops: _opLogMirror, amendments: annotationAmendments,
-                homes: homes) {
+                homes: liveHomes) {
             case .statusOnly:
                 changes = []
             case .splice(let next):

@@ -1,0 +1,306 @@
+import XCTest
+@testable import MaughamCore
+@testable import Maugham
+
+/// **The Mac writes its joins and splits** (recorded, not guessed, plan 2a
+/// Task 6). A Backspace that joins "Rain." into the paragraph above writes
+/// the removal of "Rain." with `into` the survivor; a Return that splits a
+/// paragraph writes `SplitRecord{from, into}` beside the half's creation.
+/// Both through the door, on two Macs (`SyncMac.edit`): the join's notes
+/// follow it to the survivor, open, on both Macs and cold; it holds over the
+/// other Mac's unseen edit of "Rain." (RULING-75); ⌘Z brings "Rain." back as
+/// itself; a crash keeps it (the pending file).
+@MainActor
+final class JoinSplitRecordTests: XCTestCase {
+    override class func setUp() { super.setUp(); FontWarmup.ensure() }
+
+    private var rigs: [SyncRig] = []
+
+    override func tearDown() async throws {
+        for rig in rigs { await rig.closeAll() }
+        rigs = []
+    }
+
+    private static let book = "It was late.\n\nRain.\n\nMorning came."
+    private static let joined = "It was late.Rain.\n\nMorning came."
+    /// Where the Backspace at the start of "Rain." lands.
+    private static let seam = "It was late.".utf16.count
+
+    private func rig(_ prefix: String, md: String = book) async throws -> SyncRig {
+        let rig = try await SyncRig.book(md, prefix: prefix)
+        rigs.append(rig)
+        return rig
+    }
+
+    /// Backspace at the start of "Rain.", through the door.
+    private func join(_ mac: SyncMac) {
+        mac.edit([CommittedEdit(range: Self.seam..<(Self.seam + 2), replacement: "", act: .typing)], to: Self.joined)
+        XCTAssertNotNil(mac.doc.lastIdentityOutcome, "premise: the door chose, no fallback")
+    }
+
+    /// ⌘Z of that Backspace.
+    private func undoJoin(_ mac: SyncMac) {
+        mac.edit([CommittedEdit(range: Self.seam..<Self.seam, replacement: "\n\n", act: .undo)], to: Self.book)
+        XCTAssertNotNil(mac.doc.lastIdentityOutcome, "premise: the door chose, no fallback")
+    }
+
+    private func annotation(_ mac: SyncMac, _ id: String) -> Annotation? {
+        mac.doc.annotations(filter: .init(statuses: nil)).first { $0.id == id }
+    }
+
+    private func ops(_ mac: SyncMac) async throws -> [Op] {
+        try await OpLogStore(projectURL: mac.dir).load(docId: mac.doc.docId)
+    }
+
+    /// The note as a third Mac's first open reads it.
+    private func coldNote(_ mac: SyncMac, _ id: String) async throws -> Annotation? {
+        AnnotationAggregation.allAnnotations(ops: try await ops(mac)).first { $0.id == id }
+    }
+
+    private func removals(_ mac: SyncMac, of id: String) async throws -> [Op.Removal] {
+        try await ops(mac).flatMap { $0.removed ?? [] }.filter { $0.paragraphId == id }
+    }
+
+    // MARK: - Joins
+
+    func test_aJoinCarriesItsNoteToTheSurvivor_openOnBothMacsAndCold() async throws {
+        let rig = try await rig("join-note")
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.page().map(\.id)
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Rain")
+        try await rig.settle()
+
+        join(a)
+        XCTAssertEqual(a.page().map(\.text), ["It was late.Rain.", "Morning came."], "premise: joined")
+        XCTAssertEqual(annotation(a, note)?.paragraphId, ids[0], "on the survivor at once, before the flush")
+        XCTAssertEqual(annotation(a, note)?.status, .open)
+
+        try await a.flush()
+        let written = try await removals(a, of: ids[1])
+        XCTAssertEqual(written.map(\.into), [ids[0]], "the removal names the survivor")
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.text), ["It was late.Rain.", "Morning came."], mac.device)
+            let n = try XCTUnwrap(annotation(mac, note), mac.device)
+            XCTAssertEqual(n.paragraphId, ids[0], mac.device)
+            XCTAssertEqual(n.status, .open, "\(mac.device): never archived")
+            XCTAssertEqual(n.staleReason, .joined, mac.device)
+            let cold = try await coldNote(mac, note)
+            XCTAssertEqual(cold?.paragraphId, ids[0], "\(mac.device): cold")
+            XCTAssertEqual(cold?.status, .open, "\(mac.device): cold")
+            XCTAssertEqual(cold?.staleReason, .joined, "\(mac.device): cold")
+        }
+    }
+
+    /// RULING-75: B rewrites "Rain." unseen while A joins it. Whichever line
+    /// sorts last, "Rain." stays absorbed on both Macs and B's words are held
+    /// (an `AbsorbedVersion`), and neither Mac's net calls them lost.
+    func test_aJoinHoldsOverTheOtherMacsUnseenEdit_eitherOrder() async throws {
+        for aFirst in [true, false] {
+            let rig = try await rig("join-ruling75-\(aFirst)")
+            let a = rig.macs[0], b = rig.macs[1]
+            let ids = a.page().map(\.id)
+            let rainFell = "It was late.\n\nRain fell.\n\nMorning came."
+            let at = "It was late.\n\nRain".utf16.count
+            if aFirst { join(a); try await a.flush() }
+            b.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)], to: rainFell)
+            try await b.flush()
+            if !aFirst { join(a); try await a.flush() }
+            try await rig.settle()
+
+            for mac in [a, b] {
+                XCTAssertEqual(mac.page().map(\.text), ["It was late.Rain.", "Morning came."],
+                               "\(mac.device), A first \(aFirst): Rain. stays absorbed")
+                XCTAssertEqual(mac.losses, [], "\(mac.device), A first \(aFirst): the join holds B's words")
+                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+                XCTAssertTrue(state.absorbedVersions.contains {
+                    $0.absorbed == ids[1] && Deriver.visibleText($0.otherText) == "Rain fell."
+                }, "\(mac.device), A first \(aFirst): B's words held: \(state.absorbedVersions)")
+            }
+        }
+    }
+
+    func test_undoOfAJoinBringsRainBackAsItselfWithItsNote_beforeAndAfterTheFlush() async throws {
+        for flushFirst in [false, true] {
+            let rig = try await rig("join-undo-\(flushFirst)")
+            let a = rig.macs[0], b = rig.macs[1]
+            let ids = a.page().map(\.id)
+            let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: ids[1], body: "on Rain")
+            try await rig.settle()
+            join(a)
+            if flushFirst { try await a.flush(); try await rig.settle() }
+            undoJoin(a)
+            try await a.flush()
+            try await rig.settle()
+            for mac in [a, b] {
+                XCTAssertEqual(mac.page().map(\.id), ids, "\(mac.device), flushed \(flushFirst): Rain. as itself")
+                XCTAssertEqual(mac.page().map(\.text), ["It was late.", "Rain.", "Morning came."], mac.device)
+                XCTAssertEqual(annotation(mac, note)?.paragraphId, ids[1], "\(mac.device), flushed \(flushFirst)")
+                XCTAssertEqual(annotation(mac, note)?.status, .open, mac.device)
+            }
+            if !flushFirst {
+                let written = try await removals(a, of: ids[1])
+                XCTAssertEqual(written, [], "an undone join before the flush writes nothing of it")
+            }
+        }
+    }
+
+    func test_aCrashBetweenTheJoinAndTheFlushWritesTheJoinAtRecovery() async throws {
+        let rig = try await rig("join-crash")
+        let a = rig.macs[0]
+        let ids = a.page().map(\.id)
+        join(a)
+        try await a.doc.performAutosave()
+        try await a.crash()
+        XCTAssertEqual(a.page().map(\.text), ["It was late.Rain.", "Morning came."])
+        let recovered = try await ops(a).filter { $0.provenance?.synthesisSource == .pendingRecovery }
+        let removal = try XCTUnwrap(recovered.flatMap { $0.removed ?? [] }.first { $0.paragraphId == ids[1] })
+        XCTAssertEqual(removal.into, ids[0], "the recovered line carries the join")
+    }
+
+    /// C into B, then B into A, before one flush: both went into A.
+    func test_aChainOfJoinsBeforeOneFlushNamesWhereTheWordsStand() async throws {
+        let rig = try await rig("join-chain", md: "A1.\n\nB1.\n\nC1.")
+        let a = rig.macs[0]
+        let ids = a.page().map(\.id)
+        a.edit([CommittedEdit(range: 8..<10, replacement: "", act: .typing)], to: "A1.\n\nB1.C1.")
+        XCTAssertNotNil(a.doc.lastIdentityOutcome, "premise: the door chose")
+        a.edit([CommittedEdit(range: 3..<5, replacement: "", act: .typing)], to: "A1.B1.C1.")
+        XCTAssertNotNil(a.doc.lastIdentityOutcome, "premise: the door chose")
+        try await a.flush()
+        let b1 = try await removals(a, of: ids[1]), c1 = try await removals(a, of: ids[2])
+        XCTAssertEqual(b1.map(\.into), [ids[0]])
+        XCTAssertEqual(c1.map(\.into), [ids[0]], "C1's survivor left: its words stand in A1")
+    }
+
+    func test_typingInTheSurvivorBeforeTheFlushKeepsTheJoin() async throws {
+        let rig = try await rig("join-then-type")
+        let a = rig.macs[0]
+        let ids = a.page().map(\.id)
+        join(a)
+        let end = "It was late.Rain.".utf16.count
+        a.edit([CommittedEdit(range: end..<end, replacement: " Yes.", act: .typing)],
+               to: "It was late.Rain. Yes.\n\nMorning came.")
+        try await a.flush()
+        let written = try await removals(a, of: ids[1])
+        XCTAssertEqual(written.map(\.into), [ids[0]])
+    }
+
+    /// The survivor deleted before the flush: "Rain."'s words went with it,
+    /// so its removal is plain (no paragraph on the page holds them).
+    func test_aJoinWhoseSurvivorIsDeletedBeforeTheFlushIsAPlainRemoval() async throws {
+        let rig = try await rig("join-survivor-gone")
+        let a = rig.macs[0]
+        let ids = a.page().map(\.id)
+        join(a)
+        a.edit([CommittedEdit(range: 0..<"It was late.Rain.\n\n".utf16.count, replacement: "", act: .typing)],
+               to: "Morning came.")
+        try await a.flush()
+        let written = try await removals(a, of: ids[1])
+        XCTAssertEqual(written.count, 1)
+        XCTAssertNil(written.first?.into)
+    }
+
+    /// Cut "Rain." and paste it after "Morning came.": a move, not a join.
+    func test_aCutAndPasteElsewhereIsAMoveNotAJoin() async throws {
+        let rig = try await rig("join-move")
+        let a = rig.macs[0]
+        let ids = a.page().map(\.id)
+        let start = "It was late.\n\n".utf16.count
+        a.edit([CommittedEdit(range: start..<(start + "Rain.\n\n".utf16.count), replacement: "",
+                              act: .cut(token: "move"))], to: "It was late.\n\nMorning came.")
+        let end = "It was late.\n\nMorning came.".utf16.count
+        a.edit([CommittedEdit(range: end..<end, replacement: "\n\nRain.", act: .paste(token: "move"))],
+               to: "It was late.\n\nMorning came.\n\nRain.")
+        try await a.flush()
+        XCTAssertEqual(a.page().map(\.id), [ids[0], ids[2], ids[1]], "premise: moved as itself")
+        let lines = try await ops(a)
+        XCTAssertFalse(lines.contains { ($0.removed ?? []).contains { $0.into != nil } }, "no join")
+        XCTAssertFalse(lines.contains { !($0.splits ?? []).isEmpty }, "no split")
+    }
+
+    // MARK: - Splits
+
+    private static let whole = "It was late. Rain fell.\n\nMorning came."
+    private static let cut = "It was late.\n\nRain fell.\n\nMorning came."
+    private let rainSpan = SpanAnchor(quote: "Rain fell", prefix: "It was late. ", suffix: ".", posHint: 13)
+
+    /// Return before "Rain": the space becomes the paragraph break.
+    private func split(_ mac: SyncMac) {
+        mac.edit([CommittedEdit(range: 12..<13, replacement: "\n\n", act: .typing)], to: Self.cut)
+        XCTAssertNotNil(mac.doc.lastIdentityOutcome, "premise: the door chose, no fallback")
+    }
+
+    func test_aSplitCarriesASpanNoteToTheHalf_onBothMacs() async throws {
+        let rig = try await rig("split-note", md: Self.whole)
+        let a = rig.macs[0], b = rig.macs[1]
+        let first = a.page()[0].id
+        let note = try await a.doc.addAnnotation(kind: .comment, paragraphId: first, body: "on Rain fell", span: rainSpan)
+        try await rig.settle()
+        split(a)
+        let half = a.page()[1].id
+        XCTAssertNotEqual(half, first, "premise: a new paragraph")
+        XCTAssertEqual(annotation(a, note)?.paragraphId, half, "on the half at once, before the flush")
+        try await a.flush()
+        let all = try await ops(a)
+        let line = try XCTUnwrap(all.last { !($0.splits ?? []).isEmpty })
+        XCTAssertEqual(line.splits, [Op.SplitRecord(from: first, into: half)])
+        XCTAssertEqual(line.created, [half], "beside the half's creation")
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.text), ["It was late.", "Rain fell.", "Morning came."], mac.device)
+            XCTAssertEqual(annotation(mac, note)?.paragraphId, half, mac.device)
+            XCTAssertEqual(annotation(mac, note)?.staleReason, .split, mac.device)
+            XCTAssertEqual(annotation(mac, note)?.status, .open, mac.device)
+            let cold = try await coldNote(mac, note)
+            XCTAssertEqual(cold?.paragraphId, half, "\(mac.device): cold")
+        }
+    }
+
+    /// B adds " hard" to the paragraph A splits, unseen: the two Macs agree,
+    /// and B's words are not lost (the page or a held version keeps them).
+    func test_aSplitAgainstTheOtherMacsUnseenEditKeepsTheirWords() async throws {
+        let rig = try await rig("split-unseen", md: Self.whole)
+        let a = rig.macs[0], b = rig.macs[1]
+        split(a)
+        try await a.flush()
+        let at = "It was late. Rain fell".utf16.count
+        b.edit([CommittedEdit(range: at..<at, replacement: " hard", act: .typing)],
+               to: "It was late. Rain fell hard.\n\nMorning came.")
+        try await b.flush()
+        try await rig.settle()
+        XCTAssertEqual(a.page().map(\.text), b.page().map(\.text), "the Macs agree")
+        let state = Deriver.deriveWithSequenceFallback(ops: try await ops(a))
+        let kept = a.page().contains { $0.text.contains("hard") }
+            || state.replaced.contains { $0.replacedText.contains("hard") || $0.replacingText.contains("hard") }
+        XCTAssertTrue(kept, "B's words kept: \(a.page()) \(state.replaced)")
+        XCTAssertEqual(a.losses + b.losses, [])
+    }
+
+    /// Return at the end of a paragraph cuts nothing: no split is written,
+    /// so a whole-paragraph suggestion on it still applies (carry (c)).
+    func test_returnAtAParagraphsEndWritesNoSplit() async throws {
+        let rig = try await rig("split-at-end")
+        let a = rig.macs[0]
+        a.edit([CommittedEdit(range: Self.seam..<Self.seam, replacement: "\n\nThen.", act: .typing)],
+               to: "It was late.\n\nThen.\n\nRain.\n\nMorning came.")
+        try await a.flush()
+        XCTAssertEqual(a.page().count, 4, "premise: a new paragraph")
+        let lines = try await ops(a)
+        XCTAssertFalse(lines.contains { !($0.splits ?? []).isEmpty })
+    }
+
+    /// Return then Backspace in one burst: no split and no join is written.
+    func test_returnThenBackspaceInOneBurstWritesNeither() async throws {
+        let rig = try await rig("split-then-join", md: Self.whole)
+        let a = rig.macs[0]
+        split(a)
+        a.edit([CommittedEdit(range: 12..<14, replacement: " ", act: .typing)], to: Self.whole)
+        try await a.flush()
+        XCTAssertEqual(a.page().map(\.text), ["It was late. Rain fell.", "Morning came."])
+        let lines = try await ops(a)
+        XCTAssertFalse(lines.contains { !($0.splits ?? []).isEmpty }, "no split")
+        XCTAssertFalse(lines.contains { ($0.removed ?? []).contains { $0.into != nil } }, "no join")
+        XCTAssertTrue(a.doc.pending.joinMarks().isEmpty && a.doc.pending.splitMarks().isEmpty, "nothing pending")
+    }
+}
