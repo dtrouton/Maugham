@@ -33,10 +33,15 @@ extension Document {
 
     /// Judges the page now against `before`, the lines `arrived` and the log
     /// `ops` this Document now holds; `departed` are paragraphs that left
-    /// with their lines (RULING-67). Records and logs what it finds.
+    /// with their lines (RULING-67). `absorbed` are the versions the log's
+    /// joins hold; `unsavedInAbsorbed` the writer's unsaved changes to
+    /// paragraphs those joins absorbed, which a merge took off the page and
+    /// the next line writes for the fold to hold (review I4). Records and
+    /// logs what it finds.
     func watchTheNet(
         before: [UnexplainedLoss.Paragraph], arrived: [Op], ops: [Op], departed: Set<String>,
-        departedLines: [Op] = [], absorbed: [AbsorbedVersion] = []
+        departedLines: [Op] = [], absorbed: [AbsorbedVersion] = [],
+        unsavedInAbsorbed: [Op.ParagraphChange] = []
     ) {
         guard let sink = unexplainedLossSink, let after = pageForTheNet() else { return }
         Document.netWatchesForTesting += 1
@@ -49,6 +54,9 @@ extension Document {
                 var held: [String: Set<String>] = [:]
                 for version in absorbed {
                     held[version.absorbed, default: []].insert(Deriver.visibleText(version.otherText))
+                }
+                for change in unsavedInAbsorbed {
+                    held[change.paragraphId, default: []].insert(Deriver.visibleText(change.next))
                 }
                 return held
             },

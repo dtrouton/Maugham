@@ -227,6 +227,10 @@ extension Document {
         let underneath: [String: String]
         var copyStands = false
         var leftWithTheirLines: Set<String> = []
+        // The writer's unsaved changes to paragraphs a holding join absorbed
+        // (review I4): off the page from this merge, written by the next
+        // burst and held by the fold, so the net reads them as held.
+        var unsavedInAbsorbed: [Op.ParagraphChange] = []
         // In a step-2 log the deriver aliases a re-mint's copy onto the
         // original ids itself (`ReMintPlan`), so the copy never goes quiet.
         if !ops.contains(where: { $0.orderRule != nil }),
@@ -313,9 +317,18 @@ extension Document {
             // order; its line will say it started from this base, an order
             // that stood (`arrangedFromOverride`, carry (a)).
             arrangedFromOverride = Document.rebasedLineBase(saved: arrangedFromOverride, taken: base, page: live)
+            // A paragraph a holding join absorbed is not kept for the
+            // writer's typing in it (review I4, RULING-75): the fold keeps it
+            // absorbed whichever line sorts last, so kept it would stand on
+            // this page beside the survivor showing its words until the
+            // adoption took it, and cold never shows it. Its unsaved change
+            // stays in the buffer and is written; the fold holds it as an
+            // `AbsorbedVersion`.
+            let absorbed = Set(typed.map(\.paragraphId).filter { state.homes.cause(of: $0) == .joined })
+            unsavedInAbsorbed = typed.filter { absorbed.contains($0.paragraphId) }
             sequence = Document.rebasedOrder(
                 base: base, live: live, merged: state.sequence,
-                edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
+                edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines).subtracting(absorbed))
             underneath = state.paragraphs
             paragraphs = state.paragraphs
             if sequence != state.sequence {
@@ -373,7 +386,8 @@ extension Document {
             : (leftWithTheirLines, departedOps)
         if let netBefore {
             watchTheNet(before: netBefore, arrived: newOps, ops: ops, departed: leftWithTheirLines,
-                        departedLines: departedOps, absorbed: state.absorbedVersions)
+                        departedLines: departedOps, absorbed: state.absorbedVersions,
+                        unsavedInAbsorbed: unsavedInAbsorbed)
         }
 
         // M3 P2 Task 9 — the open half of the cross-device gap. A peer's note

@@ -120,6 +120,49 @@ final class JoinSplitRecordTests: XCTestCase {
         }
     }
 
+    /// Review I4: B joins "Rain." into the paragraph above and saves; A,
+    /// unseen, types in "Rain." and merges B's line before saving. A's page
+    /// equals the cold derive after the merge, after A's save and after the
+    /// adoption: "Rain." is not kept on A's page beside the survivor holding
+    /// its words. A's typing is written and held as an `AbsorbedVersion`
+    /// (RULING-75), once, never lost.
+    func test_aPeersJoinOfAParagraphTheWriterIsTypingIn_thePageIsColdsAtEachStep() async throws {
+        let rig = try await rig("join-typed-in")
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.page().map(\.id)
+        join(b)
+        try await b.flush()
+        let at = "It was late.\n\nRain".utf16.count
+        a.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)],
+               to: "It was late.\n\nRain fell.\n\nMorning came.")
+        // The page the merge publishes, before its own save of A's typing.
+        var published: [[String]] = []
+        a.doc.publishedStateWillChangeForTesting = { published.append($0) }
+        try b.send(to: a)
+        try await a.merge()
+        a.doc.publishedStateWillChangeForTesting = nil
+        XCTAssertEqual(published.first, [ids[0], ids[2]],
+                       "at the merge: Rain. is not kept beside the survivor showing its words")
+        XCTAssertEqual(a.page().map(\.text), ["It was late.Rain.", "Morning came."], "after the merge")
+        try await a.flush()
+        let afterFlush = try await a.logged()
+        XCTAssertEqual(a.page().map(\.text).joined(separator: "\n\n"), afterFlush, "after the save: the page is cold's")
+        let written = try await ops(a).filter { $0.device == a.device && $0.kind != .bootstrap }
+            .flatMap(\.changes).filter { $0.paragraphId == ids[1] }
+        XCTAssertEqual(written.map(\.next), ["Rain fell."], "A's typing is written, once")
+        try await rig.settle()
+        for mac in [a, b] {
+            let cold = try await mac.logged()
+            XCTAssertEqual(mac.page().map(\.text).joined(separator: "\n\n"), cold, "\(mac.device): after the adoption")
+            XCTAssertEqual(mac.page().map(\.text), ["It was late.Rain.", "Morning came."], mac.device)
+            XCTAssertEqual(mac.losses, [], "\(mac.device): nothing lost")
+            let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+            XCTAssertEqual(state.absorbedVersions.filter {
+                $0.absorbed == ids[1] && Deriver.visibleText($0.otherText) == "Rain fell."
+            }.count, 1, "\(mac.device): A's words held once: \(state.absorbedVersions)")
+        }
+    }
+
     func test_undoOfAJoinBringsRainBackAsItselfWithItsNote_beforeAndAfterTheFlush() async throws {
         for flushFirst in [false, true] {
             let rig = try await rig("join-undo-\(flushFirst)")
@@ -142,6 +185,39 @@ final class JoinSplitRecordTests: XCTestCase {
                 let written = try await removals(a, of: ids[1])
                 XCTAssertEqual(written, [], "an undone join before the flush writes nothing of it")
             }
+        }
+    }
+
+    /// Review I4, cold: A types in "Rain.", autosaves and dies; B's join of
+    /// it arrives before A opens again. The recovered line writes A's typing
+    /// and no removal of its own (the join took it out), so the fold holds
+    /// A's words once and the page is cold's.
+    func test_aRecoveredTypingInAParagraphAPeerJoinedIsHeld() async throws {
+        let rig = try await rig("join-typed-in-crash")
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.page().map(\.id)
+        join(b)
+        try await b.flush()
+        let at = "It was late.\n\nRain".utf16.count
+        a.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)],
+               to: "It was late.\n\nRain fell.\n\nMorning came.")
+        try await a.doc.performAutosave()
+        try b.send(to: a)
+        try await a.crash()
+        let recovered = try await ops(a).filter { $0.provenance?.synthesisSource == .pendingRecovery }
+        XCTAssertEqual(recovered.flatMap(\.changes).filter { $0.paragraphId == ids[1] }.map(\.next), ["Rain fell."],
+                       "A's typing is recovered, once")
+        XCTAssertEqual(recovered.flatMap { $0.removed ?? [] }.filter { $0.paragraphId == ids[1] }, [],
+                       "the join took it out: no removal of A's")
+        try await rig.settle()
+        for mac in [a, b] {
+            let cold = try await mac.logged()
+            XCTAssertEqual(mac.page().map(\.text).joined(separator: "\n\n"), cold, mac.device)
+            XCTAssertEqual(mac.page().map(\.text), ["It was late.Rain.", "Morning came."], mac.device)
+            let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+            XCTAssertEqual(state.absorbedVersions.filter {
+                $0.absorbed == ids[1] && Deriver.visibleText($0.otherText) == "Rain fell."
+            }.count, 1, "\(mac.device): A's words held once")
         }
     }
 

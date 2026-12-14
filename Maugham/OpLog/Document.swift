@@ -647,7 +647,8 @@ public final class Document {
         Document.removals(
             leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
             latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses,
-            exact: exactRemovals.union(unmatchedCopyWords.keys), joins: joins)
+            exact: exactRemovals.union(unmatchedCopyWords.keys), joins: joins,
+            absorbedByTheLog: { [homes] in homes.cause(of: $0) == .joined })
     }
 
     /// **Where each pending join's words stand on a page** (plan 2a Task 6):
@@ -686,10 +687,17 @@ public final class Document {
     /// wave I1). An unmatched copy has no alias, so its removal names itself;
     /// marked exact, it keeps meaning that id alone if later history aliases
     /// it onto an original the writer kept on the page beside it.
+    ///
+    /// `absorbedByTheLog` (review I4): a paragraph a join in the log already
+    /// took off the page. The writer's typing in it, merged off their page
+    /// while unsaved, is written as a change and no removal: the join took it
+    /// out, and a plain removal by this line would end the fold's hold on
+    /// those words (RULING-75).
     internal nonisolated static func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
         basis: [String], latestChange: [String: String], aliases: [String: String],
-        heldWitnesses: [String: String], exact: Set<String> = [], joins: [String: String] = [:]
+        heldWitnesses: [String: String], exact: Set<String> = [], joins: [String: String] = [:],
+        absorbedByTheLog: (String) -> Bool = { _ in false }
     ) -> [Op.Removal] {
         func root(_ id: String) -> String { aliases[id] ?? id }
         let kept = Set(order.map(root))
@@ -702,7 +710,8 @@ public final class Document {
         let changedHere = Set(changes.map { root($0.paragraphId) })
         let held = Set(basis)
         var candidates = basis
-        for change in changes where !held.contains(change.paragraphId) {
+        for change in changes where !held.contains(change.paragraphId)
+            && !absorbedByTheLog(root(change.paragraphId)) {
             candidates.append(change.paragraphId)
         }
         var named: Set<String> = []
