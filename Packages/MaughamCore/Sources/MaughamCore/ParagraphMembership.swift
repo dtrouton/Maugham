@@ -366,6 +366,11 @@ struct ParagraphMembership {
     private var splitRecords: [(opId: String, record: Op.SplitRecord)] = []
     /// Each id's latest `restored` mark (an opId; folded in order).
     private var latestRestore: [String: String] = [:]
+    /// Each paragraph (an original's id) → the newest folded line that
+    /// removed it, where that line records the order it was arranged from
+    /// (re-review N1): where its writer last saw it, for a later return. A
+    /// removal with no record ends the entry.
+    private var lastRecordedRemoval: [String: Op] = [:]
     /// Every order line that counts, oldest first, as written, and each
     /// one's opId. A rule-5 line with `arrangedFrom` that kept its base's
     /// relative order is not one: it places (`placements`).
@@ -531,6 +536,7 @@ struct ParagraphMembership {
                 for r in removed {
                     removals.append((op.opId, r.paragraphId, r.witness, r.isExact,
                                      records ? r.into : nil, records && r.isGuess))
+                    lastRecordedRemoval[original(r.paragraphId)] = records && op.arrangedRecord != nil ? op : nil
                 }
             }
             if records, let splits = op.splits { splitRecords.append(contentsOf: splits.map { (op.opId, $0) }) }
@@ -657,13 +663,27 @@ struct ParagraphMembership {
         guard !restored.isEmpty, let standing = arrangements.last else { return base }
         func root(_ id: String) -> String { alias[id] ?? id }
         let inBase = Set(base.map(root)), onLine = Set(line.map(root))
-        let returning = Set(restored.map(root)).filter { onLine.contains($0) && !inBase.contains($0) }
+        var returning = Set(restored.map(root)).filter { onLine.contains($0) && !inBase.contains($0) }
         guard !returning.isEmpty else { return base }
-        cost?.orderSteps += standing.count + base.count
         var after: [String: [String]] = [:], atFront: [String] = []
-        var predecessor: String?
         var placed: Set<String> = []
-        for id in standing {
+        // Re-review N1: where the writer last saw it, read off the newest
+        // line that removed it with a record (its base): after the nearest
+        // id before it there that this base holds. The standing arrangement
+        // answers only for a return with no recorded removal (an old
+        // build's, or one not handed), and heals when it arrives.
+        for r in restored.map(root) where returning.contains(r) {
+            guard let removal = lastRecordedRemoval[r], let seen = removal.arrangedFrom,
+                  let i = seen.firstIndex(where: { root($0) == r }) else { continue }
+            cost?.orderSteps += seen.count
+            let p = seen[..<i].last { inBase.contains(root($0)) }.map(root)
+            if let p { after[p, default: []].append(r) } else { atFront.append(r) }
+            placed.insert(r)
+        }
+        returning.subtract(placed)
+        cost?.orderSteps += standing.count + base.count
+        var predecessor: String?
+        for id in standing where !returning.isEmpty {
             let r = root(id)
             if inBase.contains(r) {
                 predecessor = r

@@ -149,6 +149,42 @@ final class ArrangementRecordTests: XCTestCase {
         }
     }
 
+    /// Re-review N1: A deletes "Two." and saves; B, unseen, moves "Two."
+    /// itself to the top; A's ⌘Z brings it back and saves. Either line may
+    /// sort last: B's move stands on both Macs and cold, no note.
+    func test_aReturnOfTheParagraphAPeerMovedKeepsThePeersMove_eitherOrder() async throws {
+        for bFirst in [true, false] {
+            let rig = try await rig("arranged-return-moved-\(bFirst)")
+            let a = rig.macs[0], b = rig.macs[1]
+            let start = "One.".utf16.count
+            a.edit([CommittedEdit(range: start..<(start + "\n\nTwo.".utf16.count), replacement: "", act: .typing)],
+                   to: "One.\n\nThree.")
+            try await a.flush()
+            func moveTwoUp() async throws {
+                let from = "One.\n\n".utf16.count
+                b.edit([CommittedEdit(range: from..<(from + "Two.\n\n".utf16.count), replacement: "",
+                                      act: .cut(token: "two"))], to: "One.\n\nThree.")
+                b.edit([CommittedEdit(range: 0..<0, replacement: "Two.\n\n", act: .paste(token: "two"))],
+                       to: "Two.\n\nOne.\n\nThree.")
+                try await b.flush()
+            }
+            if bFirst { try await moveTwoUp() }
+            a.edit([CommittedEdit(range: start..<start, replacement: "\n\nTwo.", act: .undo)], to: Self.book)
+            XCTAssertNotNil(a.doc.lastIdentityOutcome, "premise: the door chose")
+            try await a.flush()
+            if !bFirst { try await moveTwoUp() }
+            try await rig.settle()
+            for mac in [a, b] {
+                XCTAssertEqual(mac.page().map(\.text), ["Two.", "One.", "Three."],
+                               "\(mac.device), B first \(bFirst): B's move stands")
+                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+                XCTAssertEqual(state.orderCollisions, [], "\(mac.device), B first \(bFirst)")
+                let cold = try await mac.logged()
+                XCTAssertEqual(cold, "Two.\n\nOne.\n\nThree.", "\(mac.device), B first \(bFirst): cold")
+            }
+        }
+    }
+
     /// A cuts "Two." and saves, then pastes it after "Three." and saves: a
     /// move. B, unseen, moves "Three." up. The newer stands on both Macs
     /// and the other is held as an `OrderCollision` (review I1).

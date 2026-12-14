@@ -145,6 +145,23 @@ final class ArrangementFoldTests: XCTestCase {
         }
     }
 
+    /// Re-review N1: the laptop deletes "Two." and saves; the desktop,
+    /// unseen, moves "Two." itself to the top; the laptop's ⌘Z brings "Two."
+    /// back after "One." and saves. The return goes back where the laptop
+    /// last saw it (its removal line's base), so it is a placement in both
+    /// sort orders: the desktop's move stands, no note, never lost silently.
+    func test_aReturnOfTheParagraphAPeerMovedKeepsThePeersMove_inBothOrders() {
+        for (moveAt, returnAt) in [(3, 4), (4, 3)] {
+            let delete = line(2, device: "lap", seq: ["aaaa", "cccc"], from: abc, removed: [removal("bbbb")])
+            let move = order(moveAt, ["bbbb", "aaaa", "cccc"], from: abc, device: "desk")
+            let back = line(returnAt, device: "lap", changes: [("bbbb", nil, "Two.")], seq: abc,
+                            from: ["aaaa", "cccc"], restored: ["bbbb"])
+            let s = everyOrder([mint(), delete, move, back])
+            XCTAssertEqual(render(s), ["Two.", "One.", "Three."], "move \(moveAt), return \(returnAt): the move stands")
+            XCTAssertEqual(s.orderCollisions, [], "move \(moveAt), return \(returnAt)")
+        }
+    }
+
     /// The laptop cuts "Two." and saves, then pastes it after "Three." and
     /// saves: a move. The desktop, not having seen it, moves "Three." to the
     /// top. The newer stands and the other is told, in both sort orders.
