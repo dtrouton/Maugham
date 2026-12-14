@@ -15401,6 +15401,47 @@ extension TripwireGrepTests {
             || (trimmed.contains("SplitRecord(") && !trimmed.contains("struct SplitRecord"))
     }
 
+    /// The statements of `text`, each with the line it starts on: a line
+    /// whose parentheses stay open is read with the lines that close them,
+    /// so a record whose `into:` sits on a continuation line is one
+    /// statement (Task 6 review M5). Parentheses in strings and comments
+    /// count too; a census reads its hits, so an over-joined statement shows.
+    static func statements(of text: Substring) -> [(line: Int, text: String)] {
+        var out: [(line: Int, text: String)] = []
+        var open = 0, start = 0, parts: [String] = []
+        for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let line = String(raw)
+            if parts.isEmpty { start = i + 1 }
+            parts.append(line.trimmingCharacters(in: .whitespaces))
+            if !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                open += line.filter { $0 == "(" }.count - line.filter { $0 == ")" }.count
+            }
+            if open <= 0 || parts.count >= 12 {
+                out.append((start, parts.joined(separator: " ")))
+                parts = []; open = 0
+            }
+        }
+        if !parts.isEmpty { out.append((start, parts.joined(separator: " "))) }
+        return out
+    }
+
+    /// The join and split records built in the Swift files under `roots`, as
+    /// `File.swift:line: statement`, read by statement (`statements(of:)`).
+    private func joinOrSplitRecordStatements(in roots: [URL]) throws -> [String] {
+        var hits: [String] = []
+        for root in roots {
+            guard let walker = SourceTreeCache.enumerator(at: root) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let text = try SourceTreeCache.text(url)
+                guard text.contains("into:") || text.contains("SplitRecord(") else { continue }
+                for st in Self.statements(of: text[...]) where Self.isJoinOrSplitRecordLine(st.text) {
+                    hits.append("\(url.lastPathComponent):\(st.line): \(st.text)")
+                }
+            }
+        }
+        return hits
+    }
+
     /// The function body starting at `signature` in `text`, to its closing
     /// brace at four spaces' indent.
     private func body(of signature: String, in text: String) throws -> Substring {
@@ -15416,9 +15457,7 @@ extension TripwireGrepTests {
     /// split for a half no line created. The phone and MaughamCore build
     /// neither (the fold only reads them).
     func test_joinAndSplitRecordsAreBuiltInOneFunction() throws {
-        let hits = try grepSwift(
-            in: deviceIdentityRoots, patterns: [], allowed: [],
-            excludeLine: nil, extraOffender: Self.isJoinOrSplitRecordLine)
+        let hits = try joinOrSplitRecordStatements(in: deviceIdentityRoots)
         var byFile: [String: Int] = [:]
         for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
         XCTAssertEqual(byFile, ["Document.swift": 3],
@@ -15426,10 +15465,10 @@ extension TripwireGrepTests {
             + "in `Document.removals` and `Document.recordedLine`. Hits:\n" + hits.joined(separator: "\n"))
         let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
         let removals = try body(of: "internal nonisolated static func removals(", in: door)
-        XCTAssertEqual(removals.split(separator: "\n").filter { Self.isJoinOrSplitRecordLine(String($0)) }.count, 2,
+        XCTAssertEqual(Self.statements(of: removals).filter { Self.isJoinOrSplitRecordLine($0.text) }.count, 2,
                        "the door's two joins: a removal witnessed by the line, one by a held witness")
         let recorded = try body(of: "internal nonisolated static func recordedLine(", in: door)
-        XCTAssertEqual(recorded.split(separator: "\n").filter { Self.isJoinOrSplitRecordLine(String($0)) }.count, 1,
+        XCTAssertEqual(Self.statements(of: recorded).filter { Self.isJoinOrSplitRecordLine($0.text) }.count, 1,
                        "`recordedLine`'s one split")
     }
 
@@ -15447,13 +15486,14 @@ extension TripwireGrepTests {
         public struct SplitRecord: Codable {
         let d: Op.Removal = .init(paragraphId: id, witness: w, exact: false, into: s)
         let e = Join(from: a, into: b)
+        let f = Op.Removal(paragraphId: id, witness: w,
+                           into: s)
         """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
-        let hits = try grepSwift(
-            in: [tmp], patterns: [], allowed: [], excludeLine: nil,
-            extraOffender: Self.isJoinOrSplitRecordLine)
-        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 4, 6],
-                       "a join, a split and a join through `.init`; not the comment, a plain removal, "
-                       + "the type's declaration or the door's own `Join`:\n" + hits.joined(separator: "\n"))
+        let hits = try joinOrSplitRecordStatements(in: [tmp])
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 4, 6, 8],
+                       "a join, a split, a join through `.init` and a join whose `into:` is on the next line; "
+                       + "not the comment, a plain removal, the type's declaration or the door's own `Join`:\n"
+                       + hits.joined(separator: "\n"))
     }
 
     /// A line that names the order a line was arranged from: the field's

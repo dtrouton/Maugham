@@ -163,6 +163,39 @@ final class JoinSplitRecordTests: XCTestCase {
         }
     }
 
+    /// Review, cannot-verify 1: a version a join held (B's unseen "Rain
+    /// fell.") explains nothing once ⌘Z brings "Rain." back. A fault that
+    /// then drops "Rain." at a merge is reported lost.
+    func test_aHeldVersionExplainsNoLossOnceTheJoinIsUndone() async throws {
+        let rig = try await rig("join-held-undone")
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.page().map(\.id)
+        let at = "It was late.\n\nRain".utf16.count
+        b.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)],
+               to: "It was late.\n\nRain fell.\n\nMorning came.")
+        try await b.flush()
+        join(a)
+        try await a.flush()
+        try await rig.settle()
+        let held = Deriver.deriveWithSequenceFallback(ops: try await ops(a)).absorbedVersions
+        XCTAssertTrue(held.contains { $0.absorbed == ids[1] }, "premise: the join held B's words: \(held)")
+        undoJoin(a)
+        try await a.flush()
+        try await rig.settle()
+        let rain = try XCTUnwrap(a.page().first { $0.id == ids[1] }, "premise: Rain is back as itself")
+        let after = Deriver.deriveWithSequenceFallback(ops: try await ops(a)).absorbedVersions
+        XCTAssertEqual(rig.macs.flatMap(\.losses), [], "premise: nothing lost yet")
+        // A fault drops it at B's next merge into A.
+        b.type("Morning came.", "Morning came, again.")
+        try await b.flush()
+        a.doc.publishedStateWillChangeForTesting = { $0.removeAll { $0 == ids[1] } }
+        try b.send(to: a)
+        try await a.merge()
+        a.doc.publishedStateWillChangeForTesting = nil
+        XCTAssertEqual(a.losses.map(\.paragraphId), [ids[1]],
+                       "\"\(rain.text)\" dropped by a fault is lost, not held (versions held now: \(after))")
+    }
+
     func test_undoOfAJoinBringsRainBackAsItselfWithItsNote_beforeAndAfterTheFlush() async throws {
         for flushFirst in [false, true] {
             let rig = try await rig("join-undo-\(flushFirst)")
@@ -338,6 +371,7 @@ final class JoinSplitRecordTests: XCTestCase {
     func test_aSplitAgainstTheOtherMacsUnseenEditKeepsTheirWords() async throws {
         let rig = try await rig("split-unseen", md: Self.whole)
         let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.page().map(\.id)
         split(a)
         try await a.flush()
         let at = "It was late. Rain fell".utf16.count
@@ -346,11 +380,24 @@ final class JoinSplitRecordTests: XCTestCase {
         try await b.flush()
         try await rig.settle()
         XCTAssertEqual(a.page().map(\.text), b.page().map(\.text), "the Macs agree")
-        let state = Deriver.deriveWithSequenceFallback(ops: try await ops(a))
-        let kept = a.page().contains { $0.text.contains("hard") }
-            || state.replaced.contains { $0.replacedText.contains("hard") || $0.replacingText.contains("hard") }
-        XCTAssertTrue(kept, "B's words kept: \(a.page()) \(state.replaced)")
         XCTAssertEqual(a.losses + b.losses, [])
+        // RULING-70 as it stands (review M2): one replaced version on the
+        // split paragraph holding B's whole text, open on both Macs and cold.
+        let p = ids[0], bsText = "It was late. Rain fell hard."
+        for mac in [a, b] {
+            let onP = mac.doc.maughamNotes().filter { $0.paragraphId == p }
+            XCTAssertEqual(onP.count, 1, "\(mac.device): one note on the split paragraph: \(onP)")
+            guard let note = onP.first, case .replacedVersion(let r) = note.kind else {
+                XCTFail("\(mac.device): a replaced version: \(onP)"); continue
+            }
+            XCTAssertEqual(note.status, .open, mac.device)
+            XCTAssertTrue([r.replacedText, r.standingText].map(Deriver.visibleText).contains(bsText),
+                          "\(mac.device): B's whole text: \(r)")
+            let cold = Deriver.deriveWithSequenceFallback(ops: try await ops(mac)).replaced.filter { $0.paragraphId == p }
+            XCTAssertEqual(cold.count, 1, "\(mac.device): cold: \(cold)")
+            XCTAssertTrue(cold.contains { [$0.replacedText, $0.replacingText].map(Deriver.visibleText).contains(bsText) },
+                          "\(mac.device): cold holds B's whole text: \(cold)")
+        }
     }
 
     /// Return at the end of a paragraph cuts nothing: no split is written,

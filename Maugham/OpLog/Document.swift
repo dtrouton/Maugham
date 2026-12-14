@@ -476,7 +476,9 @@ public final class Document {
     /// 6): `homes`, plus the joins and splits this Document wrote since
     /// (`joinsWrittenSinceTakeIn`) and those it holds unwritten
     /// (`PendingBuffer.joins`/`.splits`, the joins resolved as the line will
-    /// write them, `resolvedJoins`). What a note's paragraph, an Accept's
+    /// write them, `resolvedJoins`; a pending split only where its half is on
+    /// this page, as the line writes it: a half that left before the flush
+    /// cut nothing a reader needs). What a note's paragraph, an Accept's
     /// target and the sweep read, so a joined paragraph's notes are on its
     /// survivor at once and the sweep archives none of them. `homes` itself
     /// when there is nothing of this Document's own (no cost).
@@ -748,8 +750,9 @@ public final class Document {
     /// the splits the door chose and no line has written (`PendingBuffer
     /// .splits`, half → from), written as `SplitRecord(from:into:)` beside
     /// the line that marks the half `created`, and only where the half
-    /// stands on this line's page or its words went on by a join (a half
-    /// deleted before the flush cut nothing a reader needs). And, on a line
+    /// stands on this line's page (a half deleted, or joined away, before
+    /// the flush cut nothing a reader needs: neither is written, review M1).
+    /// And, on a line
     /// that carries an order, the order it was arranged from (`base`).
     /// Census: `TripwireGrepTests.test_joinAndSplitRecordsAreBuiltInOneFunction`.
     internal nonisolated static func recordedLine(
@@ -758,10 +761,8 @@ public final class Document {
     ) -> Op {
         let made = Set(created)
         let page = op.sequence.map(Set.init)
-        let joinedOn = Set(removed.filter { $0.into != nil }.map(\.paragraphId))
         let splits = pending.keys.sorted().compactMap { half -> Op.SplitRecord? in
-            guard let from = pending[half], made.contains(half),
-                  page?.contains(half) ?? true || joinedOn.contains(half) else { return nil }
+            guard let from = pending[half], made.contains(half), page?.contains(half) ?? true else { return nil }
             return Op.SplitRecord(from: from, into: half)
         }
         // The order the line rearranged (D5), on every line that carries

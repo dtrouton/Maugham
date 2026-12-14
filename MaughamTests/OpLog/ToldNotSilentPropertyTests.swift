@@ -3153,6 +3153,13 @@ private struct History {
         let t = token
         door(m, "joins paragraphs \(i) and \(i + 1) \(t)",
              [CommittedEdit(range: (starts[i] + paras[i].utf16.count)..<starts[i + 1], replacement: " \(t) ", act: .typing)])
+        // Premise (review M7): the door read this Backspace as a join. A
+        // regression that chose no join would otherwise be forgiven below
+        // (the paragraph's notes forgotten); it is a failure of the
+        // `fellBack` shape.
+        if let outcome = rig.macs[m].doc.lastIdentityOutcome, outcome.absorbed.isEmpty {
+            fellBack.append("\(rig.macs[m].device) joins \(i) and \(i + 1): the door chose no join")
+        }
         if let lower = Self.name(paras[i + 1]), let upper = Self.name(paras[i]),
            !(rig.macs[m].doc.lastIdentityOutcome?.absorbed.isEmpty ?? true) {
             joinedInto[lower] = upper

@@ -1064,8 +1064,14 @@ final class ReMintAliasTests: XCTestCase {
         // its own ceiling. Measured 2026-12-14 near 4.6× and 11.8× in a
         // debug build (3.4× and 7.0× in release: 21 ms each); CI's runners
         // read about twice the dev machine's ratios (0071d65b), so each
-        // ceiling is a little over twice its debug measure.
-        for (name, log, ceiling) in [("step-2, arranged", arranged.ops, 10.0), ("two devices apart", colliding.ops, 25.0)] {
+        // ceiling is a little over twice its debug measure. Fix round 1, E:
+        // the base is expanded from its difference inside the derive (the
+        // decode it saves is larger), so the arranged log now measures near
+        // 6.3× in debug and its ceiling is 14× (was 10×).
+        // These ceilings are loose on purpose: a wall clock on shared runners
+        // is a backstop. The bound is `DeriveCost`'s step counts above,
+        // exact and machine-independent (review M4).
+        for (name, log, ceiling) in [("step-2, arranged", arranged.ops, 14.0), ("two devices apart", colliding.ops, 25.0)] {
             var legacy = Double.infinity, current = Double.infinity
             for _ in 0..<11 {
                 legacy = min(legacy, seconds(clock.measure { _ = LegacyDeriver.deriveWithSequenceFallback(ops: log) }))
