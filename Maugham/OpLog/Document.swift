@@ -472,6 +472,19 @@ public final class Document {
     @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: String] = [:]
     @ObservationIgnored internal var splitsWrittenSinceTakeIn: [(from: String, into: String, line: String)] = []
 
+    /// **The paragraphs a merge took off this page while the writer's typing
+    /// in them was unsaved, because a peer's holding join absorbed them**
+    /// (review I4; re-review N2 keys the removal door's skip on this, not on
+    /// "the log's joins absorbed it", which would also cover the writer's
+    /// own join once undone). Lifecycle: filled by the merge
+    /// (`handleExternalLogChange`, `unsavedInAbsorbed`); an id is spent when
+    /// a line this Document writes carries its change (`noteWritten`: the
+    /// burst, or a merge's own flush). A merge adds afresh; a flush that
+    /// writes nothing of an id leaves it; a crash loses it with the buffer's
+    /// Document (the recovery reads the pending file, and never skips);
+    /// `applyExternalText` leaves it (no write).
+    @ObservationIgnored internal var takenOffByAMerge: Set<String> = []
+
     /// **Where each id's attachments live on this page now** (plan 2a Task
     /// 6): `homes`, plus the joins and splits this Document wrote since
     /// (`joinsWrittenSinceTakeIn`) and those it holds unwritten
@@ -571,6 +584,7 @@ public final class Document {
         guard op.orderRule != nil else { return }
         let exactAliased = Deriver.exactAliased(op, aliases: aliases)
         for change in op.changes {
+            takenOffByAMerge.remove(change.paragraphId)
             idsGivenText.insert(change.paragraphId)
             if exactAliased.contains(change.paragraphId) { continue }
             latestChange[aliases[change.paragraphId] ?? change.paragraphId] = op.opId
@@ -650,7 +664,7 @@ public final class Document {
             leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
             latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses,
             exact: exactRemovals.union(unmatchedCopyWords.keys), joins: joins,
-            absorbedByTheLog: { [homes] in homes.cause(of: $0) == .joined })
+            absorbedByTheLog: { [takenOffByAMerge] in takenOffByAMerge.contains($0) })
     }
 
     /// **Where each pending join's words stand on a page** (plan 2a Task 6):

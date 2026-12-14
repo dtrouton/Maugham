@@ -326,6 +326,7 @@ extension Document {
             // `AbsorbedVersion`.
             let absorbed = Set(typed.map(\.paragraphId).filter { state.homes.cause(of: $0) == .joined })
             unsavedInAbsorbed = typed.filter { absorbed.contains($0.paragraphId) }
+            takenOffByAMerge.formUnion(absorbed)
             sequence = Document.rebasedOrder(
                 base: base, live: live, merged: state.sequence,
                 edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines).subtracting(absorbed))

@@ -196,6 +196,107 @@ final class JoinSplitRecordTests: XCTestCase {
                        "\"\(rain.text)\" dropped by a fault is lost, not held (versions held now: \(after))")
     }
 
+    /// Re-review N2: A's own join, taken in by a merge, then ⌘Z'd and the
+    /// paragraph deleted again (saved between, or not). The deletion is a
+    /// real removal: "Rain." gone on both Macs and cold, nothing held as
+    /// another device's version.
+    func test_aParagraphBroughtBackFromTheWritersOwnJoinThenDeletedIsRemoved() async throws {
+        let late = "It was late.".utf16.count
+        // A merge before the ⌘Z ends the door's memory of the join (the ⌘Z
+        // falls back to words, a new paragraph), so the merge comes between
+        // the ⌘Z and the deletion, with A's typing in the returned paragraph
+        // unsaved across it.
+        for (typesIn, flushBetween) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mergeBeforeUndo = false
+            let tag = "types in Rain \(typesIn), flush between \(flushBetween)"
+            let rig = try await rig("own-join-undone-deleted-\(typesIn)-\(flushBetween)")
+            let a = rig.macs[0], b = rig.macs[1]
+            let ids = a.page().map(\.id)
+            join(a)
+            try await a.flush()
+            try await rig.settle()
+            // A merge takes the join in: B's line adds a paragraph at the
+            // end (a pure append, so A's ⌘Z stack stands).
+            func bAppends() async throws {
+                let end = b.doc.displayText.utf16.count
+                b.edit([CommittedEdit(range: end..<end, replacement: "\n\nFour.", act: .typing)],
+                       to: b.doc.displayText + "\n\nFour.")
+                try await b.flush()
+                try b.send(to: a)
+                try await a.merge()
+            }
+            if mergeBeforeUndo {
+                try await bAppends()
+                XCTAssertEqual(a.doc.homes.cause(of: ids[1]), .joined, "\(tag): premise: the take-in reads Rain as joined")
+            }
+            a.edit([CommittedEdit(range: Self.seam..<Self.seam, replacement: "\n\n", act: .undo)],
+                   to: a.doc.displayText.replacingOccurrences(of: "It was late.Rain.", with: "It was late.\n\nRain."))
+            XCTAssertNotNil(a.doc.lastIdentityOutcome, "\(tag): premise: the door chose")
+            var rain = "Rain."
+            if typesIn {
+                let at = "It was late.\n\nRain".utf16.count
+                a.edit([CommittedEdit(range: at..<at, replacement: " again", act: .typing)],
+                       to: a.doc.displayText.replacingOccurrences(of: "\n\nRain.", with: "\n\nRain again."))
+                rain = "Rain again."
+            }
+            if !mergeBeforeUndo {
+                try await bAppends()
+                XCTAssertEqual(a.page().first { $0.id == ids[1] }?.text, rain,
+                               "\(tag): A's own returned paragraph stays on A's page at the merge")
+            }
+            XCTAssertEqual(a.page().map(\.id).prefix(3), ids[...], "\(tag): premise: Rain back as itself")
+            if flushBetween { try await a.flush() }
+            let text = a.doc.displayText
+            a.edit([CommittedEdit(range: late..<(late + "\n\n\(rain)".utf16.count), replacement: "", act: .typing)],
+                   to: text.replacingOccurrences(of: "\n\n\(rain)", with: ""))
+            try await a.flush()
+            let removals = try await removals(a, of: ids[1])
+            XCTAssertTrue(removals.contains { $0.into == nil }, "\(tag): a plain removal: \(removals)")
+            try await rig.settle()
+            for mac in [a, b] {
+                XCTAssertEqual(mac.page().map(\.text), ["It was late.", "Morning came.", "Four."], "\(mac.device), \(tag)")
+                let cold = try await mac.logged()
+                XCTAssertEqual(cold, "It was late.\n\nMorning came.\n\nFour.", "\(mac.device), \(tag): cold")
+                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+                XCTAssertEqual(state.absorbedVersions, [], "\(mac.device), \(tag): nothing held")
+                XCTAssertEqual(mac.losses, [], "\(mac.device), \(tag)")
+            }
+        }
+    }
+
+    /// Re-review N2 at the seam: A's own join is taken in by a merge
+    /// (`homes` reads Rain as joined) and the buffer holds a change of A's
+    /// to Rain, off the page, that no merge took off (the state the review
+    /// traced: a return's change left after the paragraph left again). The
+    /// door writes a plain removal of it, so the fold holds nothing as
+    /// another device's version. Driven at the buffer: no door history
+    /// reaches it today (a ⌘Z after the merge falls back to a new id; one
+    /// before it is flushed by the merge first).
+    func test_aChangeOfTheWritersOwnToAParagraphTheirJoinTookOutIsRemovedPlainly() async throws {
+        let rig = try await rig("own-join-change-off-page")
+        let a = rig.macs[0], b = rig.macs[1]
+        let ids = a.page().map(\.id)
+        join(a)
+        try await a.flush()
+        let end = b.doc.displayText.utf16.count
+        b.edit([CommittedEdit(range: end..<end, replacement: "\n\nFour.", act: .typing)], to: b.doc.displayText + "\n\nFour.")
+        try await b.flush()
+        try b.send(to: a)
+        try await a.merge()
+        XCTAssertEqual(a.doc.homes.cause(of: ids[1]), .joined, "premise: the take-in reads Rain as joined")
+        XCTAssertFalse(a.doc.takenOffByAMerge.contains(ids[1]), "premise: no merge took Rain off A's page")
+        a.doc.pending.recordChange(paragraphId: ids[1], prior: "Rain.", next: "Rain, pasted.")
+        try await a.flush()
+        let written = try await removals(a, of: ids[1]).filter { $0.into == nil }
+        XCTAssertEqual(written.count, 1, "a plain removal of A's own")
+        try await rig.settle()
+        for mac in [a, b] {
+            XCTAssertEqual(mac.page().map(\.text), ["It was late.Rain.", "Morning came.", "Four."], mac.device)
+            let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+            XCTAssertEqual(state.absorbedVersions, [], "\(mac.device): A's own words are no other device's version")
+        }
+    }
+
     func test_undoOfAJoinBringsRainBackAsItselfWithItsNote_beforeAndAfterTheFlush() async throws {
         for flushFirst in [false, true] {
             let rig = try await rig("join-undo-\(flushFirst)")
