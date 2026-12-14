@@ -1648,6 +1648,100 @@ extension ReMintAliasTests {
         assertPage([aBootstrap(), w, e], ["Alpha. Bravo.", "Charlie."], "W arrived: healed")
     }
 
+    /// **A skewed creation after the writer's typing is held off** (review
+    /// I2; the lead's I2' rule, a lineage rule that never reads the vouch).
+    /// A's clock is ahead: A creates `dddd` "CUT TO:" at u10; E opened at u5
+    /// (vouching it under u10) and typed "CUT TO: x" over those words at u6.
+    /// The creation folds onto a slot whose standing words were typed on top
+    /// of exactly its words, so it is held off, unsaid, on every device: with
+    /// E's bootstrap or without it, with W or without it, in every order.
+    func test_aSkewedCreationAfterTheWritersTypingIsHeldOff() {
+        let order = ["aaaa", "bbbb", "cccc", "dddd"]
+        let create = Op(opId: u(10), docId: "d_test", at: Date(timeIntervalSince1970: 10), device: "mac-a",
+                        session: "s", kind: .typingBurst,
+                        changes: [Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "CUT TO:")],
+                        sequence: order, orderRule: Op.currentOrderRule, created: ["dddd"])
+        let e = editAnyway(5, ["Alpha.", "Bravo.", "Charlie.", "CUT TO:"], witnesses: [1, 1, 1, 10], ids: order)
+        let typed = aTypes(6, "CUT TO:", "CUT TO: x", device: "mac-e", id: "dddd")
+        let page = ["Alpha.", "Bravo.", "Charlie.", "CUT TO: x"]
+        assertPage([aBootstrap(), e, typed], page, "W missing")
+        assertPage([aBootstrap(), e, typed, create], page, "W arrived, E's bootstrap held")
+        assertPage([aBootstrap(), typed, create], page, "W arrived, E's bootstrap not held")
+        // Skew with no Edit Anyway at all: the typing was on words a line it
+        // had (another way) and the creation arrives after it.
+        let ownCreation = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-e",
+                             session: "s", kind: .typingBurst,
+                             changes: [Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "CUT TO:")],
+                             sequence: order, orderRule: Op.currentOrderRule, created: ["dddd"])
+        assertPage([aBootstrap(), ownCreation, typed, create], page, "vouch-free: E's own creation, then A's skewed one")
+
+        // The control: standing words NOT typed on top of the creation's (a
+        // different prior): the creation folds as today, over them, unsaid.
+        let elsewhere = aTypes(6, "SMASH CUT:", "SMASH CUT: x", device: "mac-e", id: "dddd")
+        assertPage([aBootstrap(), elsewhere, create], ["Alpha.", "Bravo.", "Charlie.", "CUT TO:"],
+                   "control: another prior, the creation folds as before")
+
+        // The invariant for this case: P's later line on dddd (it saw "CUT
+        // TO:"), with or without E's bootstrap, with or without W: the page
+        // never depends on holding E's bootstrap once W is held, nor on W
+        // once E's bootstrap is held.
+        let p = aTypes(12, "CUT TO:", "CUT TO: P.", device: "phone-p", id: "dddd")
+        let others = [typed, p]
+        for mask in 0..<(1 << others.count) {
+            let lines = [aBootstrap()] + others.indices.filter { mask & (1 << $0) != 0 }.map { others[$0] }
+            for derive in both {
+                let withBoth = render(derive(lines + [e, create]))
+                XCTAssertEqual(render(derive(lines + [create])), withBoth,
+                               "W held: E's bootstrap does not matter (\(lines.map { $0.opId.suffix(2) }))")
+                if mask & 1 != 0 {
+                    XCTAssertEqual(render(derive(lines + [e])), withBoth,
+                                   "E's bootstrap held: W does not matter (\(lines.map { $0.opId.suffix(2) }))")
+                }
+            }
+        }
+    }
+
+    /// The rule's edge: a told witness (P2) is unchanged by it. A's W at u10
+    /// typed "Alpha, back." over "Alpha."; phone P typed "Alpha, P." over
+    /// "Alpha." at u7: once W is held, W wins and P's words are told, with
+    /// E's bootstrap or without it. (While W is missing the skewed stand-in
+    /// sits at E's bootstrap, so P's later told line shows over it, told:
+    /// the existing skew rule, which I2' does not touch.)
+    func test_aSkewedToldWitnessStillTellsTheTypingItFoldsOver() {
+        let w = aTypes(10, "Alpha.", "Alpha, back.")
+        let e = editAnyway(5, ["Alpha, back.", "Bravo.", "Charlie."], witnesses: [10, 1, 1],
+                           priors: [Op.Vouch.Prior(text: "Alpha."), nil, nil])
+        let p = aTypes(7, "Alpha.", "Alpha, P.", device: "phone-p")
+        let page = ["Alpha, back.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), e, p, w], page, replaced: ["Alpha, P."], "W arrived, E's bootstrap held")
+        assertPage([aBootstrap(), p, w], page, replaced: ["Alpha, P."], "W arrived, E's bootstrap not held")
+    }
+
+    /// The same for a split's new half: A splits "Alpha. more." at u10 into
+    /// "Alpha," and `dddd` "more."; E typed "more. x" at u6.
+    func test_aSkewedSplitHalfAfterTheWritersTypingIsHeldOff() {
+        let aMore = aTypes(2, "Alpha.", "Alpha. more.")
+        let split = Op(opId: u(10), docId: "d_test", at: Date(timeIntervalSince1970: 10), device: "mac-a",
+                       session: "s", kind: .typingBurst,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha. more.", next: "Alpha,"),
+                                 Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "more.")],
+                       sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                       created: ["dddd"], splits: [Op.SplitRecord(from: "aaaa", into: "dddd")])
+        let e = Op(opId: u(5), docId: "d_test", at: Date(timeIntervalSince1970: 5), device: "mac-e", session: "s",
+                   kind: .bootstrap,
+                   changes: zip(["aaaa", "dddd", "bbbb", "cccc"], ["Alpha,", "more.", "Bravo.", "Charlie."]).map {
+                       Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
+                   sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                   created: ["aaaa", "dddd", "bbbb", "cccc"],
+                   vouched: split.changes.map { Op.Vouch.rendered($0.paragraphId, root: $0.paragraphId, latest: split, aliases: [:]) }
+                       + [Op.Vouch(paragraphId: "bbbb", witness: u(1)), Op.Vouch(paragraphId: "cccc", witness: u(1))])
+        let typed = aTypes(6, "more.", "more. x", device: "mac-e", id: "dddd")
+        let page = ["Alpha,", "more. x", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), aMore, e, typed], page, "W missing")
+        assertPage([aBootstrap(), aMore, e, typed, split], page, "W arrived, E's bootstrap held")
+        assertPage([aBootstrap(), aMore, typed, split], page, "W arrived, E's bootstrap not held")
+    }
+
     /// The witness is itself a re-mint: F used E's companion, whose witness
     /// for aaaa is E's re-mint (the line holding the words on E).
     func test_aWitnessThatIsItselfAReMint() {

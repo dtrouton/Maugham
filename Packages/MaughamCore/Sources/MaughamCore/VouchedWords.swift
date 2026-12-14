@@ -48,12 +48,12 @@ import Foundation
 ///   twice) until the line that removed it arrives, and a move shows the
 ///   older order until then
 ///   (`ReMintAliasTests.test_anAbsenceIsNotVouched_aJoinedParagraphShowsUntilItsLineArrives`).
-/// - *A skewed witness once it arrives* (review I2, held for a ruling):
-///   when the witness sorts after the bootstrap and the writer typed in the
-///   paragraph between the two, a witness with no `prior` (a creation, a
-///   split's new half) or a told revert folds over that typing on arrival:
-///   a creation silently, a revert told. A told typing witness is held off
-///   as typed on top.
+/// - *A skewed told revert once it arrives* (review I2): when the witness
+///   sorts after the bootstrap and the writer typed in the paragraph between
+///   the two, a told revert folds over that typing on arrival, told (a
+///   replaced version). A told typing witness, a creation and a split's new
+///   half are held off as typed on top by the lineage
+///   (`ParagraphMembership.fold`, the I2' rule): no vouch is read for it.
 struct VouchedWords {
     /// One vouched id's words to fold before the line at `at`.
     struct Placed {

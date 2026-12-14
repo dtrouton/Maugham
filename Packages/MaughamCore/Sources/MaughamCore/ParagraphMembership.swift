@@ -480,6 +480,18 @@ struct ParagraphMembership {
                 }
                 if !exactAliased.isEmpty, exactAliased.contains(change.paragraphId) { continue }
                 if !vouchedHere.isEmpty, vouchedHere.contains(change.paragraphId) { continue }
+                // A creation (a split's new half included: marked `created`,
+                // no `prior`) onto a slot whose standing words were typed on
+                // top of exactly its words (they are in the slot's lineage) is
+                // held off as typed on top, as a told change is (review I2,
+                // the lead's I2' rule: clock skew put the creation after the
+                // typing). A pure function of the two lines; no note.
+                if step2, change.prior == nil, op.created?.contains(change.paragraphId) == true,
+                   let k = existingSlot(change.paragraphId),
+                   lineage[k].contains(known ?? Deriver.visibleText(change.next)) {
+                    step2TextAt[k] = position
+                    continue
+                }
                 var priorVisible: String?
                 if toldRevert, let prior = change.prior {
                     known = noteReplaced(by: change, prior: Deriver.visibleText(prior), in: op.opId,
