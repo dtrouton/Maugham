@@ -1732,4 +1732,18 @@ extension ReMintAliasTests {
                    "A's older line between them: W was typed on top of it, so it is held off, unsaid")
     }
 
+    /// The same with a vouch carrying no prior (an untold witness, an old
+    /// build's line): the expectations plan 2a Task 5 first pinned, kept. Its
+    /// stand-in is unjudged, so A's older line between the re-mint and W is
+    /// told over it while W is missing; once W arrives it decides.
+    func test_aSkewedUntoldWitnessWithAnOlderLineBetween() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [6, 1, 1])
+        let w = aTypes(6, "Alpha, less.", "Alpha, more.")
+        let older = aTypes(4, "Alpha.", "Alpha, less.")
+        assertPage([aBootstrap(), e], ["Alpha, more.", "Bravo.", "Charlie."], "witness missing")
+        assertPage([aBootstrap(), older, w, e], ["Alpha, more.", "Bravo.", "Charlie."], "whole")
+        assertPage([aBootstrap(), older, e], ["Alpha, less.", "Bravo.", "Charlie."], replaced: ["Alpha, more."],
+                   "an older line between them: shown, the vouched words held beside it")
+    }
+
 }
