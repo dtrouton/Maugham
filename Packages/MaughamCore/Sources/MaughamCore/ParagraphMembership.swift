@@ -48,7 +48,13 @@ final class DeriveCost {
 ///   - Covered (rule 3): some step-2 removal of it, newer by opId than its
 ///     latest `restored` mark, whose witness change's visible text equals the
 ///     paragraph's latest visible text (`Deriver.visibleText`). A witness this
-///     device was not handed covers nothing (keep, never lose).
+///     device was not handed covers nothing (keep, never lose). A removal
+///     an unseen edit stood down is spent (the owner's ruling, 2026-12-14,
+///     amending RULING-68): once another line's change to the paragraph,
+///     sorting after the witness, gave it other visible words, that removal
+///     never covers it again, whatever it reads later (`isSpent`). Only a
+///     newer removal can take it. Guessed removals obey the same; joins are
+///     rule 5 and untouched.
 ///   - Joined (rule 5, RULING-75; recorded, not guessed, plan 2a): a removal
 ///     on a rule-5 line naming `into` (and not marked a guess) is a join. It
 ///     covers the absorbed paragraph whatever its latest words (the join wins
@@ -311,6 +317,10 @@ struct ParagraphMembership {
     private var texts: [String] = []
     private var visibles: [String] = []
     private var latest: [String] = []
+    /// Per slot, the two newest lines whose change gave the paragraph other
+    /// visible words than it held in fold order (newest first): the spent
+    /// removal's question (`isSpent`).
+    private var wordsMovedAt: [(newest: String?, before: String?)] = []
     /// Fold position of its newest step-2 text change (-1: none).
     private var step2TextAt: [Int] = []
     /// An old line gave it text (rule 2a's old-creation half).
@@ -1059,6 +1069,7 @@ struct ParagraphMembership {
             texts.append(next)
             visibles.append(visible ?? Deriver.visibleText(next))
             latest.append(opId)
+            wordsMovedAt.append((nil, nil))
             lineage.append(prior.map { [$0] } ?? [])
             step2TextAt.append(-1)
             oldGaveText.append(false)
@@ -1103,6 +1114,7 @@ struct ParagraphMembership {
             }
             visibles[k] = v
             latest[k] = opId
+            if wordsMovedAt[k].newest != opId { wordsMovedAt[k] = (opId, wordsMovedAt[k].newest) }
         }
         return k
     }
@@ -1267,7 +1279,6 @@ struct ParagraphMembership {
             unmatchedCopies: unmatchedCopies,
             homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes),
             guessedCopies: guessed.copies, guessedRemovals: guessedRemovals, guessCrossings: guessed.crossings, guessPairs: guessed.pairs,
-            guessCoverWords: guessed.cover,
             orderCollisions: openCollisions.map(\.collision).sorted { $0.replacedBy < $1.replacedBy })
     }
 
@@ -1331,8 +1342,8 @@ struct ParagraphMembership {
     /// that minted M, the same on every device that tells it. One per
     /// paragraph; none for a paragraph `told` already (an unmatched copy).
     private func guessedCopies(members: Set<String>, told: Set<String>)
-        -> (copies: [UnmatchedCopy], crossings: Set<String>, pairs: Set<String>, cover: [String: Set<String>]) {
-        guard !guessLines.isEmpty else { return ([], [], [], [:]) }
+        -> (copies: [UnmatchedCopy], crossings: Set<String>, pairs: Set<String>) {
+        guard !guessLines.isEmpty else { return ([], [], []) }
         var restoredAt: [String: String] = [:]
         for (id, opId) in latestRestore {
             let o = original(id)
@@ -1341,7 +1352,6 @@ struct ParagraphMembership {
         var out: [UnmatchedCopy] = []
         var crossings: Set<String> = []
         var pairs: Set<String> = []
-        var cover: [String: Set<String>] = [:]
         var named = told
         for line in guessLines {
             for (raw, witness, into) in line.removed {
@@ -1359,7 +1369,6 @@ struct ParagraphMembership {
                 let seen = seenText(witness, x)
                 guard restored || seen != nil else { continue }
                 pairs.insert(x)
-                if !restored, let seen { cover[x, default: []].insert(Deriver.visibleText(seen)) }
                 var unseen: Set<String>?
                 func seenUnseen(_ words: String) -> Bool {
                     if unseen == nil { unseen = unseenWords(of: x, after: witness) }
@@ -1386,7 +1395,7 @@ struct ParagraphMembership {
                 }
             }
         }
-        return (out, crossings, pairs, cover)
+        return (out, crossings, pairs)
     }
 
     /// The visible words each manuscript change of `pid` (through the
@@ -1556,7 +1565,7 @@ struct ParagraphMembership {
                 if newestJoin[pid].map({ r.opId > $0.opId }) ?? true {
                     newestJoin[pid] = Join(opId: r.opId, survivor: survivor, witnessText: seen)
                 }
-            } else if Deriver.visibleText(seen) == visibles[k] {
+            } else if Deriver.visibleText(seen) == visibles[k], !isSpent(k, witness: r.witness, removal: r.opId) {
                 result.plainlyRemoved.insert(pid)
                 if !r.guess {
                     writerRemoved.insert(pid)
@@ -1681,6 +1690,21 @@ struct ParagraphMembership {
             }
         }
         return result
+    }
+
+    /// **A spent removal** (the project owner's ruling, 2026-12-14; amends
+    /// RULING-68's wording): a removal that stood down because of an edit
+    /// its device never saw never covers again, whatever the paragraph reads
+    /// later; only a newer removal can take it. Read off the sorted lines: a
+    /// line other than the removal's own, sorting after its witness, gave
+    /// the paragraph other visible words than it held (its device would have
+    /// witnessed any change it held, so a later-sorting one is unseen). Which
+    /// of the removal and that line sorts later does not matter. Asked only
+    /// where the witness's words equal the standing words (a removal whose
+    /// words moved on stands down as before).
+    private func isSpent(_ k: Int, witness: String, removal: String) -> Bool {
+        let moved = wordsMovedAt[k]
+        return [moved.newest, moved.before].contains { $0.map { $0 > witness && $0 != removal } ?? false }
     }
 
     /// The raw text the witness line gave `pid`, or, where that line is not

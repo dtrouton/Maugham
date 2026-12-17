@@ -56,16 +56,12 @@ extension Document {
         /// Every paragraph a copy or a crossing needs standing (`copies`,
         /// `guessPairs`): a line removing one re-derives.
         var standing: Set<String> = []
-        /// The words that let a guessed removal cover its pair's X
-        /// (`guessCoverWords`): a change giving X one re-derives (R1).
-        var coverWords: [String: Set<String>] = [:]
 
         /// **The rule, in one sentence:** a local typing line that sorts
         /// last, restores nothing, carries no guess mark, names no paragraph
         /// holding a replaced version or a guess crossing (`noted`: no
         /// change, removal or creation of one), creates no copy, removes no
-        /// paragraph a copy or crossing needs (`standing`), gives no such
-        /// paragraph words a guessed removal of it saw (`coverWords`), and
+        /// paragraph a copy or crossing needs (`standing`), and
         /// whose every change either starts from the words standing (visible
         /// `prior` equals the held text's) or makes a paragraph the line
         /// itself created, cannot make a replaced version — the fold records
@@ -86,9 +82,6 @@ extension Document {
                 return nil
             }
             if !copies.isEmpty, !copies.isDisjoint(with: created) { return nil }
-            if !coverWords.isEmpty, op.changes.contains(where: { change in
-                coverWords[change.paragraphId]?.contains(Deriver.visibleText(change.next)) ?? false
-            }) { return nil }
             if !noted.isEmpty {
                 guard noted.isDisjoint(with: created),
                       !op.changes.contains(where: { noted.contains($0.paragraphId) }),
@@ -121,7 +114,7 @@ extension Document {
                 }
             }
             return MaughamNoteMemo(notes: kept, replacedRaw: replacedRaw, held: text, noted: noted,
-                                   copies: copies, standing: standing, coverWords: coverWords)
+                                   copies: copies, standing: standing)
         }
     }
 
@@ -161,8 +154,7 @@ extension Document {
         return MaughamNoteMemo(notes: notes, replacedRaw: raw,
                                held: holdsText ? state.paragraphs : nil,
                                noted: state.paragraphsHoldingReplacedVersions.union(state.guessCrossings),
-                               copies: copies, standing: copies.union(state.guessPairs),
-                               coverWords: state.guessCoverWords)
+                               copies: copies, standing: copies.union(state.guessPairs))
     }
 
     #if DEBUG
@@ -189,7 +181,7 @@ extension Document {
         if !kept.noted.isEmpty { Self.keptNoteMemoChecksHoldingRecordsForTesting += 1 }
         let cold = coldNoteMemo()
         if cold.notes != kept.notes || cold.held != kept.held || cold.noted != kept.noted
-            || cold.copies != kept.copies || cold.standing != kept.standing || cold.coverWords != kept.coverWords {
+            || cold.copies != kept.copies || cold.standing != kept.standing {
             Self.keptNoteMemoMismatchesForTesting.append(
                 "\(docId) after \(op.opId): kept \(kept.notes.count) notes, cold \(cold.notes.count); "
                 + "held agrees: \(cold.held == kept.held)")

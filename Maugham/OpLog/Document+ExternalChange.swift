@@ -433,7 +433,19 @@ extension Document {
         // caret-aware variant was declined by design (re-opens the v0.16 class).
         let oldDisplayText = self.displayText
         recomputeDisplayText()
-        let pureAppend = removedFromLog.isEmpty
+        // A paragraph this page had taken out and the merge brought back (a
+        // deletion an unseen edit stood down, now spent) is no append: the
+        // kept undo would put the deleted words back beside the newer ones,
+        // and ⌘Z of such a deletion changes nothing (the project owner's
+        // ruling, 2026-12-14).
+        // Known before this merge = a line this page already held gave it
+        // words; a peer's new paragraph is no return.
+        let cameBack = Set(self.sequence).subtracting(priorSequence).filter { id in
+            ops.contains { op in
+                mirrorIds.contains(op.opId) && op.changes.contains { $0.paragraphId == id }
+            }
+        }
+        let pureAppend = removedFromLog.isEmpty && cameBack.isEmpty
             && self.displayText.hasPrefix(oldDisplayText)
         if pureAppend {
             _undoCoherentApplyPending = true

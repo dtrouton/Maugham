@@ -546,12 +546,22 @@
   }
  },
  {
+  "claim_id": "M9-OL-062",
+  "outcome": "VIOLATES",
+  "ruling": "RULING-68",
+  "clause_that_reaches_it": "A deletion takes a paragraph only when it saw the paragraph's latest words.",
+  "why_in_scope": "The deletion never saw the words that stood it down; once they were typed back it took the paragraph anyway, from the log and the other Mac, while the writer's page still showed it (screen ≠ cold). The owner's ruling of 2026-12-14 settles that a stood-down removal is spent.",
+  "intent_expressed_when": "contemporaneous — RULING-68 (2026-12-03) and its amendment, 2026-12-14",
+  "call_path": "B edits unseen while A deletes → both merge (RULING-68 keeps it) → B types the words back or ⌘Zs → Deriver.derive (ParagraphMembership rule 3) covered again → A's merge drops it; B's reopen drops it",
+  "violation_or_enhancement": "violation"
+ },
+ {
   "_summary": {
-   "reached": 45,
+   "reached": 46,
    "complies": 44,
-   "violates": 1,
+   "violates": 2,
    "no_ruling": 12,
-   "total": 57,
+   "total": 58,
    "coverage": "79%",
    "by_ruling": {
     "RULING-24": [
@@ -583,7 +593,8 @@
      "M9-OL-030"
     ],
     "RULING-68": [
-     "M9-OL-031"
+     "M9-OL-031",
+     "M9-OL-062"
     ],
     "RULING-69": [
      "M9-OL-039",

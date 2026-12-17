@@ -510,12 +510,6 @@ public enum Deriver {
         /// in a candidate makes or ends nothing: it is judged on its words
         /// as minted.
         public let guessPairs: Set<String>
-        /// For each such X, the visible words its guessed removals saw
-        /// (their witness text), not restored past: a change giving X one of
-        /// them lets that removal cover (rule 3), taking X off the page and
-        /// ending its copies, so a reader keeping its notes re-derives on it
-        /// (follow-up round, R1).
-        public let guessCoverWords: [String: Set<String>]
         /// Rearrangements that replaced another device's unseen one
         /// (`OrderCollision`), still open; sorted by `replacedBy`. Empty for
         /// a log with no rule-5 line carrying `arrangedFrom`.
@@ -531,7 +525,6 @@ public enum Deriver {
                     guessedCopies: [UnmatchedCopy] = [],
                     guessedRemovals: [GuessedRemoval] = [],
                     guessCrossings: Set<String> = [], guessPairs: Set<String> = [],
-                    guessCoverWords: [String: Set<String>] = [:],
                     orderCollisions: [OrderCollision] = []) {
             self.paragraphs = paragraphs
             self.sequence = sequence
@@ -547,7 +540,6 @@ public enum Deriver {
             self.guessedRemovals = guessedRemovals
             self.guessCrossings = guessCrossings
             self.guessPairs = guessPairs
-            self.guessCoverWords = guessCoverWords
             self.orderCollisions = orderCollisions
         }
     }

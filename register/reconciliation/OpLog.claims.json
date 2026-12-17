@@ -916,5 +916,22 @@
   "evidence": {
    "property_test": "Packages/MaughamCore/Tests/MaughamCoreTests/EditIdentityGeneratedTests.swift: test_chooseWithMemoryEqualsTheModelOverGeneratedSessions (brokenRun@paste, @undoAndRetype, @merge, @typingElsewhere each at least 15 times; \"brokenRun kept the old words' id\" asserted, 449 at the fix)"
   }
+ },
+ {
+  "claim_id": "M9-OL-062",
+  "scope": "MaughamCore `ParagraphMembership` rule 3 (`cover(explaining:)`, `isSpent`) ← Deriver.derive / deriveWithSequenceFallback; Mac `Document.reloadFromExternalChange` (the merge's undo-coherent append, `cameBack`)",
+  "kind": "POSTCONDITION",
+  "statement": "A removal that stood down because a change it had not seen gave the paragraph other words is spent: it never covers that paragraph again, whatever the paragraph reads later. Read off the sorted lines: a line other than the removal's, sorting after the removal's witness, that changed the paragraph's visible words. So a writer typing the paragraph back to exactly the words the deletion saw, or ⌘Z-ing their own edit, keeps it on both Macs and in the log read cold; only a newer removal (one whose witness saw the latest words) takes it. A device holding the deletion and the typing-back but not the first unseen edit shows the paragraph gone until that edit arrives, then heals; the writer who made the edits holds them all and never sees it go. Guessed removals obey the same (the copy stays told); a join (rule 5, RULING-75) and a newer `restored` mark are judged as before. A merge that brings back a paragraph this page had taken out keeps no editor undo, so the writer's ⌘Z of that deletion changes nothing and writes nothing; a peer's new paragraph appended at the end still keeps the undo. The result does not depend on the order lines are handed in.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/SpentRemovalFoldTests.swift: test_aRemovalAnUnseenEditStoodDownNeverCoversAgain, test_aRemovalWithNoUnseenEditCoversAsToday, test_aDeviceMissingTheUnseenEditDropsItUntilItArrives, test_aRestoreStillEndsTheRemovalAsBefore, test_aSpentGuessedRemovalKeepsItsCopyTold, test_aJoinIsUntouched; MaughamTests/OpLog/SpentRemovalSyncTests.swift: test_typingTheWordsBackNeverLetsTheDeletionTakeIt_eitherOrder, test_undoOfADeletionWhoseParagraphCameBackChangesNothing_eitherOrder_midAndLast, test_undoBeforeThePeersEditArrivesShowsWhatTheFoldShows_eitherSort, test_aPeersNewParagraphAtTheEndStillKeepsTheUndo; MaughamTests/OpLog/GuessedCopyMemoTests.swift: test_typingTheOriginalBackToTheWitnessedWordsKeepsBothAndTheNote_keptAndColdAgree"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — the project owner's rulings (i) and (ii), 2026-12-14, amending RULING-68's wording (the amendment is owed as the next RULING number, Task 9)",
+  "reachability": "LIVE — two Macs on one book: one deletes a paragraph while the other, unaware, edits it, then types it back or ⌘Zs; or the deleter ⌘Zs after the merge brought it back",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests (green with the rule); SpentRemovalFoldTests derives every input order"
+  },
+  "fix_history": "Released through v0.51.2: the stood-down removal covered again once the words read as its witness's, so B's live page kept the paragraph while its log read cold and A dropped it (B's reopen lost it, no note); and an end-of-document merge kept A's typing undo, whose ⌘Z put the deleted words back beside the newer ones."
  }
 ]
