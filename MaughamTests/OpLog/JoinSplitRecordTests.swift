@@ -264,6 +264,53 @@ final class JoinSplitRecordTests: XCTestCase {
         }
     }
 
+    /// Fix round 2 (lead's ruling, RULING-70): B rewrites "Rain." unseen
+    /// while A joins it away; A's ⌘Z of the join, saved, is A's own told
+    /// line. It stands ("Rain." on every Mac and cold) and B's "Rain fell.",
+    /// which the join held, becomes one replaced version on "Rain.". Either
+    /// sort order of B's rewrite against the join.
+    func test_undoingAJoinOverAHeldVersionTellsTheHeldWordsAsReplaced_eitherOrder() async throws {
+        for bFirst in [true, false] {
+            let rig = try await rig("join-held-undo-\(bFirst)")
+            let a = rig.macs[0], b = rig.macs[1]
+            let ids = a.page().map(\.id)
+            let at = "It was late.\n\nRain".utf16.count
+            if !bFirst { join(a); try await a.flush() }
+            b.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)],
+                   to: "It was late.\n\nRain fell.\n\nMorning came.")
+            try await b.flush()
+            if bFirst { join(a); try await a.flush() }
+            try await rig.settle()
+            for mac in [a, b] {
+                let cold = try await mac.logged()
+                XCTAssertEqual(mac.page().map(\.text).joined(separator: "\n\n"), cold, "\(mac.device), B first \(bFirst): joined")
+            }
+            let held = Deriver.deriveWithSequenceFallback(ops: try await ops(a)).absorbedVersions
+            XCTAssertTrue(held.contains { $0.absorbed == ids[1] }, "premise: the join held B's words: \(held)")
+            undoJoin(a)
+            try await a.flush()
+            try await rig.settle()
+            for mac in [a, b] {
+                let tag = "\(mac.device), B first \(bFirst)"
+                let log = try await ops(mac)
+                let state = Deriver.deriveWithSequenceFallback(ops: log)
+                let dump = log.map { "\($0.device) \($0.kind) \($0.changes.map { "\($0.paragraphId)=\($0.prior ?? "nil")>\($0.next)" }) rm \(($0.removed ?? []).map { "\($0.paragraphId)->\($0.into ?? "-")" }) restored \($0.restored ?? [])" }
+                let cold = try await mac.logged()
+                XCTAssertEqual(mac.page().map(\.text).joined(separator: "\n\n"), cold, "\(tag): page == cold\n\(dump)")
+                XCTAssertEqual(mac.page().map(\.text), ["It was late.", "Rain.", "Morning came."], "\(tag): A's return stands\n\(dump)")
+                XCTAssertEqual(state.absorbedVersions, [], "\(tag): the survivor holds nothing")
+                let replaced = state.replaced.filter { Deriver.visibleText($0.replacedText) == "Rain fell." }
+                XCTAssertEqual(replaced.map(\.paragraphId), [ids[1]], "\(tag): B's words, once, replaced on Rain: \(state.replaced)")
+                let notes = mac.doc.maughamNotes().filter {
+                    if case .replacedVersion(let r) = $0.kind { return Deriver.visibleText(r.replacedText) == "Rain fell." }
+                    return false
+                }
+                XCTAssertEqual(notes.map(\.paragraphId), [ids[1]], "\(tag): told once, on Rain")
+                XCTAssertEqual(mac.losses, [], tag)
+            }
+        }
+    }
+
     /// Re-review N2 at the seam: A's own join is taken in by a merge
     /// (`homes` reads Rain as joined) and the buffer holds a change of A's
     /// to Rain, off the page, that no merge took off (the state the review
@@ -294,6 +341,67 @@ final class JoinSplitRecordTests: XCTestCase {
             XCTAssertEqual(mac.page().map(\.text), ["It was late.Rain.", "Morning came.", "Four."], mac.device)
             let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
             XCTAssertEqual(state.absorbedVersions, [], "\(mac.device): A's own words are no other device's version")
+        }
+    }
+
+    enum EditSorts: CaseIterable { case beforeTheJoin, betweenJoinAndUndo, afterTheUndo }
+
+    /// Fix round 2 (the lead's ruling, RULING-70 over RULING-75): B rewrites
+    /// "Rain." to "Rain fell." unseen while A joins it away and ⌘Z's that,
+    /// saving each; B's line sorts before the join, between join and ⌘Z, or
+    /// after the ⌘Z. Where the join held B's words (B's line sorts before
+    /// the ⌘Z), A's "Rain." stands on every Mac and cold and B's words are
+    /// told once as a replaced version on it; sorting after the ⌘Z, B's
+    /// edit is simply newer and stands. Nothing held, nothing lost, and the
+    /// page is cold's after each settle.
+    func test_undoingAJoinOverAnUnseenEditShowsWhatTheFoldShows_wheneverTheEditSorts() async throws {
+        for when in EditSorts.allCases {
+            let tag = "B's edit \(when)"
+            let rig = try await rig("undo-join-over-unseen-\(when)")
+            let a = rig.macs[0], b = rig.macs[1]
+            let ids = a.page().map(\.id)
+            func bEdits() async throws {
+                let at = "It was late.\n\nRain".utf16.count
+                b.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)],
+                       to: "It was late.\n\nRain fell.\n\nMorning came.")
+                try await b.flush()
+            }
+            if when == .beforeTheJoin { try await bEdits() }
+            join(a)
+            try await a.flush()
+            if when == .betweenJoinAndUndo { try await bEdits() }
+            if when != .afterTheUndo {
+                try await rig.settle()
+                try await assertPageIsCold(rig, "\(tag): joined")
+            }
+            undoJoin(a)
+            try await a.flush()
+            if when == .afterTheUndo { try await bEdits() }
+            try await rig.settle()
+            try await assertPageIsCold(rig, "\(tag): undone")
+            // Sorting after the ⌘Z, B's edit folds over "Rain." already back:
+            // the join held nothing of it, so it is a newer edit that stands,
+            // untold.
+            let held = when != .afterTheUndo
+            for mac in [a, b] {
+                XCTAssertEqual(mac.page().map(\.text), ["It was late.", held ? "Rain." : "Rain fell.", "Morning came."],
+                               "\(mac.device), \(tag)")
+                XCTAssertEqual(mac.page().map(\.id), ids, "\(mac.device), \(tag): Rain as itself")
+                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
+                XCTAssertEqual(state.absorbedVersions, [], "\(mac.device), \(tag): nothing held")
+                let told = state.replaced.filter { Deriver.visibleText($0.replacedText) == "Rain fell." }
+                XCTAssertEqual(told.map(\.paragraphId), held ? [ids[1]] : [],
+                               "\(mac.device), \(tag): B's held words told once: \(state.replaced)")
+                XCTAssertEqual(mac.losses, [], "\(mac.device), \(tag)")
+            }
+        }
+    }
+
+    private func assertPageIsCold(_ rig: SyncRig, _ tag: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for mac in rig.macs {
+            let cold = try await mac.logged()
+            XCTAssertEqual(mac.page().map(\.text).joined(separator: "\n\n"), cold, "\(mac.device), \(tag): page == cold",
+                           file: file, line: line)
         }
     }
 
