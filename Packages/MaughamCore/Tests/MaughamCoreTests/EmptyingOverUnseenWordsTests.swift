@@ -84,9 +84,10 @@ final class EmptyingOverUnseenWordsTests: XCTestCase {
     /// R typed in the paragraph and deleted it in one burst: the line's
     /// change gives it R's words, not "". It is judged as the same typing
     /// and deletion written as two lines: R's typing replaced T's unseen
-    /// words, and R's deletion saw R's own. Today both take the paragraph
-    /// (T's words in History only: plan 1's open question, a note on a
-    /// deleted paragraph). Pinned so the two forms stay one.
+    /// words, and R's deletion saw R's own. Both take the paragraph, and
+    /// T's words stay told: the replaced version outlives the deletion (the
+    /// owner's ruling, 2026-12-17; close-out piece B). Pinned so the two
+    /// forms stay one.
     func test_typedThenDeletedInOneLineIsJudgedAsTwoLines() {
         let typedAndDeleted = op(3, changes: [change("bbbb", "Bravo.", "Bravo, R.")], seq: ["aaaa", "cccc"],
                                  removed: [Op.Removal(paragraphId: "bbbb", witness: u(3))], arrangedFrom: abc)
@@ -108,6 +109,11 @@ final class EmptyingOverUnseenWordsTests: XCTestCase {
             }
             XCTAssertEqual(Set(one.map { records($0.1) }), Set(two.map { records($0.1) }),
                            "one line and two lines keep the same records, T at \(tAt)")
+            if tAt == 2 {
+                for (what, s) in one + two {
+                    XCTAssertEqual(s.replaced.map(\.replacedText), ["Bravo, T."], "T's words told: \(what)")
+                }
+            }
         }
     }
 

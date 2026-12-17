@@ -48,12 +48,18 @@ public struct MaughamNote: Equatable, Sendable, Identifiable {
         /// Other would put back exactly the version this note is about.
         /// Always false for words a join held (nothing swaps them in).
         public let canUseTheOther: Bool
+        /// The writer deleted the paragraph since (the owner's ruling,
+        /// 2026-12-17): the note stays, its words to read and copy, and says
+        /// `MaughamNotes.deletedSinceLine`.
+        public let paragraphDeleted: Bool
 
-        public init(replacedText: String, standingText: String, replacedBy: String, canUseTheOther: Bool) {
+        public init(replacedText: String, standingText: String, replacedBy: String, canUseTheOther: Bool,
+                    paragraphDeleted: Bool = false) {
             self.replacedText = replacedText
             self.standingText = standingText
             self.replacedBy = replacedBy
             self.canUseTheOther = canUseTheOther
+            self.paragraphDeleted = paragraphDeleted
         }
     }
 
@@ -158,11 +164,16 @@ public enum MaughamNotes {
     /// The Other is not offered. Both apps draw it, so it lives here.
     public static let changedSinceLine = "This paragraph has changed since."
 
+    /// What a note says in that place when the writer deleted its paragraph
+    /// since (`MaughamNote.Replaced.paragraphDeleted`). Both apps draw it.
+    public static let deletedSinceLine = "This paragraph was deleted since."
+
     /// Whether `id` — a stet's or a reopen's `sourceAnnotationId` — names one
     /// of Maugham's notes rather than an annotation.
     public static func isNoteId(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
 
-    /// One note per record in `state.replaced`, one per word a join held
+    /// One note per record in `state.replaced` (a deleted paragraph's too:
+    /// `paragraphDeleted`), one per word a join held
     /// (`state.absorbedVersions`: a replaced version on the survivor, by
     /// `heldId`, its words the held ones, `canUseTheOther` false), and one per copy in
     /// `state.unmatchedCopies` or `state.guessedCopies`. A note is settled when the latest honoured
@@ -217,10 +228,11 @@ public enum MaughamNotes {
         }
         let replacedNotes = replacedRecords.map { id, record in
             let standing = Deriver.visibleText(record.replacingText)
+            let onThePage = state.paragraphs[record.paragraphId].map(Deriver.visibleText)
             return note(id, .replacedVersion(MaughamNote.Replaced(
                 replacedText: Deriver.visibleText(record.replacedText),
                 standingText: standing, replacedBy: record.replacedBy,
-                canUseTheOther: state.paragraphs[record.paragraphId].map(Deriver.visibleText) == standing)),
+                canUseTheOther: onThePage == standing, paragraphDeleted: onThePage == nil)),
                 paragraphId: record.paragraphId, cause: record.replacedBy)
         }
         let heldNotes = heldRecords.map { id, held in

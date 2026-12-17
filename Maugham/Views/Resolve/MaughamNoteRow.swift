@@ -122,6 +122,15 @@ struct MaughamNoteRow: View {
     static let keepThisTitle = "Keep This"
     static let useTheOtherTitle = "Use The Other"
     static let changedSinceLine = MaughamNotes.changedSinceLine   // one spelling, both apps
+    static let deletedSinceLine = MaughamNotes.deletedSinceLine   // one spelling, both apps
+
+    /// What stands in place of Use The Other (`OtherVersion.changedSince`):
+    /// "…was deleted since." for a note whose paragraph the writer deleted
+    /// (close-out piece B), else "…has changed since.".
+    static func sinceLine(for note: MaughamNote) -> String {
+        if case .replacedVersion(let facts) = note.kind, facts.paragraphDeleted { return deletedSinceLine }
+        return changedSinceLine
+    }
     /// What Keep This answers, as its stet line carries it.
     static let keptLine = MaughamNotes.keptResponse
     /// A possible duplicate's body line (one spelling, both apps).
@@ -262,7 +271,7 @@ struct MaughamNoteRow: View {
                             .buttonStyle(.bordered).controlSize(.small)
                             .disabled(pressing)
                     case .changedSince:
-                        Text(Self.changedSinceLine)
+                        Text(Self.sinceLine(for: note))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

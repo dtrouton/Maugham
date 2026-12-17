@@ -199,12 +199,18 @@ final class ReplacedVersionTests: XCTestCase {
         }
     }
 
-    func test_aRecordForAParagraphThatLeftIsDropped() {
+    /// The owner's ruling, 2026-12-17 (close-out piece B; was "…IsDropped",
+    /// which pinned the silence): a record whose paragraph the writer's own
+    /// removal took off is kept, so its note still tells the replaced words.
+    func test_aRecordForAParagraphThatLeftIsKept() {
         let ops = collision() + [line(4, seq: [], removed: [("pppp", 3)])]
         for derive in both {
             let s = derive(ops)
             XCTAssertNil(s.paragraphs["pppp"], "premise: p left the page")
-            XCTAssertEqual(s.replaced, [])
+            XCTAssertEqual(s.replaced, [
+                ReplacedVersion(paragraphId: "pppp", replacedText: "One A.", replaced: u(2),
+                                replacedBy: u(3), replacingText: "One B.")
+            ])
         }
     }
 
@@ -227,7 +233,8 @@ final class ReplacedVersionTests: XCTestCase {
                                  line(5, .checkpointRestore, changes: [("pppp", "One B.", "One B.")],
                                       seq: ["pppp"], restored: ["pppp"])]
         for derive in both {
-            XCTAssertEqual(derive(Array(ops.prefix(4))).replaced, [], "premise: gone while p is")
+            XCTAssertEqual(derive(Array(ops.prefix(4))).replaced.map(\.replacedText), ["One A."],
+                           "premise: kept while p is gone (close-out piece B)")
             let s = derive(ops)
             XCTAssertEqual(s.paragraphs, ["pppp": "One B."], "premise: p is back")
             XCTAssertEqual(s.replaced, [

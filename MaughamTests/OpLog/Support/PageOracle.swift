@@ -65,9 +65,6 @@ struct PageOracle {
         /// replaced an instance under an id of its own, and whether that was
         /// one instance or two the text alone cannot say.
         var undecidedTwins: [String] = []
-        /// Typed versions off the page excused only as words a writer saw
-        /// in a note on a paragraph it took off (`seenInARemovedNote`).
-        var excusedByARemovedNote = 0
     }
 
     private struct Typed { let mac: String; let text: String; let act: Int }
@@ -75,20 +72,10 @@ struct PageOracle {
         let page: [(id: String, text: String)]
         let doc: Document?
         let applied: Int
-        /// The words this Mac's replaced-version notes showed, by paragraph.
-        let notedOn: [String: [String]]
     }
 
     private let shownByNote: (SyncMac) -> [String]
-    private let notedOn: (SyncMac) -> [String: [String]]
     private var seenAndReplaced: Set<String> = []
-    /// Words a writer's act saw in a note on a paragraph it took off its
-    /// page, with that paragraph's id (round 2). The paragraph gone, the
-    /// fold drops its note's record (a non-member's); the writer had the
-    /// words in front of them. Excused only while that paragraph is off the
-    /// settled page: back, its note must show them again. Counted by
-    /// `excusedByARemovedNote`. Lifecycle: one history.
-    private var seenInARemovedNote: [String: String] = [:]
     /// Per text, per Mac, the paragraph ids whose copy of it that Mac's
     /// writer replaced: how many INSTANCES of a twin (a line the book
     /// began with more than once) were replaced (plan 5 Task 5).
@@ -101,14 +88,11 @@ struct PageOracle {
     /// `begin(_:)`; otherwise taken from the page before the first act.
     private var baseline: [String]?
 
-    /// `shownByNote`: the texts a Mac's notes show (RULING-73). Empty until plan 2.
-    /// `notedOn`: the words a Mac's replaced-version notes show, by the
-    /// paragraph each is on (round 2: a writer who takes that paragraph off
-    /// saw them).
-    init(shownByNote: @escaping (SyncMac) -> [String] = { _ in [] },
-         notedOn: @escaping (SyncMac) -> [String: [String]] = { _ in [:] }) {
+    /// `shownByNote`: the texts a Mac's notes show (RULING-73). A deleted
+    /// paragraph's note keeps showing its words (close-out piece B), so a
+    /// writer's deletion excuses nothing a note showed.
+    init(shownByNote: @escaping (SyncMac) -> [String] = { _ in [] }) {
         self.shownByNote = shownByNote
-        self.notedOn = notedOn
     }
 
     /// Takes the book's opening texts from Mac 0, before any act.
@@ -189,8 +173,7 @@ struct PageOracle {
     private mutating func snapshot(_ mac: SyncMac) -> Before {
         let page = mac.page()
         if baseline == nil { baseline = page.map(\.text) }
-        return Before(page: page, doc: mac.doc, applied: mac.doc?.externalChangesApplied ?? 0,
-                      notedOn: notedOn(mac))
+        return Before(page: page, doc: mac.doc, applied: mac.doc?.externalChangesApplied ?? 0)
     }
 
     private mutating func record(
@@ -228,11 +211,6 @@ struct PageOracle {
             replacedInstances[p.text, default: [:]][mac.device, default: []].insert(p.id)
         }
         seenAndReplaced.formUnion(seen)
-        for p in before.page where afterById[p.id] == nil {
-            for text in before.notedOn[p.id] ?? [] where seenInARemovedNote[text] == nil {
-                seenInARemovedNote[text] = p.id
-            }
-        }
         // Typed: on the page after, new or changed since before.
         var known = Set(baseline ?? []).union(typed.map(\.text))
         var put: Set<String> = []
@@ -407,14 +385,8 @@ struct PageOracle {
         let onPage = Set(page)
         var byNote: Set<String> = []
         for mac in rig.macs { byNote.formUnion(shownByNote(mac)) }
-        let settledIds = Set(rig.macs.flatMap { $0.page().map(\.id) })
-        var excusedByARemovedNote = 0
         for t in typed
         where !onPage.contains(t.text) && !seenAndReplaced.contains(t.text) && !byNote.contains(t.text) {
-            if let pid = seenInARemovedNote[t.text], !settledIds.contains(pid) {
-                excusedByARemovedNote += 1
-                continue
-            }
             violations.append(Violation(kind: .leftThePage, mac: t.mac, text: t.text, act: t.act))
         }
         // An opening paragraph is the writer's words too, typed before act 0.
@@ -480,7 +452,6 @@ struct PageOracle {
 
         return Report(
             violations: violations, shownTwice: shownTwice,
-            staleShown: staleTexts.count, staleTexts: staleTexts, undecidedTwins: undecided,
-            excusedByARemovedNote: excusedByARemovedNote)
+            staleShown: staleTexts.count, staleTexts: staleTexts, undecidedTwins: undecided)
     }
 }

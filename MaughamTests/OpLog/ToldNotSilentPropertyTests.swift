@@ -501,7 +501,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.notes, 0, "one writer per paragraph, no checkpoint across a merge: no two edits met, so no note")
         XCTAssertEqual(r.duplicates, 0, "every paragraph joined by id, identical crossing edits included: no \"may appear twice\" note")
         print("doorActs: revertOverUnseenWords \(r.coverage[.revertOverUnseenWords, default: 0]), "
-              + "crossedNotes \(r.crossedNotes), excusedByARemovedNote \(r.excusedByARemovedNote)")
+              + "crossedNotes \(r.crossedNotes)")
     }
 
     /// **"May appear twice" notes, counted** (task 10 re-review 2, R1): the
@@ -560,19 +560,6 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         MainActor.assumeIsolated { shownTexts(mac.doc?.maughamNotes() ?? []) }
     }
 
-    /// The words `mac`'s replaced-version notes show, by the paragraph each
-    /// is on (read through the re-mint aliases): the oracle's `notedOn`.
-    nonisolated static func notedOn(_ mac: SyncMac) -> [String: [String]] {
-        MainActor.assumeIsolated {
-            guard let doc = mac.doc else { return [:] }
-            var out: [String: [String]] = [:]
-            for note in replacedOnly(doc.maughamNotes()) {
-                out[doc.aliases[note.paragraphId] ?? note.paragraphId, default: []].append(note.replacedText)
-            }
-            return out
-        }
-    }
-
     /// The texts `notes` show, by kind (`notedTexts`).
     nonisolated static func shownTexts(_ notes: [MaughamNote]) -> [String] {
         notes.map { note in
@@ -609,7 +596,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_editAnywayAhead_aMovedAheadParagraphStandsTwice() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", prefix: "ToldNotSilentN1Twice")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Three.", "Three. [a1]")
@@ -740,7 +727,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     private func adjacentSwap(_ timing: SwapTiming) async throws -> (PageOracle.Report, [String: [String]]) {
         let rig = try await SyncRig.book("Ex.\n\nAitch one.\n\nAitch two.\n\nWhy.", prefix: "ToldNotSilentN1Swap")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Aitch one.", "Aitch one. [a1]")
@@ -793,7 +780,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     private func lateOpen(bFlushes: Bool) async throws -> (PageOracle.Report, [String: [String]]) {
         let rig = try await SyncRig.book("Ex.\n\nAitch.\n\nWhy.", prefix: "ToldNotSilentN1Late")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         oracle.begin(rig)
         await b.doc.close()
         oracle.type(on: a, "Aitch.", "Aitch. [a1]")
@@ -921,7 +908,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_structure_aPastedLookalikeLeavesTheOriginalItsId() async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nAdded [2].\n\nThree.", prefix: "ToldNotSilentReduced")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         let original = try XCTUnwrap(a.page().first { $0.text == "Added [2]." }?.id)
         oracle.begin(rig)
         oracle.type(on: a, "One.", "One.\n\nAdded [8].")
@@ -963,13 +950,15 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// stamped first; B, which never saw A's version, then deletes the
     /// paragraph (its removal witnesses B's own version, the latest text it
     /// knew). When A's line arrives the fold records A's version as replaced
-    /// by B's, and drops the record because its paragraph left the page
-    /// (`ReplacedVersionTests.test_aRecordForAParagraphThatLeftIsDropped`).
-    /// A's words are on no page and in no note on either Mac.
+    /// by B's. The record outlives the paragraph B's own removal took off
+    /// (the owner's ruling, 2026-12-17; close-out piece B;
+    /// `ReplacedVersionTests.test_aRecordForAParagraphThatLeftIsKept`): A's
+    /// words are in an open note on both Macs, and the net records nothing.
+    /// Was a strict expected failure ("on no page and in no note").
     func test_sameParagraph_aReplacedVersionWhoseParagraphTheOtherMacRemoves() async throws {
         let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", prefix: "ToldNotSilentI4")
         let (a, b) = (rig.macs[0], rig.macs[1])
-        var oracle = PageOracle(shownByNote: Self.notedTexts, notedOn: Self.notedOn)
+        var oracle = PageOracle(shownByNote: Self.notedTexts)
         let alpha = try XCTUnwrap(a.page().first { $0.text == "Alpha." }?.id)
         oracle.begin(rig)
         oracle.type(on: a, "Alpha.", "Alpha. [a1]")
@@ -989,17 +978,17 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let (report, pages) = try await settleAndCheck(rig, oracle)
         for (device, page) in pages { XCTAssertEqual(page, ["Beta.", "Gamma."], "premise: the Macs agree: \(device)") }
         XCTAssertEqual(report.violations.filter { $0.kind != .leftThePage }, [], "premise: the Macs agree")
-        XCTAssertEqual(settledNotes.mapValues(\.count), pages.mapValues { _ in 0 }, "premise: no note on either Mac")
-        // The safety net (plan 5 Task 7, RULING-69) catches it on A, the Mac
-        // whose page showed those words: B removed the paragraph having seen
-        // only its own version, so the removal does not explain A's.
-        XCTAssertEqual(a.losses.map(\.text), ["Alpha. [a1]"], "the net records A's words, on A")
-        XCTAssertEqual(a.losses.map(\.paragraphId), [alpha])
+        for (device, notes) in settledNotes {
+            XCTAssertEqual(notes.map(\.replacedText), ["Alpha. [a1]"], "A's words told on \(device)")
+            XCTAssertEqual(notes.map(\.paragraphId), [alpha], device)
+            XCTAssertEqual(notes.map(\.status), [.open], device)
+        }
+        XCTAssertEqual(settledNotes.count, 2, "premise: both Macs read")
+        // The note explains A's words to the safety net (plan 5 Task 7,
+        // RULING-69), which before recorded them lost on A.
+        XCTAssertEqual(a.losses, [], "A's words are told, not lost")
         XCTAssertEqual(b.losses, [], "B's page lost nothing B had not removed")
-        XCTExpectFailure("RULING-69: a replaced version whose paragraph the other Mac then removes is on no page "
-            + "and in no note (the record is dropped when its paragraph leaves the page; plan 2 final review "
-            + "I4). Passes when a note can stand without its paragraph.", strict: true)
-        XCTAssertEqual(report.violations.map(\.text), [], "today: A's \"Alpha. [a1]\" left the page unnoted")
+        XCTAssertEqual(report.violations.map(\.text), [], "A's \"Alpha. [a1]\" left the page, told")
     }
 
     // MARK: - The generator
@@ -1199,9 +1188,6 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Macs' acts may meet on one paragraph (shared ownership, or a
         /// checkpoint kept across a merge): the told rule's, allowed there.
         var crossedNotes = 0
-        /// Lost-looking words the oracle excused as seen in a note on a
-        /// paragraph a writer took off (`PageOracle.Report.excusedByARemovedNote`).
-        var excusedByARemovedNote = 0
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -1252,7 +1238,6 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             } else {
                 r.notes += history.notes
                 r.crossedNotes += history.crossedNotes
-                r.excusedByARemovedNote += report.excusedByARemovedNote
                 r.duplicates += history.duplicates
                 r.offered += history.offered
                 r.offeredAfterTypingOn += history.offeredAfterTypingOn
@@ -1323,7 +1308,7 @@ private struct History {
     let shape: ToldNotSilentPropertyTests.Shape
     let rig: SyncRig
     var rng: HistoryRNG
-    var oracle = PageOracle(shownByNote: ToldNotSilentPropertyTests.notedTexts, notedOn: ToldNotSilentPropertyTests.notedOn)
+    var oracle = PageOracle(shownByNote: ToldNotSilentPropertyTests.notedTexts)
     var acts = 0
     /// Per paragraph id, its latest version's writer and the act that wrote
     /// it (absent: the book's own text, which every Mac holds).

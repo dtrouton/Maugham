@@ -100,6 +100,7 @@ final class HeldAndDeletedVersionNotesTests: XCTestCase {
                 XCTAssertEqual(held.standingText, "Bravo.", "the words R joined: \(what)")
                 XCTAssertEqual(held.replacedBy, u(3), "the join: \(what)")
                 XCTAssertFalse(held.canUseTheOther, "nothing swaps them in: \(what)")
+                XCTAssertFalse(held.paragraphDeleted, "the survivor stands: \(what)")
                 XCTAssertEqual(note.status, .open, what)
                 XCTAssertEqual(note.createdAt, Date(timeIntervalSince1970: 3), "the join's `at`: \(what)")
             }
@@ -134,6 +135,51 @@ final class HeldAndDeletedVersionNotesTests: XCTestCase {
     func test_aJoinOverSeenWordsTellsNothing() {
         for (what, found, s) in notes([a1(), join(3)]) {
             XCTAssertEqual(s.absorbedVersions, [], what)
+            XCTAssertEqual(found, [], what)
+        }
+    }
+
+    // MARK: - B. The note survives its paragraph's deletion
+
+    /// R types in Bravo over T's unseen words (a replaced version is
+    /// recorded), then deletes Bravo. Bravo stays deleted, and T's words stay
+    /// told: the note stands on Bravo's id, Keep This only, the same whether
+    /// R's typing and deletion are two lines or one.
+    func test_aReplacedVersionOutlivesItsParagraphsDeletion_oneLineOrTwo() throws {
+        let typed = op(3, changes: [change("bbbb", "Bravo.", "Bravo, R.")])
+        let deleted = op(4, seq: ["aaaa", "cccc"], removed: [Op.Removal(paragraphId: "bbbb", witness: u(3))],
+                         arrangedFrom: abc)
+        let typedAndDeleted = op(3, changes: [change("bbbb", "Bravo.", "Bravo, R.")], seq: ["aaaa", "cccc"],
+                                 removed: [Op.Removal(paragraphId: "bbbb", witness: u(3))], arrangedFrom: abc)
+        for (form, ops) in [("two lines", [a1(), t(2), typed, deleted]), ("one line", [a1(), t(2), typedAndDeleted])] {
+            let id = MaughamNotes.id(docId: "d_test", paragraphId: "bbbb", replaced: u(2), replacedBy: u(3))
+            for (what, found, s) in notes(ops) {
+                XCTAssertEqual(page(s), ["Alpha.", "Charlie."], "\(form): Bravo stays deleted: \(what)")
+                XCTAssertEqual(found.count, 1, "\(form): \(what): \(found)")
+                let note = try XCTUnwrap(found.first)
+                let kept = try XCTUnwrap(facts(note))
+                XCTAssertEqual(note.id, id, "\(form): the ordinary id: \(what)")
+                XCTAssertEqual(note.paragraphId, "bbbb", "\(form): \(what)")
+                XCTAssertEqual(kept.replacedText, "Bravo, T.", "\(form): T's words: \(what)")
+                XCTAssertFalse(kept.canUseTheOther, "\(form): \(what)")
+                XCTAssertTrue(kept.paragraphDeleted, "\(form): \(what)")
+                XCTAssertEqual(note.status, .open, "\(form): \(what)")
+            }
+            for (what, found, _) in notes(ops + [stet(9, naming: id)]) {
+                XCTAssertEqual(found.map(\.status), [.settled], "\(form): Keep This settles it: \(what)")
+            }
+        }
+    }
+
+    /// Not for a paragraph a guess took out: the fallback's removal is no
+    /// act of the writer's on that paragraph, so its record stays dropped
+    /// as before.
+    func test_aGuessedRemovalKeepsNoRecord() {
+        let typed = op(3, changes: [change("bbbb", "Bravo.", "Bravo, R.")])
+        let guessed = op(4, seq: ["aaaa", "cccc"],
+                         removed: [Op.Removal(paragraphId: "bbbb", witness: u(3), guess: true)], arrangedFrom: abc)
+        for (what, found, s) in notes([a1(), t(2), typed, guessed]) {
+            XCTAssertEqual(page(s), ["Alpha.", "Charlie."], "premise: the guess covers: \(what)")
             XCTAssertEqual(found, [], what)
         }
     }

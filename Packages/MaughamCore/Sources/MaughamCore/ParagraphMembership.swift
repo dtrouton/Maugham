@@ -1302,10 +1302,13 @@ struct ParagraphMembership {
             latestChange[ids[k]] = vouchedWords.standIn(for: latest[k], root: ids[k]) ?? latest[k]
         }
         // Slots in first-appearance order, so the sort's input is fixed. A
-        // record is owed only while its paragraph is on the page and its
-        // words are not (ruling R5); one made before a removal returns with
-        // a restore.
-        let replaced = open.keys.sorted().filter { members.contains(ids[$0]) }
+        // record is owed while its paragraph is on the page and its words
+        // are not (ruling R5); one made before a removal returns with a
+        // restore. A paragraph the writer's own removal took off keeps its
+        // records (the owner's ruling, 2026-12-17: the note survives its
+        // paragraph's deletion), never one a guess or a join took (a join's
+        // ride on its survivor as absorbed versions).
+        let replaced = open.keys.sorted().filter { members.contains(ids[$0]) || cover.writerRemoved.contains(ids[$0]) }
             .flatMap { k in open[k]!.filter { $0.visible != visibles[k] }.map(\.record) }
             .sorted { ($0.replacedBy, $0.paragraphId) < ($1.replacedBy, $1.paragraphId) }
         let sequence = resolveOrder(of: members)
@@ -1613,6 +1616,9 @@ struct ParagraphMembership {
         /// such guess's line and its likely successor (an original's id), if
         /// it names one.
         var guessedOut: [String: (opId: String, into: String?)] = [:]
+        /// Each paragraph a removal of the writer's own covers (rule 3, not
+        /// a guess): it keeps its replaced versions off the page.
+        var writerRemoved: Set<String> = []
         /// Each paragraph held off the page by a removal or a join (an
         /// original's id) → the entry in `removals` that does: the holding
         /// join, else the newest covering removal (`orderVouch`).
@@ -1782,6 +1788,7 @@ struct ParagraphMembership {
             } else if let index = newestCover[pid] {
                 result.heldOffBy[pid] = index
             }
+            if writerRemoved.contains(pid) { result.writerRemoved.insert(pid) }
             if standing[k] && !covered {
                 result.members.insert(pid)
             } else if standing[k], result.joined[pid] == nil, !writerRemoved.contains(pid),
