@@ -78,6 +78,8 @@ final class VouchedOrderTests: XCTestCase {
         "\(render(s)) copies \(s.unmatchedCopies.map(\.paragraphId)) replaced "
             + "\(s.replaced.map { [$0.paragraphId, $0.replacedText, $0.replaced, $0.replacedBy] }) absorbed "
             + "\(s.absorbedVersions.map { [$0.survivor, $0.absorbed, $0.otherText] }) bbbb at \(s.homes.home(of: "bbbb"))"
+            + " collisions \(s.orderCollisions.map { [$0.replaced, $0.replacedBy] + $0.otherOrder })"
+            + " guessed \(s.guessedRemovals.map { [$0.paragraphId, $0.cause] })"
     }
 
     private func assertPage(_ ops: [Op], _ page: [String], _ what: String,
@@ -191,18 +193,13 @@ final class VouchedOrderTests: XCTestCase {
         XCTAssertEqual(e.vouchedOrder?.removed?.first?.witness, u(1), "the stand-in's witness is A's opening")
         assertPage([a1(), e], ["Alpha.", "Charlie."], "the deletion's line missing")
         assertPartialIsWhole([a1(), e], plus: [deletion], "door deletion")
-        // T's words R never saw are never hidden by the stand-in. (Before
-        // R's line, the whole loses them: the emptying change overwrites
-        // unseen words unrecorded. Reported to the lead, 5b; see the report.)
-        let tBefore = op(2, device: "phone-t", changes: [change("bbbb", "Bravo.", "Bravo, T.")])
-        assertPage([a1(), tBefore, e], ["Alpha.", "Bravo, T.", "Charlie."], "T unseen before: T's words show")
-        // After R's line: the same page; the whole also records the emptied
-        // version T replaced, which needs R's line (named difference).
-        let tAfter = op(5, device: "phone-t", changes: [change("bbbb", "Bravo.", "Bravo, T.")])
-        for order in everyOrder([a1(), tAfter, e]) {
-            for derive in both {
-                XCTAssertEqual(render(derive(order)), render(derive(order + [deletion])), "T unseen after")
-            }
+        // T's words R never saw stay, before R's line or after it: on the
+        // partial page and the whole (the emptying is held off; no record of
+        // the empty version: the lead's ruling (a), 2026-12-17).
+        for t in [op(2, device: "phone-t", changes: [change("bbbb", "Bravo.", "Bravo, T.")]),
+                  op(5, device: "phone-t", changes: [change("bbbb", "Bravo.", "Bravo, T.")])] {
+            assertPage([a1(), t, e], ["Alpha.", "Bravo, T.", "Charlie."], "T unseen at \(t.opId.suffix(2))")
+            assertPartialIsWhole([a1(), t, e], plus: [deletion], "door deletion, T unseen at \(t.opId.suffix(2))")
         }
         let typed = op(2, changes: [change("bbbb", "Bravo.", "Bravo, R.")])
         let deletion2 = op(3, changes: [change("bbbb", "Bravo, R.", "")], seq: ["aaaa", "cccc"],
@@ -278,15 +275,31 @@ final class VouchedOrderTests: XCTestCase {
         let eMoves = op(21, device: "mac-e", seq: ["aaaa", "cccc"], arrangedFrom: ["cccc", "aaaa"])
         assertPage([a1(), e, eMoves, move, deletion], ["Charlie.", "Alpha."], "whole: R's skewed move stands")
         assertPartialIsWhole([a1(), e, eMoves], plus: [move, deletion], "skew, E moving")
+        // The lead's condition 1 (5b): E's move gives way silently, and NO
+        // collision is told on E or on R in any delivery, with or without the
+        // re-mint: Task 4's rule reads R's skewed move as replacing nothing E
+        // arranged (E's base is R's result). Reported to the lead (stop
+        // condition); pinned as it is, so a ruling flips these assertions.
+        for ops in [[a1(), e, eMoves], [a1(), e, eMoves, move, deletion], [a1(), move, deletion, e, eMoves],
+                    [a1(), eMoves, move, deletion]] {
+            for order in everyOrder(ops) {
+                for derive in both {
+                    XCTAssertEqual(derive(order).orderCollisions, [], "skew: no note (Task 4), \(order.map { $0.opId.suffix(2) })")
+                }
+            }
+        }
     }
 
     // MARK: - Not stood in for (stated)
 
-    /// The removal's own witness is not handed either: R typed in "Bravo."
-    /// (u2) and deleted it (u3); E holds A's opening only. A removal whose
-    /// witness this device was not handed covers nothing (keep, never lose):
-    /// "Bravo." shows on the partial page until R's lines arrive.
-    func test_aRemovalWhoseWitnessIsNotHandedCoversNothingYet() {
+    /// **The one named difference** (the lead's ruling, 5b): the removal's
+    /// word witness is not handed either. R typed "Bravo, R." into "Bravo."
+    /// (u2) and deleted it (u3, witnessed by u2); E holds A's opening only.
+    /// The record carries ids, not words, so the stand-in covers nothing
+    /// (keep, never lose): "Bravo." shows on the partial page until R's lines
+    /// arrive, then leaves. The invariant asserts this and no other
+    /// difference.
+    func test_theNamedDifference_aRemovalWhoseWordWitnessIsNotHandedShowsUntilItArrives() {
         let typed = op(2, changes: [change("bbbb", "Bravo.", "Bravo, R.")])
         let deletion = op(3, seq: ["aaaa", "cccc"], removed: [Op.Removal(paragraphId: "bbbb", witness: u(2))],
                           arrangedFrom: abc)
@@ -299,38 +312,66 @@ final class VouchedOrderTests: XCTestCase {
     // MARK: - The invariant
 
     /// **The stand-in shows what the whole history shows**, on the order and
-    /// membership axes. W (R's line, u4) changes "Alpha." and carries each
-    /// of: a move, a removal, a join, a split. For every subset of the other
-    /// lines (T's unseen edit and addition before W, an order line sorting
-    /// between W and the re-mint, E's own typing and addition after it), in
-    /// three input orders and both derives (the derive sorts; the other
-    /// tests read every order): the history without W shows what
-    /// it shows with W, and once W is handed, a device holding E's re-mint
-    /// shows what one without it shows. Also with W's clock ahead (u30).
+    /// membership axes. W (R's lines, from u4) changes "Alpha." and carries
+    /// each of: a move, a removal, a join, a split, a door deletion (its line
+    /// empties "Bravo." and witnesses its removal), and the named difference
+    /// (R types in "Bravo." on one line and deletes it on the next). For
+    /// every subset of the other lines (T's unseen edit and addition before
+    /// W, an order line sorting between W and the re-mint, T's restore of
+    /// "Bravo." after it, E's own typing and addition after the re-mint), in
+    /// three input orders and both derives: the history without W shows what
+    /// it shows with W (the page, copies, replaced and absorbed versions,
+    /// where "Bravo."'s notes live, the order collisions, the guessed
+    /// removals: everything keyed on a line's opId), and once W is handed, a
+    /// device holding E's re-mint shows what one without it shows. Also with
+    /// W's clock ahead (u30). Allowed, and nothing else (the lead's rulings,
+    /// 5b): the named difference ("Bravo."'s presence and words, where R's
+    /// typing line witnessing its removal is not handed); D2, a collision W
+    /// itself raises is told when W arrives; D3, a return after a stand-in
+    /// removal is placed by the standing arrangement until W arrives
+    /// (placement only).
     func test_theOrderStandInShowsWhatTheWholeHistoryShows() {
         for skewed in [false, true] {
             let n = skewed ? 30 : 4
             let alpha = change("aaaa", "Alpha.", "Alpha, W.")
-            let ws: [(String, Op)] = [
-                ("move", op(n, changes: [alpha], seq: ["cccc", "aaaa", "bbbb"], arrangedFrom: abc)),
-                ("removal", op(n, changes: [alpha], seq: ["aaaa", "cccc"],
-                               removed: [Op.Removal(paragraphId: "bbbb", witness: u(1))], arrangedFrom: abc)),
-                ("join", op(n, changes: [change("aaaa", "Alpha.", "Alpha. Bravo.")], seq: ["aaaa", "cccc"],
-                            removed: [Op.Removal(paragraphId: "bbbb", witness: u(1), into: "aaaa")],
-                            arrangedFrom: abc)),
-                ("split", op(n, changes: [change("aaaa", "Alpha.", "Al"), change("dddd", nil, "pha.")],
-                             seq: ["aaaa", "dddd", "bbbb", "cccc"], created: ["dddd"],
-                             splits: [Op.SplitRecord(from: "aaaa", into: "dddd")], arrangedFrom: abc))]
+            let ws: [(String, [Op])] = [
+                ("move", [op(n, changes: [alpha], seq: ["cccc", "aaaa", "bbbb"], arrangedFrom: abc)]),
+                ("removal", [op(n, changes: [alpha], seq: ["aaaa", "cccc"],
+                                removed: [Op.Removal(paragraphId: "bbbb", witness: u(1))], arrangedFrom: abc)]),
+                ("join", [op(n, changes: [change("aaaa", "Alpha.", "Alpha. Bravo.")], seq: ["aaaa", "cccc"],
+                             removed: [Op.Removal(paragraphId: "bbbb", witness: u(1), into: "aaaa")],
+                             arrangedFrom: abc)]),
+                ("split", [op(n, changes: [change("aaaa", "Alpha.", "Al"), change("dddd", nil, "pha.")],
+                              seq: ["aaaa", "dddd", "bbbb", "cccc"], created: ["dddd"],
+                              splits: [Op.SplitRecord(from: "aaaa", into: "dddd")], arrangedFrom: abc)]),
+                ("door deletion", [op(n, changes: [alpha, change("bbbb", "Bravo.", "")], seq: ["aaaa", "cccc"],
+                                      removed: [Op.Removal(paragraphId: "bbbb", witness: u(n))], arrangedFrom: abc)]),
+                ("named difference", [op(n, changes: [change("bbbb", "Bravo.", "Bravo, R.")]),
+                                      op(n + 1, changes: [alpha], seq: ["aaaa", "cccc"],
+                                         removed: [Op.Removal(paragraphId: "bbbb", witness: u(n))],
+                                         arrangedFrom: abc)])]
             for (name, w) in ws {
-                let e = editAnyway(20, seeing: [a1(), w])
+                let e = editAnyway(20, seeing: [a1()] + w)
+                // T's restore of "Bravo." (u12, after W: T held W), as the
+                // door writes it: the words T last saw, back where they were.
+                let saw: [String: (String, String)] = ["removal": ("Bravo.", "Bravo."),
+                                                       "door deletion": ("", "Bravo."),
+                                                       "named difference": ("Bravo, R.", "Bravo, R.")]
+                let wSeq = w.last!.sequence!
+                let restore = saw[name].map { prior, next in
+                    op(12, device: "phone-t", changes: [change("bbbb", prior, next)],
+                       seq: [wSeq[0], "bbbb"] + wSeq.dropFirst(), restored: ["bbbb"], arrangedFrom: wSeq)
+                }
                 let others: [Op] = [
                     op(2, device: "phone-t", changes: [change("bbbb", "Bravo.", "Bravo, T.")]),
                     op(3, device: "phone-t", changes: [change("ffff", nil, "Foxtrot.")],
                        seq: abc + ["ffff"], created: ["ffff"], arrangedFrom: abc),
                     op(10, device: "phone-t", seq: ["bbbb", "aaaa", "cccc"], arrangedFrom: abc),
+                    restore ?? op(12, device: "phone-t", changes: [change("cccc", "Charlie.", "Charlie, T.")]),
                     op(21, device: "mac-e", changes: [change("cccc", "Charlie.", "Charlie, E.")]),
                     op(22, device: "mac-e", changes: [change("eeee", nil, "Echo.")],
                        seq: e.sequence! + ["eeee"], created: ["eeee"], arrangedFrom: e.sequence!)]
+                let named = name == "named difference"
                 var failures = 0
                 for mask in 0..<(1 << others.count) {
                     let lines = [a1()] + others.indices.filter { mask & (1 << $0) != 0 }.map { others[$0] }
@@ -338,17 +379,46 @@ final class VouchedOrderTests: XCTestCase {
                     for order in [handed, Array(handed.reversed()), Array(handed.dropFirst() + handed.prefix(1))]
                     where failures < 3 {
                         for derive in both where failures < 3 {
-                            let partial = seen(derive(order)), whole = seen(derive(order + [w]))
-                            if partial != whole {
+                            let p = derive(order), wh = derive(order + w)
+                            let tag = "\(name)\(skewed ? " skewed" : ""), \(lines.map { $0.opId.suffix(2) })"
+                            // D2: a collision the witness line raises is told
+                            // when it arrives; none is lost or invented.
+                            let wIds = Set(w.map(\.opId))
+                            let told = wh.orderCollisions.filter { !wIds.contains($0.replacedBy) }
+                            if p.orderCollisions != told {
                                 failures += 1
-                                XCTFail("\(name)\(skewed ? " skewed" : ""), \(lines.map { $0.opId.suffix(2) }):"
-                                        + "\n without W \(partial)\n with W    \(whole)")
+                                XCTFail("\(tag): collisions beyond D2 \(p.orderCollisions) vs \(wh.orderCollisions)")
                             }
-                            let without = render(derive(lines + [w]))
-                            if render(derive(order + [w])) != without {
+                            // D3: a return after a stand-in removal is placed by
+                            // the standing arrangement until the removal's line
+                            // arrives: the order may differ, nothing else.
+                            let d3 = lines.contains { $0.restored != nil } && w.contains { $0.removed != nil }
+                            func plain(_ x: Deriver.DerivedState) -> String {
+                                "\(d3 ? render(x).sorted() : render(x)) copies \(x.unmatchedCopies.map(\.paragraphId))"
+                                    + " replaced \(x.replaced.map { [$0.paragraphId, $0.replacedText, $0.replaced, $0.replacedBy] })"
+                                    + " absorbed \(x.absorbedVersions.map { [$0.survivor, $0.absorbed, $0.otherText] })"
+                                    + " bbbb at \(x.homes.home(of: "bbbb"))"
+                                    + " guessed \(x.guessedRemovals.map { [$0.paragraphId, $0.cause] })"
+                            }
+                            if named, p.sequence.contains("bbbb") {
+                                // The named difference, widened: "Bravo."'s
+                                // presence and words, nothing else.
+                                let rest = p.sequence.filter { $0 != "bbbb" }
+                                let whRest = wh.sequence.filter { $0 != "bbbb" }
+                                if (d3 ? whRest.sorted() != rest.sorted() : whRest != rest)
+                                    || rest.map({ p.paragraphs[$0] }) != rest.map({ wh.paragraphs[$0] }) {
+                                    failures += 1
+                                    XCTFail("\(tag): the named difference is not only Bravo:"
+                                            + "\n without W \(seen(p))\n with W    \(seen(wh))")
+                                }
+                            } else if plain(p) != plain(wh) {
                                 failures += 1
-                                XCTFail("\(name)\(skewed ? " skewed" : ""), \(lines.map { $0.opId.suffix(2) }):"
-                                        + " the re-mint changes the whole page \(render(derive(order + [w]))) vs \(without)")
+                                XCTFail("\(tag):\n without W \(seen(p))\n with W    \(seen(wh))")
+                            }
+                            let without = seen(derive(lines + w))
+                            if seen(wh) != without {
+                                failures += 1
+                                XCTFail("\(tag): the re-mint changes the whole \(seen(wh)) vs \(without)")
                             }
                         }
                     }

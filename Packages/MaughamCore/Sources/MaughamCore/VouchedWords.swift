@@ -51,16 +51,28 @@ import Foundation
 /// is named nowhere and stays (`VouchedOrderTests`).
 ///
 /// **Not stood in for (stated, not hidden).**
-/// - *A removal whose own witness is not handed either* covers nothing, as
-///   the real removal would not (keep, never lose): the paragraph shows
-///   until the lines arrive.
-/// - *The order line's own collision*: the stand-in arranges with no base,
+/// - *The one named difference on the page: a removal whose word witness
+///   is not handed either* covers nothing (keep, never lose): the paragraph
+///   shows until the lines arrive, then leaves. Example: R typed "Bravo,
+///   R." into "Bravo." (its own line), then deleted it (a second line,
+///   witnessed by the first); E holds neither, so "Bravo." shows on E's
+///   page until R's two lines arrive. The record carries ids, never words,
+///   so nothing else could judge it. A deletion whose OWN line witnesses it
+///   (the line empties the paragraph and removes it) is not this case: it
+///   stands in with the line that wrote the words the line's change replaced
+///   (`Op.VouchedRemoval.standInWitness`). Apart from it and D2, D3 below,
+///   partial + stand-in equals the whole (`VouchedOrderTests`' invariant
+///   asserts exactly this).
+/// - *D2, the order line's own collision*: the stand-in arranges with no base,
 ///   so a collision that line raises is told when it arrives (the page does
 ///   not move). A later line keeps, places or collides against the stand-in
 ///   as against the line.
-/// - *Where a return lands*: a stand-in removal has no base, so a later
-///   line bringing that paragraph back places it as after a removal with no
-///   record, until the line arrives.
+/// - *D3, where a return lands*: a stand-in removal has no base, so a later
+///   line bringing that paragraph back places it by the standing
+///   arrangement, until the line arrives (placement only; it heals).
+/// - *Clock skew*: the writer's own move sorting before a skewed witness
+///   gives way to it with no collision told, with or without the stand-in
+///   (Task 4's collision rule; the lead's ruling (ii), a named limitation).
 /// - *An old build's order line*: membership by play is not vouched.
 /// - *A skewed told revert once it arrives* (review I2): when the witness
 ///   sorts after the bootstrap and the writer typed in the paragraph between
