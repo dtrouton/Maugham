@@ -120,6 +120,94 @@ final class JoinSplitRecordTests: XCTestCase {
         }
     }
 
+    /// **Held words are shown** (close-out piece A; closing review 1.1). The
+    /// review's steps: B rewrites "Rain." to "Rain fell." and saves; A, not
+    /// having seen it, joins "Rain." into the paragraph above. On both Macs
+    /// and cold, B's words are one open "changed on two devices" note on the
+    /// survivor, its words readable, nothing offered to swap them in; the
+    /// net calls nothing lost. Keep This on one Mac settles it on both, and
+    /// a later merge leaves it settled. Every kept note memo equals a cold
+    /// derive.
+    func test_aJoinOverTheOtherMacsUnseenEditTellsTheirWordsOnTheSurvivor_eitherOrder() async throws {
+        Document.checksKeptNoteMemoForTesting = true
+        Document.keptNoteMemoMismatchesForTesting = []
+        defer { Document.checksKeptNoteMemoForTesting = false }
+        for aFirst in [true, false] {
+            let rig = try await rig("join-held-note-\(aFirst)")
+            let a = rig.macs[0], b = rig.macs[1]
+            let ids = a.page().map(\.id)
+            let at = "It was late.\n\nRain".utf16.count
+            if aFirst { join(a); try await a.flush() }
+            b.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)],
+                   to: "It was late.\n\nRain fell.\n\nMorning came.")
+            try await b.flush()
+            if !aFirst { join(a); try await a.flush() }
+            try await rig.settle()
+
+            var noteId = ""
+            for mac in [a, b] {
+                let tag = "\(mac.device), A first \(aFirst)"
+                XCTAssertEqual(mac.page().map(\.text), ["It was late.Rain.", "Morning came."], "\(tag): premise")
+                XCTAssertEqual(mac.losses, [], "\(tag): the net calls nothing lost")
+                let log = try await ops(mac)
+                let cold = MaughamNotes.derive(ops: log, state: Deriver.deriveWithSequenceFallback(ops: log),
+                                               docId: mac.doc.docId)
+                for (place, notes) in [("open", mac.doc.maughamNotes()), ("cold", cold)] {
+                    XCTAssertEqual(notes.count, 1, "\(tag), \(place): \(notes)")
+                    let note = try XCTUnwrap(notes.first, "\(tag), \(place)")
+                    XCTAssertEqual(note.paragraphId, ids[0], "\(tag), \(place): on the survivor")
+                    XCTAssertEqual(note.status, .open, "\(tag), \(place)")
+                    guard case .replacedVersion(let facts) = note.kind else {
+                        XCTFail("\(tag), \(place): a replaced version: \(note.kind)"); continue
+                    }
+                    XCTAssertEqual(facts.replacedText, "Rain fell.", "\(tag), \(place): B's words")
+                    XCTAssertFalse(facts.canUseTheOther, "\(tag), \(place)")
+                    XCTAssertEqual(MaughamNoteRowVerbs.decide(posture: .author, mayAct: true).otherVersion(for: note),
+                                   .changedSince, "\(tag), \(place): Keep This only, the row says why")
+                    noteId = note.id
+                }
+            }
+
+            await XCTAssertThrowsErrorAsync(try await a.doc.useTheOther(noteId: noteId, undoManager: nil),
+                                            "nothing swaps the held words in")
+            try await a.doc.keepThis(noteId: noteId, undoManager: nil)
+            try await rig.settle()
+            b.type("Morning came.", "Morning came, again.")
+            try await b.flush()
+            try await rig.settle()
+            for mac in [a, b] {
+                XCTAssertEqual(mac.doc.maughamNotes().map(\.id), [noteId], "\(mac.device): the same note")
+                XCTAssertEqual(mac.doc.maughamNotes().map(\.status), [.settled], "\(mac.device): stays kept")
+                XCTAssertEqual(mac.losses, [], "\(mac.device): still nothing lost once kept")
+            }
+        }
+        XCTAssertEqual(Document.keptNoteMemoMismatchesForTesting, [], "every kept note memo equals a cold derive")
+    }
+
+    /// The held note's memo (close-out piece A): with a held note standing,
+    /// A's own line deleting the survivor ends the join's hold (B's words
+    /// stand again as themselves, RULING-75's family), so the kept note memo
+    /// must re-derive on a line naming the survivor. Checked against a cold
+    /// derive at every append.
+    func test_aLocalLineRemovingTheSurvivorOfAHeldVersionReDerivesTheNotes() async throws {
+        Document.checksKeptNoteMemoForTesting = true
+        Document.keptNoteMemoMismatchesForTesting = []
+        defer { Document.checksKeptNoteMemoForTesting = false }
+        let rig = try await rig("join-held-memo")
+        let a = rig.macs[0], b = rig.macs[1]
+        let at = "It was late.\n\nRain".utf16.count
+        b.edit([CommittedEdit(range: at..<at, replacement: " fell", act: .typing)],
+               to: "It was late.\n\nRain fell.\n\nMorning came.")
+        try await b.flush()
+        join(a)
+        try await a.flush()
+        try await rig.settle()
+        XCTAssertEqual(a.doc.maughamNotes().count, 1, "premise: the held note")
+        a.type("It was late.Rain.\n\n", "")
+        try await a.flush()
+        XCTAssertEqual(Document.keptNoteMemoMismatchesForTesting, [], "every kept note memo equals a cold derive")
+    }
+
     /// Review I4: B joins "Rain." into the paragraph above and saves; A,
     /// unseen, types in "Rain." and merges B's line before saving. A's page
     /// equals the cold derive after the merge, after A's save and after the

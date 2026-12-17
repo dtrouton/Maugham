@@ -46,6 +46,7 @@ public struct MaughamNote: Equatable, Sendable, Identifiable {
         public let replacedBy: String
         /// The page still shows `standingText` for the paragraph, so Use The
         /// Other would put back exactly the version this note is about.
+        /// Always false for words a join held (nothing swaps them in).
         public let canUseTheOther: Bool
 
         public init(replacedText: String, standingText: String, replacedBy: String, canUseTheOther: Bool) {
@@ -121,6 +122,22 @@ public enum MaughamNotes {
         return idPrefix + hex.prefix(26)
     }
 
+    /// **A held version's id** (RULING-75; close-out piece A): "mn-" + the
+    /// first 26 hex digits of SHA-256 over "held_version", `docId`,
+    /// `absorbed` (the paragraph the join took off, which never moves),
+    /// `other` (the line that wrote the held words) and `join` (the join's
+    /// opId) joined by "\n". Its own name leads, so it never meets a
+    /// replaced version's id over the same strings, and a Keep This of one
+    /// never settles the other.
+    public static func heldId(docId: String, absorbed: String, other: String, join: String) -> String {
+        let digest = SHA256.hash(data: Data([heldVersionKey, docId, absorbed, other, join]
+            .joined(separator: "\n").utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return idPrefix + hex.prefix(26)
+    }
+
+    static let heldVersionKey = "held_version"
+
     /// What every note's id begins with. An annotation's id is an op id (a
     /// ULID, upper-case), so it never does.
     public static let idPrefix = "mn-"
@@ -145,7 +162,9 @@ public enum MaughamNotes {
     /// of Maugham's notes rather than an annotation.
     public static func isNoteId(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
 
-    /// One note per record in `state.replaced` and one per copy in
+    /// One note per record in `state.replaced`, one per word a join held
+    /// (`state.absorbedVersions`: a replaced version on the survivor, by
+    /// `heldId`, its words the held ones, `canUseTheOther` false), and one per copy in
     /// `state.unmatchedCopies` or `state.guessedCopies`. A note is settled when the latest honoured
     /// stet-or-reopen line naming its id (`provenance.sourceAnnotationId`)
     /// is a stet; open when there is none or the latest is a reopen.
@@ -159,12 +178,16 @@ public enum MaughamNotes {
         // A guessed copy (the fallback's crossing duplicate, plan 2a Task 3)
         // is told exactly as an unmatched copy: "may appear twice".
         let unmatched = state.unmatchedCopies + state.guessedCopies
-        guard !state.replaced.isEmpty || !unmatched.isEmpty else { return [] }
+        guard !state.replaced.isEmpty || !unmatched.isEmpty || !state.absorbedVersions.isEmpty else { return [] }
         var replacedRecords: [String: ReplacedVersion] = [:]
         for record in state.replaced {
             let id = id(docId: docId, paragraphId: record.paragraphId,
                         replaced: record.replaced, replacedBy: record.replacedBy)
             replacedRecords[id] = record
+        }
+        var heldRecords: [String: AbsorbedVersion] = [:]
+        for held in state.absorbedVersions {
+            heldRecords[heldId(docId: docId, absorbed: held.absorbed, other: held.other, join: held.join)] = held
         }
         var copies: [String: UnmatchedCopy] = [:]
         for copy in unmatched {
@@ -172,12 +195,13 @@ public enum MaughamNotes {
         }
         var at: [String: Date] = [:]
         let causes = Set(state.replaced.map(\.replacedBy)).union(unmatched.map(\.reMintOpId))
+            .union(state.absorbedVersions.map(\.join))
         var answer: [String: Op] = [:]
         for op in ops {
             if causes.contains(op.opId), at[op.opId] == nil { at[op.opId] = op.at }
             guard op.kind == .annotationStet || op.kind == .annotationReopen,
                   let src = op.provenance?.sourceAnnotationId,
-                  replacedRecords[src] != nil || copies[src] != nil,
+                  replacedRecords[src] != nil || copies[src] != nil || heldRecords[src] != nil,
                   AnnotationDeriver.isHonouredLifecycleOp(op, amendments: amendments)
             else { continue }
             if let latest = answer[src], latest.opId >= op.opId { continue }
@@ -199,13 +223,20 @@ public enum MaughamNotes {
                 canUseTheOther: state.paragraphs[record.paragraphId].map(Deriver.visibleText) == standing)),
                 paragraphId: record.paragraphId, cause: record.replacedBy)
         }
+        let heldNotes = heldRecords.map { id, held in
+            note(id, .replacedVersion(MaughamNote.Replaced(
+                replacedText: Deriver.visibleText(held.otherText),
+                standingText: Deriver.visibleText(held.joinedText), replacedBy: held.join,
+                canUseTheOther: false)),
+                paragraphId: held.survivor, cause: held.join)
+        }
         let duplicateNotes = copies.map { id, copy in
             note(id, .possibleDuplicate(MaughamNote.PossibleDuplicate(
                 text: state.paragraphs[copy.paragraphId].map(Deriver.visibleText) ?? "",
                 reMintOpId: copy.reMintOpId)),
                 paragraphId: copy.paragraphId, cause: copy.reMintOpId)
         }
-        return (replacedNotes + duplicateNotes)
+        return (replacedNotes + heldNotes + duplicateNotes)
             .sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
     }
 }

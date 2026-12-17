@@ -44,9 +44,11 @@ extension Document {
         /// Nil otherwise, and then every append re-derives.
         var held: [String: String]?
         /// Every paragraph holding a replaced version (`DerivedState
-        /// .paragraphsHoldingReplacedVersions`) and every guess crossing
-        /// (`guessCrossings`: its words can make or end a copy): a line
-        /// naming one re-derives.
+        /// .paragraphsHoldingReplacedVersions`), every guess crossing
+        /// (`guessCrossings`: its words can make or end a copy), and each
+        /// held version's survivor and absorbed paragraph
+        /// (`absorbedVersions`, close-out piece A: a removal of the
+        /// survivor can end the join's hold): a line naming one re-derives.
         var noted: Set<String> = []
         /// Every copy that may appear twice (`unmatchedCopies`,
         /// `guessedCopies`). Typing in one ends nothing (R-G), so the line
@@ -153,7 +155,8 @@ extension Document {
         let copies = Set((state.unmatchedCopies + state.guessedCopies).map(\.paragraphId))
         return MaughamNoteMemo(notes: notes, replacedRaw: raw,
                                held: holdsText ? state.paragraphs : nil,
-                               noted: state.paragraphsHoldingReplacedVersions.union(state.guessCrossings),
+                               noted: state.paragraphsHoldingReplacedVersions.union(state.guessCrossings)
+                                   .union(state.absorbedVersions.flatMap { [$0.survivor, $0.absorbed] }),
                                copies: copies, standing: copies.union(state.guessPairs))
     }
 
