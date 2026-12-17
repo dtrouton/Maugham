@@ -540,6 +540,28 @@ struct ParagraphMembership {
                     step2TextAt[k] = position
                     continue
                 }
+                // A deletion's emptying over words its writer never saw
+                // (RULING-68; the lead's ruling (a) of 2026-12-17): the line
+                // empties the paragraph and removes it, witnessed by itself,
+                // so it saw the words its `prior` names. Where others stand
+                // (a change it never saw sorts first) the emptying is held
+                // off, so the removal, judged by the line's words (""), does
+                // not cover; any later change spends it (`isSpent`). Before,
+                // the emptying overwrote them unrecorded (rule 3 records no
+                // emptying) and the removal covered. A join's emptying of the
+                // absorbed paragraph is held off the same way; the join still
+                // wins and is not spent, and the unseen words are held on the
+                // survivor as an absorbed version (RULING-75). Typing then
+                // deleting in one line is not held off: it is judged as the
+                // same typing and deletion written as two lines are.
+                if told, let prior = change.prior, (known ?? Deriver.visibleText(change.next)).isEmpty,
+                   let k = existingSlot(change.paragraphId), visibles[k] != Deriver.visibleText(prior),
+                   (op.removed ?? []).contains(where: {
+                       !$0.isExact && !$0.isGuess && original($0.paragraphId) == original(change.paragraphId)
+                           && ($0.witness == op.opId || $0.into != nil)
+                   }) {
+                    continue
+                }
                 var priorVisible: String?
                 if toldRevert, let prior = change.prior {
                     known = noteReplaced(by: change, prior: Deriver.visibleText(prior), in: op.opId,
@@ -999,8 +1021,8 @@ struct ParagraphMembership {
     ///    `restored` mark is not read.
     /// 2. An open record whose words are its `prior` lapses (its writer had
     ///    them).
-    /// 3. Unless the change empties the paragraph or its words are the
-    ///    standing ones: if the standing version was typed on top of this
+    /// 3. Unless the change empties the paragraph, its words are the
+    ///    standing ones, or the standing version is empty (no one's words): if the standing version was typed on top of this
     ///    change's words (they are in its `lineage`: RULING-70 amended,
     ///    ruling R7, any depth) the answer names the slot and the change is
     ///    not applied; otherwise the standing words are recorded as replaced.
@@ -1042,7 +1064,9 @@ struct ParagraphMembership {
         // revert across a merge).
         if !isRevert && !undoesAJoin && next == priorVisible { return (next, k) }
         open[k]?.removeAll { $0.visible == priorVisible }
-        guard !next.isEmpty && next != standing else { return (next, nil) }
+        // An empty standing version is no one's words: nothing to record
+        // (the lead's ruling of 2026-12-17).
+        guard !next.isEmpty && next != standing && !standing.isEmpty else { return (next, nil) }
         if isRevert {
             open[k]?.removeAll { $0.visible == standing }
         } else if !undoesAJoin, lineage[k].contains(next) {

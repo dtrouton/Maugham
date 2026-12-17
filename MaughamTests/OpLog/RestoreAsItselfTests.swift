@@ -525,8 +525,11 @@ final class RestoreAsItselfTests: XCTestCase {
     }
 
     /// M2 with a peer: B revised the restored Beta, unseen by A, before A's
-    /// ⌘Z took it out; A merges, then ⇧⌘Z. Pinned as it is: the redo's words
-    /// stand on both Macs and a cold derive, and B's words are in History.
+    /// ⌘Z took it out; A merges, then ⇧⌘Z. A's ⌘Z (`deleteParagraph`, an
+    /// emptying line) never saw B's revision, so it does not take it
+    /// (RULING-68, the lead's ruling (a) of 2026-12-17; before, B's words
+    /// were left in History only); the redo returns A's words beside it.
+    /// Both Macs and a cold derive agree; nothing is lost.
     func test_theRedoOfARestoreOverAPeersUnseenWordsLeavesBothMacsAgreeing() async throws {
         let p = try await plant(prefix: "restore-redo-peer")
         let a = p.a, b = p.b
@@ -551,8 +554,9 @@ final class RestoreAsItselfTests: XCTestCase {
         XCTAssertEqual(a.page().map(\.text), b.page().map(\.text), "both Macs agree")
         XCTAssertEqual(coldA.sequence.map { Deriver.visibleText(coldA.paragraphs[$0] ?? "") }, a.page().map(\.text),
                        "and a cold derive")
-        XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta [[todo: tighten]].", "Gamma."],
-                       "the redo's words stand")
+        XCTAssertEqual(a.page().map(\.text),
+                       ["Alpha.", "Beta [[todo: tighten]].", "Beta, revised on B after the restore.", "Gamma."],
+                       "the redo's words stand, and B's revision beside them")
         XCTAssertTrue(a.doc.opLogSnapshot.contains { $0.changes.contains { $0.next == "Beta, revised on B after the restore." } },
                       "B's words are in History")
     }

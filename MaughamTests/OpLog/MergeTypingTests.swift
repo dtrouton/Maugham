@@ -219,13 +219,16 @@ final class MergeTypingTests: XCTestCase {
         try await assertAll("Alpha PEER.\n\nLast.")
     }
 
-    /// Deleted through the API, which records the deletion as a change.
-    func test_load_deletingAParagraphTheMergeChanged() async throws {
+    /// Deleted through the API, which records the deletion as a change that
+    /// empties the paragraph. RULING-68, as its typed sibling below: the
+    /// deletion never saw the peer's words, so Beta stays with them (the
+    /// lead's ruling (a), 2026-12-17; before, the emptying took them).
+    func test_load_deletingAParagraphTheMergeChangedKeepsIt() async throws {
         try await open("Alpha.\n\nBeta.")
         let beta = doc.sequence[1]
         try await peer([(beta, "Beta PEER.")])
         try await merge { self.doc.deleteParagraph(id: beta) }
-        try await assertAll("Alpha.\n\nLast.")
+        try await assertAll("Alpha.\n\nBeta PEER.\n\nLast.")
     }
 
     /// RULING-68 in the merge's suspension: the writer typed Beta away
