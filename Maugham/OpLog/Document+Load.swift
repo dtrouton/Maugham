@@ -762,6 +762,8 @@ extension Document {
         // the burst would have: a join on its removal, a split beside the
         // half's creation (`Document.recordedLine`).
         let pendingJoins = pending.joinMarks(), pendingSplits = pending.splitMarks()
+        // And the guesses its fallbacks marked (`PendingBuffer.guessed`, Task 7).
+        let pendingGuesses = pending.guessMarks()
         // The order a recovered order says it was arranged from (D5), asked
         // of `Document.rebasedLineBase` as the live merge asks it, once the
         // file's `taken` is judged below: the base a merge saved, else
@@ -778,7 +780,7 @@ extension Document {
             }
             guard let order = op.sequence else {
                 return Document.recordedLine(op, removed: [], created: created, splits: pendingSplits,
-                                             arrangedFrom: [])
+                                             guessed: pendingGuesses.guessed, arrangedFrom: [])
             }
             // Through the one removal door (final review F1, C1): a copy id
             // in the pending order or changes means its original, so a root
@@ -791,9 +793,10 @@ extension Document {
                 basis: derivedSequenceBeforeRecovery,
                 latestChange: derivedBeforeRecovery.latestChange,
                 aliases: derivedBeforeRecovery.aliases, heldWitnesses: held,
-                exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)), joins: pendingJoins)
+                exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)), joins: pendingJoins,
+                guesses: pendingGuesses.removed)
             return Document.recordedLine(op, removed: removed, created: created, splits: pendingSplits,
-                                         arrangedFrom: arrangedBase)
+                                         guessed: pendingGuesses.guessed, arrangedFrom: arrangedBase)
         }
 
         // Issue 2b — basis-aware staleness. The pending file's `sequence` was

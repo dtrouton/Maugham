@@ -841,13 +841,13 @@
   "claim_id": "M9-OL-058",
   "scope": "Mac `Document.setFullText` through the word matcher (the counted fallback) ← two Macs' identical edits crossing",
   "kind": "POSTCONDITION",
-  "statement": "The same crossing acts reaching the word matcher (unreported whole-text writes, or a door write that falls back, such as a redo after another Mac's change, `staleBaseline`) still meet its bigram margin and show one paragraph twice, silently (confirmed on main 0071d65b by running the repro, 2026-12-13). The fallback is counted by reason but does not tell the writer.",
+  "statement": "The same crossing acts reaching the word matcher (unreported whole-text writes, or a door write that falls back, such as a redo after another Mac's change, `staleBaseline`) may still pair by its bigram margin and show one paragraph twice, but it says so: a delivery the words decided that both left an id out and paired an id by likeness or minted one marks its guesses (each such id `guessed`; each left-out id a guessed removal `into` its nearest guess), so the copy is told as a \"may appear twice\" note the writer answers with Keep Both or Remove This One, and a note on a guessed paragraph reads Stale \"guessed\". A fallback that pairs every id exactly (a delivery that only deletes; a drag in the editor) marks nothing. The marks ride the next burst, are dropped for an id that comes back before it, and survive a crash in the pending file.",
   "source": {
    "type": "PRODUCTION",
-   "ref": "MaughamTests/OpLog/CrossingIdenticalEditsTests.swift: test_control_crossingIdenticalWholeTextWrites_reachTheFallbacksDuplicate (strict expected failure)"
+   "ref": "MaughamTests/OpLog/CrossingIdenticalEditsTests.swift: test_control_crossingIdenticalWholeTextWrites_reachTheFallbacksDuplicateAndSayIt; MaughamTests/OpLog/FallbackGuessTests.swift"
   },
   "warrant": "HIGH",
-  "intent": "UNINTENDED — the duplicate predates the branch; RULING-72 asks that a paragraph shown twice say so; owed to plan 2 (\"the fallback tells\")",
+  "intent": "INTENTIONAL — RULING-72 (a paragraph shown twice says so); plan 2a Task 7 (Denver D4) as narrowed by the closing review (1.2): marks only where the delivery left an id out and guessed one",
   "reachability": "LIVE — wherever a write reaches the fallback: an unreported write, or a door write the door cannot answer (`staleBaseline`)",
   "evidence": {
    "property_test": "ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (disable experiment: the same edits as unreported whole-text writes showed a paragraph twice)"

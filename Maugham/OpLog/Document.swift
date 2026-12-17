@@ -471,6 +471,15 @@ public final class Document {
     /// derives them). Read only by `liveHomes`.
     @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: String] = [:]
     @ObservationIgnored internal var splitsWrittenSinceTakeIn: [(from: String, into: String, line: String)] = []
+    /// **The guesses this Document's own lines wrote since it last took the
+    /// log in** (plan 2a Task 7), as the joins above and for their reason:
+    /// each guessed removal naming a successor (left out → successor, line)
+    /// and each id marked `guessed` (→ line). Lifecycle: added to by
+    /// `noteWritten`; a `restored` mark on a later own line drops that
+    /// paragraph's; emptied by `takeIn`; a flush and `applyExternalText`
+    /// leave them; a crash loses nothing. Read only by `liveHomes`.
+    @ObservationIgnored internal var guessedOutWrittenSinceTakeIn: [String: (into: String, line: String)] = [:]
+    @ObservationIgnored internal var guessedWrittenSinceTakeIn: [String: String] = [:]
 
     /// **The paragraphs a merge took off this page while the writer's typing
     /// in them was unsaved, because a peer's holding join absorbed them**
@@ -497,8 +506,10 @@ public final class Document {
     /// when there is nothing of this Document's own (no cost).
     internal var liveHomes: ParagraphHomes {
         let pendingJoins = pending.joinMarks(), pendingSplits = pending.splitMarks()
+        let pendingGuesses = pending.guessMarks()
         guard !(joinsWrittenSinceTakeIn.isEmpty && splitsWrittenSinceTakeIn.isEmpty
-                && pendingJoins.isEmpty && pendingSplits.isEmpty) else { return homes }
+                && pendingJoins.isEmpty && pendingSplits.isEmpty && pendingGuesses.isEmpty
+                && guessedOutWrittenSinceTakeIn.isEmpty && guessedWrittenSinceTakeIn.isEmpty) else { return homes }
         let page = Set(sequence)
         var joins = joinsWrittenSinceTakeIn
         for (absorbed, survivor) in Document.resolvedJoins(pendingJoins, keeps: page.contains) {
@@ -509,7 +520,15 @@ public final class Document {
         for (half, from) in pendingSplits.sorted(by: { $0.key < $1.key }) where page.contains(half) {
             splits.append((from: from, into: half, line: nil))
         }
-        return homes.adding(joins: joins, splits: splits, order: sequence)
+        // The fallback's guesses (Task 7), written and not yet: a successor
+        // only where it stands on this page, as the line writes it.
+        var guessedOut = guessedOutWrittenSinceTakeIn.map { (id: $0.key, into: $0.value.into, line: Optional($0.value.line)) }
+        for (id, into) in pendingGuesses.removed where !into.isEmpty && page.contains(into) && !page.contains(id) {
+            guessedOut.append((id: id, into: into, line: nil))
+        }
+        var guessed = guessedWrittenSinceTakeIn.map { (id: $0.key, line: Optional($0.value)) }
+        for id in pendingGuesses.guessed where page.contains(id) { guessed.append((id: id, line: nil)) }
+        return homes.adding(joins: joins, splits: splits, order: sequence, guessedOut: guessedOut, guessed: guessed)
     }
 
     /// A merge's adoption of the log that could not run yet: the next burst
@@ -607,11 +626,18 @@ public final class Document {
             for removal in op.removed ?? [] where !removal.isGuess {
                 if let into = removal.into { joinsWrittenSinceTakeIn[removal.paragraphId] = into }
             }
+            for removal in op.removed ?? [] where removal.isGuess {
+                if let into = removal.into { guessedOutWrittenSinceTakeIn[removal.paragraphId] = (into, op.opId) }
+            }
+            for id in op.guessed ?? [] { guessedWrittenSinceTakeIn[id] = op.opId }
             for split in op.splits ?? [] {
                 splitsWrittenSinceTakeIn.append((from: split.from, into: split.into, line: op.opId))
             }
         }
-        for id in op.restored ?? [] { joinsWrittenSinceTakeIn[id] = nil }
+        for id in op.restored ?? [] {
+            joinsWrittenSinceTakeIn[id] = nil
+            guessedOutWrittenSinceTakeIn[id] = nil
+        }
         if op.sequence != nil { arrangedFromOverride = nil }
         for removal in op.removed ?? [] {
             exactRemovals.remove(removal.paragraphId)
@@ -661,6 +687,8 @@ public final class Document {
         orderVouch = state.orderVouch
         joinsWrittenSinceTakeIn = [:]
         splitsWrittenSinceTakeIn = []
+        guessedOutWrittenSinceTakeIn = [:]
+        guessedWrittenSinceTakeIn = [:]
         unmatchedCopyWords = Document.copyWords(state.unmatchedCopies, in: _opLogMirror)
         for op in ops { for change in op.changes { idsGivenText.insert(change.paragraphId) } }
         let held = Set(orderTakenIn)
@@ -694,12 +722,12 @@ public final class Document {
     /// the witnesses it holds.
     internal func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
-        joins: [String: String] = [:]
+        joins: [String: String] = [:], guesses: [String: String] = [:]
     ) -> [Op.Removal] {
         Document.removals(
             leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
             latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses,
-            exact: exactRemovals.union(unmatchedCopyWords.keys), joins: joins,
+            exact: exactRemovals.union(unmatchedCopyWords.keys), joins: joins, guesses: guesses,
             absorbedByTheLog: { [takenOffByAMerge] in takenOffByAMerge.contains($0) })
     }
 
@@ -740,6 +768,11 @@ public final class Document {
     /// marked exact, it keeps meaning that id alone if later history aliases
     /// it onto an original the writer kept on the page beside it.
     ///
+    /// `guesses` (plan 2a Task 7): each id a fallback left out → its likely
+    /// successor ("" for none; `PendingBuffer.guessedOut`). Its removal is
+    /// marked `guess`, `into` the successor only where that stands on this
+    /// line's page; a join of the same id wins (it is the door's, not a guess).
+    ///
     /// `absorbedByTheLog` (review I4): a paragraph a join in the log already
     /// took off the page. The writer's typing in it, merged off their page
     /// while unsaved, is written as a change and no removal: the join took it
@@ -749,7 +782,7 @@ public final class Document {
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
         basis: [String], latestChange: [String: String], aliases: [String: String],
         heldWitnesses: [String: String], exact: Set<String> = [], joins: [String: String] = [:],
-        absorbedByTheLog: (String) -> Bool = { _ in false }
+        guesses: [String: String] = [:], absorbedByTheLog: (String) -> Bool = { _ in false }
     ) -> [Op.Removal] {
         func root(_ id: String) -> String { aliases[id] ?? id }
         let kept = Set(order.map(root))
@@ -758,7 +791,17 @@ public final class Document {
         // removal of an absorbed paragraph names where its words went
         // (`into`), only where they stand on this line's page; nil: plain.
         let joinedInto = joins.isEmpty ? [:] : resolvedJoins(joins) { kept.contains(root($0)) }
-        func into(_ id: String, _ r: String) -> String? { joinedInto[id] ?? joinedInto[r] }
+        // A guessed removal (Task 7): no join of it, and its successor, where
+        // it stands on this page.
+        func guessed(_ id: String, _ r: String) -> Bool {
+            joinedInto[id] == nil && joinedInto[r] == nil && (guesses[id] ?? guesses[r]) != nil
+        }
+        func into(_ id: String, _ r: String) -> String? {
+            if let join = joinedInto[id] ?? joinedInto[r] { return join }
+            guard let successor = guesses[id] ?? guesses[r], !successor.isEmpty,
+                  kept.contains(root(successor)), root(successor) != r else { return nil }
+            return successor
+        }
         let changedHere = Set(changes.map { root($0.paragraphId) })
         let held = Set(basis)
         var candidates = basis
@@ -784,10 +827,11 @@ public final class Document {
             guard !kept.contains(r), named.insert(r).inserted else { continue }
             let isExact = r == id && exact.contains(id)
             if changedHere.contains(r) {
-                out.append(.init(paragraphId: r, witness: opId, exact: isExact, into: into(id, r)))
+                out.append(.init(paragraphId: r, witness: opId, exact: isExact, into: into(id, r), guess: guessed(id, r)))
             } else if let witness = heldWitnesses[r] ?? heldWitnesses[id]
                         ?? latestChange[r] ?? latestChange[id] {
-                out.append(.init(paragraphId: r, witness: witness, exact: isExact, into: into(id, r)))
+                out.append(.init(paragraphId: r, witness: witness, exact: isExact, into: into(id, r),
+                                 guess: guessed(id, r)))
             }
         }
         return out
@@ -807,7 +851,7 @@ public final class Document {
     /// Census: `TripwireGrepTests.test_joinAndSplitRecordsAreBuiltInOneFunction`.
     internal nonisolated static func recordedLine(
         _ op: Op, removed: [Op.Removal], created: [String], restored: [String] = [],
-        splits pending: [String: String], arrangedFrom base: [String]
+        splits pending: [String: String], guessed pendingGuesses: Set<String> = [], arrangedFrom base: [String]
     ) -> Op {
         let made = Set(created)
         let page = op.sequence.map(Set.init)
@@ -815,13 +859,18 @@ public final class Document {
             guard let from = pending[half], made.contains(half), page?.contains(half) ?? true else { return nil }
             return Op.SplitRecord(from: from, into: half)
         }
+        // The ids a fallback guessed (plan 2a Task 7; `PendingBuffer.guessed`),
+        // where this line's page holds them (a line with no order: the
+        // paragraphs it gives words). Census: `test_guessesAreMarkedInOneFunction`.
+        let named = Set(op.changes.map(\.paragraphId))
+        let guessed = pendingGuesses.sorted().filter { page?.contains($0) ?? named.contains($0) }
         // The order the line rearranged (D5), on every line that carries
         // one. A line bringing back a paragraph its base lacks is compared by
         // the fold against the base with the return in it (review I1), so
         // the base is written as it stood. Census:
         // `test_arrangedFromIsWrittenInOneFunction`.
         return op.markedStepTwo(removed: removed, created: created, restored: restored, splits: splits,
-                                arrangedFrom: op.sequence == nil ? [] : base)
+                                guessed: guessed, arrangedFrom: op.sequence == nil ? [] : base)
     }
 
     /// **What a line carries when the writer takes out one of two paragraphs
@@ -2599,6 +2648,7 @@ public final class Document {
         if sequence.contains(id) {
             pending.markReturned(id)
             pending.dropJoin(absorbed: id)
+            pending.dropGuess(id)
             return true
         }
         if rejectTextWriteIfNotPermitted("returnParagraph") { return false }
@@ -2619,6 +2669,7 @@ public final class Document {
         pending.recordChange(paragraphId: id, prior: wordsLastSeen(of: id), next: text)
         pending.markReturned(id)
         pending.dropJoin(absorbed: id)
+        pending.dropGuess(id)
         burstScheduler.recordActivity()
         autosaveScheduler.schedule(())
         noteLocalEdit()
@@ -2835,6 +2886,9 @@ public final class Document {
         // Joined and split, not yet written (`PendingBuffer.joins`, plan 2a
         // Task 6): read with the snapshot, spent only once the line lands.
         let joinMarks = pending.joinMarks(), splitMarks = pending.splitMarks()
+        // Guessed, not yet written (`PendingBuffer.guessed`, plan 2a Task 7):
+        // read with the snapshot, spent only once the line lands.
+        let guessMarks = pending.guessMarks()
         // The paragraphs this line brings back (`restored`), whose notes the
         // deletion sweep archived are reopened once it has landed.
         var restoredByThisLine: [String] = []
@@ -2917,9 +2971,10 @@ public final class Document {
             let line = Document.recordedLine(
                 op,
                 removed: removals(
-                    leavingOut: order ?? sequence, changes: carried, opId: opId, joins: joinMarks),
+                    leavingOut: order ?? sequence, changes: carried, opId: opId, joins: joinMarks,
+                    guesses: guessMarks.removed),
                 created: mints(in: carried),
-                restored: restored, splits: splitMarks, arrangedFrom: arrangedFrom)
+                restored: restored, splits: splitMarks, guessed: guessMarks.guessed, arrangedFrom: arrangedFrom)
             try await opStore.append(line)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil
@@ -2970,6 +3025,7 @@ public final class Document {
             pending.forgetReturned(returnMarks)
             pending.forgetJoins(joinMarks)
             pending.forgetSplits(splitMarks)
+            pending.forgetGuesses(guessMarks)
             restoredByThisLine = restored
             let settled = pending.forgetEmitted(
                 changes, orderingSettled: orderingSettled)

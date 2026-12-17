@@ -22,7 +22,7 @@ import MaughamCore
 /// are abandoned by design — the buffer is ephemeral crash-recovery state (real
 /// edits already hit the op log at each burst boundary), so no migration.
 ///
-/// The on-disk payload is a single JSON object `{ arranged?, basis?, changes, joins?, returned?, seen?, sequence, splits?, taken?, witnesses?, writtenAt? }`
+/// The on-disk payload is a single JSON object `{ arranged?, basis?, changes, guessed?, guessedOut?, joins?, returned?, seen?, sequence, splits?, taken?, witnesses?, writtenAt? }`
 /// (`writtenAt`, this device's wall-clock ms at the write, #152 I1 ruling)
 /// (ADR 0019; `basis` added Issue 2b, 2026-07-01): the durable paragraph order
 /// travels WITH the un-bursted changes, so a hard-crash mid-reorder recovers from
@@ -297,6 +297,11 @@ public final class PendingBuffer {
                            uniquingKeysWith: { first, _ in first }).filter { $0.key != $0.value }
         splits = Dictionary(splits.map { (readAs[$0.key] ?? $0.key, readAs[$0.value] ?? $0.value) },
                             uniquingKeysWith: { first, _ in first }).filter { $0.key != $0.value }
+        // Guesses too (Task 7).
+        guessed = Set(guessed.map { readAs[$0] ?? $0 })
+        guessedOut = Dictionary(guessedOut.map { (readAs[$0.key] ?? $0.key,
+                                                  $0.value.isEmpty ? "" : readAs[$0.value] ?? $0.value) },
+                                uniquingKeysWith: { first, _ in first }).filter { $0.key != $0.value }
         // A return follows its paragraph onto the original, as the order
         // does (fix round 1, M2): spent under the copy's id, the original's
         // words went out with no `restored`, and the removal its copy's
@@ -426,6 +431,64 @@ public final class PendingBuffer {
         splits.removeAll()
     }
 
+    /// **Guessed, not yet written** (plan 2a Task 7; Denver D4; M9-OL-058):
+    /// the ids a fallback delivery paired by likeness or minted (`guessed`),
+    /// and each id it left out → its likely successor, one of those, or ""
+    /// for none (`guessedOut`). Only a delivery that both left an id out and
+    /// paired or minted one marks anything (`Document.fallbackGuesses`).
+    ///
+    /// - Created by `Document.fallBack` (`recordGuesses`), at the delivery
+    ///   the words decided; later fallbacks add to them.
+    /// - Ended by the burst that writes them: `emitBurst` reads them with the
+    ///   snapshot (`guessMarks`), hands them to the line (`Document.removals`
+    ///   marks the removal of a left-out id `guess`, `into` its successor
+    ///   where that stands on the line's page; `Document.recordedLine` writes
+    ///   `guessed` for the ids its page holds), and after the append lands
+    ///   spends exactly what it read (`forgetGuesses`), written or not (an id
+    ///   that left the page again has nothing to mark).
+    /// - Dropped for an id that comes back (`dropGuess`, from
+    ///   `Document.returnParagraph`): its return is the writer's, no guess.
+    /// - A merge's `rebase` leaves them; its `rename` reads their ids through
+    ///   the copies. `applyExternalText` does not reach here.
+    /// - A crash: `flushToDisk` writes them (`DiskState.guessed`,
+    ///   `.guessedOut`), so the recovery burst writes them (`Document.load`);
+    ///   a file from before the fields loads none. `clear` and
+    ///   `clearInMemoryOnly` drop them.
+    private var guessed: Set<String> = []
+    private var guessedOut: [String: String] = [:]
+
+    /// What a burst reads of the guesses, and hands back to `forgetGuesses`.
+    public struct GuessMarks: Equatable, Sendable {
+        public var guessed: Set<String> = []
+        /// Left out → likely successor ("" for none).
+        public var removed: [String: String] = [:]
+        public var isEmpty: Bool { guessed.isEmpty && removed.isEmpty }
+        public init(guessed: Set<String> = [], removed: [String: String] = [:]) {
+            self.guessed = guessed
+            self.removed = removed
+        }
+    }
+
+    /// A fallback's guesses (`GuessMarks`), added to any not yet written.
+    public func recordGuesses(_ marks: GuessMarks) {
+        guessed.formUnion(marks.guessed)
+        for (id, into) in marks.removed { guessedOut[id] = into }
+    }
+
+    /// `id` is back on the page: its removal is no guess.
+    public func dropGuess(_ id: String) {
+        guessedOut[id] = nil
+    }
+
+    /// The guesses as they stand.
+    public func guessMarks() -> GuessMarks { GuessMarks(guessed: guessed, removed: guessedOut) }
+
+    /// Spends the guesses a landed burst read, and none changed since.
+    public func forgetGuesses(_ read: GuessMarks) {
+        guessed.subtract(read.guessed)
+        for (id, into) in read.removed where guessedOut[id] == into { guessedOut[id] = nil }
+    }
+
     /// The joins as they stand (absorbed → survivor), for a burst to read
     /// beside `snapshot()` and hand back to `forgetJoins` once it has landed.
     public func joinMarks() -> [String: String] { joins }
@@ -490,6 +553,10 @@ public final class PendingBuffer {
         /// when there are none; nil in a file from before the fields.
         let joins: [String: String]?
         let splits: [String: String]?
+        /// The guesses not yet written (`guessed`, sorted; `guessedOut`),
+        /// omitted when there are none; nil in a file from before the fields.
+        let guessed: [String]?
+        let guessedOut: [String: String]?
     }
 
     /// When the file this instance last read was written (`DiskState
@@ -534,7 +601,8 @@ public final class PendingBuffer {
             seen: seenLines, taken: takenIn,
             witnesses: (takenWitnesses?.isEmpty ?? true) ? nil : takenWitnesses,
             arranged: arrangedOverride,
-            joins: joins.isEmpty ? nil : joins, splits: splits.isEmpty ? nil : splits)
+            joins: joins.isEmpty ? nil : joins, splits: splits.isEmpty ? nil : splits,
+            guessed: guessed.isEmpty ? nil : guessed.sorted(), guessedOut: guessedOut.isEmpty ? nil : guessedOut)
         let bytes = try enc.encode(state)
         try bytes.write(to: url, options: .atomic)
         lastKnownBytes = bytes
@@ -610,6 +678,8 @@ public final class PendingBuffer {
         writtenAtMillis = state.writtenAt
         joins = state.joins ?? [:]
         splits = state.splits ?? [:]
+        guessed = Set(state.guessed ?? [])
+        guessedOut = state.guessedOut ?? [:]
         for change in state.changes { buffer[change.paragraphId] = change }
         for id in state.returned ?? [] { markReturned(id) }
         return .loaded
@@ -664,6 +734,7 @@ public final class PendingBuffer {
             }
         }
         let settled = buffer.isEmpty && orderingSettled && joins.isEmpty && splits.isEmpty
+            && guessed.isEmpty && guessedOut.isEmpty
         if settled {
             seq = []
             basisOpId = nil
@@ -710,6 +781,8 @@ public final class PendingBuffer {
         returned.removeAll()
         joins.removeAll()
         splits.removeAll()
+        guessed.removeAll()
+        guessedOut.removeAll()
         seq = []
         basisOpId = nil
         seenLines = nil

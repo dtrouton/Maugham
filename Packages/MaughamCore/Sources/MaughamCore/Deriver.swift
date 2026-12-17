@@ -303,10 +303,17 @@ public struct ParagraphHomes: Equatable, Sendable {
     /// newer, D8). The next derive of the log says the same once these lines
     /// are in it; the fold alone decides which joins HOLD against other
     /// devices (`ParagraphMembership`), so this is for the writer's own page.
+    ///
+    /// And the writer's own fallback guesses (plan 2a Task 7): `guessedOut`,
+    /// each id a guessed removal took off → its likely successor, with the
+    /// guessing line (nil: not written yet), never over a join; `guessed`,
+    /// each id marked guessed with its line. Same reading as the fold's.
     public func adding(
-        joins: [String: String], splits: [(from: String, into: String, line: String?)], order: [String]
+        joins: [String: String], splits: [(from: String, into: String, line: String?)], order: [String],
+        guessedOut: [(id: String, into: String, line: String?)] = [],
+        guessed: [(id: String, line: String?)] = []
     ) -> ParagraphHomes {
-        guard !joins.isEmpty || !splits.isEmpty else { return self }
+        guard !joins.isEmpty || !splits.isEmpty || !guessedOut.isEmpty || !guessed.isEmpty else { return self }
         func root(_ id: String) -> String { aliases[id] ?? id }
         var joined = joinedInto
         for (absorbed, survivor) in joins.sorted(by: { $0.key < $1.key }) {
@@ -337,9 +344,28 @@ public struct ParagraphHomes: Equatable, Sendable {
         }
         var place: [String: Int] = [:]
         for (i, id) in order.enumerated() where place[root(id)] == nil { place[root(id)] = i }
+        var guessedTo = guessedInto.filter { joined[$0.key] == nil }
+        var guessLines = guessLine, marks = guessedAt
+        for guess in guessedOut.sorted(by: { $0.id < $1.id }) {
+            let a = root(guess.id), s = root(guess.into)
+            guard a != s, joined[a] == nil else { continue }
+            var at = s, seen: Set<String> = [a]
+            var loops = false
+            while let next = joined[at] ?? guessedTo[at] {
+                if next == a { loops = true; break }
+                guard seen.insert(next).inserted else { break }
+                at = next
+            }
+            guard !loops else { continue }
+            guessedTo[a] = s
+            guessLines[a] = guess.line ?? unwritten
+        }
+        for mark in guessed {
+            let id = root(mark.id), line = mark.line ?? unwritten
+            if marks[id].map({ line > $0 }) ?? true { marks[id] = line }
+        }
         return ParagraphHomes(aliases: aliases, joinedInto: joined, directHalves: halves, splitLines: lines,
-                              place: place, guessedInto: guessedInto.filter { joined[$0.key] == nil },
-                              guessLine: guessLine, guessedAt: guessedAt)
+                              place: place, guessedInto: guessedTo, guessLine: guessLines, guessedAt: marks)
     }
 
     /// The paragraph holding `id`'s attachments: its re-mint alias's original,

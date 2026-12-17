@@ -15496,6 +15496,77 @@ extension TripwireGrepTests {
                        + hits.joined(separator: "\n"))
     }
 
+    /// **The fallback's guesses are marked in one function each** (plan 2a
+    /// Task 7; M9-OL-058): a removal is marked `guess:` only in the removal
+    /// door (`Document.removals`, its two removals), and a line is handed
+    /// `guessed:` only by `Document.recordedLine`. A mark turns earlier notes
+    /// Stale and can make Accept refuse, so a writer marking elsewhere (an
+    /// exact-match fallback, a drag) would put Stale badges across the page
+    /// (closing review 1.2). What the fallback guessed is decided in
+    /// `Document.fallbackGuesses`.
+    func test_guessesAreMarkedInOneFunction() throws {
+        let hits = try guessMarkStatements(in: deviceIdentityRoots)
+        var byFile: [String: Int] = [:]
+        for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
+        XCTAssertEqual(byFile, ["Document.swift": 3],
+            "A guess (a removal's `guess:`, a line's `guessed:`) is marked in production only in "
+            + "`Document.removals` and `Document.recordedLine`. Hits:\n" + hits.joined(separator: "\n"))
+        let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let removals = try body(of: "internal nonisolated static func removals(", in: door)
+        XCTAssertEqual(Self.statements(of: removals).filter { Self.isGuessMarkLine($0.text) }.count, 2,
+                       "the door's two removals")
+        let recorded = try body(of: "internal nonisolated static func recordedLine(", in: door)
+        XCTAssertEqual(Self.statements(of: recorded).filter { Self.isGuessMarkLine($0.text) }.count, 1,
+                       "`recordedLine`'s one `markedStepTwo`")
+    }
+
+    /// CONTROL for the census above.
+    func test_theGuessCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-guesses-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // Op.Removal(paragraphId: id, witness: w, guess: true) in prose is fine.
+        let a = Op.Removal(paragraphId: id, witness: w, guess: true)
+        let b = Op.Removal(paragraphId: id, witness: w)
+        let c = op.markedStepTwo(removed: r, guessed: [id])
+        let d = VouchedRemoval(paragraph: p, line: l, witness: w, into: nil, guess: g)
+        let e: Op.Removal = .init(paragraphId: id, witness: w,
+                                  guess: true)
+        """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
+        let hits = try guessMarkStatements(in: [tmp])
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 4, 6],
+                       "a guessed removal, a line handed `guessed:`, and one through `.init` on two lines; "
+                       + "not the comment, a plain removal or the vouch's own `guess:`:\n"
+                       + hits.joined(separator: "\n"))
+    }
+
+    static func isGuessMarkLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return false }
+        return (isRemovalBuildLine(line) && trimmed.contains("guess:"))
+            || (trimmed.contains("guessed:")
+                && (trimmed.contains("markedStepTwo(") || trimmed.contains("Op(") || trimmed.contains("copy(")))
+    }
+
+    private func guessMarkStatements(in roots: [URL]) throws -> [String] {
+        var hits: [String] = []
+        for root in roots {
+            guard let walker = SourceTreeCache.enumerator(at: root) else { continue }
+            // `Op.swift` declares the fields and copies them (`copy`,
+            // `markedStepTwo`): the type, not a writer.
+            for case let url as URL in walker where url.pathExtension == "swift" && url.lastPathComponent != "Op.swift" {
+                let text = try SourceTreeCache.text(url)
+                guard text.contains("guess:") || text.contains("guessed:") else { continue }
+                for st in Self.statements(of: text[...]) where Self.isGuessMarkLine(st.text) {
+                    hits.append("\(url.lastPathComponent):\(st.line): \(st.text)")
+                }
+            }
+        }
+        return hits
+    }
+
     /// A line that names the order a line was arranged from: the field's
     /// label, the copy's, or its JSON key. A comment may name them.
     static func isArrangedFromLine(_ line: String) -> Bool {

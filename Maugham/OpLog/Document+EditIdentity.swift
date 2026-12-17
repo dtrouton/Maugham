@@ -382,9 +382,57 @@ extension Document {
             displayParsed: displayParsed,
             cache: _shingleSetCache,
             neverMinting: idsGivenText)
+        // What the words guessed rides the next burst (plan 2a Task 7).
+        if reason != nil {
+            let guesses = Self.fallbackGuesses(pairs: pairs, before: sequence, priorByIdStripped: priorByIdStripped)
+            if !guesses.isEmpty {
+                pending.recordGuesses(guesses)
+                // A guess moves notes (`liveHomes`): worked out again next read.
+                _annotationsCacheValid = false
+            }
+        }
         if _identityMemory.isBlank || (keepingMemoryIfIdsStand && pairs.map(\.id) == sequence) { return pairs }
         reseedIdentityMemory(pairs.map { .init(id: $0.id, text: $0.text) })
         return pairs
+    }
+}
+
+extension Document {
+
+    /// **What a fallback delivery guessed** (plan 2a Task 7; Denver D4; the
+    /// closing review's narrowing, 1.2): nothing, unless the delivery both
+    /// left an id of the order `before` out and gave some paragraph an id
+    /// whose words it does not hold (paired by likeness) or a fresh one
+    /// (minted). Then each such id is guessed, and each left-out id a guessed
+    /// removal whose likely successor is the guessed id nearest its words by
+    /// the matcher's own scores (the word-shingle overlap or the character-
+    /// bigram overlap, whichever is higher), "" when none shares any. An
+    /// exact pairing is no guess: a delivery that only deletes, or only
+    /// moves whole paragraphs (a drag in the editor), marks nothing, so no
+    /// note turns Stale and no Accept refuses for it. Pure.
+    internal nonisolated static func fallbackGuesses(
+        pairs: [(id: String, text: String)], before: [String], priorByIdStripped: [String: String]
+    ) -> PendingBuffer.GuessMarks {
+        let onPage = Set(pairs.map(\.id))
+        let leftOut = before.filter { !onPage.contains($0) }
+        guard !leftOut.isEmpty else { return .init() }
+        let guesses = pairs.filter { priorByIdStripped[$0.id] != $0.text }
+        guard !guesses.isEmpty else { return .init() }
+        let sets = guesses.map { (id: $0.id, shingles: ShingleMatcher.shingles(of: $0.text, k: 4),
+                                  bigrams: ShingleMatcher.bigrams(of: $0.text)) }
+        var removed: [String: String] = [:]
+        for id in leftOut {
+            let words = priorByIdStripped[id] ?? ""
+            let shingles = ShingleMatcher.shingles(of: words, k: 4), bigrams = ShingleMatcher.bigrams(of: words)
+            var best: (id: String, score: Double)?
+            for g in sets {
+                let score = max(ShingleMatcher.overlapCoefficient(shingles, g.shingles),
+                                ShingleMatcher.bigramOverlap(bigrams, g.bigrams))
+                if score > (best?.score ?? 0) { best = (g.id, score) }
+            }
+            removed[id] = best?.id ?? ""
+        }
+        return .init(guessed: Set(guesses.map(\.id)), removed: removed)
     }
 }
 

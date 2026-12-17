@@ -469,13 +469,20 @@
  },
  {
   "claim_id": "M9-OL-058",
-  "outcome": "VIOLATES",
+  "outcome": "COMPLIES",
   "ruling": "RULING-72",
   "clause_that_reaches_it": "A paragraph it cannot match that way shows twice and says so, and the writer removes one.",
-  "why_in_scope": "The fallback's word matcher pairs the crossed paragraphs by its bigram margin and shows one twice with no note: the paragraph shows twice and does not say so.",
+  "why_in_scope": "The fallback's word matcher pairs the crossed paragraphs by its bigram margin and shows one twice. As of the fix the delivery marks its guesses, and the copy is told as a \"may appear twice\" note on both Macs. WHY_IT_VIOLATED: the fallback recorded nothing of what it guessed, so the fold saw a plain edit and a plain removal and nothing told the writer.",
   "intent_expressed_when": "contemporaneous — RULING-72 (2026-12-04); the milestone design 'recorded, not guessed' keeps the matcher only as a counted fallback",
   "call_path": "setFullText (no edits, or the door's fallback reason) → RenderFilter.restorePairs → the word matcher",
-  "violation_or_enhancement": "violation — owed to plan 2 (\"the fallback tells\")"
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "close-out piece C on claude/recorded-not-guessed (hash in closeout-report.md)",
+   "date": "2026-12-17",
+   "authorised_by": "RULING-72; plan 2a Task 7 (Denver D4), narrowed by the lead's close-out brief 2026-12-17",
+   "pinned_by": "CrossingIdenticalEditsTests.test_control_crossingIdenticalWholeTextWrites_reachTheFallbacksDuplicateAndSayIt + FallbackGuessTests (delete-only and drag-shaped fallbacks write no mark; likeness marks, Stale \"guessed\", successor; crash; return) + TripwireGrepTests.test_guessesAreMarkedInOneFunction",
+   "note": "The control's strict expected failure is replaced by the told expectation. Disable experiment: without recording the guesses the control and the marking tests fail; without the left-out narrowing the drag pin fails (a dropped copy marked guessed)."
+  }
  },
  {
   "claim_id": "M9-OL-057",
