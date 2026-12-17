@@ -563,13 +563,30 @@
   }
  },
  {
+  "claim_id": "M9-OL-063",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-68",
+  "clause_that_reaches_it": "A deletion takes a paragraph only when it saw the paragraph's latest words.",
+  "why_in_scope": "The deletion's (or join's) own line emptied the paragraph over words its writer never saw. As of the fix the emptying is held off: the deletion does not cover and is spent, a join holds the words on the survivor (RULING-75), on every device and in the log read cold. WHY_IT_VIOLATED: rule 3 records no emptying change, so it overwrote the unseen words unrecorded, and the removal then covered (\"\" == \"\").",
+  "intent_expressed_when": "contemporaneous — RULING-68 (2026-12-03)",
+  "call_path": "B revises Beta unseen → A ⌘Zs a Restore of Beta (`deleteParagraph(id:)`: change prior → \"\" and a removal witnessed by the same line) → both merge → Deriver.derive (ParagraphMembership: the emptying applies unrecorded; rule 3 covers, \"\" == \"\") → Beta and B's words gone",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "bef4aad3",
+   "date": "2026-12-17",
+   "authorised_by": "RULING-68 and RULING-75 as written; the lead's ruling (a), 2026-12-17 (plan 2a Task 5b)",
+   "pinned_by": "EmptyingOverUnseenWordsTests (core, every input order, both derives) + EmptyingOverUnseenWordsSyncTests + MergeTypingTests.test_load_deletingAParagraphTheMergeChangedKeepsIt + RestoreAsItselfTests.test_theRedoOfARestoreOverAPeersUnseenWordsLeavesBothMacsAgreeing",
+   "note": "New claim, filed VIOLATES against the code before the fix (reproduced by reading at v0.51.2: same noteReplaced exception, same self-witnessed deleteParagraph line) and flipped VIOLATES→COMPLIES with it. Open owner question, not covered: typing then deleting (one line or two) over unseen words leaves them in History only."
+  }
+ },
+ {
   "_summary": {
-   "reached": 46,
-   "complies": 45,
+   "reached": 47,
+   "complies": 46,
    "violates": 1,
    "no_ruling": 12,
-   "total": 58,
-   "coverage": "79%",
+   "total": 59,
+   "coverage": "80%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -601,7 +618,8 @@
     ],
     "RULING-68": [
      "M9-OL-031",
-     "M9-OL-062"
+     "M9-OL-062",
+     "M9-OL-063"
     ],
     "RULING-69": [
      "M9-OL-039",

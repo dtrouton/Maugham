@@ -933,5 +933,22 @@
    "property_test": "ToldNotSilentPropertyTests (green with the rule); SpentRemovalFoldTests derives every input order"
   },
   "fix_history": "Released through v0.51.2: the stood-down removal covered again once the words read as its witness's, so B's live page kept the paragraph while its log read cold and A dropped it (B's reopen lost it, no note); and an end-of-document merge kept A's typing undo, whose ⌘Z put the deleted words back beside the newer ones."
+ },
+ {
+  "claim_id": "M9-OL-063",
+  "scope": "MaughamCore `ParagraphMembership.fold` (the held-off emptying) and `noteReplaced` (no record of an empty version) ← Deriver.derive / deriveWithSequenceFallback; Mac `Document.deleteParagraph(id:)` (the ⌘Z of a safety-net Restore) and any writer of a join line carrying an emptying change (none ships on the Mac's door; older builds, recovery)",
+  "kind": "POSTCONDITION",
+  "statement": "A line that empties a paragraph (its change's visible `next` is empty) and removes it, witnessed by itself or as a join's absorbed paragraph (`into`), saw the words its change's `prior` names. Where other words stand when the line folds (a change its writer never saw sorts before it), the emptying is held off: a deletion's removal, judged by the line's own words, does not cover, the paragraph stays with the unseen words, and any later change spends the removal (M9-OL-062); a join still wins and is not spent, and the unseen words are held on the survivor as an absorbed version (RULING-75). Where the prior's words stand, the line empties and takes the paragraph as before. A version whose visible text is empty is never recorded as replaced. Typing then deleting in one line keeps today's behaviour, equal to the same typing and deletion written as two lines (an open owner question: the other device's unseen words, replaced by the typing and then deleted with the paragraph, survive only in History). The result does not depend on the order lines are handed in.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/EmptyingOverUnseenWordsTests.swift: test_aDeletionDoesNotTakeWordsItsWriterNeverSaw, test_aDeletionOfWordsItsWriterSawTakesTheParagraph, test_theHeldOffRemovalStaysSpent, test_aJoinOverUnseenWordsHoldsThemOnTheSurvivor, test_typedThenDeletedInOneLineIsJudgedAsTwoLines; MaughamTests/OpLog/EmptyingOverUnseenWordsSyncTests.swift: test_bsUnseenWordsStayWhicheverSortsFirst; MaughamTests/OpLog/MergeTypingTests.swift: test_load_deletingAParagraphTheMergeChangedKeepsIt; MaughamTests/OpLog/RestoreAsItselfTests.swift: test_theRedoOfARestoreOverAPeersUnseenWordsLeavesBothMacsAgreeing"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-68 (2026-12-03); the lead's ruling (a), 2026-12-17, plan 2a Task 5b",
+  "reachability": "LIVE — two devices on one book: one revises a paragraph the other has not seen while the other ⌘Zs a safety-net Restore of it (`deleteParagraph(id:)`), the revision sorting first",
+  "evidence": {
+   "property_test": "EmptyingOverUnseenWordsTests derives every input order with both derives"
+  },
+  "fix_history": "Released through v0.51.2 (read at the tag: `noteReplaced` records no emptying change and `Document.removals` witnesses a removal by its own line when the burst changed the paragraph): the emptying overwrote the unseen words unrecorded, the removal covered (\"\" == \"\"), and the words were lost from every device with no note."
  }
 ]
