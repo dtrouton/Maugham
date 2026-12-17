@@ -31,6 +31,13 @@ import Foundation
 /// witness the device does not know is `nil`, and the open mints a fresh id
 /// for it alone: today's matching, for that paragraph only.
 ///
+/// **The order and membership** (`order`, version 3; plan 2a Task 5b): the
+/// line whose order stood in the renderer's fold, with its device, and the
+/// removal that held off each paragraph the render lacks (by id, line,
+/// witness, join and guess; `DerivedState.orderVouch`). The open records it
+/// (`Op.vouchedOrder`) and the fold stands in for those lines while they are
+/// not handed. Ids and opIds only: no order but the render's own, no words.
+///
 /// **One per device** (tripwire 17): `<folder>/<docId>.<slug>.json`, written
 /// by that device's own autosave only. Every device's file is read. Keyed by
 /// doc id, so a rename or move keeps it; a duplicate gets a new doc id and no
@@ -49,8 +56,9 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// Bumped only if an entry's meaning changes; a file of another version
     /// is ignored. 2: each named id carries its witness and the witness's
     /// told-rule prior (plan 2a Task 5); a version-1 file, which names none,
-    /// is never used.
-    public static let currentVersion = 2
+    /// is never used. 3: the render's arrangement and membership are vouched
+    /// too (`order`, plan 2a Task 5b); a version-2 file is never used.
+    public static let currentVersion = 3
 
     /// The folder every companion lives in, project-relative. Spelled here only.
     public static let folder = ".maugham/render-ids"
@@ -69,12 +77,19 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// One per entry: whether the witness brought the paragraph back (its
     /// `restored` names it); false for an unnamed entry.
     public var restores: [Bool]
+    /// What the render vouches for its order and membership (plan 2a Task
+    /// 5b): the line whose order stood in the renderer's fold, and the
+    /// removal holding off each paragraph it held off (`Op.VouchedOrder`;
+    /// the open writes it as `Op.vouchedOrder`). Nil where the renderer's
+    /// log had no step-2 line.
+    public var order: Op.VouchedOrder?
     /// SHA-256 of the render's bytes, lowercase hex.
     public var fingerprint: String
 
     public init(ids: [String?], witnesses: [String?], priors: [Op.Vouch.Prior?]? = nil, restores: [Bool]? = nil,
-                fingerprint: String, version: Int = RenderIds.currentVersion) {
+                order: Op.VouchedOrder? = nil, fingerprint: String, version: Int = RenderIds.currentVersion) {
         self.version = version
+        self.order = order
         self.ids = ids
         self.witnesses = witnesses
         self.priors = priors ?? Array(repeating: nil, count: ids.count)
@@ -110,10 +125,15 @@ public struct RenderIds: Codable, Equatable, Sendable {
     /// `logged(id)` says the log already holds that paragraph's words, and
     /// `vouch(id)` names the line that wrote them and its told-rule prior (its
     /// `paragraphId` is not read); an entry lacking either is nil, and a
-    /// render with no id to name gives nil.
+    /// render with no id to name gives nil. `order` is what the renderer
+    /// vouches for the render's order and membership
+    /// (`DerivedState.orderVouch`, kept by the writer); its removals of a
+    /// paragraph the render names (by `root`) are dropped, and an order whose
+    /// witness or a removal whose ids are not of their shapes is not carried.
     public static func make(
         anchored: String, clean: String, preservesHeldBlankLines: Bool,
-        logged: (String) -> Bool, vouch: (String) -> Op.Vouch?
+        logged: (String) -> Bool, vouch: (String) -> Op.Vouch?,
+        order: Op.VouchedOrder? = nil, root: (String) -> String = { $0 }
     ) -> RenderIds? {
         let read = ParagraphParser.parse(anchored, preservesHeldBlankLines: preservesHeldBlankLines)
         var seen: Set<String> = []
@@ -145,8 +165,30 @@ public struct RenderIds: Codable, Equatable, Sendable {
             restores.append(v?.isRestoring ?? false)
         }
         guard entries.contains(where: { $0 != nil }) else { return nil }
+        let rendered = Set(ids.map(root))
+        let carried = order.flatMap { order -> Op.VouchedOrder? in
+            let removed = (order.removed ?? []).filter { !rendered.contains(root($0.paragraphId)) }
+            let vouched = Op.VouchedOrder(witness: order.witness, device: order.device, removed: removed)
+            return Self.isWellFormed(vouched, named: Set(entries.compactMap { $0 })) ? vouched : nil
+        }
         return RenderIds(ids: entries, witnesses: witnesses, priors: priors, restores: restores,
-                         fingerprint: fingerprint(of: Data(clean.utf8)))
+                         order: carried, fingerprint: fingerprint(of: Data(clean.utf8)))
+    }
+
+    /// An order vouch a companion may carry: its witness and every removal's
+    /// line and witness of an opId's shape, its device named, each removed
+    /// id and survivor of an id's shape, no paragraph removed twice, and none
+    /// of them named on the page.
+    static func isWellFormed(_ order: Op.VouchedOrder, named: Set<String>) -> Bool {
+        guard ULID.isWellFormed(order.witness), !order.device.isEmpty else { return false }
+        var removed: Set<String> = []
+        for r in order.removed ?? [] {
+            guard ParagraphID.isWellFormed(r.paragraphId), !named.contains(r.paragraphId),
+                  removed.insert(r.paragraphId).inserted,
+                  ULID.isWellFormed(r.line), ULID.isWellFormed(r.witness),
+                  r.into.map(ParagraphID.isWellFormed) ?? true else { return false }
+        }
+        return true
     }
 
     /// Where `device`'s companion for `docId` lives. The doc id comes from
@@ -204,6 +246,7 @@ public struct RenderIds: Codable, Equatable, Sendable {
         let named = ids.compactMap { $0 }
         return !named.isEmpty && named.allSatisfy(ParagraphID.isWellFormed)
             && Set(named).count == named.count
+            && (order.map { Self.isWellFormed($0, named: Set(named)) } ?? true)
     }
 
     /// **The companion for these bytes**, from every device's file for
@@ -285,8 +328,27 @@ public struct RenderIds: Codable, Equatable, Sendable {
                 }
             }
         }
+        // The order: the newest witness by opId (its line decided the order
+        // last; an older one is in the whole log before it). The removals:
+        // every file's, the newest line per paragraph, less any paragraph an
+        // entry names (two devices disagree about it: it is not held off).
+        var order: Op.VouchedOrder?
+        var removal: [String: Op.VouchedRemoval] = [:]
+        for list in lists {
+            guard let o = list.order else { continue }
+            if order.map({ o.witness > $0.witness }) ?? true { order = Op.VouchedOrder(witness: o.witness, device: o.device) }
+            for r in o.removed ?? [] where removal[r.paragraphId].map({ r.line > $0.line }) ?? true {
+                removal[r.paragraphId] = r
+            }
+        }
+        let named = Set(combined.compactMap { $0 })
+        order = order.map { o in
+            Op.VouchedOrder(witness: o.witness, device: o.device,
+                            removed: removal.values.filter { !named.contains($0.paragraphId) }
+                                .sorted { $0.paragraphId < $1.paragraphId })
+        }
         let result = RenderIds(ids: combined, witnesses: witnesses, priors: priors, restores: restores,
-                               fingerprint: fingerprint(of: fileBytes))
+                               order: order, fingerprint: fingerprint(of: fileBytes))
         return result.names(fileBytes: fileBytes, paragraphCount: paragraphCount) ? result : nil
     }
 }

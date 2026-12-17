@@ -1541,8 +1541,10 @@ extension ReMintAliasTests {
     /// history plus W gives. W is each of: a told typing change, a told
     /// revert, a return carrying `restored`, and a checkpoint revert that
     /// brought the paragraph back; every W also carries the order as it
-    /// stood (as every burst does). E's vouches are made by
-    /// `Op.Vouch.rendered`, the Mac's own function.
+    /// stood (as every burst does), and E vouches it as the render's order
+    /// (Task 5b; the move, removal, join and split axes are
+    /// `VouchedOrderTests.test_theOrderStandInShowsWhatTheWholeHistoryShows`).
+    /// E's vouches are made by `Op.Vouch.rendered`, the Mac's own function.
     func test_theStandInShowsWhatTheWholeHistoryShows() {
         let order = ["aaaa", "bbbb", "cccc"]
         let kinds: [(String, OpKind, [String]?)] = [
@@ -1563,7 +1565,8 @@ extension ReMintAliasTests {
                    session: "s", kind: .bootstrap,
                    changes: zip(order, ["Alpha, more.", "Bravo.", "Charlie."]).map {
                        Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
-                   sequence: order, orderRule: Op.currentOrderRule, created: order, vouched: vouches(w))
+                   sequence: order, orderRule: Op.currentOrderRule, created: order, vouched: vouches(w),
+                   vouchedOrder: Op.VouchedOrder(witness: w.opId, device: w.device))
             }
             let e = bootstrap(20, "mac-e")
             XCTAssertEqual(e.vouched?.first?.isRestoring, restored != nil, "premise (\(name)): the vouch says W restores")
@@ -1656,22 +1659,31 @@ extension ReMintAliasTests {
         XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), w, e, f]).latestChange["aaaa"], u(3), "W handed: W")
     }
 
-    /// **Absences are not vouched** (review I3; the project owner decides
-    /// whether the order is vouched too, so this pins today's behaviour). A
-    /// joined `bbbb` into `aaaa` (W); E has A's bootstrap but not W: E's
-    /// page shows the joined words AND `bbbb`, which the `.md` did not; when W
-    /// arrives its removal takes `bbbb` out.
-    func test_anAbsenceIsNotVouched_aJoinedParagraphShowsUntilItsLineArrives() {
+    /// **Absences are vouched** (review I3, the project owner's ruling of
+    /// 2026-12-14; Task 5b). A joined `bbbb` into `aaaa` (W); E has A's
+    /// bootstrap but not W: E's re-mint vouches the render's order and W's
+    /// join, so E's page is the `.md`'s, and W's arrival changes nothing.
+    /// The shapes, third devices, the writer's typing and skew are
+    /// `VouchedOrderTests`.
+    func test_anAbsenceIsVouched_aJoinedParagraphIsOffThePageBeforeItsLineArrives() {
         let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
                    session: "s", kind: .typingBurst,
                    changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha. Bravo.")],
                    sequence: ["aaaa", "cccc"],
                    removed: [Op.Removal(paragraphId: "bbbb", witness: u(1), into: "aaaa")],
                    orderRule: Op.currentOrderRule)
-        let e = editAnyway(5, ["Alpha. Bravo.", "Charlie."], witnesses: [3, 1], ids: ["aaaa", "cccc"],
-                           priors: [.init(text: "Alpha."), nil])
-        assertPage([aBootstrap(), e], ["Alpha. Bravo.", "Bravo.", "Charlie."], "W missing: today, bbbb still shows")
-        assertPage([aBootstrap(), w, e], ["Alpha. Bravo.", "Charlie."], "W arrived: healed")
+        let unvouched = editAnyway(5, ["Alpha. Bravo.", "Charlie."], witnesses: [3, 1], ids: ["aaaa", "cccc"],
+                                   priors: [.init(text: "Alpha."), nil])
+        let e = Op(opId: unvouched.opId, docId: unvouched.docId, at: unvouched.at, device: unvouched.device,
+                   session: unvouched.session, kind: unvouched.kind, changes: unvouched.changes,
+                   sequence: unvouched.sequence, orderRule: unvouched.orderRule, created: unvouched.created,
+                   vouched: unvouched.vouched,
+                   vouchedOrder: Op.VouchedOrder(witness: u(3), device: "mac-a", removed: [
+                       Op.VouchedRemoval(paragraph: "bbbb", line: u(3), witness: u(1), into: "aaaa")]))
+        assertPage([aBootstrap(), e], ["Alpha. Bravo.", "Charlie."], "W missing")
+        assertPage([aBootstrap(), w, e], ["Alpha. Bravo.", "Charlie."], "W arrived")
+        assertPage([aBootstrap(), unvouched], ["Alpha. Bravo.", "Bravo.", "Charlie."],
+                   "a re-mint with no record: as before, bbbb shows until W arrives")
     }
 
     /// **A skewed creation after the writer's typing is held off** (review

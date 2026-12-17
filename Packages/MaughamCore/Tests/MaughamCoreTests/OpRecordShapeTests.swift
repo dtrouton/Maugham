@@ -3,7 +3,8 @@ import XCTest
 
 /// Schema 13, order rule 5 (recorded-not-guessed plan 2a, Task 1): the shapes
 /// a rule-5 line may carry — a removal's `into`/`guess`, and a line's `splits`,
-/// `guessed`, `arranged_from`, `vouched` — and nothing else about the format.
+/// `guessed`, `arranged_from`, `vouched`, `vouched_order` (Task 5b) — and
+/// nothing else about the format.
 /// Each field is absent from the bytes when nil, so every older line's bytes
 /// (and what its chain and seal cover) are as they were.
 final class OpRecordShapeTests: XCTestCase {
@@ -25,15 +26,19 @@ final class OpRecordShapeTests: XCTestCase {
         kind: OpKind = .typingBurst, removed: [Op.Removal]? = nil, orderRule: Int? = nil,
         created: [String]? = nil, restored: [String]? = nil,
         splits: [Op.SplitRecord]? = nil, guessed: [String]? = nil,
-        arrangedFrom: [String]? = nil, vouched: [Op.Vouch]? = nil
+        arrangedFrom: [String]? = nil, vouched: [Op.Vouch]? = nil, vouchedOrder: Op.VouchedOrder? = nil
     ) -> Op {
         Op(opId: "01OP", docId: "d_test", at: Date(timeIntervalSince1970: 100),
            device: "mac-a", session: "s", kind: kind,
            changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: nil, next: "hi")],
            sequence: ["aaaa"], removed: removed, orderRule: orderRule,
            created: created, restored: restored, splits: splits, guessed: guessed,
-           arrangedFrom: arrangedFrom, vouched: vouched)
+           arrangedFrom: arrangedFrom, vouched: vouched, vouchedOrder: vouchedOrder)
     }
+
+    private let anOrderVouch = Op.VouchedOrder(
+        witness: "01O", device: "mac-r",
+        removed: [Op.VouchedRemoval(paragraph: "hhhh", line: "01R", witness: "01W", into: "aaaa", guess: true)])
 
     private func fullyPopulated() -> Op {
         base(removed: [Op.Removal(paragraphId: "bbbb", witness: "01W", exact: true,
@@ -41,7 +46,8 @@ final class OpRecordShapeTests: XCTestCase {
              orderRule: Op.recordedOrderRule, created: ["cccc"], restored: ["dddd"],
              splits: [Op.SplitRecord(from: "aaaa", into: "eeee")],
              guessed: ["ffff"], arrangedFrom: ["aaaa", "bbbb"],
-             vouched: [Op.Vouch(paragraphId: "gggg", witness: "01V", prior: .init(text: "Was.", revert: true), restores: true)])
+             vouched: [Op.Vouch(paragraphId: "gggg", witness: "01V", prior: .init(text: "Was.", revert: true), restores: true)],
+             vouchedOrder: anOrderVouch)
     }
 
     // MARK: - The numbers
@@ -65,13 +71,15 @@ final class OpRecordShapeTests: XCTestCase {
         XCTAssertEqual(back.vouched, [Op.Vouch(paragraphId: "gggg", witness: "01V", prior: .init(text: "Was.", revert: true), restores: true)])
         XCTAssertEqual(back.removed?.first?.into, "aaaa")
         XCTAssertEqual(back.removed?.first?.isGuess, true)
+        XCTAssertEqual(back.vouchedOrder, anOrderVouch)
     }
 
     func test_theWireNamesAreTheBriefs() throws {
         let json = try XCTUnwrap(String(data: encoder().encode(fullyPopulated()), encoding: .utf8))
         for key in ["\"splits\"", "\"guessed\"", "\"arranged_from\"", "\"vouched\"",
                     "\"into\"", "\"guess\"", "\"from\"", "\"paragraph_id\"", "\"witness\"",
-                    "\"prior\":{", "\"text\"", "\"revert\"", "\"restores\""] {
+                    "\"prior\":{", "\"text\"", "\"revert\"", "\"restores\"", "\"vouched_order\":{",
+                    "\"line\"", "\"device\":\"mac-r\""] {
             XCTAssertTrue(json.contains(key), "missing \(key) in \(json)")
         }
     }
@@ -101,6 +109,18 @@ final class OpRecordShapeTests: XCTestCase {
         XCTAssertEqual(back, #"{"paragraph_id":"G","restores":true,"witness":"V"}"#, "restores written only when true")
     }
 
+    /// A vouched order's `removed` is absent when empty, and a removal's
+    /// `into` when nil and `guess` when false (Task 5b).
+    func test_aVouchedOrderIsWrittenAsTheBriefSays() throws {
+        let bare = try XCTUnwrap(String(data: encoder().encode(Op.VouchedOrder(witness: "O", device: "d")),
+                                        encoding: .utf8))
+        XCTAssertEqual(bare, #"{"device":"d","witness":"O"}"#)
+        let one = try XCTUnwrap(String(data: encoder().encode(
+            Op.VouchedOrder(witness: "O", device: "d", removed: [Op.VouchedRemoval(paragraph: "B", line: "L", witness: "W")])),
+            encoding: .utf8))
+        XCTAssertEqual(one, #"{"device":"d","removed":[{"line":"L","paragraph_id":"B","witness":"W"}],"witness":"O"}"#)
+    }
+
     // MARK: - An existing line's bytes
 
     /// A schema-12 line, as the encoder wrote it before this change.
@@ -115,7 +135,7 @@ final class OpRecordShapeTests: XCTestCase {
         let bytes = try encoder().encode(op)
         XCTAssertEqual(String(decoding: bytes, as: UTF8.self), schemaTwelveBytes)
         let json = String(decoding: bytes, as: UTF8.self)
-        for key in ["splits", "guessed", "arranged_from", "vouched", "\"into\"", "\"guess\""] {
+        for key in ["splits", "guessed", "arranged_from", "vouched", "vouched_order", "\"into\"", "\"guess\""] {
             XCTAssertFalse(json.contains(key), "\(key) must be absent when nil")
         }
     }
@@ -123,7 +143,7 @@ final class OpRecordShapeTests: XCTestCase {
     func test_aSchemaTwelveLineDecodesWithEveryNewFieldNil() throws {
         let op = try decoder().decode(Op.self, from: Data(schemaTwelveBytes.utf8))
         XCTAssertNil(op.splits); XCTAssertNil(op.guessed)
-        XCTAssertNil(op.arrangedFrom); XCTAssertNil(op.vouched)
+        XCTAssertNil(op.arrangedFrom); XCTAssertNil(op.vouched); XCTAssertNil(op.vouchedOrder)
         XCTAssertNil(op.removed?.first?.into)
         XCTAssertFalse(op.removed?.first?.isGuess ?? true)
         XCTAssertEqual(op.orderRule, 4)
@@ -152,7 +172,8 @@ final class OpRecordShapeTests: XCTestCase {
                     removed: [Op.Removal(paragraphId: "B", witness: "W", into: "A", guess: true)],
                     orderRule: 5, created: ["C"], restored: ["D"],
                     splits: [Op.SplitRecord(from: "A", into: "E")], guessed: ["F"],
-                    arrangedFrom: ["A"], vouched: [Op.Vouch(paragraphId: "G", witness: "V")])
+                    arrangedFrom: ["A"], vouched: [Op.Vouch(paragraphId: "G", witness: "V")],
+                    vouchedOrder: Op.VouchedOrder(witness: "O", device: "R"))
         // `figure` is the one field a typing line cannot carry meaningfully;
         // it is exempted by name so a new field cannot hide behind it.
         for child in Mirror(reflecting: op).children where child.label != "figure" {
@@ -179,6 +200,7 @@ final class OpRecordShapeTests: XCTestCase {
         XCTAssertEqual(copied.opId, "01NEW")
         XCTAssertEqual(copied.splits, fullyPopulated().splits)
         XCTAssertEqual(copied.vouched, fullyPopulated().vouched)
+        XCTAssertEqual(copied.vouchedOrder, fullyPopulated().vouchedOrder)
         XCTAssertEqual(copied.arrangedFrom, fullyPopulated().arrangedFrom)
         XCTAssertEqual(copied.guessed, fullyPopulated().guessed)
         XCTAssertEqual(copied.removed, fullyPopulated().removed)
@@ -190,16 +212,18 @@ final class OpRecordShapeTests: XCTestCase {
         let plain = base().markedStepTwo()
         XCTAssertEqual(plain.orderRule, 5)
         XCTAssertNil(plain.splits); XCTAssertNil(plain.guessed)
-        XCTAssertNil(plain.arrangedFrom); XCTAssertNil(plain.vouched)
+        XCTAssertNil(plain.arrangedFrom); XCTAssertNil(plain.vouched); XCTAssertNil(plain.vouchedOrder)
 
         let marked = base().markedStepTwo(
             splits: [Op.SplitRecord(from: "A", into: "E")], guessed: ["F"],
-            arrangedFrom: ["A", "B"], vouched: [Op.Vouch(paragraphId: "G", witness: "V")])
+            arrangedFrom: ["A", "B"], vouched: [Op.Vouch(paragraphId: "G", witness: "V")],
+            vouchedOrder: Op.VouchedOrder(witness: "O", device: "R"))
         XCTAssertEqual(marked.orderRule, 5)
         XCTAssertEqual(marked.splits, [Op.SplitRecord(from: "A", into: "E")])
         XCTAssertEqual(marked.guessed, ["F"])
         XCTAssertEqual(marked.arrangedFrom, ["A", "B"])
         XCTAssertEqual(marked.vouched, [Op.Vouch(paragraphId: "G", witness: "V")])
+        XCTAssertEqual(marked.vouchedOrder, Op.VouchedOrder(witness: "O", device: "R"))
     }
 
     func test_markedStepTwoOnAnAnnotationLineReturnsItUnchanged() {
@@ -234,7 +258,7 @@ final class OpRecordShapeTests: XCTestCase {
         let old = try JSONDecoder().decode(SchemaTwelveOp.self, from: bytes)
         XCTAssertEqual(old.orderRule, 5, "an old build sees a step-2 line…")
         XCTAssertEqual(old.removed?.first?.paragraphId, "bbbb", "…folds the join as a plain removal…")
-        // …and has nowhere to put into/guess/splits/guessed/arranged_from/vouched.
+        // …and has nowhere to put into/guess/splits/guessed/arranged_from/vouched/vouched_order.
         let mirror = Mirror(reflecting: old).children.compactMap(\.label)
         XCTAssertEqual(Set(mirror), ["opId", "orderRule", "removed"])
     }

@@ -514,6 +514,13 @@ public enum Deriver {
         /// (`OrderCollision`), still open; sorted by `replacedBy`. Empty for
         /// a log with no rule-5 line carrying `arrangedFrom`.
         public let orderCollisions: [OrderCollision]
+        /// **What a render of this state vouches for its arrangement and
+        /// membership** (plan 2a Task 5b; `RenderIds`): the line whose order
+        /// stands (the newest counted arrangement, or the line a vouch
+        /// stands in for) with its device, and the removal that holds each
+        /// paragraph off the page (rule 3 or a join; the newest that covers).
+        /// Nil for a log with no step-2 line.
+        public internal(set) var orderVouch: Op.VouchedOrder?
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
@@ -525,7 +532,8 @@ public enum Deriver {
                     guessedCopies: [UnmatchedCopy] = [],
                     guessedRemovals: [GuessedRemoval] = [],
                     guessCrossings: Set<String> = [], guessPairs: Set<String> = [],
-                    orderCollisions: [OrderCollision] = []) {
+                    orderCollisions: [OrderCollision] = [],
+                    orderVouch: Op.VouchedOrder? = nil) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
@@ -541,6 +549,7 @@ public enum Deriver {
             self.guessCrossings = guessCrossings
             self.guessPairs = guessPairs
             self.orderCollisions = orderCollisions
+            self.orderVouch = orderVouch
         }
     }
 

@@ -320,6 +320,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                        "every history had a companion naming the copy, and minted under it")
         XCTAssertEqual(r.coverage[.historyArrivedWithoutItsNewestLine, default: 0], Self.histories,
                        "every history's first arrival lacked A's newest line")
+        XCTAssertGreaterThan(r.coverage[.orderArrivedWithoutItsLine, default: 0], 0,
+                             "some first arrival lacked A's deletion, move or join (Task 5b)")
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
         XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
@@ -1071,6 +1073,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// words of a paragraph A's companion names, and B merged it before
         /// the rest arrived.
         case historyArrivedWithoutItsNewestLine
+        /// Plan 2a Task 5b: that older version also lacked A's deletion,
+        /// move or join, which A's companion vouched (`Op.vouchedOrder`).
+        case orderArrivedWithoutItsLine
         /// Plan 1 Task 10 (`doorActs`): the door's acts, as counted. A
         /// deletion's ⌘Z and a cut's paste also count where a flush came
         /// between the two halves; a revert where it brought a paragraph
@@ -2073,6 +2078,20 @@ private struct History {
         await b.doc.close()
         for _ in 0..<Int.random(in: 1...3, using: &rng) { typeApart(0) }
         let withCompanion = shape == .editAnywayWithCompanion
+        // Task 5b: in the companion shape A also deletes, moves or joins in
+        // the same unsaved stretch, so the older version lacks that line too
+        // and A's companion vouches the render's order and membership.
+        var structural = false
+        if withCompanion {
+            let before = a.page().map(\.id)
+            switch Int.random(in: 0...3, using: &rng) {
+            case 0: delete(0)
+            case 1: move(0)
+            case 2: join(0)
+            default: break
+            }
+            structural = a.page().map(\.id) != before
+        }
         // The companion shape keeps A's log files as they stand before this
         // flush: the older version iCloud may hand B first, without the line
         // that writes the words A's companion names (whole-branch review I1).
@@ -2117,11 +2136,17 @@ private struct History {
         let pendingAtArrival = !b.doc.pending.isEmpty()
         if let older {
             let shown = b.page().map(\.text)
+            let shownIds = b.page().map(\.id)
             try deliver(older, of: a, to: b)
             try await b.merge()
             let kept = Set(b.page().map(\.text))
             XCTAssertEqual(shown.filter { !kept.contains($0) }, [],
                            "no words leave B's page when A's history arrives without its newest line (seed \(seed))")
+            // Task 5b: no paragraph the render lacked shows, none it showed
+            // leaves, and the order is the render's.
+            XCTAssertEqual(b.page().map(\.id), shownIds,
+                           "B's paragraphs and their order hold at the partial arrival (seed \(seed))")
+            if structural { happened(.orderArrivedWithoutItsLine) }
             let duplicates = b.doc.maughamNotes().filter {
                 if case .possibleDuplicate = $0.kind { return true } else { return false }
             }

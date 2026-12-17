@@ -28,9 +28,10 @@ public enum Bootstrap {
     ///   it `names(fileBytes:paragraphCount:)` them and no paragraph carries an
     ///   anchor of its own: then each paragraph it names is minted under that
     ///   id and VOUCHED for with the companion's witness (`Op.vouched`: the
-    ///   one writer of the field; plan 2a Task 5), and only the others draw
-    ///   fresh ones (unique against the named). Otherwise it is ignored whole
-    ///   and every id is fresh, as before.
+    ///   one writer of the field; plan 2a Task 5), the render's order and
+    ///   membership vouched with it (`Op.vouchedOrder`, Task 5b), and only the
+    ///   others draw fresh ones (unique against the named and the held off).
+    ///   Otherwise it is ignored whole and every id is fresh, as before.
     public static func run(
         projectURL: URL, docId: String, mdURL: URL,
         device: String, session: String,
@@ -75,7 +76,7 @@ public enum Bootstrap {
             try await emitBootstrap(
                 projectURL: projectURL, docId: docId, device: device,
                 session: session, changes: changes, sequence: sequence,
-                paragraphMap: paragraphMap, vouched: [], opStore: opStore)
+                paragraphMap: paragraphMap, vouched: [], vouchedOrder: nil, opStore: opStore)
             return Result(bootstrapped: true, paragraphIds: sequence)
         }
 
@@ -108,7 +109,10 @@ public enum Bootstrap {
                 ? companion : nil
         }
         let supplied = companion?.ids
+        // The paragraphs the render's history held off (Task 5b) are the
+        // original's too: no fresh mint may take one of their ids.
         var usedIds = Set(parsed.compactMap(\.id)).union((supplied ?? []).compactMap { $0 })
+            .union((companion?.order?.removed ?? []).map(\.paragraphId))
         var sequence: [String] = []
         var paragraphMap: [String: String] = [:]
         var changes: [Op.ParagraphChange] = []
@@ -135,7 +139,8 @@ public enum Bootstrap {
         try await emitBootstrap(
             projectURL: projectURL, docId: docId, device: device,
             session: session, changes: changes, sequence: sequence,
-            paragraphMap: paragraphMap, vouched: companion?.vouches ?? [], opStore: opStore)
+            paragraphMap: paragraphMap, vouched: companion?.vouches ?? [], vouchedOrder: companion?.order,
+            opStore: opStore)
         return Result(bootstrapped: true, paragraphIds: sequence)
     }
 
@@ -146,7 +151,8 @@ public enum Bootstrap {
     private static func emitBootstrap(
         projectURL: URL, docId: String, device: String, session: String,
         changes: [Op.ParagraphChange], sequence: [String],
-        paragraphMap: [String: String], vouched: [Op.Vouch], opStore: OpLogStore
+        paragraphMap: [String: String], vouched: [Op.Vouch], vouchedOrder: Op.VouchedOrder?,
+        opStore: OpLogStore
     ) async throws {
         // A step-2 line (issue #162): it marks every id it gives text as
         // created, the reused anchors' too. This device has no log for the
@@ -161,7 +167,7 @@ public enum Bootstrap {
             opId: ULID.generate(), docId: docId, at: Date(),
             device: device, session: session, kind: .bootstrap,
             changes: changes, sequence: sequence, provenance: nil
-        ).markedStepTwo(created: sequence, vouched: vouched)
+        ).markedStepTwo(created: sequence, vouched: vouched, vouchedOrder: vouched.isEmpty ? nil : vouchedOrder)
         try await opStore.append(op)
 
         let wordCount = paragraphMap.values

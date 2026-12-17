@@ -553,6 +553,17 @@ public final class Document {
     /// ids minus the ids its order names).
     @ObservationIgnored internal var orderTakenIn: [String] = []
 
+    /// **What a render of this page vouches for its order and membership**
+    /// (plan 2a Task 5b; `RenderIds.order`): the line whose order stands and
+    /// the removal holding off each paragraph held off, by root. Lifecycle:
+    /// set whole by `takeIn` (load, merge, adoption) from the derived
+    /// `orderVouch`; advanced by `noteWritten` for every step-2 line this
+    /// Document writes (a line that arranges becomes the witness; its
+    /// removals are added; a paragraph it restores leaves the list); read by
+    /// `runAutosave` only. A flush and `applyExternalText` leave it; a crash
+    /// loses nothing (the next load derives it).
+    @ObservationIgnored internal var orderVouch: Op.VouchedOrder?
+
     /// Every paragraph id a line this Document has read or written gives
     /// text. It only grows: a paragraph whose lines departed (RULING-67) is
     /// not new when the writer types in it, so the line does not mark it
@@ -614,6 +625,30 @@ public final class Document {
             removalWitnesses[removal.paragraphId] = nil
         }
         if let order = op.sequence { orderTakenIn = order }
+        noteVouchedOrder(op)
+    }
+
+    /// `orderVouch` after this Document's own step-2 line `op` (its
+    /// lifecycle is on the property).
+    private func noteVouchedOrder(_ op: Op) {
+        let root: (String) -> String = { [aliases] in aliases[$0] ?? $0 }
+        var held: [String: Op.VouchedRemoval] = [:]
+        for r in orderVouch?.removed ?? [] { held[r.paragraphId] = r }
+        let exactAliased = Deriver.exactAliased(op, aliases: aliases)
+        for removal in op.removed ?? [] where !exactAliased.contains(removal.paragraphId) && !removal.isExact {
+            let records = (op.orderRule ?? 0) >= Op.recordedOrderRule
+            let witness = Op.VouchedRemoval.standInWitness(removal.witness, line: op, paragraph: root(removal.paragraphId),
+                                                      ops: _opLogMirror, root: root)
+            held[root(removal.paragraphId)] = Op.VouchedRemoval(
+                paragraph: root(removal.paragraphId), line: op.opId, witness: witness,
+                into: records ? removal.into.map(root) : nil, guess: records && removal.isGuess)
+        }
+        for id in op.restored ?? [] { held[root(id)] = nil }
+        var witness = orderVouch.map { ($0.witness, $0.device) }
+        if op.arranges(aliases: aliases) { witness = (op.opId, op.device) }
+        guard let witness else { orderVouch = nil; return }
+        orderVouch = Op.VouchedOrder(witness: witness.0, device: witness.1,
+                                     removed: held.values.sorted { $0.paragraphId < $1.paragraphId })
     }
 
     /// Take in what the log derives (the load, a merge, a read of the log
@@ -623,6 +658,7 @@ public final class Document {
         orderTakenIn = state.sequence
         aliases = state.aliases
         homes = state.homes
+        orderVouch = state.orderVouch
         joinsWrittenSinceTakeIn = [:]
         splitsWrittenSinceTakeIn = []
         unmatchedCopyWords = Document.copyWords(state.unmatchedCopies, in: _opLogMirror)
@@ -1908,6 +1944,7 @@ public final class Document {
         // reuses the id vouches for it with this (`Op.vouched`).
         let latestChange = self.latestChange
         let aliases = self.aliases
+        let orderVouch = self.orderVouch
         let mirror = self._opLogMirror
         let holdsBlanks = DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines
         // ADR 0019: the on-disk file is the clean display form (no ¶id / t-
@@ -1932,7 +1969,8 @@ public final class Document {
                     // prior-less vouch for a line that may be told.
                     guard let line = lineOf[opId] else { return nil }
                     return Op.Vouch.rendered(id, root: root, latest: line, aliases: aliases)
-                }))
+                },
+                order: orderVouch, root: { aliases[$0] ?? $0 }))
         }
         // The render suspended: ask again before anything reaches the disk.
         guard !isClosed, rendersToDisk else { return }

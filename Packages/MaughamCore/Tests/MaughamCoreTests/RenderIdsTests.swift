@@ -59,7 +59,7 @@ final class RenderIdsTests: XCTestCase {
         XCTAssertEqual(made.ids, ["ab12", nil, nil])
         XCTAssertEqual(made.witnesses, [Self.witness("ab12"), nil, nil])
         XCTAssertEqual(made.vouches, [Self.vouch("ab12")!])
-        XCTAssertEqual(made.version, 2)
+        XCTAssertEqual(made.version, 3)
         let shapeless = try XCTUnwrap(RenderIds.make(
             anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true },
             vouch: { $0 == "cd34" ? Op.Vouch(paragraphId: $0, witness: "not-an-op-id") : Self.vouch($0) }))
@@ -220,7 +220,7 @@ final class RenderIdsTests: XCTestCase {
         let (_, clean) = render(["ab12"], ["One."])
         let bytes = Data(clean.utf8)
         let dir = try root()
-        for version in [1, 3] {
+        for version in [1, 2, 4] {
             try RenderIds.write(RenderIds(ids: ["ab12"], witnesses: ["01JD0000000000000000000001"], fingerprint: RenderIds.fingerprint(of: bytes),
                                           version: version),
                                 projectRoot: dir, docId: "d_x", device: slugA)
@@ -435,5 +435,110 @@ final class RenderIdsTests: XCTestCase {
         let ids = try await bootstrap(text, supplied: companion([nil, "cd34"], for: text))
         XCTAssertEqual(ids.first, "ab12")
         XCTAssertNotEqual(ids.last, "cd34")
+    }
+    // MARK: - The order and membership (plan 2a Task 5b)
+
+    private static let w9 = "01JD0000000000000000000009"
+    private static func removal(_ id: String, line: String = "01JD0000000000000000000005",
+                                into: String? = nil) -> Op.VouchedRemoval {
+        Op.VouchedRemoval(paragraph: id, line: line, witness: "01JD0000000000000000000001", into: into)
+    }
+
+    /// The render carries what its renderer vouched for its order and
+    /// membership, less any removal of a paragraph the render names (by
+    /// its root): that paragraph is on the page.
+    func test_makeCarriesTheOrderLessAnyRemovalOfARenderedParagraph() throws {
+        let (anchored, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        let order = Op.VouchedOrder(witness: Self.w9, device: "mac-r",
+                                    removed: [Self.removal("zz99"), Self.removal("cd34"), Self.removal("copy")])
+        let made = try XCTUnwrap(RenderIds.make(
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true },
+            vouch: Self.vouch, order: order, root: { $0 == "copy" ? "ab12" : $0 }))
+        XCTAssertEqual(made.order, Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("zz99")]))
+        let unshaped = try XCTUnwrap(RenderIds.make(
+            anchored: anchored, clean: clean, preservesHeldBlankLines: false, logged: { _ in true },
+            vouch: Self.vouch, order: Op.VouchedOrder(witness: "not-an-op-id", device: "mac-r")))
+        XCTAssertNil(unshaped.order, "an order whose witness is not an opId is not carried")
+        XCTAssertNotNil(unshaped.ids.first ?? nil, "the ids still are")
+    }
+
+    /// A companion whose order is not of its shape is ignored whole.
+    func test_aCompanionWithAMalformedOrderIsIgnoredWhole() throws {
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        let bytes = Data(clean.utf8)
+        let ids: [String?] = ["ab12", "cd34"]
+        let witnesses = ids.map { $0.flatMap(Self.witness) }
+        let bad: [Op.VouchedOrder] = [
+            Op.VouchedOrder(witness: "w9", device: "mac-r"),
+            Op.VouchedOrder(witness: Self.w9, device: ""),
+            Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("ab12")]),
+            Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("zz99"), Self.removal("zz99")]),
+            Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("zz99", line: "L")]),
+            Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("not an id")]),
+            Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("zz99", into: "??")])]
+        for order in bad {
+            let dir = try root()
+            try RenderIds.write(RenderIds(ids: ids, witnesses: witnesses, order: order,
+                                          fingerprint: RenderIds.fingerprint(of: bytes)),
+                                projectRoot: dir, docId: "d_x", device: slugA)
+            XCTAssertNil(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"),
+                         "\(order)")
+        }
+        let dir = try root()
+        let good = Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("zz99", into: "ab12")])
+        try RenderIds.write(RenderIds(ids: ids, witnesses: witnesses, order: good,
+                                      fingerprint: RenderIds.fingerprint(of: bytes)),
+                            projectRoot: dir, docId: "d_x", device: slugA)
+        XCTAssertEqual(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x")?.order,
+                       good, "control: a well-formed order is believed")
+    }
+
+    /// Two devices' files for the same bytes: the newest order witness, and
+    /// every removal (the newest line per paragraph), less a paragraph an
+    /// entry names after the combining.
+    func test_combiningTakesTheNewestOrderWitnessAndEveryRemoval() throws {
+        let (_, clean) = render(["ab12", "cd34"], ["One.", "Two."])
+        let bytes = Data(clean.utf8)
+        let fp = RenderIds.fingerprint(of: bytes)
+        let dir = try root()
+        let older = "01JD0000000000000000000002", newer = "01JD0000000000000000000007"
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: [Self.witness("ab12"), nil],
+                                      order: Op.VouchedOrder(witness: newer, device: "mac-a",
+                                                             removed: [Self.removal("zz99", line: older),
+                                                                       Self.removal("yy88")]),
+                                      fingerprint: fp), projectRoot: dir, docId: "d_x", device: slugA)
+        try RenderIds.write(RenderIds(ids: [nil, "cd34"], witnesses: [nil, Self.witness("cd34")],
+                                      order: Op.VouchedOrder(witness: older, device: "mac-b",
+                                                             removed: [Self.removal("zz99", line: newer)]),
+                                      fingerprint: fp), projectRoot: dir, docId: "d_x", device: slugB)
+        let combined = try XCTUnwrap(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: dir, docId: "d_x"))
+        XCTAssertEqual(combined.ids, ["ab12", "cd34"])
+        XCTAssertEqual(combined.order, Op.VouchedOrder(witness: newer, device: "mac-a",
+                                                       removed: [Self.removal("yy88"), Self.removal("zz99", line: newer)]))
+        // A removal of a paragraph another file names is dropped.
+        let disputed = try root()
+        try RenderIds.write(RenderIds(ids: ["ab12", nil], witnesses: [Self.witness("ab12"), nil],
+                                      order: Op.VouchedOrder(witness: newer, device: "mac-a", removed: [Self.removal("cd34")]),
+                                      fingerprint: fp), projectRoot: disputed, docId: "d_x", device: slugA)
+        try RenderIds.write(RenderIds(ids: [nil, "cd34"], witnesses: [nil, Self.witness("cd34")], fingerprint: fp),
+                            projectRoot: disputed, docId: "d_x", device: slugB)
+        let both = try XCTUnwrap(RenderIds.matching(fileBytes: bytes, paragraphCount: 2, projectRoot: disputed, docId: "d_x"))
+        XCTAssertEqual(both.ids, ["ab12", "cd34"])
+        XCTAssertEqual(both.order?.removed, nil, "cd34 is on the page: not held off")
+    }
+
+    /// Bootstrap writes the companion's order on the line, and mints no
+    /// fresh id over a held-off paragraph's.
+    @MainActor
+    func test_bootstrapVouchesTheOrderAndMintsNoHeldOffId() async throws {
+        let (_, clean) = render(["ab12", "cd34", "ef56"], ["One.", "Two.", "Three."])
+        ParagraphID.queuedForTesting = ["zz99", "yy88"]
+        defer { ParagraphID.queuedForTesting = [] }
+        var supplied = companion(["ab12", nil, "ef56"], for: clean)
+        let order = Op.VouchedOrder(witness: Self.w9, device: "mac-r", removed: [Self.removal("zz99")])
+        supplied.order = order
+        let (ids, line) = try await bootstrapLine(clean, supplied: supplied)
+        XCTAssertEqual(ids, ["ab12", "yy88", "ef56"], "a fresh mint never takes a held-off id")
+        XCTAssertEqual(line?.vouchedOrder, order)
     }
 }

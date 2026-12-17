@@ -40,14 +40,28 @@ import Foundation
 /// deletion the renderer made after the witness covers on this device as it
 /// will once the witness lands.
 ///
+/// **The order and membership** (review I3; the project owner's ruling of
+/// 2026-12-14; Task 5b): a re-mint carrying `vouchedOrder` stands in for the
+/// line that decided the render's order (its `sequence` arranges where that
+/// line sorts, keyed on its opId and device: never clamped to the re-mint's
+/// place, so the page does not move when the line arrives) and for each
+/// removal the renderer's fold held a paragraph off by (judged as that
+/// removal: rule 3, the spent rule, a join's `into`, a guess, a restore), each
+/// only while its line is not handed. A paragraph the renderer never had
+/// is named nowhere and stays (`VouchedOrderTests`).
+///
 /// **Not stood in for (stated, not hidden).**
-/// - *Absences and order* (review I3; the project owner decides whether the
-///   order is vouched too): the vouch carries a paragraph's words, never the
-///   renderer's removals or moves. A paragraph the renderer had deleted or
-///   joined away shows on the partial page (after a join its words show
-///   twice) until the line that removed it arrives, and a move shows the
-///   older order until then
-///   (`ReMintAliasTests.test_anAbsenceIsNotVouched_aJoinedParagraphShowsUntilItsLineArrives`).
+/// - *A removal whose own witness is not handed either* covers nothing, as
+///   the real removal would not (keep, never lose): the paragraph shows
+///   until the lines arrive.
+/// - *The order line's own collision*: the stand-in arranges with no base,
+///   so a collision that line raises is told when it arrives (the page does
+///   not move). A later line keeps, places or collides against the stand-in
+///   as against the line.
+/// - *Where a return lands*: a stand-in removal has no base, so a later
+///   line bringing that paragraph back places it as after a removal with no
+///   record, until the line arrives.
+/// - *An old build's order line*: membership by play is not vouched.
 /// - *A skewed told revert once it arrives* (review I2): when the witness
 ///   sorts after the bootstrap and the writer typed in the paragraph between
 ///   the two, a told revert folds over that typing on arrival, told (a
@@ -72,6 +86,32 @@ struct VouchedWords {
 
     /// In fold order: by place, then witness, then line, then the line's own order.
     private(set) var placed: [Placed] = []
+
+    /// **A render's order, standing in for the line that decided it** (plan
+    /// 2a Task 5b): the re-mint's `sequence` arranges before the line at
+    /// `at`, the place its witness sorts (never clamped to the re-mint's:
+    /// the page must not move when the witness arrives), keyed on the
+    /// witness's opId and device. Only while the witness is not handed.
+    struct PlacedOrder {
+        let at: Int
+        let witness: String
+        let device: String
+        let line: Int
+        let sequence: [String]
+    }
+
+    /// **A render's removal, standing in for its line** (plan 2a Task 5b):
+    /// judged as that line's removal (rule 3, a join, a guess), under the
+    /// line's opId. Only while the line is not handed.
+    struct PlacedRemoval {
+        let at: Int
+        let removal: Op.VouchedRemoval
+        let line: Int
+    }
+
+    /// Each in fold order: by place, then the vouching line.
+    private(set) var orders: [PlacedOrder] = []
+    private(set) var removals: [PlacedRemoval] = []
     /// (witness, root) → the raw words a vouch gives that paragraph.
     private var byWitness: [Key: String] = [:]
     /// Each placed vouch's (witness, root) → the vouching bootstrap that
@@ -84,6 +124,14 @@ struct VouchedWords {
     }
 
     var isEmpty: Bool { placed.isEmpty && byWitness.isEmpty }
+
+    /// The order and membership a line vouches for: on a rule-5 `.bootstrap`
+    /// carrying vouched ids and `vouchedOrder` only; nil for every other line.
+    static func order(of op: Op) -> Op.VouchedOrder? {
+        guard let order = op.vouchedOrder, let sequence = op.sequence, !sequence.isEmpty,
+              !ids(of: op).isEmpty else { return nil }
+        return order
+    }
 
     /// The ids a line vouches for: on a rule-5 `.bootstrap` only, each also
     /// marked `created` and given words by the line; empty for every other line.
@@ -98,8 +146,36 @@ struct VouchedWords {
     init(sortedOps: [Op], applies: [Bool], alias: [String: String] = [:]) {
         let original: (String) -> String = { alias[$0] ?? $0 }
         var placed: [(Placed, Int)] = []
+        var orders: [PlacedOrder] = []
+        var removals: [PlacedRemoval] = []
         sortedOps.withUnsafeBufferPointer { ops in
+            // Where `opId` sorts: the first line after it, and whether a
+            // manuscript line with that opId is handed.
+            func place(_ opId: String) -> (at: Int, handed: Bool) {
+                var lo = 0, hi = ops.count
+                while lo < hi {
+                    let mid = (lo + hi) / 2
+                    if ops[mid].opId < opId { lo = mid + 1 } else { hi = mid }
+                }
+                var handed = false
+                while lo < ops.count && ops[lo].opId == opId {
+                    if applies[lo] { handed = true }
+                    lo += 1
+                }
+                return (lo, handed)
+            }
             for i in ops.indices where applies[i] && ops[i].kind == .bootstrap {
+                if let order = Self.order(of: ops[i]) {
+                    let w = place(order.witness)
+                    if !w.handed {
+                        orders.append(PlacedOrder(at: w.at, witness: order.witness, device: order.device,
+                                                  line: i, sequence: ops[i].sequence!))
+                    }
+                    for removal in order.removed ?? [] {
+                        let r = place(removal.line)
+                        if !r.handed { removals.append(PlacedRemoval(at: r.at, removal: removal, line: i)) }
+                    }
+                }
                 let ids = Self.ids(of: ops[i])
                 guard !ids.isEmpty else { continue }
                 var text: [String: String] = [:]
@@ -132,6 +208,8 @@ struct VouchedWords {
                 }
             }
         }
+        self.orders = orders.sorted { ($0.at, $0.line) < ($1.at, $1.line) }
+        self.removals = removals.sorted { ($0.at, $0.line) < ($1.at, $1.line) }
         self.placed = placed.sorted {
             ($0.0.at, $0.0.witness, $0.0.line, $0.1) < ($1.0.at, $1.0.witness, $1.0.line, $1.1)
         }.map(\.0)
@@ -172,6 +250,21 @@ extension Op {
     }
 }
 
+extension Op {
+    /// **Whether this line arranges** as the fold reads it (plan 2a Task 4;
+    /// asked by a writer keeping what its render vouches, Task 5b): a line
+    /// with an order and no `arrangedFrom` arranges; one with it arranges
+    /// only where it did not keep its base's relative order (over the ids
+    /// both hold, through `aliases`). A re-mint never arranges. The fold's
+    /// own reading compares a returning line against its base with the
+    /// returns in it (`withReturns`); this reads the base as recorded.
+    public func arranges(aliases: [String: String]) -> Bool {
+        guard let sequence, !sequence.isEmpty, kind != .bootstrap else { return false }
+        guard (orderRule ?? 0) >= Op.recordedOrderRule, let base = arrangedFrom else { return true }
+        return !ParagraphMembership.compareOrders(sequence, base, aliases: aliases).keeps
+    }
+}
+
 extension Op.Vouch.Prior {
     /// What the told rule would judge `change` of the manuscript line `op`
     /// by: its visible `prior` and whether it is a revert; nil for a
@@ -206,5 +299,31 @@ extension Op.Vouch {
         let restores = (op.restored ?? []).contains(where: reads)
         return Op.Vouch(paragraphId: id, witness: op.opId, prior: change.flatMap { Prior.judging($0, of: op) },
                         restores: restores)
+    }
+}
+
+extension Op.VouchedRemoval {
+    /// **The witness a vouched removal carries** (plan 2a Task 5b). A
+    /// removal its own line witnesses (a deletion through the door: the
+    /// line empties the paragraph and removes it) is judged by words only
+    /// that line carries, so until it is handed it would cover nothing. It
+    /// stands in with the line that wrote the words the line's change
+    /// replaced (its `prior`), where that line's words are exactly those;
+    /// otherwise the line's own, which covers nothing until it arrives.
+    /// `ops` in any order; `applies` says which count (by index).
+    public static func standInWitness(
+        _ witness: String, line: Op, paragraph pid: String, ops: [Op],
+        applies: (Int) -> Bool = { _ in true }, root: (String) -> String
+    ) -> String {
+        guard witness == line.opId,
+              let prior = line.changes.last(where: { root($0.paragraphId) == pid })?.prior else { return witness }
+        var best: (opId: String, next: String)?
+        for (i, op) in ops.enumerated() where op.opId < line.opId && applies(i) {
+            guard best.map({ op.opId > $0.opId }) ?? true,
+                  let c = op.changes.last(where: { root($0.paragraphId) == pid }) else { continue }
+            best = (op.opId, c.next)
+        }
+        guard let best, Deriver.visibleText(best.next) == Deriver.visibleText(prior) else { return witness }
+        return best.opId
     }
 }

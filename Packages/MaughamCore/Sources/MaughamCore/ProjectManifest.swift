@@ -222,9 +222,10 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     /// 13 is the records (recorded-not-guessed, plan 2a): order rule 5
     /// (`Op.recordedOrderRule`), whose lines may carry a removal's `into` and
     /// `guess` and a line's `splits`, `guessed`, `arranged_from` (the base's
-    /// difference from the line's order, `ArrangedBase`) and `vouched`
+    /// difference from the line's order, `ArrangedBase`), `vouched`
     /// (each vouch with its witness, the witness's told-rule `prior`, and
-    /// whether the witness restored the paragraph).
+    /// whether the witness restored the paragraph) and `vouched_order` (the
+    /// render's order witness and the removals holding off what it lacks).
     /// A build at 12 reads such a line without complaint and silently gets it
     /// wrong: it folds a join as a plain removal, lets a stale order line
     /// arrange, ignores the guess marks and skips the vouched words. So it

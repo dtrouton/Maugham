@@ -53,6 +53,12 @@ public struct Op: Codable, Equatable, Sendable {
     /// whether it restored the paragraph.
     /// Nil on every other line, and then absent from the line.
     public let vouched: [Vouch]?
+    /// What the writer vouched for of the render's arrangement and
+    /// membership at open (plan 2a Task 5b): the line that decided its order
+    /// and the removals that took out what it lacks. Only on a rule-5
+    /// `.bootstrap` with `vouched`. Nil on every other line, and then absent
+    /// from the line.
+    public let vouchedOrder: VouchedOrder?
 
     /// The value `orderRule` carries on a line this build writes. Every
     /// non-nil value is a step-2 line to the fold; 3 adds that its changes'
@@ -63,8 +69,8 @@ public struct Op: Codable, Equatable, Sendable {
     public static let currentOrderRule = 5
 
     /// The first `orderRule` whose lines may carry the records: a removal's
-    /// `into` and `guess`, and a line's `splits`, `guessed`, `arranged_from`
-    /// and `vouched`. A field is written only by a line at this rule or later
+    /// `into` and `guess`, and a line's `splits`, `guessed`, `arranged_from`,
+    /// `vouched` and `vouched_order`. A field is written only by a line at this rule or later
     /// and read only on one.
     public static let recordedOrderRule = 5
 
@@ -120,6 +126,55 @@ public struct Op: Codable, Equatable, Sendable {
             self.witness = witness
             self.prior = prior
             self.restores = restores ? true : nil
+        }
+    }
+
+    /// **A render's arrangement and membership, vouched** (plan 2a Task 5b):
+    /// `witness` is the opId of the line whose order stood in the renderer's
+    /// fold (its newest counted arrangement) and `device` that line's device;
+    /// `removed` names, for each paragraph the renderer's fold held off the
+    /// page by a removal or a join, the removal that did. While a line named
+    /// here is not handed, the fold stands in for it (`VouchedWords`).
+    public struct VouchedOrder: Codable, Equatable, Sendable {
+        public let witness: String
+        public let device: String
+        /// Written only when not empty.
+        public let removed: [VouchedRemoval]?
+
+        public init(witness: String, device: String, removed: [VouchedRemoval] = []) {
+            self.witness = witness
+            self.device = device
+            self.removed = removed.isEmpty ? nil : removed
+        }
+    }
+
+    /// One removal a render vouches for: `line` removed `paragraphId` (as
+    /// the line wrote it) having seen `witness`'s words, joining it `into` a
+    /// survivor or as a `guess` (a removal's own fields, `Removal`).
+    public struct VouchedRemoval: Codable, Equatable, Sendable {
+        public let paragraphId: String
+        public let line: String
+        public let witness: String
+        public let into: String?
+        /// Written only when true.
+        public let guess: Bool?
+
+        public var isGuess: Bool { guess == true }
+
+        enum CodingKeys: String, CodingKey {
+            case paragraphId = "paragraph_id"
+            case line, witness, into, guess
+        }
+
+        /// Labelled `paragraph:`: a vouched removal is a record of one, never
+        /// a removal (`Op.Removal` is built at the door alone).
+        public init(paragraph paragraphId: String, line: String, witness: String, into: String? = nil,
+                    guess: Bool = false) {
+            self.paragraphId = paragraphId
+            self.line = line
+            self.witness = witness
+            self.into = into
+            self.guess = guess ? true : nil
         }
     }
 
@@ -398,6 +453,7 @@ public struct Op: Codable, Equatable, Sendable {
         case orderRule = "order_rule"
         case created, restored, splits, guessed, vouched
         case arrangedRecord = "arranged_from"
+        case vouchedOrder = "vouched_order"
     }
 
     public init(
@@ -408,7 +464,7 @@ public struct Op: Codable, Equatable, Sendable {
         removed: [Removal]? = nil, orderRule: Int? = nil,
         created: [String]? = nil, restored: [String]? = nil,
         splits: [SplitRecord]? = nil, guessed: [String]? = nil,
-        arrangedFrom: [String]? = nil, vouched: [Vouch]? = nil
+        arrangedFrom: [String]? = nil, vouched: [Vouch]? = nil, vouchedOrder: VouchedOrder? = nil
     ) {
         self.opId = opId
         self.docId = docId
@@ -428,6 +484,7 @@ public struct Op: Codable, Equatable, Sendable {
         self.guessed = guessed
         self.arrangedRecord = arrangedFrom.map { ArrangedBase.encoding($0, against: sequence) }
         self.vouched = vouched
+        self.vouchedOrder = vouchedOrder
     }
 
     /// The memberwise init with the record as the line carries it (`copy`).
@@ -436,7 +493,8 @@ public struct Op: Codable, Equatable, Sendable {
         session: String, kind: OpKind, changes: [ParagraphChange],
         sequence: [String]?, provenance: Provenance?, figure: FigureOpPayload?,
         removed: [Removal]?, orderRule: Int?, created: [String]?, restored: [String]?,
-        splits: [SplitRecord]?, guessed: [String]?, arrangedRecord: ArrangedBase?, vouched: [Vouch]?
+        splits: [SplitRecord]?, guessed: [String]?, arrangedRecord: ArrangedBase?, vouched: [Vouch]?,
+        vouchedOrder: VouchedOrder?
     ) {
         self.opId = opId
         self.docId = docId
@@ -456,6 +514,7 @@ public struct Op: Codable, Equatable, Sendable {
         self.guessed = guessed
         self.arrangedRecord = arrangedRecord
         self.vouched = vouched
+        self.vouchedOrder = vouchedOrder
     }
 
     /// Returns a copy of this op with `opId` replaced. All other fields are
@@ -473,7 +532,8 @@ public struct Op: Codable, Equatable, Sendable {
         removed newRemoved: [Removal]?? = nil, orderRule newOrderRule: Int?? = nil,
         created newCreated: [String]?? = nil, restored newRestored: [String]?? = nil,
         splits newSplits: [SplitRecord]?? = nil, guessed newGuessed: [String]?? = nil,
-        arrangedFrom newArrangedFrom: [String]?? = nil, vouched newVouched: [Vouch]?? = nil
+        arrangedFrom newArrangedFrom: [String]?? = nil, vouched newVouched: [Vouch]?? = nil,
+        vouchedOrder newVouchedOrder: VouchedOrder?? = nil
     ) -> Op {
         // The record is relative to `sequence`: kept as carried where
         // neither changes, else re-written so the base it names is the same.
@@ -493,7 +553,8 @@ public struct Op: Codable, Equatable, Sendable {
             removed: newRemoved ?? removed, orderRule: newOrderRule ?? orderRule,
             created: newCreated ?? created, restored: newRestored ?? restored,
             splits: newSplits ?? splits, guessed: newGuessed ?? guessed,
-            arrangedRecord: record, vouched: newVouched ?? vouched)
+            arrangedRecord: record, vouched: newVouched ?? vouched,
+            vouchedOrder: newVouchedOrder ?? vouchedOrder)
     }
 
     /// **This line as a step-2 build writes it** (issue #162, spec
@@ -509,7 +570,7 @@ public struct Op: Codable, Equatable, Sendable {
     public func markedStepTwo(
         removed: [Removal] = [], created: [String] = [], restored: [String] = [],
         splits: [SplitRecord] = [], guessed: [String] = [],
-        arrangedFrom: [String] = [], vouched: [Vouch] = []
+        arrangedFrom: [String] = [], vouched: [Vouch] = [], vouchedOrder: VouchedOrder? = nil
     ) -> Op {
         guard Deriver.appliesToManuscript(kind) else { return self }
         func merged<T>(_ old: [T]?, _ new: [T]) -> [T]? {
@@ -524,7 +585,8 @@ public struct Op: Codable, Equatable, Sendable {
             splits: .some(merged(self.splits, splits)),
             guessed: .some(merged(self.guessed, guessed)),
             arrangedFrom: .some(merged(self.arrangedFrom, arrangedFrom)),
-            vouched: .some(merged(self.vouched, vouched)))
+            vouched: .some(merged(self.vouched, vouched)),
+            vouchedOrder: .some(vouchedOrder ?? self.vouchedOrder))
     }
 
     /// A copy of this line with `sequence` replaced, every other field kept.

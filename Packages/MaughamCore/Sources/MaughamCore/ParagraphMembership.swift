@@ -91,7 +91,10 @@ final class DeriveCost {
 ///   handed the vouch stands in for it: its words fold where the witness
 ///   sorts, judged by the told rule by the witness's `prior`, records keyed
 ///   on the witness's opId, and they serve as a removal's witness words
-///   (`VouchedWords`). Keyed on the mark's presence.
+///   (`VouchedWords`). Keyed on the mark's presence. Its `vouchedOrder`
+///   (Task 5b) stands in, while its lines are not handed, for the line that
+///   decided the render's order (the re-mint's `sequence` arranges where it
+///   sorts) and each removal holding off what the render lacks.
 /// - **Homes and splits** (rule 5). `ParagraphHomes`: an id's re-mint alias,
 ///   then each join that holds or guessed successor, transitively; a rule-5
 ///   line's `splits` name the halves cut off a paragraph. Notes only; the
@@ -310,6 +313,9 @@ struct ParagraphMembership {
     /// (empty for a log with no vouch), and how many are folded so far.
     private let vouchedWords: VouchedWords
     private var vouchedFolded = 0
+    /// How many of its order and removal stand-ins are folded so far.
+    private var vouchedOrdersFolded = 0
+    private var vouchedRemovalsFolded = 0
 
     // Paragraphs, by slot. A slot's order is first-appearance order.
     private var slot: [String: Int] = [:]
@@ -464,6 +470,28 @@ struct ParagraphMembership {
                              writerPrior: v.prior.flatMap { $0.isRevert ? nil : $0.text }, endsRecords: ends)
             step2TextAt[k] = position
         }
+        // A render's removals, each as its line's (plan 2a Task 5b): judged
+        // by `cover()` as that removal, under its line's opId. A stand-in has
+        // no base, so a later return of the paragraph is placed as after a
+        // removal with no record (`withReturns`).
+        while vouchedRemovalsFolded < vouchedWords.removals.count,
+              vouchedWords.removals[vouchedRemovalsFolded].at <= i {
+            let r = vouchedWords.removals[vouchedRemovalsFolded].removal
+            vouchedRemovalsFolded += 1
+            removals.append((r.line, r.paragraphId, r.witness, false, r.into, r.isGuess))
+            lastRecordedRemoval[original(r.paragraphId)] = nil
+            joinedOutBy[original(r.paragraphId)] = r.into != nil && !r.isGuess ? r.line : nil
+        }
+        // A render's order, standing in for the line that decided it (plan
+        // 2a Task 5b): it arranges as that line did in the renderer's fold,
+        // under its opId and device, so a later line keeps, places or
+        // collides against it as against the line.
+        while vouchedOrdersFolded < vouchedWords.orders.count, vouchedWords.orders[vouchedOrdersFolded].at <= i {
+            let o = vouchedWords.orders[vouchedOrdersFolded]
+            vouchedOrdersFolded += 1
+            cost?.orderSteps += o.sequence.count
+            arrange(o.sequence, opId: o.witness, device: o.device)
+        }
     }
 
     /// Folds one op. `isReMint` is a later `.bootstrap` (first-bootstrap-wins).
@@ -614,20 +642,25 @@ struct ParagraphMembership {
             // older build's) is no such act and ends nothing here.
             openCollisions.removeAll { $0.collision.replacedDevice == op.device }
         }
+        arrange(s, opId: op.opId, device: op.device)
+        if !step2 {
+            latestOldOrder = s
+            latestOldOrderAt = position
+        }
+    }
+
+    /// `s` (written by `opId` on `device`) is now the arrangement standing.
+    private mutating func arrange(_ s: [String], opId: String, device: String) {
         sequence = s
         sequenceWasExplicit = true
         arrangements.append(s)
-        arrangementIds.append(op.opId)
-        arrangementDevices.append(op.device)
+        arrangementIds.append(opId)
+        arrangementDevices.append(device)
         if !openCollisions.isEmpty {
             // The other order stands again (Use The Other Order, a revert to
             // it, any line that writes it): its collision ends.
             let orders = self.orders
             openCollisions.removeAll { orders.compare($0.other, s).keeps }
-        }
-        if !step2 {
-            latestOldOrder = s
-            latestOldOrderAt = position
         }
     }
 
@@ -1279,7 +1312,42 @@ struct ParagraphMembership {
             unmatchedCopies: unmatchedCopies,
             homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes),
             guessedCopies: guessed.copies, guessedRemovals: guessedRemovals, guessCrossings: guessed.crossings, guessPairs: guessed.pairs,
-            orderCollisions: openCollisions.map(\.collision).sorted { $0.replacedBy < $1.replacedBy })
+            orderCollisions: openCollisions.map(\.collision).sorted { $0.replacedBy < $1.replacedBy },
+            orderVouch: orderVouch(cover))
+    }
+
+    /// **What a render of this state vouches for its order and membership**
+    /// (plan 2a Task 5b; `DerivedState.orderVouch`): the arrangement standing
+    /// (its line, or the line a stand-in is keyed on) and the removal holding
+    /// off each paragraph a removal or a join holds off, by its root, sorted
+    /// by id. Nil with no arrangement.
+    /// The handed manuscript line `opId`, by binary search; nil when none.
+    private func line(_ opId: String) -> Op? {
+        var lo = 0, hi = sortedOps.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if sortedOps[mid].opId < opId { lo = mid + 1 } else { hi = mid }
+        }
+        while lo < sortedOps.count, sortedOps[lo].opId == opId {
+            if applies[lo] { return sortedOps[lo] }
+            lo += 1
+        }
+        return nil
+    }
+
+    private func orderVouch(_ cover: Cover) -> Op.VouchedOrder? {
+        guard let witness = arrangementIds.last, let device = arrangementDevices.last else { return nil }
+        let removed = cover.heldOffBy.sorted { $0.key < $1.key }.map { pid, index -> Op.VouchedRemoval in
+            let r = removals[index]
+            var witness = r.witness
+            if let line = line(r.opId) {
+                witness = Op.VouchedRemoval.standInWitness(witness, line: line, paragraph: pid, ops: sortedOps,
+                                                      applies: { applies[$0] }, root: original)
+            }
+            return Op.VouchedRemoval(paragraph: pid, line: r.opId, witness: witness,
+                                     into: r.into.map(original), guess: r.guess)
+        }
+        return Op.VouchedOrder(witness: witness, device: device, removed: removed)
     }
 
     /// **A guessed removal's likely successor holds its notes** (plan 2a
@@ -1502,6 +1570,8 @@ struct ParagraphMembership {
         let opId: String
         let survivor: String
         let witnessText: String
+        /// Its entry in `removals`.
+        let removal: Int
     }
 
     /// The fold's membership answer: the members; each paragraph a join
@@ -1519,6 +1589,10 @@ struct ParagraphMembership {
         /// such guess's line and its likely successor (an original's id), if
         /// it names one.
         var guessedOut: [String: (opId: String, into: String?)] = [:]
+        /// Each paragraph held off the page by a removal or a join (an
+        /// original's id) → the entry in `removals` that does: the holding
+        /// join, else the newest covering removal (`orderVouch`).
+        var heldOffBy: [String: Int] = [:]
     }
 
     private func cover() -> Cover {
@@ -1548,7 +1622,8 @@ struct ParagraphMembership {
         // a removal of the writer's own covers.
         var newestGuess: [String: (opId: String, into: String?)] = [:]
         var writerRemoved: Set<String> = []
-        for r in removals {
+        var newestCover: [String: Int] = [:]
+        for (index, r) in removals.enumerated() {
             // An exact removal means its id only: once that id aliases onto
             // an original it removes nothing (the copy is not drawn; the
             // original stands).
@@ -1563,10 +1638,11 @@ struct ParagraphMembership {
                 guard survivor != pid else { continue }
                 joinsOf[pid, default: []].append((survivor, Deriver.visibleText(seen)))
                 if newestJoin[pid].map({ r.opId > $0.opId }) ?? true {
-                    newestJoin[pid] = Join(opId: r.opId, survivor: survivor, witnessText: seen)
+                    newestJoin[pid] = Join(opId: r.opId, survivor: survivor, witnessText: seen, removal: index)
                 }
             } else if Deriver.visibleText(seen) == visibles[k], !isSpent(k, witness: r.witness, removal: r.opId) {
                 result.plainlyRemoved.insert(pid)
+                if newestCover[pid].map({ r.opId > removals[$0].opId }) ?? true { newestCover[pid] = index }
                 if !r.guess {
                     writerRemoved.insert(pid)
                 } else if newestGuess[pid].map({ r.opId > $0.opId }) ?? true {
@@ -1677,6 +1753,11 @@ struct ParagraphMembership {
         for k in ids.indices {
             let pid = ids[k]
             let covered = result.plainlyRemoved.contains(pid) || result.joined[pid] != nil
+            if let join = result.joined[pid] {
+                result.heldOffBy[pid] = join.removal
+            } else if let index = newestCover[pid] {
+                result.heldOffBy[pid] = index
+            }
             if standing[k] && !covered {
                 result.members.insert(pid)
             } else if standing[k], result.joined[pid] == nil, !writerRemoved.contains(pid),

@@ -193,6 +193,82 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         }
     }
 
+    // MARK: - The order and membership (plan 2a Task 5b; review I3)
+
+    /// A joins "Rain." into the paragraph above, or deletes it, or moves
+    /// "Morning came." to the top, then flushes and autosaves: the companion
+    /// vouches the render's order and what it took out. B presses Edit
+    /// Anyway over that render; A's history reaches B only as far as A's
+    /// opening. No paragraph the render lacked shows on B, none it showed
+    /// leaves, in A's order, at every step: with no history, with the older
+    /// history merged, and once the Macs settle.
+    func test_editAnywayKeepsTheRendersOrderAndMembershipWhileItsLinesAreMissing() async throws {
+        let book = "It was late.\n\nRain.\n\nMorning came."
+        let seam = "It was late.".utf16.count
+        let shapes: [(String, (SyncMac) -> Void)] = [
+            ("join", { mac in
+                mac.edit([CommittedEdit(range: seam..<(seam + 2), replacement: "", act: .typing)],
+                         to: "It was late.Rain.\n\nMorning came.")
+            }),
+            ("deletion", { mac in
+                mac.doc.deleteParagraph(id: mac.page()[1].id)
+            }),
+            ("move", { mac in
+                let start = "It was late.\n\nRain.".utf16.count
+                mac.edit([CommittedEdit(range: start..<book.utf16.count, replacement: "", act: .cut(token: "up"))],
+                         to: "It was late.\n\nRain.")
+                mac.edit([CommittedEdit(range: 0..<0, replacement: "Morning came.\n\n", act: .paste(token: "up"))],
+                         to: "Morning came.\n\nIt was late.\n\nRain.")
+            })]
+        for (name, shape) in shapes {
+            if let rig { await rig.closeAll() }
+            let rig = try await SyncRig.book(book, prefix: "EditAnywayOrder-\(name)")
+            self.rig = rig
+            let (a, b) = (rig.macs[0], rig.macs[1])
+            await b.doc.close()
+            try await a.flush()
+            let older = TestTemp.root.appendingPathComponent("EditAnywayOrder-older-\(UUID().uuidString)")
+            try FileManager.default.copyItem(at: a.dir.appendingPathComponent(".maugham/ops"), to: older)
+            let before = a.page()
+            shape(a)
+            try await a.flush()
+            try await a.doc.performAutosave()
+            let rendered = a.page()
+            XCTAssertNotEqual(rendered.map(\.text), before.map(\.text), "premise (\(name)): A's page changed")
+            let order = try XCTUnwrap(try companion(a)?.order, "\(name): the companion vouches the order")
+            if name != "move" {
+                XCTAssertEqual(order.removed?.map(\.paragraphId), [before[1].id],
+                               "\(name): the companion names what the render took out")
+                XCTAssertEqual(order.removed?.first?.into, name == "join" ? before[0].id : nil)
+            }
+            let copy = try rig.reMintedCopy(of: a, device: b.device)
+            try FileManager.default.removeItem(at: b.dir)
+            try FileManager.default.moveItem(at: copy.dir, to: b.dir)
+            try await b.open(editingAnyway: true)
+            XCTAssertEqual(b.doc._opLogMirror.last { $0.kind == .bootstrap }?.vouchedOrder?.witness, order.witness,
+                           "\(name): the re-mint records the order")
+            func assertTheRender(_ step: String) {
+                XCTAssertEqual(b.page().map(\.text), rendered.map(\.text), "\(name), \(step): the render's page")
+                XCTAssertEqual(b.page().map(\.id), rendered.map(\.id), "\(name), \(step): under A's ids")
+            }
+            assertTheRender("no history")
+            for file in try FileManager.default.contentsOfDirectory(atPath: older.path) {
+                try FileManager.default.copyItem(
+                    at: older.appendingPathComponent(file),
+                    to: b.dir.appendingPathComponent(".maugham/ops").appendingPathComponent(file))
+            }
+            try await b.merge()
+            assertTheRender("A's opening merged, its \(name) missing")
+            XCTAssertEqual(b.doc.maughamNotes(), [], "\(name): nothing to say")
+            try await rig.settle()
+            for mac in [a, b] {
+                XCTAssertEqual(mac.page().map(\.text), rendered.map(\.text), "\(name), \(mac.device): settled")
+                XCTAssertEqual(mac.page().map(\.id), rendered.map(\.id), "\(name), \(mac.device): under A's ids")
+            }
+            XCTAssertEqual(rig.macs.flatMap(\.losses).map(\.text), [], "\(name): no loss")
+        }
+    }
+
     // MARK: - Words the witness never saw (the lead's rulings 2 and 5)
 
     /// Three Macs. P types "One. P." over "One." and flushes; A, never having
@@ -448,7 +524,12 @@ final class EditAnywayReusesIdsTests: XCTestCase {
         let bytes = try Data(contentsOf: a.url)
         let witnesses = ids.map { a.doc.latestChange[$0] }
         XCTAssertFalse(witnesses.contains(nil), "premise: every paragraph's latest line is known")
-        XCTAssertEqual(try companion(a), RenderIds(ids: ids, witnesses: witnesses, fingerprint: RenderIds.fingerprint(of: bytes)))
+        // Task 5b: the companion also carries the render's order, witnessed
+        // by the opening (the one line that arranged), and no removal.
+        let opening = try XCTUnwrap(a.doc.opLogSnapshot.first { $0.kind == .bootstrap })
+        XCTAssertEqual(try companion(a), RenderIds(ids: ids, witnesses: witnesses,
+                                                   order: Op.VouchedOrder(witness: opening.opId, device: opening.device),
+                                                   fingerprint: RenderIds.fingerprint(of: bytes)))
 
         a.type("Beta.", "Beta, typed.")
         a.doc.setFullText(a.doc.displayText + "\n\nDelta.")

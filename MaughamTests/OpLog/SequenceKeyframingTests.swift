@@ -153,15 +153,25 @@ final class SequenceKeyframingTests: XCTestCase {
                       "script must actually produce keyframed (nil) bursts")
         let full = fullCaptureTwin(of: keyframed)
 
-        // Full-log parity.
-        XCTAssertEqual(Deriver.derive(ops: keyframed), Deriver.derive(ops: full))
+        // Full-log parity. The order witness (`orderVouch`, plan 2a Task 5b)
+        // names the newest line carrying the order, and the twin stamps the
+        // order on lines the keyframed log leaves nil, so it is compared on
+        // its membership half only.
+        func parity(_ a: Deriver.DerivedState, _ b: Deriver.DerivedState) -> Bool {
+            var a = a, b = b
+            guard a.orderVouch?.removed?.map(\.paragraphId) == b.orderVouch?.removed?.map(\.paragraphId)
+            else { return false }
+            a.orderVouch = nil; b.orderVouch = nil
+            return a == b
+        }
+        XCTAssertTrue(parity(Deriver.derive(ops: keyframed), Deriver.derive(ops: full)))
 
         // Rewind parity at EVERY cursor (derive(ops:upTo:) folds the prefix).
         for op in keyframed {
             let cursor = RewindCursor.atOp(opId: op.opId, at: op.at)
-            XCTAssertEqual(
+            XCTAssertTrue(parity(
                 Deriver.derive(ops: keyframed, upTo: cursor),
-                Deriver.derive(ops: full, upTo: cursor),
+                Deriver.derive(ops: full, upTo: cursor)),
                 "state-at-cursor must be exact at op \(op.opId)")
         }
     }
