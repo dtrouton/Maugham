@@ -197,6 +197,8 @@ Whole-branch review of 2a (seams: Task 2 × Task 6 live homes vs cold homes; Tas
 
 ## Plan 2b — outline (to be re-derived after 2a is built)
 
+**Dropped on merit, 2026-12-17 (RULING-79): plan 2b is not built; nor is plan 3 (occurrences).**
+
 Each line names its source; contracts and signatures are written after 2a, against what 2a built.
 
 - **B1. Maugham's notes for the new records, and the Mac's answers.** `MaughamNote` replaces `paragraphId` with a `scope` (paragraph or chapter; survey problem 8) so every reader breaks and is fixed; kinds `absorbedVersion`, `orderCollision` (chapter), `guessedRemoval` (chapter). Mac verbs: Keep This for each; the absorbed version's second verb per Denver D1; Use The Other Order (an order line with `arrangedFrom` = the standing order); Restore for a guessed removal (`returnParagraph`, as itself, at its recorded place). To resolve rows, the quiet line, Show (a sheet listing both orders' first lines), the stale reason's words on `AnnotationRow`/Resolve (Denver D3). Design parts 2, 4, 6; RULING-73.

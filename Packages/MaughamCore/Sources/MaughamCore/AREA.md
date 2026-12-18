@@ -13,7 +13,7 @@ Read `Maugham/OpLog/AREA.md` → Rules ("Chain, identity and seals", "The load s
 - `OpKind.swift` — the closed set of op kinds; every permission and derivation switch is exhaustive over it.
 - `SynthesisSource.swift` — typed cause of a synthesised op (rewind, pending recovery, anchor splice…); snake_case on disk (tripwire 12).
 - `Deriver.swift` — ops → `DerivedState`; owns `appliesToManuscript`, the one which-ops-become-words classifier.
-- `ParagraphMembership.swift` — `Deriver`'s fold: members, order, unseen replaced versions, attachments' homes (`ParagraphHomes`), word-matcher guesses.
+- `ParagraphMembership.swift` — `Deriver`'s fold: members, order (placing by `arranged_from`), replaced and held versions, `ParagraphHomes`, guesses.
 - `ReMintPlan.swift` — each re-mint aligned onto the original ids, before the fold.
 - `Materializer.swift` — renders derived state back to anchored Markdown text.
 - `Bootstrap.swift` — a plain `.md`'s first open: its op log and `¶id` anchors; idempotent.
@@ -119,7 +119,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `AnnotationAggregation.swift` — the ops → annotations walk both surfaces read through, and a figure stream's fold for its anchors.
 - `AnnotationInverse.swift` — which compensating op undoes which annotation resolution.
 - `AnnotationOwnership.swift` — whose annotation it is, and who may edit, withdraw, reopen or dispose of it.
-- `MaughamNotes.swift` — Maugham's notes: worked out from `DerivedState.replaced`/`unmatchedCopies` and the stets, never written; not `Annotation`s.
+- `MaughamNotes.swift` — Maugham's notes: from `DerivedState`'s replaced, held and copied versions and stets; never written.
 - `SpanAnchor.swift` — a sub-paragraph anchor: quoted span, context and position hint.
 - `SpanAnchorResolver.swift` — stateless re-find of a span anchor in a paragraph's display text.
 - `SpanText.swift` — typography- and whitespace-insensitive canonical form for span matching.

@@ -775,16 +775,16 @@
  },
  {
   "claim_id": "M9-OL-053",
-  "scope": "Mac `Bootstrap` word matching at Edit Anyway",
+  "scope": "Mac `Bootstrap` at Edit Anyway, with and without a render companion naming the file",
   "kind": "POSTCONDITION",
-  "statement": "Edit Anyway over a screenplay matches by words as before plan 1, with or without a companion naming the file (M9-OL-060), and some copied lines may still raise \"may appear twice\".",
+  "statement": "Edit Anyway over a screenplay whose render companion names the file's exact bytes takes every paragraph's id from it, so the history joins every paragraph by id when it arrives: no \"may appear twice\". Without a companion naming the file (none written, stale, another version), it matches by words as before plan 1, and some copied lines may still raise \"may appear twice\".",
   "source": {
    "type": "PRODUCTION",
-   "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_withoutACompanionTheSameScreenplayMayAppearTwice, test_editAnywayMintsFreshIdsBesideACompanionThatNamesTheFile"
+   "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_editAnywayOverAScreenplayJoinsEveryParagraphById, test_withoutACompanionTheSameScreenplayMayAppearTwice, test_aCompanionThatDoesNotNameTheFileIsIgnoredWhole"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL — RULING-77 (in a screenplay, some lines raising \"may appear twice\" is acceptable for now; the real fix is to reduce the fuzzing)",
-  "reachability": "LIVE — every Edit Anyway until plan 2",
+  "reachability": "LIVE — every Edit Anyway on a chapter another Mac started",
   "evidence": {
    "property_test": null
   }
@@ -887,15 +887,15 @@
  },
  {
   "claim_id": "M9-OL-060",
-  "scope": "Mac `Document.load(editingAnyway:)` (`Document.editAnywayUsesTheCompanion`) → `Bootstrap.run` → Core `ReMintPlan` (a step-2 re-mint's reused anchor never applies its words)",
+  "scope": "Mac `Document.load(editingAnyway:)` → `RenderIds.matching` → `Bootstrap.run(suppliedIds:)` (a rule-5 bootstrap carrying `vouched` and `vouched_order`) → Core `VouchedWords` and `ParagraphMembership` (stand-ins)",
   "kind": "POSTCONDITION",
-  "statement": "Edit Anyway mints the opening's ids fresh even where a render companion names the file's exact bytes, so where the other Mac's history reaches this Mac missing the line that wrote a paragraph's newest words, the copy's words stay on the page beside the older ones, said by a \"may appear twice\" note, and nothing leaves the page; when the rest of the history arrives the copy joins the original by its words, once, under the original's id, with no note, on every Mac. The fold's rule for a reused anchor is unchanged: its words are never applied, whatever the original showed.",
+  "statement": "Edit Anyway, where a render companion names the file's exact bytes, opens the chapter under the companion's ids and vouches for each: its words, the order the render stood in, and each paragraph the render's fold had taken out (deleted, joined or guessed away). While the other Mac's history arrives in part, the fold reads each vouched word, order and removal where the line it stands in for sorts, so the page shows what the writer was looking at, never older words, and nothing leaves the page; when the rest arrives, nothing visible changes and every note keeps its id. Three named differences remain while lines are missing, each healing when they arrive and none losing words: a paragraph whose deleting line and the line that wrote its last words have both not arrived shows until they do; a paragraph brought back after a stood-in deletion is placed by the order standing until the deletion's line arrives; an older build's order lines are not vouched for.",
   "source": {
    "type": "PRODUCTION",
-   "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_aHistoryArrivingWithoutItsNewestLineLeavesTheCopysWordsOnThePage, test_editAnywayMintsFreshIdsBesideACompanionThatNamesTheFile; Packages/MaughamCore/Tests/MaughamCoreTests/ReMintAliasTests.swift: test_aReusedAnchorAheadOfTheArrivedHistoryIsNotApplied, test_aReusedAnchorNeverAppliesTheSnapshotsWords"
+   "ref": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_editAnywayOverAScreenplayJoinsEveryParagraphById, test_editAnywayKeepsTheRendersOrderAndMembershipWhileItsLinesAreMissing, test_aHistoryArrivingWithoutItsNewestLineLeavesTheCopysWordsOnThePage, test_wordsTheWitnessNeverSawAreToldBeforeItArrivesAndTheAnswerHolds; Packages/MaughamCore/Tests/MaughamCoreTests/VouchedOrderTests.swift: test_theOrderStandInShowsWhatTheWholeHistoryShows"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — the lead's ruling on the whole-branch review's I1 (2026-12-13): the fold rule first, the companion withdrawn from Edit Anyway if that rule changes a released log's page or loses words (it does: a released reused anchor's stale snapshot would replace newer words, silently); RULING-69",
+  "intent": "INTENTIONAL — RULING-71 and RULING-77; plan 2a Task 5 and 5b (the owner's ruling of 2026-12-14 on order and membership: ids only, no words); the three named differences accepted under RULING-79",
   "reachability": "LIVE across two Macs — Edit Anyway on a chapter another Mac started, its `.md` and companion delivered ahead of the newest version of that Mac's log file",
   "evidence": {
    "property_test": "ToldNotSilentPropertyTests.test_editAnywayWithCompanion_nothingLeavesThePage (historyArrivedWithoutItsNewestLine and companionIgnored asserted at every history; no word leaves B's page at the partial arrival)"
@@ -927,7 +927,7 @@
    "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/SpentRemovalFoldTests.swift: test_aRemovalAnUnseenEditStoodDownNeverCoversAgain, test_aRemovalWithNoUnseenEditCoversAsToday, test_aDeviceMissingTheUnseenEditDropsItUntilItArrives, test_aRestoreStillEndsTheRemovalAsBefore, test_aSpentGuessedRemovalKeepsItsCopyTold, test_aJoinIsUntouched; MaughamTests/OpLog/SpentRemovalSyncTests.swift: test_typingTheWordsBackNeverLetsTheDeletionTakeIt_eitherOrder, test_undoOfADeletionWhoseParagraphCameBackChangesNothing_eitherOrder_midAndLast, test_undoBeforeThePeersEditArrivesShowsWhatTheFoldShows_eitherSort, test_aPeersNewParagraphAtTheEndStillKeepsTheUndo; MaughamTests/OpLog/GuessedCopyMemoTests.swift: test_typingTheOriginalBackToTheWitnessedWordsKeepsBothAndTheNote_keptAndColdAgree"
   },
   "warrant": "HIGH",
-  "intent": "INTENTIONAL — the project owner's rulings (i) and (ii), 2026-12-14, amending RULING-68's wording (the amendment is owed as the next RULING number, Task 9)",
+  "intent": "INTENTIONAL — RULING-78 (the project owner's rulings (i) and (ii), 2026-12-14, amending RULING-68)",
   "reachability": "LIVE — two Macs on one book: one deletes a paragraph while the other, unaware, edits it, then types it back or ⌘Zs; or the deleter ⌘Zs after the merge brought it back",
   "evidence": {
    "property_test": "ToldNotSilentPropertyTests (green with the rule); SpentRemovalFoldTests derives every input order"
@@ -950,5 +950,101 @@
    "property_test": "EmptyingOverUnseenWordsTests derives every input order with both derives"
   },
   "fix_history": "Released through v0.51.2 (read at the tag: `noteReplaced` records no emptying change and `Document.removals` witnesses a removal by its own line when the burst changed the paragraph): the emptying overwrote the unseen words unrecorded, the removal covered (\"\" == \"\"), and the words were lost from every device with no note."
+ },
+ {
+  "claim_id": "M9-OL-064",
+  "scope": "MaughamCore `ParagraphMembership` (a join's `into`, `AbsorbedVersion`) and `MaughamNotes.derive` (the held note) ← Deriver.derive / deriveWithSequenceFallback; Mac To resolve and the paragraph row, the phone's From Maugham rows, MCP `list_annotations`/`get_annotation` (`MaughamNoteWire`)",
+  "kind": "POSTCONDITION",
+  "statement": "Where one device joins two paragraphs (Backspace at the start of the second) and another device, not having seen the join, edited the absorbed paragraph, the join wins on every device and cold: the absorbed paragraph does not come back. The other device's words are held and told: one \"changed on two devices\" note on the surviving paragraph per held version, holding those words (readable and copyable), Keep This only (nothing swaps them in), with an id of its own so Keep This stays settled. The safety net counts the words as told, not lost. A join over words its writer saw holds and tells nothing. The result does not depend on the order lines are handed in.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/JoinSplitFoldTests.swift: test_aJoinHoldsTheOtherDevicesUnseenEdit_inBothOrders; Packages/MaughamCore/Tests/MaughamCoreTests/HeldAndDeletedVersionNotesTests.swift: test_aJoinOverUnseenWordsTellsThemOnTheSurvivor, test_keepThisSettlesAHeldNote, test_aJoinOverSeenWordsTellsNothing; MaughamTests/OpLog/JoinSplitRecordTests.swift: test_aJoinOverTheOtherMacsUnseenEditTellsTheirWordsOnTheSurvivor_eitherOrder"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-75 (Denver, 2026-12-11) and RULING-79's floor (Denver, 2026-12-17)",
+  "reachability": "LIVE — two devices on one book: a Backspace-join on one while the other, unaware, edited the second paragraph",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests (no loss counted for held words)"
+  }
+ },
+ {
+  "claim_id": "M9-OL-065",
+  "scope": "MaughamCore `ParagraphHomes` (joins, splits, guessed successors) ← `AnnotationDeriver`, `SuggestionSplice.acceptTarget`; Mac `Document.liveHomes`; the phone's annotation views; MCP",
+  "kind": "POSTCONDITION",
+  "statement": "A note on a paragraph joined into another moves with its words to the surviving paragraph and reads Stale \"joined\"; a span note whose words a split carried to the new half follows them there and reads Stale \"split\", while a whole-paragraph note stays on the first half; a note on a paragraph the fallback guessed reads Stale \"guessed\", and a note on a paragraph the fallback left out goes to its likely successor. None is archived. An Accept follows the note's home and refuses, with its sentence, where the words it would replace are no longer one place. The Mac (live, before the line is written), the phone and MCP agree, cold and open.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/AttachmentHomesTests.swift: test_aJoinCarriesTheAbsorbedNotesToTheSurvivor_stale, test_aSpanNoteFollowsItsWordsToTheSplitHalf, test_aWholeParagraphNoteStaysOnTheFirstHalf, test_acceptTargetFollowsAJoin, test_aWholeParagraphSuggestionOnAJoinedParagraphIsRefused; MaughamTests/OpLog/JoinSplitRecordTests.swift: test_aJoinCarriesItsNoteToTheSurvivor_openOnBothMacsAndCold, test_aSplitCarriesASpanNoteToTheHalf_onBothMacs; MaughamTests/OpLog/FallbackGuessTests.swift: test_aFallbackThatLeavesAnIdOutAndPairsByLikenessMarksItsGuesses"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-13 (notes move with the text and are marked stale where the match is uncertain)",
+  "reachability": "LIVE — any join, split or fallback guess under a note, on one device or two",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-066",
+  "scope": "MaughamCore `ParagraphMembership` (order rule 5: a line's `arranged_from` base; `arranges`, `placesKeepingItsBase`, `withReturns`); Mac `Document` (every order line records the order its writer started from)",
+  "kind": "POSTCONDITION",
+  "statement": "An order line records the order its writer started from. A line that kept that order's relative order (it added, deleted, split or joined, but moved nothing) places only its new paragraphs and undoes no other device's move: a paragraph added on one Mac and a move made on the other, unseen, both stand, in either order, each new paragraph after the paragraph it was written after, wherever that moved. A return to its old place is a placement; a paste elsewhere is a move. Of two rearrangements made apart, the later stands, untold (RULING-79's accepted limit). A line with no record (older builds, the phone, every revert and rewind) arranges as before.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/ArrangementFoldTests.swift: test_anAdditionAgainstAMoveKeepsBoth_inBothOrders, test_aDeletionAgainstAMoveKeepsTheMove, test_aReturnToItsOldPlaceAgainstAPeersMoveIsAPlacement_inBothOrders, test_aLogWithNoArrangedFromDerivesAsBefore; MaughamTests/OpLog/ArrangementRecordTests.swift: test_aMoveAndTheOtherMacsUnseenAdditionBothStand_eitherOrder, test_twoMovesWhileApart_theNewerStands"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — plan 2a's D2 (an addition never undoes another device's move), built as the lead's ruling and left as built by Denver, 2026-12-14 (\"for now, I'd like to see in practice how this works\"); the untold second rearrangement by RULING-79",
+  "reachability": "LIVE — two Macs on one chapter: a move on one, an addition or deletion on the other, unseen",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-067",
+  "scope": "MaughamCore `ProjectManifest.currentSchemaVersion` (13) and `Op` order rule 5 fields (`removed[].into`, `removed[].guess`, `splits`, `guessed`, `arranged_from`, `vouched`, `vouched_order`); Mac `ToldSchemaGate`; the phone's own gate",
+  "kind": "POSTCONDITION",
+  "statement": "A book opened by this build is raised to schema 13 and its lines may carry the order rule 5 records; an older Mac or phone (schema 12) refuses the raised book rather than fold lines whose records it cannot read, so the Mac and the phone must be updated together (a paired release: v0.52.0 with phone-v0.20.0). A line with none of the new fields encodes byte-identical to schema 12's, and a schema-12 line decodes with every new field nil.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/Stores/ToldSchemaGateTests.swift: test_openingABookAtTwelveRaisesItToThirteen, test_anOlderBuildRefusesTheRaisedBook, test_thisBuildsNumberIsTheCurrentSchema; Packages/MaughamCore/Tests/MaughamCoreTests/OpRecordShapeTests.swift: test_aLineWithNoneOfTheNewFieldsEncodesByteIdenticalToToday, test_aSchemaTwelveLineDecodesWithEveryNewFieldNil; MaughamPhoneTests/PhoneReviewPassReadTests.swift: test_aManifestOneSchemaAheadIsRefusedByThePhonesOwnGate"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — plan 2a's D10 (schema 13 and the paired versions), the schema gate's rule since told-not-silent (RULING-73's phone split)",
+  "reachability": "LIVE — every book opened by this build",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M9-OL-068",
+  "scope": "MaughamCore `ParagraphMembership` (a replaced version whose paragraph the writer removed, `Cover.writerRemoved`) and `MaughamNotes` (`paragraphDeleted`); Mac `MaughamNoteRow.sinceLine`; the phone's `MaughamNotePresentation`; MCP `MaughamNoteWire`",
+  "kind": "POSTCONDITION",
+  "statement": "Where a writer typed in a paragraph over another device's unseen words (a replaced version is recorded) and then deleted the paragraph, the paragraph stays deleted and the other device's words stay told: the \"changed on two devices\" note stays open on the deleted paragraph's id, in To resolve, on the phone and over MCP, says \"This paragraph was deleted since.\", offers Keep This only, and Keep This settles it. The result is the same whether the typing and the deletion were one line or two. A paragraph removed by a join (M9-OL-064) or by a guess keeps no such record.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/HeldAndDeletedVersionNotesTests.swift: test_aReplacedVersionOutlivesItsParagraphsDeletion_oneLineOrTwo, test_aGuessedRemovalKeepsNoRecord; MaughamTests/OpLog/MaughamNoteAnswerTests.swift: test_aNoteOutlivesItsParagraphsDeletion; MaughamTests/OpLog/ResolveMaughamNotesTests.swift: test_aDeletedParagraphsNoteSaysItWasDeleted; MaughamPhoneTests: MaughamNotePresentationTests.test_aNoteWhoseParagraphWasDeletedSaysSo"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — Denver, 2026-12-17 (RULING-79, applied: a note outlives its paragraph's deletion)",
+  "reachability": "LIVE — two devices: one edits a paragraph; the other, unaware, types in it and deletes it",
+  "evidence": {
+   "property_test": "ToldNotSilentPropertyTests.test_sameParagraph_aReplacedVersionWhoseParagraphTheOtherMacRemoves (no loss, a note on both Macs)"
+  }
+ },
+ {
+  "claim_id": "M9-OL-069",
+  "scope": "Mac checkpoint restore / rewind (`.checkpointRestore` lines, no `arranged_from`, RULING-74) ← MaughamCore `ParagraphMembership` order branch",
+  "kind": "POSTCONDITION",
+  "statement": "A checkpoint restore (or rewind) that sets down an order replaces a move another device made unseen, and says nothing, when the restore's line sorts after the move's; where the move's line sorts later the move stands. No words move either way: every paragraph stays on the page.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "Packages/MaughamCore/Tests/MaughamCoreTests/ArrangementFoldTests.swift: test_aRevertLineArrangesAbsolutelyAndNeverCollides"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — Denver, 2026-12-14: \"file it as a known gap and leave it\"; RULING-79's accepted limits",
+  "reachability": "LIVE — a restore on one Mac while the other, unaware, moved a paragraph",
+  "evidence": {
+   "property_test": null
+  }
  }
 ]

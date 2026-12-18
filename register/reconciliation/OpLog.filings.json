@@ -425,9 +425,9 @@
   "outcome": "COMPLIES",
   "ruling": "RULING-77",
   "clause_that_reaches_it": "In a screenplay, some lines raising \"may appear twice\" is acceptable for now; the real fix is to reduce the fuzzing.",
-  "why_in_scope": "The claim is the case the ruling accepts: no companion, word matching, the note may appear.",
+  "why_in_scope": "With a companion the copy joins by id and the note does not appear; without one, the case the ruling accepts: word matching, the note may appear.",
   "intent_expressed_when": "contemporaneous — Denver, 2026-12-11",
-  "call_path": "DocumentStore.editAnyway → Bootstrap.run (fresh ids, with or without a companion) → word matching",
+  "call_path": "DocumentStore.editAnyway → Document.load(editingAnyway:) → RenderIds.matching (companion names the bytes → ids, else none) → Bootstrap.run → word matching where no id",
   "violation_or_enhancement": "neither — born with the milestone"
  },
  {
@@ -523,7 +523,7 @@
   "outcome": "COMPLIES",
   "ruling": "RULING-69",
   "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
-  "why_in_scope": "Edit Anyway mints fresh ids beside a companion, so a history arriving without its newest line leaves the copy's words on the page, told by a \"may appear twice\" note. WHY_IT_VIOLATED: the companion's ids made the copy a reused anchor, whose words the fold never applies.",
+  "why_in_scope": "Edit Anyway mints fresh ids beside a companion, so a history arriving without its newest line leaves the copy's words on the page, told by a \"may appear twice\" note. WHY_IT_VIOLATED: the companion's ids made the copy a reused anchor, whose words the fold never applies. As of plan 2a (Task 5, 5b) Edit Anyway reuses the companion's ids again, safely: each id's words, the order and the membership are vouched and read where their lines sort, so a partial history leaves nothing off the page.",
   "intent_expressed_when": "contemporaneous — RULING-69; found by the whole-branch review of plan 1 (I1), 2026-12-13",
   "call_path": "DocumentStore.editAnyway → Document.load(editingAnyway:) → RenderIds.matching → Bootstrap.run(suppliedIds:) → (history arrives) ReMintPlan reused anchor → ParagraphMembership.foldReMint",
   "violation_or_enhancement": "violation",
@@ -532,7 +532,7 @@
    "date": "2026-12-13",
    "authorised_by": "RULING-69; the lead's ruling of 2026-12-13 on the whole-branch review's I1 (the fallback, taken because the fold rule changes a released log's page)",
    "pinned_by": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_aHistoryArrivingWithoutItsNewestLineLeavesTheCopysWordsOnThePage + ToldNotSilentPropertyTests.test_editAnywayWithCompanion_nothingLeavesThePage (historyArrivedWithoutItsNewestLine)",
-   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiment, the switch on: B's page falls to \"One.\" and the net records \"One. More.\"; the generated shape loses words at the partial arrival in all 10 histories) and flipped VIOLATES→COMPLIES with it."
+   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiment, the switch on: B's page falls to \"One.\" and the net records \"One. More.\"; the generated shape loses words at the partial arrival in all 10 histories) and flipped VIOLATES→COMPLIES with it. Plan 2a (2026-12-14/17) replaced the fallback with vouched ids (Tasks 5, 5b; pinned by EditAnywayReusesIdsTests and VouchedOrderTests' invariant)."
   }
  },
  {
@@ -555,8 +555,8 @@
  {
   "claim_id": "M9-OL-062",
   "outcome": "COMPLIES",
-  "ruling": "RULING-68",
-  "clause_that_reaches_it": "A deletion takes a paragraph only when it saw the paragraph's latest words.",
+  "ruling": "RULING-78",
+  "clause_that_reaches_it": "A deletion that stood down because another device's change it had not seen gave the paragraph other words is spent: it never takes that paragraph again",
   "why_in_scope": "The deletion never saw the words that stood it down. As of the fix it is spent (the owner's amendment, 2026-12-14): typing the words back or ⌘Z never lets it take the paragraph, the screen equals the log read cold on both Macs, and the deleter's ⌘Z after the merge changes nothing. WHY_IT_VIOLATED: rule 3 compared only the witness's words with the latest, so a paragraph typed back to them was covered again.",
   "intent_expressed_when": "contemporaneous — RULING-68 (2026-12-03) and its amendment, 2026-12-14",
   "call_path": "B edits unseen while A deletes → both merge (RULING-68 keeps it) → B types the words back or ⌘Zs → Deriver.derive (ParagraphMembership rule 3) covered again → A's merge drops it; B's reopen drops it",
@@ -564,7 +564,7 @@
   "fix": {
    "commit": "ea392ebb",
    "date": "2026-12-17",
-   "authorised_by": "the project owner's rulings (i) and (ii), 2026-12-14, relayed by the lead (amends RULING-68; the amendment is owed as the next RULING number, Task 9)",
+   "authorised_by": "RULING-78 (the project owner's rulings (i) and (ii), 2026-12-14, amending RULING-68)",
    "pinned_by": "SpentRemovalFoldTests (core, every input order) + SpentRemovalSyncTests + GuessedCopyMemoTests.test_typingTheOriginalBackToTheWitnessedWordsKeepsBothAndTheNote_keptAndColdAgree",
    "note": "New claim, filed VIOLATES against the code before the fix (reproduced by reading at v0.51.2; the pins failed before it: B's page kept Beta while its log read cold without it, and an end-append merge kept the undo) and flipped VIOLATES→COMPLIES with it."
   }
@@ -674,5 +674,72 @@
     ]
    }
   }
+ },
+ {
+  "claim_id": "M9-OL-064",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-75",
+  "clause_that_reaches_it": "the join wins: the absorbed paragraph does not come back, and the other device's version is held in a 'changed on two devices' note on the surviving paragraph, to use or discard",
+  "why_in_scope": "The join is recorded and wins; the unseen edit's words are held and shown on the survivor in the existing note shape (read and copied to use; Keep This to discard).",
+  "intent_expressed_when": "contemporaneous — RULING-75 (2026-12-11); the note's surface by RULING-79 (2026-12-17)",
+  "call_path": "Backspace at a paragraph's start → Document door (`absorbed`) → PendingBuffer join → burst `removed[].into` → ParagraphMembership (join holds; AbsorbedVersion) → MaughamNotes.derive (held note on the survivor)",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-065",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-13",
+  "clause_that_reaches_it": "its annotations MOVE WITH THE TEXT and are marked STALE. They are never silently detached or archived.",
+  "why_in_scope": "A join, a split and a fallback guess each move a note to where its words went and mark it Stale, by reason; nothing is archived.",
+  "intent_expressed_when": "contemporaneous — RULING-13; built 2026-12-14 (plan 2a Tasks 2, 3, 6)",
+  "call_path": "join/split/guess recorded on the line → ParagraphMembership → ParagraphHomes → AnnotationDeriver (home, staleReason) / SuggestionSplice.acceptTarget",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-066",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "words another person or another device wrote are never lost silently … Above that floor Maugham adds no rules for … two devices rearranging a chapter at the same moment",
+  "why_in_scope": "No words move in any arrangement case; an addition or deletion no longer undoes a move, and a second rearrangement standing over the first is an accepted limit, untold.",
+  "intent_expressed_when": "contemporaneous — plan 2a Task 4 (2026-12-14); RULING-79 (2026-12-17)",
+  "call_path": "Document burst (`arrangedFrom` = orderTakenIn) → ParagraphMembership.fold order branch → arranges / placements → resolveOrder",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-067",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "words another person or another device wrote are never lost silently",
+  "why_in_scope": "An older build reading rule-5 records it cannot understand could undo a join or a placement silently; the gate refuses the raised book instead, so the paired release keeps the floor.",
+  "intent_expressed_when": "contemporaneous — plan 2a Task 1 (2026-12-13)",
+  "call_path": "Document.load → ToldSchemaGate raise → manifest schema 13; older build → refuses",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-068",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "words another person or another device wrote are never lost silently: they are on the page, or Maugham tells the writer where they are",
+  "why_in_scope": "The other device's words left the page by the writer's deletion of a paragraph that held them unseen; the note keeps them told. WHY_IT_VIOLATED (before close-out piece B): the record of a paragraph no longer on the page was dropped, so the words were in History only.",
+  "intent_expressed_when": "contemporaneous — Denver, 2026-12-17",
+  "call_path": "typing over unseen words → noteReplaced → the writer's removal → ParagraphMembership result (record kept for a writer-removed paragraph) → MaughamNotes.derive (paragraphDeleted)",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "938848753",
+   "date": "2026-12-17",
+   "authorised_by": "Denver, 2026-12-17 (RULING-79, applied)",
+   "pinned_by": "HeldAndDeletedVersionNotesTests + MaughamNoteAnswerTests.test_aNoteOutlivesItsParagraphsDeletion + ResolveMaughamNotesTests.test_aDeletedParagraphsNoteSaysItWasDeleted + MaughamNotePresentationTests.test_aNoteWhoseParagraphWasDeletedSaysSo",
+   "note": "Filed with its fix; the strict expected failure in ToldNotSilentPropertyTests that pinned the old silence was removed with it."
+  }
+ },
+ {
+  "claim_id": "M9-OL-069",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "Above that floor Maugham adds no rules for three-device orderings, clock skew or two devices rearranging a chapter at the same moment",
+  "why_in_scope": "An order replaced, with no words lost, is above the floor; the owner filed it as a known gap.",
+  "intent_expressed_when": "contemporaneous — Denver, 2026-12-14 and 2026-12-17",
+  "call_path": "checkpoint restore → `.checkpointRestore` line with a sequence → ParagraphMembership arranges absolutely",
+  "violation_or_enhancement": "neither — born with the milestone"
  }
 ]

@@ -60,12 +60,13 @@ import Foundation
 ///   so nothing else could judge it. A deletion whose OWN line witnesses it
 ///   (the line empties the paragraph and removes it) is not this case: it
 ///   stands in with the line that wrote the words the line's change replaced
-///   (`Op.VouchedRemoval.standInWitness`). Apart from it and D2, D3 below,
+///   (`Op.VouchedRemoval.standInWitness`). Apart from it and D3 below,
 ///   partial + stand-in equals the whole (`VouchedOrderTests`' invariant
 ///   asserts exactly this).
 /// - *D2, the order line's own arrangement*: the stand-in arranges with no
 ///   base (the page does not move when the line arrives). A later line keeps
-///   or places against the stand-in as against the line.
+///   or places against the stand-in as against the line. Since order
+///   collisions were removed this shows nowhere: not a difference.
 /// - *D3, where a return lands*: a stand-in removal has no base, so a later
 ///   line bringing that paragraph back places it by the standing
 ///   arrangement, until the line arrives (placement only; it heals).
