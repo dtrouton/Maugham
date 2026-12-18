@@ -1364,12 +1364,45 @@ struct ParagraphMembership {
 
     private func orderVouch(_ cover: Cover) -> Op.VouchedOrder? {
         guard let witness = arrangementIds.last, let device = arrangementDevices.last else { return nil }
+        // Each paragraph's changing lines (by root; indices into `sortedOps`,
+        // ascending, so by opId), built once and only when a held removal
+        // its own line witnesses asks (measurements item 3: a walk of the
+        // whole log per such removal made a derive quadratic).
+        var changedAt: [String: [Int]]?
+        func changingLines() -> [String: [Int]] {
+            if let changedAt { return changedAt }
+            var built: [String: [Int]] = [:]
+            for (i, op) in sortedOps.enumerated() where applies[i] {
+                var seen: Set<String> = []
+                for c in op.changes {
+                    let r = original(c.paragraphId)
+                    if seen.insert(r).inserted { built[r, default: []].append(i) }
+                }
+            }
+            changedAt = built
+            return built
+        }
         let removed = cover.heldOffBy.sorted { $0.key < $1.key }.map { pid, index -> Op.VouchedRemoval in
             let r = removals[index]
             var witness = r.witness
             if let line = line(r.opId) {
-                witness = Op.VouchedRemoval.standInWitness(witness, line: line, paragraph: pid, ops: sortedOps,
-                                                      applies: { applies[$0] }, root: original)
+                witness = Op.VouchedRemoval.standInWitness(witness, line: line, paragraph: pid, root: original) {
+                    // The forward walk's answer: the first line of the
+                    // highest opId below the removal's line that changes it.
+                    let list = changingLines()[pid] ?? []
+                    var lo = 0, hi = list.count
+                    while lo < hi {
+                        let mid = (lo + hi) / 2
+                        if sortedOps[list[mid]].opId < line.opId { lo = mid + 1 } else { hi = mid }
+                    }
+                    guard lo > 0 else { return nil }
+                    var at = lo - 1
+                    let top = sortedOps[list[at]].opId
+                    while at > 0, sortedOps[list[at - 1]].opId == top { at -= 1 }
+                    let op = sortedOps[list[at]]
+                    guard let c = op.changes.last(where: { original($0.paragraphId) == pid }) else { return nil }
+                    return (op.opId, c.next)
+                }
             }
             return Op.VouchedRemoval(paragraph: pid, line: r.opId, witness: witness,
                                      into: r.into.map(original), guess: r.guess)

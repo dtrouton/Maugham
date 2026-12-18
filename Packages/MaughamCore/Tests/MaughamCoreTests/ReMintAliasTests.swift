@@ -1222,6 +1222,82 @@ final class ReMintAliasTests: XCTestCase {
     /// Returns that write an order, 500 witnessed removals, a 50-paragraph
     /// re-mint (45 copied, 5 new) and typing under its aliases.
     /// `op` at rule 5, recording that its order was arranged from `base`.
+    /// **The order vouch costs no walk per deletion** (measurements item 3):
+    /// a derive's `orderVouch` stands each deletion its own line witnesses in
+    /// with the line that wrote the words it emptied, and once walked the
+    /// whole log per such deletion (16.9 s at 100k lines in Release). A
+    /// 20,000-line arranged log with about 1,000 such deletions derives
+    /// within 3× of the same log with plain deletions witnessed by the line
+    /// that wrote the words (no stand-in to find), best of 5 interleaved;
+    /// and every stand-in
+    /// is the one the walk finds.
+    func test_ownWitnessedDeletionsCostNoWalkPerDeletion() {
+        let own = ownDeletionLog(ownWitnessed: true), earlier = ownDeletionLog(ownWitnessed: false)
+        let got = Deriver.deriveWithSequenceFallback(ops: own)
+        XCTAssertEqual(got.sequence, Deriver.deriveWithSequenceFallback(ops: earlier).sequence, "premise: one page")
+        let removed = got.orderVouch?.removed ?? []
+        let stoodIn = removed.filter { $0.witness != $0.line }
+        XCTAssertGreaterThan(stoodIn.count, 900, "premise: ~1,000 deletions stood in by an earlier line")
+        let byId = Dictionary(own.map { ($0.opId, $0) }, uniquingKeysWith: { a, _ in a })
+        for r in removed.enumerated().filter({ $0.offset % 25 == 0 }).map(\.element) {
+            let line = byId[r.line]!
+            XCTAssertEqual(r.witness, Op.VouchedRemoval.standInWitness(line.opId, line: line, paragraph: r.paragraphId,
+                                                                      ops: own, root: { $0 }),
+                           "the walk's stand-in, \(r.paragraphId)")
+        }
+        let clock = ContinuousClock()
+        func seconds(_ d: Duration) -> Double {
+            Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
+        }
+        var base = Double.infinity, current = Double.infinity
+        for _ in 0..<5 {
+            base = min(base, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: earlier) }))
+            current = min(current, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: own) }))
+        }
+        XCTAssertLessThanOrEqual(current / base, 3.0,
+            "own-witnessed deletions: derive took \(current) s against \(base) s without stand-ins (best of 5)")
+    }
+
+    /// 20,000 arranged lines over a 500-paragraph chapter: typing, an
+    /// addition every 16th line and a deletion every 19th (about 1,050), each
+    /// deletion emptying the paragraph over the words standing (its change's
+    /// `prior`) and witnessed by its own line or, for the baseline, a plain
+    /// deletion witnessed by the line that wrote those words.
+    private func ownDeletionLog(ownWitnessed: Bool) -> [Op] {
+        var rng = MembershipRNG(seed: 0x00d0_0001)
+        var order = (0..<500).map(pid)
+        var latest: [String: Int] = [:]
+        var text: [String: String] = [:]
+        for id in order { latest[id] = 1; text[id] = prose(&rng) }
+        var next = 500
+        var ops = [recording(line(1, .bootstrap, changes: order.map { ($0, text[$0]!) }, seq: order, created: order),
+                             from: [])]
+        for n in 2...20_000 {
+            if n % 19 == 0, order.count > 50 {
+                let before = order
+                let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                ops.append(Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+                              device: "mac-a", session: "s", kind: .typingBurst,
+                              changes: ownWitnessed ? [Op.ParagraphChange(paragraphId: id, prior: text[id]!, next: "")] : [],
+                              sequence: order,
+                              removed: [Op.Removal(paragraphId: id, witness: ownWitnessed ? u(n) : u(latest[id]!))],
+                              orderRule: Op.currentOrderRule, arrangedFrom: before))
+                latest[id] = nil
+            } else if n % 16 == 0 {
+                let before = order
+                let id = pid(next); next += 1
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                text[id] = prose(&rng); latest[id] = n
+                ops.append(recording(line(n, changes: [(id, text[id]!)], seq: order, created: [id]), from: before))
+            } else {
+                let id = order.randomElement(using: &rng)!
+                text[id] = typed(text[id]!, n, &rng); latest[id] = n
+                ops.append(line(n, changes: [(id, text[id]!)]))
+            }
+        }
+        return ops
+    }
+
     private func recording(_ op: Op, from base: [String]) -> Op {
         Op(opId: op.opId, docId: op.docId, at: op.at, device: op.device, session: op.session, kind: op.kind,
            changes: op.changes, sequence: op.sequence, removed: op.removed, orderRule: Op.currentOrderRule,

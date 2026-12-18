@@ -327,15 +327,32 @@ extension Op.VouchedRemoval {
         _ witness: String, line: Op, paragraph pid: String, ops: [Op],
         applies: (Int) -> Bool = { _ in true }, root: (String) -> String
     ) -> String {
+        standInWitness(witness, line: line, paragraph: pid, root: root) {
+            var best: (opId: String, next: String)?
+            for (i, op) in ops.enumerated() where op.opId < line.opId && applies(i) {
+                guard best.map({ op.opId > $0.opId }) ?? true,
+                      let c = op.changes.last(where: { root($0.paragraphId) == pid }) else { continue }
+                best = (op.opId, c.next)
+            }
+            return best
+        }
+    }
+
+    /// The same answer, with the paragraph's latest change before `line`
+    /// (the lowest-indexed line of the highest opId below `line.opId` that
+    /// changes it, and that change's `next`) found by `latestBefore`, asked
+    /// only for a removal its own line witnesses over a recorded prior: the
+    /// fold answers it from an index it builds once (`ParagraphMembership`),
+    /// so a derive never walks the log once per removal.
+    public static func standInWitness(
+        _ witness: String, line: Op, paragraph pid: String, root: (String) -> String,
+        latestBefore: () -> (opId: String, next: String)?
+    ) -> String {
         guard witness == line.opId,
               let prior = line.changes.last(where: { root($0.paragraphId) == pid })?.prior else { return witness }
-        var best: (opId: String, next: String)?
-        for (i, op) in ops.enumerated() where op.opId < line.opId && applies(i) {
-            guard best.map({ op.opId > $0.opId }) ?? true,
-                  let c = op.changes.last(where: { root($0.paragraphId) == pid }) else { continue }
-            best = (op.opId, c.next)
+        guard let best = latestBefore(), Deriver.visibleText(best.next) == Deriver.visibleText(prior) else {
+            return witness
         }
-        guard let best, Deriver.visibleText(best.next) == Deriver.visibleText(prior) else { return witness }
         return best.opId
     }
 }
