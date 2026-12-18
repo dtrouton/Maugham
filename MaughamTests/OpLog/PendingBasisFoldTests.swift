@@ -195,35 +195,44 @@ final class PendingBasisFoldTests: XCTestCase {
             "a clean close leaves no pending file")
     }
 
-    /// A current, clean mirror the load read but did not fold (its order equals
-    /// the derived one) is this instance's too: a close with no typing clears it.
-    func test_aCleanCloseClearsAMirrorTheLoadReadAndDidNotFold() async throws {
-        let (project, url) = try makeTestProject(prefix: "PBF", initialMd: "Alpha.\n\nBravo.")
-        let docId: String
-        let ids: [String]
-        do {
-            let doc = try await Document.load(
-                url: url, device: "m", session: "s1", presenter: nil)
-            docId = doc.docId
-            ids = doc.sequence
-            await doc.close()
-        }
-        let newest = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
-        let pendingURL = pendingFileURL(project: project, docId: docId, device: "m")
-        do {
-            let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
-            pb.setSequence(ids, basis: newest)
-            try await pb.flushToDisk()
-        }
+    /// **A file the load read and folded nothing from is spent by the load**
+    /// (fix round 2, M3; this test's premise once was a mirror the load left
+    /// for the close to clear). Current (its order equals the derived one) or
+    /// stale (a peer's line arrived after it), the load clears it, so no
+    /// close or later load meets it again against a log it saw less of.
+    func test_aMirrorTheLoadReadAndDidNotFold_isClearedByTheLoad_currentOrStale() async throws {
+        for stale in [false, true] {
+            let (project, url) = try makeTestProject(prefix: "PBF", initialMd: "Alpha.\n\nBravo.")
+            let docId: String
+            let ids: [String]
+            do {
+                let doc = try await Document.load(
+                    url: url, device: "m", session: "s1", presenter: nil)
+                docId = doc.docId
+                ids = doc.sequence
+                await doc.close()
+            }
+            let pendingURL = pendingFileURL(project: project, docId: docId, device: "m")
+            do {
+                let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
+                pb.setSequence(ids, stampedFrom: try await .takenIn(project: project, docId: docId))
+                try await pb.flushToDisk()
+            }
+            if stale {
+                let peerOp = """
+                {"op_id":"\(ULID.generate())","doc_id":"\(docId)","at":"2027-01-01T00:00:00.000Z","device":"peer","session":"p","kind":"typing_burst","changes":[{"paragraph_id":"\(ids[1])","prior":"Bravo.","next":"Bravo, by the peer."}]}
+                """
+                try (peerOp + "\n").data(using: .utf8)!.write(to: project
+                    .appendingPathComponent(".maugham/ops").appendingPathComponent("\(docId).peerdev.jsonl"))
+            }
 
-        let reopened = try await Document.load(
-            url: url, device: "m", session: "s2", presenter: nil)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: pendingURL.path),
-            "premise: the load read the mirror and did not fold or clear it")
-        await reopened.close()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: pendingURL.path),
-            "a clean close clears the mirror its own load read")
+            let reopened = try await Document.load(
+                url: url, device: "m", session: "s2", presenter: nil)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: pendingURL.path),
+                "stale: \(stale) — the load spent the file it read")
+            XCTAssertEqual(reopened.sequence, ids, "stale: \(stale) — and asserted nothing")
+            await reopened.close()
+        }
     }
 
     // MARK: - (b) peer delete while closed → not reverted by a stale pending file
@@ -244,14 +253,13 @@ final class PendingBasisFoldTests: XCTestCase {
             XCTAssertEqual(ids.count, 3)
             await doc.close()
         }
-        let bootstrapOpId = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
 
         // Plant a stale local pending mirror asserting the FULL pre-delete order,
         // stamped against the bootstrap (the newest op the local device had seen).
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
-            pb.setSequence(ids, basis: bootstrapOpId)
+            pb.setSequence(ids, stampedFrom: stamp)
             try await pb.flushToDisk()
         }
 
@@ -298,8 +306,7 @@ final class PendingBasisFoldTests: XCTestCase {
             ids = doc.sequence
             await doc.close()
         }
-        let bootstrapOpId = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
 
         // A PEER reorders to [charlie, bravo, alpha] while we were closed.
         let peerOpId = ULID.generate()
@@ -317,7 +324,7 @@ final class PendingBasisFoldTests: XCTestCase {
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
             pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha crashed-edit.")
-            pb.setSequence(ids, basis: bootstrapOpId)
+            pb.setSequence(ids, stampedFrom: stamp)
             try await pb.flushToDisk()
         }
 
@@ -356,15 +363,14 @@ final class PendingBasisFoldTests: XCTestCase {
             ids = doc.sequence
             await doc.close()
         }
-        let bootstrapOpId = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
 
         // No peer op — the local pending order is CURRENT (basis == newest op).
         let reordered = [ids[2], ids[0], ids[1]]
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
             pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha crashed-edit.")
-            pb.setSequence(reordered, basis: bootstrapOpId)
+            pb.setSequence(reordered, stampedFrom: stamp)
             try await pb.flushToDisk()
         }
 

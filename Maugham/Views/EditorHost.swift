@@ -956,6 +956,11 @@ struct EditorHost: View {
                     doc.recordCursorAt(offset)
                 },
                 onPostEditCursor: { doc.recordPostEditCursor($0) },
+                // The identity door (recorded, not guessed): each committed
+                // edit, and the facts beside it, for the next setFullText.
+                onCommittedEdit: { doc.recordCommittedEdit($0, from: $1) },
+                onEditIdentityNote: { doc.noteEditIdentity($0, from: $1) },
+                editIdentityDocument: ObjectIdentifier(doc),
                 onElementChanged: onElementChanged,
                 // The metrics edge (350 ms after typing stops, and on
                 // attach) is the open document's settle: the reference index
@@ -1443,6 +1448,8 @@ struct EditorHost: View {
             return "The passage it would replace is no longer in the paragraph, so applying it could put the replacement in the wrong place. The suggestion stays open — ask Claude for a fresh one against the current text."
         case .suggestionChangedSinceApplied:
             return SuggestionSplice.changedSinceAppliedSentence
+        case .suggestionParagraphReshaped(let why):
+            return SuggestionSplice.reshapedSentence(why)
         case .paragraphChangedDuringThePress:
             // The card asks the stale confirm for this one instead
             // (`acceptFromCardAgain`); never reached from the card.

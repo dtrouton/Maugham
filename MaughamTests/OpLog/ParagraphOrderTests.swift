@@ -1329,10 +1329,9 @@ final class ParagraphOrderTests: XCTestCase {
         b.type("Beta.", "Beta.\n\nPeer new.")
         try await b.flush()
         let onDisk = try await OpLogStore(projectURL: a.dir).load(docId: docId)
-        let newest = try XCTUnwrap(onDisk.map(\.opId).max())
         let pending = PendingBuffer(projectURL: a.dir, docId: docId, device: "mac-a")
         pending.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha typed.")
-        pending.setSequence(ids, basis: newest)
+        pending.setSequence(ids, stampedFrom: .takenIn(onDisk))
         try await pending.flushToDisk()
         try await a.open()
         XCTAssertNil(
@@ -1348,7 +1347,7 @@ final class ParagraphOrderTests: XCTestCase {
     func test_aCrashDuringTheMergeKeepsANewParagraphTypedBeforeIt() async throws {
         let (a, b) = try await twoMacs("Alpha.\n\nBeta.")
         a.type("Alpha.", "Alpha.\n\nMine new.")
-        a.doc.pending.setSequence(a.doc.sequence, basis: a.doc.currentFoldBasis)
+        a.doc.pending.setSequence(a.doc.sequence, stampedFrom: a.doc.pendingStamp)
         try await a.doc.pending.flushToDisk()
         b.type("Beta.", "Beta typed.")
         try await b.flush()
@@ -1382,7 +1381,7 @@ final class ParagraphOrderTests: XCTestCase {
                         "premise: the buffered mint carries a prior")
         let beta = try XCTUnwrap(a.doc.sequence.first { a.doc.paragraphs[$0] == "Beta." })
         _ = a.doc.insertParagraph(after: beta, text: "Untouched new.")
-        a.doc.pending.setSequence(a.doc.sequence, basis: a.doc.currentFoldBasis)
+        a.doc.pending.setSequence(a.doc.sequence, stampedFrom: a.doc.pendingStamp)
         try await a.doc.pending.flushToDisk()
         // The crash: the folder as it is now; B's line reaches it before the relaunch.
         let dir = TestTemp.root.appendingPathComponent("ParagraphOrderCrash-\(UUID().uuidString)")
@@ -1674,7 +1673,7 @@ final class ParagraphOrderTests: XCTestCase {
         try await b.open()
         macs = [b]
         b.type("Alpha.", "Alpha typed on B.")
-        b.doc.pending.setSequence(b.doc.sequence, basis: b.doc.currentFoldBasis)
+        b.doc.pending.setSequence(b.doc.sequence, stampedFrom: b.doc.pendingStamp)
         try await b.doc.pending.flushToDisk()
         let next = try crashed(b)
         try a.send(to: next)
@@ -1696,10 +1695,10 @@ final class ParagraphOrderTests: XCTestCase {
         try await b.open()
         macs = [b]
         b.type("Gamma.", "Gamma.\n\nB new.")
-        let basis = b.doc.currentFoldBasis
+        let stamp = b.doc.pendingStamp
         try await b.flush()
         b.type("B new.", "B new, more.")
-        b.doc.pending.setSequence(b.doc.sequence, basis: basis)
+        b.doc.pending.setSequence(b.doc.sequence, stampedFrom: stamp)
         try await b.doc.pending.flushToDisk()
         let next = try crashed(b)
         try a.send(to: next)
@@ -1926,7 +1925,7 @@ final class ParagraphOrderTests: XCTestCase {
         do {
             let (a, _) = try await twoMacs("Alpha.\n\nBeta.")
             a.type("Alpha.", "Alpha typed.\n\nNew after a crash.")
-            a.doc.pending.setSequence(a.doc.sequence, basis: a.doc.currentFoldBasis)
+            a.doc.pending.setSequence(a.doc.sequence, stampedFrom: a.doc.pendingStamp)
             try await a.doc.pending.flushToDisk()
             let next = try crashed(a)
             try await next.open()
@@ -1939,10 +1938,10 @@ final class ParagraphOrderTests: XCTestCase {
         do {
             let (a, _) = try await twoMacs("Alpha.\n\nBeta.")
             a.type("Beta.", "Beta.\n\nMine new.")
-            let basis = a.doc.currentFoldBasis
+            let stamp = a.doc.pendingStamp
             try await a.flush()
             a.type("Mine new.", "Mine new, typed on.\n\nAnother.")
-            a.doc.pending.setSequence(a.doc.sequence, basis: basis)
+            a.doc.pending.setSequence(a.doc.sequence, stampedFrom: stamp)
             try await a.doc.pending.flushToDisk()
             let next = try crashed(a)
             try await next.open()
@@ -1958,7 +1957,7 @@ final class ParagraphOrderTests: XCTestCase {
             try await b.open()
             macs.append(b)
             b.type("Alpha.", "Alpha typed on B.")
-            b.doc.pending.setSequence(b.doc.sequence, basis: b.doc.currentFoldBasis)
+            b.doc.pending.setSequence(b.doc.sequence, stampedFrom: b.doc.pendingStamp)
             try await b.doc.pending.flushToDisk()
             let next = try crashed(b)
             try a.send(to: next)

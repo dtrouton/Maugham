@@ -111,7 +111,8 @@ struct MaughamNotePresentation: Equatable {
             showsKeepBoth: false, bodySentence: nil,
             answeredSentence: open ? nil : MaughamNotes.keptResponse,
             macOnlySentence: open && onThePage ? macOnlyText : nil,
-            changedSinceSentence: open && !onThePage ? MaughamNotes.changedSinceLine : nil,
+            changedSinceSentence: open && !onThePage
+                ? (note.paragraphDeleted ? MaughamNotes.deletedSinceLine : MaughamNotes.changedSinceLine) : nil,
             rowAccessibilityLabel: "\(rowTitleText). \(subtitle)")
     }
 }

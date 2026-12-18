@@ -477,7 +477,7 @@ extension ProjectStore {
                 DocumentClass.resolve(docId: docId, facts: facts)
             })
         let notes = AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: derived.paragraphs, aliases: derived.aliases,
+            ops: ops, paragraphs: derived.paragraphs, homes: derived.homes,
             amendments: amendments)
         // Maugham's notes off the same derive and the same amendments — a
         // Keep This the open document would set aside is set aside here too.

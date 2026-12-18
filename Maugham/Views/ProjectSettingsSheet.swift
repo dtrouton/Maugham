@@ -172,6 +172,7 @@ struct ProjectSettingsSheet: View {
                     peopleSection(peopleAndDevices)
                 }
                 reviewPassesSection()
+                advancedSection()
             }
             .formStyle(.grouped)
             // **The consequence, before the act** (fix round 1, Important 3a).
@@ -1099,6 +1100,35 @@ struct ProjectSettingsSheet: View {
             onDescribeFirstReader()
             dismiss()
         }
+    }
+
+    // MARK: - Advanced (recorded, not guessed, plan 1)
+
+    /// **How often this Mac guessed which paragraph was which** from the words
+    /// (`IdentityFallbackCounter`): the total, then each reason's count.
+    /// Read-only; counts, never words.
+    @ViewBuilder
+    private func advancedSection() -> some View {
+        if let counter = store.documentStore?.identityFallbacks {
+            let lines = Self.identityFallbackLines(counter.counts)
+            Section("Advanced") {
+                Text(lines.total)
+                ForEach(lines.reasons, id: \.self) { line in
+                    Text(line).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// The Advanced section's words: "Identity fallbacks: N", then
+    /// "<reason>: n" for each reason counted, in `IdentityFallback.Reason`'s
+    /// order and then any reason a newer build wrote, by name.
+    static func identityFallbackLines(_ counts: [String: Int]) -> (total: String, reasons: [String]) {
+        let known = IdentityFallback.Reason.allCases.map(\.rawValue)
+        let order = known.filter { counts[$0] != nil }
+            + counts.keys.filter { !known.contains($0) }.sorted()
+        return ("Identity fallbacks: \(counts.values.reduce(0, +))",
+                order.map { "\($0): \(counts[$0] ?? 0)" })
     }
 
     // MARK: - Review Passes (M3 P1 Task 9)

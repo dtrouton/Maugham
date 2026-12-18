@@ -29,6 +29,12 @@ public enum BuildVariant: Equatable {
     /// the dev build pastes into the stable one as cells.
     public static let figureCellsPasteboardType = "com.maugham.Maugham.figure-cells"
 
+    /// **A cut's one-use marker** (recorded, not guessed, plan 1 Task 4): a
+    /// random token the manuscript editor writes beside a cut's text, so
+    /// the paste that brings it back moves the paragraph rather than copying
+    /// it. Never words.
+    public static let cutMarkerPasteboardType = "com.maugham.Maugham.cut-marker"
+
     public var mcpSocketPath: String {
         let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         return lib

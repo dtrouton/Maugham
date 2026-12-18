@@ -59,10 +59,132 @@ extension Document {
 
         // 2. Derive the current and target states from the in-memory mirror.
         let currentOps = _opLogMirror
-        let currentState = Deriver.derive(ops: currentOps)
-        let targetState = Deriver.derive(
-            ops: currentOps,
-            upTo: .atOp(opId: targetOpId, at: Date()))
+        // An undo's leg (`.undoRewind`, a rewind's or a revert's ⌘Z) derives
+        // the chapter now with the sequence fallback, as the target already
+        // is (`derive(ops:upTo:)`): a legacy log's order is synthesised, never
+        // read as empty (review I1).
+        return try await restoreChapter(
+            current: synthesisSource == .undoRewind
+                ? Deriver.deriveWithSequenceFallback(ops: currentOps) : Deriver.derive(ops: currentOps),
+            target: Deriver.derive(ops: currentOps, upTo: .atOp(opId: targetOpId, at: Date())),
+            moment: targetOpId, act: synthesisSource == .undoRewind ? .undoRewind : .rewind(synthesisSource),
+            resolution: resolution, answeredByTheUndo: answeredByTheUndo)
+    }
+
+    /// **A checkpoint revert of this chapter** (#163; Denver, 2026-12-11:
+    /// "it restores the state and words as they were then"): the words, the
+    /// order and which paragraphs are in it all return to the checkpoint's
+    /// moment, `pointer` (the checkpoint's op for this document). One
+    /// `.checkpointRestore` line, stamped `sourceCheckpoint: checkpointId`
+    /// with no synthesis source (so `TaskDeriver` opens no rewind window),
+    /// writes the words that differ, brings back each paragraph that left as
+    /// itself (`restored`), stamps the order and takes out every paragraph
+    /// written since through the one removal door (`applyRestore`). Then the
+    /// notes travel as a rewind's do (`answerTheNotesAfterRestore`, RULING-25/
+    /// 26/28/57), with the revert's own status lines
+    /// (`Restore.travelStatusLines`, stamped with the checkpoint).
+    ///
+    /// The checkpoint's state is every line at or before `pointer`, derived
+    /// with the sequence fallback (`deriveWithSequenceFallback`), and so is
+    /// the chapter now: a log whose old lines carry no order still has one,
+    /// and a revert never empties the chapter for want of it. A checkpoint
+    /// state with no paragraphs over a chapter that has some is refused
+    /// (`RevertRefused`), nothing written. Posture: the restore door
+    /// (`requireRestorePermitted`), asked before the flush.
+    ///
+    /// The result's `revertCounts` is what the sheet previewed
+    /// (`Restore.RevertCounts`), from the same two states this applied.
+    public func revertToCheckpoint(
+        pointer: String, checkpointId: String
+    ) async throws -> RewindRestoreResult {
+        try requireWritable("revertToCheckpoint")
+        try requireRestorePermitted()
+        try await flushBurstNow()
+        let currentOps = _opLogMirror
+        let then = currentOps.filter { $0.opId <= pointer }
+        return try await restoreChapter(
+            current: Deriver.deriveWithSequenceFallback(ops: currentOps),
+            target: Deriver.deriveWithSequenceFallback(ops: then),
+            moment: then.last?.opId ?? pointer, act: .checkpointRevert(checkpointId),
+            resolution: .exact, answeredByTheUndo: [])
+    }
+
+    /// Whether a restore would empty a chapter that has paragraphs, and so is
+    /// refused: a checkpoint revert only (the brief's rule; whether a
+    /// checkpoint taken of a really empty chapter should be revertable is
+    /// Denver's call). Never History's own rewind (any moment the writer
+    /// scrubs to, the empty opening included), and never the ⌘Z of either:
+    /// a chapter can really be empty, and ⌘Z back to it must work
+    /// (re-review N1).
+    static func refusesAsEmpty(
+        act: RestoreAct, current: Deriver.DerivedState, target: Deriver.DerivedState
+    ) -> Bool {
+        switch act {
+        case .checkpointRevert:
+            return target.sequence.isEmpty && !current.sequence.isEmpty
+        case .rewind, .undoRewind:
+            return false
+        }
+    }
+
+    /// A checkpoint revert refused before anything was written.
+    struct RevertRefused: LocalizedError, Equatable {
+        /// The checkpoint's state holds no paragraph while the chapter has
+        /// some: applied, it would take every paragraph out.
+        var errorDescription: String? { "the checkpoint holds none of its text, so nothing was changed" }
+    }
+
+    /// What one restore is, for the steps that differ by it.
+    internal enum RestoreAct: Equatable {
+        /// History's rewind (`.rewind`, or another source a caller stamps).
+        case rewind(SynthesisSource)
+        /// The compensating restore of a rewind's or a revert's ⌘Z: its
+        /// notes are `registerRestoreUndo`'s choreography, never travel's.
+        case undoRewind
+        /// A checkpoint revert from History's *Revert here…*.
+        case checkpointRevert(String)
+
+        var synthesisSource: SynthesisSource? {
+            switch self {
+            case .rewind(let source): return source
+            case .undoRewind: return .undoRewind
+            case .checkpointRevert: return nil
+            }
+        }
+        /// The notes travel (steps 8b and 9, and the reopen owed to a
+        /// return): a rewind stamped `.rewind`, and a revert.
+        var travels: Bool {
+            switch self {
+            case .rewind(let source): return source == .rewind
+            case .undoRewind: return false
+            case .checkpointRevert: return true
+            }
+        }
+        var checkpointId: String? {
+            if case .checkpointRevert(let id) = self { return id }
+            return nil
+        }
+    }
+
+    /// **The restore both a rewind and a revert run**, from `current` to
+    /// `target` (the state at `moment`): the text, order and membership
+    /// through `applyRestore`, then the notes (`answerTheNotesAfterRestore`).
+    /// The callers have asked the doors and flushed.
+    private func restoreChapter(
+        current currentState: Deriver.DerivedState, target targetState: Deriver.DerivedState,
+        moment targetOpId: String, act: RestoreAct,
+        resolution: RewindRestoreResult.TargetResolution, answeredByTheUndo: Set<String>
+    ) async throws -> RewindRestoreResult {
+        try requireWritable("restoreChapter")
+        let currentOps = _opLogMirror
+        // A revert never empties a chapter: a checkpoint state with no
+        // paragraphs over a page that has some is refused, nothing written
+        // (#163). A ⌘Z back to a really empty chapter is not (N1).
+        if Self.refusesAsEmpty(act: act, current: currentState, target: targetState) {
+            throw RevertRefused()
+        }
+        var counts = act.checkpointId == nil
+            ? nil : Restore.RevertCounts(from: currentState, to: targetState)
 
         let priorCount = currentState.sequence.count
         let newCount = targetState.sequence.count
@@ -75,15 +197,16 @@ extension Document {
         // rewind window. Computed up front (not just in the marker branch)
         // because the RESULT reports it either way: `restoreToOpUndoable`
         // needs it to know its undo must close the window again (fix: the
-        // rewind-undo task dimension).
+        // rewind-undo task dimension). A checkpoint revert opens none: its
+        // restore op carries no `.rewind` stamp.
         let taskKinds: Set<OpKind> = [
             .taskCreate, .taskStatusChange, .taskPriorityChange,
             .taskParentChange, .taskBodyEdit, .taskArchive
         ]
         let targetIdx = currentOps.firstIndex(where: { $0.opId == targetOpId })
-        let hasTaskOpsAfterTarget = targetIdx.map { idx in
+        let hasTaskOpsAfterTarget = act.checkpointId == nil && (targetIdx.map { idx in
             currentOps.dropFirst(idx + 1).contains { taskKinds.contains($0.kind) }
-        } ?? false
+        } ?? false)
 
         // 3. Apply the restore via the shared helper. `applyRestore` handles
         //    the text-change case (paragraphs whose content differs and
@@ -94,8 +217,9 @@ extension Document {
         let stampedOp: Op
         if let applied = try await applyRestore(
             target: targetState,
-            sourceCheckpoint: targetOpId,
-            synthesisSource: synthesisSource) {
+            sourceCheckpoint: act.checkpointId ?? targetOpId,
+            synthesisSource: act.synthesisSource,
+            current: currentState) {
             stampedOp = applied
         } else {
             // `target == current` manuscript-wise. Check whether any task-
@@ -107,7 +231,7 @@ extension Document {
             // This marker branch is rewind-specific (it hinges on op position,
             // which `applyRestore` doesn't know about), so it mirrors the
             // helper's stamp→append→fold tail inline rather than extending it.
-            guard hasTaskOpsAfterTarget else {
+            guard hasTaskOpsAfterTarget, let synthesisSource = act.synthesisSource else {
                 // Genuine no-op: no manuscript change, no task ops to rewind.
                 // `restoreOp == nil` signals "log was not extended."
                 return RewindRestoreResult(
@@ -118,7 +242,8 @@ extension Document {
                     newSequenceCount: newCount,
                     reopenedAnnotationOpIds: [],
                     rewoundTaskOps: false,
-                    targetResolution: resolution)
+                    targetResolution: resolution,
+                    revertCounts: counts)
             }
 
             // Emit a task-rewind marker checkpoint_restore with empty changes,
@@ -146,6 +271,77 @@ extension Document {
             stampedOp = markerOp
         }
 
+        let notes = try await answerTheNotesAfterRestore(
+            act: act, currentOps: currentOps, current: currentState, target: targetState,
+            moment: targetOpId, removedIds: removedIds, answeredByTheUndo: answeredByTheUndo)
+        // The notes archived with the paragraphs taken out: the sweep's and
+        // the stranded accepts' archives, each named (review M2).
+        counts?.archived = notes.archivedIds.count
+
+        return RewindRestoreResult(
+            restoreOp: stampedOp,
+            archivedAnnotationOpIds: notes.archivedIds,
+            removedParagraphIds: removedIds,
+            priorSequenceCount: priorCount,
+            newSequenceCount: newCount,
+            reopenedAnnotationOpIds: notes.reopenedIds,
+            rewoundTaskOps: hasTaskOpsAfterTarget,
+            travelReopenedAnnotationIds: notes.travelReopenedIds,
+            travelReacceptedAnnotationIds: notes.travelReacceptedIds,
+            returnedAcceptAnnotationIds: notes.returnedIds,
+            strandedArchivedAnnotationIds: notes.strandedArchivedIds,
+            targetResolution: resolution,
+            revertCounts: counts,
+            notReopenedCount: notes.notReopened,
+            notReacceptedCount: notes.notReaccepted)
+    }
+
+    /// What `answerTheNotesAfterRestore` did, for the result.
+    private struct RestoreNoteAnswers {
+        var archivedIds: [String] = []
+        var reopenedIds: [String] = []
+        var strandedArchivedIds: [String] = []
+        var returnedIds: [String] = []
+        var travelReopenedIds: [String] = []
+        var travelReacceptedIds: [String] = []
+        /// A revert's status lines that would not write (named, never only
+        /// logged: RULING-52); a rewind's throw instead.
+        var notReopened = 0
+        var notReaccepted = 0
+    }
+
+    /// **The notes after a restore: one step, a rewind's and a revert's**
+    /// (#163; lifted out of `restoreToOp`, steps 7 to 9), so a revert's
+    /// notes travel exactly as a rewind's do.
+    ///
+    /// - **7, the sweep.** Open notes on the paragraphs the restore took out
+    ///   are archived, stamped `.rewind`, so a later return journey (9)
+    ///   reads them as Maugham's and brings them back.
+    /// - **8, stranded accepts** (RULING-28). A rewind answers every one
+    ///   (`RewindImpact.strandedAccepts`); a revert those on paragraphs it
+    ///   writes or removes (`strandedAccepts(_:writing:removing:)`). On a
+    ///   paragraph that stays, a status-only reopen (a revert's is
+    ///   `Restore.travelStatusLines`', stamped with the checkpoint); on one
+    ///   taken out, an archive stamped `.rewind`.
+    /// - **8b, returning accepts** (RULING-57, RULING-26), where the notes
+    ///   travel (`RestoreAct.travels`): a status-only `.claudeAccept`.
+    /// - **9, the return journey** (RULING-25), where the notes travel: a
+    ///   note a `.rewind`-stamped archive put down, on a paragraph the
+    ///   restore leaves standing, reopens or re-accepts by RULING-26.
+    /// - **Then the reopen owed to a return** (`reopenNotesOwedToReturns`,
+    ///   plan 1 Task 5), where the notes travel: a note THIS Mac's deletion
+    ///   sweep archived (`.paragraphDeleted`) on a paragraph the restore
+    ///   brought back. The two reopens never answer one archive: 9 answers
+    ///   only a `.rewind` archive and the owed reopen only a
+    ///   `.paragraphDeleted` one, each read off the note's latest honoured
+    ///   lifecycle line, and each one's reopen ends the other's reading.
+    private func answerTheNotesAfterRestore(
+        act: RestoreAct, currentOps: [Op], current currentState: Deriver.DerivedState,
+        target targetState: Deriver.DerivedState, moment targetOpId: String,
+        removedIds: [String], answeredByTheUndo: Set<String>
+    ) async throws -> RestoreNoteAnswers {
+        var answers = RestoreNoteAnswers()
+        let newIds = Set(targetState.sequence)
         // 7. Flag a sweep with cause = .rewind for removed paragraphs and
         //    flush again so the sweep runs synchronously inside this call.
         //    The sweep only emits claude_archive ops for OPEN annotations
@@ -171,7 +367,7 @@ extension Document {
         let beforeFlushCount = _opLogMirror.count
         try await flushBurstNow()
         let newlyAppended = _opLogMirror.dropFirst(beforeFlushCount)
-        var archivedIds = newlyAppended
+        answers.archivedIds = newlyAppended
             .filter { op in
                 op.kind == .claudeArchive
                     && op.provenance?.synthesisSource == .rewind
@@ -195,10 +391,6 @@ extension Document {
         //      nonexistent paragraph that the next sweep would archive
         //      anyway). The sweep itself can't cover this: it only archives
         //      OPEN annotations, and this one derives `.accepted`.
-        var reopenedIds: [String] = []
-        // The accepted notes this step archives (paragraph removed): the
-        // undo returns these accepted, where a sweep-archived note reopens.
-        var strandedArchivedIds: [String] = []
         var strandedAcceptResolved = false
         //    A deleted (withdrawn) note still gets its op, but is not
         //    reported: the writer cannot see it, and the preview does not
@@ -207,37 +399,52 @@ extension Document {
         let travel = RewindImpact.travelStatusChanges(
             in: currentOps, target: targetOpId, amendments: annotationAmendments,
             current: currentState, atTarget: targetState)
+        let written = RewindImpact.paragraphsWritten(from: currentState, to: targetState)
+        let stranded = act.checkpointId == nil
+            ? RewindImpact.strandedAccepts(travel)
+            : RewindImpact.strandedAccepts(travel, writing: written, removing: Set(removedIds))
         //    `answeredByTheUndo`: the notes the caller (`restoreToOpUndoable`'s
         //    undo) answers itself — the ones the rewind's own 8b returned and
         //    9 re-accepted — named one by one, never by class, so a note
         //    anything else accepted since (a peer's status-only accept) is
         //    still answered here.
-        for stranded in RewindImpact.strandedAccepts(travel)
-        where !answeredByTheUndo.contains(stranded.annotationId) {
-            let src = stranded.annotationId
-            let paragraphSurvives = newIds.contains(stranded.paragraphId)
-            let resolutionOp = Op(
-                opId: ULID.generate(),
-                docId: docId, at: Date(),
-                device: device, session: session,
-                kind: paragraphSurvives ? .claudeAcceptRevert : .claudeArchive,
-                changes: [],
-                sequence: nil,
-                provenance: Op.Provenance(
-                    sessionId: session,
-                    synthesisSource: .rewind,
-                    sourceAnnotationId: src)
-            ).markedStepTwo()
-            try await opStore.append(resolutionOp)
-            appendToMirror(resolutionOp)
+        for note in stranded where !answeredByTheUndo.contains(note.annotationId) {
+            let src = note.annotationId
+            let paragraphSurvives = newIds.contains(note.paragraphId)
+            let resolutionOp: Op
+            if paragraphSurvives, let checkpointId = act.checkpointId {
+                // A revert's reopen: stamped with the checkpoint, as the
+                // picker wrote it before the revert moved here.
+                resolutionOp = Restore.travelStatusLines(
+                    [note], docId: docId, device: device, session: session,
+                    sourceCheckpoint: checkpointId)[0]
+            } else {
+                resolutionOp = Op(
+                    opId: ULID.generate(),
+                    docId: docId, at: Date(),
+                    device: device, session: session,
+                    kind: paragraphSurvives ? .claudeAcceptRevert : .claudeArchive,
+                    changes: [],
+                    sequence: nil,
+                    provenance: Op.Provenance(
+                        sessionId: session,
+                        sourceCheckpoint: act.checkpointId,
+                        synthesisSource: .rewind,
+                        sourceAnnotationId: src)
+                ).markedStepTwo()
+            }
+            guard try await appendNoteAnswer(resolutionOp, failingSoftly: act.checkpointId != nil) else {
+                if !note.isWithdrawn, paragraphSurvives { answers.notReopened += 1 }
+                continue
+            }
             strandedAcceptResolved = true
-            if stranded.isWithdrawn {
+            if note.isWithdrawn {
                 // logged, not reported
             } else if paragraphSurvives {
-                reopenedIds.append(src)
+                answers.reopenedIds.append(src)
             } else {
-                archivedIds.append(resolutionOp.opId)
-                strandedArchivedIds.append(src)
+                answers.archivedIds.append(resolutionOp.opId)
+                answers.strandedArchivedIds.append(src)
             }
         }
         // 8b. Step 8's mirror (RULING-57; RULING-26 for travel's own
@@ -248,32 +455,38 @@ extension Document {
         //    `.claudeAccept` (RULING-26's instrument) returns the status it
         //    had at the target. One rule with step 8
         //    (`RewindImpact.travelStatusChanges`), so the preview's count is
-        //    this loop's. Gated to `.rewind`, as step 9 is: the `.undoRewind`
+        //    this loop's. Gated to travel, as step 9 is: the `.undoRewind`
         //    compensating restore's statuses are `restoreToOpUndoable`'s
         //    choreography, and it re-accepts step 8's reopens itself.
-        var returnedIds: [String] = []
-        if synthesisSource == .rewind {
-            for returning in RewindImpact.returningAccepts(
-                travel,
-                writing: RewindImpact.paragraphsWritten(from: currentState, to: targetState)) {
-                let reaccept = Op(
-                    opId: ULID.generate(),
-                    docId: docId, at: Date(),
-                    device: device, session: session,
-                    kind: .claudeAccept,
-                    changes: [],
-                    sequence: nil,
-                    provenance: Op.Provenance(
-                        sessionId: session,
-                        synthesisSource: .rewind,
-                        sourceAnnotationId: returning.annotationId,
-                        userResponse: returning.userResponse)
-                ).markedStepTwo()
-                try await opStore.append(reaccept)
-                appendToMirror(reaccept)
+        if act.travels {
+            for returning in RewindImpact.returningAccepts(travel, writing: written) {
+                let reaccept: Op
+                if let checkpointId = act.checkpointId {
+                    reaccept = Restore.travelStatusLines(
+                        [returning], docId: docId, device: device, session: session,
+                        sourceCheckpoint: checkpointId)[0]
+                } else {
+                    reaccept = Op(
+                        opId: ULID.generate(),
+                        docId: docId, at: Date(),
+                        device: device, session: session,
+                        kind: .claudeAccept,
+                        changes: [],
+                        sequence: nil,
+                        provenance: Op.Provenance(
+                            sessionId: session,
+                            synthesisSource: .rewind,
+                            sourceAnnotationId: returning.annotationId,
+                            userResponse: returning.userResponse)
+                    ).markedStepTwo()
+                }
+                guard try await appendNoteAnswer(reaccept, failingSoftly: act.checkpointId != nil) else {
+                    if !returning.isWithdrawn { answers.notReaccepted += 1 }
+                    continue
+                }
                 strandedAcceptResolved = true
                 // A deleted note gets its op, unreported — step 8's rule.
-                if !returning.isWithdrawn { returnedIds.append(returning.annotationId) }
+                if !returning.isWithdrawn { answers.returnedIds.append(returning.annotationId) }
             }
         }
         if strandedAcceptResolved {
@@ -286,11 +499,11 @@ extension Document {
         //    a `.rewind`-stamped `.claudeArchive`, from an OPEN status —
         //    reopens when a restore lands on a state where its paragraph
         //    exists. Mirrors the step-7 sweep exactly: same append mechanism,
-        //    same `.rewind` provenance, opposite direction. Gated to `.rewind`
-        //    restores: the `.undoRewind` compensating restore must not act
-        //    here — undo's lifecycle choreography lives in
-        //    `restoreToOpUndoable`, and its backward leg re-archives these
-        //    through the step-7 sweep without any bespoke work.
+        //    same `.rewind` provenance, opposite direction. Gated to travel:
+        //    the `.undoRewind` compensating restore must not act here —
+        //    undo's lifecycle choreography lives in `registerRestoreUndo`,
+        //    and its backward leg re-archives these through the step-7 sweep
+        //    without any bespoke work.
         //
         //    The accepted-then-archived case (the step-8 removed-paragraph
         //    branch) follows RULING-26: the status the annotation had AT THE
@@ -299,9 +512,7 @@ extension Document {
         //    because the restore already re-applied the text. Target after
         //    the paragraph existed but before the accept → reopen to `.open`,
         //    because the change was unapplied at that moment.
-        var travelReopenedIds: [String] = []
-        var travelReacceptedIds: [String] = []
-        if synthesisSource == .rewind {
+        if act.travels {
             // The deriver's own lifecycle rule (`AnnotationDeriver
             // .isHonouredLifecycleOp`),
             // asked for rather than restated: this set and `RewindImpact`'s
@@ -338,7 +549,7 @@ extension Document {
                         sourceAnnotationId: ann.id,
                         userResponse: nil,
                         synthesisSource: .rewind)
-                    travelReopenedIds.append(ann.id)
+                    answers.travelReopenedIds.append(ann.id)
                 } else if beforeArchive?.kind == .claudeAccept {
                     // RULING-26: the status the travelled-to moment held, by
                     // the one travel rule (`RewindImpact.acceptsHeld`): any
@@ -350,32 +561,46 @@ extension Document {
                             sourceAnnotationId: ann.id,
                             userResponse: held.provenance?.userResponse,
                             synthesisSource: .rewind)
-                        travelReacceptedIds.append(ann.id)
+                        answers.travelReacceptedIds.append(ann.id)
                     } else {
                         try await appendLifecycleOp(
                             kind: .annotationReopen,
                             sourceAnnotationId: ann.id,
                             userResponse: nil,
                             synthesisSource: .rewind)
-                        travelReopenedIds.append(ann.id)
+                        answers.travelReopenedIds.append(ann.id)
                     }
                 }
             }
+            // The notes this Mac's deletion sweep archived on a paragraph the
+            // restore brought back (plan 1 Task 5), answered now rather than
+            // at the next load or merge.
+            await reopenNotesOwedToReturns()
         }
+        reopenTasksOwedToReturns()
+        return answers
+    }
 
-        return RewindRestoreResult(
-            restoreOp: stampedOp,
-            archivedAnnotationOpIds: archivedIds,
-            removedParagraphIds: removedIds,
-            priorSequenceCount: priorCount,
-            newSequenceCount: newCount,
-            reopenedAnnotationOpIds: reopenedIds,
-            rewoundTaskOps: hasTaskOpsAfterTarget,
-            travelReopenedAnnotationIds: travelReopenedIds,
-            travelReacceptedAnnotationIds: travelReacceptedIds,
-            returnedAcceptAnnotationIds: returnedIds,
-            strandedArchivedAnnotationIds: strandedArchivedIds,
-            targetResolution: resolution)
+    /// Appends one of step 8's or 8b's status lines. A rewind's failure
+    /// throws, as it always did; a revert's (`failingSoftly`) is logged and
+    /// answered false, so the sheet names what did not land (RULING-52) and
+    /// the rest still writes.
+    private func appendNoteAnswer(_ op: Op, failingSoftly: Bool) async throws -> Bool {
+        try requireWritable("appendNoteAnswer")
+        guard failingSoftly else {
+            try await opStore.append(op)
+            appendToMirror(op)
+            return true
+        }
+        do {
+            try await opStore.append(op)
+            appendToMirror(op)
+            return true
+        } catch {
+            documentLog.error(
+                "revertToCheckpoint: status line failed for note \(op.provenance?.sourceAnnotationId ?? "", privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
+        }
     }
 
     /// **The restore door** (P3c whole-branch fix wave, C1): throw
@@ -464,7 +689,8 @@ extension Document {
     internal func applyRestore(
         target: Deriver.DerivedState,
         sourceCheckpoint: String,
-        synthesisSource: SynthesisSource
+        synthesisSource: SynthesisSource?,
+        current: Deriver.DerivedState? = nil
     ) async throws -> Op? {
         // Reached from `restoreToOp` (guarded above) and from the inline-task
         // archive undo. `nil` already means "no restore op was written", so
@@ -474,7 +700,10 @@ extension Document {
         // `restoreToOp` (the inline-task archive undo): nothing is built or
         // appended where the table refuses a restore here.
         try requireRestorePermitted()
-        let currentState = Deriver.derive(ops: _opLogMirror)
+        // `current`: the state the caller derived (a checkpoint revert's,
+        // with the sequence fallback, so a log whose old lines carry no order
+        // still removes what the target lacks); else the plain fold.
+        let currentState = current ?? Deriver.derive(ops: _opLogMirror)
 
         let buildResult = Restore.buildRestoreOp(
             current: currentState,
@@ -484,7 +713,8 @@ extension Document {
             device: device,
             session: session,
             sourceCheckpoint: sourceCheckpoint,
-            synthesisSource: synthesisSource)
+            synthesisSource: synthesisSource,
+            lastSeen: { self.wordsLastSeen(of: $0) })
 
         let baseOp: Op
         if let built = buildResult {

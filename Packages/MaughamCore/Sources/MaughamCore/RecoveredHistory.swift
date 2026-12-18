@@ -10,10 +10,21 @@ public struct RecoveredHistoryReport: Equatable, Sendable {
         public var id: String { paragraphId }
         public let paragraphId: String
         public let text: String
+        /// **Where it stood** (recorded, not guessed, plan 1 Task 8): the
+        /// ids before it in the last order line that held it, either log's,
+        /// nearest first. `[]`: it was first there. `nil`: no order line ever
+        /// held it. Derived from the lines alone (`recordedPredecessors(of:in:)`);
+        /// the op log's format does not change.
+        public let recordedPredecessors: [String]?
 
-        public init(paragraphId: String, text: String) {
+        /// The paragraph it followed in that order; nil when it was first
+        /// or no order held it (`recordedPredecessors` tells which).
+        public var afterParagraphId: String? { recordedPredecessors?.first }
+
+        public init(paragraphId: String, text: String, recordedPredecessors: [String]? = nil) {
             self.paragraphId = paragraphId
             self.text = text
+            self.recordedPredecessors = recordedPredecessors
         }
     }
 
@@ -92,12 +103,15 @@ public enum RecoveredHistory {
         }
         // A returned re-mint's copy id means the original the draft's log
         // folds it onto (final review F5): judged as that root.
-        let orphans = candidates
-            .filter {
-                let root = survivingState.aliases[$0.0] ?? $0.0
-                return !survivingIds.contains(root) && !removed.contains(root) && !removed.contains($0.0)
-            }
-            .map { RecoveredHistoryReport.Orphan(paragraphId: $0.0, text: $0.1) }
+        let kept = candidates.filter {
+            let root = survivingState.aliases[$0.0] ?? $0.0
+            return !survivingIds.contains(root) && !removed.contains(root) && !removed.contains($0.0)
+        }
+        // Where each stood: the last order either log holds that names it.
+        let places = recordedPredecessors(of: Set(kept.map(\.0)), in: union(currentOps, returnedOps))
+        let orphans = kept.map {
+            RecoveredHistoryReport.Orphan(paragraphId: $0.0, text: $0.1, recordedPredecessors: places[$0.0])
+        }
 
         // Unchanged by `mergeHappened`: this asks whether the CURRENT log
         // already holds every op the archive does, which is a fact about the
@@ -108,8 +122,28 @@ public enum RecoveredHistory {
         return RecoveredHistoryReport(orphans: orphans, redundant: redundant)
     }
 
+    /// **Where each of `ids` stood** (recorded, not guessed, plan 1 Task 8):
+    /// for each, the ids before it in the newest order line (by
+    /// `Deriver.opOrder`) of a manuscript op that names it, nearest first;
+    /// absent from the answer when no order line names it. Read newest
+    /// first and stopped once every id is placed, so a long log pays for its
+    /// tail only.
+    public static func recordedPredecessors(of ids: Set<String>, in ops: [Op]) -> [String: [String]] {
+        guard !ids.isEmpty else { return [:] }
+        var out: [String: [String]] = [:]
+        for op in ops.sorted(by: Deriver.opOrder).reversed() where Deriver.appliesToManuscript(op.kind) {
+            guard let order = op.sequence else { continue }
+            for (index, id) in order.enumerated() where ids.contains(id) && out[id] == nil {
+                out[id] = Array(order[..<index].reversed())
+            }
+            if out.count == ids.count { break }
+        }
+        return out
+    }
+
     /// **Returned paragraphs someone deleted having seen their words**
-    /// (step 2 of #162): not lost words, so not orphans. Judged over BOTH op
+    /// (step 2 of #162), or a join holds (their words are in its survivor):
+    /// not lost words, so not orphans. Judged over BOTH op
     /// sets: a removal covers a paragraph only when its witness saw the
     /// paragraph's newest words, so words in the returned file the deleter
     /// never saw uncover it (RULING-68). With the file moved they bring it
@@ -121,7 +155,7 @@ public enum RecoveredHistory {
     /// over-reporting words is the safe side (fix round 1, I2).
     private static func removedOverBoth(_ current: [Op], _ returned: [Op], _ both: [Op]?) -> Set<String> {
         Set(Deriver.absences(ops: both ?? union(current, returned))
-            .filter { $0.absence == .removed }.map(\.id))
+            .filter { $0.absence == .removed || $0.absence == .joined }.map(\.id))
     }
 
     /// Local opId-keyed union of the two op sets, deduped first-occurrence-

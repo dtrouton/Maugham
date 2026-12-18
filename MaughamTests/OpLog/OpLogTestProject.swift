@@ -11,7 +11,10 @@ import Foundation
 import MaughamCore
 
 @discardableResult
-func makeTestProject(prefix: String, initialMd: String) throws -> (dir: URL, docURL: URL) {
+func makeTestProject(
+    prefix: String, initialMd: String,
+    docPath: String = "manuscript/c1.md", type: ProjectType = .novel
+) throws -> (dir: URL, docURL: URL) {
     let tmp = TestTemp.root
         .appendingPathComponent("\(prefix)-\(UUID().uuidString)")
     try FileManager.default.createDirectory(
@@ -19,11 +22,10 @@ func makeTestProject(prefix: String, initialMd: String) throws -> (dir: URL, doc
     try FileManager.default.createDirectory(
         at: tmp.appendingPathComponent("manuscript"),
         withIntermediateDirectories: true)
-    let docPath = "manuscript/c1.md"
     let docURL = tmp.appendingPathComponent(docPath)
     try initialMd.data(using: .utf8)!.write(to: docURL)
     let manifest = ProjectManifest(
-        type: .novel, title: "T", author: "A",
+        type: type, title: "T", author: "A",
         created: Date(), modified: Date(),
         structure: [StructureItem(
             id: "doc-test", title: "C1", type: .document,

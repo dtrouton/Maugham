@@ -11077,6 +11077,12 @@ final class TripwireGrepTests: XCTestCase {
         // T1): the writer's own note on a paragraph carries a change on it
         // too, and counted it skipped the typed text a crash left pending.
         "Document+Load.swift",
+        // Asks, so where an orphan stood is read off the order lines of the
+        // ops that move the prose (`RecoveredHistory.recordedPredecessors`,
+        // recorded, not guessed, plan 1 Task 8). The words a restored
+        // paragraph returns with are a manuscript line's by
+        // `Deriver.newestText`, in `Deriver.swift` (fix round 1, M6).
+        "RecoveredHistory.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of
@@ -13035,6 +13041,10 @@ final class TripwireGrepTests: XCTestCase {
         // under (#128 item 2, RULING-57): built in the op-log layer, counted
         // where appended.
         "travelStatusLines(",
+        // A paragraph that left, back as itself (plan 1 Task 5).
+        "returnParagraph(",
+        // A checkpoint revert of a chapter (plan 1 Task 7, #163).
+        "revertToCheckpoint(", "revertToCheckpointUndoable(",
         figureOpMintSpelling,
     ]
 
@@ -13394,9 +13404,10 @@ final class TripwireGrepTests: XCTestCase {
     /// - `ProjectSearchView.swift` × 2 — the two presses; per-match Replace and
     ///   Replace All are drawn only where the match's own document allows
     ///   `.writeText` (`ProjectSearchView.mayReplace`).
-    /// - `Document+Rewind.swift` × 2 — `restoreToOp`'s `applyRestore`, and
-    ///   `applyRestore`'s `buildRestoreOp`; each function refuses first
-    ///   (`requireRestorePermitted`).
+    /// - `Document+Rewind.swift` — the restore a rewind and a checkpoint
+    ///   revert share: its `applyRestore`, `applyRestore`'s `buildRestoreOp`,
+    ///   and a revert's two `travelStatusLines(` (status only, behind its
+    ///   landed restore op); each entry refuses first (`requireRestorePermitted`).
     /// - `Document+RewindUndo.swift` × 4 — the undoable wrapper (its own door
     ///   before the stack clear) and its undo/redo; each reaches the doored
     ///   `restoreToOp`, and a refusal there is said (`declineUndo(.notPermitted)`).
@@ -13411,11 +13422,13 @@ final class TripwireGrepTests: XCTestCase {
     ///   said (`declineUndo(.taskNotPermitted)`); the press is hidden by
     ///   `TaskRowVerbs` on the drawing posture, and refused by the editor's
     ///   membrane while it is locked.
-    /// - `RecoveredHistorySheet.swift` × 1 — *Append to End* / *Append All*:
-    ///   drawn only where `.writeText` is allowed (`mayAppend`), the door
-    ///   `RecoveredHistorySheet.mayAppend(to:posture:)` asking the stamp AND
-    ///   the yield-aware posture at the press (#74), a refusal said in the
-    ///   sheet.
+    /// - `RecoveredHistorySheet.swift` — none of its own since plan 1 Task 8
+    ///   (recorded, not guessed): *Restore* / *Restore All* reach
+    ///   `Document.restoreLostWords`, whose writes are counted in
+    ///   `Document+SafetyNet.swift`; drawn only where `.writeText` is allowed
+    ///   (`mayAppend`), the door `RecoveredHistorySheet.mayAppend(to:posture:)`
+    ///   asking the stamp AND the yield-aware posture at the press (#74), and
+    ///   `restoreLostWords` asking both again; a refusal said in the sheet.
     ///
     /// And beneath all four paragraph primitives, whatever the caller:
     /// `Document.rejectTextWriteIfNotPermitted` refuses inside
@@ -13425,14 +13438,12 @@ final class TripwireGrepTests: XCTestCase {
     /// - `ProjectWindow.swift` × 1 — *Restore here…*'s receiver; the button is
     ///   drawn only where `.writeText` is allowed (`RewindWindow.offersRestore`)
     ///   and a refusal from the door is SAID in the restore toast.
-    /// - `PartialRestorePicker.swift` × 1 — *Revert here…*'s checkpoint
-    ///   restore, which appends through its own store: the settled posture per
-    ///   document before the build; the rows and the History button are drawn
-    ///   only for documents this Mac may write, and what the door left alone is
-    ///   named in the sheet. Behind a landed restore op it appends
-    ///   `travelStatusLines(`' lines, reopening the accepts that op takes
-    ///   back and re-accepting the reverted ones it puts back (status only,
-    ///   #128 item 2, RULING-57) — the same door, no new text. Its `restoreToCheckpoint(` winds back each figure
+    /// - `PartialRestorePicker.swift` — *Revert here…*'s checkpoint revert,
+    ///   through each document's `revertToCheckpointUndoable(` (#163): the
+    ///   settled posture per document first, then the door-checked route
+    ///   (`openManuscriptForWriting`), then the Document's restore door; the
+    ///   rows and the History button are drawn only for documents this Mac
+    ///   may write, and what a door left alone is named in the sheet. Its `restoreToCheckpoint(` winds back each figure
     ///   in scope (report plan 6c Task 3) after asking that figure's settled
     ///   `.editFigure` posture, through its host (which asks again); a refused,
     ///   parked or part-restored figure is named in the same sentence.
@@ -13490,8 +13501,14 @@ final class TripwireGrepTests: XCTestCase {
         "ProjectStore+Structure.swift": ["setFullText(": 2],
         "ProjectStore+Search.swift": ["replaceInManuscript(": 2, "setFullText(": 3],
         "ProjectSearchView.swift": ["replaceMatch(": 1, "replaceAll(": 1],
-        "Document+Rewind.swift": ["applyRestore(": 1, "buildRestoreOp(": 1],
-        "Document+RewindUndo.swift": ["restoreToOp(": 3, "restoreToOpUndoable(": 1],
+        // The restore both a rewind and a checkpoint revert run, and the
+        // revert's status lines behind its restore op (plan 1 Task 7): its
+        // steps 8 and 8b, each behind the restore door asked first.
+        "Document+Rewind.swift": ["applyRestore(": 1, "buildRestoreOp(": 1, "travelStatusLines(": 2],
+        "Document+RewindUndo.swift": [
+            "restoreToOp(": 3, "restoreToOpUndoable(": 1,
+            "revertToCheckpoint(": 1, "revertToCheckpointUndoable(": 1,
+        ],
         "Document+Tasks.swift": ["applyRestore(": 1, "deleteParagraph(": 1, "setParagraph(": 1],
         "OpUndoRegistrar.swift": ["setParagraph(": 2],
         // Use The Other and its ⌘Z (told-not-silent plan 2, Task 4): each
@@ -13501,18 +13518,26 @@ final class TripwireGrepTests: XCTestCase {
         // its ⌘Z types it back and puts it in its place, each behind
         // `mayWriteItsText` and the window's yield-aware door, asked first.
         "Document+MaughamNotes.swift": ["setParagraph(": 3, "deleteParagraph(": 1, "reorder(sequence:": 1],
-        "RecoveredHistorySheet.swift": ["insertParagraph(": 1],
-        // The safety net's Restore (plan 5 Task 8): a recorded loss's words
-        // back as a new paragraph, moved first when nothing stood before
-        // them; its ⌘Z takes the paragraph out. Each behind
-        // `mayWriteItsText` and the window's yield-aware door, asked first.
-        "Document+SafetyNet.swift": ["insertParagraph(": 1, "reorder(sequence:": 1, "deleteParagraph(": 1],
+        // The safety net's Restore (plan 5 Task 8), which Recovered History's
+        // Restore shares (plan 1 Task 8): the paragraph back as itself
+        // through `returnParagraph` where it may be, else its words as a new
+        // paragraph, moved first when nothing stood before them; its ⌘Z
+        // takes the paragraph out. Each behind `mayWriteItsText` and the
+        // window's yield-aware door, asked first.
+        "Document+SafetyNet.swift": [
+            "returnParagraph(": 1, "insertParagraph(": 1, "reorder(sequence:": 1, "deleteParagraph(": 1,
+        ],
         // History's undoable Rewind, inside the window's `RewindModifier`.
         "type:RewindModifier": ["restoreToOpUndoable(": 1],
         "PartialRestorePicker.swift": [
-            "buildRestoreOp(": 1, "restoreToCheckpoint(": 1, "travelStatusLines(": 1,
+            "revertToCheckpointUndoable(": 1, "restoreToCheckpoint(": 1,
         ],
         "TestEditTool.swift": ["setFullText(": 1],
+        // The identity door's returns (recorded, not guessed, plan 1 Task 5):
+        // each paragraph a delivery brought back is marked through the one
+        // primitive once `setFullText` (the editor's binding, behind its
+        // membrane) has placed it; the words were the delivery's.
+        "Document+EditIdentity.swift": ["returnParagraph(": 1],
         // Figures (report plan 6a): each asks posture before it writes.
         // **Undo paths are not counted at their callers** (final review M10):
         // `registerFigureUndo`'s closures and `FigureVisitUndo`'s
@@ -13717,9 +13742,12 @@ final class TripwireGrepTests: XCTestCase {
         // Text writers — each spelled in `manuscriptWriterPatterns`.
         "setFullText": "text", "setParagraph": "text", "insertParagraph": "text",
         "deleteParagraph": "text", "reorder": "text", "applyRestore": "text",
-        "restoreToOp": "text",
+        "restoreToOp": "text", "returnParagraph": "text", "revertToCheckpoint": "text",
+        "revertToCheckpointUndoable": "text",
         // Not text writers, and where their own door is.
         "appendMirrored": "⌘S's checkpoint op — CheckpointCapture's door",
+        "restoreChapter": "private core of restoreToOp and revertToCheckpoint, reached only through them (their spellings are counted)",
+        "appendNoteAnswer": "private: appends a restore's note answers, reached only through restoreChapter",
         "performAutosave": "writes the DERIVED .md of ops already judged",
         "flushBurstNow": "emits what setFullText/the primitives already wrote",
         "handleExternalDiskChange": "a read — another device's lines, judged by the partition",
@@ -13746,8 +13774,9 @@ final class TripwireGrepTests: XCTestCase {
         "reopenMaughamNote": "undoing Keep This is a disposition — requireDispositionPermitted; one annotationReopen, no text",
         "keepBoth": "a disposition — requireDispositionPermitted; one annotationStet, no text (plan 5 Task 4)",
         "removeThisOne": "a text write — asks mayWriteItsText and the window's yield-aware door before deleteParagraph (counted in manuscriptWriterCallSites; plan 5 Task 4)",
-        "restoreLostWords": "a text write — asks mayWriteItsText and the window's yield-aware door before insertParagraph (counted in manuscriptWriterCallSites; plan 5 Task 8)",
+        "restoreLostWords": "a text write — asks mayWriteItsText and the window's yield-aware door before returnParagraph or insertParagraph (counted in manuscriptWriterCallSites; plan 5 Task 8, plan 1 Task 8)",
         "appendTaskOpInternal": "a task op — the task door",
+        "reopenTasksOwedToReturns": "a task op through the task door as an automation (appendTaskOpInternal(_:automation: true)): a returned paragraph's to-do reopened, derived from the log, signed as the author (tripwire 38) and silently skipped where this device may sign no to-do (recorded, not guessed, plan 1 Task 8 fix rounds 1-2)",
         "appendTaskRewindCloser": "reached only after the doored restoreToOp",
         "applyMintedAnchors": "the load's own emission, the author's (tripwire 38), gated on mayAnchor",
         // Figure writers (report plan 6a) — a figure's content is manuscript
@@ -13985,6 +14014,8 @@ final class TripwireGrepTests: XCTestCase {
         _ = try await doc.applyRestore(target: t, sourceCheckpoint: c, synthesisSource: .rewind)
         _ = try await doc.restoreToOp(opId: id)
         _ = try await doc.restoreToOpUndoable(opId: id, undoManager: um)
+        _ = try await held.doc.revertToCheckpoint(pointer: p, checkpointId: c)
+        _ = try await held.doc.revertToCheckpointUndoable(pointer: p, checkpointId: c, undoManager: um)
         let op = Restore.buildRestoreOp(current: a, target: b, scope: .document,
         let reverts = Restore.travelStatusLines(plan.notes, docId: d, device: m,
         try await store.replaceAll(in: results, with: text)
@@ -14023,6 +14054,7 @@ final class TripwireGrepTests: XCTestCase {
         try await host.sortRows(by: c, ascending: true, values: read, actionName: "Sort", undoManager: um)
         try await host.applyChanges(changes, expecting: s, actionName: "Paste", undoManager: um)
         try await host.acceptSuggestion(id: note, confirmChanged: false, undoManager: um)
+        doc.returnParagraph(id: pid, after: last, text: words)
         try await host.keepThisCopy(currentHash: h, undoManager: um)
         try await host.refreshFromSource(read, undoManager: um)
         let op = Op(opId: ULID.generate(), docId: figureId, at: Date(), device: device,
@@ -15276,8 +15308,28 @@ extension TripwireGrepTests {
     static func isRemovalBuildLine(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("//") { return false }
-        return trimmed.contains("Removal(paragraphId:")
-            || (trimmed.contains("witness:") && trimmed.contains(".init(paragraphId:"))
+        // `Removal(` as a whole name (`Op.Removal(`, `[Removal(`), not the
+        // tail of another type's (`GuessedRemoval(paragraphId:`, plan 2a
+        // Task 3: a derived record, not a removal).
+        var wholeName = false
+        var from = trimmed.startIndex
+        while !wholeName, let hit = trimmed.range(of: "Removal(paragraphId:", range: from..<trimmed.endIndex) {
+            if hit.lowerBound == trimmed.startIndex {
+                wholeName = true
+            } else {
+                let before = trimmed[trimmed.index(before: hit.lowerBound)]
+                wholeName = !(before.isLetter || before.isNumber || before == "_")
+            }
+            from = hit.upperBound
+        }
+        // At least as strict as the plain substring it replaced (Task 3 fix
+        // round 1, M1): any `…Removal(paragraphId:` beside a `witness:` (a
+        // renamed alias's call), and any alias of the type itself.
+        return wholeName
+            || (trimmed.contains("witness:")
+                && (trimmed.contains(".init(paragraphId:") || trimmed.contains("Removal(paragraphId:")))
+            || (trimmed.hasPrefix("typealias") || trimmed.contains(" typealias "))
+                && trimmed.contains("Removal")
     }
 
     /// Where a removal may be built: the door, `Document.removals(leavingOut:
@@ -15322,12 +15374,267 @@ extension TripwireGrepTests {
         let c = [Removal(paragraphId: id, witness: w)]
         let d = Document.removals(leavingOut: o, changes: [], opId: x, basis: b,
                                   latestChange: l, aliases: [:], heldWitnesses: [:])
+        let e = GuessedRemoval(paragraphId: id, text: t, cause: c)
+        let f = [Op.Removal(paragraphId: id, witness: w), GuessedRemoval(paragraphId: id, text: t, cause: c)]
+        typealias MyRemoval = Op.Removal
+        let g = MyRemoval(paragraphId: id, witness: w)
         """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
         let hits = try grepSwift(
             in: [tmp], patterns: [], allowed: [], excludeLine: nil,
             extraOffender: Self.isRemovalBuildLine)
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4, 8, 9, 10],
+                       "the three spellings (and one beside a derived `GuessedRemoval`, an alias of the type "
+                       + "and a call through it), not the comment, "
+                       + "the door's call or a `GuessedRemoval` alone:\n"
+                       + hits.joined(separator: "\n"))
+    }
+
+    // MARK: - Joins, splits and arrangements are recorded in one function each (plan 2a Task 6)
+
+    /// A line that records a join or a split: a removal built with `into:`
+    /// (`isRemovalBuildLine`), or an `Op.SplitRecord(` built. A comment may
+    /// name either; the type's declaration is not a build.
+    static func isJoinOrSplitRecordLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return false }
+        return (isRemovalBuildLine(line) && trimmed.contains("into:"))
+            || (trimmed.contains("SplitRecord(") && !trimmed.contains("struct SplitRecord"))
+    }
+
+    /// The statements of `text`, each with the line it starts on: a line
+    /// whose parentheses stay open is read with the lines that close them,
+    /// so a record whose `into:` sits on a continuation line is one
+    /// statement (Task 6 review M5). Parentheses in strings and comments
+    /// count too; a census reads its hits, so an over-joined statement shows.
+    static func statements(of text: Substring) -> [(line: Int, text: String)] {
+        var out: [(line: Int, text: String)] = []
+        var open = 0, start = 0, parts: [String] = []
+        for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let line = String(raw)
+            if parts.isEmpty { start = i + 1 }
+            parts.append(line.trimmingCharacters(in: .whitespaces))
+            if !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                open += line.filter { $0 == "(" }.count - line.filter { $0 == ")" }.count
+            }
+            if open <= 0 || parts.count >= 12 {
+                out.append((start, parts.joined(separator: " ")))
+                parts = []; open = 0
+            }
+        }
+        if !parts.isEmpty { out.append((start, parts.joined(separator: " "))) }
+        return out
+    }
+
+    /// The join and split records built in the Swift files under `roots`, as
+    /// `File.swift:line: statement`, read by statement (`statements(of:)`).
+    private func joinOrSplitRecordStatements(in roots: [URL]) throws -> [String] {
+        var hits: [String] = []
+        for root in roots {
+            guard let walker = SourceTreeCache.enumerator(at: root) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let text = try SourceTreeCache.text(url)
+                guard text.contains("into:") || text.contains("SplitRecord(") else { continue }
+                for st in Self.statements(of: text[...]) where Self.isJoinOrSplitRecordLine(st.text) {
+                    hits.append("\(url.lastPathComponent):\(st.line): \(st.text)")
+                }
+            }
+        }
+        return hits
+    }
+
+    /// The function body starting at `signature` in `text`, to its closing
+    /// brace at four spaces' indent.
+    private func body(of signature: String, in text: String) throws -> Substring {
+        let start = try XCTUnwrap(text.range(of: signature), "no \(signature)")
+        let end = try XCTUnwrap(text.range(of: "\n    }\n", range: start.upperBound..<text.endIndex))
+        return text[start.lowerBound..<end.upperBound]
+    }
+
+    /// The Mac records a join only as the removal door's `into` (resolved
+    /// through the pending joins, `Document.resolvedJoins`) and a split only
+    /// in `Document.recordedLine`, beside the half's creation: a second
+    /// builder would write a join over a survivor the line left out, or a
+    /// split for a half no line created. The phone and MaughamCore build
+    /// neither (the fold only reads them).
+    func test_joinAndSplitRecordsAreBuiltInOneFunction() throws {
+        let hits = try joinOrSplitRecordStatements(in: deviceIdentityRoots)
+        var byFile: [String: Int] = [:]
+        for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
+        XCTAssertEqual(byFile, ["Document.swift": 3],
+            "A join (a removal's `into`) and a split (`Op.SplitRecord`) are built in production only "
+            + "in `Document.removals` and `Document.recordedLine`. Hits:\n" + hits.joined(separator: "\n"))
+        let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let removals = try body(of: "internal nonisolated static func removals(", in: door)
+        XCTAssertEqual(Self.statements(of: removals).filter { Self.isJoinOrSplitRecordLine($0.text) }.count, 2,
+                       "the door's two joins: a removal witnessed by the line, one by a held witness")
+        let recorded = try body(of: "internal nonisolated static func recordedLine(", in: door)
+        XCTAssertEqual(Self.statements(of: recorded).filter { Self.isJoinOrSplitRecordLine($0.text) }.count, 1,
+                       "`recordedLine`'s one split")
+    }
+
+    /// CONTROL for the census above.
+    func test_theJoinAndSplitCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-joins-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // Op.Removal(paragraphId: id, witness: w, into: s) in prose is fine.
+        let a = Op.Removal(paragraphId: id, witness: w, into: s)
+        let b = Op.Removal(paragraphId: id, witness: w)
+        let c = [Op.SplitRecord(from: p, into: h)]
+        public struct SplitRecord: Codable {
+        let d: Op.Removal = .init(paragraphId: id, witness: w, exact: false, into: s)
+        let e = Join(from: a, into: b)
+        let f = Op.Removal(paragraphId: id, witness: w,
+                           into: s)
+        """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
+        let hits = try joinOrSplitRecordStatements(in: [tmp])
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 4, 6, 8],
+                       "a join, a split, a join through `.init` and a join whose `into:` is on the next line; "
+                       + "not the comment, a plain removal, the type's declaration or the door's own `Join`:\n"
+                       + hits.joined(separator: "\n"))
+    }
+
+    /// **The fallback's guesses are marked in one function each** (plan 2a
+    /// Task 7; M9-OL-058): a removal is marked `guess:` only in the removal
+    /// door (`Document.removals`, its two removals), and a line is handed
+    /// `guessed:` only by `Document.recordedLine`. A mark turns earlier notes
+    /// Stale and can make Accept refuse, so a writer marking elsewhere (an
+    /// exact-match fallback, a drag) would put Stale badges across the page
+    /// (closing review 1.2). What the fallback guessed is decided in
+    /// `Document.fallbackGuesses`.
+    func test_guessesAreMarkedInOneFunction() throws {
+        let hits = try guessMarkStatements(in: deviceIdentityRoots)
+        var byFile: [String: Int] = [:]
+        for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
+        XCTAssertEqual(byFile, ["Document.swift": 3],
+            "A guess (a removal's `guess:`, a line's `guessed:`) is marked in production only in "
+            + "`Document.removals` and `Document.recordedLine`. Hits:\n" + hits.joined(separator: "\n"))
+        let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let removals = try body(of: "internal nonisolated static func removals(", in: door)
+        XCTAssertEqual(Self.statements(of: removals).filter { Self.isGuessMarkLine($0.text) }.count, 2,
+                       "the door's two removals")
+        let recorded = try body(of: "internal nonisolated static func recordedLine(", in: door)
+        XCTAssertEqual(Self.statements(of: recorded).filter { Self.isGuessMarkLine($0.text) }.count, 1,
+                       "`recordedLine`'s one `markedStepTwo`")
+    }
+
+    /// CONTROL for the census above.
+    func test_theGuessCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-guesses-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // Op.Removal(paragraphId: id, witness: w, guess: true) in prose is fine.
+        let a = Op.Removal(paragraphId: id, witness: w, guess: true)
+        let b = Op.Removal(paragraphId: id, witness: w)
+        let c = op.markedStepTwo(removed: r, guessed: [id])
+        let d = VouchedRemoval(paragraph: p, line: l, witness: w, into: nil, guess: g)
+        let e: Op.Removal = .init(paragraphId: id, witness: w,
+                                  guess: true)
+        """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
+        let hits = try guessMarkStatements(in: [tmp])
+        XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 4, 6],
+                       "a guessed removal, a line handed `guessed:`, and one through `.init` on two lines; "
+                       + "not the comment, a plain removal or the vouch's own `guess:`:\n"
+                       + hits.joined(separator: "\n"))
+    }
+
+    static func isGuessMarkLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return false }
+        return (isRemovalBuildLine(line) && trimmed.contains("guess:"))
+            || (trimmed.contains("guessed:")
+                && (trimmed.contains("markedStepTwo(") || trimmed.contains("Op(") || trimmed.contains("copy(")))
+    }
+
+    private func guessMarkStatements(in roots: [URL]) throws -> [String] {
+        var hits: [String] = []
+        for root in roots {
+            guard let walker = SourceTreeCache.enumerator(at: root) else { continue }
+            // `Op.swift` declares the fields and copies them (`copy`,
+            // `markedStepTwo`): the type, not a writer.
+            for case let url as URL in walker where url.pathExtension == "swift" && url.lastPathComponent != "Op.swift" {
+                let text = try SourceTreeCache.text(url)
+                guard text.contains("guess:") || text.contains("guessed:") else { continue }
+                for st in Self.statements(of: text[...]) where Self.isGuessMarkLine(st.text) {
+                    hits.append("\(url.lastPathComponent):\(st.line): \(st.text)")
+                }
+            }
+        }
+        return hits
+    }
+
+    /// A line that names the order a line was arranged from: the field's
+    /// label, the copy's, or its JSON key. A comment may name them.
+    static func isArrangedFromLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") { return false }
+        return trimmed.contains("arrangedFrom:") || trimmed.contains("ArrangedFrom:")
+            || trimmed.contains("\"arranged_from\"")
+    }
+
+    /// Where the order a line was arranged from is named, by file. The Mac
+    /// WRITES it onto a line in one place, `Document.recordedLine`'s
+    /// `markedStepTwo`; the rest are its callers (the burst, the crash
+    /// recovery's two arms), the pending file's record of a merge's saved
+    /// base (`PendingBuffer.Stamp`, the autosave's stamp), the Document's
+    /// own answer, and the field's definition in `Op` (fix round 1, E: 7 → 6,
+    /// the copy now carries the on-disk record, `arrangedRecord`, under its
+    /// own name). A revert, a rewind and their ⌘Z never name it (a restore
+    /// puts an order back absolutely).
+    static let arrangedFromAllowed: [String: Int] = [
+        "Document.swift": 4, "Document+Load.swift": 2, "PendingBuffer.swift": 3, "Op.swift": 6,
+    ]
+
+    func test_arrangedFromIsWrittenInOneFunction() throws {
+        let hits = try grepSwift(
+            in: deviceIdentityRoots, patterns: [], allowed: [],
+            excludeLine: nil, extraOffender: Self.isArrangedFromLine)
+        var byFile: [String: Int] = [:]
+        for hit in hits { byFile[String(hit.prefix { $0 != ":" }), default: 0] += 1 }
+        XCTAssertEqual(byFile, Self.arrangedFromAllowed,
+            "A line's `arrangedFrom` is written only by `Document.recordedLine`; a new writer passes "
+            + "its base to it. Hits:\n" + hits.joined(separator: "\n"))
+        let door = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift"))
+        let recorded = try body(of: "internal nonisolated static func recordedLine(", in: door)
+        let lines = recorded.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.filter(Self.isArrangedFromLine).count, 1,
+                       "`recordedLine` writes the base it is handed (`arrangedFrom base:`), once")
+        // Every Mac hit outside `recordedLine`, `PendingBuffer` and the
+        // Document's own answer is an argument to `recordedLine(`.
+        let load = try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document+Load.swift"))
+        for text in [load, door] {
+            let all = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            for (i, line) in all.enumerated() where Self.isArrangedFromLine(line) {
+                if lines.contains(line) || line.contains("PendingBuffer.Stamp") || line.contains("witnesses: witnesses")
+                    || line.contains("internal var arrangedFrom") { continue }
+                let call = all[max(0, i - 8)...i].joined(separator: "\n")
+                XCTAssertTrue(call.contains("recordedLine("), "an `arrangedFrom` outside `recordedLine`'s call:\n\(call)")
+            }
+        }
+    }
+
+    /// CONTROL for the census above.
+    func test_theArrangedFromCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-arranged-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // op.markedStepTwo(arrangedFrom: base) in prose is fine.
+        let a = op.markedStepTwo(arrangedFrom: base)
+        let b = op.with(newArrangedFrom: base)
+        let c = ["arranged_from": base]
+        let d = op.arrangedFrom
+        """#.write(to: tmp.appendingPathComponent("HandBuilt.swift"), atomically: true, encoding: .utf8)
+        let hits = try grepSwift(
+            in: [tmp], patterns: [], allowed: [], excludeLine: nil,
+            extraOffender: Self.isArrangedFromLine)
         XCTAssertEqual(hits.map { SourceTree.Hit(offender: $0)?.line }, [2, 3, 4],
-                       "the three spellings, not the comment or the door's call:\n"
+                       "the label, the copy's label and the JSON key; not the comment or a read:\n"
                        + hits.joined(separator: "\n"))
     }
 }
@@ -16904,4 +17211,556 @@ extension TripwireGrepTests {
         let cleanBody = try XCTUnwrap(Self.doorBody(in: clean, signature: "static func travelStatusChanges("))
         XCTAssertEqual(Self.travelRuleViolations(in: cleanBody), [])
     }
+}
+
+// MARK: - Paragraph identity is chosen through one door (recorded, not guessed, plan 1)
+
+/// **One function chooses which paragraph is which after an edit**, and one
+/// named fallback guesses from the words: `Document.chooseIdentities` calls
+/// `ParagraphEditIdentity.choose` and `RenderFilter.restorePairs` once each,
+/// and no other production file names either (a call, a call split over
+/// lines, a method reference, an aliased type's `choose(before:`, all
+/// count). No production file outside its home extends
+/// `ParagraphEditIdentity`. The page is replaced outside the door only where
+/// the door is told: `displayText` (`self.` or not) is written by
+/// `setFullText` (the door), `recomputeDisplayText()` and the husk, and the
+/// latter two call `noteTextChangedOutsideTheDoor()`.
+///
+/// A text census can still be evaded (a string-built selector, a wrapper
+/// in another module). **The real guard is at run time**: `choose` checks
+/// the whole of `before` against the text unit by unit and falls back on
+/// any mismatch, and the door reseeds whenever `sequence` is not the order
+/// it last left. This census keeps the honest path the only obvious one.
+extension TripwireGrepTests {
+    /// File → calls of the word matcher / the chooser, in production.
+    static let identityDoorMatcherCalls: [String: Int] = ["Document+EditIdentity.swift": 1]
+    static let identityDoorChooserCalls: [String: Int] = ["Document+EditIdentity.swift": 1]
+    /// The chooser's home: its own calls and extensions are its business.
+    static let identityDoorHome = "ParagraphEditIdentity.swift"
+
+    /// `text` with every `//` comment removed (one outside a string literal,
+    /// told by an even count of quotes before it on the line).
+    static func identityDoorCode(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> Substring in
+            var quotes = 0
+            var i = line.startIndex
+            while i < line.endIndex {
+                if line[i] == "\"" { quotes += 1 }
+                if line[i] == "/", line.index(after: i) < line.endIndex,
+                   line[line.index(after: i)] == "/", quotes % 2 == 0 {
+                    return line[line.startIndex..<i]
+                }
+                i = line.index(after: i)
+            }
+            return line
+        }.joined(separator: "\n")
+    }
+
+    private static func count(_ pattern: String, in code: String) -> Int {
+        // swiftlint:disable:next force_try
+        let regex = try! NSRegularExpression(pattern: pattern)
+        return regex.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
+    }
+
+    /// Uses of the word matcher in `code` (declarations excepted).
+    static func identityDoorMatcherUses(_ code: String) -> Int {
+        count(#"(?<!func )\brestorePairs\b"#, in: code)
+    }
+
+    /// Uses of the chooser in `code`: `ParagraphEditIdentity.choose` in any
+    /// spacing, and any `choose(before:` (an alias's or an extension's);
+    /// declarations excepted.
+    static func identityDoorChooserUses(_ code: String) -> Int {
+        count(#"ParagraphEditIdentity\s*\.\s*choose\b(?:\s*\(\s*before\s*:)?|(?<!func )\bchoose\s*\(\s*before\s*:"#, in: code)
+    }
+
+    static func identityDoorExtensions(_ code: String) -> Int {
+        count(#"\bextension\s+ParagraphEditIdentity\b"#, in: code)
+    }
+
+    /// Lines of `code` that write `displayText`.
+    static func displayTextWrites(_ code: String) -> Int {
+        count(#"(?m)^\s*(?:self\s*\.\s*)?displayText\s*=(?!=)"#, in: code)
+    }
+
+    private struct IdentityDoorCensus: Equatable {
+        var matcher: [String: Int] = [:]
+        var chooser: [String: Int] = [:]
+        var extensions: [String: Int] = [:]
+    }
+
+    private func identityDoorCensus(in roots: [URL]) throws -> IdentityDoorCensus {
+        var census = IdentityDoorCensus()
+        for root in roots {
+            guard let walker = SourceTreeCache.enumerator(at: root) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let raw = try SourceTreeCache.text(url)
+                guard raw.contains("restorePairs") || raw.contains("choose")
+                        || raw.contains("ParagraphEditIdentity") else { continue }
+                let code = Self.identityDoorCode(raw)
+                let file = url.lastPathComponent
+                let matcher = Self.identityDoorMatcherUses(code)
+                if matcher > 0 { census.matcher[file, default: 0] += matcher }
+                guard file != Self.identityDoorHome else { continue }
+                let chooser = Self.identityDoorChooserUses(code)
+                if chooser > 0 { census.chooser[file, default: 0] += chooser }
+                let extensions = Self.identityDoorExtensions(code)
+                if extensions > 0 { census.extensions[file, default: 0] += extensions }
+            }
+        }
+        return census
+    }
+
+    func test_paragraphIdentityIsChosenThroughOneDoor() throws {
+        let census = try identityDoorCensus(in: deviceIdentityRoots)
+        let fix = " Paragraph identity is chosen only in `Document.chooseIdentities` "
+            + "(Maugham/OpLog/Document+EditIdentity.swift): hand your text to `setFullText`, "
+            + "and report the edits with `recordCommittedEdit`."
+        XCTAssertEqual(census.matcher, Self.identityDoorMatcherCalls, "the word matcher's users." + fix)
+        XCTAssertEqual(census.chooser, Self.identityDoorChooserCalls, "the chooser's users." + fix)
+        XCTAssertEqual(census.extensions, [:], "an extension of ParagraphEditIdentity outside its home." + fix)
+
+        let doc = Self.identityDoorCode(try SourceTreeCache.text(sourceDir.appendingPathComponent("OpLog/Document.swift")))
+        XCTAssertEqual(Self.displayTextWrites(doc), 3, "displayText is written by setFullText, "
+            + "recomputeDisplayText() and the husk; a fourth write replaces the page without telling the identity door")
+        // The render reseeds carrying the burst from the page it replaces
+        // (I2); the husk plainly.
+        for (function, call) in [
+            ("internal func recomputeDisplayText() {",
+             "noteTextChangedOutsideTheDoor(from: oldText, oldOrder: _identityBaselineOrder)"),
+            ("private func huskInMemoryState() {", "noteTextChangedOutsideTheDoor()"),
+        ] {
+            let start = try XCTUnwrap(doc.range(of: function), function)
+            let end = try XCTUnwrap(doc.range(of: "\n    }\n", range: start.upperBound..<doc.endIndex))
+            XCTAssertTrue(doc[start.lowerBound..<end.upperBound].contains(call),
+                          "\(function) replaces the page, so it reseeds the identity door")
+        }
+    }
+
+    /// CONTROL for the census above: each evasion is caught; a comment, a
+    /// declaration, a string and a look-alike name are not.
+    func test_theIdentityDoorCensusFiresOnPlantedOffenders() throws {
+        let fm = FileManager.default
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-identity-door-\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try #"""
+        // RenderFilter.restorePairs( in prose is fine; so is ParagraphEditIdentity.choose(before:.
+        static func restorePairs(priorByIdStripped: [String: String]) -> [Int] { [] }
+        public static func choose(before: [P], beforeText: String) -> Int { 0 }
+        let a = RenderFilter.restorePairs(priorByIdStripped: p, storedOrder: s, displayParsed: d)
+        let b = RenderFilter
+            .restorePairs(priorByIdStripped: p, storedOrder: s, displayParsed: d)
+        let f = RenderFilter.restorePairs
+        let c = ParagraphEditIdentity
+            .choose(
+                before: b, beforeText: t, edits: e, afterText: u, preservesHeldBlankLines: h, memory: &m)
+        typealias PEI = ParagraphEditIdentity
+        let g = PEI.choose(before: b, beforeText: t, edits: e, afterText: u, preservesHeldBlankLines: h, memory: &m)
+        extension ParagraphEditIdentity { static func mine() { _ = choose(
+            before: b, beforeText: t, edits: e, afterText: u, preservesHeldBlankLines: h, memory: &m) } }
+        let quoted = "restorePairs( in a string // is still text"
+        let d = restorePairsCount
+        """#.write(to: tmp.appendingPathComponent("SecondDoor.swift"), atomically: true, encoding: .utf8)
+        let census = try identityDoorCensus(in: [tmp])
+        XCTAssertEqual(census.matcher, ["SecondDoor.swift": 4],
+                       "the call, the split call, the method reference and the quoted name (a string is "
+                       + "not told from code: a production string naming it must be reworded), not the "
+                       + "comment, the declaration or the look-alike")
+        XCTAssertEqual(census.chooser, ["SecondDoor.swift": 3],
+                       "the split call, the alias's call and the extension's unprefixed call, not the declaration")
+        XCTAssertEqual(census.extensions, ["SecondDoor.swift": 1])
+
+        let writes = Self.identityDoorCode("""
+            displayText = a
+            self.displayText = b
+            self . displayText=c
+            // displayText = d
+            if displayText == e {}
+            let displayTextCopy = f
+            """)
+        XCTAssertEqual(Self.displayTextWrites(writes), 3, "three spellings of a write; not a comment, a test or a look-alike")
+    }
+}
+
+// MARK: - Every setFullText caller names its act (recorded, not guessed, plan 1 Task 6)
+
+extension TripwireGrepTests {
+
+    /// **The editor bindings**: the only production `setFullText(` calls
+    /// with no `reporting:`, per file. Each is a mounted view's binding
+    /// setter, whose view reports its own edits to the identity door through
+    /// the side channel (`onCommittedEdit`/`onEditIdentityNote`;
+    /// `EditIdentityEditorTests
+    /// .test_theManuscriptAndStatementEditorsAreTheSurfacesWiredToTheDoor`).
+    /// Every other caller is a writer outside an editor view and says what it
+    /// did in the same call (`WriterReport`: its edits, or `.unreported`,
+    /// which the door counts `.noReport`). The act (`.inPlace` or another)
+    /// travels in the edits and is checked by the door, not named here.
+    static let setFullTextEditorBindings: [String: Int] = [
+        "EditorHost.swift": 1,           // the manuscript editor's binding
+        "StatementEditorHost.swift": 1,  // the statement editor's binding (`write`)
+    ]
+
+    /// **The writers that may say "I cannot say exactly"** (`reporting:`
+    /// naming `.unreported`, which the door counts `.noReport`), per file,
+    /// one reason per site. Every other reporting call names only `.edits`.
+    static let setFullTextUnreportedSites: [String: [String]] = [
+        "ProjectStore+Search.swift": [
+            "a figure text edit's unwrite, where the inverse of its edits cannot be built",
+        ],
+        "ProjectStore+Statements.swift": [
+            "mutateStatementText with no describer: the proposal gate's rollback and its whole-essay rewrite",
+        ],
+        "StatementEditorHost.swift": [
+            "the deposit, where the recomposition put back more than the words at the essay's end",
+        ],
+        "TestEditTool.swift": [
+            "test_apply_edit called without edits (test-only tool)",
+        ],
+    ]
+
+    struct SetFullTextCall: Equatable {
+        let line: Int
+        /// The call's own argument list, parentheses included.
+        let arguments: String
+        var reports: Bool { arguments.range(of: #"\breporting\s*:"#, options: .regularExpression) != nil }
+        var reportsNil: Bool { arguments.range(of: #"\breporting\s*:\s*nil\b"#, options: .regularExpression) != nil }
+        var unreported: Int {
+            arguments.components(separatedBy: ".unreported").count - 1
+        }
+    }
+
+    /// Each `setFullText(` call in masked `code` (a declaration excepted),
+    /// by line, with its own argument list.
+    static func setFullTextCalls(in code: String) -> [SetFullTextCall] {
+        // swiftlint:disable:next force_try
+        let call = try! NSRegularExpression(pattern: #"(?<!func )\bsetFullText\s*\("#)
+        let ns = code as NSString
+        var out: [SetFullTextCall] = []
+        for match in call.matches(in: code, range: NSRange(location: 0, length: ns.length)) {
+            var depth = 0, i = NSMaxRange(match.range) - 1
+            let open = i
+            while i < ns.length {
+                let c = ns.character(at: i)
+                if c == 0x28 { depth += 1 } else if c == 0x29 { depth -= 1; if depth == 0 { break } }
+                i += 1
+            }
+            let arguments = ns.substring(with: NSRange(location: open, length: min(i, ns.length - 1) - open + 1))
+            let line = ns.substring(to: match.range.location).filter { $0 == "\n" }.count + 1
+            out.append(SetFullTextCall(line: line, arguments: arguments))
+        }
+        return out
+    }
+
+    static func setFullTextCallProblems(_ found: [String: [SetFullTextCall]],
+                                        unreported named: [String: [String]] = setFullTextUnreportedSites) -> [String] {
+        var problems: [String] = []
+        for file in Set(found.keys).union(setFullTextEditorBindings.keys).union(named.keys).sorted() {
+            let calls = found[file] ?? []
+            let silent = calls.filter { !$0.reports }
+            let bindings = setFullTextEditorBindings[file] ?? 0
+            if silent.count != bindings {
+                problems.append("\(file): \(silent.count) setFullText( calls without reporting: "
+                    + "(lines \(silent.map(\.line))), \(bindings) named editor bindings")
+            }
+            let nils = calls.filter(\.reportsNil)
+            if !nils.isEmpty {
+                problems.append("\(file): reporting: nil at lines \(nils.map(\.line)); name .edits or .unreported")
+            }
+            let unreported = calls.filter(\.reports).map(\.unreported).reduce(0, +)
+            let reasons = named[file] ?? []
+            if unreported != reasons.count {
+                problems.append("\(file): \(unreported) .unreported reports, "
+                    + "named sites: \(reasons)")
+            }
+        }
+        return problems
+    }
+
+    func test_everySetFullTextCallerNamesItsAct() throws {
+        var found: [String: [SetFullTextCall]] = [:]
+        var takers: [String: Int] = [:]
+        for file in try Self.maskedFiles(in: [sourceDir], mentioning: ["setFullText", "takeTheWritersReport"]) {
+            let code = file.code.joined(separator: "\n")
+            let calls = Self.setFullTextCalls(in: code)
+            if !calls.isEmpty { found[file.name, default: []] += calls }
+            let take = Self.count(#"(?<!func )\btakeTheWritersReport\s*\("#, in: code)
+            if take > 0 { takers[file.name, default: 0] += take }
+        }
+        XCTAssertFalse(found.isEmpty, "precondition: the callers were found")
+        let problems = Self.setFullTextCallProblems(found)
+        XCTAssertTrue(problems.isEmpty,
+            "Every setFullText( caller outside an editor view's binding says what it did for the "
+            + "identity door in the same call: `setFullText(text, reporting: .edits(…))` with the edits "
+            + "it made (`.inPlace` where no paragraph boundary moves), or `.unreported` at a site named "
+            + "in `setFullTextUnreportedSites` with its reason; never `reporting: nil`. A new editor "
+            + "binding is named in `setFullTextEditorBindings` and wires the side channel. "
+            + "Problems:\n" + problems.joined(separator: "\n"))
+        XCTAssertEqual(takers, ["Document.swift": 1],
+            "a writer's report reaches the door only through setFullText(_:reporting:)")
+    }
+
+    /// CONTROL: a silent caller in an unnamed file, a second silent caller
+    /// in a binding's file, `reporting: nil` and an unnamed `.unreported` are
+    /// each caught; a reporting call (on one line or several) passes; a
+    /// comment, a string and the declaration are not callers.
+    func test_theWriterActCensusFiresOnPlantedOffenders() throws {
+        let planted = """
+        func setFullText(_ text: String, reporting report: WriterReport? = nil) {}
+        // doc.setFullText(text) in prose
+        let s = "doc.setFullText(text)"
+        doc.setFullText(text, reporting: .edits(e))
+        doc.setFullText(
+            f(text),
+            reporting: e.map(WriterReport.edits) ?? .unreported)
+        doc.setFullText(text)
+        doc.setFullText(f(x), postEditCursor: 3)
+        doc.setFullText(text, reporting: nil)
+        """
+        let code = String(decoding: SourceTree.mask(planted), as: UTF8.self)
+        let calls = Self.setFullTextCalls(in: code)
+        XCTAssertEqual(calls.map(\.line), [4, 5, 8, 9, 10], "five callers: not the declaration, the comment or the string")
+        XCTAssertEqual(calls.map(\.reports), [true, true, false, false, true])
+        XCTAssertEqual(calls.map(\.reportsNil), [false, false, false, false, true])
+        XCTAssertEqual(calls.map(\.unreported), [0, 1, 0, 0, 0])
+
+        // The production shape: each binding file's silent call, and one
+        // `.unreported` call per named reason.
+        var production: [String: [SetFullTextCall]] = [:]
+        for (file, n) in Self.setFullTextEditorBindings {
+            production[file, default: []] += Array(repeating: SetFullTextCall(line: 1, arguments: "(t)"), count: n)
+        }
+        for (file, reasons) in Self.setFullTextUnreportedSites {
+            production[file, default: []] += reasons.map { _ in
+                SetFullTextCall(line: 2, arguments: "(t, reporting: e.map(WriterReport.edits) ?? .unreported)")
+            }
+        }
+        XCTAssertEqual(Self.setFullTextCallProblems(production), [], "control: the named bindings and sites pass")
+
+        var withPlanted = production
+        withPlanted["Planted.swift"] = calls
+        XCTAssertEqual(Self.setFullTextCallProblems(withPlanted), [
+            "Planted.swift: 2 setFullText( calls without reporting: (lines [8, 9]), 0 named editor bindings",
+            "Planted.swift: reporting: nil at lines [10]; name .edits or .unreported",
+            "Planted.swift: 1 .unreported reports, named sites: []",
+        ], "a silent caller, a nil report and an unnamed .unreported are each caught")
+
+        var secondSilent = production
+        secondSilent["EditorHost.swift"]!.append(SetFullTextCall(line: 9, arguments: "(t)"))
+        XCTAssertEqual(Self.setFullTextCallProblems(secondSilent),
+                       ["EditorHost.swift: 2 setFullText( calls without reporting: (lines [1, 9]), 1 named editor bindings"],
+                       "a second silent caller in a binding's file is caught")
+
+        var namedButGone = production
+        namedButGone["TestEditTool.swift"] = []
+        XCTAssertEqual(Self.setFullTextCallProblems(namedButGone),
+                       ["TestEditTool.swift: 0 .unreported reports, named sites: [\"test_apply_edit called without edits (test-only tool)\"]"],
+                       "a named site that no longer says .unreported is caught")
+    }
+
+
+    // MARK: - Every clean render written to disk writes its companion (recorded, not guessed, plan 1 Task 9)
+
+    /// Every function under `dir` that renders the op log clean (a
+    /// `MarkdownDisplayFilter.stripAnchors(` over a `materialize(`) AND
+    /// writes a file (`.write(to:`, `coordinatedWrite(`, `performFileSave(`,
+    /// `scheduleFileSave(`) without naming the render's ids
+    /// (`RenderIds.make(`) with each id's vouch read off the mirror
+    /// (`vouch:` and `latestChange`) and writing them (`writeRenderIds(`), as
+    /// `file: func`. Function-scoped, so a function that only compares a
+    /// render with the disk (the load's divergence check, the external-change
+    /// guard) is not a writer. Comment lines do not count.
+    private static func cleanRenderWritersWithoutACompanion(in dir: URL) throws -> [String] {
+        guard let walker = SourceTreeCache.enumerator(at: dir) else { return [] }
+        var offenders: [String] = []
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            let text = try SourceTreeCache.text(url)
+            guard text.contains("stripAnchors("), text.contains("materialize(") else { continue }
+            for (name, body) in Self.functionBodies(in: text) {
+                let joined = body.filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                    .joined(separator: "\n")
+                let renders = joined.contains("MarkdownDisplayFilter.stripAnchors(") && joined.contains("materialize(")
+                let writes = ["write(to:", "coordinatedWrite(", "performFileSave(", "scheduleFileSave("]
+                    .contains { joined.contains($0) }
+                let companion = ["RenderIds.make(", "vouch:", "latestChange", "writeRenderIds("]
+                    .allSatisfy { joined.contains($0) }
+                if renders, writes, !companion {
+                    offenders.append("\(url.lastPathComponent): \(name)")
+                }
+            }
+        }
+        return offenders.sorted()
+    }
+
+    /// Production call sites of the companion's writer and remover, per file,
+    /// over every directory in `dirs` (the Mac app, Core's sources, the phone).
+    private static func renderIdsWriteSites(in dirs: [URL]) throws -> [String: Int] {
+        var sites: [String: Int] = [:]
+        for dir in dirs {
+            guard let walker = SourceTreeCache.enumerator(at: dir) else { continue }
+            try renderIdsWriteSites(walker, into: &sites)
+        }
+        return sites
+    }
+
+    private static func renderIdsWriteSites(_ walker: NSEnumerator, into sites: inout [String: Int]) throws {
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            let text = try SourceTreeCache.text(url)
+            for line in text.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("///") else { continue }
+                if trimmed.contains("RenderIds.write(") || trimmed.contains("RenderIds.remove(") {
+                    sites[url.lastPathComponent, default: 0] += 1
+                }
+            }
+        }
+    }
+
+    /// **Tripwire: a clean render that reaches the disk writes its companion.**
+    /// Edit Anyway reuses a paragraph's real id only through the companion of
+    /// the very render on disk (`RenderIds`); a new writer of the clean file
+    /// that forgets it leaves every device that copies its file to match by
+    /// words ("may appear twice"), and nothing else would notice. Today the
+    /// one writer is `Document.runAutosave` (the picker's `scheduleFileSave`
+    /// has no caller, and Bootstrap writes an anchored file, not a render).
+    /// The companion's file is written and removed in one place,
+    /// `Document.writeRenderIds`, counted over the Mac app, Core and the phone.
+    func test_everyCleanRenderWrittenToDiskWritesItsCompanion() throws {
+        XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: sourceDir), [],
+                       "a function writes the op log's clean render without RenderIds.make (vouched off latestChange) and writeRenderIds: write its companion")
+        let core = repoRoot.appendingPathComponent("Packages/MaughamCore/Sources", isDirectory: true)
+        let phone = repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: core.path) && FileManager.default.fileExists(atPath: phone.path),
+                      "premise: the census walks Core and the phone")
+        XCTAssertEqual(try Self.renderIdsWriteSites(in: [sourceDir, core, phone]), ["Document.swift": 2],
+                       "the companion is written and removed only by Document.writeRenderIds")
+    }
+
+    /// CONTROL for the census above: a planted writer of the clean render
+    /// without a companion is caught, and so is one that makes the companion
+    /// but whose `writeRenderIds(` call was deleted (a comment naming it does
+    /// not count), and one whose companion names no witness off the mirror;
+    /// one with all of them, and a function that only compares a render
+    /// with the disk, are not; planted door calls in a second directory are
+    /// counted.
+    func test_theCleanRenderCompanionCensusFiresOnAPlantedOffender() throws {
+        let dir = TestTemp.root.appendingPathComponent("tripwire-render-ids-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try """
+        enum Planted {
+            // A comment naming RenderIds.write( is not a call.
+            static func forgets(_ doc: Document, to url: URL) throws {
+                let clean = MarkdownDisplayFilter.stripAnchors(doc.materialize())
+                try Data(clean.utf8).write(to: url, options: .atomic)
+            }
+            static func remembers(_ doc: Document, to url: URL) async throws {
+                let anchored = doc.materialize()
+                let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+                let latestChange = doc.latestChange
+                try Data(clean.utf8).write(to: url, options: .atomic)
+                await doc.writeRenderIds(RenderIds.make(
+                    anchored: anchored, clean: clean, preservesHeldBlankLines: false,
+                    logged: { _ in true }, vouch: { latestChange[$0].map { Op.Vouch(paragraphId: "x", witness: $0) } }))
+            }
+            static func witnessesNothing(_ doc: Document, to url: URL) async throws {
+                let anchored = doc.materialize()
+                let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+                try Data(clean.utf8).write(to: url, options: .atomic)
+                await doc.writeRenderIds(RenderIds.make(
+                    anchored: anchored, clean: clean, preservesHeldBlankLines: false,
+                    logged: { _ in true }, vouch: { _ in nil }))
+            }
+            static func makesButNeverWrites(_ doc: Document, to url: URL) throws {
+                let anchored = doc.materialize()
+                let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+                try Data(clean.utf8).write(to: url, options: .atomic)
+                let latestChange = doc.latestChange
+                let companion = RenderIds.make(
+                    anchored: anchored, clean: clean, preservesHeldBlankLines: false,
+                    logged: { _ in true }, vouch: { latestChange[$0].map { Op.Vouch(paragraphId: "x", witness: $0) } })
+                // await doc.writeRenderIds(companion)
+                _ = companion
+            }
+            static func writes(_ c: RenderIds, root: URL, docId: String, slug: DeviceSlug) throws {
+                try RenderIds.write(c, projectRoot: root, docId: docId, device: slug)
+            }
+            static func compares(_ doc: Document, disk: String) -> Bool {
+                MarkdownDisplayFilter.stripAnchors(doc.materialize()) == disk
+            }
+        }
+        """.write(to: dir.appendingPathComponent("Planted.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try Self.cleanRenderWritersWithoutACompanion(in: dir),
+                       ["Planted.swift: forgets", "Planted.swift: makesButNeverWrites", "Planted.swift: witnessesNothing"])
+        let second = TestTemp.root.appendingPathComponent("tripwire-render-ids-phone-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: second) }
+        try "func gone(_ r: URL, _ s: DeviceSlug) throws { try RenderIds.remove(projectRoot: r, docId: \"d_x\", device: s) }"
+            .write(to: second.appendingPathComponent("PhonePlanted.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try Self.renderIdsWriteSites(in: [dir]), ["Planted.swift": 1], "one directory: its own calls")
+        XCTAssertEqual(try Self.renderIdsWriteSites(in: [dir, second]),
+                       ["Planted.swift": 1, "PhonePlanted.swift": 1],
+                       "the planted calls are counted, the comment is not")
+    }
+
+    // MARK: - A vouch is written by Bootstrap alone (recorded, not guessed, plan 2a Task 5)
+
+    /// Production lines naming the `vouched:` label (an argument or a
+    /// declaration), per file, over every directory in `dirs`. Comment lines
+    /// do not count.
+    private static func vouchedSites(in dirs: [URL]) throws -> [String: Int] {
+        var sites: [String: Int] = [:]
+        for dir in dirs {
+            guard let walker = SourceTreeCache.enumerator(at: dir) else { continue }
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let text = try SourceTreeCache.text(url)
+                guard text.contains("vouched:") else { continue }
+                for line in text.split(separator: "\n") {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    guard !trimmed.hasPrefix("//") else { continue }
+                    if trimmed.contains("vouched:") { sites[url.lastPathComponent, default: 0] += 1 }
+                }
+            }
+        }
+        return sites
+    }
+
+    /// **Tripwire: only `Bootstrap.run` vouches for an id.** A vouch tells
+    /// the fold that a re-minted id is the original's own and that its words
+    /// stand where the witness sorts (`VouchedWords`); it is earned only by a
+    /// render companion that names the very bytes the bootstrap read. A second
+    /// writer (a merge, a revert, MCP, the phone) would make the fold apply
+    /// words no companion vouched for: a stale snapshot over newer words,
+    /// silently. `Op.swift` declares and carries the field (5 → 6 in fix round
+    /// 1, E: the private init `copy` uses carries it too); `Bootstrap.swift`
+    /// is the one place it is set, counted over the Mac app, Core and the phone.
+    func test_aVouchIsWrittenByBootstrapAlone() throws {
+        let core = repoRoot.appendingPathComponent("Packages/MaughamCore/Sources", isDirectory: true)
+        let phone = repoRoot.appendingPathComponent("MaughamPhone", isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: core.path) && FileManager.default.fileExists(atPath: phone.path),
+                      "premise: the census walks Core and the phone")
+        XCTAssertEqual(try Self.vouchedSites(in: [sourceDir, core, phone]), ["Op.swift": 6, "Bootstrap.swift": 4],
+                       "a vouch is set only in Bootstrap.run (Op.swift declares and carries it)")
+    }
+
+    /// CONTROL for the census above: a planted second writer is counted, in
+    /// either directory; a comment naming the label is not.
+    func test_theVouchCensusFiresOnAPlantedOffender() throws {
+        let dir = TestTemp.root.appendingPathComponent("tripwire-vouched-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try """
+        // A comment naming vouched: is not a writer.
+        func revert(_ op: Op, _ v: [Op.Vouch]) -> Op { op.markedStepTwo(created: [], vouched: v) }
+        """.write(to: dir.appendingPathComponent("Planted.swift"), atomically: true, encoding: .utf8)
+        let second = TestTemp.root.appendingPathComponent("tripwire-vouched-phone-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: second) }
+        try "func p(_ op: Op) -> Op { op.with(vouched: .some([])) }"
+            .write(to: second.appendingPathComponent("PhonePlanted.swift"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try Self.vouchedSites(in: [dir]), ["Planted.swift": 1], "the planted call, not the comment")
+        XCTAssertEqual(try Self.vouchedSites(in: [dir, second]), ["Planted.swift": 1, "PhonePlanted.swift": 1])
+    }
+
 }

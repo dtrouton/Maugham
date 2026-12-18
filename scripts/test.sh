@@ -2,7 +2,7 @@
 # test.sh — one command for the test loops everyone retypes.
 #
 #   ./scripts/test.sh          # fast: core package + Mac scheme minus the three slow suites
-#   ./scripts/test.sh full     # core package + full Mac scheme (pre-merge/tag gate)
+#   ./scripts/test.sh full     # core package + full Mac scheme + ToldNotSilentPropertyTests alone (pre-merge/tag gate)
 #   ./scripts/test.sh phone    # the iOS simulator run (slow; CI runs it on every push)
 #   ./scripts/test.sh core     # MaughamCore's package tests alone, behind the same lock
 #   (each gate first deletes old logs in $TMPDIR: all but the 5 newest `full` result bundles and the 10 newest core logs)
@@ -35,6 +35,14 @@
 #     of CanvasViewMountingCase): ~70 s of per-test window mounts; NOT optional
 #     before merge/tag, which is why full includes it. Skipping the base class
 #     name does nothing — XCTest schedules the concrete subclasses.
+#
+# full ends by running ToldNotSilentPropertyTests ALONE, as `only` runs it
+# (MAUGHAM_ONLY_RUN=1, behind the same lock): its time budget, 15.6 s of CPU
+# and 24 s of wall clock, is asserted only there. Inside the parallel scheme
+# run it prints its figures and asserts nothing (a shared worker's CPU time
+# bills other classes and contention; it flipped red once at 16.51 s for a
+# class that takes 8.67 s alone). So the budget is enforced before every
+# merge and tag, under the conditions it names.
 #
 # full also fails when more tests SKIP than scripts/skip-baseline.txt names (one
 # test per line; the count is the ceiling). A rise names the new skips; a fall
@@ -174,7 +182,7 @@ fi
 # Run a command, or under MAUGHAM_TEST_DRY_RUN=1 print it (and that the lock is held).
 run_cmd() {
   if [[ "${MAUGHAM_TEST_DRY_RUN:-}" == 1 ]]; then
-    echo "DRYRUN [lock held: $([[ -d "$GATE_LOCK" ]] && echo yes || echo no)] $*"
+    echo "DRYRUN [lock held: $([[ -d "$GATE_LOCK" ]] && echo yes || echo no)]${TEST_RUNNER_MAUGHAM_ONLY_RUN:+ [alone]} $*"
   else
     "$@"
   fi
@@ -247,6 +255,22 @@ skip_gate() {
 # well under a tenth of it (the mounted-canvas family, ~9s).
 TIMEOUTS="-test-timeouts-enabled YES -default-test-execution-time-allowance 120"
 
+# Just these MaughamTests classes, by themselves (`only`, and full's last step).
+# A suite with a budget "alone" asserts it only here (ToldNotSilentPropertyTests
+# reads MAUGHAM_ONLY_RUN); the subshell keeps the variable off whatever follows.
+run_only() {
+  local args=() cls
+  for cls in "$@"; do
+    if [[ "$cls" == */* ]]; then args+=("-only-testing:$cls"); else args+=("-only-testing:MaughamTests/$cls"); fi
+  done
+  (
+    export TEST_RUNNER_MAUGHAM_ONLY_RUN=1
+    # shellcheck disable=SC2086
+    run_cmd xcodebuild -project Maugham.xcodeproj -scheme Maugham test \
+      CODE_SIGNING_ALLOWED=NO $TIMEOUTS "${args[@]}"
+  )
+}
+
 case "$MODE" in
   fast)
     run_core
@@ -279,6 +303,9 @@ case "$MODE" in
       echo "▸ skip gate (scripts/skip-baseline.txt)"
       run_cmd skip_gate "$BUNDLE"
     fi
+    # Last: the one class whose budget is asserted only alone (header).
+    echo "▸ ToldNotSilentPropertyTests alone (MAUGHAM_ONLY_RUN=1: its time budget is asserted)"
+    run_only ToldNotSilentPropertyTests
     ;;
   core)
     run_core
@@ -291,14 +318,8 @@ case "$MODE" in
     ;;
   only)
     shift   # at least one class: checked above, before the lock
-    ONLY_ARGS=()
-    for cls in "$@"; do
-      if [[ "$cls" == */* ]]; then ONLY_ARGS+=("-only-testing:$cls"); else ONLY_ARGS+=("-only-testing:MaughamTests/$cls"); fi
-    done
     echo "▸ Mac scheme, only: $*"
-    # shellcheck disable=SC2086
-    run_cmd xcodebuild -project Maugham.xcodeproj -scheme Maugham test \
-      CODE_SIGNING_ALLOWED=NO $TIMEOUTS "${ONLY_ARGS[@]}"
+    run_only "$@"
     ;;
   *)
     echo "usage: $0 [fast|full|phone|core|only <Class>…]" >&2

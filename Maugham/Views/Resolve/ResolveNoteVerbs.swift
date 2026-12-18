@@ -471,8 +471,10 @@ struct ResolveNoteVerbs {
         }
     }
 
-    /// **Restore** a recorded loss (plan 5 Task 8): its words back as a new
-    /// paragraph where `UnexplainedLoss.restorePlace` says. Asked at the
+    /// **Restore** a recorded loss (plan 5 Task 8): the paragraph back as
+    /// itself where it may be (recorded, not guessed, plan 1 Task 8), else
+    /// its words as a new paragraph, where `UnexplainedLoss.restorePlace`
+    /// says. Asked at the
     /// press: the words are not on the page again, and the posture
     /// (`mayWriteText`) and read-through (`ReadThrough.isOn`, the one answer)
     /// let the text be written. The entry is forgotten once the words are
@@ -495,7 +497,7 @@ struct ResolveNoteVerbs {
         let place = UnexplainedLoss.restorePlace(lost, sequence: document.sequence)
         return await Self.answering {
             try await document.restoreLostWords(
-                lost.text, at: place, undoManager: undoManager, mayWrite: mayWrite,
+                lost.text, at: place, asParagraph: lost.paragraphId, undoManager: undoManager, mayWrite: mayWrite,
                 whenSaved: { store?.remove(id: lost.id) })
         }
     }
@@ -529,7 +531,8 @@ struct ResolveNoteVerbs {
         if let accept = error as? AnnotationAcceptError {
             switch accept {
             case .paragraphChangedDuringThePress: return MaughamNoteRow.changedSinceLine
-            case .suggestionAnchorLost, .suggestionChangedSinceApplied: return notAnsweredLine
+            case .suggestionAnchorLost, .suggestionChangedSinceApplied, .suggestionParagraphReshaped:
+                return notAnsweredLine
             }
         }
         guard let error = error as? MaughamNoteError else {

@@ -186,6 +186,13 @@ final class StatementTextTarget {
     /// binding-loop race closed.
     func write(_ newText: String) {
         if let document {
+            // The editor's own binding: its view reports each edit to the
+            // identity door through the side channel (`makeSurfaceConfiguration`),
+            // in the essay's coordinates, which are the whole statement's,
+            // since the essay is a verbatim prefix of it (`shown`). Where the
+            // recomposition puts anything back (a delimiter), the delivery
+            // does not reproduce from the edits and falls back, counted
+            // `.inconsistent`.
             document.setFullText(recomposed(newText, into: document.displayText))
             return
         }
@@ -239,7 +246,12 @@ final class StatementTextTarget {
         let markdown = document.displayText
         let existing = shown(of: markdown)
         let merged = existing.isEmpty ? words : existing + "\n\n" + words
-        document.setFullText(recomposed(merged, into: markdown))
+        let whole = recomposed(merged, into: markdown)
+        // The words go in at the essay's end, a verbatim prefix of the whole
+        // (`shown`), so the deposit is reported as that insertion; where the
+        // recomposition put anything else back, nothing is reported.
+        let inserted = CommittedEdit.insertion(at: existing.utf16.count, into: markdown, giving: whole)
+        document.setFullText(whole, reporting: inserted.map { .edits([$0]) } ?? .unreported)
     }
 
     /// Bind the loaded `Document` for `scope`, and hand it whatever was typed
@@ -1268,6 +1280,22 @@ struct StatementEditorHost: View {
                 paragraphFocus: false,
                 showElementGutter: false),
             control: editorControl,
+            // The identity door (recorded, not guessed, plan 1 Task 6): each
+            // committed edit, and the facts beside it, for the bound
+            // `Document`'s next `setFullText`, read at the call (the box binds
+            // and releases documents under a mounted editor; none bound, a
+            // draft, reports nowhere). The essay's coordinates are the whole
+            // statement's (`write`). The bound document is named to a drop
+            // too, asked at the drop, since the callbacks are wired once, at
+            // mount, before a document may be bound. Today one statement has
+            // one editor (a second pane waits for the holder, `load`), so no
+            // drag runs between two views of one statement; were that ever
+            // loosened, such a drag would be a move within one document and
+            // fall back at both halves, as the manuscript editor's does.
+            callbacks: .init(
+                onCommittedEdit: { [target] in target.document?.recordCommittedEdit($0, from: $1) },
+                onEditIdentityNote: { [target] in target.document?.noteEditIdentity($0, from: $1) },
+                editIdentityDocumentAtTheCall: { [target] in target.document.map(ObjectIdentifier.init) }),
             paragraphProviders: .init(
                 wikiLinkResolver: { store.resolveDocumentId(forTitle: $0) != nil },
                 wikiLinkClickResolver: { store.resolveDocumentId(forTitle: $0) },

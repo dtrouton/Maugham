@@ -218,7 +218,24 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     /// by the Mac (`DocumentStore.raiseToThisBuildsNumber`), as 11 was, and
     /// not by content. A paired Mac + phone release; the phone's told rule
     /// still asks only for `toldSchemaVersion`.
-    public static let currentSchemaVersion = 12
+    ///
+    /// 13 is the records (recorded-not-guessed, plan 2a): order rule 5
+    /// (`Op.recordedOrderRule`), whose lines may carry a removal's `into` and
+    /// `guess` and a line's `splits`, `guessed`, `arranged_from` (the base's
+    /// difference from the line's order, `ArrangedBase`), `vouched`
+    /// (each vouch with its witness, the witness's told-rule `prior`, and
+    /// whether the witness restored the paragraph) and `vouched_order` (the
+    /// render's order witness and the removals holding off what it lacks).
+    /// A build at 12 reads such a line without complaint and silently gets it
+    /// wrong: it folds a join as a plain removal, lets a stale order line
+    /// arrange, ignores the guess marks and skips the vouched words. So it
+    /// must refuse the book. An existing book is raised to 13 at open by the
+    /// Mac (`DocumentStore.raiseToThisBuildsNumber`, keyed on this constant:
+    /// no new code) and not by content. The inherited limit stands: an old
+    /// build that already has the book open keeps writing until it is
+    /// relaunched. `toldSchemaVersion` and `narrowingSchemaVersion` do not
+    /// move. A paired Mac + phone release.
+    public static let currentSchemaVersion = 13
 
     /// **The schema the told rule requires** — what a build that knows order
     /// rule 3 writes. Deliberately its own constant, as `narrowingSchemaVersion`

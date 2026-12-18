@@ -105,17 +105,23 @@ enum UnexplainedLoss {
     ///   retirement, a registry Restore) gave it these words (RULING-67;
     ///   fix round 1, I1);
     /// - a Maugham note of either kind holds its words (`notes`);
+    /// - a join holds its words (`held`, absorbed paragraph → the visible
+    ///   words its `AbsorbedVersion`s keep on the survivor): the join won over
+    ///   words its writer had not seen, and keeps them (RULING-75; plan 2a
+    ///   Task 6). The joined words a writer HAD seen are explained by the
+    ///   removal's witness above;
     /// - Core leaves it off as departed for trust (RULING-67) or out of play
     ///   (`absences`), by its id or the original it aliases.
     /// `notes` and `absences` are asked only when a paragraph is otherwise lost.
     static func judge(
         docId: String, before: [Paragraph], after: [Paragraph], arrived: [Op], departedLines: [Op],
         aliases: [String: String], witnessLine: (String) -> Op?,
-        notes: () -> [MaughamNote], absences: () -> Set<String>, at: Date
+        notes: () -> [MaughamNote], held: () -> [String: Set<String>] = { [:] },
+        absences: () -> Set<String>, at: Date
     ) -> [Lost] {
         judgeCounting(
             docId: docId, before: before, after: after, arrived: arrived, departedLines: departedLines,
-            aliases: aliases, witnessLine: witnessLine, notes: notes, absences: absences, at: at).lost
+            aliases: aliases, witnessLine: witnessLine, notes: notes, held: held, absences: absences, at: at).lost
     }
 
     /// `judge`, also telling how many paragraphs survived the words check
@@ -124,7 +130,8 @@ enum UnexplainedLoss {
     static func judgeCounting(
         docId: String, before: [Paragraph], after: [Paragraph], arrived: [Op], departedLines: [Op],
         aliases: [String: String], witnessLine: (String) -> Op?,
-        notes: () -> [MaughamNote], absences: () -> Set<String>, at: Date
+        notes: () -> [MaughamNote], held: () -> [String: Set<String>] = { [:] },
+        absences: () -> Set<String>, at: Date
     ) -> (lost: [Lost], explained: Int) {
         func root(_ id: String) -> String { aliases[id] ?? id }
         func hasWords(_ text: String) -> Bool {
@@ -214,6 +221,13 @@ enum UnexplainedLoss {
             }
         })
         candidates.removeAll { noted.contains(before[$0].text) }
+        guard !candidates.isEmpty else { return ([], surviving) }
+
+        let joinHolds = held()
+        candidates.removeAll {
+            let p = before[$0]
+            return (joinHolds[root(p.id)] ?? joinHolds[p.id])?.contains(p.text) == true
+        }
         guard !candidates.isEmpty else { return ([], surviving) }
 
         let absent = absences()

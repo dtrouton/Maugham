@@ -177,14 +177,13 @@ final class LoadDivergenceSnapshotTests: XCTestCase {
             ids = doc.sequence
             await doc.close()
         }
-        let basis = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
 
         // A crashed session's pending file: an edit to Alpha never bursted.
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
             pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha crashed-edit.")
-            pb.setSequence(ids, basis: basis)
+            pb.setSequence(ids, stampedFrom: stamp)
             try await pb.flushToDisk()
         }
 

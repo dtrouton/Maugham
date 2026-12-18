@@ -64,6 +64,374 @@ public struct UnmatchedCopy: Equatable, Sendable {
     }
 }
 
+/// **A join held another device's unseen words** (RULING-75): one device
+/// joined `absorbed` into a paragraph (its words now inside `survivor`)
+/// without having seen `otherText`, which another device wrote into
+/// `absorbed`. The join wins (the absorbed paragraph stays off the page) and
+/// these words wait on the survivor. Also each open replaced version of the
+/// absorbed paragraph (`ReplacedVersion`), moved to the survivor at the join
+/// (Denver, D11). Derived by the fold; never written.
+public struct AbsorbedVersion: Equatable, Sendable {
+    /// The paragraph on the page holding the joined words: the absorbed
+    /// paragraph's home (`ParagraphHomes.home(of:)`), through every later join.
+    public let survivor: String
+    /// The paragraph the join took off the page (an original's id).
+    public let absorbed: String
+    /// The raw words the joiner had not seen.
+    public let otherText: String
+    /// The raw words the join absorbed: its witness line's.
+    public let joinedText: String
+    /// The opId of the join line.
+    public let join: String
+    /// The opId of the change that wrote `otherText`.
+    public let other: String
+
+    public init(survivor: String, absorbed: String, otherText: String, joinedText: String,
+                join: String, other: String) {
+        self.survivor = survivor
+        self.absorbed = absorbed
+        self.otherText = otherText
+        self.joinedText = joinedText
+        self.join = join
+        self.other = other
+    }
+}
+
+/// **A paragraph a guess took out, with no likely successor standing**
+/// (recorded, not guessed, plan 2a Task 3; Denver, D4): a removal the word
+/// matcher marked a guess (`Op.Removal.guess`, rule 5) covers it by the
+/// witness rule, no removal of the writer's own covers it, no join holds it,
+/// and the successor the removal names (`into`), if any, is not on the page.
+/// 2b draws it, with Restore. Derived by the fold; never written.
+public struct GuessedRemoval: Equatable, Sendable {
+    /// The paragraph taken out (an original's id).
+    public let paragraphId: String
+    /// Its raw latest words.
+    public let text: String
+    /// The opId of the guessing line (the newest guessed removal covering it).
+    public let cause: String
+
+    public init(paragraphId: String, text: String, cause: String) {
+        self.paragraphId = paragraphId
+        self.text = text
+        self.cause = cause
+    }
+}
+
+/// **Which paragraph on the page holds an id's attachments** (RULING-13;
+/// recorded, not guessed, design part 4): the one answer every reader of a
+/// note's paragraph asks (`AnnotationDeriver`, `SuggestionSplice.acceptTarget`,
+/// the phone's revert). Built by the fold (`ParagraphMembership`) from the
+/// log's re-mint aliases and its join and split records; never written.
+public struct ParagraphHomes: Equatable, Sendable {
+    /// Why an id's attachments live on another paragraph.
+    public enum Cause: Equatable, Sendable {
+        /// A join took it off the page into its home.
+        case joined
+        /// A removal the word matcher marked a guess took it off the page,
+        /// naming its likely successor (plan 2a Task 3).
+        case guessed
+    }
+
+    /// A re-mint copy id → the original it aliases (`DerivedState.aliases`).
+    private let aliases: [String: String]
+    /// Each paragraph a join took off the page (an original's id) → the
+    /// paragraph it was joined into (an original's id). Only joins that hold
+    /// (`ParagraphMembership`); acyclic.
+    private let joinedInto: [String: String]
+    /// Each paragraph (an original's id) → the paragraphs a rule-5 split
+    /// cut directly off it (originals' ids), as recorded, whether or not they
+    /// stand now; deduplicated and sorted. Read at any depth only when a note
+    /// asks (`halfMoves(of:)`), so a long chain of splits costs its length
+    /// once per asking note, never its square per derive (I4).
+    private let directHalves: [String: [String]]
+    /// Each paragraph (an original's id) → each half a rule-5 split cut
+    /// directly off it → the newest line that did. A half whose way home is
+    /// the paragraph's own (it was joined back) leaves it whole again
+    /// (`wasSplit`, plan 2a Task 6: Return then Backspace).
+    private let splitLines: [String: [String: String]]
+    /// Each member → its place in the page's order.
+    private let place: [String: Int]
+    /// Each key of `joinedInto` or `guessedInto` → its home and its cause,
+    /// flattened once at build (path-compressed; I4): `home(of:)` and
+    /// `cause(of:)` are one lookup each.
+    private let flatHome: [String: String]
+    private let flatCause: [String: Cause]
+    /// Each key of `joinedInto` or `guessedInto` → the newest guessed
+    /// removal's line on its way home, and the newest `guessed` mark on a
+    /// paragraph on its way (itself and its home included); flattened with
+    /// the homes, so `guess(of:noteCreatedBy:)` is two lookups (fix round 1,
+    /// M4).
+    private let flatMove: [String: String]
+    private let flatMark: [String: String]
+    /// Each paragraph a guessed removal took off the page (an original's id)
+    /// → its likely successor (an original's id), only where the successor's
+    /// home stands; never a key of `joinedInto`; acyclic with it.
+    private let guessedInto: [String: String]
+    /// Each key of `guessedInto` → the guessing line's opId.
+    private let guessLine: [String: String]
+    /// Each paragraph (an original's id) → the newest rule-5 line that marks
+    /// it `guessed`: the word matcher gave it its identity there.
+    private let guessedAt: [String: String]
+
+    /// No aliases, joins or splits: every id is its own home.
+    public static let none = ParagraphHomes(aliases: [:])
+
+    /// Homes from re-mint aliases alone (a log with no join or split record).
+    public init(aliases: [String: String]) {
+        self.init(aliases: aliases, joinedInto: [:])
+    }
+
+    init(aliases: [String: String], joinedInto: [String: String],
+         directHalves: [String: [String]] = [:], splitLines: [String: [String: String]] = [:],
+         place: [String: Int] = [:],
+         guessedInto: [String: String] = [:], guessLine: [String: String] = [:],
+         guessedAt: [String: String] = [:], cost: DeriveCost? = nil) {
+        self.aliases = aliases
+        self.joinedInto = joinedInto
+        self.directHalves = directHalves
+        self.splitLines = splitLines
+        self.place = place
+        self.guessedInto = guessedInto
+        self.guessLine = guessLine
+        self.guessedAt = guessedAt
+        let flat = Self.flatten(joinedInto: joinedInto, guessedInto: guessedInto, guessLine: guessLine,
+                                guessedAt: guessedAt, cost: cost)
+        (flatHome, flatCause, flatMove, flatMark) = (flat.home, flat.cause, flat.move, flat.mark)
+    }
+
+    /// **Each id's home and cause, once** (I4): every walk ends where an
+    /// earlier one did or at a paragraph with nowhere to go, and each id is
+    /// resolved once on the way back, so a chain of n joins costs O(n), not
+    /// O(n²). The cause is `.joined` where any step of the way is a join, else
+    /// `.guessed` (the walk `cause(of:)` always described). The joins that
+    /// hold and the guessed successors are acyclic (`ParagraphMembership`);
+    /// a loop, were one ever built, is resolved by the step-by-step walk.
+    private static func flatten(
+        joinedInto: [String: String], guessedInto: [String: String], guessLine: [String: String],
+        guessedAt: [String: String], cost: DeriveCost?
+    ) -> (home: [String: String], cause: [String: Cause], move: [String: String], mark: [String: String]) {
+        guard !joinedInto.isEmpty || !guessedInto.isEmpty else { return ([:], [:], [:], [:]) }
+        var home: [String: String] = [:]
+        var cause: [String: Cause] = [:]
+        var move: [String: String] = [:]
+        var mark: [String: String] = [:]
+        func next(_ id: String) -> String? { joinedInto[id] ?? guessedInto[id] }
+        func newest(_ a: String?, _ b: String?) -> String? { [a, b].compactMap { $0 }.max() }
+        /// One step's own guess line and mark.
+        func stepMove(_ id: String) -> String? { joinedInto[id] == nil ? guessLine[id] : nil }
+        for start in Array(joinedInto.keys) + Array(guessedInto.keys) where home[start] == nil {
+            var path: [String] = []
+            var onPath: Set<String> = []
+            var at = start
+            while home[at] == nil, let into = next(at), onPath.insert(at).inserted {
+                path.append(at)
+                at = into
+                cost?.homeSteps += 1
+            }
+            if onPath.contains(at) {
+                // A loop: unreachable by construction; walk each step by step.
+                for id in path {
+                    var to = id, seen: Set<String> = [], why: Cause?, m: String?, k = guessedAt[id]
+                    while let into = next(to), seen.insert(to).inserted {
+                        why = joinedInto[to] != nil || why == .joined ? .joined : .guessed
+                        m = newest(m, stepMove(to))
+                        to = into
+                        k = newest(k, guessedAt[to])
+                    }
+                    home[id] = to
+                    cause[id] = why
+                    move[id] = m
+                    mark[id] = k
+                }
+                continue
+            }
+            let end = home[at] ?? at
+            var why = cause[at]
+            var m = move[at]
+            var k = home[at] == nil ? guessedAt[at] : mark[at]
+            for id in path.reversed() {
+                why = joinedInto[id] != nil || why == .joined ? .joined : .guessed
+                m = newest(m, stepMove(id))
+                k = newest(k, guessedAt[id])
+                home[id] = end
+                cause[id] = why
+                move[id] = m
+                mark[id] = k
+                cost?.homeSteps += 1
+            }
+        }
+        return (home, cause, move, mark)
+    }
+
+    /// **A writer's own joins and splits, before its log is taken in again**
+    /// (plan 2a Task 6): these homes, plus `joins` (absorbed → survivor, as
+    /// the writer's lines wrote them or will) and `splits` (each with the line
+    /// that wrote it; nil: not written yet, newer than every note), over the
+    /// writer's page `order`. Ids are read through the aliases; a join of a
+    /// paragraph into itself, or one that would close a loop, is left out; a
+    /// join here replaces the fold's for the same paragraph (the writer's is
+    /// newer, D8). The next derive of the log says the same once these lines
+    /// are in it; the fold alone decides which joins HOLD against other
+    /// devices (`ParagraphMembership`), so this is for the writer's own page.
+    ///
+    /// And the writer's own fallback guesses (plan 2a Task 7): `guessedOut`,
+    /// each id a guessed removal took off → its likely successor, with the
+    /// guessing line (nil: not written yet), never over a join; `guessed`,
+    /// each id marked guessed with its line. Same reading as the fold's.
+    public func adding(
+        joins: [String: String], splits: [(from: String, into: String, line: String?)], order: [String],
+        guessedOut: [(id: String, into: String, line: String?)] = [],
+        guessed: [(id: String, line: String?)] = []
+    ) -> ParagraphHomes {
+        guard !joins.isEmpty || !splits.isEmpty || !guessedOut.isEmpty || !guessed.isEmpty else { return self }
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        var joined = joinedInto
+        for (absorbed, survivor) in joins.sorted(by: { $0.key < $1.key }) {
+            let a = root(absorbed), s = root(survivor)
+            guard a != s else { continue }
+            // Would `s`'s way home reach `a`? Then the join closes a loop.
+            var at = s, seen: Set<String> = [a]
+            var loops = false
+            while let next = joined[at] ?? guessedInto[at] {
+                if next == a { loops = true; break }
+                guard seen.insert(next).inserted else { break }
+                at = next
+            }
+            if !loops { joined[a] = s }
+        }
+        var halves = directHalves
+        var lines = splitLines
+        // Not written yet: newer than any note's creation line (a ULID).
+        let unwritten = "~"
+        for split in splits {
+            let from = root(split.from), half = root(split.into)
+            guard from != half else { continue }
+            var list = halves[from] ?? []
+            if !list.contains(half) { list.append(half); list.sort() }
+            halves[from] = list
+            let line = split.line ?? unwritten
+            if lines[from]?[half].map({ line > $0 }) ?? true { lines[from, default: [:]][half] = line }
+        }
+        var place: [String: Int] = [:]
+        for (i, id) in order.enumerated() where place[root(id)] == nil { place[root(id)] = i }
+        var guessedTo = guessedInto.filter { joined[$0.key] == nil }
+        var guessLines = guessLine, marks = guessedAt
+        for guess in guessedOut.sorted(by: { $0.id < $1.id }) {
+            let a = root(guess.id), s = root(guess.into)
+            guard a != s, joined[a] == nil else { continue }
+            var at = s, seen: Set<String> = [a]
+            var loops = false
+            while let next = joined[at] ?? guessedTo[at] {
+                if next == a { loops = true; break }
+                guard seen.insert(next).inserted else { break }
+                at = next
+            }
+            guard !loops else { continue }
+            guessedTo[a] = s
+            guessLines[a] = guess.line ?? unwritten
+        }
+        for mark in guessed {
+            let id = root(mark.id), line = mark.line ?? unwritten
+            if marks[id].map({ line > $0 }) ?? true { marks[id] = line }
+        }
+        return ParagraphHomes(aliases: aliases, joinedInto: joined, directHalves: halves, splitLines: lines,
+                              place: place, guessedInto: guessedTo, guessLine: guessLines, guessedAt: marks)
+    }
+
+    /// The paragraph holding `id`'s attachments: its re-mint alias's original,
+    /// then the paragraph each join or guessed removal took it into,
+    /// transitively; else `id`.
+    public func home(of id: String) -> String {
+        let original = aliases[id] ?? id
+        return flatHome[original] ?? original
+    }
+
+    /// The paragraphs on the page holding a half split off `id`'s paragraph
+    /// (`halfMoves(of:)`), in page order; empty when none.
+    public func splitHalves(of id: String) -> [String] {
+        halfMoves(of: id).map(\.id)
+    }
+
+    /// **Where a note left on `id` may find its words after a split** (I1):
+    /// every half split off `id`'s paragraph (through its alias) or off its
+    /// home, at any depth, each read through its own home, members only,
+    /// never the note's home itself, deduplicated, in page order. `joined`
+    /// says a join stands on the way: the note's paragraph was joined before
+    /// the split, or the half was joined since. Walked when a note asks: its
+    /// cost is the halves below the note's paragraph.
+    public func halfMoves(of id: String) -> [(id: String, joined: Bool)] {
+        guard !directHalves.isEmpty else { return [] }
+        let original = aliases[id] ?? id
+        let noteHome = home(of: id)
+        var found: [String: Bool] = [:]
+        func walk(from root: String, throughAJoin: Bool) {
+            var stack = directHalves[root] ?? []
+            var seen: Set<String> = [root]
+            while let half = stack.popLast() {
+                guard seen.insert(half).inserted else { continue }
+                stack.append(contentsOf: directHalves[half] ?? [])
+                let at = home(of: half)
+                guard at != noteHome, place[at] != nil else { continue }
+                let joined = throughAJoin || cause(of: half) == .joined
+                found[at] = found[at].map { $0 && joined } ?? joined
+            }
+        }
+        walk(from: original, throughAJoin: false)
+        if noteHome != original { walk(from: noteHome, throughAJoin: true) }
+        return found.map { (id: $0.key, joined: $0.value) }
+            .sorted { (place[$0.id] ?? .max, $0.id) < (place[$1.id] ?? .max, $1.id) }
+    }
+
+    /// **Which edges of `id`'s paragraph a split cut** (Task 3 re-review
+    /// N1-a): its start, when it is a half some split cut off another
+    /// paragraph; its end, when a split cut a later half off it. The
+    /// original paragraph's start and the last piece's end were never cut.
+    /// Asked by an Accept only.
+    public func cutEdges(of id: String) -> (start: Bool, end: Bool) {
+        let original = aliases[id] ?? id
+        guard !directHalves.isEmpty else { return (false, false) }
+        return (directHalves.values.contains { $0.contains(original) }, !(directHalves[original] ?? []).isEmpty)
+    }
+
+    /// True when a rule-5 split of `id`'s paragraph (through its alias) or of
+    /// its home is newer than `opId` (a note's creation line) and the half it
+    /// cut has not gone back into the note's paragraph: the paragraph the
+    /// note was written on has been cut since. A half joined back (Return,
+    /// then Backspace or ⌘Z, across two saves) leaves the paragraph whole:
+    /// its words are all in it again (plan 2a Task 6).
+    public func wasSplit(_ id: String, after opId: String) -> Bool {
+        let original = aliases[id] ?? id
+        let noteHome = home(of: id)
+        return [original, noteHome].contains { from in
+            (splitLines[from] ?? [:]).contains { half, line in line > opId && home(of: half) != noteHome }
+        }
+    }
+
+    /// Why `id`'s attachments are not on its own paragraph: `.joined` when a
+    /// join took it, or anything on its way home (through its alias), off
+    /// the page; else `.guessed` when a guessed removal did; nil when it is
+    /// its own.
+    public func cause(of id: String) -> Cause? {
+        flatCause[aliases[id] ?? id]
+    }
+
+    /// **The guess a note on `id` has not been answered since**, if any: the
+    /// newest guessing line on the note's way home, by opId. A guessed
+    /// removal that moved it counts whenever the note was made (its paragraph
+    /// is not the one it was written on); a `guessed` mark on a paragraph it
+    /// stands on or passes through counts only when newer than `noteOpId`,
+    /// the note's creation line (a note made after the guess was made on the
+    /// guessed paragraph). The caller compares the answer with the note's
+    /// latest answer (`AnnotationDeriver`).
+    public func guess(of id: String, noteCreatedBy noteOpId: String) -> String? {
+        let original = aliases[id] ?? id
+        let marked = flatHome[original] == nil ? guessedAt[original] : flatMark[original]
+        let mark = marked.flatMap { $0 > noteOpId ? $0 : nil }
+        return [flatMove[original], mark].compactMap { $0 }.max()
+    }
+}
+
 /// Folds an op log into the current manuscript state (`paragraphs` + `sequence`)
 /// — the single shared op-replay. The Mac editor (`Document.load`) and the iOS
 /// reader (`AnnotationsListView`) both derive paragraph state through it; the
@@ -102,12 +470,62 @@ public enum Deriver {
         /// members only; in fold order, then the re-mint's own order. Empty
         /// for a log with no re-mint at `Op.wordsOnlyReMintRule` or above.
         public let unmatchedCopies: [UnmatchedCopy]
+        /// Where each id's attachments live (`ParagraphHomes`): its re-mint
+        /// alias, then the joins that hold, plus the halves split off each
+        /// paragraph. Just the aliases for a log with no rule-5 record.
+        public let homes: ParagraphHomes
+        /// Words joins held (`AbsorbedVersion`, RULING-75), on members only;
+        /// sorted by `join`, then `absorbed`, then `other`. Empty for a log
+        /// with no join record.
+        public let absorbedVersions: [AbsorbedVersion]
+        /// **The crossing duplicate through the fallback** (M9-OL-058,
+        /// RULING-72): paragraphs a rule-5 line minted while its guessed
+        /// removal of another paragraph did not cover (an unseen change
+        /// brought that one back, RULING-68): the removal's `into`, whatever
+        /// its words, or one the line marked guessed whose words as minted
+        /// equal words that paragraph was given unseen by the removal or
+        /// holds now. Members only, both of them; a paragraph already in
+        /// `unmatchedCopies` is not repeated. `reMintOpId` is the guessing
+        /// line's opId. `MaughamNotes` tells each as an unmatched copy. In
+        /// fold order; empty for a log with no guess mark.
+        public let guessedCopies: [UnmatchedCopy]
+        /// Paragraphs a guess took out with no likely successor standing
+        /// (`GuessedRemoval`); sorted by `cause`, then `paragraphId`. Empty for
+        /// a log with no guessed removal.
+        public let guessedRemovals: [GuessedRemoval]
+        /// **Where a copy may yet appear or end** (plan 2a Task 3 fix round
+        /// 1, I2): each member X behind a rule-5 line's guessed removal, judged
+        /// and not covering, beside a paragraph that line minted that stands
+        /// and could be a copy, whose words now can still make or end one:
+        /// a candidate not yet a copy, or a copy of X's words now that no
+        /// change after the witness gave it. A reader keeping its notes across
+        /// a line (the Mac's note memo) re-derives on a line naming one.
+        /// Empty for a log with no guess mark.
+        public let guessCrossings: Set<String>
+        /// Every such X and its standing candidates, crossing or copy: a
+        /// line removing one re-derives (a copy needs both standing). Typing
+        /// in a candidate makes or ends nothing: it is judged on its words
+        /// as minted.
+        public let guessPairs: Set<String>
+        /// **What a render of this state vouches for its arrangement and
+        /// membership** (plan 2a Task 5b; `RenderIds`): the line whose order
+        /// stands (the newest counted arrangement, or the line a vouch
+        /// stands in for) with its device, and the removal that holds each
+        /// paragraph off the page (rule 3 or a join; the newest that covers).
+        /// Nil for a log with no step-2 line.
+        public internal(set) var orderVouch: Op.VouchedOrder?
         public init(paragraphs: [String: String], sequence: [String],
                     latestChange: [String: String] = [:],
                     aliases: [String: String] = [:],
                     replaced: [ReplacedVersion] = [],
                     paragraphsHoldingReplacedVersions: Set<String>? = nil,
-                    unmatchedCopies: [UnmatchedCopy] = []) {
+                    unmatchedCopies: [UnmatchedCopy] = [],
+                    homes: ParagraphHomes? = nil,
+                    absorbedVersions: [AbsorbedVersion] = [],
+                    guessedCopies: [UnmatchedCopy] = [],
+                    guessedRemovals: [GuessedRemoval] = [],
+                    guessCrossings: Set<String> = [], guessPairs: Set<String> = [],
+                    orderVouch: Op.VouchedOrder? = nil) {
             self.paragraphs = paragraphs
             self.sequence = sequence
             self.latestChange = latestChange
@@ -116,6 +534,13 @@ public enum Deriver {
             self.unmatchedCopies = unmatchedCopies
             self.paragraphsHoldingReplacedVersions = paragraphsHoldingReplacedVersions
                 ?? Set(replaced.map(\.paragraphId))
+            self.homes = homes ?? ParagraphHomes(aliases: aliases)
+            self.absorbedVersions = absorbedVersions
+            self.guessedCopies = guessedCopies
+            self.guessedRemovals = guessedRemovals
+            self.guessCrossings = guessCrossings
+            self.guessPairs = guessPairs
+            self.orderVouch = orderVouch
         }
     }
 
@@ -282,7 +707,47 @@ public enum Deriver {
     /// (`UnexplainedLoss`, RULING-69): such a paragraph leaving is no loss.
     /// A removal is not here: the net judges it by what its writer saw.
     public static func departedOrOutOfPlay(ops: [Op]) -> Set<String> {
-        Set(absences(ops: ops).filter { $0.absence != .removed }.map(\.id))
+        Set(absences(ops: ops).filter { $0.absence == .departed || $0.absence == .outOfPlay }.map(\.id))
+    }
+
+    /// **The paragraphs a step-2 log leaves off because their creation is
+    /// not among its lines** (rule 2a, RULING-67), by id; empty for an
+    /// all-old log. A later line cannot bring one back under its own id: the
+    /// id is not new, so no line marks it created. The Mac's Restore and
+    /// Recovered History ask it before they return a paragraph as itself
+    /// (recorded, not guessed, plan 1 Task 8).
+    public static func departed(ops: [Op]) -> Set<String> {
+        Set(absences(ops: ops).filter { $0.absence == .departed }.map(\.id))
+    }
+
+    /// **The newest text a handed manuscript line gave any of `ids`**, by
+    /// `opOrder`, whose text `accept` takes. The Mac's Restore reads a
+    /// returning paragraph's stored words by it, a task's `t-` anchor with
+    /// them (recorded, not guessed, plan 1 Task 8, fix round 1).
+    public static func newestText(
+        of ids: Set<String>, in ops: [Op], where accept: (String) -> Bool = { _ in true }
+    ) -> String? {
+        var best: (op: Op, text: String)?
+        for op in ops where appliesToManuscript(op.kind) {
+            if let have = best, !opOrder(have.op, op) { continue }
+            if let change = op.changes.last(where: { ids.contains($0.paragraphId) && accept($0.next) }) {
+                best = (op, change.next)
+            }
+        }
+        return best?.text
+    }
+
+    /// **The paragraphs a line can bring back under their own id** (rule 2,
+    /// 2a): each a handed manuscript line gave text, whose creation is
+    /// trusted (`ParagraphMembership.trustedCreations`), by its root. One the
+    /// log holds only through a note's line, or whose creating line departed,
+    /// is not here: a return would show it on this page and on no cold derive.
+    /// The Mac's Restore and Recovered History ask it (recorded, not guessed,
+    /// plan 1 Task 8, fix round 1).
+    public static func trustedCreations(ops: [Op]) -> Set<String> {
+        let (sorted, applies, reMints, step2Log) = prepare(ops)
+        return ParagraphMembership.trustedCreations(
+            sortedOps: sorted, appliesToManuscript: applies, isReMint: reMints, step2Log: step2Log)
     }
 
     /// The log sorted by `opOrder`, each op classified once

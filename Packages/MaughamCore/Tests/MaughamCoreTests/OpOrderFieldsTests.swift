@@ -31,10 +31,10 @@ final class OpOrderFieldsTests: XCTestCase {
                     kind: .typingBurst, changes: [], sequence: ["abcd"],
                     removed: [Op.Removal(paragraphId: "abcd", witness: witness)],
                     orderRule: Op.currentOrderRule, created: ["efgh"], restored: ["ijkm"])
-        XCTAssertEqual(Op.currentOrderRule, 4)
+        XCTAssertEqual(Op.currentOrderRule, 5)
         let line = try encode(op)
         XCTAssertTrue(line.contains(#""removed":[{"paragraph_id":"abcd","witness":"\#(witness)"}]"#))
-        XCTAssertTrue(line.contains(#""order_rule":4"#))
+        XCTAssertTrue(line.contains(#""order_rule":5"#))
         XCTAssertTrue(line.contains(#""created":["efgh"]"#))
         XCTAssertTrue(line.contains(#""restored":["ijkm"]"#))
         let dec = JSONDecoder()

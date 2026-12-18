@@ -45,7 +45,10 @@ public struct Annotation: Equatable, Sendable, Identifiable {
     public let status: AnnotationStatus
     public let userResponse: String?
     public let resolvedAt: Date?
-    public let isStale: Bool
+    /// Why the note may no longer apply where it stands (RULING-13), or nil
+    /// when it still does. `isStale` is exactly "has a reason".
+    public let staleReason: StaleReason?
+    public var isStale: Bool { staleReason != nil }
     public let author: AnnotationAuthor?         // who created it (provenance)
     public let span: SpanAnchor?                 // sub-paragraph anchor, if any
     public let resolvedSpanRange: Range<Int>?    // re-resolved against live text
@@ -107,6 +110,21 @@ public struct Annotation: Equatable, Sendable, Identifiable {
     /// from another device. Never stale and never orphaned.
     public let figureWaiting: Bool
 
+    /// **Why a note is stale** (RULING-13; recorded, not guessed, design part
+    /// 4). A projection the deriver works out on every derive, never decoded
+    /// from disk, so it has no `.unknown` case (`AnnotationStatus`'s reason).
+    public enum StaleReason: String, Equatable, Sendable, CaseIterable {
+        /// The words it was left on changed (the paragraph, its span or its
+        /// figure cell): the only reason before the join and split records.
+        case textChanged
+        /// Its paragraph was joined into the one it now stands on.
+        case joined
+        /// Its words went to a half split off its paragraph, where it now stands.
+        case split
+        /// Maugham had to guess where it belongs (plan 2a Task 3).
+        case guessed
+    }
+
     /// Did a compiler run write this note? The run id is the sole determinant:
     /// the round and the fingerprint say WHICH run, never WHETHER.
     public var isCompilerAuthored: Bool { compilerRunId != nil }
@@ -131,14 +149,18 @@ public struct Annotation: Equatable, Sendable, Identifiable {
         suggestedCell: Cell? = nil,
         figureAddress: String? = nil,
         figureOrphaned: Bool = false,
-        figureWaiting: Bool = false
+        figureWaiting: Bool = false,
+        staleReason: StaleReason? = nil
     ) {
         self.id = id; self.kind = kind; self.paragraphId = paragraphId
         self.body = body; self.suggestedText = suggestedText
         self.priorText = priorText; self.createdAt = createdAt
         self.createdBySession = createdBySession
         self.status = status; self.userResponse = userResponse
-        self.resolvedAt = resolvedAt; self.isStale = isStale
+        // A reason names itself; `isStale` alone (every caller before the
+        // records) is the words-changed reason, so its meaning is unchanged.
+        self.resolvedAt = resolvedAt
+        self.staleReason = staleReason ?? (isStale ? .textChanged : nil)
         self.author = author; self.span = span
         self.resolvedSpanRange = resolvedSpanRange
         self.language = language

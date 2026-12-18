@@ -325,12 +325,16 @@ final class RestorePairsEquivalenceTests: XCTestCase {
             "N-1 survivors claim the first N-1 stored ids in order; the last id is freed")
     }
 
-    /// End-to-end via setFullText: 6 identical screenplay transitions, edit one
-    /// in the middle, assert the five unchanged ones keep their original ids in
-    /// deterministic FIFO order. (Production feeds setFullText anchor-free
-    /// display text and ids are assigned by restorePairs from doc state, so we
-    /// capture the real minted ids — literal anchors in input are ignored.)
-    func test_setFullText_manyIdenticalParagraphs_stableIds() async throws {
+    /// **The fallback's answer** (no edits reported: the identity door hands
+    /// the delivery to `restorePairs`, reason `.noReport`). End-to-end via
+    /// setFullText: 6 identical screenplay transitions, edit one in the
+    /// middle, assert the five unchanged ones keep the FIRST five stored ids
+    /// in deterministic FIFO order — the look-alike guess the door exists to
+    /// replace (the door's answer is the next test). (Production feeds
+    /// setFullText anchor-free display text and ids are assigned from doc
+    /// state, so we capture the real minted ids — literal anchors in input
+    /// are ignored.)
+    func test_setFullText_manyIdenticalParagraphs_fallbackClaimsStoredIdsFIFO() async throws {
         let doc = try await makeDoc(text: "seed.")
         // Establish 6 identical "CUT TO:" paragraphs; capture their fresh ids.
         doc.setFullText(Array(repeating: "CUT TO:", count: 6).joined(separator: "\n\n"))
@@ -359,5 +363,23 @@ final class RestorePairsEquivalenceTests: XCTestCase {
         // The edited slot got a fresh id (not one of the original six).
         XCTAssertFalse(ids.contains(seq[3]),
             "the edited FADE OUT: slot mints fresh (ids[5] carries CUT TO:, not FADE OUT:)")
+    }
+
+    /// **The door's answer**: the same rewrite, reported as the edit the
+    /// writer made (select the fourth line, type), keeps every line's own id —
+    /// the rewritten one included — and frees none.
+    func test_setFullText_manyIdenticalParagraphs_doorKeepsEveryId() async throws {
+        let doc = try await makeDoc(text: "seed.")
+        doc.setFullText(Array(repeating: "CUT TO:", count: 6).joined(separator: "\n\n"))
+        let ids = doc.sequence
+        XCTAssertEqual(Set(ids).count, 6, "six distinct fresh ids")
+
+        var display = Array(repeating: "CUT TO:", count: 6)
+        display[3] = "FADE OUT:"
+        let start = 3 * ("CUT TO:".utf16.count + 2)
+        doc.recordCommittedEdit(CommittedEdit(range: start..<(start + 7), replacement: "FADE OUT:", act: .typing))
+        doc.setFullText(display.joined(separator: "\n\n"))
+
+        XCTAssertEqual(doc.sequence, ids, "every line keeps its own id; the rewritten fourth is still the fourth")
     }
 }

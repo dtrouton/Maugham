@@ -219,13 +219,16 @@ final class MergeTypingTests: XCTestCase {
         try await assertAll("Alpha PEER.\n\nLast.")
     }
 
-    /// Deleted through the API, which records the deletion as a change.
-    func test_load_deletingAParagraphTheMergeChanged() async throws {
+    /// Deleted through the API, which records the deletion as a change that
+    /// empties the paragraph. RULING-68, as its typed sibling below: the
+    /// deletion never saw the peer's words, so Beta stays with them (the
+    /// lead's ruling (a), 2026-12-17; before, the emptying took them).
+    func test_load_deletingAParagraphTheMergeChangedKeepsIt() async throws {
         try await open("Alpha.\n\nBeta.")
         let beta = doc.sequence[1]
         try await peer([(beta, "Beta PEER.")])
         try await merge { self.doc.deleteParagraph(id: beta) }
-        try await assertAll("Alpha.\n\nLast.")
+        try await assertAll("Alpha.\n\nBeta PEER.\n\nLast.")
     }
 
     /// RULING-68 in the merge's suspension: the writer typed Beta away
@@ -322,11 +325,11 @@ final class MergeTypingTests: XCTestCase {
         type("Beta.", "Beta typed.")
         let crash = TestTemp.root.appendingPathComponent("MergeTypingCrash-\(UUID().uuidString)")
         let doc = doc!, dir = dir!
-        var captured: (changes: [Op.ParagraphChange], sequence: [String], basis: String?)?
+        var captured: (changes: [Op.ParagraphChange], sequence: [String], stamp: PendingBuffer.Stamp)?
         doc.opStore.beforeChainedAppendForTesting = {
             guard captured == nil else { return }
             MainActor.assumeIsolated {
-                captured = (doc.pending.snapshot(), doc.sequence, doc.currentFoldBasis)
+                captured = (doc.pending.snapshot(), doc.sequence, doc.pendingStamp)
             }
             try? FileManager.default.copyItem(at: dir, to: crash)
         }
@@ -337,7 +340,7 @@ final class MergeTypingTests: XCTestCase {
         XCTAssertTrue(window.sequence.contains(beta), "premise: the live order keeps Beta")
         let mirror = PendingBuffer(projectURL: crash, docId: doc.docId, device: "m")
         for c in window.changes { mirror.recordChange(paragraphId: c.paragraphId, prior: c.prior, next: c.next) }
-        mirror.setSequence(window.sequence, basis: window.basis)
+        mirror.setSequence(window.sequence, stampedFrom: window.stamp)
         try await mirror.flushToDisk()
 
         let reloaded = try await Document.load(
@@ -354,7 +357,7 @@ final class MergeTypingTests: XCTestCase {
         try await open("Alpha.\n\nBeta.")
         let url = doc.url
         type("Beta.", "Beta typed.")
-        doc.pending.setSequence(doc.sequence, basis: doc.currentFoldBasis)
+        doc.pending.setSequence(doc.sequence, stampedFrom: doc.pendingStamp)
         try await doc.pending.flushToDisk()
         let beta = try await peerRemovesBeta()
         let reloaded = try await Document.load(url: url, device: "m", session: "crash", presenter: nil)
@@ -383,7 +386,7 @@ final class MergeTypingTests: XCTestCase {
         var saved = false
         let task = Task { @MainActor in
             self.type("Alpha.", "Alpha typed.\n\nTyped new.")
-            doc.pending.setSequence(doc.sequence, basis: doc.currentFoldBasis)
+            doc.pending.setSequence(doc.sequence, stampedFrom: doc.pendingStamp)
             try await doc.pending.flushToDisk()
             saved = true
         }

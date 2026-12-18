@@ -156,7 +156,7 @@
   "clause_that_reaches_it": "lenient reads are opt-in with a recorded reason",
   "why_in_scope": "the return is the opt-in leniency's counterpart: a held record is never silently forgotten (auto-probed on every normal open, explicitly on Retry) and never silently trusted either — a still-unreadable or torn returned file STAYS held rather than merging a partial read, and a clean merge never overwrites durable state (constitution must #1). The orphan report is RULING-28/52's family completing the honest half a second time: what the recovered history carried that the evolving draft does not is named, not silently dropped, even when it does not rejoin the sequence automatically; the whole-branch review found the honest half dishonest in exactly the branch that loses the most — the no-move one — and the fix makes the totality sentence true across both outcomes rather than only the one where the archive comes back",
   "intent_expressed_when": "contemporaneous — the milestone's own spec (§5 rules 1-3)",
-  "call_path": "EditorHost's auto-return sweep at every normal document open; the History pane's Retry; RecoveredHistorySheet's Append to End",
+  "call_path": "EditorHost's auto-return sweep at every normal document open; the History pane's Retry; RecoveredHistorySheet's Restore → Document.restoreLostWords (plan 1 Task 8)",
   "violation_or_enhancement": "neither — born with the milestone",
   "residual": "RULED 2026-08-12 (Denver, verbatim basis): the cross-device auto-return stands as built — “I think the current behaviour is fine, I don't think there is a clash of intent - and at the point where it opens on my laptop but not my desktop I know I have a problem. I might not think to try the fix on the laptop if it didn't work on the desktop.” Another device returning the file IS the healing and the diagnostic; no actor-scoping, no debounce. (Previously recorded as: CROSS-DEVICE AUTO-RETURN PING-PONG, undecided and DENVER'S DECISION when it is taken: the quarantine sidecar and the archive both live under .maugham/, so iCloud syncs them, and device B's auto-return sweep can move back a file device A deliberately set aside — for which it still does not read — so A sets it aside again on its next open, and so on. Nothing is lost (the move is byte-identical, the record survives every hop, and the ladder is honest on both devices), but whether a set-aside TRAVELS or is a local judgement about a local file is product behaviour nobody has ruled on, so this milestone neither guesses nor pretends the churn is absent. This is the concrete shape of the cross-device probe spec §8's tripwire-17 bullet asks the plan to add; also recorded in docs/roadmap.md's recovery entry residuals)"
  },
@@ -341,13 +341,259 @@
   "violation_or_enhancement": "neither — a known limit, told"
  },
  {
+  "claim_id": "M9-OL-042",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "The claim is the door itself: the editor's committed edits decide identity, and the matcher never runs for a reported edit.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "EditorCoordinator (committed edit) → Document.recordCommittedEdit → setFullText → chooseIdentities → ParagraphEditIdentity.choose",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-043",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. Plan 2's join record makes it matter (RULING-13, RULING-75)."
+ },
+ {
+  "claim_id": "M9-OL-044",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. It replaces RULING-70's counting rule for a paste over a selection (RULING-70's superseded note)."
+ },
+ {
+  "claim_id": "M9-OL-045",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Guessing from the words is kept only as a named fallback, counted by reason, never recorded as the writer's act.",
+  "why_in_scope": "The claim is the named fallback and its count; the 'never recorded as the writer's act' half (the guess mark) is plan 2's and not claimed.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "Document.chooseIdentities → IdentityFallback.Reason → IdentityFallbackCounter.note → ProjectSettingsSheet Advanced",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-046",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-047",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "A return in the editor is an act the door records (the `.returned` slot), so the paragraph keeps its identity and what was attached to it.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "⌘Z / paste in the editor → Document.recordCommittedEdit → chooseIdentities (.returned) → recordTheDeliverysReturns → returnParagraph → reopenNotesOwedToReturns",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-048",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-049",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "The design's goal 2 ('anything restored comes back as itself, in its place') under the ruling: the Restore is the writer's act and records the paragraph's own identity.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "Safety net Restore / RecoveredHistorySheet.append → Document.restoreLostWords(asParagraph:)",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-050",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-051",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "The writing device records the identities each render was made from (the design's part 7); Edit Anyway's use of them is withdrawn to plan 2 (M9-OL-060).",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "runAutosave → RenderIds companion; Bootstrap.run(suppliedIds:) (no production open passes one until plan 2)",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-052",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-053",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-77",
+  "clause_that_reaches_it": "In a screenplay, some lines raising \"may appear twice\" is acceptable for now; the real fix is to reduce the fuzzing.",
+  "why_in_scope": "With a companion the copy joins by id and the note does not appear; without one, the case the ruling accepts: word matching, the note may appear.",
+  "intent_expressed_when": "contemporaneous — Denver, 2026-12-11",
+  "call_path": "DocumentStore.editAnyway → Document.load(editingAnyway:) → RenderIds.matching (companion names the bytes → ids, else none) → Bootstrap.run → word matching where no id",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-041",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The behaviour is the lead's ruling on Denver's behalf, to be confirmed (claim intent); file it under a ruling if Denver rules. Filed with plan 1 Task 10 (it was added unfiled in Task 8)."
+ },
+ {
+  "claim_id": "M9-OL-054",
+  "outcome": "NO_RULING_REACHES",
+  "reason": "No RULING reaches it. The placement rule and the sheet's words are the lead's ruling on Denver's behalf, to be confirmed (claim intent); RULING-76 reaches the identity (M9-OL-049), not the place or the words. File it under a ruling if Denver rules."
+ },
+ {
+  "claim_id": "M9-OL-055",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words. ... a silent loss from the page on a common path is fixed now",
+  "why_in_scope": "A crash before the history is written is a common path; the paragraph, its words and its note left the page with nothing told. WHY_IT_VIOLATED: the recovery burst marked as made only the ids no line had given text, and counted the note's own line (`{pid, prior, next: \"\"}`) as text given, so the new paragraph was never marked made and the derive dropped it.",
+  "intent_expressed_when": "contemporaneous — RULING-69, and the defect found by the generator, 2026-12-13",
+  "call_path": "Document.load → crash recovery (Document+Load.swift `givenText`) → stepTwo's created marks → Deriver.derive (ParagraphMembership, trusted creation)",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "4a800411",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling to fix it in plan 1 Task 10 fix round 1",
+   "pinned_by": "MaughamTests/OpLog/NotedUnflushedParagraphTests.swift: test_aNotedParagraphNeverFlushedSurvivesACrash + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (its crash moment, no longer excluded)",
+   "note": "New claim, filed VIOLATES against the code before the fix (confirmed on main 0071d65b; the test failed before the fix: the page was [\"Alpha.\", \"Beta.\"] and no note open) and flipped VIOLATES→COMPLIES with it."
+  }
+ },
+ {
+  "claim_id": "M9-OL-056",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act. Guessing from the words is kept only as a named fallback, counted by reason, never recorded as the writer's act.",
+  "why_in_scope": "Through the door each edit keeps its paragraph's id, so the crossing settles with each paragraph once.",
+  "intent_expressed_when": "contemporaneous — the milestone design 'recorded, not guessed', approved 2026-12-11",
+  "call_path": "EditorHost → Document.recordCommittedEdit → setFullText → ParagraphEditIdentity.choose",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-058",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-72",
+  "clause_that_reaches_it": "A paragraph it cannot match that way shows twice and says so, and the writer removes one.",
+  "why_in_scope": "The fallback's word matcher pairs the crossed paragraphs by its bigram margin and shows one twice. As of the fix the delivery marks its guesses, and the copy is told as a \"may appear twice\" note on both Macs. WHY_IT_VIOLATED: the fallback recorded nothing of what it guessed, so the fold saw a plain edit and a plain removal and nothing told the writer.",
+  "intent_expressed_when": "contemporaneous — RULING-72 (2026-12-04); the milestone design 'recorded, not guessed' keeps the matcher only as a counted fallback",
+  "call_path": "setFullText (no edits, or the door's fallback reason) → RenderFilter.restorePairs → the word matcher",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "close-out piece C on claude/recorded-not-guessed (hash in closeout-report.md)",
+   "date": "2026-12-17",
+   "authorised_by": "RULING-72; plan 2a Task 7 (Denver D4), narrowed by the lead's close-out brief 2026-12-17",
+   "pinned_by": "CrossingIdenticalEditsTests.test_control_crossingIdenticalWholeTextWrites_reachTheFallbacksDuplicateAndSayIt + FallbackGuessTests (delete-only and drag-shaped fallbacks write no mark; likeness marks, Stale \"guessed\", successor; crash; return) + TripwireGrepTests.test_guessesAreMarkedInOneFunction",
+   "note": "The control's strict expected failure is replaced by the told expectation. Disable experiment: without recording the guesses the control and the marking tests fail; without the left-out narrowing the drag pin fails (a dropped copy marked guessed)."
+  }
+ },
+ {
+  "claim_id": "M9-OL-057",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
+  "why_in_scope": "Another Mac's paragraph left this Mac's page at a reopen, by no act of this writer, with nothing told. WHY_IT_VIOLATED: the load called a pending file current when its basis equalled the newest opId by ULID; a peer's line minted earlier and delivered later sorts before the basis, so the file's old order was folded and its step-2 removal took the peer's paragraph out.",
+  "intent_expressed_when": "contemporaneous — RULING-69, and the defect found by the generator, 2026-12-13",
+  "call_path": "Document.runAutosave (the mirror) → merge → crash → Document.load → PendingBuffer.sawEveryLine(of:) → the order-only or changes fold",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "92bfca19",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling to fix it in plan 1 Task 10 fix round 1 (the one question, the clear, the mark-only return)",
+   "pinned_by": "MaughamTests/OpLog/PendingSawEveryLineTests.swift + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (staleMirrorReopen)",
+   "note": "New claim, filed VIOLATES against the code before the fix (the main-shaped tests red at 356282dc, and confirmed on main 0071d65b by running the repro unchanged, 2026-12-13) and flipped VIOLATES→COMPLIES with it. Fix round 2 (I1, I2, M2 option a, M1, M3) widened the fix: a stale file is rebased from the order it took in."
+  }
+ },
+ {
+  "claim_id": "M9-OL-059",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
+  "why_in_scope": "A revert or rewind over another Mac's unseen words now stands and tells: the words wait in a replaced-version note on every Mac. WHY_IT_VIOLATED: the fold recorded nothing for a restore line, and a brought-back paragraph's line carried no prior.",
+  "intent_expressed_when": "contemporaneous — RULING-69; found by the fold guard review (I2), 2026-12-13",
+  "call_path": "PartialRestorePicker / History ▸ Revert here… / rewind → Document.revertToCheckpointUndoable / restoreToOp → restoreChapter → applyRestore → Restore.buildRestoreOp → Deriver → ParagraphMembership.fold",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "43c4a603",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling of 2026-12-13 on the fold guard review's I2 (the revert stands and tells)",
+   "pinned_by": "MaughamTests/OpLog/RestoreOverUnseenWordsTests.swift + Packages/MaughamCore/Tests/MaughamCoreTests/ReplacedVersionTests.swift (restore cases) + ToldNotSilentPropertyTests.test_doorActs_keepEveryNoteOnItsParagraph (revertOverUnseenWords)",
+   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiment: with the fold's restore clause and the writer's prior removed, six of the nine two-Mac tests, the departed-paragraph test and the door generator fail; the controls pass) and flipped VIOLATES→COMPLIES with it."
+  }
+ },
+ {
+  "claim_id": "M9-OL-060",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
+  "why_in_scope": "Edit Anyway mints fresh ids beside a companion, so a history arriving without its newest line leaves the copy's words on the page, told by a \"may appear twice\" note. WHY_IT_VIOLATED: the companion's ids made the copy a reused anchor, whose words the fold never applies. As of plan 2a (Task 5, 5b) Edit Anyway reuses the companion's ids again, safely: each id's words, the order and the membership are vouched and read where their lines sort, so a partial history leaves nothing off the page.",
+  "intent_expressed_when": "contemporaneous — RULING-69; found by the whole-branch review of plan 1 (I1), 2026-12-13",
+  "call_path": "DocumentStore.editAnyway → Document.load(editingAnyway:) → RenderIds.matching → Bootstrap.run(suppliedIds:) → (history arrives) ReMintPlan reused anchor → ParagraphMembership.foldReMint",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "d5c8a4f0",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-69; the lead's ruling of 2026-12-13 on the whole-branch review's I1 (the fallback, taken because the fold rule changes a released log's page)",
+   "pinned_by": "MaughamTests/OpLog/EditAnywayReusesIdsTests.swift: test_aHistoryArrivingWithoutItsNewestLineLeavesTheCopysWordsOnThePage + ToldNotSilentPropertyTests.test_editAnywayWithCompanion_nothingLeavesThePage (historyArrivedWithoutItsNewestLine)",
+   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiment, the switch on: B's page falls to \"One.\" and the net records \"One. More.\"; the generated shape loses words at the partial arrival in all 10 histories) and flipped VIOLATES→COMPLIES with it. Plan 2a (2026-12-14/17) replaced the fallback with vouched ids (Tasks 5, 5b; pinned by EditAnywayReusesIdsTests and VouchedOrderTests' invariant)."
+  }
+ },
+ {
+  "claim_id": "M9-OL-061",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-76",
+  "clause_that_reaches_it": "Which paragraph is which, and their order, is recorded from the editor's edits at the moment of the act.",
+  "why_in_scope": "A line typed at a paragraph's start and split off is recorded as the new paragraph however the typing was broken; the paragraph's id and notes stay on its old words. WHY_IT_VIOLATED: a broken typing run restarted the door's burst (and a merge dropped it), so the split's first half kept the id.",
+  "intent_expressed_when": "contemporaneous — RULING-76 (2026-12-11); found by the whole-branch review of plan 1 (I2), 2026-12-13",
+  "call_path": "EditorCoordinator.settleEditDelivery (typingRunStarted restarts the burst, typingRunEnded ends it) → Document.noteEditIdentity → Memory.noteBurstStart/noteBurstEnd; recomputeDisplayText → noteTextChangedOutsideTheDoor → Memory.reseed (drops the burst) → choose rules 2 and 5 (the first half keeps)",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "1640cd6a",
+   "date": "2026-12-13",
+   "authorised_by": "RULING-76; the whole-branch review of plan 1, I2 (2026-12-13), the lead's brief",
+   "pinned_by": "MaughamTests/Editor/EditIdentityEditorTests.swift: test_m1…test_m7, test_l4c + EditIdentityGeneratedTests.test_chooseWithMemoryEqualsTheModelOverGeneratedSessions (brokenRun@*, \"brokenRun kept the old words' id\")",
+   "note": "New claim, filed VIOLATES against the code before the fix (the disable experiments: before 1640cd6a m1, m2, m3b, m4 and m6 give Charlie's id to the typed line; with the merge carry off m6 fails; with the run ages off m7 gives Foxtrot's id to the line above; with the resume restarting the burst the generated suite reports brokenRun@merge losing the id) and flipped VIOLATES→COMPLIES with it. Owed to plan 2: two windows on one document (l4)."
+  }
+ },
+ {
+  "claim_id": "M9-OL-062",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-78",
+  "clause_that_reaches_it": "A deletion that stood down because another device's change it had not seen gave the paragraph other words is spent: it never takes that paragraph again",
+  "why_in_scope": "The deletion never saw the words that stood it down. As of the fix it is spent (the owner's amendment, 2026-12-14): typing the words back or ⌘Z never lets it take the paragraph, the screen equals the log read cold on both Macs, and the deleter's ⌘Z after the merge changes nothing. WHY_IT_VIOLATED: rule 3 compared only the witness's words with the latest, so a paragraph typed back to them was covered again.",
+  "intent_expressed_when": "contemporaneous — RULING-68 (2026-12-03) and its amendment, 2026-12-14",
+  "call_path": "B edits unseen while A deletes → both merge (RULING-68 keeps it) → B types the words back or ⌘Zs → Deriver.derive (ParagraphMembership rule 3) covered again → A's merge drops it; B's reopen drops it",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "ea392ebb",
+   "date": "2026-12-17",
+   "authorised_by": "RULING-78 (the project owner's rulings (i) and (ii), 2026-12-14, amending RULING-68)",
+   "pinned_by": "SpentRemovalFoldTests (core, every input order) + SpentRemovalSyncTests + GuessedCopyMemoTests.test_typingTheOriginalBackToTheWitnessedWordsKeepsBothAndTheNote_keptAndColdAgree",
+   "note": "New claim, filed VIOLATES against the code before the fix (reproduced by reading at v0.51.2; the pins failed before it: B's page kept Beta while its log read cold without it, and an end-append merge kept the undo) and flipped VIOLATES→COMPLIES with it."
+  }
+ },
+ {
+  "claim_id": "M9-OL-063",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-68",
+  "clause_that_reaches_it": "A deletion takes a paragraph only when it saw the paragraph's latest words.",
+  "why_in_scope": "The deletion's (or join's) own line emptied the paragraph over words its writer never saw. As of the fix the emptying is held off: the deletion does not cover and is spent, a join holds the words on the survivor (RULING-75), on every device and in the log read cold. WHY_IT_VIOLATED: rule 3 records no emptying change, so it overwrote the unseen words unrecorded, and the removal then covered (\"\" == \"\").",
+  "intent_expressed_when": "contemporaneous — RULING-68 (2026-12-03)",
+  "call_path": "B revises Beta unseen → A ⌘Zs a Restore of Beta (`deleteParagraph(id:)`: change prior → \"\" and a removal witnessed by the same line) → both merge → Deriver.derive (ParagraphMembership: the emptying applies unrecorded; rule 3 covers, \"\" == \"\") → Beta and B's words gone",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "bef4aad3",
+   "date": "2026-12-17",
+   "authorised_by": "RULING-68 and RULING-75 as written; the lead's ruling (a), 2026-12-17 (plan 2a Task 5b)",
+   "pinned_by": "EmptyingOverUnseenWordsTests (core, every input order, both derives) + EmptyingOverUnseenWordsSyncTests + MergeTypingTests.test_load_deletingAParagraphTheMergeChangedKeepsIt + RestoreAsItselfTests.test_theRedoOfARestoreOverAPeersUnseenWordsLeavesBothMacsAgreeing",
+   "note": "New claim, filed VIOLATES against the code before the fix (reproduced by reading at v0.51.2: same noteReplaced exception, same self-witnessed deleteParagraph line) and flipped VIOLATES→COMPLIES with it. The owner's question (typing then deleting, one line or two, over unseen words left them in History only) was ruled 2026-12-17: the replaced version outlives the writer's own removal and stays told (close-out piece B)."
+  }
+ },
+ {
   "_summary": {
-   "reached": 32,
-   "complies": 32,
-   "violates": 0,
-   "no_ruling": 4,
-   "total": 36,
-   "coverage": "89%",
+   "reached": 47,
+   "complies": 46,
+   "violates": 1,
+   "no_ruling": 12,
+   "total": 59,
+   "coverage": "80%",
    "by_ruling": {
     "RULING-24": [
      "M9-OL-027",
@@ -378,11 +624,17 @@
      "M9-OL-030"
     ],
     "RULING-68": [
-     "M9-OL-031"
+     "M9-OL-031",
+     "M9-OL-062",
+     "M9-OL-063"
     ],
     "RULING-69": [
      "M9-OL-039",
-     "M9-OL-040"
+     "M9-OL-040",
+     "M9-OL-055",
+     "M9-OL-057",
+     "M9-OL-059",
+     "M9-OL-060"
     ],
     "RULING-7": [
      "M9-OL-002",
@@ -397,17 +649,97 @@
      "M9-OL-037"
     ],
     "RULING-72": [
-     "M9-OL-038"
+     "M9-OL-038",
+     "M9-OL-058"
     ],
     "RULING-73": [
      "M9-OL-033",
      "M9-OL-034",
      "M9-OL-036"
     ],
+    "RULING-76": [
+     "M9-OL-042",
+     "M9-OL-045",
+     "M9-OL-047",
+     "M9-OL-049",
+     "M9-OL-051",
+     "M9-OL-056",
+     "M9-OL-061"
+    ],
+    "RULING-77": [
+     "M9-OL-053"
+    ],
     "RULING-8": [
      "M9-OL-005"
     ]
    }
   }
+ },
+ {
+  "claim_id": "M9-OL-064",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-75",
+  "clause_that_reaches_it": "the join wins: the absorbed paragraph does not come back, and the other device's version is held in a 'changed on two devices' note on the surviving paragraph, to use or discard",
+  "why_in_scope": "The join is recorded and wins; the unseen edit's words are held and shown on the survivor in the existing note shape (read and copied to use; Keep This to discard).",
+  "intent_expressed_when": "contemporaneous — RULING-75 (2026-12-11); the note's surface by RULING-79 (2026-12-17)",
+  "call_path": "Backspace at a paragraph's start → Document door (`absorbed`) → PendingBuffer join → burst `removed[].into` → ParagraphMembership (join holds; AbsorbedVersion) → MaughamNotes.derive (held note on the survivor)",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-065",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-13",
+  "clause_that_reaches_it": "its annotations MOVE WITH THE TEXT and are marked STALE. They are never silently detached or archived.",
+  "why_in_scope": "A join, a split and a fallback guess each move a note to where its words went and mark it Stale, by reason; nothing is archived.",
+  "intent_expressed_when": "contemporaneous — RULING-13; built 2026-12-14 (plan 2a Tasks 2, 3, 6)",
+  "call_path": "join/split/guess recorded on the line → ParagraphMembership → ParagraphHomes → AnnotationDeriver (home, staleReason) / SuggestionSplice.acceptTarget",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-066",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "words another person or another device wrote are never lost silently … Above that floor Maugham adds no rules for … two devices rearranging a chapter at the same moment",
+  "why_in_scope": "No words move in any arrangement case; an addition or deletion no longer undoes a move, and a second rearrangement standing over the first is an accepted limit, untold.",
+  "intent_expressed_when": "contemporaneous — plan 2a Task 4 (2026-12-14); RULING-79 (2026-12-17)",
+  "call_path": "Document burst (`arrangedFrom` = orderTakenIn) → ParagraphMembership.fold order branch → arranges / placements → resolveOrder",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-067",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "words another person or another device wrote are never lost silently",
+  "why_in_scope": "An older build reading rule-5 records it cannot understand could undo a join or a placement silently; the gate refuses the raised book instead, so the paired release keeps the floor.",
+  "intent_expressed_when": "contemporaneous — plan 2a Task 1 (2026-12-13)",
+  "call_path": "Document.load → ToldSchemaGate raise → manifest schema 13; older build → refuses",
+  "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-068",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "words another person or another device wrote are never lost silently: they are on the page, or Maugham tells the writer where they are",
+  "why_in_scope": "The other device's words left the page by the writer's deletion of a paragraph that held them unseen; the note keeps them told. WHY_IT_VIOLATED (before close-out piece B): the record of a paragraph no longer on the page was dropped, so the words were in History only.",
+  "intent_expressed_when": "contemporaneous — Denver, 2026-12-17",
+  "call_path": "typing over unseen words → noteReplaced → the writer's removal → ParagraphMembership result (record kept for a writer-removed paragraph) → MaughamNotes.derive (paragraphDeleted)",
+  "violation_or_enhancement": "violation",
+  "fix": {
+   "commit": "938848753",
+   "date": "2026-12-17",
+   "authorised_by": "Denver, 2026-12-17 (RULING-79, applied)",
+   "pinned_by": "HeldAndDeletedVersionNotesTests + MaughamNoteAnswerTests.test_aNoteOutlivesItsParagraphsDeletion + ResolveMaughamNotesTests.test_aDeletedParagraphsNoteSaysItWasDeleted + MaughamNotePresentationTests.test_aNoteWhoseParagraphWasDeletedSaysSo",
+   "note": "Filed with its fix; the strict expected failure in ToldNotSilentPropertyTests that pinned the old silence was removed with it."
+  }
+ },
+ {
+  "claim_id": "M9-OL-069",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-79",
+  "clause_that_reaches_it": "Above that floor Maugham adds no rules for three-device orderings, clock skew or two devices rearranging a chapter at the same moment",
+  "why_in_scope": "An order replaced, with no words lost, is above the floor; the owner filed it as a known gap.",
+  "intent_expressed_when": "contemporaneous — Denver, 2026-12-14 and 2026-12-17",
+  "call_path": "checkpoint restore → `.checkpointRestore` line with a sequence → ParagraphMembership arranges absolutely",
+  "violation_or_enhancement": "neither — born with the milestone"
  }
 ]

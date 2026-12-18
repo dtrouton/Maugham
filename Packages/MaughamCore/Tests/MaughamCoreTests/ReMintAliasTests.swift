@@ -431,6 +431,27 @@ final class ReMintAliasTests: XCTestCase {
         }
     }
 
+    /// Whole-branch review I1 (recorded, not guessed, plan 1): a reused
+    /// anchor whose newer words the original's history does not yet hold
+    /// (the line that wrote "Alpha, more." has not arrived) is still the
+    /// original's own, its words not applied. This is the fold's rule as
+    /// released, kept: Edit Anyway reuses a render companion's ids only with
+    /// a vouch (plan 2a Task 5, the "Vouched ids" pins below), so a re-mint
+    /// tells them from a released reused anchor (the test above: applying an
+    /// unvouched anchor's words would put a stale snapshot over newer words).
+    func test_aReusedAnchorAheadOfTheArrivedHistoryIsNotApplied() {
+        let ops = [original(),
+                   line(2, .bootstrap, device: "mac-b",
+                        changes: [("aaaa", "Alpha, more."), ("bbbb", "Bravo."), ("cccc", "Charlie.")],
+                        seq: ["aaaa", "bbbb", "cccc"], created: ["aaaa", "bbbb", "cccc"],
+                        rule: Op.wordsOnlyReMintRule)]
+        for derive in both {
+            let s = derive(ops)
+            XCTAssertEqual(render(s), ["Alpha.", "Bravo.", "Charlie."])
+            XCTAssertEqual(s.unmatchedCopies, [], "a reused anchor is the original's own: nothing said")
+        }
+    }
+
     /// The `.md` B copied was rendered ahead of A's log: one paragraph holds
     /// words no line holds yet. A 1:1 interior gap aliases by position, and
     /// so does the paragraph being typed at the end; A's later flush under
@@ -948,9 +969,12 @@ final class ReMintAliasTests: XCTestCase {
         let screenplay = repeatedTextLog()
         let chapter = thirtySixRepeatsLog()
         let byWords = repeatedTextLog(rule: Op.wordsOnlyReMintRule)
+        let arranged = longStep2Log(arranged: true)
+        let colliding = collidingLog()
         let logs: [(String, [Op])] = [("all-old", longOldLog()), ("step-2", step2.ops),
                                       ("repeated", screenplay.ops), ("repeat-36", chapter.ops),
-                                      ("repeated, words only", byWords.ops)]
+                                      ("repeated, words only", byWords.ops), ("step-2, arranged", arranged.ops),
+                                      ("two devices apart", colliding.ops)]
         for (name, log) in logs {
             let (got, cost) = Deriver.deriveWithSequenceFallbackCounting(ops: log)
             let changes = log.reduce(0) { $0 + $1.changes.count }
@@ -963,6 +987,21 @@ final class ReMintAliasTests: XCTestCase {
                 // Premise: what both synced Macs show, the re-mint once.
                 XCTAssertEqual(got.sequence, step2.order)
                 XCTAssertEqual(got.paragraphs, step2.text.filter { Set(step2.order).contains($0.key) })
+            case "step-2, arranged":
+                // Every order line records the order it started from (plan
+                // 2a Task 4): additions and removals place, moves arrange.
+                XCTAssertEqual(log.count, 20_000)
+                XCTAssertEqual(got.sequence, arranged.order)
+                XCTAssertEqual(got.paragraphs, arranged.text.filter { Set(arranged.order).contains($0.key) })
+                XCTAssertGreaterThan(cost.orderSteps, 0, "premise: the orders were compared")
+            case "two devices apart":
+                // Two Macs moving and adding apart between syncs (fix round
+                // 2, N3): two rearrangements of one base run under the bound
+                // below.
+                XCTAssertEqual(log.count, 10_000)
+                XCTAssertEqual(Set(got.sequence), colliding.ids, "nothing lost")
+                XCTAssertEqual(got.sequence.count, colliding.ids.count, "nothing twice")
+                XCTAssertGreaterThan(colliding.collided, 0, "premise: the devices collided")
             case "repeat-36":
                 // A real chapter's worst repeat (the census's 36): the copy,
                 // taken after moves and with its last paragraph unflushed,
@@ -985,7 +1024,15 @@ final class ReMintAliasTests: XCTestCase {
             let logSize = Int(log2(Double(max(cost.alignSize, 2)))) + 2
             XCTAssertLessThanOrEqual(cost.alignSetup, 3 * cost.alignSize, name)
             XCTAssertLessThanOrEqual(cost.alignSteps, (64 + 4 * logSize) * cost.alignSize, name)
-            if name != "all-old" { XCTAssertGreaterThan(cost.alignSize, 0, "premise: \(name) aligned") }
+            if !["all-old", "two devices apart"].contains(name) {
+                XCTAssertGreaterThan(cost.alignSize, 0, "premise: \(name) aligned")
+            }
+            // Reading orders with an `arrangedFrom` (plan 2a Task 4): each
+            // order line, its base and the arrangement standing once, each
+            // id a placing line places once. The factor assumes the standing
+            // arrangement is about a line's length (a chapter).
+            let orderEntries = log.reduce(0) { $0 + ($1.sequence?.count ?? 0) + ($1.arrangedFrom?.count ?? 0) }
+            XCTAssertLessThanOrEqual(cost.orderSteps, 4 * orderEntries, name)
         }
         XCTAssertEqual(Deriver.deriveWithSequenceFallbackCounting(ops: screenplay.ops).1.copyParagraphs,
                        screenplay.order.count, "premise: the screenplay was re-minted whole")
@@ -1002,6 +1049,32 @@ final class ReMintAliasTests: XCTestCase {
                 current = min(current, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: log) }))
             }
             XCTAssertLessThanOrEqual(current / legacy, 4.0,
+                "\(name): derive took \(current) s against today's \(legacy) s (best of 11)")
+        }
+        // Plan 2a Task 6: the arranged log (every order line carrying its
+        // base) and two devices apart (two rearrangements of one base), each against
+        // today's deriver over the same lines (which reads no base), with
+        // its own ceiling. Measured 2026-12-14 near 4.6× and 11.8× in a
+        // debug build (3.4× and 7.0× in release: 21 ms each); CI's runners
+        // read about twice the dev machine's ratios (0071d65b), so each
+        // ceiling is a little over twice its debug measure. Fix round 1, E:
+        // the base is expanded from its difference inside the derive (the
+        // decode it saves is larger), so the arranged log now measures near
+        // 6.3× in debug and its ceiling is 14× (was 10×). Re-review M-N1:
+        // a line that keeps its base is now placed from its record without
+        // expanding it, which spares placing lines only; this log's order
+        // lines arrange (moves, removals), so it re-measured 6.5–7.4× in
+        // debug and the ceiling stays 14×.
+        // These ceilings are loose on purpose: a wall clock on shared runners
+        // is a backstop. The bound is `DeriveCost`'s step counts above,
+        // exact and machine-independent (review M4).
+        for (name, log, ceiling) in [("step-2, arranged", arranged.ops, 14.0), ("two devices apart", colliding.ops, 25.0)] {
+            var legacy = Double.infinity, current = Double.infinity
+            for _ in 0..<11 {
+                legacy = min(legacy, seconds(clock.measure { _ = LegacyDeriver.deriveWithSequenceFallback(ops: log) }))
+                current = min(current, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: log) }))
+            }
+            XCTAssertLessThanOrEqual(current / legacy, ceiling,
                 "\(name): derive took \(current) s against today's \(legacy) s (best of 11)")
         }
     }
@@ -1141,7 +1214,138 @@ final class ReMintAliasTests: XCTestCase {
     /// 20,000 step-2 lines: a 500-paragraph bootstrap, text-only typing,
     /// Returns that write an order, 500 witnessed removals, a 50-paragraph
     /// re-mint (45 copied, 5 new) and typing under its aliases.
-    private func longStep2Log() -> (ops: [Op], order: [String], text: [String: String]) {
+    /// `op` at rule 5, recording that its order was arranged from `base`.
+    /// **The order vouch costs no walk per deletion** (measurements item 3):
+    /// a derive's `orderVouch` stands each deletion its own line witnesses in
+    /// with the line that wrote the words it emptied, and once walked the
+    /// whole log per such deletion (16.9 s at 100k lines in Release). A
+    /// 20,000-line arranged log with about 1,000 such deletions derives
+    /// within 3× of the same log with plain deletions witnessed by the line
+    /// that wrote the words (no stand-in to find), best of 5 interleaved;
+    /// and every stand-in
+    /// is the one the walk finds.
+    func test_ownWitnessedDeletionsCostNoWalkPerDeletion() {
+        let own = ownDeletionLog(ownWitnessed: true), earlier = ownDeletionLog(ownWitnessed: false)
+        let got = Deriver.deriveWithSequenceFallback(ops: own)
+        XCTAssertEqual(got.sequence, Deriver.deriveWithSequenceFallback(ops: earlier).sequence, "premise: one page")
+        let removed = got.orderVouch?.removed ?? []
+        let stoodIn = removed.filter { $0.witness != $0.line }
+        XCTAssertGreaterThan(stoodIn.count, 900, "premise: ~1,000 deletions stood in by an earlier line")
+        let byId = Dictionary(own.map { ($0.opId, $0) }, uniquingKeysWith: { a, _ in a })
+        for r in removed.enumerated().filter({ $0.offset % 25 == 0 }).map(\.element) {
+            let line = byId[r.line]!
+            XCTAssertEqual(r.witness, Op.VouchedRemoval.standInWitness(line.opId, line: line, paragraph: r.paragraphId,
+                                                                      ops: own, root: { $0 }),
+                           "the walk's stand-in, \(r.paragraphId)")
+        }
+        let clock = ContinuousClock()
+        func seconds(_ d: Duration) -> Double {
+            Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
+        }
+        var base = Double.infinity, current = Double.infinity
+        for _ in 0..<5 {
+            base = min(base, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: earlier) }))
+            current = min(current, seconds(clock.measure { _ = Deriver.deriveWithSequenceFallback(ops: own) }))
+        }
+        XCTAssertLessThanOrEqual(current / base, 3.0,
+            "own-witnessed deletions: derive took \(current) s against \(base) s without stand-ins (best of 5)")
+    }
+
+    /// 20,000 arranged lines over a 500-paragraph chapter: typing, an
+    /// addition every 16th line and a deletion every 19th (about 1,050), each
+    /// deletion emptying the paragraph over the words standing (its change's
+    /// `prior`) and witnessed by its own line or, for the baseline, a plain
+    /// deletion witnessed by the line that wrote those words.
+    private func ownDeletionLog(ownWitnessed: Bool) -> [Op] {
+        var rng = MembershipRNG(seed: 0x00d0_0001)
+        var order = (0..<500).map(pid)
+        var latest: [String: Int] = [:]
+        var text: [String: String] = [:]
+        for id in order { latest[id] = 1; text[id] = prose(&rng) }
+        var next = 500
+        var ops = [recording(line(1, .bootstrap, changes: order.map { ($0, text[$0]!) }, seq: order, created: order),
+                             from: [])]
+        for n in 2...20_000 {
+            if n % 19 == 0, order.count > 50 {
+                let before = order
+                let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                ops.append(Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+                              device: "mac-a", session: "s", kind: .typingBurst,
+                              changes: ownWitnessed ? [Op.ParagraphChange(paragraphId: id, prior: text[id]!, next: "")] : [],
+                              sequence: order,
+                              removed: [Op.Removal(paragraphId: id, witness: ownWitnessed ? u(n) : u(latest[id]!))],
+                              orderRule: Op.currentOrderRule, arrangedFrom: before))
+                latest[id] = nil
+            } else if n % 16 == 0 {
+                let before = order
+                let id = pid(next); next += 1
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                text[id] = prose(&rng); latest[id] = n
+                ops.append(recording(line(n, changes: [(id, text[id]!)], seq: order, created: [id]), from: before))
+            } else {
+                let id = order.randomElement(using: &rng)!
+                text[id] = typed(text[id]!, n, &rng); latest[id] = n
+                ops.append(line(n, changes: [(id, text[id]!)]))
+            }
+        }
+        return ops
+    }
+
+    private func recording(_ op: Op, from base: [String]) -> Op {
+        Op(opId: op.opId, docId: op.docId, at: op.at, device: op.device, session: op.session, kind: op.kind,
+           changes: op.changes, sequence: op.sequence, removed: op.removed, orderRule: Op.currentOrderRule,
+           created: op.created, restored: op.restored, arrangedFrom: base)
+    }
+
+    /// Two Macs, each moving and adding from its own view of a 500-paragraph
+    /// chapter, every order line recording its base; every 2,500 lines
+    /// both take in the whole log. `collided` counts the stretches in which
+    /// a sync found both devices had moved.
+    private func collidingLog() -> (ops: [Op], ids: Set<String>, collided: Int) {
+        var rng = MembershipRNG(seed: 0x0004_c011)
+        let start = (0..<500).map(pid)
+        var text: [String: String] = [:]
+        for id in start { text[id] = prose(&rng) }
+        var ops = [line(1, .bootstrap, changes: start.map { ($0, text[$0]!) }, seq: start, created: start)]
+        var view = ["mac-a": start, "mac-b": start]
+        var moved: Set<String> = []
+        var collided = 0
+        var next = 500
+        for n in 2...10_000 {
+            if n % 2500 == 0 {
+                if moved.count == 2 { collided += 1 }
+                moved = []
+                let page = Deriver.derive(ops: ops).sequence
+                view = ["mac-a": page, "mac-b": page]
+            }
+            let device = Bool.random(using: &rng) ? "mac-a" : "mac-b"
+            let before = view[device]!
+            var order = before
+            switch Int.random(in: 0..<40, using: &rng) {
+            case 1:
+                let id = pid(next); next += 1
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                text[id] = prose(&rng)
+                ops.append(recording(line(n, device: device, changes: [(id, text[id]!)], seq: order, created: [id]),
+                                     from: before))
+            case 3:
+                let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                ops.append(recording(line(n, device: device, seq: order), from: before))
+                moved.insert(device)
+            default:
+                let id = order.randomElement(using: &rng)!
+                text[id] = typed(text[id]!, n, &rng)
+                ops.append(line(n, device: device, changes: [(id, text[id]!)]))
+            }
+            view[device] = order
+        }
+        return (ops, Set((0..<next).map(pid)), collided)
+    }
+
+    /// `arranged`: every order line records the order it started from
+    /// (rule 5, plan 2a Task 4), and one line in forty moves a paragraph.
+    private func longStep2Log(arranged: Bool = false) -> (ops: [Op], order: [String], text: [String: String]) {
         var rng = MembershipRNG(seed: 0x0162_57e2)
         var order = (0..<500).map(pid)
         var latest: [String: Int] = [:]
@@ -1168,15 +1372,24 @@ final class ReMintAliasTests: XCTestCase {
             }
             let roll = Int.random(in: 0..<40, using: &rng)
             if n % 39 == 0 && removals < 500 {
+                let before = order
                 let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
-                ops.append(line(n, seq: order, removed: [(id, latest[id]!)]))
+                let removal = line(n, seq: order, removed: [(id, latest[id]!)])
+                ops.append(arranged ? recording(removal, from: before) : removal)
                 latest[id] = nil
                 removals += 1
             } else if roll == 1 {
+                let before = order
                 let id = pid(next); next += 1
                 order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
                 text[id] = prose(&rng); latest[id] = n
-                ops.append(line(n, changes: [(id, text[id]!)], seq: order, created: [id]))
+                let addition = line(n, changes: [(id, text[id]!)], seq: order, created: [id])
+                ops.append(arranged ? recording(addition, from: before) : addition)
+            } else if arranged, roll == 3 {
+                let before = order
+                let id = order.remove(at: Int.random(in: 0..<order.count, using: &rng))
+                order.insert(id, at: Int.random(in: 0...order.count, using: &rng))
+                ops.append(recording(line(n, seq: order), from: before))
             } else if n > 10_000, roll == 2, let a = aliases.randomElement(using: &rng), latest[a.original] != nil {
                 text[a.original] = typed(text[a.original]!, n, &rng); latest[a.original] = n
                 ops.append(line(n, device: "mac-b", changes: [(a.alias, text[a.original]!)]))
@@ -1195,4 +1408,543 @@ private extension Deriver.DerivedState {
     func withLatestChange(_ l: [String: String]) -> Deriver.DerivedState {
         Deriver.DerivedState(paragraphs: paragraphs, sequence: sequence, latestChange: l)
     }
+}
+
+// MARK: - Vouched ids (recorded, not guessed, plan 2a Task 5)
+
+/// Edit Anyway's re-mint reuses a render companion's ids and VOUCHES for
+/// each (`Op.vouched`): the id is the original's own, and its words are the
+/// words the witness line (the renderer's `latestChange`) gave it. The fold
+/// reads a vouched id's words as if its witness line had arrived, at the
+/// witness's place in the sorted log: so a partial delivery shows the words
+/// the writer was looking at, never older ones; the whole history arriving
+/// changes nothing visible; a newer line arriving out of order wins. A
+/// reused anchor with no vouch (every released build's) keeps today's rule
+/// (`test_aReusedAnchorNeverAppliesTheSnapshotsWords`,
+/// `test_aReusedAnchorAheadOfTheArrivedHistoryIsNotApplied`, untouched).
+extension ReMintAliasTests {
+
+    /// A's step-2 bootstrap at `u(1)`: aaaa "Alpha." bbbb "Bravo." cccc "Charlie.".
+    private func aBootstrap() -> Op { original() }
+
+    /// A told typing line on `aaaa` from `prior` to `next`.
+    private func aTypes(_ n: Int, _ prior: String, _ next: String, device: String = "mac-a",
+                        id: String = "aaaa") -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: device, session: "s", kind: .typingBurst,
+           changes: [Op.ParagraphChange(paragraphId: id, prior: prior, next: next)],
+           orderRule: Op.currentOrderRule)
+    }
+
+    /// E's Edit Anyway: a rule-5 bootstrap over `texts` (aaaa, bbbb, cccc),
+    /// every id reused from the companion and vouched for with `witnesses`
+    /// (nil: the line carries no vouch for it, as every released build's).
+    private func editAnyway(_ n: Int, _ texts: [String], witnesses: [Int?], device: String = "mac-e",
+                            ids: [String] = ["aaaa", "bbbb", "cccc"], priors: [Op.Vouch.Prior?]? = nil) -> Op {
+        let priors = priors ?? Array(repeating: nil, count: ids.count)
+        let vouched = ids.indices.compactMap { i in
+            witnesses[i].map { Op.Vouch(paragraphId: ids[i], witness: u($0), prior: priors[i]) }
+        }
+        return Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+                  device: device, session: "s", kind: .bootstrap,
+                  changes: zip(ids, texts).map { Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
+                  sequence: ids, orderRule: Op.currentOrderRule, created: ids,
+                  vouched: vouched.isEmpty ? nil : vouched)
+    }
+
+    /// Every order of `ops` (the derive sorts; the fold must not care).
+    private func everyOrder(_ ops: [Op]) -> [[Op]] {
+        guard ops.count > 1 else { return [ops] }
+        return ops.indices.flatMap { i -> [[Op]] in
+            var rest = ops
+            let first = rest.remove(at: i)
+            return everyOrder(rest).map { [first] + $0 }
+        }
+    }
+
+    private func assertPage(_ ops: [Op], _ page: [String], replaced: [String] = [], _ what: String,
+                            file: StaticString = #filePath, line: UInt = #line) {
+        // One failure per call is enough to read: the derive sorts, so every
+        // order answers alike or the first that differs says so.
+        for order in everyOrder(ops) {
+            for derive in both {
+                let s = derive(order)
+                let got = (render(s), s.unmatchedCopies.map(\.paragraphId), s.replaced.map(\.replacedText))
+                guard got.0 != page || !got.1.isEmpty || got.2 != replaced else { continue }
+                XCTAssertEqual(got.0, page, "\(what) (order \(order.map { $0.opId.suffix(2) }))", file: file, line: line)
+                XCTAssertEqual(got.1, [], "\(what): a vouched id is the original's own, never a copy",
+                               file: file, line: line)
+                XCTAssertEqual(got.2, replaced, "\(what): the replaced versions", file: file, line: line)
+                return
+            }
+        }
+    }
+
+    /// The whole-branch review's I1 sketch: A's history reaches E without the
+    /// line that wrote "Alpha, more." (the companion's witness). E's page
+    /// keeps the words it showed.
+    func test_aVouchedIdShowsItsWordsWhileItsWitnessIsMissing() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        assertPage([aBootstrap(), e], ["Alpha, more.", "Bravo.", "Charlie."], "the witness missing")
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), e]).latestChange["aaaa"], u(3),
+                       "the line holding the words on this device is the re-mint")
+        assertPage([e], ["Alpha, more.", "Bravo.", "Charlie."], "nothing of A's history handed")
+    }
+
+    /// The witness arrives: the vouch steps aside and the root's own history
+    /// decides, which shows the same words.
+    func test_aVouchedIdDefersToItsWitnessOnceHanded() {
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        assertPage([aBootstrap(), w, e], ["Alpha, more.", "Bravo.", "Charlie."], "the whole history")
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), w, e]).latestChange["aaaa"], u(2))
+        assertPage([w, e], ["Alpha, more.", "Bravo.", "Charlie."], "the witness without the root's creation")
+    }
+
+    /// A's segment holding the witness has not arrived; A's NEWER segment
+    /// has. The newer words win, whether the newer line sorts before or
+    /// after E's re-mint, and no version is said replaced (its writer had
+    /// the vouched words in front of it).
+    func test_aVouchedIdNeverStandsOverANewerLine() {
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        for (what, newer) in [("before the re-mint", aTypes(3, "Alpha, more.", "Alpha, newest.")),
+                              ("after the re-mint", aTypes(7, "Alpha, more.", "Alpha, newest."))] {
+            assertPage([aBootstrap(), newer, e], ["Alpha, newest.", "Bravo.", "Charlie."], "newer line \(what)")
+            assertPage([aBootstrap(), aTypes(2, "Alpha.", "Alpha, more."), newer, e],
+                       ["Alpha, newest.", "Bravo.", "Charlie."], "newer line \(what), whole")
+        }
+    }
+
+    /// The released rule, beside it: a rule-5 bootstrap that reuses an id
+    /// without a vouch (Bootstrap's seed path; the phone and Bootstrap stamp
+    /// rule 5 with no record) never applies its words.
+    func test_anUnvouchedReusedAnchorIsUnchanged() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo, other.", "Charlie."], witnesses: [nil, nil, nil])
+        XCTAssertNil(e.vouched, "premise: no record")
+        assertPage([aBootstrap(), e], ["Alpha.", "Bravo.", "Charlie."], "no vouch: the original's words")
+        assertPage([aBootstrap(), aTypes(2, "Bravo.", "Bravo, newer.", id: "bbbb"), e],
+                   ["Alpha.", "Bravo, newer.", "Charlie."], "no vouch: never over newer words")
+    }
+
+    /// E types in a vouched paragraph before A's history arrives (its prior
+    /// is the vouched words). It stands, unnoted, while the witness is
+    /// missing and once it lands; a newer line of A's that E never saw is
+    /// said replaced by E's typing, in either place.
+    func test_typingInAVouchedParagraphBeforeTheHistory() {
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let t = aTypes(6, "Alpha, more.", "Alpha, more, typed on E.", device: "mac-e")
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let typed = ["Alpha, more, typed on E.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), e, t], typed, "the witness missing")
+        assertPage([aBootstrap(), w, e, t], typed, "the witness handed")
+        assertPage([e, t], typed, "nothing of A's")
+        let newer = aTypes(3, "Alpha, more.", "Alpha, newest.")
+        assertPage([aBootstrap(), newer, e, t], typed, replaced: ["Alpha, newest."], "A's unseen newer line, witness missing")
+        assertPage([aBootstrap(), w, newer, e, t], typed, replaced: ["Alpha, newest."], "A's unseen newer line, whole")
+        let later = aTypes(7, "Alpha, more.", "Alpha, later.")
+        assertPage([aBootstrap(), e, t, later], ["Alpha, later.", "Bravo.", "Charlie."],
+                   replaced: ["Alpha, more, typed on E."], "A's later line, unseen by E's typing, witness missing")
+        assertPage([aBootstrap(), w, e, t, later], ["Alpha, later.", "Bravo.", "Charlie."],
+                   replaced: ["Alpha, more, typed on E."], "the same, whole")
+    }
+
+    /// A paragraph A added after its bootstrap (its creating line, the
+    /// witness, has not arrived) and that repeats another's words (`CUT
+    /// TO:`): E's vouch keeps it the original's own, never a copy aligned
+    /// onto the look-alike (one `CUT TO:` would leave the page) nor said
+    /// "may appear twice"; when the line arrives nothing changes.
+    func test_aVouchedIdWhoseCreationHasNotArrived() {
+        let a = line(1, .bootstrap, changes: [("aaaa", "Alpha."), ("cccc", "CUT TO:")],
+                     seq: ["aaaa", "cccc"], created: ["aaaa", "cccc"], rule: Op.currentOrderRule)
+        let added = Op(opId: u(2), docId: "d_test", at: Date(timeIntervalSince1970: 2), device: "mac-a",
+                       session: "s", kind: .typingBurst,
+                       changes: [Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "CUT TO:")],
+                       sequence: ["aaaa", "dddd", "cccc"], orderRule: Op.currentOrderRule, created: ["dddd"])
+        let e = editAnyway(3, ["Alpha.", "CUT TO:", "CUT TO:"], witnesses: [1, 2, 1],
+                           ids: ["aaaa", "dddd", "cccc"])
+        assertPage([a, e], ["Alpha.", "CUT TO:", "CUT TO:"], "the creating line missing")
+        assertPage([a, added, e], ["Alpha.", "CUT TO:", "CUT TO:"], "whole")
+        for history in [[a, e], [a, added, e]] {
+            XCTAssertEqual(Deriver.derive(ops: history).sequence, ["aaaa", "dddd", "cccc"], "in the copy's place")
+        }
+    }
+
+    /// **The stand-in is judged as its witness will be** (the lead's ruling 2,
+    /// hole 2). Phone P typed "Alpha, P." over "Alpha." before A's witness W
+    /// ("Alpha, more.", prior "Alpha.": A never saw P's words) and E has P's
+    /// line but not W: E's page shows the vouched words AND tells P's, at
+    /// once, as the whole history will; the record is keyed on W's opId, so
+    /// its note keeps its id (and an answer) when W arrives (ruling 5).
+    func test_unseenWordsBeforeTheWitnessAreToldWhileItIsMissing() {
+        let x = aTypes(2, "Alpha.", "Alpha, P.", device: "phone-p")
+        let w = aTypes(3, "Alpha.", "Alpha, more.")
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [3, 1, 1],
+                           priors: [.init(text: "Alpha."), nil, nil])
+        let page = ["Alpha, more.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), x, e], page, replaced: ["Alpha, P."], "the witness missing")
+        assertPage([aBootstrap(), x, w, e], page, replaced: ["Alpha, P."], "whole")
+        for history in [[aBootstrap(), x, e], [aBootstrap(), x, w, e]] {
+            let r = Deriver.derive(ops: history).replaced
+            XCTAssertEqual(r.map(\.replaced), [u(2)], "P's line wrote the replaced words")
+            XCTAssertEqual(r.map(\.replacedBy), [u(3)], "W replaced them, in either state: the note's id holds")
+        }
+        // A line after W that never saw it (P again, over "Alpha."): it
+        // replaces the vouched words, keyed on W as it will be.
+        let z = aTypes(6, "Alpha.", "Alpha, Z.", device: "phone-p")
+        assertPage([aBootstrap(), z, e], ["Alpha, Z.", "Bravo.", "Charlie."], replaced: ["Alpha, more."],
+                   "a later unseen line, the witness missing")
+        for history in [[aBootstrap(), z, e], [aBootstrap(), w, z, e]] {
+            XCTAssertEqual(Deriver.derive(ops: history).replaced.map(\.replaced), [u(3)],
+                           "the vouched words are W's, in either state")
+        }
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), z, e]).latestChange["aaaa"], u(6))
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), x, e]).latestChange["aaaa"], u(5),
+                       "the Mac's look-ups get the handed line standing in for W")
+    }
+
+    /// **The stand-in shows what the whole history shows** (the lead's ruling
+    /// 1's stop condition; fix round 1: review I1 and M6). For every subset
+    /// of up to four of the other lines, and all of them, in three input
+    /// orders, under both derives, the history without W gives the page, the
+    /// copies and the replaced versions (by text and by id) that the same
+    /// history plus W gives. W is each of: a told typing change, a told
+    /// revert, a return carrying `restored`, and a checkpoint revert that
+    /// brought the paragraph back; every W also carries the order as it
+    /// stood (as every burst does), and E vouches it as the render's order
+    /// (Task 5b; the move, removal, join and split axes are
+    /// `VouchedOrderTests.test_theOrderStandInShowsWhatTheWholeHistoryShows`).
+    /// E's vouches are made by `Op.Vouch.rendered`, the Mac's own function.
+    func test_theStandInShowsWhatTheWholeHistoryShows() {
+        let order = ["aaaa", "bbbb", "cccc"]
+        let kinds: [(String, OpKind, [String]?)] = [
+            ("told change", .typingBurst, nil), ("told revert", .checkpointRestore, nil),
+            ("return", .typingBurst, ["aaaa"]), ("restoring revert", .checkpointRestore, ["aaaa"])]
+        for (name, kind, restored) in kinds {
+            let w = Op(opId: u(4), docId: "d_test", at: Date(timeIntervalSince1970: 4), device: "mac-a",
+                       session: "s", kind: kind,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha, more.")],
+                       sequence: order, orderRule: Op.currentOrderRule, restored: restored)
+            func vouches(_ witnessOfA: Op) -> [Op.Vouch] {
+                [Op.Vouch.rendered("aaaa", root: "aaaa", latest: witnessOfA, aliases: [:]),
+                 Op.Vouch.rendered("bbbb", root: "bbbb", latest: aBootstrap(), aliases: [:]),
+                 Op.Vouch.rendered("cccc", root: "cccc", latest: aBootstrap(), aliases: [:])]
+            }
+            func bootstrap(_ n: Int, _ device: String) -> Op {
+                Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)), device: device,
+                   session: "s", kind: .bootstrap,
+                   changes: zip(order, ["Alpha, more.", "Bravo.", "Charlie."]).map {
+                       Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
+                   sequence: order, orderRule: Op.currentOrderRule, created: order, vouched: vouches(w),
+                   vouchedOrder: Op.VouchedOrder(witness: w.opId, device: w.device))
+            }
+            let e = bootstrap(20, "mac-e")
+            XCTAssertEqual(e.vouched?.first?.isRestoring, restored != nil, "premise (\(name)): the vouch says W restores")
+            func removal(_ n: Int, _ device: String, witness: Int, into: String? = nil, guess: Bool = false,
+                         changes: [Op.ParagraphChange] = [], seq: [String] = ["bbbb", "cccc"]) -> Op {
+                Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)), device: device,
+                   session: "s", kind: .typingBurst, changes: changes, sequence: seq,
+                   removed: [Op.Removal(paragraphId: "aaaa", witness: u(witness), into: into, guess: guess)],
+                   orderRule: Op.currentOrderRule)
+            }
+            let split = Op(opId: u(13), docId: "d_test", at: Date(timeIntervalSince1970: 13), device: "mac-a",
+                           session: "s", kind: .typingBurst,
+                           changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha, more.", next: "Alpha,"),
+                                     Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "more.")],
+                           sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                           created: ["dddd"], splits: [Op.SplitRecord(from: "aaaa", into: "dddd")])
+            let others: [Op] = [
+                aBootstrap(),
+                aTypes(2, "Alpha.", "Alpha, P.", device: "phone-p"),        // P, unseen by W, before it
+                removal(3, "mac-a", witness: 1),                              // A's removal before W
+                aTypes(6, "Alpha, more.", "Alpha, most."),                    // A after W
+                aTypes(7, "Alpha.", "Alpha, Z.", device: "phone-p"),          // P, unseen, after W
+                removal(8, "mac-a", witness: 4),                              // A's removal witnessed by W
+                aTypes(10, "Alpha, P.", "Alpha.", device: "phone-p"),         // P takes its words back
+                removal(11, "phone-p", witness: 4, guess: true),              // a guessed removal naming W
+                removal(12, "mac-a", witness: 4, into: "bbbb",                // a join witnessed by W
+                        changes: [Op.ParagraphChange(paragraphId: "bbbb", prior: "Bravo.", next: "Alpha, more. Bravo.")],
+                        seq: ["bbbb", "cccc"]),
+                split,                                                        // a split of W's words
+                aTypes(21, "Alpha, more.", "Alpha, typed on E.", device: "mac-e"), // E's own typing
+                bootstrap(23, "mac-f")]                                       // a second Edit Anyway
+            func seen(_ ops: [Op], _ derive: ([Op]) -> Deriver.DerivedState) -> String {
+                let s = derive(ops)
+                return "\(render(s)) copies \(s.unmatchedCopies.map(\.paragraphId)) replaced "
+                    + "\(s.replaced.map { [$0.paragraphId, $0.replacedText, $0.replaced, $0.replacedBy] })"
+            }
+            var failures = 0
+            for mask in 0..<(1 << others.count) where mask.nonzeroBitCount <= 4 || mask == (1 << others.count) - 1 {
+                let handed = others.indices.filter { mask & (1 << $0) != 0 }.map { others[$0] } + [e]
+                for o in [handed, Array(handed.reversed()), Array(handed.dropFirst() + handed.prefix(1))] {
+                    for derive in both where failures < 3 {
+                        let partial = seen(o, derive), whole = seen(o + [w], derive)
+                        if partial != whole {
+                            failures += 1
+                            XCTFail("\(name), handed \(handed.map { $0.opId.suffix(2) }):\n without W \(partial)\n with W    \(whole)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Review I1: A deleted the paragraph, then brought it back (W, a return
+    /// carrying `restored`); E has the deletion but not W. E's page keeps the
+    /// paragraph, as the `.md` the writer saw did, and W's arrival moves nothing.
+    func test_aWitnessThatBroughtTheParagraphBackKeepsItOnThePage() {
+        let deletion = Op(opId: u(2), docId: "d_test", at: Date(timeIntervalSince1970: 2), device: "mac-a",
+                          session: "s", kind: .typingBurst, changes: [], sequence: ["bbbb", "cccc"],
+                          removed: [Op.Removal(paragraphId: "aaaa", witness: u(1))], orderRule: Op.currentOrderRule)
+        for kind in [OpKind.typingBurst, .checkpointRestore] {
+            let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                       session: "s", kind: kind,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha.")],
+                       sequence: ["aaaa", "bbbb", "cccc"], orderRule: Op.currentOrderRule, restored: ["aaaa"])
+            let e = editAnyway(5, ["Alpha.", "Bravo.", "Charlie."], witnesses: [3, 1, 1])
+            let vouched = Op(opId: e.opId, docId: e.docId, at: e.at, device: e.device, session: e.session,
+                             kind: e.kind, changes: e.changes, sequence: e.sequence, orderRule: e.orderRule,
+                             created: e.created,
+                             vouched: [Op.Vouch.rendered("aaaa", root: "aaaa", latest: w, aliases: [:])]
+                                + (e.vouched ?? []).dropFirst())
+            assertPage([aBootstrap(), deletion, vouched], ["Alpha.", "Bravo.", "Charlie."], "\(kind): the witness missing")
+            assertPage([aBootstrap(), deletion, w, vouched], ["Alpha.", "Bravo.", "Charlie."], "\(kind): whole")
+        }
+    }
+
+    /// Review M1: E vouches `aaaa` under W and F vouches `bbbb` under the same
+    /// W, leaving `aaaa` unnamed (its words were pending on F's renderer):
+    /// each paragraph's `latestChange` is the bootstrap that vouched for IT.
+    func test_twoEditAnywaysVouchingOneWitnessForDifferentParagraphs() {
+        let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                   session: "s", kind: .typingBurst,
+                   changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha, more."),
+                             Op.ParagraphChange(paragraphId: "bbbb", prior: "Bravo.", next: "Bravo, more.")],
+                   orderRule: Op.currentOrderRule)
+        let e = editAnyway(5, ["Alpha, more.", "Bravo, more.", "Charlie."], witnesses: [3, nil, 1])
+        let f = editAnyway(6, ["Alpha, more.", "Bravo, more.", "Charlie."], witnesses: [nil, 3, 1], device: "mac-f")
+        let s = Deriver.derive(ops: [aBootstrap(), e, f])
+        XCTAssertEqual(s.latestChange["aaaa"], u(5), "E stands in for W as aaaa's line, not F")
+        XCTAssertEqual(s.latestChange["bbbb"], u(6), "F stands in for W as bbbb's line")
+        XCTAssertEqual(Deriver.derive(ops: [aBootstrap(), w, e, f]).latestChange["aaaa"], u(3), "W handed: W")
+    }
+
+    /// **Absences are vouched** (review I3, the project owner's ruling of
+    /// 2026-12-14; Task 5b). A joined `bbbb` into `aaaa` (W); E has A's
+    /// bootstrap but not W: E's re-mint vouches the render's order and W's
+    /// join, so E's page is the `.md`'s, and W's arrival changes nothing.
+    /// The shapes, third devices, the writer's typing and skew are
+    /// `VouchedOrderTests`.
+    func test_anAbsenceIsVouched_aJoinedParagraphIsOffThePageBeforeItsLineArrives() {
+        let w = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                   session: "s", kind: .typingBurst,
+                   changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha.", next: "Alpha. Bravo.")],
+                   sequence: ["aaaa", "cccc"],
+                   removed: [Op.Removal(paragraphId: "bbbb", witness: u(1), into: "aaaa")],
+                   orderRule: Op.currentOrderRule)
+        let unvouched = editAnyway(5, ["Alpha. Bravo.", "Charlie."], witnesses: [3, 1], ids: ["aaaa", "cccc"],
+                                   priors: [.init(text: "Alpha."), nil])
+        let e = Op(opId: unvouched.opId, docId: unvouched.docId, at: unvouched.at, device: unvouched.device,
+                   session: unvouched.session, kind: unvouched.kind, changes: unvouched.changes,
+                   sequence: unvouched.sequence, orderRule: unvouched.orderRule, created: unvouched.created,
+                   vouched: unvouched.vouched,
+                   vouchedOrder: Op.VouchedOrder(witness: u(3), device: "mac-a", removed: [
+                       Op.VouchedRemoval(paragraph: "bbbb", line: u(3), witness: u(1), into: "aaaa")]))
+        assertPage([aBootstrap(), e], ["Alpha. Bravo.", "Charlie."], "W missing")
+        assertPage([aBootstrap(), w, e], ["Alpha. Bravo.", "Charlie."], "W arrived")
+        assertPage([aBootstrap(), unvouched], ["Alpha. Bravo.", "Bravo.", "Charlie."],
+                   "a re-mint with no record: as before, bbbb shows until W arrives")
+    }
+
+    /// **A skewed creation after the writer's typing is held off** (review
+    /// I2; the lead's I2' rule, a lineage rule that never reads the vouch).
+    /// A's clock is ahead: A creates `dddd` "CUT TO:" at u10; E opened at u5
+    /// (vouching it under u10) and typed "CUT TO: x" over those words at u6.
+    /// The creation folds onto a slot whose standing words were typed on top
+    /// of exactly its words, so it is held off, unsaid, on every device: with
+    /// E's bootstrap or without it, with W or without it, in every order.
+    func test_aSkewedCreationAfterTheWritersTypingIsHeldOff() {
+        let order = ["aaaa", "bbbb", "cccc", "dddd"]
+        let create = Op(opId: u(10), docId: "d_test", at: Date(timeIntervalSince1970: 10), device: "mac-a",
+                        session: "s", kind: .typingBurst,
+                        changes: [Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "CUT TO:")],
+                        sequence: order, orderRule: Op.currentOrderRule, created: ["dddd"])
+        let e = editAnyway(5, ["Alpha.", "Bravo.", "Charlie.", "CUT TO:"], witnesses: [1, 1, 1, 10], ids: order)
+        let typed = aTypes(6, "CUT TO:", "CUT TO: x", device: "mac-e", id: "dddd")
+        let page = ["Alpha.", "Bravo.", "Charlie.", "CUT TO: x"]
+        assertPage([aBootstrap(), e, typed], page, "W missing")
+        assertPage([aBootstrap(), e, typed, create], page, "W arrived, E's bootstrap held")
+        assertPage([aBootstrap(), typed, create], page, "W arrived, E's bootstrap not held")
+        // Skew with no Edit Anyway at all: the typing was on words a line it
+        // had (another way) and the creation arrives after it.
+        let ownCreation = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-e",
+                             session: "s", kind: .typingBurst,
+                             changes: [Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "CUT TO:")],
+                             sequence: order, orderRule: Op.currentOrderRule, created: ["dddd"])
+        assertPage([aBootstrap(), ownCreation, typed, create], page, "vouch-free: E's own creation, then A's skewed one")
+
+        // The control: standing words NOT typed on top of the creation's (a
+        // different prior): the creation folds as today, over them, unsaid.
+        let elsewhere = aTypes(6, "SMASH CUT:", "SMASH CUT: x", device: "mac-e", id: "dddd")
+        assertPage([aBootstrap(), elsewhere, create], ["Alpha.", "Bravo.", "Charlie.", "CUT TO:"],
+                   "control: another prior, the creation folds as before")
+
+        // The invariant for this case: P's later line on dddd (it saw "CUT
+        // TO:"), with or without E's bootstrap, with or without W: the page
+        // never depends on holding E's bootstrap once W is held, nor on W
+        // once E's bootstrap is held.
+        let p = aTypes(12, "CUT TO:", "CUT TO: P.", device: "phone-p", id: "dddd")
+        let others = [typed, p]
+        for mask in 0..<(1 << others.count) {
+            let lines = [aBootstrap()] + others.indices.filter { mask & (1 << $0) != 0 }.map { others[$0] }
+            for derive in both {
+                let withBoth = render(derive(lines + [e, create]))
+                XCTAssertEqual(render(derive(lines + [create])), withBoth,
+                               "W held: E's bootstrap does not matter (\(lines.map { $0.opId.suffix(2) }))")
+                if mask & 1 != 0 {
+                    XCTAssertEqual(render(derive(lines + [e])), withBoth,
+                                   "E's bootstrap held: W does not matter (\(lines.map { $0.opId.suffix(2) }))")
+                }
+            }
+        }
+    }
+
+    /// The rule's edge: a told witness (P2) is unchanged by it. A's W at u10
+    /// typed "Alpha, back." over "Alpha."; phone P typed "Alpha, P." over
+    /// "Alpha." at u7: once W is held, W wins and P's words are told, with
+    /// E's bootstrap or without it. (While W is missing the skewed stand-in
+    /// sits at E's bootstrap, so P's later told line shows over it, told:
+    /// the existing skew rule, which I2' does not touch.)
+    func test_aSkewedToldWitnessStillTellsTheTypingItFoldsOver() {
+        let w = aTypes(10, "Alpha.", "Alpha, back.")
+        let e = editAnyway(5, ["Alpha, back.", "Bravo.", "Charlie."], witnesses: [10, 1, 1],
+                           priors: [Op.Vouch.Prior(text: "Alpha."), nil, nil])
+        let p = aTypes(7, "Alpha.", "Alpha, P.", device: "phone-p")
+        let page = ["Alpha, back.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), e, p, w], page, replaced: ["Alpha, P."], "W arrived, E's bootstrap held")
+        assertPage([aBootstrap(), p, w], page, replaced: ["Alpha, P."], "W arrived, E's bootstrap not held")
+    }
+
+    /// The same for a split's new half: A splits "Alpha. more." at u10 into
+    /// "Alpha," and `dddd` "more."; E typed "more. x" at u6.
+    func test_aSkewedSplitHalfAfterTheWritersTypingIsHeldOff() {
+        let aMore = aTypes(2, "Alpha.", "Alpha. more.")
+        let split = Op(opId: u(10), docId: "d_test", at: Date(timeIntervalSince1970: 10), device: "mac-a",
+                       session: "s", kind: .typingBurst,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha. more.", next: "Alpha,"),
+                                 Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "more.")],
+                       sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                       created: ["dddd"], splits: [Op.SplitRecord(from: "aaaa", into: "dddd")])
+        let e = Op(opId: u(5), docId: "d_test", at: Date(timeIntervalSince1970: 5), device: "mac-e", session: "s",
+                   kind: .bootstrap,
+                   changes: zip(["aaaa", "dddd", "bbbb", "cccc"], ["Alpha,", "more.", "Bravo.", "Charlie."]).map {
+                       Op.ParagraphChange(paragraphId: $0, prior: nil, next: $1) },
+                   sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                   created: ["aaaa", "dddd", "bbbb", "cccc"],
+                   vouched: split.changes.map { Op.Vouch.rendered($0.paragraphId, root: $0.paragraphId, latest: split, aliases: [:]) }
+                       + [Op.Vouch(paragraphId: "bbbb", witness: u(1)), Op.Vouch(paragraphId: "cccc", witness: u(1))])
+        let typed = aTypes(6, "more.", "more. x", device: "mac-e", id: "dddd")
+        let page = ["Alpha,", "more. x", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), aMore, e, typed], page, "W missing")
+        assertPage([aBootstrap(), aMore, e, typed, split], page, "W arrived, E's bootstrap held")
+        assertPage([aBootstrap(), aMore, typed, split], page, "W arrived, E's bootstrap not held")
+    }
+
+    /// The witness is itself a re-mint: F used E's companion, whose witness
+    /// for aaaa is E's re-mint (the line holding the words on E).
+    func test_aWitnessThatIsItselfAReMint() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let f = editAnyway(4, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [3, 1, 1], device: "mac-f")
+        let page = ["Alpha, more.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), f], page, "E's re-mint not handed")
+        assertPage([aBootstrap(), e, f], page, "E's re-mint handed, A's witness not")
+        assertPage([aBootstrap(), aTypes(2, "Alpha.", "Alpha, more."), e, f], page, "whole")
+    }
+
+    /// Two Macs' Edit Anyways vouch one id from two renders: the newer
+    /// witness's words stand, whichever re-mint sorts first.
+    func test_oneIdVouchedByTwoEditAnyways() {
+        let w1 = aTypes(2, "Alpha.", "Alpha, more.")
+        let w2 = aTypes(3, "Alpha, more.", "Alpha, most.")
+        let e = editAnyway(6, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let f = editAnyway(5, ["Alpha, most.", "Bravo.", "Charlie."], witnesses: [3, 1, 1], device: "mac-f")
+        let page = ["Alpha, most.", "Bravo.", "Charlie."]
+        for history in [[aBootstrap(), e, f], [aBootstrap(), w1, e, f], [aBootstrap(), w2, e, f],
+                        [aBootstrap(), w1, w2, e, f], [e, f]] {
+            assertPage(history, page, "witnesses handed: \(history.map(\.opId))")
+        }
+    }
+
+    /// The arrived history removed, joined or split the vouched paragraph
+    /// after the witness: the partial delivery shows what the whole does.
+    func test_aVouchedIdsRootRemovedJoinedOrSplitAfterItsWitness() {
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let removal = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                         session: "s", kind: .typingBurst, changes: [], sequence: ["bbbb", "cccc"],
+                         removed: [Op.Removal(paragraphId: "aaaa", witness: u(2))], orderRule: Op.currentOrderRule)
+        assertPage([aBootstrap(), removal, e], ["Bravo.", "Charlie."], "removed, witness missing")
+        assertPage([aBootstrap(), w, removal, e], ["Bravo.", "Charlie."], "removed, whole")
+        let join = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                      session: "s", kind: .typingBurst,
+                      changes: [Op.ParagraphChange(paragraphId: "bbbb", prior: "Bravo.", next: "Alpha, more. Bravo.")],
+                      sequence: ["bbbb", "cccc"],
+                      removed: [Op.Removal(paragraphId: "aaaa", witness: u(2), into: "bbbb")],
+                      orderRule: Op.currentOrderRule)
+        assertPage([aBootstrap(), join, e], ["Alpha, more. Bravo.", "Charlie."], "joined, witness missing")
+        assertPage([aBootstrap(), w, join, e], ["Alpha, more. Bravo.", "Charlie."], "joined, whole")
+        let split = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                       session: "s", kind: .typingBurst,
+                       changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha, more.", next: "Alpha,"),
+                                 Op.ParagraphChange(paragraphId: "dddd", prior: nil, next: "more.")],
+                       sequence: ["aaaa", "dddd", "bbbb", "cccc"], orderRule: Op.currentOrderRule,
+                       created: ["dddd"], splits: [Op.SplitRecord(from: "aaaa", into: "dddd")])
+        assertPage([aBootstrap(), split, e], ["Alpha,", "more.", "Bravo.", "Charlie."], "split, witness missing")
+        assertPage([aBootstrap(), w, split, e], ["Alpha,", "more.", "Bravo.", "Charlie."], "split, whole")
+    }
+
+    /// A revert or restore of the root sorting after the witness: its words
+    /// stand, partial or whole.
+    func test_aRestoreOfTheRootAfterTheWitness() {
+        let w = aTypes(2, "Alpha.", "Alpha, more.")
+        let e = editAnyway(5, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [2, 1, 1])
+        let revert = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                        session: "s", kind: .checkpointRestore,
+                        changes: [Op.ParagraphChange(paragraphId: "aaaa", prior: "Alpha, more.", next: "Alpha.")],
+                        sequence: ["aaaa", "bbbb", "cccc"], orderRule: Op.currentOrderRule, restored: ["aaaa"])
+        assertPage([aBootstrap(), revert, e], ["Alpha.", "Bravo.", "Charlie."], "reverted, witness missing")
+        assertPage([aBootstrap(), w, revert, e], ["Alpha.", "Bravo.", "Charlie."], "reverted, whole")
+    }
+
+    /// Clock skew: the witness sorts AFTER E's re-mint. The vouch then reads
+    /// at the re-mint's own place; an older line of A's sorting between them
+    /// cannot put its words over the vouched ones unsaid.
+    func test_aWitnessSortingAfterTheReMint() {
+        // W's vouch carries its told prior, as the Mac's always does now.
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [6, 1, 1],
+                           priors: [.init(text: "Alpha, less."), nil, nil])
+        let w = aTypes(6, "Alpha, less.", "Alpha, more.")
+        let older = aTypes(4, "Alpha.", "Alpha, less.")
+        let page = ["Alpha, more.", "Bravo.", "Charlie."]
+        assertPage([aBootstrap(), e], page, replaced: ["Alpha."],
+                   "witness and A's older line missing: told as W itself would be in [bootstrap, W]")
+        assertPage([aBootstrap(), w, e], page, replaced: ["Alpha."], "W without A's older line: the same")
+        assertPage([aBootstrap(), older, w, e], page, "whole")
+        assertPage([aBootstrap(), older, e], page,
+                   "A's older line between them: W was typed on top of it, so it is held off, unsaid")
+    }
+
+    /// The same with a vouch carrying no prior (an untold witness, an old
+    /// build's line): the expectations plan 2a Task 5 first pinned, kept. Its
+    /// stand-in is unjudged, so A's older line between the re-mint and W is
+    /// told over it while W is missing; once W arrives it decides.
+    func test_aSkewedUntoldWitnessWithAnOlderLineBetween() {
+        let e = editAnyway(3, ["Alpha, more.", "Bravo.", "Charlie."], witnesses: [6, 1, 1])
+        let w = aTypes(6, "Alpha, less.", "Alpha, more.")
+        let older = aTypes(4, "Alpha.", "Alpha, less.")
+        assertPage([aBootstrap(), e], ["Alpha, more.", "Bravo.", "Charlie."], "witness missing")
+        assertPage([aBootstrap(), older, w, e], ["Alpha, more.", "Bravo.", "Charlie."], "whole")
+        assertPage([aBootstrap(), older, e], ["Alpha, less.", "Bravo.", "Charlie."], replaced: ["Alpha, more."],
+                   "an older line between them: shown, the vouched words held beside it")
+    }
+
 }

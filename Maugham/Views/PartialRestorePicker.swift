@@ -23,6 +23,9 @@ struct PartialRestorePicker: View {
     /// docId → relative file path, for post-restore materialization.
     let docPaths: [String: String]
     let documentStore: DocumentStore?
+    /// The window's undo manager: a revert of an open document registers its
+    /// ⌘Z there (`Document.revertToCheckpointUndoable`). Nil registers none.
+    weak var undoManager: UndoManager?
     let onComplete: () -> Void
     let onCancel: () -> Void
 
@@ -103,6 +106,7 @@ struct PartialRestorePicker: View {
         session: String,
         docPaths: [String: String],
         documentStore: DocumentStore?,
+        undoManager: UndoManager? = nil,
         onComplete: @escaping () -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -115,6 +119,7 @@ struct PartialRestorePicker: View {
         self.session = session
         self.docPaths = docPaths
         self.documentStore = documentStore
+        self.undoManager = undoManager
         self.onComplete = onComplete
         self.onCancel = onCancel
         _scope = State(
@@ -146,7 +151,7 @@ struct PartialRestorePicker: View {
             confirmSentence = nil
             guard let scope else { return }
             guard let sentence = await Self.unlessCancelled({
-                await revertNotes(for: scope).confirmSentence
+                await revertPreview(for: scope)
             }) else { return }
             confirmSentence = sentence
         }
@@ -256,14 +261,31 @@ struct PartialRestorePicker: View {
         onComplete()
     }
 
-    /// **The revert itself**: the text of every document in `scope` this Mac
-    /// may write, then its figures (`restoreFigures`). Answers what the sheet
-    /// says when something was left as it was or only partly restored, or
-    /// `nil` when everything asked for was done. `opStore` is for tests (a
-    /// store with an injected failure, or the one a load builds); nil is a
-    /// fresh store over the project, as always.
-    func restore(_ scope: ScopeChoice, opStore injected: OpLogStore? = nil) async -> String? {
-        let opStore = injected ?? OpLogStore(projectURL: projectURL)
+    /// **The revert itself**: every document in `scope` this Mac may write,
+    /// then its figures (`restoreFigures`). Answers what the sheet says when
+    /// something was left as it was or only partly restored, or `nil` when
+    /// everything asked for was done; the window is told what the text
+    /// revert did (`Restore.RevertCounts.resultSentence`), in its toast.
+    func restore(_ scope: ScopeChoice) async -> String? {
+        let outcome = await revert(scope)
+        if let result = outcome.result {
+            MaughamEvent.postNotice(result, projectURL: projectURL)
+        }
+        return outcome.sheet
+    }
+
+    /// `restore`'s two answers: the sheet's sentence (nil when everything
+    /// asked for was done), and the result line for the window (nil when no
+    /// text changed).
+    ///
+    /// Each document goes through a `Document` (#163): the open one, or one
+    /// held for the write and closed after through the door-checked route
+    /// (`ProjectStore.openManuscriptForWriting`: the settled posture, the
+    /// promotion door `DocumentStore.loadManuscript`, the Document's stamp).
+    /// A refusal anywhere leaves the document as it was and names it; the
+    /// revert itself is `Document.revertToCheckpointUndoable`, one line and
+    /// the notes behind it, its ⌘Z registered for an open document.
+    func revert(_ scope: ScopeChoice) async -> (sheet: String?, result: String?) {
         let docs: [String]
         switch scope {
         case .wholeProject:
@@ -271,30 +293,47 @@ struct PartialRestorePicker: View {
         case .document(let id):
             docs = [id]
         }
-        let (writable, leftAlone) = await Self.splitByTheDoor(docs, documentStore: documentStore)
+        var (writable, leftAlone) = await Self.splitByTheDoor(docs, documentStore: documentStore)
         var reopened: [RevertNotes.Entry] = []
         var notRestored: [String] = []
+        var counts = Restore.RevertCounts.zero
         for docId in writable {
-            let plan = await revertPlan(docId, opStore: opStore)
-            guard let restoreOp = plan.restoreOp else { continue }
-            // The restore op is a source-of-truth write: a failed append is
-            // logged AND said in the sheet (RULING-52 — what did not land is
-            // named), which stays up, and nothing is rendered — the `.md` is
-            // a render of the log, so text the log does not hold never
-            // reaches it.
+            // A document made since the checkpoint has no moment in it.
+            guard let pointer = checkpoint.docPointers[docId] else { continue }
+            let held: ProjectStore.WritableManuscript
             do {
-                try await opStore.append(restoreOp)
-                // The accepts this restore takes back (RULING-28) and the
-                // reverted ones it puts back (RULING-57, RULING-26), each
-                // answered status only right behind the text it answers —
-                // never without it, so a failed restore answers nothing.
-                reopened.append(await answerNotes(plan, opStore: opStore))
-                renderAndScheduleSave(docId: docId, ops: plan.ops + [restoreOp])
+                held = try await hold(docId)
+            } catch is ProjectStore.ManuscriptReplaceRefused {
+                leftAlone.append(docId)
+                continue
             } catch {
+                notRestored.append("\(title(of: docId)) (\(error.localizedDescription))")
+                continue
+            }
+            do {
+                let result = try await held.doc.revertToCheckpointUndoable(
+                    pointer: pointer, checkpointId: checkpoint.checkpointId,
+                    undoManager: Self.undoManager(undoManager, for: scope, transient: held.isTransient))
+                counts = counts + (result.revertCounts ?? .zero)
+                reopened.append(RevertNotes.Entry(
+                    title: title(of: docId), reopened: result.reopenedAnnotationOpIds.count,
+                    notReopened: result.notReopenedCount,
+                    reaccepted: result.returnedAcceptAnnotationIds.count,
+                    notReaccepted: result.notReacceptedCount))
+                if result.restoreOp != nil {
+                    MaughamEvent.postAnnotationsChanged(docId: docId, projectURL: projectURL)
+                }
+            } catch is Document.PostureRefusal {
+                leftAlone.append(docId)
+            } catch {
+                // Nothing was written: the restore line is the first append,
+                // and a refused or failed one leaves the text as it was. Said
+                // in the sheet (RULING-52), which stays up.
                 partialRestoreLog.error(
-                    "partial-restore op append failed for doc \(docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    "partial-restore failed for doc \(docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 notRestored.append("\(title(of: docId)) (\(error.localizedDescription))")
             }
+            await held.release()
         }
         // The sheet's list, each re-checked against the live registry.
         let figureResults = await Self.restoreFigures(
@@ -306,25 +345,61 @@ struct PartialRestorePicker: View {
             RevertNotes(entries: reopened).reportSentence,
             Self.figureSentence(for: figureResults),
         ].compactMap { $0 }
-        return sentences.isEmpty ? nil : sentences.joined(separator: " ")
+        return (sentences.isEmpty ? nil : sentences.joined(separator: " "), counts.resultSentence)
+    }
+
+    /// **Where a revert's ⌘Z goes** (the lead's ruling on review I2): one
+    /// open chapter's revert registers on the window's manager; a closed
+    /// piece's has no window to hold it; and a whole-project revert
+    /// registers none, because a ⌘Z that undid only the open chapter would
+    /// leave the book half reverted. The wrapper then clears no stack itself;
+    /// an open chapter whose text the revert changes clears its own window's
+    /// steps through the editor's external apply, as any external apply does.
+    static func undoManager(
+        _ windowManager: UndoManager?, for scope: ScopeChoice, transient: Bool
+    ) -> UndoManager? {
+        guard case .document = scope, !transient else { return nil }
+        return windowManager
+    }
+
+    /// `docId`'s `Document` for the revert: through the door-checked route
+    /// where a book stands behind the sheet, which asks the settled posture,
+    /// loads a closed piece through the promotion door and asks its stamp
+    /// (any refusal throws `ManuscriptReplaceRefused`); else the window's
+    /// open one, or nothing (fails closed).
+    private func hold(_ docId: String) async throws -> ProjectStore.WritableManuscript {
+        let title = title(of: docId)
+        if let projectStore = documentStore?.projectStore, let path = docPaths[docId] {
+            return try await projectStore.openManuscriptForWriting(
+                path: path, title: title, session: session)
+        }
+        guard let open = documentStore?.document(forDocId: docId), open.mayWriteItsText else {
+            throw ProjectStore.ManuscriptReplaceRefused(titles: [title])
+        }
+        return ProjectStore.WritableManuscript(doc: open, isTransient: false)
     }
 
     // MARK: - Accepted suggestions (#128 item 2, RULING-28)
 
     /// **One document's revert, worked out before anything is written**: the
-    /// state at the checkpoint, the restore op that puts it back (nil when
-    /// nothing differs), and the notes that op moves the text under — the
-    /// accepts it strands (`RewindImpact.strandedAccepts(_:revertedBy:)`)
-    /// and the reverted accepts it returns
-    /// (`RewindImpact.returningAccepts`, RULING-57 / RULING-26). The sheet's
-    /// confirm line counts it and `restore` appends it, so what the sheet
+    /// chapter now and at the checkpoint (each with the sequence fallback, as
+    /// `Document.revertToCheckpoint` derives them), what the revert does to
+    /// it (`counts`), and the notes it moves the text under — the accepts it
+    /// strands on paragraphs it keeps
+    /// (`RewindImpact.strandedAccepts(_:writing:removing:)`) and the reverted
+    /// accepts it returns (`RewindImpact.returningAccepts`, RULING-57 /
+    /// RULING-26). The sheet's confirm line counts it, so what the sheet
     /// promises is what Revert does.
     struct RevertPlan {
         let docId: String
-        /// The log the plan was worked out from.
-        let ops: [Op]
-        let restoreOp: Op?
-        /// Stranded first, then returning — the order the lines append.
+        /// What the revert does to the text, with the notes archived on the
+        /// paragraphs it removes; zero when nothing differs or it is refused.
+        let counts: Restore.RevertCounts
+        /// The revert will be refused (`Document.RevertRefused`: the
+        /// checkpoint holds none of the text), so the sheet says so instead
+        /// of promising it (review M1).
+        var refused = false
+        /// Stranded (on paragraphs the revert keeps) first, then returning.
         let notes: [RewindImpact.TravelStatusChange]
         /// What the writer is told of: a deleted note still gets its line in
         /// the log but is not named, as the full rewind's step 8.
@@ -337,87 +412,91 @@ struct PartialRestorePicker: View {
     /// judges them: an open document's own amendment table, or the table a
     /// load would build for a closed one (`Document.closedPieceHistory`).
     func revertPlan(_ docId: String, opStore: OpLogStore) async -> RevertPlan {
-        let allOps = (try? await opStore.load(docId: docId)) ?? []
-        let current = Deriver.derive(ops: allOps)
-        let targetOpId = checkpoint.docPointers[docId]
-        let pastOps = allOps.prefix(while: { op in
-            guard let target = targetOpId else { return true }
-            return op.opId <= target
-        })
-        let target = Deriver.derive(ops: Array(pastOps))
-        let restoreOp = Restore.buildRestoreOp(
-            current: current,
-            target: target,
-            scope: .document,
-            docId: docId,
-            device: device,
-            session: session,
-            sourceCheckpoint: checkpoint.checkpointId
-        )
-        var notes: [RewindImpact.TravelStatusChange] = []
-        if let restoreOp, let targetOpId {
-            let amendments: AnnotationAmendments
-            if let open = documentStore?.document(forDocId: docId) {
-                amendments = open.annotationAmendments
-            } else {
-                amendments = await Document.closedPieceHistory(
-                    docId: docId, projectURL: projectURL).amendments
-            }
-            // One walk, both classes. A note judged by its anchor reads
-            // the paragraphs now and as this revert leaves them: the
-            // current ones with the restore op's changes applied.
-            var reverted = current.paragraphs
-            for change in restoreOp.changes { reverted[change.paragraphId] = change.next }
-            let travel = RewindImpact.travelStatusChanges(
-                in: allOps, target: targetOpId, amendments: amendments,
-                current: current,
-                atTarget: Deriver.DerivedState(
-                    paragraphs: reverted, sequence: restoreOp.sequence ?? current.sequence,
-                    aliases: current.aliases))
-            notes = RewindImpact.strandedAccepts(travel, revertedBy: restoreOp)
-                + RewindImpact.returningAccepts(
-                    travel, writing: Set(restoreOp.changes.map(\.paragraphId)))
+        guard let pointer = checkpoint.docPointers[docId] else {
+            return RevertPlan(docId: docId, counts: .zero, notes: [])
         }
-        return RevertPlan(docId: docId, ops: allOps, restoreOp: restoreOp, notes: notes)
+        let allOps = (try? await opStore.load(docId: docId)) ?? []
+        let current = Deriver.deriveWithSequenceFallback(ops: allOps)
+        let then = allOps.filter { $0.opId <= pointer }
+        let target = Deriver.deriveWithSequenceFallback(ops: then)
+        let counts = Restore.RevertCounts(from: current, to: target)
+        // Refused (`Document.RevertRefused`, the same predicate): nothing
+        // moves, and the sheet says why.
+        if Document.refusesAsEmpty(act: .checkpointRevert(checkpoint.checkpointId),
+                                   current: current, target: target) {
+            return RevertPlan(docId: docId, counts: .zero, refused: true, notes: [])
+        }
+        guard !counts.isZero, let moment = then.last?.opId else {
+            return RevertPlan(docId: docId, counts: counts, notes: [])
+        }
+        let amendments: AnnotationAmendments
+        if let open = documentStore?.document(forDocId: docId) {
+            amendments = open.annotationAmendments
+        } else {
+            amendments = await Document.closedPieceHistory(
+                docId: docId, projectURL: projectURL).amendments
+        }
+        // One walk, both classes, as `Document.answerTheNotesAfterRestore`
+        // walks it: the paragraphs now and as the revert leaves them.
+        let travel = RewindImpact.travelStatusChanges(
+            in: allOps, target: moment, amendments: amendments,
+            current: current, atTarget: target)
+        let written = RewindImpact.paragraphsWritten(from: current, to: target)
+        let removed = Set(current.sequence).subtracting(target.sequence)
+        // A stranded accept on a paragraph the revert removes is archived
+        // with it and named by no clause; the reopened are those it keeps.
+        let strandedAll = RewindImpact.strandedAccepts(travel, writing: written, removing: removed)
+        let stranded = strandedAll.filter { !removed.contains($0.paragraphId) }
+        // The notes archived with the removed paragraphs, counted as the
+        // restore archives them: the sweep's open notes on them (step 7,
+        // craft notes aside, as `RewindImpact.preview` counts it) and the
+        // accepts stranded on them (step 8), the withdrawn unnamed.
+        var withArchives = counts
+        if !removed.isEmpty {
+            let open = AnnotationDeriver.derive(
+                ops: allOps, paragraphs: current.paragraphs, amendments: amendments,
+                homes: current.homes)
+                .filter { $0.status == .open && $0.kind != .craftNote
+                    && $0.paragraphId.map(removed.contains) == true }
+            withArchives.archived = open.count
+                + strandedAll.filter { removed.contains($0.paragraphId) && !$0.isWithdrawn }.count
+        }
+        return RevertPlan(
+            docId: docId, counts: withArchives,
+            notes: stranded + RewindImpact.returningAccepts(travel, writing: written))
     }
 
-    /// Appends the lines that answer each note `plan` names
-    /// (`Restore.travelStatusLines`: a reopen per stranded accept, a
-    /// re-accept per returning one) and answers what the writer is told: how
-    /// many of each landed, and how many would not write — each of those is
-    /// left with a status its text contradicts, so it is NAMED, never only
-    /// logged. A withdrawn note is in no count.
-    private func answerNotes(
-        _ plan: RevertPlan, opStore: OpLogStore
-    ) async -> RevertNotes.Entry {
-        var entry = RevertNotes.Entry(title: title(of: plan.docId), reopened: 0)
-        var appended = 0
-        let lines = Restore.travelStatusLines(
-            plan.notes, docId: plan.docId, device: device, session: session,
-            sourceCheckpoint: checkpoint.checkpointId)
-        for (note, line) in zip(plan.notes, lines) {
-            let landed: Bool
-            do {
-                try await opStore.append(line)
-                appended += 1
-                landed = true
-            } catch {
-                partialRestoreLog.error(
-                    "partial-restore status line failed for note \(note.annotationId, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                landed = false
-            }
-            guard !note.isWithdrawn else { continue }
-            switch (note.class, landed) {
-            case (.stranded, true): entry.reopened += 1
-            case (.stranded, false): entry.notReopened += 1
-            case (.returning, true): entry.reaccepted += 1
-            case (.returning, false): entry.notReaccepted += 1
-            }
+    /// **The sheet's line before Revert**: what the text revert will do
+    /// (`Restore.RevertCounts.previewSentence`, summed over the documents
+    /// in scope), then the note clauses (`revertNotes`) — from the same plans
+    /// and behind the same door.
+    func revertPreview(
+        for scope: ScopeChoice, opStore injected: OpLogStore? = nil
+    ) async -> String {
+        let opStore = injected ?? OpLogStore(projectURL: projectURL)
+        let docs: [String]
+        switch scope {
+        case .wholeProject: docs = allDocIds
+        case .document(let id): docs = [id]
         }
-        if appended > 0 {
-            MaughamEvent.postAnnotationsChanged(docId: plan.docId, projectURL: projectURL)
+        let (writable, _) = await Self.splitByTheDoor(docs, documentStore: documentStore)
+        var counts = Restore.RevertCounts.zero
+        var refused: [String] = []
+        for docId in writable {
+            let plan = await revertPlan(docId, opStore: opStore)
+            if plan.refused { refused.append(title(of: docId)) }
+            counts = counts + plan.counts
         }
-        return entry
+        // A refusal is said instead of a promise (review M1); "Nothing to
+        // revert" only when nothing was refused either.
+        let refusal = refused.isEmpty
+            ? nil : "Can't revert \(refused.joined(separator: ", ")): the checkpoint holds none of \(refused.count == 1 ? "its" : "their") text."
+        let textLine = counts.isZero && refusal != nil ? nil : counts.previewSentence
+        return RevertNotes.joined([
+            textLine,
+            refusal,
+            await revertNotes(for: scope, opStore: opStore).confirmSentence,
+        ]) ?? counts.previewSentence
     }
 
     /// **What a revert in `scope` will reopen, restore to accepted or
@@ -599,7 +678,7 @@ struct PartialRestorePicker: View {
     /// opens; no `DocumentStore` behind the sheet fails closed. The figure at
     /// the checkpoint is the fold of the host's own ops through the pointer;
     /// one memo hashes `figures/` once for the whole restore. Not registered
-    /// for ⌘Z, like the text.
+    /// for ⌘Z (an open document's text revert is).
     static func restoreFigures(
         _ figures: [FigureRecord], in scope: ScopeChoice, to checkpoint: Checkpoint,
         documentStore: DocumentStore?
@@ -735,30 +814,6 @@ struct PartialRestorePicker: View {
             sentences.append(parts.prefix(1).uppercased() + parts.dropFirst() + " on \(list(answeredOn)).")
         }
         return RevertNotes.joined(sentences)
-    }
-
-    /// **The `.md` after a landed restore**: the log as it now stands (the
-    /// plan's ops plus the restore op), rendered and saved. Not the
-    /// checkpoint's state — the restore op leaves paragraphs made since
-    /// alone, so they stay in the render. Explicit, because a closed
-    /// document has no `Document` to re-read the log and autosave; its `.md`
-    /// would sit at the old text until the next load found it diverged.
-    /// The save coordinates with the store's own presenter, so an open
-    /// editor learns of the revert from the log (`reReadAfterExternalChange`),
-    /// not from this write. Its render agrees with this one unless it holds
-    /// typing not yet flushed to the log; its next autosave then writes the
-    /// `.md` over this one.
-    ///
-    /// Derived as `Document.load` derives (`deriveWithSequenceFallback`), so
-    /// a legacy log whose bursts carry no sequence renders whole — `derive`
-    /// would render it empty, and the next load would back it up as diverged.
-    private func renderAndScheduleSave(docId: String, ops: [Op]) {
-        guard let path = docPaths[docId] else { return }
-        let state = Deriver.deriveWithSequenceFallback(ops: ops)
-        // The clean render (ADR 0019), as the Document writes it: no anchors.
-        let markdown = MarkdownDisplayFilter.stripAnchors(Materializer.materialize(
-            paragraphs: state.paragraphs, sequence: state.sequence))
-        documentStore?.scheduleFileSave(for: path, text: markdown)
     }
 }
 

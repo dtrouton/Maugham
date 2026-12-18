@@ -106,7 +106,7 @@ final class AnnotationAggregationTests: XCTestCase {
         let ops = mixedOps()
         let paragraphs = Deriver.deriveWithSequenceFallback(ops: ops).paragraphs
         XCTAssertEqual(
-            AnnotationAggregation.allAnnotations(ops: ops, paragraphs: paragraphs, aliases: [:]),
+            AnnotationAggregation.allAnnotations(ops: ops, paragraphs: paragraphs, homes: .none),
             AnnotationAggregation.allAnnotations(ops: ops))
     }
 }
@@ -154,7 +154,7 @@ final class AnnotationAliasReadTests: XCTestCase {
         let state = Deriver.deriveWithSequenceFallback(ops: ops)
         XCTAssertEqual(
             AnnotationAggregation.allAnnotations(
-                ops: ops, paragraphs: state.paragraphs, aliases: state.aliases),
+                ops: ops, paragraphs: state.paragraphs, homes: state.homes),
             AnnotationAggregation.allAnnotations(ops: ops), "both spellings agree")
     }
 

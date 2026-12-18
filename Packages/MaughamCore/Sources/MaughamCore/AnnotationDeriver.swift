@@ -23,12 +23,17 @@ public enum AnnotationDeriver {
     /// (`FigureState.didNotApply`, #157 G6, D8) is not the note's lifecycle
     /// line: the note derives as if it had not landed. Without a state an
     /// anchor is projected but never resolved, and never judged stale.
+    ///
+    /// `homes` is the same derive's `DerivedState.homes`, required so no
+    /// caller forgets it: a note stands on the paragraph holding its
+    /// paragraph's attachments (a re-mint copy's original, a join's survivor),
+    /// then on the half split off it where only that half holds its span.
     public static func derive(
         ops: [Op],
         paragraphs: [String: String],
         amendments: AnnotationAmendments = .honourEverything,
         figure: FigureState? = nil,
-        aliases: [String: String]
+        homes: ParagraphHomes
     ) -> [Annotation] {
         let creations = creationOps(in: ops)
         // 1. Index lifecycle ops by sourceAnnotationId; latest wins.
@@ -120,14 +125,16 @@ public enum AnnotationDeriver {
             if withdrawn.contains(op.opId) { continue }
 
             let change = op.changes.first
-            // **Read through the re-mint aliases** (plan 5 Task 5, design
-            // Part 4, RULING-13): a note left on a re-minted copy's paragraph
-            // before the chapter's history arrived is on the original that
-            // copy now means, the paragraph on the page, and its staleness
-            // and span are judged against the original's words. A copy that
-            // matched nothing is no alias, so its notes stay on it.
-            let paragraphId: String? = (kind == .craftNote)
-                ? nil : change.map { aliases[$0.paragraphId] ?? $0.paragraphId }
+            // **Read through the homes** (RULING-13; plan 5 Task 5; recorded,
+            // not guessed, design part 4): a note left on a re-minted copy's
+            // paragraph is on the original that copy now means, and one left
+            // on a paragraph a join took off the page is on the paragraph it
+            // was joined into (`.joined`), its staleness and span judged
+            // against that paragraph's words. A copy that matched nothing is
+            // no alias, so its notes stay on it.
+            let anchored: String? = (kind == .craftNote) ? nil : change?.paragraphId
+            var paragraphId: String? = anchored.map(homes.home(of:))
+            let homeCause = anchored.flatMap(homes.cause(of:))
             let priorText = change?.prior
 
             // Author self-service edit (latest-by-opId) overrides the body and,
@@ -146,12 +153,6 @@ public enum AnnotationDeriver {
             let (status, userResponse, resolvedAt) = resolution(
                 creation: op, lifecycle: lifecycle)
 
-            let paragraphStale: Bool = {
-                guard kind != .craftNote, let pid = paragraphId,
-                      let captured = priorText else { return false }
-                return paragraphs[pid] != captured
-            }()
-
             // Author + span anchor are carried on the op's provenance; the span
             // is re-resolved against the live paragraph on every derive.
             let prov = op.provenance
@@ -159,18 +160,44 @@ public enum AnnotationDeriver {
             let span = prov?.spanQuote.map {
                 SpanAnchor(quote: $0, prefix: prov?.spanPrefix ?? "", suffix: prov?.spanSuffix ?? "", posHint: prov?.spanPosHint ?? 0)
             }
-            let resolvedSpanRange: Range<Int>?
-            if let span, let pid = paragraphId, let text = paragraphs[pid] {
-                // Re-find against DISPLAY text (anchors stripped) so the resolved
-                // range is in display coordinates — matching the surface the span
-                // was captured against and what the editor highlights. Idempotent
-                // (no-op) when the paragraph has no inline anchors.
-                let displayText = MarkdownDisplayFilter.stripTaskAnchorsInline(text)
-                resolvedSpanRange = SpanAnchorResolver.resolve(anchor: span, in: displayText)
-            } else {
-                resolvedSpanRange = nil
+            // Re-find against DISPLAY text (anchors stripped) so the resolved
+            // range is in display coordinates — matching the surface the span
+            // was captured against and what the editor highlights. Idempotent
+            // (no-op) when the paragraph has no inline anchors.
+            func resolveSpan(_ span: SpanAnchor, in pid: String) -> Range<Int>? {
+                paragraphs[pid].flatMap {
+                    SpanAnchorResolver.resolve(anchor: span, in: MarkdownDisplayFilter.stripTaskAnchorsInline($0))
+                }
+            }
+            var resolvedSpanRange: Range<Int>?
+            var movedToHalf = false
+            var halfWasJoined = false
+            if let span, let pid = paragraphId, let anchored {
+                resolvedSpanRange = resolveSpan(span, in: pid)
+                // **A span note follows its words to a split half** (design
+                // part 4; I1): where its span no longer resolves in its home
+                // but resolves in exactly one half split off the paragraph it
+                // was left on or off its home (each half read through its own
+                // home), it stands there. In none or several, it stays.
+                if resolvedSpanRange == nil {
+                    let found = homes.halfMoves(of: anchored).compactMap { half in
+                        resolveSpan(span, in: half.id).map { (half, $0) }
+                    }
+                    if found.count == 1 {
+                        paragraphId = found[0].0.id
+                        resolvedSpanRange = found[0].1
+                        movedToHalf = true
+                        halfWasJoined = found[0].0.joined
+                    }
+                }
             }
             let spanIsStale = (span != nil && resolvedSpanRange == nil)
+
+            let paragraphStale: Bool = {
+                guard kind != .craftNote, let pid = paragraphId,
+                      let captured = priorText else { return false }
+                return paragraphs[pid] != captured
+            }()
 
             // A figure note's cell anchor (report plan 9c-1), resolved against
             // the figure's current table; orphaned is stale (spec §10.1), and
@@ -183,7 +210,23 @@ public enum AnnotationDeriver {
             }()
             let figureIsStale = (figureResolution == .orphaned)
             let figureIsWaiting = (figureResolution == .waiting)
-            let isStale = paragraphStale || spanIsStale || figureIsStale
+            // The first reason that holds: a move to a half, a join, a
+            // guess, then the words' change (the one reason before the
+            // records). A guess
+            // holds until the note is answered: its latest honoured lifecycle
+            // line (an accept, a rejection, an archive, a stet, a reopen, a
+            // revert) sorts after the guessing line (plan 2a Task 3).
+            let staleReason: Annotation.StaleReason? = {
+                // A note that followed its words to a half: a split, or a
+                // join where one stands on the way to that half (I1).
+                if movedToHalf { return halfWasJoined ? .joined : .split }
+                if homeCause == .joined { return .joined }
+                if let guess = anchored.flatMap({ homes.guess(of: $0, noteCreatedBy: op.opId) }),
+                   !(lifecycle.map { $0.opId > guess } ?? false) {
+                    return .guessed
+                }
+                return paragraphStale || spanIsStale || figureIsStale ? .textChanged : nil
+            }()
             // The cell a figure suggestion proposes rides as the creation
             // op's `Op.figure` — never folded as a cell write (only its
             // accept is, `FigureOpPayload.foldKind`), so it stays a suggestion.
@@ -239,7 +282,7 @@ public enum AnnotationDeriver {
                 status: status,
                 userResponse: userResponse,
                 resolvedAt: resolvedAt,
-                isStale: isStale,
+                isStale: staleReason != nil,
                 author: author,
                 span: span,
                 resolvedSpanRange: resolvedSpanRange,
@@ -255,7 +298,8 @@ public enum AnnotationDeriver {
                 suggestedCell: suggestedCell,
                 figureAddress: figureAddress,
                 figureOrphaned: figureIsStale,
-                figureWaiting: figureIsWaiting))
+                figureWaiting: figureIsWaiting,
+                staleReason: staleReason))
         }
         // Newest first by createdAt; tie-break by op_id (descending) for
         // stable ordering of same-instant ops.

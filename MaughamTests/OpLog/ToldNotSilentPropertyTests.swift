@@ -136,6 +136,22 @@ import XCTest
 /// duplicates 12; where B typed ahead (4): stale 2, duplicates 10;
 /// twinsReplacedApart 1 (B's own reshaping now meets a twin). The safety net
 /// recorded nothing over any history.
+///
+/// Recorded, not guessed, plan 1 Task 10, 2026-12-13: **10 histories per
+/// shape, not 20** (the lead's ruling over Denver's confirmed 20, to be
+/// confirmed). `doorActs` joined, and the suite's budget became an assertion
+/// (`test_zz_theSuiteFitsItsTimeBudget`); at 20 the suite measured 16.1 s of
+/// CPU and 22.8 s alone, and again 15.83 s of CPU and 22.53 s run alone after
+/// the fix round's last change, against 15.6 s of CPU (at 10: 8.46 s, 13.10 s
+/// wall alone). The exact counts
+/// were re-recorded at 10, each beside its 20-history figure: sameParagraph
+/// 53 notes, 32 offering (97, 66); typingUnderASync 29, 29 (77, 71);
+/// editAnyway twinsReplacedApart 3 (5). Fix round 1 widened `doorActs` (a
+/// third of its histories share the book's paragraphs 3 and 4, with two
+/// Macs' identical edits crossing; a third keep their checkpoints across
+/// merges; a revert's ⌘Z) and added checks: the page after every reopen,
+/// Restore's place, the cold read of a revert's and a rewind's words, and
+/// the forgotten notes.
 @MainActor
 final class ToldNotSilentPropertyTests: XCTestCase {
 
@@ -143,18 +159,91 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// cold (Task 7 follow-up): a wrong keep is a silently missing note.
     /// Every test here runs with the DEBUG check on; none may record a
     /// mismatch, and each generated shape must keep the memo at least once.
-    override func setUp() async throws {
+    ///
+    /// Synchronous, not `async` (plan 1 Task 10): each async setUp or
+    /// tearDown cost about 0.1 s of XCTest's own hand-over per test, 4 s of
+    /// the suite's budget over its tests (measured 2026-12-13).
+    override func setUp() {
+        startedAt = (CFAbsoluteTimeGetCurrent(), Self.processCPUSeconds())
         Document.checksKeptNoteMemoForTesting = true
         Document.keptNoteMemoChecksForTesting = 0
         Document.keptNoteMemoChecksHoldingRecordsForTesting = 0
         Document.keptNoteMemoMismatchesForTesting = []
     }
 
-    override func tearDown() async throws {
+    override func tearDown() {
         XCTAssertEqual(Document.keptNoteMemoMismatchesForTesting, [],
                        "a kept notes memo disagreed with a cold derive")
         Document.checksKeptNoteMemoForTesting = false
+        Self.timeTaken[name] = (CFAbsoluteTimeGetCurrent() - startedAt.wall,
+                                Self.processCPUSeconds() - startedAt.cpu)
     }
+
+    // MARK: - The budget
+
+    /// When this test started (`setUp`), and each test's time, setUp to
+    /// tearDown, in this process: wall clock and this process's CPU time.
+    /// Lifecycle: `startedAt` lives for one test; `timeTaken` for the
+    /// process, written by each tearDown and read once by the budget test.
+    private var startedAt = (wall: 0.0, cpu: 0.0)
+    private static var timeTaken: [String: (wall: Double, cpu: Double)] = [:]
+
+    /// This process's CPU time so far, in seconds.
+    private static func processCPUSeconds() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e9
+    }
+
+    /// **The suite's time budget, asserted** (Denver, 2026-12-06: 24 s alone;
+    /// plan 1 Task 10 made it an assertion). The sum of every other test's
+    /// time in this class, asserted only where all of them ran in this
+    /// process (a single test run alone asserts nothing). XCTest runs a
+    /// class's tests in name order, so this one, `zz`, runs last.
+    ///
+    /// **Two figures, asserted only alone** (the lead's ruling, plan 1
+    /// wrap-up, for Denver to confirm): `cpuBudget`, 15.6 s of this
+    /// process's CPU, and `budget`, 24 s of wall clock, both asserted only
+    /// when the class runs by itself, through `./scripts/test.sh only`,
+    /// which sets `TEST_RUNNER_MAUGHAM_ONLY_RUN=1` (the test reads
+    /// `MAUGHAM_ONLY_RUN`). `./scripts/test.sh full` ends with that run, so
+    /// both are enforced before every merge and tag.
+    /// - **Inside the parallel gates** (fast, full's scheme run, CI) the test
+    ///   prints its measurements and asserts nothing. The process's CPU time
+    ///   is every thread's in the worker, so the classes before this one in
+    ///   the same worker bill to it, and contention inflates it: the fast
+    ///   gate measured 16.51 s of CPU (43 s wall) for a class that takes
+    ///   8.67 s alone, then passed on a re-run. A budget that flips under
+    ///   load is a flaky test.
+    /// - **Why both figures alone**: CPU time cannot see idle growth (an
+    ///   await, a sleep or XCTest's own hand-over: an async setUp cost 4 s
+    ///   of it costs the wall clock and almost no CPU); the wall clock is
+    ///   Denver's measure.
+    func test_zz_theSuiteFitsItsTimeBudget() throws {
+        let others = Self.defaultTestSuite.testCaseCount - 1
+        let ran = Self.timeTaken.filter { !$0.key.contains("test_zz_") }
+        guard ran.count == others else {
+            throw XCTSkip("\(ran.count) of the class's \(others) other tests ran here: the budget is asserted on a whole run")
+        }
+        let cpu = ran.values.map(\.cpu).reduce(0, +)
+        let wall = ran.values.map(\.wall).reduce(0, +)
+        let measured = "the generated histories take \(String(format: "%.2f", cpu)) s of CPU "
+            + "(\(String(format: "%.2f", wall)) s wall): "
+            + ran.sorted { $0.value.cpu > $1.value.cpu }.prefix(6)
+            .map { "\($0.key) \(String(format: "%.2f", $0.value.cpu)) CPU / \(String(format: "%.2f", $0.value.wall)) wall" }
+            .joined(separator: ", ")
+        let alone = ProcessInfo.processInfo.environment["MAUGHAM_ONLY_RUN"] == "1"
+        print("ToldNotSilentPropertyTests budget (\(alone ? "alone: asserted" : "in a parallel gate: printed only")): \(measured)")
+        guard alone else { return }
+        XCTAssertLessThanOrEqual(cpu, Self.cpuBudget, "\(measured); against \(Self.cpuBudget) s of CPU alone")
+        XCTAssertLessThanOrEqual(wall, Self.budget, "\(measured); against \(Self.budget) s alone")
+    }
+
+    /// Denver's budget: the suite in 24 s, run alone, by the wall clock.
+    static let budget = 24.0
+    /// The same budget in CPU seconds: alone, the suite measured 9.3 s of
+    /// CPU over 14.3 s of wall clock (2026-12-13), a ratio of 0.65, so 24 s
+    /// alone is 15.6 s of CPU. Never raised to make room: lower the
+    /// histories per shape, or make the rig cheaper.
+    static let cpuBudget = 15.6
 
     // MARK: - The shapes
 
@@ -182,6 +271,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     func test_rewind_nothingLeavesThePage() async throws {
         let r = try await run(.rewind, histories: Self.histories)
         assertCovered(r, [.rewindChangedText])
+        XCTAssertEqual(r.rewindMismatches, [], "rewinds whose own line, read cold, is not the page")
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
         XCTAssertEqual(r.notes, 0, "no two edits met, so no note")
     }
@@ -194,7 +284,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     }
 
     /// Edit Anyway with late history: final re-review N1 (design Part 4),
-    /// measured. 20 histories, every one's merge adopting A's ids, B's typing
+    /// measured. 10 histories (20 before 2026-12-13), every one's merge adopting A's ids, B's typing
     /// flushed or pending at random: no loss today, so a loss is a finding.
     func test_editAnyway_nothingLeavesThePage() async throws {
         let r = try await run(.editAnyway, histories: Self.histories)
@@ -213,7 +303,32 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
         // A and B each replaced a different twin, counted as two by the
         // writers' acts, never excused by a bound (fix round 2).
-        XCTAssertEqual(r.twinsReplacedApart, 5, "histories where the devices replaced different twins")
+        XCTAssertEqual(r.twinsReplacedApart, 3, "histories where the devices replaced different twins (10 histories)")
+    }
+
+    /// `editAnyway` with A's render companion beside the copy (recorded, not
+    /// guessed, plan 1 Task 9; used since plan 2a Task 5): B mints the
+    /// opening under A's ids, each vouched for, and A's history reaches B
+    /// first as an older version of A's log file, without the line that
+    /// wrote the words A's companion names, then whole. Nothing leaves B's
+    /// page at the partial arrival and nothing is said "may appear twice";
+    /// the settled histories join every paragraph by id.
+    func test_editAnywayWithCompanion_nothingLeavesThePage() async throws {
+        let r = try await run(.editAnywayWithCompanion, histories: Self.histories)
+        assertCovered(r, [.historyAfterTyping, .historyAfterPendingTyping, .twinsAtCopy, .twinsEqualAtMerge])
+        XCTAssertEqual(r.coverage[.companionUsed, default: 0], Self.histories,
+                       "every history had a companion naming the copy, and minted under it")
+        XCTAssertEqual(r.coverage[.historyArrivedWithoutItsNewestLine, default: 0], Self.histories,
+                       "every history's first arrival lacked A's newest line")
+        XCTAssertGreaterThan(r.coverage[.orderArrivedWithoutItsLine, default: 0], 0,
+                             "some first arrival lacked A's deletion, move or join (Task 5b)")
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+        XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
+        XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
+        XCTAssertEqual(r.notes, 0, "no two edits met, so no note")
+        XCTAssertEqual(r.duplicates, 0, "every copy joined by id: no \"may appear twice\" note")
+        XCTAssertEqual(r.undecidedTwins, 0, "no twin the oracle cannot decide")
+        XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
     }
 
     /// N1 (design Part 4), the harder form: A's `.md` is AHEAD of its log
@@ -286,6 +401,155 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         XCTAssertEqual(r.duplicates, 12, "the copies Maugham's \"may appear twice\" notes show")
         XCTAssertEqual(r.aheadTypedByB.duplicates, 10,
                        "where B typed in an ahead paragraph: its copies' notes")
+    }
+
+    /// Task 9 review I1: `editAnywayAhead`'s histories (its own seeds), with
+    /// B pressing Edit Anyway over the copy and its companion, which leaves
+    /// each ahead paragraph unnamed (its words were pending on A). Edit
+    /// Anyway mints the named paragraphs under A's ids, vouched for, and the
+    /// unnamed ones fresh (plan 2a Task 5); no ahead word is lost, even where
+    /// B typed in an ahead paragraph.
+    func test_editAnywayAheadWithCompanion_nothingLeavesThePage() async throws {
+        let r = try await run(.editAnywayAheadWithCompanion, histories: 12)
+        assertCovered(
+            r, [.mdAheadAtCopy, .aheadStructureChanged, .bReshaped, .orderAheadAtCopy, .lateReMint, .aheadTypedByB,
+                .twinsAtCopy, .twinsEqualAtMerge, .twinsUnequalAtMerge, .bDeletedACopyAChanged])
+        XCTAssertEqual(r.coverage[.companionUsedInPart, default: 0], 12,
+                       "every history had a companion leaving a paragraph unnamed, and minted under the rest")
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+        XCTAssertEqual(r.aheadTypedByB.lost, [], "no ahead word lost where B typed in an ahead paragraph")
+        XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice after the merge")
+        XCTAssertEqual(r.notes, 0, "where B did not type in an ahead paragraph, no two edits met: no note")
+        XCTAssertEqual(r.aheadTypedByB.notes, 0, "the ahead copies stay apart: no two edits met")
+        XCTAssertEqual(r.notesDisagree, [], "seeds whose Macs, holding the same lines, work out different notes")
+        XCTAssertEqual(r.notedOnPage, 0, "a noted text that is also on the settled page, in any history")
+        XCTAssertEqual(r.unnotedStale, 0, "a replaced version back on the settled page, unnoted\n\(r.firstStale)")
+        XCTAssertEqual(r.aheadTypedByB.unnotedStale, 0, "their stale versions no note shows")
+        XCTAssertEqual(r.untoldTwins, 0, "an undecided twin with no \"may appear twice\" note on its line")
+        XCTAssertEqual(r.undecidedTwins, 0, "the oracle's undecided twin instances")
+        XCTAssertEqual(r.twinIdentityLost, 0, "histories that lost the twins' identity")
+        // `editAnywayAhead`'s own histories with the companion used (plan 2a
+        // Task 5; re-recorded from 12/12 and 1/2/10, the figures plan 1's
+        // whole-branch review I1 measured with the companion on): a named
+        // paragraph is A's own by id, so the copies of the repeated line the
+        // companion names no longer stand beside A's (three fewer stale
+        // versions and notes; where B typed ahead, no shown-twice and no
+        // stale version left). What remains is each ahead paragraph the
+        // companion could not name, minted fresh and told "may appear twice".
+        XCTAssertEqual(r.staleSeeds, [8002, 8003, 8004, 8006, 8008, 8009, 8010, 8011], "the seeds whose settled page shows a replaced version\n\(r.firstStale)")
+        XCTAssertEqual(r.staleShown, 9, "the stale versions over them\n\(r.firstStale)")
+        XCTAssertEqual(r.duplicates, 9, "the copies Maugham's \"may appear twice\" notes show")
+        XCTAssertEqual(r.aheadTypedByB.histories, 4, "histories where B typed in an ahead paragraph")
+        XCTAssertEqual(r.aheadTypedByB.shownTwice, 0, "their shown-twice")
+        XCTAssertEqual(r.aheadTypedByB.staleShown, 0, "their stale versions")
+        XCTAssertEqual(r.aheadTypedByB.duplicates, 7, "their copies' notes")
+        XCTAssertEqual(r.twinsReplacedApart, 1, "histories where the devices replaced different twins")
+    }
+
+    /// **The door's acts** (recorded, not guessed, plan 1 Task 10). Each Mac
+    /// acts on its own paragraphs through `SyncMac.edit`, the path the
+    /// editor's report takes into the door; notes sit on the paragraphs. Each
+    /// split, join, cut-and-paste move, ⌘Z of a deletion, checkpoint revert
+    /// and Restore is followed by a moment: left unsaved, another Mac's lines
+    /// merged under it, or a crash. Afterwards, on every Mac and again cold,
+    /// every note is open on the paragraph the writer put it on (the oracle
+    /// follows it by the paragraph's name, never by an id), no word left a
+    /// page, the door chose every identity (no fallback), a revert's page is
+    /// the checkpoint's to the id, and a Restore brings back the paragraph's
+    /// own id at its recorded place. Every reopen (a crash's, the end's)
+    /// gives the page it closed on; a revert's line and its ⌘Z's, read cold,
+    /// give the page's words and order; a note whose paragraph the writer
+    /// took off is open on no paragraph.
+    ///
+    /// **Two Macs on one paragraph** (fix round 1, I1): in about a third of
+    /// the histories (`History.sideRng`, so the rest draw as before) both
+    /// Macs own the book's paragraphs 3 and 4 and make door edits to them,
+    /// including two identical edits crossing (the fallback's silent
+    /// duplicate, `CrossingIdenticalEditsTests`); in about a third, a
+    /// checkpoint outlives a merge, so a revert meets the other Mac's lines.
+    /// There, replaced-version notes are allowed (`crossedNotes`); a note on
+    /// a paragraph both Macs edited is not followed; still no loss, no
+    /// paragraph shown twice and no "may appear twice" note.
+    ///
+    /// **Granularity** (m1): a split and a join are single deliveries, so no
+    /// sync or crash falls between Return and Return, or Backspace and
+    /// Backspace; and no typing-run or caret note is sent, so the door's
+    /// burst memory (and the broken typing run, I2: `brokenRunThenSplit`) is
+    /// Core's session generator's to cover, not this shape's.
+    func test_doorActs_keepEveryNoteOnItsParagraph() async throws {
+        let r = try await run(.doorActs, histories: Self.doorHistories)
+        assertCovered(r, [.doorTyped, .doorAdded, .doorDeleted, .undoneDeletion, .undoneDeletionAcrossAFlush,
+                          .cutPasteMove, .cutPasteMoveAcrossAFlush, .doorSplit, .doorJoin,
+                          .checkpointReverted, .revertBroughtBack, .revertRemoved, .restored,
+                          .sharedHistory, .editedByBoth, .identicalCrossing, .revertAfterAMerge, .revertUndone,
+                          .staleMirrorReopen, .staleMirrorKeptAMove, .staleMirrorKeptADeletion,
+                          .staleMirrorAfterARestore, .staleMirrorAfterAReturn, .revertOverUnseenWords,
+                          .revertUndoneOnBothMacs])
+        for act in Self.doorActNames {
+            for moment in Self.doorMoments {
+                XCTAssertGreaterThan(r.doorCoverage["\(act)/\(moment)", default: 0], 0,
+                                     "\(act) then \(moment) never happened: \(r.doorCoverage)")
+            }
+        }
+        XCTAssertEqual(r.fellBack, [], "door acts whose identity the words decided")
+        XCTAssertEqual(r.revertMismatches, [], "reverts that did not put back the checkpoint's page")
+        XCTAssertEqual(r.restoreMismatches, [], "Restores that did not bring back the paragraph's own id, at its recorded place")
+        XCTAssertEqual(r.reopenMismatches, [], "reopens whose page was not the page before\n\(r.firstReopenFailure)")
+        XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
+        XCTAssertEqual(r.shownTwice, 0, "a paragraph shown twice")
+        XCTAssertEqual(r.staleShown, 0, "a replaced version back on the settled page\n\(r.firstStale)")
+        XCTAssertEqual(r.notes, 0, "one writer per paragraph, no checkpoint across a merge: no two edits met, so no note")
+        XCTAssertEqual(r.duplicates, 0, "every paragraph joined by id, identical crossing edits included: no \"may appear twice\" note")
+        print("doorActs: revertOverUnseenWords \(r.coverage[.revertOverUnseenWords, default: 0]), "
+              + "crossedNotes \(r.crossedNotes)")
+    }
+
+    /// **"May appear twice" notes, counted** (task 10 re-review 2, R1): the
+    /// distinct note ids over the Macs less the distinct replaced-version
+    /// ids. A replaced-version note the oracle excuses as crossed (both
+    /// Macs edited its paragraph) is still a replaced version, never a
+    /// duplicate; 5cd48c79 subtracted the notes after taking the crossed
+    /// ones out, so each crossed note was counted here too.
+    nonisolated static func duplicateCount(noteIds: [Set<String>], replacedIds: [Set<String>]) -> Int {
+        noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
+            - replacedIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
+    }
+
+    /// R1's check: one crossed replaced-version note shown on both Macs and
+    /// one possible duplicate. The count before the fix (all ids less the
+    /// notes left after the crossed one is excused) said 2; the duplicates
+    /// are 1.
+    func test_aCrossedNoteIsNotCountedAsADuplicate() {
+        let noteIds: [Set<String>] = [["mn-crossed", "mn-twice"], ["mn-crossed", "mn-twice"]]
+        let replacedIds: [Set<String>] = [["mn-crossed"], ["mn-crossed"]]
+        let crossed = 1
+        let notesLeft = replacedIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - crossed
+        XCTAssertEqual(noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - notesLeft, 2,
+                       "premise: the old count took the crossed note for a duplicate")
+        XCTAssertEqual(Self.duplicateCount(noteIds: noteIds, replacedIds: replacedIds), 1)
+        XCTAssertEqual(Self.duplicateCount(noteIds: [["mn-crossed"]], replacedIds: [["mn-crossed"]]), 0,
+                       "a crossed note alone is no duplicate")
+    }
+
+    /// The name the words at `text`'s start stand for: the longest key of
+    /// `renamed` it starts with (ties to the smaller key), so the answer
+    /// never hangs on the dictionary's order (review M5).
+    nonisolated static func renamedName(_ text: String, _ renamed: [String: String]) -> String? {
+        renamed.filter { text.hasPrefix($0.key) }
+            .max { ($0.key.count, $1.key) < ($1.key.count, $0.key) }?.value
+    }
+
+    /// Review M5: where two typed-in words both start a text, the longer one
+    /// names it, whatever order the dictionary iterates in.
+    func test_aRenamedTextIsNamedByItsLongestMatchInAnyOrder() {
+        let renamed = ["Beta": "{P3}", "Beta, again": "{P9}", "Gamma": "{P4}"]
+        for _ in 0..<20 {
+            let shuffled = Dictionary(uniqueKeysWithValues: renamed.shuffled().map { ($0.key, $0.value) })
+            XCTAssertEqual(Self.renamedName("Beta, again.", shuffled), "{P9}")
+            XCTAssertEqual(Self.renamedName("Beta.", shuffled), "{P3}")
+            XCTAssertEqual(Self.renamedName("Gamma, again.", shuffled), "{P4}")
+            XCTAssertNil(Self.renamedName("Delta.", shuffled))
+        }
     }
 
     /// The texts the notes on `mac` show (the oracle's `shownByNote`), open
@@ -559,6 +823,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     {
         do {
             try await rig.settle()
+            try checkTheFoldReadsDifferencesAsWholeBases(rig)
             let report = try await oracle.check(rig)
             var pages: [String: [String]] = [:]
             for mac in rig.macs { pages[mac.device] = mac.page().map(\.text) }
@@ -572,14 +837,36 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         }
     }
 
+    /// Fix round 1, E: each Mac's log as written (each `arranged_from` a
+    /// difference from its line's order) derives as the same log carrying
+    /// whole bases, and no line the door wrote needed the whole base.
+    private func checkTheFoldReadsDifferencesAsWholeBases(_ rig: SyncRig) throws {
+        let enc = JSONEncoder(), dec = JSONDecoder()
+        enc.dateEncodingStrategy = JSONLAppendStore<Op>.dateEncoding
+        dec.dateDecodingStrategy = JSONLAppendStore<Op>.dateDecoding
+        for mac in rig.macs {
+            let ops = mac.doc.opLogSnapshot
+            XCTAssertFalse(ops.contains { $0.arrangedRecord?.isFull == true }, "\(mac.device): a whole base was written")
+            guard ops.contains(where: { $0.arrangedRecord != nil }) else { continue }
+            let whole = try ops.map { op -> Op in
+                guard let base = op.arrangedFrom else { return op }
+                var object = try XCTUnwrap(JSONSerialization.jsonObject(with: enc.encode(op)) as? [String: Any])
+                object["arranged_from"] = ["full": base]
+                return try dec.decode(Op.self, from: JSONSerialization.data(withJSONObject: object))
+            }
+            XCTAssertEqual(Deriver.deriveWithSequenceFallback(ops: ops), Deriver.deriveWithSequenceFallback(ops: whole),
+                           "\(mac.device): differences and whole bases fold alike")
+        }
+    }
+
     /// RULING-70: of two edits to one paragraph one stands, and a note
     /// shows the replaced version (design Part 2).
     func test_sameParagraph_isTold() async throws {
         let r = try await run(.sameParagraph, histories: Self.histories)
         assertCovered(r, [.sameParagraphExchanged])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
-        XCTAssertEqual(r.notes, 97, "the replaced versions Maugham's notes show (plan 1's 97 losses)")
-        XCTAssertEqual(r.offered, 66, "notes offering Use The Other at the settle")
+        XCTAssertEqual(r.notes, 53, "the replaced versions Maugham's notes show (at 20 histories: plan 1's 97 losses)")
+        XCTAssertEqual(r.offered, 32, "notes offering Use The Other at the settle")
         XCTAssertEqual(r.offeredAfterTypingOn, r.offered,
                        "every offered note still offers it once its writer types on (Denver, 2026-12-06)")
         XCTAssertEqual(r.typingOnMovedANote, [], "seeds where typing on moved a note's id or split the Macs")
@@ -596,8 +883,8 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let r = try await run(.typingUnderASync, histories: Self.histories)
         assertCovered(r, [.mergeWithTypingUnflushed])
         XCTAssertEqual(r.violations, [], "first failing seed: \(String(describing: r.firstFailingSeed))\n\(firstFailure)")
-        XCTAssertEqual(r.notes, 77, "the replaced versions Maugham's notes show (plan 1's 77 losses)")
-        XCTAssertEqual(r.offered, 71, "notes offering Use The Other at the settle")
+        XCTAssertEqual(r.notes, 29, "the replaced versions Maugham's notes show (at 20 histories: plan 1's 77 losses)")
+        XCTAssertEqual(r.offered, 29, "notes offering Use The Other at the settle")
         XCTAssertEqual(r.offeredAfterTypingOn, r.offered,
                        "every offered note still offers it once its writer types on (Denver, 2026-12-06)")
         XCTAssertEqual(r.typingOnMovedANote, [], "seeds where typing on moved a note's id or split the Macs")
@@ -663,9 +950,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
     /// stamped first; B, which never saw A's version, then deletes the
     /// paragraph (its removal witnesses B's own version, the latest text it
     /// knew). When A's line arrives the fold records A's version as replaced
-    /// by B's, and drops the record because its paragraph left the page
-    /// (`ReplacedVersionTests.test_aRecordForAParagraphThatLeftIsDropped`).
-    /// A's words are on no page and in no note on either Mac.
+    /// by B's. The record outlives the paragraph B's own removal took off
+    /// (the owner's ruling, 2026-12-17; close-out piece B;
+    /// `ReplacedVersionTests.test_aRecordForAParagraphThatLeftIsKept`): A's
+    /// words are in an open note on both Macs, and the net records nothing.
+    /// Was a strict expected failure ("on no page and in no note").
     func test_sameParagraph_aReplacedVersionWhoseParagraphTheOtherMacRemoves() async throws {
         let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", prefix: "ToldNotSilentI4")
         let (a, b) = (rig.macs[0], rig.macs[1])
@@ -689,28 +978,60 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let (report, pages) = try await settleAndCheck(rig, oracle)
         for (device, page) in pages { XCTAssertEqual(page, ["Beta.", "Gamma."], "premise: the Macs agree: \(device)") }
         XCTAssertEqual(report.violations.filter { $0.kind != .leftThePage }, [], "premise: the Macs agree")
-        XCTAssertEqual(settledNotes.mapValues(\.count), pages.mapValues { _ in 0 }, "premise: no note on either Mac")
-        // The safety net (plan 5 Task 7, RULING-69) catches it on A, the Mac
-        // whose page showed those words: B removed the paragraph having seen
-        // only its own version, so the removal does not explain A's.
-        XCTAssertEqual(a.losses.map(\.text), ["Alpha. [a1]"], "the net records A's words, on A")
-        XCTAssertEqual(a.losses.map(\.paragraphId), [alpha])
+        for (device, notes) in settledNotes {
+            XCTAssertEqual(notes.map(\.replacedText), ["Alpha. [a1]"], "A's words told on \(device)")
+            XCTAssertEqual(notes.map(\.paragraphId), [alpha], device)
+            XCTAssertEqual(notes.map(\.status), [.open], device)
+        }
+        XCTAssertEqual(settledNotes.count, 2, "premise: both Macs read")
+        // The note explains A's words to the safety net (plan 5 Task 7,
+        // RULING-69), which before recorded them lost on A.
+        XCTAssertEqual(a.losses, [], "A's words are told, not lost")
         XCTAssertEqual(b.losses, [], "B's page lost nothing B had not removed")
-        XCTExpectFailure("RULING-69: a replaced version whose paragraph the other Mac then removes is on no page "
-            + "and in no note (the record is dropped when its paragraph leaves the page; plan 2 final review "
-            + "I4). Passes when a note can stand without its paragraph.", strict: true)
-        XCTAssertEqual(report.violations.map(\.text), [], "today: A's \"Alpha. [a1]\" left the page unnoted")
+        XCTAssertEqual(report.violations.map(\.text), [], "A's \"Alpha. [a1]\" left the page, told")
     }
 
     // MARK: - The generator
 
-    static let histories = 20
+    /// Histories per shape. 20 until 2026-12-13, lowered to 10 to fit the
+    /// suite under its budget (`test_zz_theSuiteFitsItsTimeBudget`) once
+    /// `doorActs` joined: the lead's ruling over Denver's confirmed 20, to be
+    /// confirmed (at 20: 16.1 s of CPU against 15.6). Every Situation counter
+    /// still proves its shape ran, and the exact counts the told tests pin
+    /// were re-recorded at 10 (each names its 20-history figure beside it).
+    static let histories = 10
+    /// `doorActs`' histories: the fewest at which every act ran at every
+    /// moment (`test_doorActs_keepEveryNoteOnItsParagraph`'s 18 pairs) and
+    /// every fix round 1 situation happened.
+    static let doorHistories = 12
+
+    /// The shapes where B opens A's `.md` without its history.
+    static let editAnywayShapes: Set<Shape> = [
+        .editAnyway, .editAnywayAhead, .editAnywayWithCompanion, .editAnywayAheadWithCompanion]
 
     /// The first failing history's acts and pages, for the assertion message.
     private var firstFailure = ""
 
     enum Shape: CaseIterable {
         case apart, sameParagraph, typingUnderASync, structure, crash, editAnyway, rewind, accept, editAnywayAhead
+        /// `editAnyway` where B presses Edit Anyway over the copy, which
+        /// carries A's render companion (`RenderIds`, recorded, not guessed,
+        /// plan 1 Task 9). Last, so no other shape's seeds move.
+        case editAnywayWithCompanion
+        /// `editAnywayAhead`'s script, with B pressing Edit Anyway over a copy
+        /// whose companion leaves A's ahead paragraphs unnamed (Task 9 review
+        /// I1). It plays `editAnywayAhead`'s own seeds, so the two shapes'
+        /// counts compare history for history.
+        case editAnywayAheadWithCompanion
+        /// **The door's acts** (recorded, not guessed, plan 1 Task 10): each
+        /// Mac acts through `SyncMac.edit`, the editor's own path, on the
+        /// paragraphs it owns, with notes on them: typing, adding, deleting
+        /// and ⌘Z of a deletion, a cut and its paste, a split, a join, a
+        /// checkpoint revert and Recovered History's Restore, each of the
+        /// last six followed by an awkward moment (left unsaved, another
+        /// Mac's lines merged under it, a crash). Last, so no other shape's
+        /// seeds move.
+        case doorActs
     }
 
     /// What a shape is meant to produce, counted as it happens, so no shape
@@ -728,7 +1049,60 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// Fix wave C1: B deleted its copy of a paragraph A typed on after
         /// the copy, so B never saw A's newer words.
         case bDeletedACopyAChanged
+        /// Plan 1 Task 9, on since plan 2a Task 5: A's companion named B's
+        /// copy, every paragraph, and B's Edit Anyway minted every id under
+        /// it, each vouched for (`Op.vouched`).
+        case companionUsed
+        /// The same where the companion left some paragraph unnamed (A's page
+        /// was ahead of its log, Task 9 review I1): the named ids taken, the
+        /// unnamed minted fresh.
+        case companionUsedInPart
+        /// Whole-branch review I1's delivery: A's history reached B first as
+        /// an older version of A's log file, without the line that wrote the
+        /// words of a paragraph A's companion names, and B merged it before
+        /// the rest arrived.
+        case historyArrivedWithoutItsNewestLine
+        /// Plan 2a Task 5b: that older version also lacked A's deletion,
+        /// move or join, which A's companion vouched (`Op.vouchedOrder`).
+        case orderArrivedWithoutItsLine
+        /// Plan 1 Task 10 (`doorActs`): the door's acts, as counted. A
+        /// deletion's ⌘Z and a cut's paste also count where a flush came
+        /// between the two halves; a revert where it brought a paragraph
+        /// back, and where it removed one written since.
+        case doorTyped, doorAdded, doorDeleted, undoneDeletion, undoneDeletionAcrossAFlush
+        case cutPasteMove, cutPasteMoveAcrossAFlush, doorSplit, doorJoin
+        case checkpointReverted, revertBroughtBack, revertRemoved, restored
+        /// Fix round 1 (I1, I2): a history with shared ownership (both Macs
+        /// act on the book's middle paragraphs), one where a name was edited
+        /// by two Macs' door acts, two Macs' identical edits crossing (each
+        /// flushed one and left the other unsaved, the words alike on both),
+        /// a revert whose checkpoint outlived a merge, and a revert's ⌘Z.
+        case sharedHistory, editedByBoth, identicalCrossing, revertAfterAMerge, revertUndone
+        /// Fix round 1, the pending file's one question: a Mac's autosave
+        /// mirror, then another Mac's line minted EARLIER and merged later,
+        /// then a reopen with no autosave between (`staleMirrorAfterAPeersEarlierLine`).
+        case staleMirrorReopen
+        /// Fix round 2 (M2): the same act with the writer's unsaved move, or
+        /// unsaved deletion, in the stale file; the peer's line reaches the
+        /// folder while the Mac is down, so the reopen rebases the file.
+        case staleMirrorKeptAMove, staleMirrorKeptADeletion
+        /// Fix round 2 (N4): the same after a return: a written deletion
+        /// brought back by Recovered History's Restore (written at once), or
+        /// by ⌘Z after the flush (its mark unwritten, `PendingBuffer.returned`).
+        case staleMirrorAfterARestore, staleMirrorAfterAReturn
+        /// Round 2 (the lead's ruling on review I2): a revert over words its
+        /// Mac had not seen, both Macs then showing the note that holds them
+        /// (`revertOverUnseenWords`).
+        case revertOverUnseenWords
+        /// Its ⌘Z, exchanged: both Macs show the words the reverting Mac
+        /// saw and keep the unseen ones in the note (fix round N3).
+        case revertUndoneOnBothMacs
     }
+
+    /// `doorActs`' six acts and three moments: each pair is asserted to have
+    /// happened (`RunResult.doorCoverage`).
+    static let doorActNames = ["split", "join", "cutPaste", "undoDeletion", "revert", "restore"]
+    static let doorMoments = ["unsaved", "underASync", "crash"]
 
     struct RunResult {
         var violations: [PageOracle.Violation] = []
@@ -793,6 +1167,27 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         /// The safety net's records over every history (plan 5 Task 7), by
         /// seed, device-blind: it should never fire.
         var unexplained: [String] = []
+        /// `doorActs`: each door act's (act, moment) pair, counted.
+        var doorCoverage: [String: Int] = [:]
+        /// `doorActs`: door acts whose identity was not chosen (the door fell
+        /// back to the words), by seed: none should.
+        var fellBack: [String] = []
+        /// `doorActs`: reverts whose page was not the checkpoint's (ids,
+        /// words and order), and Restores that did not bring the paragraph
+        /// back under its own id, by seed.
+        var revertMismatches: [String] = []
+        var restoreMismatches: [String] = []
+        /// `doorActs`: reopens (a crash moment's, the end's) whose page was
+        /// not the page before (ids, words, order), by seed.
+        var reopenMismatches: [String] = []
+        var firstReopenFailure = ""
+        /// `rewind`: rewinds whose own line, read cold, did not give the
+        /// page (words and order), by seed.
+        var rewindMismatches: [String] = []
+        /// `doorActs`: replaced-version notes in the histories where two
+        /// Macs' acts may meet on one paragraph (shared ownership, or a
+        /// checkpoint kept across a merge): the told rule's, allowed there.
+        var crossedNotes = 0
     }
 
     /// Every history reached its target, and each of `situations` happened.
@@ -810,10 +1205,11 @@ final class ToldNotSilentPropertyTests: XCTestCase {
 
     /// Shapes whose acts across devices only append typing: no words leave a
     /// page for the net to explain beyond the words check (`run`).
-    static let shapesThatOnlyTypeOn: Set<Shape> = [.apart, .crash, .editAnyway]
+    static let shapesThatOnlyTypeOn: Set<Shape> = [.apart, .crash, .editAnyway, .editAnywayWithCompanion]
 
     func run(_ shape: Shape, histories: Int) async throws -> RunResult {
-        let base = UInt64(Shape.allCases.firstIndex(of: shape)!) * 1000
+        let seeds = shape == .editAnywayAheadWithCompanion ? .editAnywayAhead : shape
+        let base = UInt64(Shape.allCases.firstIndex(of: seeds)!) * 1000
         var r = RunResult()
         let checksBefore = Document.keptNoteMemoChecksForTesting
         let watchesBefore = Document.netWatchesForTesting
@@ -821,8 +1217,9 @@ final class ToldNotSilentPropertyTests: XCTestCase {
         let holdingBefore = Document.keptNoteMemoChecksHoldingRecordsForTesting
         for i in 0..<histories {
             let seed = base + UInt64(i) + 1
-            let macs = shape == .editAnyway || shape == .editAnywayAhead ? 2 : i % 5 == 4 ? 3 : 2
+            let macs = Self.editAnywayShapes.contains(shape) ? 2 : i % 5 == 4 ? 3 : 2
             var history = try await History(seed: seed, macs: macs, shape: shape)
+            history.metBefore = r.doorCoverage
             let report = try await history.play()
             r.undecidedTwins += history.undecidedTwins
             r.untoldTwins += history.untoldTwins
@@ -840,6 +1237,7 @@ final class ToldNotSilentPropertyTests: XCTestCase {
                 r.aheadTypedByB.unnotedStale += history.unnotedStale
             } else {
                 r.notes += history.notes
+                r.crossedNotes += history.crossedNotes
                 r.duplicates += history.duplicates
                 r.offered += history.offered
                 r.offeredAfterTypingOn += history.offeredAfterTypingOn
@@ -862,6 +1260,15 @@ final class ToldNotSilentPropertyTests: XCTestCase {
             if !history.notesAgree { r.notesDisagree.append(seed) }
             r.notedOnPage += history.notedOnPage
             r.unexplained += history.unexplained.map { "seed \(seed): \($0.paragraphId) \($0.text)" }
+            r.doorCoverage.merge(history.doorCoverage, uniquingKeysWith: +)
+            r.fellBack += history.fellBack.map { "seed \(seed): \($0)" }
+            r.revertMismatches += history.revertMismatches.map { "seed \(seed): \($0)" }
+            r.restoreMismatches += history.restoreMismatches.map { "seed \(seed): \($0)" }
+            r.reopenMismatches += history.reopenMismatches.map { "seed \(seed): \($0)" }
+            if !history.reopenMismatches.isEmpty, r.firstReopenFailure.isEmpty {
+                r.firstReopenFailure = history.describe(report)
+            }
+            r.rewindMismatches += history.rewindMismatches.map { "seed \(seed): \($0)" }
         }
         XCTAssertEqual(r.unexplained, [], "the safety net recorded words leaving the page (RULING-69)")
         XCTAssertGreaterThan(Document.netWatchesForTesting - watchesBefore, 0,
@@ -954,8 +1361,11 @@ private struct History {
     /// instances.
     var untoldTwins = 0
     /// Maugham's replaced-version notes after the settle, distinct by id
-    /// over the Macs.
+    /// over the Macs, less `crossedNotes`.
     var notes = 0
+    /// Of the replaced-version notes, those on a paragraph both Macs edited
+    /// (`editedBy`), allowed (fix round 2, N3).
+    var crossedNotes = 0
     /// Its "may appear twice" notes, the same way (plan 5 Task 4).
     var duplicates = 0
     /// Of Mac 0's notes, those offering Use The Other (`canUseTheOther`).
@@ -975,18 +1385,91 @@ private struct History {
     var unexplained: [UnexplainedLoss.Lost] = []
     /// The suggestions accepted so far and their paragraphs, for `revertAnAccept`.
     var accepted: [(note: String, pid: String)] = []
+    /// `doorActs` (plan 1 Task 10). Which Mac may act on a paragraph, by id:
+    /// a book paragraph's owner is fixed by its place, a new one's is the
+    /// Mac that made it. Only the owner acts on a paragraph, so every note
+    /// the oracle follows has one writer's acts to follow, except where
+    /// ownership is shared (`Self.everyMac`, fix round 1 I1): there both
+    /// Macs act, and a note whose paragraph both edited is not followed.
+    var owner: [String: Int] = [:]
+    /// The owner of a paragraph every Mac may act on.
+    static let everyMac = -1
+    /// `doorActs`' own stream (fix round 1): which histories share
+    /// ownership or keep their checkpoints across merges, and where the
+    /// crossing edits come, are drawn here, so a history it does not select
+    /// draws from `rng` exactly as before. Lifecycle: one history.
+    var sideRng: HistoryRNG
+    /// This history's book paragraphs 3 and 4 are every Mac's (I1).
+    var sharedOwnership = false
+    /// This history's checkpoints outlive a merge, so a revert meets
+    /// another Mac's lines (I1).
+    var checkpointsSurviveMerges = false
+    /// The act count at which the crossing identical edits come (shared
+    /// histories only); nil once they came.
+    var crossAt: Int?
+    /// The act count at which a stale autosave mirror meets a peer's
+    /// earlier-minted line (about a third of door histories, drawn on
+    /// `sideRng`); nil once it came. Lifecycle: one history.
+    var staleMirrorAt: Int?
+    /// The act count at which a revert meets words its Mac had not seen
+    /// (every door history, once), and the stream that draws it and its
+    /// choices, so no other stream draws differently. Lifecycle: one
+    /// history; nil once it came.
+    var unseenRevertAt: Int?
+    var unseenRng: HistoryRNG
+    /// Each paragraph name's editors, by their door acts, reverts and
+    /// Restores: a name two Macs edited is excused from the identity check.
+    var editedBy: [String: Set<Int>] = [:]
+    /// The words that took a book paragraph's name off its text, and that
+    /// name (`crossIdenticalEdits`: "Beta" is {P3}, "Gamma" {P4}), so a
+    /// note on such a paragraph is still judged by the name `editedBy`
+    /// keeps (`nameOf`). Lifecycle: one history; set where the words are
+    /// typed, never cleared.
+    var renamed: [String: String] = [:]
+    /// The Macs whose checkpoint a merge came after (`checkpointsSurviveMerges`).
+    var checkpointMerged: Set<Int> = []
+    var reopenMismatches: [String] = []
+    var rewindMismatches: [String] = []
+    /// The (act, moment) pairs earlier histories of this run met: an act
+    /// whose pair with some moment no history has met yet takes that moment
+    /// (the draw is still made), so a rare act meets all three over the run
+    /// (fix round 1: Restore's three moments). Set by `run`; one history.
+    var metBefore: [String: Int] = [:]
+    /// The notes placed on each named paragraph, by name.
+    var notesByName: [String: [String]] = [:]
+    /// Each paragraph the door joined into the one above (plan 2a Task 6):
+    /// its name → the upper paragraph's. Its notes follow it there, open
+    /// (RULING-13), and the joined text still holds its name, so they are
+    /// expected on it by that name; an act that takes the upper paragraph
+    /// away takes them too, and an act that brings it back alone ends the
+    /// entry.
+    var joinedInto: [String: String] = [:]
+    /// Per Mac, its checkpoint: the newest op its log held after a flush,
+    /// and its page then. Ended by any merge on that Mac (another Mac's lines
+    /// would then sort among its own, and the revert's target is no longer
+    /// the page it saw); a crash keeps it.
+    var checkpoints: [Int: (pointer: String, page: [(id: String, text: String)])] = [:]
+    /// Per Mac, paragraphs its deletions took off the page and nothing has
+    /// brought back: Restore's candidates.
+    var departed: [Int: [(id: String, text: String)]] = [:]
+    /// What `doorActs` counts (`RunResult` names each).
+    var doorCoverage: [String: Int] = [:]
+    var fellBack: [String] = []
+    var revertMismatches: [String] = []
+    var restoreMismatches: [String] = []
 
     private mutating func happened(_ s: ToldNotSilentPropertyTests.Situation) { coverage[s, default: 0] += 1 }
 
     /// The repeated line of an edit-anyway book (plan 5 Task 5).
     static func twin(_ seed: UInt64) -> String { "He waited, seed \(seed)." }
 
-    /// B's re-mint is written under order rule 4 (words only, RULING-72),
+    /// B's re-mint is written under order rule 4 or later (words only, RULING-72),
     /// and the copy holds the book's twins as the copied page had them.
     private mutating func checkReMint(_ b: SyncMac, copied: [String]) async throws {
         let ops = try await b.doc.opLog()
         let reMint = ops.last { $0.device == b.device && $0.kind == .bootstrap }
-        XCTAssertEqual(reMint?.orderRule, Op.wordsOnlyReMintRule, "premise: B re-mints under rule 4 (seed \(seed))")
+        XCTAssertGreaterThanOrEqual(reMint?.orderRule ?? 0, Op.wordsOnlyReMintRule,
+                                    "premise: B re-mints under the words-only rule or a later one (seed \(seed))")
         if copied.filter({ $0 == Self.twin(seed) }).count > 1 { happened(.twinsAtCopy) }
     }
 
@@ -1034,12 +1517,25 @@ private struct History {
         self.seed = seed
         self.shape = shape
         rng = HistoryRNG(seed: seed)
+        sideRng = HistoryRNG(seed: seed ^ 0x5348_4152_4544_0001)
+        unseenRng = HistoryRNG(seed: seed ^ 0x554E_5345_454E_0002)
+        if shape == .doorActs {
+            sharedOwnership = Int.random(in: 0..<3, using: &sideRng) == 0
+            checkpointsSurviveMerges = Int.random(in: 0..<3, using: &sideRng) == 0
+            if sharedOwnership { crossAt = Int.random(in: 0..<10, using: &sideRng) }
+            // Every door history meets a stale mirror once (fix round 2: its
+            // variants, M2 and N4, each need the histories to cover them).
+            staleMirrorAt = Int.random(in: 0..<10, using: &sideRng)
+            unseenRevertAt = Int.random(in: 0..<10, using: &unseenRng)
+        }
         // The edit-anyway books hold twins (plan 5 Task 5): paragraphs 2 and
         // 5 are the same line, so words-only matching meets identical words
         // on both sides, in equal numbers or not.
-        let twins = shape == .editAnyway || shape == .editAnywayAhead
-        let md = (1...6).map { twins && ($0 == 2 || $0 == 5) ? Self.twin(seed) : "Paragraph \($0) of seed \(seed)." }
-            .joined(separator: "\n\n")
+        let twins = ToldNotSilentPropertyTests.editAnywayShapes.contains(shape)
+        let md = (1...6).map { k -> String in
+            if shape == .doorActs { return "{P\(k)} opens paragraph \(k) of seed \(seed)." }
+            return twins && (k == 2 || k == 5) ? Self.twin(seed) : "Paragraph \(k) of seed \(seed)."
+        }.joined(separator: "\n\n")
         rig = try await SyncRig.book(md, macs: macs, prefix: "ToldNotSilent")
         heard = Array(repeating: Array(repeating: -1, count: macs), count: macs)
         if twins {
@@ -1050,14 +1546,15 @@ private struct History {
     }
 
     mutating func play() async throws -> PageOracle.Report {
-        let report: PageOracle.Report
+        var report: PageOracle.Report
         do {
-            if shape == .editAnyway {
+            if shape == .editAnyway || shape == .editAnywayWithCompanion {
                 try await editAnyway()
-            } else if shape == .editAnywayAhead {
+            } else if shape == .editAnywayAhead || shape == .editAnywayAheadWithCompanion {
                 try await editAnywayAhead()
             } else {
-                let target = Int.random(in: 6...12, using: &rng)
+                if shape == .doorActs { try await placeTheBooksNotes() }
+                let target = shape == .doorActs ? Int.random(in: 10...16, using: &rng) : Int.random(in: 6...12, using: &rng)
                 var guardSteps = 0
                 while acts < target, guardSteps < 200 {
                     guardSteps += 1
@@ -1098,6 +1595,21 @@ private struct History {
                 }
             }.count
             undecidedTwins = report.undecidedTwins.count
+            if shape == .doorActs {
+                // Identity, live on every Mac, then cold: each Mac's folder
+                // opened afresh, as a third Mac's first open reads it.
+                // A paragraph joined into one both Macs edited goes with it.
+                let both = Set(editedBy.filter { $0.value.count > 1 }.keys)
+                let excused = both.union(both.flatMap { namesJoined(into: $0) })
+                if !excused.isEmpty { happened(.editedByBoth) }
+                report.violations += oracle.identityViolations(rig, read: "live", excusing: excused)
+                for mac in rig.macs {
+                    let before = mac.page()
+                    try await mac.crash()
+                    reopened(mac, before: before, at: "the end")
+                }
+                report.violations += oracle.identityViolations(rig, read: "cold", excusing: excused)
+            }
             if twinIdentityLost { identityLost = 1 }
             let by = Array(replacedTwinLabelsBy.values)
             if by.count > 1, by.contains(where: { mine in by.contains { !$0.isSuperset(of: mine) } }) {
@@ -1108,7 +1620,21 @@ private struct History {
                 Set(ToldNotSilentPropertyTests.replacedOnly($0.doc.maughamNotes()).map(\.id))
             }
             notes = replacedIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count
-            duplicates = noteIds.reduce(into: Set<String>()) { $0.formUnion($1) }.count - notes
+            // **Per paragraph, not per history** (fix round 2, N3): a note on
+            // a paragraph both Macs edited is the told rule's (`crossedNotes`);
+            // every other note still counts, in a shared history too.
+            var crossed: Set<String> = []
+            for mac in rig.macs {
+                for note in ToldNotSilentPropertyTests.replacedOnly(mac.doc.maughamNotes()) {
+                    guard case .replacedVersion(let replaced) = note.kind,
+                          let name = nameOf(replaced.replacedText) ?? nameOf(replaced.standingText),
+                          (editedBy[name]?.count ?? 0) > 1 else { continue }
+                    crossed.insert(note.id)
+                }
+            }
+            crossedNotes = crossed.count
+            notes -= crossedNotes
+            duplicates = ToldNotSilentPropertyTests.duplicateCount(noteIds: noteIds, replacedIds: replacedIds)
             notesAgree = Set(noteIds).count <= 1
             offered = ToldNotSilentPropertyTests.replacedOnly(rig.macs[0].doc.maughamNotes())
                 .filter(\.canUseTheOther).count
@@ -1170,7 +1696,9 @@ private struct History {
             case 2: try await revertAnAccept(m)
             default: typeApart(m)
             }
-        case .editAnyway, .editAnywayAhead:
+        case .doorActs:
+            try await doorStep(m)
+        case .editAnyway, .editAnywayAhead, .editAnywayWithCompanion, .editAnywayAheadWithCompanion:
             preconditionFailure("\(shape) plays its own script")
         }
     }
@@ -1443,6 +1971,7 @@ private struct History {
             _ = try await mac.doc.restoreToOp(opId: op.opId)
         }
         if mac.page().map(\.text) != before.map(\.text) { happened(.rewindChangedText) }
+        coldRead(mac, "rewind to \(op.opId)", into: &rewindMismatches)
         claim(m, before: before)
         script.append("\(mac.device) rewinds to its op \(op.opId)")
         acts += 1
@@ -1533,16 +2062,44 @@ private struct History {
         let (a, b) = (rig.macs[0], rig.macs[1])
         await b.doc.close()
         for _ in 0..<Int.random(in: 1...3, using: &rng) { typeApart(0) }
+        let withCompanion = shape == .editAnywayWithCompanion
+        // Task 5b: in the companion shape A also deletes, moves or joins in
+        // the same unsaved stretch, so the older version lacks that line too
+        // and A's companion vouches the render's order and membership.
+        var structural = false
+        if withCompanion {
+            let before = a.page().map(\.id)
+            switch Int.random(in: 0...3, using: &rng) {
+            case 0: delete(0)
+            case 1: move(0)
+            case 2: join(0)
+            default: break
+            }
+            structural = a.page().map(\.id) != before
+        }
+        // The companion shape keeps A's log files as they stand before this
+        // flush: the older version iCloud may hand B first, without the line
+        // that writes the words A's companion names (whole-branch review I1).
+        let older = withCompanion ? try snapshotOps(of: a) : nil
         try await a.flush()
         let aPage = a.page().map(\.text)
         let aTexts = Set(aPage)
         noteTwinsAtTheCopy()
+        let aIds = a.page().map(\.id)
         await a.doc.close()
-        // B's folder becomes the re-minted copy of A's, at B's own path.
+        // B's folder becomes the re-minted copy of A's, at B's own path. It
+        // holds A's render companion (A flushed, then its close rendered):
+        // the companion shape opens it with Edit Anyway, which reads it.
         let copy = try rig.reMintedCopy(of: a, device: b.device)
         try FileManager.default.removeItem(at: b.dir)
         try FileManager.default.moveItem(at: copy.dir, to: b.dir)
-        try await b.open()
+        try await b.open(editingAnyway: withCompanion)
+        if withCompanion {
+            let named = try copiedCompanion(b)?.ids
+            XCTAssertEqual(named, aIds, "premise: A's companion names B's copy whole (seed \(seed))")
+            XCTAssertEqual(b.page().map(\.id), aIds, "Edit Anyway mints under the companion's ids (seed \(seed))")
+            if named == aIds, b.page().map(\.id) == aIds { happened(.companionUsed) }
+        }
         adoptCopiedTwins(1)
         let copied = b.page().map(\.text)
         try await checkReMint(b, copied: copied)
@@ -1559,9 +2116,33 @@ private struct History {
             try await b.flush()
             script.append("\(b.device) flushes")
         }
+        // Counted at the first arrival, partial or whole: a merge writes the
+        // pending typing it meets.
+        let pendingAtArrival = !b.doc.pending.isEmpty()
+        if let older {
+            let shown = b.page().map(\.text)
+            let shownIds = b.page().map(\.id)
+            try deliver(older, of: a, to: b)
+            try await b.merge()
+            let kept = Set(b.page().map(\.text))
+            XCTAssertEqual(shown.filter { !kept.contains($0) }, [],
+                           "no words leave B's page when A's history arrives without its newest line (seed \(seed))")
+            // Task 5b: no paragraph the render lacked shows, none it showed
+            // leaves, and the order is the render's.
+            XCTAssertEqual(b.page().map(\.id), shownIds,
+                           "B's paragraphs and their order hold at the partial arrival (seed \(seed))")
+            if structural { happened(.orderArrivedWithoutItsLine) }
+            let duplicates = b.doc.maughamNotes().filter {
+                if case .possibleDuplicate = $0.kind { return true } else { return false }
+            }
+            XCTAssertEqual(duplicates.map(\.paragraphId), [],
+                           "no \"may appear twice\" at the partial arrival: every id is A's own (seed \(seed))")
+            happened(.historyArrivedWithoutItsNewestLine)
+            script.append("an older version of \(a.device)'s log arrives, without its newest line; \(b.device) merges")
+        }
         try a.send(to: b)
         happened(.historyAfterTyping)
-        if !b.doc.pending.isEmpty() { happened(.historyAfterPendingTyping) }
+        if pendingAtArrival { happened(.historyAfterPendingTyping) }
         try await b.merge()
         script.append("\(a.device)'s history arrives; \(b.device) merges")
 
@@ -1720,10 +2301,52 @@ private struct History {
     }
 
     private mutating func openReMinted(_ b: SyncMac, expecting atCopy: [String]) async throws {
-        try await b.open()
+        let withCompanion = shape == .editAnywayAheadWithCompanion
+        try await b.open(editingAnyway: withCompanion)
+        if withCompanion, let named = try copiedCompanion(b)?.ids, named.contains(nil) {
+            // Named ids taken in place and vouched; the rest fresh, i.e. not
+            // vouched (Bootstrap vouches every id it takes).
+            let page = b.page().map(\.id)
+            let vouched = Set(b.doc._opLogMirror.last { $0.device == b.device && $0.kind == .bootstrap }?
+                .vouched?.map(\.paragraphId) ?? [])
+            let used = page.count == named.count
+                && zip(page, named).allSatisfy { id, name in name.map { $0 == id } ?? true }
+                && vouched == Set(named.compactMap { $0 })
+            XCTAssertTrue(used, "Edit Anyway mints under the named ids and fresh elsewhere (seed \(seed))")
+            if used { happened(.companionUsedInPart) }
+        }
         adoptCopiedTwins(1)
         XCTAssertEqual(b.page().map(\.text), atCopy, "premise: B's re-mint shows the copied page (seed \(seed))")
         try await checkReMint(b, copied: atCopy)
+    }
+
+    /// A copy of `mac`'s own op-log files as they stand now.
+    private func snapshotOps(of mac: SyncMac) throws -> URL {
+        let ops = mac.dir.appendingPathComponent(".maugham/ops")
+        let into = TestTemp.root.appendingPathComponent("older-ops-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: ops, to: into)
+        return into
+    }
+
+    /// iCloud hands `to` the older version of `mac`'s own op-log files kept
+    /// by `snapshotOps`.
+    private func deliver(_ older: URL, of mac: SyncMac, to other: SyncMac) throws {
+        let slug = DeviceSlug.make(from: mac.device).raw
+        let theirs = other.dir.appendingPathComponent(".maugham/ops")
+        try FileManager.default.createDirectory(at: theirs, withIntermediateDirectories: true)
+        for name in try FileManager.default.contentsOfDirectory(atPath: older.path) where name.contains(".\(slug).") {
+            try Data(contentsOf: older.appendingPathComponent(name))
+                .write(to: theirs.appendingPathComponent(name), options: .atomic)
+        }
+    }
+
+    /// A's companion as B's copied folder holds it (B's own autosaves write
+    /// B's file, never A's).
+    private func copiedCompanion(_ b: SyncMac) throws -> RenderIds? {
+        let url = try RenderIds.fileURL(
+            projectRoot: b.dir, docId: b.doc.docId, device: DeviceSlug.make(from: rig.macs[0].device))
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try JSONDecoder().decode(RenderIds.self, from: data)
     }
 
     /// The paragraph order A's log holds, read cold from its folder.
@@ -1762,5 +2385,934 @@ private struct History {
         guard mac.doc.sequence != before.map(\.id) else { return false }
         happened(.moved)
         return true
+    }
+
+    // MARK: The door's acts (recorded, not guessed, plan 1 Task 10)
+
+    /// A paragraph's name: the `{…}` token at its start, which every door
+    /// act keeps there (a split's second half and a join's lower half carry
+    /// none of their own at the start).
+    /// The book paragraph a text belongs to: its name, or the name the
+    /// words that replaced it stand for (`renamed`).
+    private func nameOf(_ text: String) -> String? {
+        Self.name(text) ?? ToldNotSilentPropertyTests.renamedName(text, renamed)
+    }
+
+
+    private static func name(_ text: String) -> String? {
+        guard text.hasPrefix("{"), let close = text.firstIndex(of: "}") else { return nil }
+        return String(text[...close])
+    }
+
+    /// Each book paragraph's owner: the paragraphs in blocks, one block per
+    /// Mac, so each Mac owns neighbours it can join. In a shared history the
+    /// book's paragraphs 3 and 4 are every Mac's.
+    private mutating func placeTheBooksNotes() async throws {
+        let n = rig.macs.count
+        if sharedOwnership { happened(.sharedHistory) }
+        for (k, p) in rig.macs[0].page().enumerated() {
+            let m = min(k * n / 6, n - 1)
+            owner[p.id] = sharedOwnership && (k == 2 || k == 3) ? Self.everyMac : m
+            guard let name = Self.name(p.text) else { continue }
+            try await addNote(m, on: p.id, name: name)
+        }
+    }
+
+    /// A note on `pid` (named `name`), placed by `m`'s writer, which the
+    /// oracle then follows by the name.
+    private mutating func addNote(_ m: Int, on pid: String, name: String) async throws {
+        let note = try await rig.macs[m].doc.addAnnotation(kind: .comment, paragraphId: pid, body: "on \(name)")
+        notesByName[name, default: []].append(note)
+        oracle.expect(note: note, onParagraphNamed: name)
+    }
+
+    /// The notes on `name`'s paragraph leave it with the paragraph (`gone`),
+    /// or are expected on it again (`back`).
+    private mutating func notes(of name: String?, back: Bool) {
+        guard let name else { return }
+        // Brought back as its own paragraph: no longer joined.
+        if back { joinedInto[name] = nil }
+        for named in [name] + namesJoined(into: name) {
+            for note in notesByName[named] ?? [] {
+                if back { oracle.expect(note: note, onParagraphNamed: named) } else { oracle.forget(note: note) }
+            }
+        }
+    }
+
+    /// The names joined into `name`'s paragraph, through joins of joins.
+    private func namesJoined(into name: String) -> [String] {
+        func home(_ n: String) -> String {
+            var at = n, seen: Set<String> = []
+            while let up = joinedInto[at], seen.insert(at).inserted { at = up }
+            return at
+        }
+        return joinedInto.keys.filter { home($0) == name }.sorted()
+    }
+
+    /// The screen indices of the paragraphs `m` owns.
+    private func owned(_ m: Int) -> [Int] {
+        let page = rig.macs[m].page()
+        return page.indices.filter { owner[page[$0].id] == m || owner[page[$0].id] == Self.everyMac }
+    }
+
+    /// The names `m`'s act changed (texts it changed, took off or set down),
+    /// recorded as `m`'s edits (`editedBy`).
+    private mutating func noteEditors(
+        _ m: Int, before: [(id: String, text: String)], after: [(id: String, text: String)]
+    ) {
+        let was = Dictionary(before.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
+        let now = Dictionary(after.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
+        for p in before where now[p.id] != p.text { if let n = Self.name(p.text) { editedBy[n, default: []].insert(m) } }
+        for p in after where was[p.id] != p.text { if let n = Self.name(p.text) { editedBy[n, default: []].insert(m) } }
+    }
+
+    /// A reopen gave the page it closed on: ids, words and order (I2).
+    private mutating func reopened(_ mac: SyncMac, before: [(id: String, text: String)], at moment: String) {
+        let after = mac.page()
+        guard after.map(\.id) != before.map(\.id) || after.map(\.text) != before.map(\.text) else { return }
+        reopenMismatches.append("\(mac.device) at \(moment): \(after.map { "\($0.id) \($0.text)" }) ≠ before \(before.map { "\($0.id) \($0.text)" })")
+    }
+
+    /// A merge on `m` after its checkpoint: the checkpoint ends, or, where
+    /// this history keeps checkpoints across merges, is marked as having
+    /// met another Mac's lines.
+    private mutating func mergeCameAfterTheCheckpoint(_ m: Int) {
+        guard checkpoints[m] != nil else { return }
+        if checkpointsSurviveMerges { checkpointMerged.insert(m) } else { checkpoints[m] = nil }
+    }
+
+    /// UTF-16 offset of each paragraph's start in the screen's text.
+    private static func starts(_ paras: [String]) -> [Int] {
+        var out: [Int] = []
+        var at = 0
+        for p in paras {
+            out.append(at)
+            at += p.utf16.count + 2
+        }
+        return out
+    }
+
+    /// One door act on `m`: `edits` against the screen's text, applied here
+    /// to make the text the binding delivers, and handed over through
+    /// `SyncMac.edit`. Returns whether the door chose the identities (a
+    /// fallback is recorded in `fellBack`, a failure of this shape).
+    @discardableResult
+    private mutating func door(
+        _ m: Int, _ what: String, restoring: Bool = false, repeating: Bool = false, moving: Bool = false,
+        _ edits: [CommittedEdit]
+    ) -> Bool {
+        let mac = rig.macs[m]
+        let before = mac.page()
+        let text = NSMutableString(string: mac.doc.displayText)
+        XCTAssertEqual(text.components(separatedBy: "\n\n"), before.map(\.text), "premise: the screen is its paragraphs")
+        for e in edits {
+            text.replaceCharacters(in: NSRange(location: e.range.lowerBound, length: e.range.count), with: e.replacement)
+        }
+        oracle.writerAct(on: mac, restoring: restoring || moving, repeating: repeating, moving: moving) {
+            mac.edit(edits, to: text as String)
+        }
+        noteEditors(m, before: before, after: mac.page())
+        let chosen = mac.doc.lastIdentityOutcome != nil
+        if !chosen { fellBack.append("\(mac.device) \(what): \(before.map(\.text)) → \(mac.page().map(\.text))") }
+        let known = Set(before.map(\.id))
+        for p in mac.page() where !known.contains(p.id) && owner[p.id] == nil { owner[p.id] = m }
+        script.append("\(mac.device) \(what)\(chosen ? "" : " (FELL BACK)")")
+        acts += 1
+        return chosen
+    }
+
+    private mutating func doorStep(_ m: Int) async throws {
+        if let at = crossAt, acts >= at {
+            crossAt = nil
+            try await crossIdenticalEdits()
+            return
+        }
+        if let at = staleMirrorAt, acts >= at {
+            staleMirrorAt = nil
+            try await staleMirrorAfterAPeersEarlierLine()
+            return
+        }
+        if let at = unseenRevertAt, acts >= at {
+            unseenRevertAt = nil
+            try await revertOverUnseenWords()
+            return
+        }
+        switch Int.random(in: 0..<14, using: &rng) {
+        case 0: try await doorExchange()
+        case 1: try await doorAdd(m)
+        case 2, 3: try await doorDelete(m)
+        case 4: try await cutAndPaste(m)
+        case 5: try await doorSplit(m)
+        case 6: try await doorJoin(m)
+        case 7, 8, 9: try await checkpointOrRevert(m)
+        case 10, 11, 12: try await restore(m)
+        default: doorType(m)
+        }
+    }
+
+    /// Two Macs flush and exchange: each one's checkpoint ends (or meets
+    /// the other's lines).
+    private mutating func doorExchange() async throws {
+        let (a, b) = pair()
+        try await exchange(a, b)
+        mergeCameAfterTheCheckpoint(a)
+        mergeCameAfterTheCheckpoint(b)
+    }
+
+    /// **A revert over words its Mac had not seen tells** (round 2, the
+    /// lead's ruling on review I2). Two Macs agree; `a` takes a checkpoint;
+    /// `b` types in a paragraph both show, and `a` merges it; `b` types
+    /// again, unsent; `a` reverts to its checkpoint (a later opId than
+    /// `b`'s second typing). The Macs exchange, and on each the paragraph
+    /// shows the checkpoint's words and a replaced-version note on it holds
+    /// `b`'s unseen words, offered beside them. A Mac without that note is
+    /// a `revertMismatches` entry; counted (`revertOverUnseenWords`) only
+    /// where both show it.
+    ///
+    /// The oracle needs no change for it: `b`'s second words were never on
+    /// `a`'s page, so `a`'s revert is not their seen-and-replaced excuse,
+    /// and they must stand or be shown by a note (`leftThePage`). The note
+    /// is on a paragraph both Macs edited, so the history's note count
+    /// excuses it (`crossedNotes`); the check here is what asks for it.
+    private mutating func revertOverUnseenWords() async throws {
+        var idx = Array(rig.macs.indices)
+        idx.shuffle(using: &unseenRng)
+        let (a, b) = (idx[0], idx[1])
+        let (macA, macB) = (rig.macs[a], rig.macs[b])
+        try await exchange(a, b)
+        mergeCameAfterTheCheckpoint(a)
+        mergeCameAfterTheCheckpoint(b)
+        let onB = macB.page()
+        let both = macA.page().filter { p in Self.name(p.text) != nil && onB.contains { $0 == p } }
+        guard let target = both.randomElement(using: &unseenRng) else { return }
+        try await macA.flush()
+        guard let pointer = macA.doc.opLogSnapshot.map(\.opId).max() else { return }
+        func typeOnB(_ words: String) {
+            let paras = macB.page().map(\.text)
+            guard let i = macB.page().firstIndex(where: { $0.id == target.id }) else { return }
+            let end = Self.starts(paras)[i] + paras[i].utf16.count
+            door(b, "types \(words) in \(target.id) (to be reverted unseen)",
+                 [CommittedEdit(range: end..<end, replacement: " \(words)", act: .typing)])
+        }
+        typeOnB(token)
+        try await macB.flush()
+        try macB.send(to: macA)
+        try await macA.merge()
+        mergeCameAfterTheCheckpoint(a)
+        typeOnB(token)
+        try await macB.flush()
+        guard let unseen = macB.page().first(where: { $0.id == target.id })?.text,
+              macA.page().first(where: { $0.id == target.id })?.text != unseen else { return }
+        let before = macA.page()
+        let um = UndoManager()
+        try await oracle.asyncWriterAct(on: macA, restoring: true) {
+            _ = try await macA.doc.revertToCheckpointUndoable(
+                pointer: pointer, checkpointId: "ckpt-unseen-\(seed)-\(acts)", undoManager: um)
+        }
+        noteEditors(a, before: before, after: macA.page())
+        coldRead(macA, "revert over unseen words", into: &revertMismatches)
+        script.append("\(macA.device) reverts \(target.id) to \(target.text.debugDescription) over \(unseen.debugDescription), unseen")
+        acts += 1
+        try await exchange(a, b)
+        var told = 0
+        for mac in [macA, macB] {
+            let notes = ToldNotSilentPropertyTests.replacedOnly(mac.doc.maughamNotes())
+            let holds = notes.contains { note in
+                guard case .replacedVersion(let facts) = note.kind else { return false }
+                return note.paragraphId == target.id && facts.replacedText == unseen
+                    && facts.standingText == target.text && facts.canUseTheOther
+            }
+            let shows = mac.page().first { $0.id == target.id }?.text
+            if holds && shows == target.text {
+                told += 1
+            } else {
+                revertMismatches.append("unseen words not told on \(mac.device): \(target.id) shows \(shows.debugDescription), "
+                    + "notes \(notes.map(\.replacedText)) (want \(unseen.debugDescription) beside \(target.text.debugDescription))")
+            }
+        }
+        if told == 2 { happened(.revertOverUnseenWords) }
+        // Half the time the reverting writer presses ⌘Z: the words it saw
+        // come back, and `b`'s, still off the page, stay in the note.
+        guard Bool.random(using: &unseenRng) else { return }
+        let reverted = macA.page()
+        try await oracle.asyncWriterAct(on: macA, restoring: true) {
+            um.undo()
+            await macA.doc.awaitPendingUndoWork()
+        }
+        noteEditors(a, before: reverted, after: macA.page())
+        coldRead(macA, "⌘Z of a revert over unseen words", into: &revertMismatches)
+        happened(.revertUndone)
+        script.append("\(macA.device) presses ⌘Z")
+        acts += 1
+        // The ⌘Z reaches `b` too (fix round N3): after an exchange both
+        // Macs show the words `a` saw, and both still hold `b`'s unseen
+        // words in the note; `b`'s page and a cold read of it are checked
+        // as `a`'s are.
+        try await exchange(a, b)
+        coldRead(macB, "⌘Z of a revert over unseen words, on the other Mac", into: &revertMismatches)
+        let seen = before.first { $0.id == target.id }?.text
+        var undoneOnBoth = 0
+        for mac in [macA, macB] {
+            let shows = mac.page().first { $0.id == target.id }?.text
+            let stillNoted = ToldNotSilentPropertyTests.replacedOnly(mac.doc.maughamNotes()).contains {
+                $0.paragraphId == target.id && $0.replacedText == unseen
+            }
+            if shows != seen || !stillNoted {
+                revertMismatches.append("⌘Z of a revert over unseen words on \(mac.device): \(target.id) shows "
+                    + "\(shows.debugDescription) (want \(seen.debugDescription)), \(unseen.debugDescription) noted: \(stillNoted)")
+            } else {
+                undoneOnBoth += 1
+            }
+        }
+        if undoneOnBoth == 2 { happened(.revertUndoneOnBothMacs) }
+    }
+
+    /// **Two identical edits crossing** (fix round 1, I1; the silent
+    /// duplicate the whole-text fallback can reach, confirmed on main
+    /// 0071d65b): two Macs that agree type the same words into the shared
+    /// paragraphs P3 and P4 in crossed order, each flushing its first edit
+    /// and leaving its second unsaved. Through the door each paragraph keeps
+    /// its id, so the settle shows each once, with no note.
+    private mutating func crossIdenticalEdits() async throws {
+        let (a, b) = pair()
+        // The repro's shape, exactly: P3 and P4 become the short paragraphs
+        // "Beta." and "Gamma." (names and all: their notes are then two
+        // Macs' to settle, excused below), and the same short words are
+        // typed into each. Each then looks as much like its neighbour as
+        // like its old self, the whole-text fallback's ambiguous case (its
+        // likeness margin), where it mints a fresh id and the paragraph
+        // shows twice; the door keeps both ids.
+        let shown = rig.macs[a].page().map(\.text)
+        guard ["{P3}", "{P4}"].allSatisfy({ name in shown.contains { $0.hasPrefix(name) } }) else { return }
+        for name in ["{P3}", "{P4}"] { editedBy[name, default: []].formUnion([a, b]) }
+        renamed["Beta"] = "{P3}"
+        renamed["Gamma"] = "{P4}"
+        guard doorReplace(a, "{P3}", with: "Beta."), doorReplace(a, "{P4}", with: "Gamma.") else { return }
+        try await exchange(a, b)
+        mergeCameAfterTheCheckpoint(a)
+        mergeCameAfterTheCheckpoint(b)
+        guard doorAppend(a, ", again", to: "Beta") else { return }
+        try await rig.macs[a].flush()
+        guard doorAppend(a, ", again", to: "Gamma"), doorAppend(b, ", again", to: "Gamma") else { return }
+        try await rig.macs[b].flush()
+        guard doorAppend(b, ", again", to: "Beta") else { return }
+        let macs = rig.macs
+        let text = { (m: Int, start: String) in macs[m].page().first { $0.text.hasPrefix(start) }?.text }
+        if text(a, "Beta") == text(b, "Beta"), text(a, "Gamma") == text(b, "Gamma") { happened(.identicalCrossing) }
+        script.append("(crossing identical edits on Beta and Gamma)")
+    }
+
+    /// **A stale autosave mirror meets a peer's earlier-minted line** (fix
+    /// round 1, found at seed 11010): `b` adds a paragraph and saves, so its
+    /// line is minted first; `a` types and saves after it, and autosaves
+    /// with nothing unwritten (the pending file's order mirror); `b`'s line
+    /// reaches `a`; `a` dies before another autosave and opens again. The
+    /// reopen must give the page it closed on (`reopened`): the file did not
+    /// see `b`'s line, so its order is not folded over `b`'s paragraph.
+    /// Counted only when the ULID order really is the defect's (`b`'s line
+    /// sorts before `a`'s newest).
+    ///
+    /// **Fix round 2 (M2, M8, N4).** Every door history meets it once (at a
+    /// step drawn on `sideRng`), in one of five variants by its seed: as
+    /// above; or `a` also, before the autosave, moves a paragraph (cut and
+    /// paste) unsaved, deletes one unsaved, or deletes one, flushes, and
+    /// brings it back unsaved by Recovered History's Restore or by ⌘Z. In
+    /// those four, `b`'s line reaches `a`'s folder with no merge, and `a`
+    /// dies. The file is stale and holds the
+    /// move, deletion or return: the reopen keeps it (the paragraphs both
+    /// pages hold in the order they had, the deleted one gone, the returned
+    /// one back, `b`'s paragraph on the page). Before the crash the pending
+    /// file is read: its `seen` is `a`'s lines, which exclude `b`'s.
+    private mutating func staleMirrorAfterAPeersEarlierLine() async throws {
+        let (a, b) = pair()
+        let (macA, macB) = (rig.macs[a], rig.macs[b])
+        // By the history's seed, not a draw: five variants over twelve
+        // histories, each met at least twice (a draw left one unmet).
+        let variant = Int(seed % 5)
+        let idsB = Set(macB.page().map(\.id))
+        try await doorAdd(b)
+        let peersParagraph = macB.page().first { !idsB.contains($0.id) }?.id
+        guard peersParagraph != nil else { return }
+        try await macB.flush()
+        let peerLine = macB.doc.opLogSnapshot.last?.opId ?? ""
+        doorType(a)
+        try await macA.flush()
+        var unsaved: Stage?
+        if variant == 1 { unsaved = try await unsavedMove(a) }
+        if variant == 2 { unsaved = try await unsavedDeletion(a) }
+        if variant == 3 || variant == 4 { unsaved = try await unsavedReturn(a, viaRestore: variant == 3) }
+        try await macA.doc.performAutosave()
+        let ownNewest = macA.doc.opLogSnapshot.map(\.opId).max() ?? ""
+        let excluded = seenExcludes(peerLine, in: macA)
+        let stamped = Self.pendingSeen(macA)
+        // M8: the file on disk at the crash is the one checked above, so it
+        // really was stale there (its `seen` excludes the peer's line); a
+        // reopen from any other file is not counted.
+        let staleAtTheCrash = { excluded && stamped != nil && Self.pendingSeen(macA) == stamped }
+        guard let unsaved else {
+            try await exchange(a, b)
+            mergeCameAfterTheCheckpoint(a)
+            mergeCameAfterTheCheckpoint(b)
+            let before = macA.page()
+            // N4's premise: the merge put the peer's paragraph on the page.
+            if let peersParagraph, !before.contains(where: { $0.id == peersParagraph }) {
+                reopenMismatches.append("\(macA.device): premise: the peer's paragraph was not on the page before the crash")
+            }
+            let stale = staleAtTheCrash()
+            try await macA.crash()
+            script.append("\(macA.device) dies with only its autosave mirror and opens again")
+            reopened(macA, before: before, at: "a stale mirror after a peer's earlier line")
+            if stale && peerLine < ownNewest { happened(.staleMirrorReopen) }
+            return
+        }
+        let before = macA.page()
+        // R4: what `b`'s lines leave each paragraph saying, read from its log
+        // (what it sends), so the words of a paragraph they did not change
+        // are checked too.
+        let peersWords = Deriver.deriveWithSequenceFallback(ops: macB.doc.opLogSnapshot).paragraphs
+            .mapValues(Deriver.visibleText)
+        // And the order `b` arranged, which `a`'s page never saw: a move of
+        // `b`'s stands over `a`'s lines that only added, deleted or returned
+        // (plan 2a Task 6, D5: they record the order they started from).
+        let peersOrder = macB.page().map(\.id)
+        try macB.send(to: macA)
+        let stale = staleAtTheCrash()
+        try await macA.crash()
+        mergeCameAfterTheCheckpoint(a)
+        script.append("\(macB.device)'s line reaches \(macA.device), which dies with its unsaved \(unsaved.what) in the mirror and opens again")
+        // `b`'s other unsent lines arrive too (its joins, deletions, typing),
+        // so the page is not `before` plus one paragraph. What the file
+        // must keep: the paragraphs both pages hold stand in `before`'s
+        // order, but for a pair `b` moved (a reverted move breaks it), the deleted one stays gone,
+        // `b`'s new paragraph is on the page, and a paragraph whose words
+        // `b`'s lines leave as `a` had them keeps those words (R4: an older
+        // text restored under a kept id breaks it).
+        let page = macA.page()
+        let after = page.map(\.id)
+        let common = Set(after).intersection(before.map(\.id))
+        // Each pair both pages hold keeps `before`'s order, except where
+        // `b`'s page put them the other way (`b` moved one, unseen here) and
+        // neither is `a`'s own unsaved move or return: there `b`'s order
+        // stands. A returned paragraph keeps `before`'s order with every
+        // paragraph `b` did not move, unless `b` moved the paragraph it
+        // followed on `a`'s page (then where it goes among `b`'s moved
+        // paragraphs is the placement's choice). "Moved on `b`'s page": off
+        // a longest common subsequence of the two pages' shared order.
+        func rank(_ ids: [String]) -> [String: Int] {
+            Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        }
+        let (rb, rp, ra) = (rank(before.map(\.id)), rank(peersOrder), rank(after))
+        let shared = before.map(\.id).filter(common.contains)
+        let ownMove = Set([unsaved.moved].compactMap { $0 })
+        let placed = unsaved.returned
+        let peerShared = peersOrder.filter { rb[$0] != nil && $0 != placed }
+        let peerMoved = Self.offALongestCommonRun(before.map(\.id).filter { peerShared.contains($0) }, peerShared)
+        let placedPredecessor: String? = placed.flatMap { r in
+            guard let i = before.firstIndex(where: { $0.id == r }), i > 0 else { return nil }
+            return before[i - 1].id
+        }
+        let keptOrder = shared.indices.allSatisfy { i in
+            shared[(i + 1)...].allSatisfy { y in
+                let x = shared[i]
+                if x == placed || y == placed {
+                    let other = x == placed ? y : x
+                    if peerMoved.contains(other) || placedPredecessor.map(peerMoved.contains) == true { return true }
+                    return (ra[x]! < ra[y]!) == (rb[x]! < rb[y]!)
+                }
+                var want = rb[x]! < rb[y]!
+                if let px = rp[x], let py = rp[y], (px < py) != want, !ownMove.contains(x), !ownMove.contains(y) {
+                    want = px < py
+                }
+                return (ra[x]! < ra[y]!) == want
+            }
+        }
+        let deletionKept = unsaved.gone.map { !after.contains($0) } ?? true
+        let movedStands = (unsaved.moved ?? unsaved.returned).map(after.contains) ?? true
+        let peersStands = peersParagraph.map(after.contains) ?? false
+        let shown = Dictionary(page.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
+        let wordsChanged = before.filter { common.contains($0.id) && peersWords[$0.id] == $0.text && shown[$0.id] != $0.text }
+        let wordsKept = wordsChanged.isEmpty
+        if !stale {
+            reopenMismatches.append("\(macA.device) at a stale mirror's \(unsaved.what): the file at the crash was not the stale one checked")
+        } else if keptOrder && deletionKept && movedStands && peersStands && wordsKept {
+            happened(unsaved.situation)
+        } else {
+            reopenMismatches.append("\(macA.device) at a stale mirror's \(unsaved.what) (order kept \(keptOrder), deletion kept \(deletionKept), moved stands \(movedStands), peer's stands \(peersStands), words kept \(wordsKept): \(wordsChanged.map(\.text))): \(page.map { "\($0.id) \($0.text)" }) ≠ before \(before.map { "\($0.id) \($0.text)" })")
+        }
+        try await exchange(a, b)
+        mergeCameAfterTheCheckpoint(b)
+    }
+
+    /// The ids of `a` off one longest common subsequence of `a` and `b`
+    /// (both orders of the same ids): the ones `b` moved, against `a`.
+    static func offALongestCommonRun(_ a: [String], _ b: [String]) -> Set<String> {
+        let n = a.count, m = b.count
+        guard n > 0, m > 0 else { return Set(a) }
+        var t = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            for j in stride(from: m - 1, through: 0, by: -1) {
+                t[i][j] = a[i] == b[j] ? t[i + 1][j + 1] + 1 : max(t[i + 1][j], t[i][j + 1])
+            }
+        }
+        var on: Set<String> = [], i = 0, j = 0
+        while i < n && j < m {
+            if a[i] == b[j] { on.insert(a[i]); i += 1; j += 1 } else if t[i + 1][j] >= t[i][j + 1] { i += 1 } else { j += 1 }
+        }
+        return Set(a).subtracting(on)
+    }
+
+    /// What the stale-mirror act left unsaved, and the situation it counts.
+    private struct Stage {
+        let what: String
+        let situation: ToldNotSilentPropertyTests.Situation
+        var moved: String? = nil
+        var gone: String? = nil
+        var returned: String? = nil
+    }
+
+    /// `m` deletes a paragraph it owns and flushes (the deletion written),
+    /// then brings it back: Recovered History's Restore (written at the
+    /// press), or ⌘Z (its mark unwritten).
+    private mutating func unsavedReturn(_ m: Int, viaRestore: Bool) async throws -> Stage? {
+        let mac = rig.macs[m]
+        let page = mac.page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return nil }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        let gone = page[i]
+        let name = Self.name(gone.text)
+        door(m, "deletes paragraph \(i)", [CommittedEdit(range: whole.range, replacement: "", act: .typing)])
+        notes(of: name, back: false)
+        try await mac.flush()
+        script.append("\(mac.device) flushes")
+        if viaRestore {
+            let orphan = RecoveredHistoryReport.Orphan(
+                paragraphId: gone.id, text: gone.text,
+                recordedPredecessors: RecoveredHistory.recordedPredecessors(of: [gone.id], in: mac.doc.opLogSnapshot)[gone.id])
+            let before = mac.page()
+            try await oracle.asyncWriterAct(on: mac, restoring: true) {
+                _ = try await RecoveredHistorySheet.append(orphan, to: mac.doc, postureNow: { nil })
+            }
+            noteEditors(m, before: before, after: mac.page())
+            script.append("\(mac.device) restores \(gone.text.debugDescription) from Recovered History")
+        } else {
+            let at = whole.range.lowerBound
+            door(m, "undoes the deletion after the flush, unsaved", moving: true,
+                 [CommittedEdit(range: at..<at, replacement: whole.text, act: .undo)])
+        }
+        notes(of: name, back: true)
+        // Recovered History's Restore writes its line at once (the sheet's
+        // press), so its file holds no mark: the variant is a written return
+        // meeting a stale mirror. ⌘Z leaves the mark unwritten.
+        guard mac.page().contains(where: { $0.id == gone.id }),
+              viaRestore || mac.doc.pending.returnedIds.contains(gone.id) else { return nil }
+        return Stage(what: viaRestore ? "Restore" : "⌘Z return",
+                     situation: viaRestore ? .staleMirrorAfterARestore : .staleMirrorAfterAReturn,
+                     returned: gone.id)
+    }
+
+    /// `m` cuts a paragraph it owns and pastes it elsewhere, unsaved.
+    private mutating func unsavedMove(_ m: Int) async throws -> Stage? {
+        let page = rig.macs[m].page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return nil }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        let marker = "cut-\(seed)-\(acts)-stale"
+        door(m, "cuts paragraph \(i), to move it unsaved", [CommittedEdit(range: whole.range, replacement: "", act: .cut(token: marker))])
+        let name = Self.name(page[i].text)
+        notes(of: name, back: false)
+        let paras = rig.macs[m].page().map(\.text)
+        let j = (i == 0) ? paras.count : 0
+        let at: Int, pasted: String
+        if j < paras.count {
+            (at, pasted) = (Self.starts(paras)[j], page[i].text + "\n\n")
+        } else {
+            (at, pasted) = (Self.starts(paras)[j - 1] + paras[j - 1].utf16.count, "\n\n" + page[i].text)
+        }
+        door(m, "pastes it at \(j)", moving: true,
+             [CommittedEdit(range: at..<at, replacement: pasted, act: .paste(token: marker))])
+        notes(of: name, back: true)
+        return Stage(what: "move", situation: .staleMirrorKeptAMove, moved: page[i].id)
+    }
+
+    /// `m` deletes a paragraph it owns, unsaved.
+    private mutating func unsavedDeletion(_ m: Int) async throws -> Stage? {
+        let page = rig.macs[m].page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return nil }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        door(m, "deletes paragraph \(i), unsaved", [CommittedEdit(range: whole.range, replacement: "", act: .typing)])
+        notes(of: Self.name(page[i].text), back: false)
+        departed[m, default: []].append((page[i].id, page[i].text))
+        return Stage(what: "deletion", situation: .staleMirrorKeptADeletion, gone: page[i].id)
+    }
+
+    /// M8: the pending file `mac` just wrote says it saw `mac`'s lines, and
+    /// those exclude the peer's `line` (so the reopen finds it stale).
+    @discardableResult
+    private mutating func seenExcludes(_ line: String, in mac: SyncMac) -> Bool {
+        let own = mac.doc.opLogSnapshot.map(\.opId)
+        guard let recorded = Self.pendingSeen(mac) else {
+            reopenMismatches.append("\(mac.device): the autosave wrote no pending file with `seen`")
+            return false
+        }
+        if own.contains(line) || recorded != PendingBuffer.SeenLines(opIds: own) {
+            reopenMismatches.append("\(mac.device): the pending file's `seen` does not exclude the peer's line")
+            return false
+        }
+        return true
+    }
+
+    /// The `seen` of the pending file on `mac`'s disk now, nil where there is
+    /// no file or it records none.
+    private static func pendingSeen(_ mac: SyncMac) -> PendingBuffer.SeenLines? {
+        let file = mac.dir.appendingPathComponent(
+            ".maugham/pending/\(mac.doc.docId).\(DeviceSlug.make(from: mac.device).raw).pending.jsonl")
+        guard let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let seen = json["seen"], let bytes = try? JSONSerialization.data(withJSONObject: seen) else { return nil }
+        return try? JSONDecoder().decode(PendingBuffer.SeenLines.self, from: bytes)
+    }
+
+    /// `m` selects the paragraph named `name` and types `words` over it,
+    /// through the door; false where `m`'s page does not show it.
+    private mutating func doorReplace(_ m: Int, _ name: String, with words: String) -> Bool {
+        let paras = rig.macs[m].page().map(\.text)
+        guard let i = paras.firstIndex(where: { $0.hasPrefix(name) }) else { return false }
+        let from = Self.starts(paras)[i]
+        let end = Self.starts(paras)[i] + paras[i].utf16.count
+        door(m, "types \(words.debugDescription) over \(name)'s words",
+             [CommittedEdit(range: from..<end, replacement: words, act: .typing)])
+        return true
+    }
+
+    /// `m` types `words` before the final full stop of the paragraph that
+    /// starts `start`, through the door (the same words on purpose on a
+    /// second Mac); false where `m`'s page does not show it.
+    private mutating func doorAppend(_ m: Int, _ words: String, to start: String) -> Bool {
+        let paras = rig.macs[m].page().map(\.text)
+        guard let i = paras.firstIndex(where: { $0.hasPrefix(start) }), paras[i].hasSuffix(".") else { return false }
+        let end = Self.starts(paras)[i] + paras[i].utf16.count - 1
+        door(m, "types \(words.debugDescription) in \(start)", repeating: true,
+             [CommittedEdit(range: end..<end, replacement: words, act: .typing)])
+        return true
+    }
+
+    /// What follows one of the six acts on `m`, before anything flushes it:
+    /// nothing (left unsaved), another Mac's lines merged under it, or an
+    /// autosave and a crash (the pending file is what recovers it).
+    private mutating func moment(_ m: Int, after act: String) async throws {
+        let mac = rig.macs[m]
+        let drawn = ToldNotSilentPropertyTests.doorMoments[Int.random(in: 0..<3, using: &rng)]
+        let unmet = ToldNotSilentPropertyTests.doorMoments.first {
+            metBefore["\(act)/\($0)", default: 0] + doorCoverage["\(act)/\($0)", default: 0] == 0
+        }
+        let moment = unmet ?? drawn
+        switch moment {
+        case "underASync":
+            let o = rig.macs.indices.filter { $0 != m }.randomElement(using: &rng)!
+            try await rig.macs[o].flush()
+            try rig.macs[o].send(to: mac)
+            try await mac.merge()
+            mergeCameAfterTheCheckpoint(m)
+            script.append("\(rig.macs[o].device) sends; \(mac.device) merges before flushing")
+        case "crash":
+            try await mac.doc.performAutosave()
+            let before = mac.page()
+            try await mac.crash()
+            reopened(mac, before: before, at: "a crash after \(act)")
+            script.append("\(mac.device) autosaves and crashes")
+        default:
+            break
+        }
+        doorCoverage["\(act)/\(moment)", default: 0] += 1
+    }
+
+    private mutating func doorType(_ m: Int) {
+        guard let i = owned(m).randomElement(using: &rng) else { return }
+        let paras = rig.macs[m].page().map(\.text)
+        let end = Self.starts(paras)[i] + paras[i].utf16.count
+        let t = token
+        door(m, "types in paragraph \(i) \(t)", [CommittedEdit(range: end..<end, replacement: " \(t)", act: .typing)])
+        happened(.doorTyped)
+    }
+
+    /// A new named paragraph after one `m` owns, with a note half the time.
+    private mutating func doorAdd(_ m: Int) async throws {
+        guard let i = owned(m).randomElement(using: &rng) else { return }
+        let paras = rig.macs[m].page().map(\.text)
+        let end = Self.starts(paras)[i] + paras[i].utf16.count
+        let name = "{A\(seed).\(acts)}"
+        door(m, "adds \(name) after paragraph \(i)",
+             [CommittedEdit(range: end..<end, replacement: "\n\n\(name) added.", act: .typing)])
+        happened(.doorAdded)
+        if Bool.random(using: &rng), let p = rig.macs[m].page().first(where: { $0.text.hasPrefix(name) }) {
+            try await addNote(m, on: p.id, name: name)
+        }
+    }
+
+    /// The range that takes paragraph `i` off the screen with one blank
+    /// line, and the text an undo or a paste puts back there.
+    private static func wholeParagraph(_ i: Int, of paras: [String]) -> (range: Range<Int>, text: String) {
+        let starts = Self.starts(paras)
+        if i < paras.count - 1 { return (starts[i]..<starts[i + 1], paras[i] + "\n\n") }
+        let end = starts[i] + paras[i].utf16.count
+        return ((starts[i - 1] + paras[i - 1].utf16.count)..<end, "\n\n" + paras[i])
+    }
+
+    /// `m` deletes a paragraph it owns (select it with its blank line,
+    /// Delete); half the time ⌘Z at once, or after a flush, and the
+    /// paragraph is back as itself with its notes. Otherwise it waits for
+    /// a Restore or a revert.
+    private mutating func doorDelete(_ m: Int) async throws {
+        let mac = rig.macs[m]
+        let page = mac.page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        let name = Self.name(page[i].text)
+        door(m, "deletes paragraph \(i)", [CommittedEdit(range: whole.range, replacement: "", act: .typing)])
+        notes(of: name, back: false)
+        happened(.doorDeleted)
+        guard Bool.random(using: &rng) else {
+            departed[m, default: []].append((page[i].id, page[i].text))
+            return
+        }
+        let flushed = Bool.random(using: &rng)
+        if flushed {
+            try await mac.flush()
+            script.append("\(mac.device) flushes")
+        }
+        let at = whole.range.lowerBound
+        door(m, "undoes the deletion", moving: true,
+             [CommittedEdit(range: at..<at, replacement: whole.text, act: .undo)])
+        notes(of: name, back: true)
+        happened(.undoneDeletion)
+        if flushed { happened(.undoneDeletionAcrossAFlush) }
+        try await moment(m, after: "undoDeletion")
+    }
+
+    /// `m` cuts a paragraph it owns (its one-use marker on the pasteboard)
+    /// and pastes it before another paragraph or at the end, sometimes
+    /// across a flush: the first paste of the marker carries the paragraph.
+    private mutating func cutAndPaste(_ m: Int) async throws {
+        let mac = rig.macs[m]
+        let page = mac.page()
+        guard page.count > 2, let i = owned(m).randomElement(using: &rng) else { return }
+        let whole = Self.wholeParagraph(i, of: page.map(\.text))
+        let name = Self.name(page[i].text)
+        let marker = "cut-\(seed)-\(acts)"
+        door(m, "cuts paragraph \(i)", [CommittedEdit(range: whole.range, replacement: "", act: .cut(token: marker))])
+        notes(of: name, back: false)
+        let flushed = Bool.random(using: &rng)
+        if flushed {
+            try await mac.flush()
+            script.append("\(mac.device) flushes")
+        }
+        let paras = mac.page().map(\.text)
+        let j = Int.random(in: 0...paras.count, using: &rng)
+        let at: Int, pasted: String
+        if j < paras.count {
+            (at, pasted) = (Self.starts(paras)[j], page[i].text + "\n\n")
+        } else {
+            (at, pasted) = (Self.starts(paras)[j - 1] + paras[j - 1].utf16.count, "\n\n" + page[i].text)
+        }
+        door(m, "pastes it at \(j)", moving: true,
+             [CommittedEdit(range: at..<at, replacement: pasted, act: .paste(token: marker))])
+        notes(of: name, back: true)
+        happened(.cutPasteMove)
+        if flushed { happened(.cutPasteMoveAcrossAFlush) }
+        try await moment(m, after: "cutPaste")
+    }
+
+    /// A blank line made inside a paragraph `m` owns, with a word typed on
+    /// each side (so each half is a new text): the first half keeps the
+    /// paragraph, its name and its notes.
+    private mutating func doorSplit(_ m: Int) async throws {
+        let page = rig.macs[m].page()
+        let splittable = owned(m).filter { page[$0].text.split(separator: " ").count >= 2 }
+        guard let i = splittable.randomElement(using: &rng) else { return }
+        let words = page[i].text.split(separator: " ")
+        let k = Int.random(in: 1..<words.count, using: &rng)
+        let space = Self.starts(page.map(\.text))[i] + words[..<k].joined(separator: " ").utf16.count
+        let t = token
+        door(m, "splits paragraph \(i) at word \(k) \(t)",
+             [CommittedEdit(range: space..<(space + 1), replacement: " \(t)\n\n\(t)b ", act: .typing)])
+        // A name joined into this paragraph whose words went to the second
+        // half: its notes are whole-paragraph notes, which stay on the first
+        // half (plan 2a Task 2), so they are this paragraph's now.
+        if let upper = Self.name(page[i].text) {
+            let second = words[k...].joined(separator: " ")
+            for lower in namesJoined(into: upper) where second.contains(lower) {
+                for note in notesByName[lower] ?? [] { oracle.expect(note: note, onParagraphNamed: upper) }
+                notesByName[upper, default: []] += notesByName[lower] ?? []
+                notesByName[lower] = nil
+                joinedInto[lower] = nil
+            }
+        }
+        happened(.doorSplit)
+        try await moment(m, after: "split")
+    }
+
+    /// Two neighbours `m` owns become one: the upper keeps its identity and
+    /// notes; the lower's notes follow it into the upper, open (plan 2a
+    /// Task 6), where the door chose the join; a delivery that fell back
+    /// records none, and they leave with the lower paragraph.
+    private mutating func doorJoin(_ m: Int) async throws {
+        let page = rig.macs[m].page()
+        let mine = Set(owned(m))
+        guard let i = mine.filter({ mine.contains($0 + 1) }).sorted().randomElement(using: &rng) else { return }
+        let paras = page.map(\.text)
+        let starts = Self.starts(paras)
+        let t = token
+        door(m, "joins paragraphs \(i) and \(i + 1) \(t)",
+             [CommittedEdit(range: (starts[i] + paras[i].utf16.count)..<starts[i + 1], replacement: " \(t) ", act: .typing)])
+        // Premise (review M7): the door read this Backspace as a join. A
+        // regression that chose no join would otherwise be forgiven below
+        // (the paragraph's notes forgotten); it is a failure of the
+        // `fellBack` shape.
+        if let outcome = rig.macs[m].doc.lastIdentityOutcome, outcome.absorbed.isEmpty {
+            fellBack.append("\(rig.macs[m].device) joins \(i) and \(i + 1): the door chose no join")
+        }
+        if let lower = Self.name(paras[i + 1]), let upper = Self.name(paras[i]),
+           !(rig.macs[m].doc.lastIdentityOutcome?.absorbed.isEmpty ?? true) {
+            joinedInto[lower] = upper
+        } else {
+            notes(of: Self.name(paras[i + 1]), back: false)
+        }
+        happened(.doorJoin)
+        try await moment(m, after: "join")
+    }
+
+    /// With no checkpoint, `m` flushes and takes one (⌘S). With one and a
+    /// page that has changed since, `m` reverts to it: the page must be
+    /// the checkpoint's exactly (ids, words, order) where no merge came
+    /// since, the notes of every paragraph it holds expected back, and those
+    /// of every paragraph written since gone with it. Where a merge came
+    /// since (`checkpointsSurviveMerges`), the revert meets another Mac's
+    /// lines: which of them stand is the revert's rules' to say (RULING-57,
+    /// RULING-68), so only the cold read and the told oracle judge it. Half
+    /// the time ⌘Z follows at once: the page before the revert, exactly.
+    private mutating func checkpointOrRevert(_ m: Int) async throws {
+        let mac = rig.macs[m]
+        guard let checkpoint = checkpoints[m], checkpoint.page.map(\.id) != mac.page().map(\.id)
+                || checkpoint.page.map(\.text) != mac.page().map(\.text) else {
+            try await mac.flush()
+            guard let pointer = mac.doc.opLogSnapshot.map(\.opId).max() else { return }
+            checkpoints[m] = (pointer, mac.page())
+            checkpointMerged.remove(m)
+            script.append("\(mac.device) takes a checkpoint")
+            return
+        }
+        let merged = checkpointMerged.contains(m)
+        let before = mac.page()
+        let um = UndoManager()
+        try await oracle.asyncWriterAct(on: mac, restoring: true) {
+            _ = try await mac.doc.revertToCheckpointUndoable(
+                pointer: checkpoint.pointer, checkpointId: "ckpt-\(seed)-\(acts)", undoManager: um)
+        }
+        let after = mac.page()
+        noteEditors(m, before: before, after: after)
+        if merged {
+            happened(.revertAfterAMerge)
+        } else if after.map(\.id) != checkpoint.page.map(\.id) || after.map(\.text) != checkpoint.page.map(\.text) {
+            revertMismatches.append("\(mac.device): \(after.map(\.text)) ≠ the checkpoint's \(checkpoint.page.map(\.text))")
+        }
+        coldRead(mac, "revert", into: &revertMismatches)
+        // Only what the revert changed on this page: a paragraph another Mac
+        // took off since, unseen here, is not this revert's to bring back.
+        let (namedBefore, namedAfter) = (Set(before.compactMap { Self.name($0.text) }),
+                                         Set(after.compactMap { Self.name($0.text) }))
+        for name in namedBefore.subtracting(namedAfter) { notes(of: name, back: false) }
+        for name in namedAfter.subtracting(namedBefore) { notes(of: name, back: true) }
+        let (was, now) = (Set(before.map(\.id)), Set(after.map(\.id)))
+        if !now.subtracting(was).isEmpty { happened(.revertBroughtBack) }
+        if !was.subtracting(now).isEmpty { happened(.revertRemoved) }
+        departed[m] = departed[m]?.filter { !now.contains($0.id) }
+        happened(.checkpointReverted)
+        script.append("\(mac.device) reverts to its checkpoint\(merged ? " (a merge came since)" : "")")
+        acts += 1
+        if Bool.random(using: &rng) {
+            try await oracle.asyncWriterAct(on: mac, restoring: true) {
+                um.undo()
+                await mac.doc.awaitPendingUndoWork()
+            }
+            let undone = mac.page()
+            noteEditors(m, before: after, after: undone)
+            if undone.map(\.id) != before.map(\.id) || undone.map(\.text) != before.map(\.text) {
+                revertMismatches.append("\(mac.device) ⌘Z: \(undone.map(\.text)) ≠ before the revert \(before.map(\.text))")
+            }
+            coldRead(mac, "⌘Z of a revert", into: &revertMismatches)
+            for name in namedAfter.subtracting(namedBefore) { notes(of: name, back: false) }
+            for name in namedBefore.subtracting(namedAfter) { notes(of: name, back: true) }
+            departed[m] = departed[m]?.filter { !Set(undone.map(\.id)).contains($0.id) }
+            happened(.revertUndone)
+            script.append("\(mac.device) presses ⌘Z")
+            acts += 1
+        }
+        try await moment(m, after: "revert")
+    }
+
+    /// What a cold read of `mac`'s log says now, read without reopening (a
+    /// reopen per act costs the budget): a line that writes its own order
+    /// (a revert's, its ⌘Z's, a rewind's) must carry the order, membership
+    /// and words itself, not leave them to the page. A later act's burst
+    /// would restate the page's order and hide it.
+    private func coldRead(_ mac: SyncMac, _ what: String, into mismatches: inout [String]) {
+        let cold = Document.reconcile(derived: Deriver.deriveWithSequenceFallback(ops: mac.doc.opLogSnapshot))
+        let coldPage = cold.sequence.map { (id: $0, text: Deriver.visibleText(cold.paragraphs[$0] ?? "")) }
+        let page = mac.page()
+        guard coldPage.map(\.id) != page.map(\.id) || coldPage.map(\.text) != page.map(\.text) else { return }
+        mismatches.append("\(mac.device) \(what), cold: \(coldPage.map { "\($0.id) \($0.text)" }) ≠ the page \(page.map { "\($0.id) \($0.text)" })")
+    }
+
+    /// Recovered History's Restore of a paragraph `m` deleted: it comes back
+    /// under its own id, after the paragraph it last followed, with its notes.
+    private mutating func restore(_ drawn: Int) async throws {
+        // The drawn Mac, or another with a deletion to restore (fix round 1:
+        // a Restore drawn on a Mac with none was a lost act, and restore then
+        // underASync went unmet).
+        let m = departed[drawn]?.isEmpty == false ? drawn
+            : departed.keys.sorted().first { departed[$0]?.isEmpty == false } ?? drawn
+        let mac = rig.macs[m]
+        let onPage = Set(mac.page().map(\.id))
+        guard let gone = (departed[m] ?? []).filter({ !onPage.contains($0.id) }).randomElement(using: &rng) else {
+            return
+        }
+        let ops = mac.doc.opLogSnapshot
+        let orphan = RecoveredHistoryReport.Orphan(
+            paragraphId: gone.id, text: gone.text,
+            recordedPredecessors: RecoveredHistory.recordedPredecessors(of: [gone.id], in: ops)[gone.id])
+        // Where it goes, read off the recorded order alone (I2): after the
+        // nearest predecessor that stands now, first where it was first, the
+        // chapter's end where none stands or no order held it.
+        let page = mac.page()
+        let expectedAfter: String??
+        if let preds = orphan.recordedPredecessors {
+            expectedAfter = preds.isEmpty ? .some(nil) : preds.first { p in page.contains { $0.id == p } }.map { .some($0) }
+        } else {
+            expectedAfter = nil
+        }
+        var returned: String?
+        try await oracle.asyncWriterAct(on: mac, restoring: true) {
+            returned = try await RecoveredHistorySheet.append(orphan, to: mac.doc, postureNow: { nil })
+        }
+        let now = mac.page()
+        noteEditors(m, before: page, after: now)
+        if returned != gone.id || !now.contains(where: { $0.id == gone.id }) {
+            restoreMismatches.append("\(mac.device): \(gone.text.debugDescription) came back as \(returned ?? "nothing")")
+        } else if let k = now.firstIndex(where: { $0.id == gone.id }) {
+            let placed: Bool
+            switch expectedAfter {
+            case .some(.some(let p)): placed = k > 0 && now[k - 1].id == p
+            case .some(.none): placed = k == 0
+            case .none: placed = k == now.count - 1
+            }
+            if !placed {
+                restoreMismatches.append("\(mac.device): \(gone.text.debugDescription) set down at \(k) of \(now.map(\.text)); recorded predecessors \(orphan.recordedPredecessors ?? [])")
+            }
+        }
+        notes(of: Self.name(gone.text), back: true)
+        departed[m]?.removeAll { $0.id == gone.id }
+        happened(.restored)
+        script.append("\(mac.device) restores \(gone.text.debugDescription) from Recovered History")
+        acts += 1
+        try await moment(m, after: "restore")
     }
 }

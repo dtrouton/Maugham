@@ -36,7 +36,13 @@ import XCTest
 @MainActor
 struct PageOracle {
     struct Violation: Equatable, CustomStringConvertible {
-        enum Kind { case leftThePage, screensDisagree, folderDisagrees }
+        enum Kind {
+            case leftThePage, screensDisagree, folderDisagrees
+            /// A note the writer placed on a paragraph is not open on that
+            /// paragraph (the one whose text holds its name) on some Mac:
+            /// `text` says which note, where and how (`identityViolations`).
+            case noteLeftItsParagraph
+        }
         let kind: Kind
         let mac: String        // the device that typed it, "opening" for the book's own text, or whose screen differs
         let text: String       // the typed version, or "" for a disagreement
@@ -82,7 +88,9 @@ struct PageOracle {
     /// `begin(_:)`; otherwise taken from the page before the first act.
     private var baseline: [String]?
 
-    /// `shownByNote`: the texts a Mac's notes show (RULING-73). Empty until plan 2.
+    /// `shownByNote`: the texts a Mac's notes show (RULING-73). A deleted
+    /// paragraph's note keeps showing its words (close-out piece B), so a
+    /// writer's deletion excuses nothing a note showed.
     init(shownByNote: @escaping (SyncMac) -> [String] = { _ in [] }) {
         self.shownByNote = shownByNote
     }
@@ -112,6 +120,29 @@ struct PageOracle {
         let before = snapshot(mac)
         try act()
         record(mac, before, restoring: false, file: file, line: line)
+    }
+
+    /// `writerAct` for a synchronous act that puts earlier text back (an
+    /// undo of a deletion, the paste of a cut): see
+    /// `asyncWriterAct(on:restoring:_:)`.
+    /// `repeating: true` is ONLY for the same words typed on purpose on a
+    /// second Mac (`doorActs`' crossing identical edits): a text another
+    /// Mac already typed is recorded again, for this Mac, not failed.
+    /// `moving: true` (with `restoring`) is ONLY for an act that puts a
+    /// paragraph back as it was, its own id and words (a cut's paste, a
+    /// deletion's ⌘Z): no words changed, so the version keeps its record,
+    /// and only this Mac's own excuse for it (its cut, its deletion) is
+    /// withdrawn; another writer who replaced those words having seen them
+    /// keeps theirs (fix round 1: a move on one Mac under another Mac's
+    /// edit of the same paragraph is not a new version).
+    mutating func writerAct(
+        on mac: SyncMac, restoring: Bool, repeating: Bool = false, moving: Bool = false,
+        file: StaticString = #filePath, line: UInt = #line,
+        _ act: () throws -> Void
+    ) rethrows {
+        let before = snapshot(mac)
+        try act()
+        record(mac, before, restoring: restoring, repeating: repeating, moving: moving, file: file, line: line)
     }
 
     /// Wrap ONE asynchronous writer act (a rewind, an accept). Its own name,
@@ -146,7 +177,8 @@ struct PageOracle {
     }
 
     private mutating func record(
-        _ mac: SyncMac, _ before: Before, restoring: Bool, file: StaticString, line: UInt
+        _ mac: SyncMac, _ before: Before, restoring: Bool, repeating: Bool = false, moving: Bool = false,
+        file: StaticString, line: UInt
     ) {
         let after = mac.page()
         let index = acts
@@ -192,7 +224,13 @@ struct PageOracle {
                             "a restore may not leave its text on the page twice: act \(index) on \(mac.device) restored \(p.text.debugDescription)",
                             file: file, line: line)
                     }
+                    if moving {
+                        put.insert(p.text)
+                        continue
+                    }
                     typed.removeAll { $0.text == p.text }
+                } else if repeating, typed.contains(where: { $0.text == p.text && $0.mac != mac.device }) {
+                    // The same words, typed again on purpose on this Mac.
                 } else {
                     XCTFail(
                         "typed texts must be unique: act \(index) on \(mac.device) typed \(p.text.debugDescription) again",
@@ -208,8 +246,18 @@ struct PageOracle {
         // excuse is withdrawn, so a later silent loss of it is reported. Only
         // what the act put there: a text merely still showing on an unsynced
         // screen keeps the excuse another writer earned by replacing it.
-        seenAndReplaced.subtract(put)
-        for text in put { replacedInstances[text] = nil }
+        for text in put {
+            guard moving, beforeById.values.contains(text) == false else {
+                seenAndReplaced.remove(text)
+                replacedInstances[text] = nil
+                continue
+            }
+            replacedInstances[text]?[mac.device] = nil
+            if replacedInstances[text]?.isEmpty ?? true {
+                seenAndReplaced.remove(text)
+                replacedInstances[text] = nil
+            }
+        }
     }
 
     /// How many instances of a twin `text` writers replaced: the distinct
@@ -230,6 +278,77 @@ struct PageOracle {
     private func instancesSurelyReplaced(_ text: String) -> Int {
         let most = (replacedInstances[text] ?? [:]).values.map(\.count).max() ?? 0
         return min(most, (baseline ?? []).filter { $0 == text }.count)
+    }
+
+    // MARK: Identity (recorded, not guessed, plan 1 Task 10)
+
+    /// **Which paragraph each placed note belongs to**, by the writer's acts
+    /// and never by an id: the note id → its paragraph's NAME, a token the
+    /// generator writes at the paragraph's start and every act it makes
+    /// keeps there (typing appends, a split leaves it in the first half, a
+    /// join in the upper paragraph, a move, an undo, a restore or a revert
+    /// carries the paragraph whole). The caller says when a note is placed
+    /// (`expect`), and when the writer's own act takes its paragraph off the
+    /// page (`forget`: a deletion, the lower half of a join, a revert's
+    /// removal), and again when an act brings it back (`expect`).
+    private var notesOn: [String: String] = [:]
+    /// The notes whose paragraph the writer's own act took off the page
+    /// (`forget`), by note id → the paragraph's name, until an act brings it
+    /// back (`expect`). Each must be open on no paragraph on any page (fix
+    /// round 1, m2): a join that kept the lower paragraph's id, or a
+    /// deletion that left the note on a survivor, shows it there.
+    private var forgotten: [String: String] = [:]
+
+    mutating func expect(note: String, onParagraphNamed name: String) {
+        notesOn[note] = name
+        forgotten[note] = nil
+    }
+    mutating func forget(note: String) {
+        if let name = notesOn[note] { forgotten[note] = name }
+        notesOn[note] = nil
+    }
+    var expectedNotes: [String: String] { notesOn }
+
+    /// Each expected note, on each Mac: open, and on the paragraph whose
+    /// text holds its name (its id read through the Mac's re-mint aliases);
+    /// each forgotten note open on no paragraph the page shows. `read` names
+    /// the reading in the message ("live", "cold"). `excusing`: names whose
+    /// paragraph two Macs' acts both edited (`doorActs`' shared ownership),
+    /// where which edit stands is the told rule's to say, not the writer's
+    /// acts': their notes are not followed.
+    func identityViolations(_ rig: SyncRig, read: String, excusing: Set<String> = []) -> [Violation] {
+        var out: [Violation] = []
+        for mac in rig.macs {
+            guard let doc = mac.doc else { continue }
+            let notes = Dictionary(
+                doc.annotations(filter: AnnotationFilter(statuses: nil)).map { ($0.id, $0) },
+                uniquingKeysWith: { a, _ in a })
+            let page = Dictionary(mac.page().map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
+            for (note, name) in forgotten.sorted(by: { $0.key < $1.key }) where !excusing.contains(name) {
+                guard let found = notes[note], found.status == .open,
+                      let pid = found.paragraphId.map({ doc.aliases[$0] ?? $0 }), let text = page[pid] else { continue }
+                out.append(Violation(
+                    kind: .noteLeftItsParagraph, mac: mac.device,
+                    text: "\(read): note \(note) for \(name), whose paragraph the writer took off the page, is open on \(text.debugDescription)",
+                    act: -1))
+            }
+            for (note, name) in notesOn.sorted(by: { $0.key < $1.key }) where !excusing.contains(name) {
+                let found = notes[note]
+                let pid = found?.paragraphId.map { doc.aliases[$0] ?? $0 }
+                let text = pid.flatMap { page[$0] }
+                guard let found, found.status == .open, let text, text.contains(name) else {
+                    let shows = mac.page().first { $0.text.contains(name) }?.text ?? "nothing"
+                    let how = found.map { "\($0.status) on \(text.map(\.debugDescription) ?? "no paragraph on the page")" }
+                        ?? "missing"
+                    out.append(Violation(
+                        kind: .noteLeftItsParagraph, mac: mac.device,
+                        text: "\(read): note \(note) for \(name) is \(how); \(name) shows \(shows.debugDescription)",
+                        act: -1))
+                    continue
+                }
+            }
+        }
+        return out
     }
 
     /// A test seam: a typed version no screen ever showed, so a check that

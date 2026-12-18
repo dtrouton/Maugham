@@ -280,7 +280,7 @@ final class PhoneAnnotationOwnershipTests: XCTestCase {
         let judged = try await book.phoneRead(as: book.samPhone)
         let state = Deriver.derive(ops: judged.ops)
         XCTAssertEqual(
-            AnnotationLoading.allAnnotations(judged, paragraphs: state.paragraphs, aliases: state.aliases)
+            AnnotationLoading.allAnnotations(judged, paragraphs: state.paragraphs, homes: state.homes)
                 .first { $0.id == "01KIMA" }?.body,
             "a note")
     }

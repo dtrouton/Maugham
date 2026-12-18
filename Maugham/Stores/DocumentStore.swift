@@ -2295,6 +2295,10 @@ public final class DocumentStore {
     /// `ProjectSession.open`; weak, the session owns it. Each registered
     /// document reports to it.
     @ObservationIgnored weak var unexplainedLosses: UnexplainedLossStore?
+    /// The session's identity-fallback counts, set by `ProjectSession.open`;
+    /// weak, the session owns it. Read by Project Settings; documents find
+    /// it by their project folder (`IdentityFallbackCounter.counter(forProjectKey:)`).
+    @ObservationIgnored weak var identityFallbacks: IdentityFallbackCounter?
 
     public func register(document: Document, for path: String) {
         openDocuments[path] = document
@@ -2955,7 +2959,7 @@ extension DocumentStore: ProjectFolderPresenterDelegate {
         case .sessionLog, .uiState, .conflictBackup, .scratch, .pending, .trash,
              .publishTemplate, .publishStyles, .publishConfig, .publishAsset,
              .publishBuild, .publicationsLog, .publicationSnapshot, .exports,
-             .researchTable, .researchVersion, .researchNote, .unknownSidecar, .outsideProject:
+             .researchTable, .researchVersion, .researchNote, .renderIds, .unknownSidecar, .outsideProject:
             // No presenter routing today. Each case has a named owner in
             // `Maugham/Stores/AREA.md`; wiring one up is "add a case branch"
             // rather than "extend a string cascade".

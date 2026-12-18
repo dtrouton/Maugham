@@ -27,6 +27,33 @@ final class TestEditToolTests: XCTestCase {
         XCTAssertEqual(words, 3, "recordEditorTextWrite bookkeeping did not run (word count not recorded)")
     }
 
+    /// With `edits`, the delivery reports them to the identity door as the
+    /// editor would, and its ids are chosen from them; without, they are
+    /// matched by words (no outcome).
+    @MainActor
+    func test_applyEdit_withEdits_isChosenByTheIdentityDoor() async throws {
+        let fx = try await OpenTestProjectFixture.novel(named: "EditDoor")
+        defer { fx.teardown() }
+        let doc = try XCTUnwrap(fx.documentStore.document(forDocId: fx.docId))
+        XCTAssertEqual(doc.displayText, "First paragraph.", "premise")
+        let ids = doc.sequence
+        let reported = #"{"project_id":"\#(fx.projectId)","doc_id":"\#(fx.docId)","new_text":"First paragraph!","edits":[{"location":15,"length":1,"replacement":"!"}]}"#
+        _ = try await TestApplyEditTool.handle(paramsJSON: reported.data(using: .utf8), registry: fx.registry)
+        XCTAssertEqual(doc.sequence, ids)
+        XCTAssertNotNil(doc.lastIdentityOutcome, "the reported edit chose the ids")
+
+        let unreported = #"{"project_id":"\#(fx.projectId)","doc_id":"\#(fx.docId)","new_text":"First paragraph?"}"#
+        _ = try await TestApplyEditTool.handle(paramsJSON: unreported.data(using: .utf8), registry: fx.registry)
+        XCTAssertNil(doc.lastIdentityOutcome, "no edits: the words decide")
+
+        let negative = #"{"project_id":"\#(fx.projectId)","doc_id":"\#(fx.docId)","new_text":"x","edits":[{"location":0,"length":-1,"replacement":""}]}"#
+        do {
+            _ = try await TestApplyEditTool.handle(paramsJSON: negative.data(using: .utf8), registry: fx.registry)
+            XCTFail("a negative length is refused")
+        } catch {}
+        XCTAssertEqual(doc.displayText, "First paragraph?", "and writes nothing")
+    }
+
     /// Safety-boundary guard: a project that is OPEN in the registry but NOT
     /// under TestWorkspace.root must be rejected by the fence — test_apply_edit
     /// must THROW (not mutate) rather than touch a real out-of-workspace project.

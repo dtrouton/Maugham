@@ -47,6 +47,13 @@ public enum ParagraphID {
         queuedForTesting.isEmpty ? mint() : queuedForTesting.removeFirst()
     }
 
+    /// Whether `id` has an id's shape: four characters of the alphabet
+    /// `mint()` draws from. Asked of ids read from a file Maugham did not
+    /// just write (`RenderIds`), never of ids it holds.
+    public static func isWellFormed(_ id: String) -> Bool {
+        id.count == 4 && id.allSatisfy { alphabet.contains($0) }
+    }
+
     public static func formatComment(_ id: String) -> String {
         return "<!-- ¶\(id) -->"
     }

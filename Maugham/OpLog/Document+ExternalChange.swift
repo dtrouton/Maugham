@@ -227,6 +227,10 @@ extension Document {
         let underneath: [String: String]
         var copyStands = false
         var leftWithTheirLines: Set<String> = []
+        // The writer's unsaved changes to paragraphs a holding join absorbed
+        // (review I4): off the page from this merge, written by the next
+        // burst and held by the fold, so the net reads them as held.
+        var unsavedInAbsorbed: [Op.ParagraphChange] = []
         // In a step-2 log the deriver aliases a re-mint's copy onto the
         // original ids itself (`ReMintPlan`), so the copy never goes quiet.
         if !ops.contains(where: { $0.orderRule != nil }),
@@ -309,9 +313,23 @@ extension Document {
             }
             leftWithTheirLines = departedOps.isEmpty ? [] : Set(withDeparted)
                 .subtracting(state.sequence)
+            // The writer's unsaved rearrangement is kept over the merged
+            // order; its line will say it started from this base, an order
+            // that stood (`arrangedFromOverride`, carry (a)).
+            arrangedFromOverride = Document.rebasedLineBase(saved: arrangedFromOverride, taken: base, page: live)
+            // A paragraph a holding join absorbed is not kept for the
+            // writer's typing in it (review I4, RULING-75): the fold keeps it
+            // absorbed whichever line sorts last, so kept it would stand on
+            // this page beside the survivor showing its words until the
+            // adoption took it, and cold never shows it. Its unsaved change
+            // stays in the buffer and is written; the fold holds it as an
+            // `AbsorbedVersion`.
+            let absorbed = Set(typed.map(\.paragraphId).filter { state.homes.cause(of: $0) == .joined })
+            unsavedInAbsorbed = typed.filter { absorbed.contains($0.paragraphId) }
+            takenOffByAMerge.formUnion(absorbed)
             sequence = Document.rebasedOrder(
                 base: base, live: live, merged: state.sequence,
-                edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines))
+                edited: Set(typed.map(\.paragraphId)).subtracting(leftWithTheirLines).subtracting(absorbed))
             underneath = state.paragraphs
             paragraphs = state.paragraphs
             if sequence != state.sequence {
@@ -336,7 +354,7 @@ extension Document {
         if let reason = SweepReason.externalLog(removed: removedFromLog) {
             flagSweep(reason)
         }
-        self._opLogMirror = ops
+        self.refoldMirror(ops)
         self.invalidateRestoreStandingMemo()
         // What the log now holds is the basis the writer's next line is
         // measured from: their deletions since are what it leaves out.
@@ -344,7 +362,7 @@ extension Document {
         // The copy standing is no deletion of the original's paragraphs: the
         // writer's next line (the first step-2 line here) leaves them to the
         // deriver's re-mint fold, which lands the copy on them.
-        if copyStands { orderTakenIn = sequence }
+        if copyStands { orderTakenIn = sequence; arrangedFromOverride = nil }
         // P3a Task 6 fix round 1: and the permits those ops' amendments were
         // written under, re-collected by the load above. A merge is how another
         // device's edit or withdrawal arrives, and the rule that judges it has
@@ -369,7 +387,8 @@ extension Document {
             : (leftWithTheirLines, departedOps)
         if let netBefore {
             watchTheNet(before: netBefore, arrived: newOps, ops: ops, departed: leftWithTheirLines,
-                        departedLines: departedOps)
+                        departedLines: departedOps, absorbed: state.absorbedVersions,
+                        unsavedInAbsorbed: unsavedInAbsorbed)
         }
 
         // M3 P2 Task 9 — the open half of the cross-device gap. A peer's note
@@ -414,7 +433,19 @@ extension Document {
         // caret-aware variant was declined by design (re-opens the v0.16 class).
         let oldDisplayText = self.displayText
         recomputeDisplayText()
-        let pureAppend = removedFromLog.isEmpty
+        // A paragraph this page had taken out and the merge brought back (a
+        // deletion an unseen edit stood down, now spent) is no append: the
+        // kept undo would put the deleted words back beside the newer ones,
+        // and ⌘Z of such a deletion changes nothing (the project owner's
+        // ruling, 2026-12-14).
+        // Known before this merge = a line this page already held gave it
+        // words; a peer's new paragraph is no return.
+        let cameBack = Set(self.sequence).subtracting(priorSequence).filter { id in
+            ops.contains { op in
+                mirrorIds.contains(op.opId) && op.changes.contains { $0.paragraphId == id }
+            }
+        }
+        let pureAppend = removedFromLog.isEmpty && cameBack.isEmpty
             && self.displayText.hasPrefix(oldDisplayText)
         if pureAppend {
             _undoCoherentApplyPending = true
@@ -445,9 +476,15 @@ extension Document {
         // over a display the merge had not reached yet would read as the
         // writer undoing the peer's change.
         if let reason = _pendingSweep {
-            await sweepOrphanedAnnotations(reason: reason)
+            if let gone = pendingSweepLessWhatStands(reason) {
+                await sweepOrphanedAnnotations(reason: gone)
+            }
             _pendingSweep = nil
         }
+        // A return's reopen another Mac's later archive undid, or a crash
+        // left unwritten, is completed by the Mac that brought it back.
+        await reopenNotesOwedToReturns()
+        reopenTasksOwedToReturns()
 
         // What was typed before and during the merge, in the log now, with the
         // order rebased above: the pending file an autosave wrote meanwhile has

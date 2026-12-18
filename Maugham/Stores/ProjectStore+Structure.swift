@@ -680,7 +680,7 @@ extension ProjectStore {
 
             // Rewrite on display form. nil → no occurrence; nothing to do.
             // Close a transiently-loaded doc on this early-out path too.
-            guard let rewritten = WikiLinkRewriter.rewriteAll(
+            guard case let (rewritten, linkEdits)? = WikiLinkRewriter.rewriteAllReporting(
                 body: resolved.displayText, pairs: docPairs) else {
                 if isTransient { await resolved.close() }
                 continue
@@ -695,8 +695,9 @@ extension ProjectStore {
                 continue
             }
 
-            // Commit through the same path normal typing uses (appends an op).
-            resolved.setFullText(rewritten)
+            // Commit through the same path normal typing uses (appends an op),
+            // naming each link rewritten for the identity door.
+            resolved.setFullText(rewritten, reporting: .edits(linkEdits))
 
             // Refresh per-doc word-count cache since the body changed. A
             // burst pending for this piece holds the text before the rewrite;
@@ -768,10 +769,10 @@ extension ProjectStore {
                     // Re-read inside the dance rather than reusing `preview`:
                     // the transient arm loads the `Document` itself, and a pane
                     // can have bound while we queued on the gate.
-                    if let rewritten = WikiLinkRewriter.rewriteAll(
+                    if case let (rewritten, linkEdits)? = WikiLinkRewriter.rewriteAllReporting(
                         body: document.displayText, pairs: pairs) {
                         guard document.mayWriteItsText else { throw SweepRefused() }
-                        document.setFullText(rewritten)
+                        document.setFullText(rewritten, reporting: .edits(linkEdits))
                     }
                 }
             } catch is SweepRefused {

@@ -420,6 +420,7 @@ public final class Document {
         #endif
         let sortsLast = _opLogMirror.last.map { $0.opId < op.opId } ?? true
         let notes = sortsLast ? maughamNotesMemo?.advanced(by: op) : nil
+        seenLinesFolded.add(op.opId)
         if let last = _opLogMirror.last, op.opId < last.opId {
             _opLogMirror.append(op)
             _opLogMirror.sort { $0.opId < $1.opId }
@@ -446,6 +447,92 @@ public final class Document {
     /// The log's re-mint aliases (`DerivedState.aliases`) as this Document
     /// last took the log in: a copy id → the original it lands on.
     @ObservationIgnored internal var aliases: [String: String] = [:]
+
+    /// Where each id's attachments live (`DerivedState.homes`: the aliases,
+    /// then the joins that hold, and split halves) as this Document last took
+    /// the log in; a note's paragraph and an Accept's target read it.
+    /// Lifecycle: `aliases`'s. Set only by `takeIn` (the load, a merge, a read
+    /// of the log after a merge's own line); a burst this Document writes, a
+    /// flush and `applyExternalText` leave it as it was (a join typed here is
+    /// not in it until the log is taken in again); a crash loses nothing, the
+    /// next load derives it from the log.
+    @ObservationIgnored internal var homes: ParagraphHomes = .none
+
+    /// **The joins and splits this Document's own lines wrote since it last
+    /// took the log in** (plan 2a Task 6): absorbed → survivor, and each
+    /// split with the line that wrote it. `homes` is the log as last taken
+    /// in, so without these a note on a paragraph joined here would show on
+    /// a paragraph off the page, and the sweep would archive it, until the
+    /// next merge. Lifecycle: added to by `noteWritten` (every rule-5 line
+    /// this Document appends); a `restored` mark on a later own line drops
+    /// the join of that paragraph; emptied by `takeIn` (load, merge,
+    /// adoption), whose `homes` then holds them; a flush and
+    /// `applyExternalText` leave them; a crash loses nothing (the next load
+    /// derives them). Read only by `liveHomes`.
+    @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: String] = [:]
+    @ObservationIgnored internal var splitsWrittenSinceTakeIn: [(from: String, into: String, line: String)] = []
+    /// **The guesses this Document's own lines wrote since it last took the
+    /// log in** (plan 2a Task 7), as the joins above and for their reason:
+    /// each guessed removal naming a successor (left out → successor, line)
+    /// and each id marked `guessed` (→ line). Lifecycle: added to by
+    /// `noteWritten`; a `restored` mark on a later own line drops that
+    /// paragraph's; emptied by `takeIn`; a flush and `applyExternalText`
+    /// leave them; a crash loses nothing. Read only by `liveHomes`.
+    @ObservationIgnored internal var guessedOutWrittenSinceTakeIn: [String: (into: String, line: String)] = [:]
+    @ObservationIgnored internal var guessedWrittenSinceTakeIn: [String: String] = [:]
+
+    /// **The paragraphs a merge took off this page while the writer's typing
+    /// in them was unsaved, because a peer's holding join absorbed them**
+    /// (review I4; re-review N2 keys the removal door's skip on this, not on
+    /// "the log's joins absorbed it", which would also cover the writer's
+    /// own join once undone). Lifecycle: filled by the merge
+    /// (`handleExternalLogChange`, `unsavedInAbsorbed`); an id is spent when
+    /// a line this Document writes carries its change (`noteWritten`: the
+    /// burst, or a merge's own flush). A merge adds afresh; a flush that
+    /// writes nothing of an id leaves it; a crash loses it with the buffer's
+    /// Document (the recovery reads the pending file, and never skips);
+    /// `applyExternalText` leaves it (no write).
+    @ObservationIgnored internal var takenOffByAMerge: Set<String> = []
+
+    /// **Where each id's attachments live on this page now** (plan 2a Task
+    /// 6): `homes`, plus the joins and splits this Document wrote since
+    /// (`joinsWrittenSinceTakeIn`) and those it holds unwritten
+    /// (`PendingBuffer.joins`/`.splits`, the joins resolved as the line will
+    /// write them, `resolvedJoins`; a pending split only where its half is on
+    /// this page, as the line writes it: a half that left before the flush
+    /// cut nothing a reader needs). What a note's paragraph, an Accept's
+    /// target and the sweep read, so a joined paragraph's notes are on its
+    /// survivor at once and the sweep archives none of them. `homes` itself
+    /// when there is nothing of this Document's own (no cost).
+    internal var liveHomes: ParagraphHomes {
+        let pendingJoins = pending.joinMarks(), pendingSplits = pending.splitMarks()
+        let pendingGuesses = pending.guessMarks()
+        guard !(joinsWrittenSinceTakeIn.isEmpty && splitsWrittenSinceTakeIn.isEmpty
+                && pendingJoins.isEmpty && pendingSplits.isEmpty && pendingGuesses.isEmpty
+                && guessedOutWrittenSinceTakeIn.isEmpty && guessedWrittenSinceTakeIn.isEmpty) else { return homes }
+        let page = Set(sequence)
+        var joins = joinsWrittenSinceTakeIn
+        for (absorbed, survivor) in Document.resolvedJoins(pendingJoins, keeps: page.contains) {
+            joins[absorbed] = survivor
+        }
+        var splits: [(from: String, into: String, line: String?)] =
+            splitsWrittenSinceTakeIn.map { ($0.from, $0.into, $0.line) }
+        for (half, from) in pendingSplits.sorted(by: { $0.key < $1.key }) where page.contains(half) {
+            splits.append((from: from, into: half, line: nil))
+        }
+        // The fallback's guesses (Task 7), written and not yet: a successor
+        // only where it stands on this page, as the line writes it.
+        var guessedOut = guessedOutWrittenSinceTakeIn.map { (id: $0.key, into: $0.value.into, line: Optional($0.value.line)) }
+        for (id, into) in pendingGuesses.removed where !into.isEmpty && page.contains(into) && !page.contains(id) {
+            guessedOut.append((id: id, into: into, line: nil))
+        }
+        var guessed = guessedWrittenSinceTakeIn.map { (id: $0.key, line: Optional($0.value)) }
+        // As the line writes them: only beside a guessed removal still owed.
+        if pendingGuesses.removed.keys.contains(where: { !page.contains($0) }) {
+            for id in pendingGuesses.guessed where page.contains(id) { guessed.append((id: id, line: nil)) }
+        }
+        return homes.adding(joins: joins, splits: splits, order: sequence, guessedOut: guessedOut, guessed: guessed)
+    }
 
     /// A merge's adoption of the log that could not run yet: the next burst
     /// that leaves nothing unwritten runs it (`adoptTheLogIfSettled`).
@@ -488,6 +575,17 @@ public final class Document {
     /// ids minus the ids its order names).
     @ObservationIgnored internal var orderTakenIn: [String] = []
 
+    /// **What a render of this page vouches for its order and membership**
+    /// (plan 2a Task 5b; `RenderIds.order`): the line whose order stands and
+    /// the removal holding off each paragraph held off, by root. Lifecycle:
+    /// set whole by `takeIn` (load, merge, adoption) from the derived
+    /// `orderVouch`; advanced by `noteWritten` for every step-2 line this
+    /// Document writes (a line that arranges becomes the witness; its
+    /// removals are added; a paragraph it restores leaves the list); read by
+    /// `runAutosave` only. A flush and `applyExternalText` leave it; a crash
+    /// loses nothing (the next load derives it).
+    @ObservationIgnored internal var orderVouch: Op.VouchedOrder?
+
     /// Every paragraph id a line this Document has read or written gives
     /// text. It only grows: a paragraph whose lines departed (RULING-67) is
     /// not new when the writer types in it, so the line does not mark it
@@ -519,10 +617,31 @@ public final class Document {
         guard op.orderRule != nil else { return }
         let exactAliased = Deriver.exactAliased(op, aliases: aliases)
         for change in op.changes {
+            takenOffByAMerge.remove(change.paragraphId)
             idsGivenText.insert(change.paragraphId)
             if exactAliased.contains(change.paragraphId) { continue }
             latestChange[aliases[change.paragraphId] ?? change.paragraphId] = op.opId
         }
+        // The joins and splits this line records stand in the log from now;
+        // until the log is taken in again they are this Document's to read
+        // (`liveHomes`). A paragraph it brings back is no longer joined.
+        if (op.orderRule ?? 0) >= Op.recordedOrderRule {
+            for removal in op.removed ?? [] where !removal.isGuess {
+                if let into = removal.into { joinsWrittenSinceTakeIn[removal.paragraphId] = into }
+            }
+            for removal in op.removed ?? [] where removal.isGuess {
+                if let into = removal.into { guessedOutWrittenSinceTakeIn[removal.paragraphId] = (into, op.opId) }
+            }
+            for id in op.guessed ?? [] { guessedWrittenSinceTakeIn[id] = op.opId }
+            for split in op.splits ?? [] {
+                splitsWrittenSinceTakeIn.append((from: split.from, into: split.into, line: op.opId))
+            }
+        }
+        for id in op.restored ?? [] {
+            joinsWrittenSinceTakeIn[id] = nil
+            guessedOutWrittenSinceTakeIn[id] = nil
+        }
+        if op.sequence != nil { arrangedFromOverride = nil }
         for removal in op.removed ?? [] {
             exactRemovals.remove(removal.paragraphId)
             if exactAliased.contains(removal.paragraphId) {
@@ -535,6 +654,30 @@ public final class Document {
             removalWitnesses[removal.paragraphId] = nil
         }
         if let order = op.sequence { orderTakenIn = order }
+        noteVouchedOrder(op)
+    }
+
+    /// `orderVouch` after this Document's own step-2 line `op` (its
+    /// lifecycle is on the property).
+    private func noteVouchedOrder(_ op: Op) {
+        let root: (String) -> String = { [aliases] in aliases[$0] ?? $0 }
+        var held: [String: Op.VouchedRemoval] = [:]
+        for r in orderVouch?.removed ?? [] { held[r.paragraphId] = r }
+        let exactAliased = Deriver.exactAliased(op, aliases: aliases)
+        for removal in op.removed ?? [] where !exactAliased.contains(removal.paragraphId) && !removal.isExact {
+            let records = (op.orderRule ?? 0) >= Op.recordedOrderRule
+            let witness = Op.VouchedRemoval.standInWitness(removal.witness, line: op, paragraph: root(removal.paragraphId),
+                                                      ops: _opLogMirror, root: root)
+            held[root(removal.paragraphId)] = Op.VouchedRemoval(
+                paragraph: root(removal.paragraphId), line: op.opId, witness: witness,
+                into: records ? removal.into.map(root) : nil, guess: records && removal.isGuess)
+        }
+        for id in op.restored ?? [] { held[root(id)] = nil }
+        var witness = orderVouch.map { ($0.witness, $0.device) }
+        if op.arranges(aliases: aliases) { witness = (op.opId, op.device) }
+        guard let witness else { orderVouch = nil; return }
+        orderVouch = Op.VouchedOrder(witness: witness.0, device: witness.1,
+                                     removed: held.values.sorted { $0.paragraphId < $1.paragraphId })
     }
 
     /// Take in what the log derives (the load, a merge, a read of the log
@@ -543,6 +686,12 @@ public final class Document {
         latestChange = state.latestChange
         orderTakenIn = state.sequence
         aliases = state.aliases
+        homes = state.homes
+        orderVouch = state.orderVouch
+        joinsWrittenSinceTakeIn = [:]
+        splitsWrittenSinceTakeIn = []
+        guessedOutWrittenSinceTakeIn = [:]
+        guessedWrittenSinceTakeIn = [:]
         unmatchedCopyWords = Document.copyWords(state.unmatchedCopies, in: _opLogMirror)
         for op in ops { for change in op.changes { idsGivenText.insert(change.paragraphId) } }
         let held = Set(orderTakenIn)
@@ -575,12 +724,33 @@ public final class Document {
     /// over the order it last took in, its latest changes, its aliases and
     /// the witnesses it holds.
     internal func removals(
-        leavingOut order: [String], changes: [Op.ParagraphChange], opId: String
+        leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
+        joins: [String: String] = [:], guesses: [String: String] = [:]
     ) -> [Op.Removal] {
         Document.removals(
             leavingOut: order, changes: changes, opId: opId, basis: orderTakenIn,
             latestChange: latestChange, aliases: aliases, heldWitnesses: removalWitnesses,
-            exact: exactRemovals.union(unmatchedCopyWords.keys))
+            exact: exactRemovals.union(unmatchedCopyWords.keys), joins: joins, guesses: guesses,
+            absorbedByTheLog: { [takenOffByAMerge] in takenOffByAMerge.contains($0) })
+    }
+
+    /// **Where each pending join's words stand on a page** (plan 2a Task 6):
+    /// each absorbed id → the paragraph its words went into, followed through
+    /// the other pending joins (A into B, then B into C before one line: A's
+    /// words are in C) to one the page keeps (`keeps`). A join whose way ends
+    /// at a paragraph the page does not keep (its survivor deleted before the
+    /// flush) is no join: the absorbed paragraph's removal is plain.
+    /// One answer for the line (`removals`) and the live notes (`liveHomes`).
+    internal nonisolated static func resolvedJoins(
+        _ joins: [String: String], keeps: (String) -> Bool
+    ) -> [String: String] {
+        var out: [String: String] = [:]
+        for (absorbed, survivor) in joins {
+            var at = survivor, seen: Set<String> = [absorbed]
+            while !keeps(at), seen.insert(at).inserted, let next = joins[at] { at = next }
+            if keeps(at), at != absorbed { out[absorbed] = at }
+        }
+        return out
     }
 
     /// **The one door a manuscript `Op.Removal` is built through** (final
@@ -600,17 +770,46 @@ public final class Document {
     /// wave I1). An unmatched copy has no alias, so its removal names itself;
     /// marked exact, it keeps meaning that id alone if later history aliases
     /// it onto an original the writer kept on the page beside it.
+    ///
+    /// `guesses` (plan 2a Task 7): each id a fallback left out → its likely
+    /// successor ("" for none; `PendingBuffer.guessedOut`). Its removal is
+    /// marked `guess`, `into` the successor only where that stands on this
+    /// line's page; a join of the same id wins (it is the door's, not a guess).
+    ///
+    /// `absorbedByTheLog` (review I4): a paragraph a join in the log already
+    /// took off the page. The writer's typing in it, merged off their page
+    /// while unsaved, is written as a change and no removal: the join took it
+    /// out, and a plain removal by this line would end the fold's hold on
+    /// those words (RULING-75).
     internal nonisolated static func removals(
         leavingOut order: [String], changes: [Op.ParagraphChange], opId: String,
         basis: [String], latestChange: [String: String], aliases: [String: String],
-        heldWitnesses: [String: String], exact: Set<String> = []
+        heldWitnesses: [String: String], exact: Set<String> = [], joins: [String: String] = [:],
+        guesses: [String: String] = [:], absorbedByTheLog: (String) -> Bool = { _ in false }
     ) -> [Op.Removal] {
         func root(_ id: String) -> String { aliases[id] ?? id }
         let kept = Set(order.map(root))
+        // `joins` (plan 2a Task 6): the joins the identity door chose and no
+        // line has written (`PendingBuffer.joins`, absorbed → survivor). A
+        // removal of an absorbed paragraph names where its words went
+        // (`into`), only where they stand on this line's page; nil: plain.
+        let joinedInto = joins.isEmpty ? [:] : resolvedJoins(joins) { kept.contains(root($0)) }
+        // A guessed removal (Task 7): no join of it, and its successor, where
+        // it stands on this page.
+        func guessed(_ id: String, _ r: String) -> Bool {
+            joinedInto[id] == nil && joinedInto[r] == nil && (guesses[id] ?? guesses[r]) != nil
+        }
+        func into(_ id: String, _ r: String) -> String? {
+            if let join = joinedInto[id] ?? joinedInto[r] { return join }
+            guard let successor = guesses[id] ?? guesses[r], !successor.isEmpty,
+                  kept.contains(root(successor)), root(successor) != r else { return nil }
+            return successor
+        }
         let changedHere = Set(changes.map { root($0.paragraphId) })
         let held = Set(basis)
         var candidates = basis
-        for change in changes where !held.contains(change.paragraphId) {
+        for change in changes where !held.contains(change.paragraphId)
+            && !absorbedByTheLog(root(change.paragraphId)) {
             candidates.append(change.paragraphId)
         }
         var named: Set<String> = []
@@ -631,13 +830,54 @@ public final class Document {
             guard !kept.contains(r), named.insert(r).inserted else { continue }
             let isExact = r == id && exact.contains(id)
             if changedHere.contains(r) {
-                out.append(.init(paragraphId: r, witness: opId, exact: isExact))
+                out.append(.init(paragraphId: r, witness: opId, exact: isExact, into: into(id, r), guess: guessed(id, r)))
             } else if let witness = heldWitnesses[r] ?? heldWitnesses[id]
                         ?? latestChange[r] ?? latestChange[id] {
-                out.append(.init(paragraphId: r, witness: witness, exact: isExact))
+                out.append(.init(paragraphId: r, witness: witness, exact: isExact, into: into(id, r),
+                                 guess: guessed(id, r)))
             }
         }
         return out
+    }
+
+    /// **The one function a manuscript line's join and split records reach
+    /// it through** (plan 2a Task 6), beside its step-2 marks: the burst's
+    /// line and the crash recovery's. `removed` comes from the removal door
+    /// (`removals`, which writes a join as a removal's `into`); `splits` are
+    /// the splits the door chose and no line has written (`PendingBuffer
+    /// .splits`, half → from), written as `SplitRecord(from:into:)` beside
+    /// the line that marks the half `created`, and only where the half
+    /// stands on this line's page (a half deleted, or joined away, before
+    /// the flush cut nothing a reader needs: neither is written, review M1).
+    /// And, on a line
+    /// that carries an order, the order it was arranged from (`base`).
+    /// Census: `TripwireGrepTests.test_joinAndSplitRecordsAreBuiltInOneFunction`.
+    internal nonisolated static func recordedLine(
+        _ op: Op, removed: [Op.Removal], created: [String], restored: [String] = [],
+        splits pending: [String: String], guessed pendingGuesses: Set<String> = [], arrangedFrom base: [String]
+    ) -> Op {
+        let made = Set(created)
+        let page = op.sequence.map(Set.init)
+        let splits = pending.keys.sorted().compactMap { half -> Op.SplitRecord? in
+            guard let from = pending[half], made.contains(half), page?.contains(half) ?? true else { return nil }
+            return Op.SplitRecord(from: from, into: half)
+        }
+        // The ids a fallback guessed (plan 2a Task 7; `PendingBuffer.guessed`),
+        // where this line's page holds them (a line with no order: the
+        // paragraphs it gives words), and only on a line that writes a guessed
+        // removal: a guess whose left-out ids all came back before the flush
+        // was undone, and marks nothing (closeout review, Minor 2). Census:
+        // `test_guessesAreMarkedInOneFunction`.
+        let named = Set(op.changes.map(\.paragraphId))
+        let guessed = !removed.contains(where: \.isGuess) ? []
+            : pendingGuesses.sorted().filter { page?.contains($0) ?? named.contains($0) }
+        // The order the line rearranged (D5), on every line that carries
+        // one. A line bringing back a paragraph its base lacks is compared by
+        // the fold against the base with the return in it (review I1), so
+        // the base is written as it stood. Census:
+        // `test_arrangedFromIsWrittenInOneFunction`.
+        return op.markedStepTwo(removed: removed, created: created, restored: restored, splits: splits,
+                                guessed: guessed, arrangedFrom: op.sequence == nil ? [] : base)
     }
 
     /// **What a line carries when the writer takes out one of two paragraphs
@@ -691,6 +931,54 @@ public final class Document {
         let exactAliased = Deriver.exactAliased(op, aliases: aliases)
         return op.changes.last {
             (aliases[$0.paragraphId] ?? $0.paragraphId) == root && !exactAliased.contains($0.paragraphId)
+        }?.next
+    }
+
+    /// **The words this Mac last saw for a paragraph that left: a return's
+    /// `prior`** (recorded, not guessed, plan 1 Task 5 fix rounds 1 to 3).
+    /// The newest, by opId, of the changes the log offers for it: each
+    /// change a removal of it witnessed, by any device (the editor's deletion
+    /// writes no emptied text, so those are the words it took out;
+    /// `deleteParagraph`'s line logged the emptied text and is its own
+    /// witness, and its emptied text is the prior a return over it must
+    /// carry: the fold's standing text after that line is the emptied text,
+    /// and a return whose prior is the words it emptied is judged as typed
+    /// over words that never stood: a cold derive shows it empty (Task 8
+    /// fix round 1, M2, measured); another device's removal witnessed the words it took out,
+    /// revised or not), and its latest change as this Document knows it
+    /// (`latestChange`: typing flushed after an earlier return, before a
+    /// deletion not yet written). Nil only for a paragraph no line of the
+    /// log gave words to.
+    ///
+    /// Removals are read as the fold reads them: an exact one (Remove This
+    /// One's) names its own id alone, never the original it aliases onto, and
+    /// a change an exact removal keeps off the original is not the original's
+    /// (`Deriver.exactAliased`). With this `prior` the told rule judges a
+    /// return as it judges any change: over words another device wrote since,
+    /// it is never a silent overwrite (`ParagraphMembership.noteReplaced`).
+    internal func wordsLastSeen(of id: String) -> String? {
+        let root = aliases[id] ?? id
+        // Each removal of it, by any device, offers the change it witnessed.
+        var witnessed: [(opId: String, exact: Bool)] = []
+        for op in _opLogMirror {
+            for removal in op.removed ?? [] {
+                let names = removal.isExact
+                    ? removal.paragraphId == id
+                    : (aliases[removal.paragraphId] ?? removal.paragraphId) == root
+                if names { witnessed.append((removal.witness, removal.isExact)) }
+            }
+        }
+        // A copy removed exactly has no change of its own in `latestChange`,
+        // which keys by the original.
+        if !witnessed.contains(where: \.exact), let latest = latestChange[root] {
+            witnessed.append((latest, false))
+        }
+        guard let chosen = witnessed.max(by: { $0.opId < $1.opId }),
+              let op = _opLogMirror.last(where: { $0.opId == chosen.opId }) else { return nil }
+        let keptOff = Deriver.exactAliased(op, aliases: aliases)
+        return op.changes.last {
+            chosen.exact ? $0.paragraphId == id
+                : (aliases[$0.paragraphId] ?? $0.paragraphId) == root && !keptOff.contains($0.paragraphId)
         }?.next
     }
 
@@ -807,7 +1095,7 @@ public final class Document {
         invalidateTasksCache()
         if let netBefore {
             watchTheNet(before: netBefore, arrived: arrived, ops: _opLogMirror, departed: departed.ids,
-                        departedLines: departed.lines)
+                        departedLines: departed.lines, absorbed: state.absorbedVersions)
         }
         if rendersOnItsOwnAccount { autosaveScheduler.schedule(()) }
     }
@@ -861,13 +1149,104 @@ public final class Document {
     /// detection) — see spec §2.4.3.
     private var _pendingPostEditCursor: Int? = nil
 
+    // MARK: The identity door's state (`Document+EditIdentity.swift`)
+
+    /// **The committed edits the editor reported since the last delivery**,
+    /// in order, each against the text before it (`CommittedEdit`). Plain
+    /// unobserved storage, like `_pendingPostEditCursor` (tripwires 3, 6).
+    /// - Created: `recordCommittedEdit(_:)` appends (Task 4 wires the editor;
+    ///   until then nothing does in production).
+    /// - Ended: the next `setFullText` consumes all of it, whatever the
+    ///   answer (`chooseIdentities` empties it before choosing), and a
+    ///   refused `setFullText` (a closed or read-only document) drops it.
+    ///   `noteTextChangedOutsideTheDoor()` drops it: a merge, a restore, an
+    ///   insert/delete/reorder, a suggestion's accept or a load replaced the
+    ///   page (and `applyExternalText` the editor's text), so edits reported
+    ///   against the old text are never applied to a later one.
+    /// - A flush or autosave leaves it alone (it changes no text). A crash
+    ///   loses it with the rest of memory; nothing is persisted.
+    @ObservationIgnored internal var _recordedEdits: [CommittedEdit] = []
+
+    /// **The editor committed an edit it cannot describe** (a drag from the
+    /// editor dropped in it, `EditIdentityNote.unreportableEdit`): the next
+    /// delivery falls back as `.unsupportedAct`. Created by
+    /// `noteEditIdentity`; ended exactly where `_recordedEdits` is (consumed
+    /// by the next `setFullText`, dropped by a refused one and by
+    /// `noteTextChangedOutsideTheDoor()`, and by
+    /// `.undeliveredEditsAbandoned`). Never persisted.
+    @ObservationIgnored internal var _recordedEditsUnreportable = false
+
+    /// **What earlier deliveries leave for later ones** (undo groups, cut
+    /// markers, a held emptied line, a burst's typed runs): the one
+    /// `ParagraphEditIdentity.Memory` of this document's editor buffer.
+    /// - Created: `init()` with the document; grown by every `choose` that
+    ///   succeeds and by the editor's notes (`noteEditIdentity`: a burst's
+    ///   start, a boundary, a release).
+    /// - Ended (reseeded, everything dropped; skipped while it holds
+    ///   nothing to drop, `Memory.isBlank`): by `choose` itself on any failure; by
+    ///   every fallback, `.noReport` included; by
+    ///   `noteTextChangedOutsideTheDoor()`, which
+    ///   `recomputeDisplayText()` calls whenever the page it renders is not
+    ///   the one the door left (load, every merge and `takeIn`,
+    ///   `applyRestore`, `insertParagraph`/`deleteParagraph`/`reorder`, a
+    ///   suggestion's accept and its revert) and the husk calls at `close()`;
+    ///   and at every delivery, edits or not, when `sequence` is not the
+    ///   order the door last left (`_identityBaselineOrder`), a change no
+    ///   render announced.
+    /// - A flush or autosave leaves it alone. `applyExternalText` follows a
+    ///   render, which already reseeded it, so an undo the text view still
+    ///   holds from before falls back as `.staleBaseline`. A crash loses it:
+    ///   the next session starts from `init()`.
+    ///
+    /// Read and written in `Document+EditIdentity.swift` only
+    /// (`EditIdentityEditorTests.test_theDoorsMemoryIsTouchedInOneFileOnly`):
+    /// a stored property cannot be private to an extension's file, so the
+    /// census holds it. Whether it holds anything a reseed would drop is
+    /// read off the memory itself (`Memory.isBlank`), never a flag.
+    @ObservationIgnored internal var _identityMemory = ParagraphEditIdentity.Memory()
+
+    /// **The view whose stack the memory's undo, redo, burst and held line
+    /// describe** (`Document+EditIdentity.swift`'s `takeTheStack`).
+    /// - Created: by the first report from a wired view
+    ///   (`recordCommittedEdit`/`noteEditIdentity` with a reporter).
+    /// - Replaced: by a report from another view (a second window on this
+    ///   document, or a view mounted after the first went), which first
+    ///   drops that stack from the memory and the undelivered edits; and by
+    ///   every write from outside the editor (`takeTheWritersReport`, a
+    ///   reporter of its own each call that no view ever matches), so the
+    ///   editor's next report drops whatever that write left in the memory.
+    /// - Never cleared: a reseed leaves no stack to own, and a stale owner
+    ///   only makes the next view's first report drop an empty one. A merge,
+    ///   a flush or an autosave leave it alone; a crash loses it with the
+    ///   memory, and nothing is persisted.
+    @ObservationIgnored internal var _identityStackOwner: EditIdentityReporter?
+
+    /// The order the door last stood on: set by every `setFullText` and by
+    /// every reseed. A `sequence` that differs at the next delivery changed
+    /// outside the door with nothing announcing it, and the memory is
+    /// reseeded first. (An `Array ==` on the same buffer costs nothing.)
+    @ObservationIgnored internal var _identityBaselineOrder: [String] = []
+
+    /// **The last answer the door chose from edits**: its join's `absorbed`
+    /// and split's `split` are held pending by `recordTheDeliverysJoinsAndSplits`
+    /// (plan 2a Task 6); tests read the rest. Set by every
+    /// delivery `choose` answered; nil after a fallback and after
+    /// `noteTextChangedOutsideTheDoor()`. Never persisted; a crash, a merge
+    /// and `applyExternalText` leave nothing behind.
+    @ObservationIgnored internal var lastIdentityOutcome: ParagraphEditIdentity.Outcome?
+
+    /// This document's project folder as `IdentityFallbackCounter` keys it,
+    /// computed at the first fallback: where every fallback is counted,
+    /// whoever loaded the document (`noteIdentityFallback`).
+    @ObservationIgnored internal var _identityFallbackProjectKey: String?
+
     /// Per-instance memo of candidate shingle/bigram sets for the
     /// `RenderFilter.restorePairs` fuzzy-match tiers. Candidate paragraph texts
     /// are stable across keystrokes (only the edited paragraph changes), so
     /// caching their (pure) set computation by text value pays off across the
     /// keystroke stream. Semantics-identical to the uncached path — see
     /// `RenderFilter.ShingleSetCache`. Dropped on `close()`.
-    private let _shingleSetCache = RenderFilter.ShingleSetCache()
+    internal let _shingleSetCache = RenderFilter.ShingleSetCache()
 
     /// Pending orphan-annotation sweep carrying the *exact* paragraph ids
     /// observed disappearing since the last sweep. Replaces the older
@@ -1419,13 +1798,99 @@ public final class Document {
             // anchors live in the .md but never in `displayText`.
             rendered.append(RenderFilter.stripTaskAnchorsInline(text))
         }
+        // The page changed outside the identity door (a load, a merge, a
+        // restore, a primitive, an accept): the door's memory and any
+        // unconsumed edits describe another text. The one choke point for
+        // them all; an unchanged render keeps both.
+        let changedOutsideTheDoor = rendered != displayText || sequence != _identityBaselineOrder
+        let oldText = displayText
         displayText = rendered
+        if changedOutsideTheDoor { noteTextChangedOutsideTheDoor(from: oldText, oldOrder: _identityBaselineOrder) }
     }
 
     /// The opId of the newest op this Document has folded — the basis a stamped
     /// pending sequence is measured against (Issue 2b). `_opLogMirror` is kept in
     /// opId order by every append path, so its last element is the newest.
     internal var currentFoldBasis: String? { _opLogMirror.last?.opId }
+
+    /// **What the pending file is stamped with** (fix round 2, I3): the one
+    /// place a stamp is built, so no writer stamps an order and forgets what
+    /// it saw. The lines folded (`seenLinesFolded`, kept as the mirror
+    /// changes), the order taken in, and the witness of each paragraph in it
+    /// the writer has taken out (what its removal would carry, read as the
+    /// removal door reads it). O(paragraphs) for the witnesses, as the order
+    /// the stamp writes already is; never O(lines).
+    internal var pendingStamp: PendingBuffer.Stamp {
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        let kept = Set(sequence.map(root))
+        var witnesses: [String: String] = [:]
+        for id in orderTakenIn where !kept.contains(root(id)) {
+            let r = root(id)
+            if let witness = removalWitnesses[r] ?? removalWitnesses[id] ?? latestChange[r] ?? latestChange[id] {
+                witnesses[id] = witness
+            }
+        }
+        return PendingBuffer.Stamp(
+            basis: currentFoldBasis, seen: seenLinesFolded,
+            orderTakenIn: orderTakenIn, witnesses: witnesses, arrangedFrom: arrangedFromOverride)
+    }
+
+    /// **The order the writer's unsaved rearrangement started from, where a
+    /// merge has since moved `orderTakenIn` past it** (plan 2a Task 6, carry
+    /// (a)). A line's `arrangedFrom` must be an order that stood when the
+    /// writer began rearranging: a merge that keeps the writer's unsaved
+    /// reorder (`rebasedOrder`) takes the merged order in as the new basis,
+    /// and recording THAT would claim the writer rearranged an order they
+    /// never saw. Lifecycle: set by the merge (`handleExternalLogChange`,
+    /// through `rebasedLineBase`), only when the screen's order rearranges
+    /// the merge's base and it is nil, to that base (so a second merge keeps
+    /// the first one's); ended
+    /// (nil) by the next own line that carries an order (`noteWritten`) and
+    /// by a merge where the writer's re-minted copy stands; a flush writes it
+    /// and then ends it; the autosave stamps it into the pending file
+    /// (`Stamp.arrangedFrom`), so a crash's recovery burst writes it;
+    /// `applyExternalText` leaves it. Read by `arrangedFrom`.
+    @ObservationIgnored internal var arrangedFromOverride: [String]?
+
+    /// **The order a rebased line was arranged from** (Task 6 review I2):
+    /// one answer for the live merge and the crash recovery, which both
+    /// rebase the writer's order (`page`) from the order it took in
+    /// (`taken`) onto the log's.
+    /// - The base a merge saved for an unsaved rearrangement (`saved`).
+    /// - Else `taken`, only where the page rearranges it over the ids both
+    ///   hold (the writer moved something: that is the order they moved
+    ///   from).
+    /// - Else nil: the order the log derives. A page that only added,
+    ///   deleted or returned keeps the derived order's arrangement, peers'
+    ///   moves included, so its line is a placement; `taken` there would
+    ///   record a rearrangement the writer never made.
+    internal nonisolated static func rebasedLineBase(
+        saved: [String]?, taken: [String]?, page: [String]
+    ) -> [String]? {
+        if let saved { return saved }
+        guard let taken else { return nil }
+        let inTaken = Set(taken), onPage = Set(page)
+        return taken.filter(onPage.contains) != page.filter(inTaken.contains) ? taken : nil
+    }
+
+    /// The order the next line that carries one says it was arranged from:
+    /// the one an earlier merge saved (`arrangedFromOverride`), else the
+    /// order taken in.
+    internal var arrangedFrom: [String] { arrangedFromOverride ?? orderTakenIn }
+
+    /// **The lines `_opLogMirror` holds, as the pending file records them**
+    /// (fix round 2, M1): added to line by line in `appendToMirror`, and
+    /// recomputed only where the mirror is assigned whole (`refoldMirror`):
+    /// the load, a merge's re-read, the husk. So the autosave's stamp never
+    /// walks the log on the main actor.
+    @ObservationIgnored internal private(set) var seenLinesFolded = PendingBuffer.SeenLines(opIds: [])
+
+    /// The mirror assigned whole: the one place `seenLinesFolded` is recomputed.
+    internal func refoldMirror(_ ops: [Op]) {
+        _opLogMirror = ops
+        invalidateRestoreStandingMemo()
+        seenLinesFolded = PendingBuffer.SeenLines(opIds: ops.lazy.map(\.opId))
+    }
 
     /// Test seam: called off the main actor with the bytes and `url`, after
     /// the run's last main-actor check and before the coordinated,
@@ -1491,7 +1956,7 @@ public final class Document {
         // paragraph order so recovery is op-log-domain — not reconstructed from
         // the .md (ADR 0019). Stamp the basis (newest folded opId) so load can
         // tell a current pending order from one superseded by peer ops (Issue 2b).
-        pending.setSequence(self.sequence, basis: currentFoldBasis)
+        pending.setSequence(self.sequence, stampedFrom: pendingStamp)
         // The pending file is now the ONLY crash-recovery source (ADR 0019 made
         // the .md a clean derived render, no longer a fallback). A swallowed
         // `try?` here would drop the recovery mirror silently; record the
@@ -1523,13 +1988,45 @@ public final class Document {
         // the write changes nothing here (it schedules a run of its own).
         let paragraphs = self.paragraphs
         let sequence = self.sequence
+        // The companion's inputs, taken with the snapshot (`RenderIds.make`):
+        // an id is named only where a line already holds its words — given
+        // text by a line read or written (`idsGivenText`), and nothing of it
+        // still in the pending buffer.
+        let logged = self.idsGivenText
+        let unwritten = Set(pending.snapshot().map(\.paragraphId)).union(pending.returnedIds)
+        // Each named id's witness: the line this Document holds as its latest
+        // change, by the root a copy id means (`noteWritten`, `takeIn`), with
+        // what the told rule judges it by (`Op.Vouch.rendered`). The open that
+        // reuses the id vouches for it with this (`Op.vouched`).
+        let latestChange = self.latestChange
+        let aliases = self.aliases
+        let orderVouch = self.orderVouch
+        let mirror = self._opLogMirror
+        let holdsBlanks = DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines
         // ADR 0019: the on-disk file is the clean display form (no ¶id / t-
         // anchors). The op log + in-memory NSTextStorage keep the anchors.
         let renderHook = self.autosaveRenderHook
-        let bytes = try await Self.offMain {
+        let (bytes, companion) = try await Self.offMain { () -> (String, RenderIds?) in
             renderHook?()
-            return MarkdownDisplayFilter.stripAnchors(
-                Materializer.materialize(paragraphs: paragraphs, sequence: sequence))
+            let anchored = Materializer.materialize(paragraphs: paragraphs, sequence: sequence)
+            let clean = MarkdownDisplayFilter.stripAnchors(anchored)
+            // The witnesses' lines, found in one pass over the mirror.
+            let wanted = Set(latestChange.values)
+            var lineOf: [String: Op] = [:]
+            for op in mirror where wanted.contains(op.opId) { lineOf[op.opId] = op }
+            return (clean, RenderIds.make(
+                anchored: anchored, clean: clean, preservesHeldBlankLines: holdsBlanks,
+                logged: { logged.contains($0) && !unwritten.contains($0) },
+                vouch: { id in
+                    let root = aliases[id] ?? id
+                    guard let opId = latestChange[root] ?? latestChange[id] else { return nil }
+                    // A witness line not in the mirror cannot say what the told
+                    // rule judges it by: the entry is left unnamed, never a
+                    // prior-less vouch for a line that may be told.
+                    guard let line = lineOf[opId] else { return nil }
+                    return Op.Vouch.rendered(id, root: root, latest: line, aliases: aliases)
+                },
+                order: orderVouch, root: { aliases[$0] ?? $0 }))
         }
         // The render suspended: ask again before anything reaches the disk.
         guard !isClosed, rendersToDisk else { return }
@@ -1563,6 +2060,38 @@ public final class Document {
             return
         }
         lastDiskEcho = .afterWrite(bytes: bytes)
+        await writeRenderIds(companion)
+    }
+
+    /// Test seam: runs off the main actor just before the companion is
+    /// written or removed; a throw stands for a crash between the `.md` write
+    /// and the companion's. Nil in production.
+    @ObservationIgnored internal var renderIdsWriteHook: (@Sendable () throws -> Void)?
+
+    /// **The render's companion** (`RenderIds`), written after its `.md`
+    /// landed, in the same queued run, off the main actor: this device's file
+    /// for this document replaced by `companion`, or removed where the render
+    /// could name nothing. A hint, so a failure is logged and never thrown:
+    /// the `.md` is written, and a companion left from an earlier render no
+    /// longer matches its bytes. Crash between the two writes: the same.
+    private func writeRenderIds(_ companion: RenderIds?) async {
+        let projectRoot = opStore.projectURL
+        let docId = self.docId
+        let slug = DeviceSlug.make(from: device)
+        let hook = self.renderIdsWriteHook
+        do {
+            try await Self.offMain {
+                try hook?()
+                if let companion {
+                    try RenderIds.write(companion, projectRoot: projectRoot, docId: docId, device: slug)
+                } else {
+                    try RenderIds.remove(projectRoot: projectRoot, docId: docId, device: slug)
+                }
+            }
+        } catch {
+            documentLog.error(
+                "render-ids companion not written for doc \(docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Wait until every queued autosave run has finished, including any a
@@ -1814,16 +2343,29 @@ public final class Document {
     }
 
     // === Mutation API (Task 6) ===
+    /// `reporting` is the one way a writer outside an editor view tells the
+    /// identity door what it did, in the same call as the write
+    /// (`WriterReport`; `TripwireGrepTests.test_everySetFullTextCallerNamesItsAct`):
+    /// nil only from an editor's binding, whose view reports its own edits
+    /// through the side channel.
     public func setFullText(
         _ text: String,
         preEditCursor: Int? = nil,
-        postEditCursor: Int? = nil
+        postEditCursor: Int? = nil,
+        reporting report: WriterReport? = nil
     ) {
         // A closed doc is husked + abandoned; a late binding write (e.g. a
         // still-referenced zombie) must no-op rather than resurrect the husk
         // (which would parse `text` against empty prior state and re-populate
         // paragraphs). documentLog.error records the misuse.
-        if rejectMutationIfNotWritable("setFullText") { return }
+        if rejectMutationIfNotWritable("setFullText") {
+            // The editor's text and this page part here; what it reported
+            // describes a delivery that never landed.
+            _recordedEdits = []
+            _recordedEditsUnreportable = false
+            return
+        }
+        if let report { takeTheWritersReport(report) }
         // Parse-once keystroke path (perf fix B). The prior stored state is
         // already in hand as `paragraphs`/`sequence` — the load path and this
         // method's own orphan-prune below enforce `paragraphs.keys ⊆ sequence`,
@@ -1858,17 +2400,15 @@ public final class Document {
         // .preservesHeldBlankLines`, the same question Bootstrap and
         // `Document.load` ask, so the same doc splits into the same ¶s on
         // every path.
-        let displayParsed = ParagraphParser.parse(
-            text,
-            preservesHeldBlankLines: DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines)
-        // `pairs` is exactly what `parse(restoreComments(...))` yielded before:
-        // ids in display order paired with the (anchor-free) display text.
-        let pairs = RenderFilter.restorePairs(
-            priorByIdStripped: priorByIdStripped,
-            storedOrder: sequence,
-            displayParsed: displayParsed,
-            cache: _shingleSetCache,
-            neverMinting: idsGivenText)
+        let heldBlanks = DocumentFormat.ofManuscript(url: url).preservesHeldBlankLines
+        let displayParsed = ParagraphParser.parse(text, preservesHeldBlankLines: heldBlanks)
+        // `pairs`: ids in display order paired with the (anchor-free) display
+        // text. Chosen from the edits the editor reported when there are
+        // any; otherwise, and whenever they cannot be used, by the words
+        // (`RenderFilter.restorePairs`), a named and counted fallback.
+        let pairs = chooseIdentities(
+            for: text, displayParsed: displayParsed, priorByIdStripped: priorByIdStripped,
+            preservesHeldBlankLines: heldBlanks)
 
         // V2 task-anchor alignment (spec §2.4.1). Inputs:
         //   - priorById[id] is the *anchored* prior paragraph text.
@@ -1894,12 +2434,18 @@ public final class Document {
         // text so the on-disk .md keeps its anchors across the round-trip.
         var changes: [Op.ParagraphChange] = []
         var newSequence: [String] = []
+        var returnedHere: Set<String> = []
+        for case .returned(let id) in lastIdentityOutcome?.slots ?? [] { returnedHere.insert(id) }
         for pair in pairs {
             let id = pair.id
             newSequence.append(id)
             let restored = alignment.restoredById[id] ?? pair.text
-            let prior = priorById[id]
-            if prior != restored {
+            // A paragraph the door brought back (`.returned`) was not on the
+            // page: its `prior` is what this Mac last saw of it, and its words
+            // are recorded even where they are those words.
+            let onPage = priorById[id]
+            let prior = onPage ?? (returnedHere.contains(id) ? wordsLastSeen(of: id) : nil)
+            if onPage == nil || prior != restored {
                 changes.append(.init(paragraphId: id, prior: prior, next: restored))
                 pending.recordChange(
                     paragraphId: id, prior: prior, next: restored)
@@ -1939,6 +2485,11 @@ public final class Document {
         }
         self.paragraphs = newParagraphs
         self.sequence = newSequence
+        _identityBaselineOrder = newSequence
+        // A paragraph the door saw come back is marked returned, so the burst
+        // that writes its words brings it back on every device.
+        recordTheDeliverysReturns()
+        recordTheDeliverysJoinsAndSplits(pairs)
 
         // Tickle the burst scheduler so the typing_burst op fires on
         // idle / max thresholds.
@@ -2076,6 +2627,64 @@ public final class Document {
         return newId
     }
 
+    /// **The one way a paragraph that left returns under its own id**
+    /// (recorded, not guessed, plan 1 Task 5; design part 3). Posture is the
+    /// caller's: the identity door's delivery (⌘Z, a cut's paste, an emptied
+    /// line retyped) or a restore that has asked it.
+    ///
+    /// Puts `id` back after `after` (nil: first) with `text`, records the
+    /// change (a `restored` mark alone brings nothing back into play,
+    /// `ParagraphMembership`), and marks it returned (`PendingBuffer
+    /// .markReturned`): the next burst writes `restored: [id]` beside its
+    /// words, and once that line lands reopens the notes the deletion sweep
+    /// archived on it (`reopenNotesOwedToReturns`). The change's `prior` is
+    /// what this Mac last saw of it (`wordsLastSeen`), so the told rule
+    /// judges it.
+    ///
+    /// - `id` already on the page (the door's delivery has placed it, with its
+    ///   words): nothing moves, nothing is written twice, its words stand;
+    ///   only the return is marked.
+    /// - `after` not on the page: no place is guessed. Nothing changes, and
+    ///   the answer is false for the caller to tell.
+    ///
+    /// The page re-renders through `recomputeDisplayText()`, so the door's
+    /// memory starts again from it, as for every change outside the door.
+    @discardableResult
+    func returnParagraph(id: String, after: String?, text: String) -> Bool {
+        if rejectMutationIfNotWritable("returnParagraph") { return false }
+        if sequence.contains(id) {
+            pending.markReturned(id)
+            pending.dropJoin(absorbed: id)
+            pending.dropGuess(id)
+            return true
+        }
+        if rejectTextWriteIfNotPermitted("returnParagraph") { return false }
+        let index: Int
+        if let after {
+            guard let at = sequence.firstIndex(of: after) else {
+                documentLog.error(
+                    "returnParagraph refused on \(self.docId, privacy: .public): the paragraph to follow is not on the page")
+                return false
+            }
+            index = at + 1
+        } else {
+            index = 0
+        }
+        paragraphs[id] = text
+        sequence.insert(id, at: index)
+        markOrderingChanged()
+        pending.recordChange(paragraphId: id, prior: wordsLastSeen(of: id), next: text)
+        pending.markReturned(id)
+        pending.dropJoin(absorbed: id)
+        pending.dropGuess(id)
+        burstScheduler.recordActivity()
+        autosaveScheduler.schedule(())
+        noteLocalEdit()
+        if Self.changeTouchesTaskMarkup(prior: nil, next: text) { invalidateTasksCache() }
+        recomputeDisplayText()
+        return true
+    }
+
     public func deleteParagraph(id: String) {
         if rejectMutationIfNotWritable("deleteParagraph") { return }
         if rejectTextWriteIfNotPermitted("deleteParagraph") { return }
@@ -2193,8 +2802,8 @@ public final class Document {
         try await emitBurst()
     }
 
-    /// **Nothing is waiting to be written**: no paragraph change pending and
-    /// no ordering change since the load. The one predicate behind both
+    /// **Nothing is waiting to be written**: no paragraph change pending, no
+    /// ordering change since the load, and no return on the page unwritten. The one predicate behind both
     /// waiters' skips (`flushBurstNow`, `emitBurst`) and `emitBurstOnce`'s
     /// emit gate, so a waiter skips only what that gate would not write.
     ///
@@ -2206,7 +2815,15 @@ public final class Document {
     /// cleared unrun — an open note left over a removed paragraph, no words
     /// lost.
     private var nothingUnwritten: Bool {
-        pending.isEmpty() && !_orderingChangedSinceLoad
+        pending.isEmpty() && !_orderingChangedSinceLoad && !aReturnIsUnwritten
+    }
+
+    /// A paragraph marked returned (`PendingBuffer.returned`) that is on the
+    /// page: its `restored` mark is unwritten even where its words are not
+    /// (an earlier flight carried them, or spent an equal entry), so the
+    /// emit gate writes it and a waiter does not skip it.
+    private var aReturnIsUnwritten: Bool {
+        pending.returnedIds.contains { sequence.contains($0) }
     }
 
     /// The burst itself: `flushBurstNow` without the merge wait. Called
@@ -2269,6 +2886,19 @@ public final class Document {
         // every open/close cycle. `_orderingChangedSinceLoad` inits FALSE and
         // flips true only on a genuine delete / reorder / insert, so this arm
         // fires only when ordering actually changed with nothing in `pending`.
+        // Returned, not yet flushed (`PendingBuffer.returned`): read with the
+        // snapshot, spent only once the line lands. A paragraph marked and on
+        // the page is written even when nothing else is (`nothingUnwritten`).
+        let returnMarks = pending.returnedMarks()
+        // Joined and split, not yet written (`PendingBuffer.joins`, plan 2a
+        // Task 6): read with the snapshot, spent only once the line lands.
+        let joinMarks = pending.joinMarks(), splitMarks = pending.splitMarks()
+        // Guessed, not yet written (`PendingBuffer.guessed`, plan 2a Task 7):
+        // read with the snapshot, spent only once the line lands.
+        let guessMarks = pending.guessMarks()
+        // The paragraphs this line brings back (`restored`), whose notes the
+        // deletion sweep archived are reopened once it has landed.
+        var restoredByThisLine: [String] = []
         // Together: `!nothingUnwritten`, the waiters' skip negated.
         if !nothingUnwritten {
             let changes = hadPending ? pending.snapshot() : []
@@ -2313,9 +2943,26 @@ public final class Document {
             // gives text for the first time.
             let opId = ULID.generate()
             let order = emitSequence ? sequence : nil
-            let carried = Document.lineChanges(
+            var carried = Document.lineChanges(
                 changes, leavingOut: order ?? sequence, taken: orderTakenIn, aliases: aliases,
                 screen: paragraphs, logged: { self.loggedText(of: $0) })
+            // A return is written beside its words, and only for a paragraph
+            // this line's order holds: a mark on one that left again would
+            // outrank the removal written in the same line. A marked paragraph
+            // whose words the buffer no longer holds (an earlier burst spent an
+            // equal entry: returned during its append with the words it had
+            // carried) brings its standing words itself, since a `restored`
+            // mark alone brings nothing back into play.
+            let standing = Set(order ?? sequence)
+            let carriedIds = Set(carried.map(\.paragraphId))
+            for id in returnMarks.keys.sorted() where standing.contains(id) && !carriedIds.contains(id) {
+                if let words = paragraphs[id] {
+                    carried.append(.init(paragraphId: id, prior: wordsLastSeen(of: id), next: words))
+                }
+            }
+            let restored = carried.map(\.paragraphId).filter {
+                returnMarks[$0] != nil && standing.contains($0)
+            }
             let op = Op(
                 opId: opId,
                 docId: docId, at: Date(),
@@ -2327,16 +2974,20 @@ public final class Document {
                 provenance: isTheAnchorSpliceAlone
                     ? Op.Provenance(synthesisSource: .anchorSplice)
                     : nil
-            ).markedStepTwo(
+            )
+            let line = Document.recordedLine(
+                op,
                 removed: removals(
-                    leavingOut: order ?? sequence, changes: carried, opId: opId),
-                created: mints(in: carried))
-            try await opStore.append(op)
+                    leavingOut: order ?? sequence, changes: carried, opId: opId, joins: joinMarks,
+                    guesses: guessMarks.removed),
+                created: mints(in: carried),
+                restored: restored, splits: splitMarks, guessed: guessMarks.guessed, arrangedFrom: arrangedFrom)
+            try await opStore.append(line)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil
                 try await landed()
             }
-            appendToMirror(op)
+            appendToMirror(line)
             // Spent, whichever way it was answered: the buffer this recording
             // described has just gone out.
             _pendingIsTheAnchorSpliceAlone = nil
@@ -2378,6 +3029,11 @@ public final class Document {
             // removed only when nothing is left to recover from it — an entry
             // or an ordering change made during the append keeps both, and the
             // autosave that change scheduled rewrites the file from them.
+            pending.forgetReturned(returnMarks)
+            pending.forgetJoins(joinMarks)
+            pending.forgetSplits(splitMarks)
+            pending.forgetGuesses(guessMarks)
+            restoredByThisLine = restored
             let settled = pending.forgetEmitted(
                 changes, orderingSettled: orderingSettled)
             // A merge's adoption owed since a key landed in its burst: now,
@@ -2397,7 +3053,7 @@ public final class Document {
                 // a new one recovers with no sequence. Re-persisting the
                 // forgotten-down buffer with the current order and basis makes
                 // the file say what it is.
-                pending.setSequence(self.sequence, basis: currentFoldBasis)
+                pending.setSequence(self.sequence, stampedFrom: pendingStamp)
                 do {
                     try await pending.flushToDisk()
                 } catch {
@@ -2411,6 +3067,10 @@ public final class Document {
             // unconditionally on burst; the cache rebuilds lazily on the next
             // `tasks(filter:)` read.
             invalidateTasksCache()
+        } else {
+            // Nothing to write: any mark left names a paragraph that left the
+            // page again, so it has nothing to bring back and is spent.
+            pending.forgetReturned(returnMarks)
         }
 
         // Seal what this burst just wrote (signed op log P1, spec §4.3's
@@ -2440,6 +3100,10 @@ public final class Document {
                 "burst seal failed for \(self.docId, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
 
+        // A paragraph back on the page gets its to-dos back (fix round 1,
+        // I4): synchronous, through the task door, no annotation needed.
+        if !restoredByThisLine.isEmpty { reopenTasksOwedToReturns() }
+
         // Annotation maintenance — two separate gates:
         //
         // 1. Cache invalidation on `hadPending`: any paragraph text
@@ -2460,8 +3124,15 @@ public final class Document {
             if hadPending {
                 invalidateAnnotationsCache()
             }
+            // Before the sweep: a paragraph back on the page gets its notes
+            // back; one that left again since is the sweep's.
+            if !restoredByThisLine.isEmpty {
+                await reopenNotesOwedToReturns()
+            }
             if let reason = _pendingSweep {
-                await sweepOrphanedAnnotations(reason: reason)
+                if let gone = pendingSweepLessWhatStands(reason) {
+                    await sweepOrphanedAnnotations(reason: gone)
+                }
                 _pendingSweep = nil
             }
         }
@@ -2732,7 +3403,7 @@ public final class Document {
             // failing to persist words that would be set aside anyway and
             // destroying words that would be applied, the file wins. Logged
             // either way, and the sentence says which happened.
-            pending.setSequence(self.sequence, basis: currentFoldBasis)
+            pending.setSequence(self.sequence, stampedFrom: pendingStamp)
             let rePersisted = mayWriteThePendingFile
             if rePersisted { try? await pending.flushToDisk() }
             closeBurstFlushFailures += 1
@@ -2873,7 +3544,8 @@ public final class Document {
         paragraphs = [:]
         sequence = []
         displayText = ""
-        _opLogMirror = []
+        noteTextChangedOutsideTheDoor()
+        refoldMirror([])
         invalidateRestoreStandingMemo()
         _annotationsCache = []
         _annotationsCacheValid = false

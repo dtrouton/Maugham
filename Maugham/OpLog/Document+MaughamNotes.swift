@@ -44,25 +44,46 @@ extension Document {
         /// Nil otherwise, and then every append re-derives.
         var held: [String: String]?
         /// Every paragraph holding a replaced version (`DerivedState
-        /// .paragraphsHoldingReplacedVersions`): a line naming one re-derives.
+        /// .paragraphsHoldingReplacedVersions`), every guess crossing
+        /// (`guessCrossings`: its words can make or end a copy), and each
+        /// held version's survivor and absorbed paragraph
+        /// (`absorbedVersions`, close-out piece A: a removal of the
+        /// survivor can end the join's hold): a line naming one re-derives.
         var noted: Set<String> = []
+        /// Every copy that may appear twice (`unmatchedCopies`,
+        /// `guessedCopies`). Typing in one ends nothing (R-G), so the line
+        /// keeps the memo and rewrites the note's words from the held text
+        /// (fix round 1, I3); a line removing or creating one re-derives.
+        var copies: Set<String> = []
+        /// Every paragraph a copy or a crossing needs standing (`copies`,
+        /// `guessPairs`): a line removing one re-derives.
+        var standing: Set<String> = []
 
         /// **The rule, in one sentence:** a local typing line that sorts
-        /// last, restores nothing, names no paragraph holding a replaced
-        /// version (`noted`: no change, removal or creation of one), and
+        /// last, restores nothing, carries no guess mark, names no paragraph
+        /// holding a replaced version or a guess crossing (`noted`: no
+        /// change, removal or creation of one), creates no copy, removes no
+        /// paragraph a copy or crossing needs (`standing`), and
         /// whose every change either starts from the words standing (visible
         /// `prior` equals the held text's) or makes a paragraph the line
         /// itself created, cannot make a replaced version — the fold records
         /// one only where a `prior` is not the words standing — nor move one
         /// it holds (a record is moved only through its own paragraph's
         /// changes, removals and restores: ruling R8); so the notes stay as
-        /// they are and the held text advances by the line. Any other append
-        /// answers nil: re-derive.
+        /// they are (a copy's note showing its words as the line leaves them)
+        /// and the held text advances by the line. Any other append answers
+        /// nil: re-derive.
         func advanced(by op: Op) -> MaughamNoteMemo? {
             guard var text = held, op.kind == .typingBurst, op.orderRule != nil,
                   op.restored?.isEmpty ?? true
             else { return nil }
             let created = Set(op.created ?? [])
+            // A line carrying a guess mark can make a crossing or a copy.
+            guard op.guessed?.isEmpty ?? true, !(op.removed ?? []).contains(where: \.isGuess) else { return nil }
+            if !standing.isEmpty, (op.removed ?? []).contains(where: { standing.contains($0.paragraphId) }) {
+                return nil
+            }
+            if !copies.isEmpty, !copies.isDisjoint(with: created) { return nil }
             if !noted.isEmpty {
                 guard noted.isDisjoint(with: created),
                       !op.changes.contains(where: { noted.contains($0.paragraphId) }),
@@ -80,7 +101,22 @@ extension Document {
                 text[change.paragraphId] = change.next
             }
             for removal in op.removed ?? [] { text[removal.paragraphId] = nil }
-            return MaughamNoteMemo(notes: notes, replacedRaw: replacedRaw, held: text, noted: noted)
+            var kept = notes
+            if !copies.isEmpty, op.changes.contains(where: { copies.contains($0.paragraphId) }) {
+                kept = notes.map { note in
+                    guard case .possibleDuplicate(let duplicate) = note.kind, copies.contains(note.paragraphId),
+                          op.changes.contains(where: { $0.paragraphId == note.paragraphId })
+                    else { return note }
+                    return MaughamNote(
+                        id: note.id, kind: .possibleDuplicate(MaughamNote.PossibleDuplicate(
+                            text: text[note.paragraphId].map(Deriver.visibleText) ?? "",
+                            reMintOpId: duplicate.reMintOpId)),
+                        paragraphId: note.paragraphId, createdAt: note.createdAt,
+                        status: note.status, answeredAt: note.answeredAt)
+                }
+            }
+            return MaughamNoteMemo(notes: kept, replacedRaw: replacedRaw, held: text, noted: noted,
+                                   copies: copies, standing: standing)
         }
     }
 
@@ -116,9 +152,12 @@ extension Document {
         }
         let holdsText = _opLogMirror.contains { $0.orderRule != nil }
             && _opLogMirror.lazy.filter { $0.kind == .bootstrap }.dropFirst().allSatisfy(\.changes.isEmpty)
+        let copies = Set((state.unmatchedCopies + state.guessedCopies).map(\.paragraphId))
         return MaughamNoteMemo(notes: notes, replacedRaw: raw,
                                held: holdsText ? state.paragraphs : nil,
-                               noted: state.paragraphsHoldingReplacedVersions)
+                               noted: state.paragraphsHoldingReplacedVersions.union(state.guessCrossings)
+                                   .union(state.absorbedVersions.flatMap { [$0.survivor, $0.absorbed] }),
+                               copies: copies, standing: copies.union(state.guessPairs))
     }
 
     #if DEBUG
@@ -144,7 +183,8 @@ extension Document {
         Self.keptNoteMemoChecksForTesting += 1
         if !kept.noted.isEmpty { Self.keptNoteMemoChecksHoldingRecordsForTesting += 1 }
         let cold = coldNoteMemo()
-        if cold.notes != kept.notes || cold.held != kept.held || cold.noted != kept.noted {
+        if cold.notes != kept.notes || cold.held != kept.held || cold.noted != kept.noted
+            || cold.copies != kept.copies || cold.standing != kept.standing {
             Self.keptNoteMemoMismatchesForTesting.append(
                 "\(docId) after \(op.opId): kept \(kept.notes.count) notes, cold \(cold.notes.count); "
                 + "held agrees: \(cold.held == kept.held)")

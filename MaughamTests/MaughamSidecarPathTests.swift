@@ -169,4 +169,15 @@ final class MaughamSidecarPathTests: XCTestCase {
             .researchNote(relativePath: ".maugham/research-notes/res-1a2b3c4d.json")
         )
     }
+
+    /// A render's companion (recorded, not guessed, plan 1 Task 9) has a
+    /// case of its own, so it is never mistaken for an unknown sidecar.
+    func testClassifies_renderIds() throws {
+        let url = try RenderIds.fileURL(
+            projectRoot: projectURL, docId: "d_01ABC", device: DeviceSlug.make(from: "mac-a"))
+        XCTAssertEqual(
+            MaughamSidecarPath.classify(url: url, projectURL: projectURL),
+            .renderIds(relativePath: ".maugham/render-ids/\(url.lastPathComponent)")
+        )
+    }
 }

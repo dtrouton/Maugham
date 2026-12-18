@@ -100,8 +100,105 @@ extension Document {
         // returns a non-nil marker restoreOp, and its undo has real work (it
         // reverses the task window below). `preTip` nil only on an empty log
         // (never here).
-        guard let originalRestoreOp = result.restoreOp, let preTip else { return result }
+        guard result.restoreOp != nil, let preTip else { return result }
+        registerRestoreUndo(
+            result: result, preTip: preTip, preParagraphs: preParagraphs,
+            acceptResponses: acceptResponses, undoManager: undoManager,
+            actionName: "Restore from History",
+            redo: { doc, undoManager in
+                // Re-arm through the forward path, forwarding the LIVE manager
+                // so ⌘Z/⇧⌘Z cycles indefinitely (never nil — the T3 dead-cycle
+                // regression). A fresh restore, never a replay.
+                do {
+                    _ = try await doc.restoreToOpUndoable(
+                        opId: targetOpId, undoManager: undoManager)
+                } catch is PostureRefusal {
+                    doc.declineUndo(.restoreNotPermitted)
+                } catch {
+                    documentLog.error("restoreToOpUndoable redo failed: \(error.localizedDescription, privacy: .public)")
+                }
+            })
+        return result
+    }
 
+    /// **A checkpoint revert as one ⌘Z action** (#163): `revertToCheckpoint`
+    /// with the rewind's undo (`registerRestoreUndo`): ⌘Z puts the chapter
+    /// back as it was before the revert — words, order and which paragraphs
+    /// are in it, through a compensating restore to the pre-revert tip — and
+    /// answers the notes the revert answered; ⇧⌘Z reverts again from
+    /// scratch. The same choreography as `restoreToOpUndoable`: the door
+    /// first, then the flush, the stack clear, the revert and the
+    /// registration, contiguous. `undoManager` nil (a closed piece, loaded
+    /// for the revert and closed after it) registers nothing.
+    ///
+    /// **Lifecycle of the registered step** (the one short-lived state this
+    /// adds): created here, once the revert's line has landed; ended by its
+    /// ⌘Z (which registers the ⇧⌘Z), by the stack's next clear (another
+    /// restore, an accept's apply) or by the window closing. A merge, a flush
+    /// or `applyExternalText` meanwhile leaves it registered, and its ⌘Z then
+    /// declines when the text is no longer what the revert left (the
+    /// fire-time guard in `registerRestoreUndo`, said to the writer). A crash
+    /// loses it with the stack; the revert itself is already in the log.
+    @discardableResult
+    public func revertToCheckpointUndoable(
+        pointer: String, checkpointId: String, undoManager: UndoManager?
+    ) async throws -> RewindRestoreResult {
+        // Every door before the stack is touched (review M1): writability,
+        // the restore door, and the refusal of an empty moment — a revert
+        // that will not happen costs the stack nothing.
+        try requireWritable("revertToCheckpointUndoable")
+        try requireRestorePermitted()
+        try await flushBurstNow()
+        let preTip = currentFoldBasis
+        let preParagraphs = paragraphs
+        var acceptResponses: [String: String?] = [:]
+        for op in _opLogMirror where op.kind == .claudeAccept {
+            if let src = op.provenance?.sourceAnnotationId {
+                acceptResponses[src] = op.provenance?.userResponse
+            }
+        }
+        let now = Deriver.deriveWithSequenceFallback(ops: _opLogMirror)
+        let then = Deriver.deriveWithSequenceFallback(ops: _opLogMirror.filter { $0.opId <= pointer })
+        if Self.refusesAsEmpty(act: .checkpointRevert(checkpointId), current: now, target: then) {
+            throw RevertRefused()
+        }
+        let wouldChange = !Restore.RevertCounts(from: now, to: then).isZero
+        // RULING-37: a revert that changes nothing costs the stack nothing.
+        if wouldChange, let um = undoManager, !um.isUndoing, !um.isRedoing {
+            um.removeAllActions()
+        }
+        // The editor's flag-preserved buffer replace keeps the registration.
+        if wouldChange, undoManager != nil { _undoCoherentApplyPending = true }
+        let result = try await revertToCheckpoint(pointer: pointer, checkpointId: checkpointId)
+        guard result.restoreOp != nil, let preTip else { return result }
+        registerRestoreUndo(
+            result: result, preTip: preTip, preParagraphs: preParagraphs,
+            acceptResponses: acceptResponses, undoManager: undoManager,
+            actionName: "Revert to Checkpoint",
+            redo: { doc, undoManager in
+                do {
+                    _ = try await doc.revertToCheckpointUndoable(
+                        pointer: pointer, checkpointId: checkpointId, undoManager: undoManager)
+                } catch is PostureRefusal {
+                    doc.declineUndo(.restoreNotPermitted)
+                } catch {
+                    documentLog.error("revertToCheckpointUndoable redo failed: \(error.localizedDescription, privacy: .public)")
+                }
+            })
+        return result
+    }
+
+    /// **The undo of a restore** — a rewind's (`restoreToOpUndoable`) and a
+    /// checkpoint revert's (`revertToCheckpointUndoable`): one grouped ⌘Z
+    /// that restores forward to `preTip` (stamped `.undoRewind`) and answers
+    /// each note the restore answered, from `result`; `redo` re-runs the
+    /// forward act from scratch.
+    private func registerRestoreUndo(
+        result: RewindRestoreResult, preTip: String, preParagraphs: [String: String],
+        acceptResponses: [String: String?], undoManager: UndoManager?, actionName: String,
+        redo: @escaping @MainActor (Document, UndoManager?) async -> Void
+    ) {
+        guard let originalRestoreOp = result.restoreOp else { return }
         // The task dimension: a `.rewind`-stamped restore whose rewound range
         // contained task ops opened a `TaskDeriver` rewind window that
         // excludes them. The compensating `.undoRewind` restore is invisible
@@ -119,6 +216,9 @@ extension Document {
 
         // — capture AFTER the restore (for the fire-time guard + the undo work) —
         let postParagraphs = paragraphs
+        // And the order (M1, plan 2a Task 6): a peer's move merged since is
+        // the document changing as surely as their words.
+        let postSequence = sequence
         let restoreChangedText = preParagraphs != postParagraphs
         // Creation ids of accepts the restore reopened (status → .open) on
         // SURVIVING paragraphs: the undo re-accepts these status-only.
@@ -141,14 +241,14 @@ extension Document {
         let strandedArchived = Set(result.strandedArchivedAnnotationIds)
 
         OpUndoRegistrar.register(
-            undoManager, actionName: "Restore from History", target: self,
+            undoManager, actionName: actionName, target: self,
             workTaskSink: { [weak self] in self?._lastUndoWorkTask = $0 },
             undo: { doc in
                 // Fire-time guard: the live text must still equal the
                 // post-restore state. Native typing actions above us already
                 // unwound; anything else — a cross-device merge — means decline
                 // (History Rewind is the tool for that tangle), never clobber.
-                guard doc.paragraphs == postParagraphs else {
+                guard doc.paragraphs == postParagraphs, doc.sequence == postSequence else {
                     // RULING-7 / M4-RW-026. The decline is correct and stays;
                     // what was wrong is that only the log heard it, while the
                     // writer pressed ⌘Z on a menu item reading "Undo Restore
@@ -282,19 +382,8 @@ extension Document {
                 }
             },
             redo: { [weak undoManager] doc in
-                // Re-arm through the forward path, forwarding the LIVE manager
-                // so ⌘Z/⇧⌘Z cycles indefinitely (never nil — the T3 dead-cycle
-                // regression). A fresh restore, never a replay.
-                do {
-                    _ = try await doc.restoreToOpUndoable(
-                        opId: targetOpId, undoManager: undoManager)
-                } catch is PostureRefusal {
-                    doc.declineUndo(.restoreNotPermitted)
-                } catch {
-                    documentLog.error("restoreToOpUndoable redo failed: \(error.localizedDescription, privacy: .public)")
-                }
+                await redo(doc, undoManager)
             })
-        return result
     }
 
     /// Append the `.rewind`-flavored task marker that CLOSES the task-rewind

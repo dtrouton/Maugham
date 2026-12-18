@@ -387,6 +387,23 @@ final class ResolveMaughamNotesTests: XCTestCase {
                        "the line stands beside Keep This, so not where Keep This is not offered")
     }
 
+    /// Close-out piece B: a note whose paragraph the writer deleted says so
+    /// in that place, beside Keep This; one whose paragraph only changed
+    /// keeps "…has changed since.".
+    func test_aDeletedParagraphsNoteSaysItWasDeleted() {
+        let verbs = MaughamNoteRowVerbs.decide(posture: .author, mayAct: true)
+        let gone = MaughamNote(
+            id: "mn-d", kind: .replacedVersion(MaughamNote.Replaced(
+                replacedText: "The other version.", standingText: "The version deleted.",
+                replacedBy: "01OPd", canUseTheOther: false, paragraphDeleted: true)),
+            paragraphId: "aa11", createdAt: t, status: .open, answeredAt: nil)
+        XCTAssertEqual(verbs.otherVersion(for: gone), .changedSince, "Keep This only")
+        XCTAssertEqual(MaughamNoteRow.sinceLine(for: gone), "This paragraph was deleted since.")
+        XCTAssertEqual(MaughamNoteRow.sinceLine(for: gone), MaughamNotes.deletedSinceLine, "one spelling, Core's")
+        XCTAssertEqual(MaughamNoteRow.sinceLine(for: maugham("mn-a", canUseTheOther: false).note),
+                       MaughamNotes.changedSinceLine)
+    }
+
     /// Task A fix round 1 (M1): once Use The Other is offered again, a
     /// "changed since" refusal is no longer true and goes; another refusal,
     /// or one made while a press runs, stays.

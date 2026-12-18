@@ -577,6 +577,50 @@ final class AnnotationWriterTests: XCTestCase {
         }
     }
 
+    /// C1 (recorded, not guessed, plan 2a Task 2, fix round 1): a
+    /// whole-paragraph suggestion left on a paragraph since joined into
+    /// another is refused by the Mac's Core rule, in its sentence; a span
+    /// found once in the survivor is spliced there alone.
+    func test_makeAccept_onAJoinedParagraph_refusesAWholeParagraphSuggestion() throws {
+        let mint = Op(opId: "01AJ1MINT", docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+                      device: "mac", session: "s", kind: .bootstrap,
+                      changes: [Op.ParagraphChange(paragraphId: "pppp", prior: nil, next: "It was late."),
+                                Op.ParagraphChange(paragraphId: "qqqq", prior: nil, next: "Rain.")],
+                      sequence: ["pppp", "qqqq"], orderRule: Op.currentOrderRule, created: ["pppp", "qqqq"])
+        func suggestion(_ bare: String, span: SpanAnchor?) -> Op {
+            Op(opId: "01AJ2NOTE", docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+               device: "mac", session: "s", kind: .claudeSuggestion,
+               changes: [Op.ParagraphChange(paragraphId: "qqqq", prior: "Rain.", next: bare)],
+               provenance: Op.Provenance(sessionId: "s", annotationBody: "b", spanQuote: span?.quote,
+                                         spanPrefix: span?.prefix, spanSuffix: span?.suffix,
+                                         spanPosHint: span?.posHint))
+        }
+        let join = Op(opId: "01AJ3JOIN", docId: docId, at: Date(timeIntervalSince1970: 1_699_000_000),
+                      device: "mac", session: "s", kind: .typingBurst,
+                      changes: [Op.ParagraphChange(paragraphId: "pppp", prior: "It was late.", next: "It was late. Rain.")],
+                      sequence: ["pppp"], removed: [Op.Removal(paragraphId: "qqqq", witness: "01AJ1MINT", into: "pppp")],
+                      orderRule: Op.currentOrderRule)
+
+        let whole = [mint, suggestion("Rain fell.", span: nil), join]
+        let onSurvivor = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: whole).first)
+        XCTAssertEqual(onSurvivor.paragraphId, "pppp", "premise: the note shows on the survivor")
+        XCTAssertThrowsError(try makeWriter().makeAccept(
+            for: onSurvivor, verifyingAgainst: .init(ops: whole, amendments: .honourEverything))) { error in
+            guard case AnnotationWriter.WriteError.suggestionParagraphReshaped(_, .joined) = error else {
+                return XCTFail("expected suggestionParagraphReshaped(.joined), got \(error)")
+            }
+            XCTAssertEqual(error.localizedDescription, SuggestionSplice.reshapedSentence(.joined))
+        }
+
+        let rain = SpanAnchor(quote: "Rain", prefix: "", suffix: ".", posHint: 0)
+        let spanned = [mint, suggestion("Snow", span: rain), join]
+        let note = try XCTUnwrap(AnnotationAggregation.allAnnotations(ops: spanned).first)
+        let accept = try makeWriter().makeAccept(
+            for: note, verifyingAgainst: .init(ops: spanned, amendments: .honourEverything))
+        XCTAssertEqual(accept.changes, [Op.ParagraphChange(
+            paragraphId: "pppp", prior: "It was late. Rain.", next: "It was late. Snow.")])
+    }
+
     /// The history gate (fix round 2): a brand-new note whose surroundings
     /// already read as the replacement splices as written on the phone too.
     func test_makeAccept_aNeverAcceptedNote_whoseSurroundingsReadAsTheReplacement_splices() throws {

@@ -115,34 +115,7 @@ public enum TaskDeriver {
         //    as `.typingBurst` are not excluded here because `paragraphs` is
         //    already the post-restore text state when `Document.rebuildTasksCache`
         //    calls us (paragraph state is managed by `Deriver`, not TaskDeriver).
-        let effectiveOps: [Op]
-        if let rewindOp = ops.last(where: {
-            $0.kind == .checkpointRestore
-                && $0.provenance?.synthesisSource == .rewind
-        }),
-           let sourceId = rewindOp.provenance?.sourceCheckpoint,
-           let sourceIdx = ops.firstIndex(where: { $0.opId == sourceId }),
-           let rewindIdx = ops.firstIndex(where: { $0.opId == rewindOp.opId })
-        {
-            // Task-lifecycle op kinds that live in the rewind window and must
-            // be discarded. Non-task ops in the window are also discarded here
-            // for simplicity — `paragraphs` already reflects post-restore text.
-            let taskKinds: Set<OpKind> = [
-                .taskCreate, .taskStatusChange, .taskPriorityChange,
-                .taskParentChange, .taskBodyEdit, .taskArchive
-            ]
-            // Prefix through sourceCheckpoint + suffix after the restore op.
-            let before = Array(ops.prefix(through: sourceIdx))
-            let after   = Array(ops.dropFirst(rewindIdx + 1))
-            // From the window (sourceIdx+1 ..< rewindIdx) keep only non-task ops
-            // (there are currently none, but guard against future additions).
-            let window = ops[(sourceIdx + 1) ..< rewindIdx].filter {
-                !taskKinds.contains($0.kind)
-            }
-            effectiveOps = before + window + after
-        } else {
-            effectiveOps = ops
-        }
+        let effectiveOps = Self.effectiveOps(ops)
 
         // 1. Walk ops once. Build pane-created seeds + lifecycle overrides
         //    for synthetic-id (inline/fountain) targets.
@@ -177,6 +150,16 @@ public enum TaskDeriver {
                       let status = TaskStatus(rawValue: statusRaw) else { continue }
                 if panes[id] != nil {
                     panes[id]?.status = status
+                } else if isReturnsReopen(op) {
+                    // **A return's reopen clears, never sets** (recorded, not
+                    // guessed, plan 1 Task 8 fix round 1, I4): an inline
+                    // to-do's status is its markup's, and a status override
+                    // outranks the markup on every later derive, so a reopen
+                    // that SET a status would pin the to-do against the next
+                    // checkbox toggle (which edits only the markup). The
+                    // status it carries is the markup's at the moment, for
+                    // a build that reads it as a set.
+                    overrides[id]?.status = nil
                 } else {
                     overrides[id, default: .init()].status = status
                 }
@@ -438,6 +421,51 @@ public enum TaskDeriver {
         let createdBySession: String?
         let anchorDocId: String
         let anchorParagraphId: String?
+    }
+
+    /// **The ops a derive reads** (the rewind window, step 0): with a
+    /// `.checkpointRestore` stamped `.rewind`, the task lines between its
+    /// `sourceCheckpoint` and itself are undone (the last rewind wins). The
+    /// one answer `derive` and `Document.tasksOwedReopening` share (Task 8
+    /// fix round 2, N4).
+    static func effectiveOps(_ ops: [Op]) -> [Op] {
+        if let rewindOp = ops.last(where: {
+            $0.kind == .checkpointRestore
+                && $0.provenance?.synthesisSource == .rewind
+        }),
+           let sourceId = rewindOp.provenance?.sourceCheckpoint,
+           let sourceIdx = ops.firstIndex(where: { $0.opId == sourceId }),
+           let rewindIdx = ops.firstIndex(where: { $0.opId == rewindOp.opId })
+        {
+            // Task-lifecycle op kinds that live in the rewind window and must
+            // be discarded. Non-task ops in the window are also discarded here
+            // for simplicity — `paragraphs` already reflects post-restore text.
+            let taskKinds: Set<OpKind> = [
+                .taskCreate, .taskStatusChange, .taskPriorityChange,
+                .taskParentChange, .taskBodyEdit, .taskArchive
+            ]
+            // Prefix through sourceCheckpoint + suffix after the restore op.
+            let before = Array(ops.prefix(through: sourceIdx))
+            let after   = Array(ops.dropFirst(rewindIdx + 1))
+            // From the window (sourceIdx+1 ..< rewindIdx) keep only non-task ops
+            // (there are currently none, but guard against future additions).
+            let window = ops[(sourceIdx + 1) ..< rewindIdx].filter {
+                !taskKinds.contains($0.kind)
+            }
+            return before + window + after
+        } else {
+            return ops
+        }
+    }
+
+    /// **The reopen a returned paragraph's to-do is owed**
+    /// (`Document.tasksOwedReopening`): a status change on an inline to-do,
+    /// stamped `.paragraphDeleted` (the deletion it answers). The one
+    /// spelling the writer and this reader share.
+    static func isReturnsReopen(_ op: Op) -> Bool {
+        op.kind == .taskStatusChange
+            && op.provenance?.synthesisSource == .paragraphDeleted
+            && (op.provenance?.taskId?.hasPrefix("inline:") ?? false)
     }
 
     /// Holds lifecycle overrides keyed by synthetic (inline / fountain) id —

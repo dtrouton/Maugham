@@ -197,6 +197,9 @@ struct HistoryPane: View {
     @State private var expanded: Set<String> = []
     @State private var selectedCheckpoint: Checkpoint?
     @State private var showingRestorePicker: Bool = false
+    /// The window's: a checkpoint revert of an open document registers its
+    /// ⌘Z here, as History's rewind does (`RewindModifier`).
+    @Environment(\.undoManager) private var undoManager
     /// Hosting window for the ADR 0021 project scope + closed-window liveness
     /// guard on `.maughamCheckpointAdded`.
     @State private var window: NSWindow?
@@ -294,6 +297,7 @@ struct HistoryPane: View {
                     session: session,
                     docPaths: docPaths,
                     documentStore: documentStore,
+                    undoManager: undoManager,
                     onComplete: {
                         showingRestorePicker = false
                         Task { await verbs.reload() }
@@ -318,6 +322,8 @@ struct HistoryPane: View {
                     postureNow: { [weak store = documentStore, docId = activeDocId] in
                         store?.posture(forDocId: docId)
                     },
+                    // The window's, so ⌘Z takes a Restore out (plan 1 Task 8).
+                    undoManager: undoManager,
                     onDismiss: { showingRecoveredHistorySheet = false })
             }
         }

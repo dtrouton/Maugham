@@ -163,7 +163,7 @@ enum AnnotationLoading {
         _ judged: JudgedOps, docId: String
     ) -> (annotations: [Annotation], notes: [MaughamNote]) {
         let state = Deriver.deriveWithSequenceFallback(ops: judged.ops)
-        let annotations = allAnnotations(judged, paragraphs: state.paragraphs, aliases: state.aliases)
+        let annotations = allAnnotations(judged, paragraphs: state.paragraphs, homes: state.homes)
         let notes = MaughamNotes.derive(
             ops: judged.ops, state: state, docId: docId, amendments: judged.amendments)
         return (annotations, notes)
@@ -177,10 +177,10 @@ enum AnnotationLoading {
     /// Every annotation in a judged read, anchored against a paragraph map the
     /// caller already derived (the detail view's re-derive).
     static func allAnnotations(
-        _ judged: JudgedOps, paragraphs: [String: String], aliases: [String: String]
+        _ judged: JudgedOps, paragraphs: [String: String], homes: ParagraphHomes
     ) -> [Annotation] {
         AnnotationAggregation.allAnnotations(
-            ops: judged.ops, paragraphs: paragraphs, aliases: aliases, amendments: judged.amendments,
+            ops: judged.ops, paragraphs: paragraphs, homes: homes, amendments: judged.amendments,
             figure: AnnotationAggregation.figureState(in: judged.ops))
     }
 

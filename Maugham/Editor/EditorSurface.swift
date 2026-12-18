@@ -2,6 +2,58 @@ import SwiftUI
 import MaughamCore
 import AppKit
 
+/// **What the editor tells the identity door beside its edits** (recorded,
+/// not guessed, plan 1 Task 4): the facts a range does not carry, for
+/// `Document.noteEditIdentity`, which hands each to the door's memory.
+enum EditIdentityNote: Equatable {
+    /// The next delivery starts a new undo step in AppKit's undo manager.
+    case undoGroupBoundary
+    /// The next delivery begins a typing run: the door's burst carries on
+    /// if one runs over this text, else starts (`Memory.noteTypingResumed`).
+    case typingRunStarted
+    /// The next delivery is not typing: the run is over. The door's burst
+    /// outlives it (what was typed stays typed).
+    case typingRunEnded
+    /// The caret moved away from where the last edit left it.
+    case caretLeft
+    /// An edit this view committed but cannot describe (a drag from this
+    /// view dropped in it): the delivery must fall back.
+    case unreportableEdit
+    /// Edits were reported that no delivery will carry (the buffer was
+    /// replaced, or the view went, mid-composition).
+    case undeliveredEditsAbandoned
+}
+
+/// **Which editor view a report to the identity door comes from**: one per
+/// `EditorCoordinator`, for as long as it lives, never reused. The door keeps
+/// undo, redo, burst and held-line memory for one view's stack only, and
+/// forgets it when another view reports (`Document.noteEditIdentity`); a
+/// cut marker may cross views, an undo record may not.
+struct EditIdentityReporter: Equatable {
+    private let id = UUID()
+}
+
+/// **The act a paste, cut or drop gives the edits it makes** (the text
+/// view sets it around AppKit's call: `EditorCoordinator.reportingEdits`).
+enum EditActInFlight: Equatable {
+    /// A paste, and the cut marker its pasteboard carried, if any.
+    case paste(token: String?)
+    /// A cut, under the one-use marker it writes beside its text.
+    case cut(token: String)
+    /// A drop whose source is a view of the same document (this one, or
+    /// another window's): a move AppKit makes as edits whose source range
+    /// no delegate call carries.
+    case unreportable
+}
+
+/// The pasteboard type a cut writes its one-use marker under, beside the
+/// text (`MaughamTextView.cut(to:)`): a random token, never words. A paste
+/// that finds one hands it to the door, whose memory knows which
+/// paragraphs that cut took; from another app, or a copy, there is none.
+enum CutMarker {
+    static let pasteboardType = NSPasteboard.PasteboardType(BuildVariant.cutMarkerPasteboardType)
+}
+
 /// SwiftUI host for an NSTextView-backed editor surface, driven by a
 /// WritingMode (ProseMode in 1b).
 /// Concern-grouped packaging of every `EditorSurface` input EXCEPT the `text`
@@ -35,6 +87,23 @@ struct EditorSurfaceConfiguration {
         /// new text. Delivers the post-edit caret position so the host can
         /// thread it into Document's V2 task-anchor alignment.
         var onPostEditCursor: ((Int) -> Void)? = nil
+        /// The identity door (recorded, not guessed): every edit the view
+        /// committed, and the facts beside them, for the document's next
+        /// delivery (`EditorCoordinator.onCommittedEdit`). The manuscript
+        /// editor (`EditorHost`) and the statement editor
+        /// (`StatementEditorHost`, whose essay is a verbatim prefix of its
+        /// document's text, so its offsets are the document's) wire them.
+        /// Each comes with the reporting view (`EditIdentityReporter`).
+        var onCommittedEdit: ((CommittedEdit, EditIdentityReporter) -> Void)? = nil
+        var onEditIdentityNote: ((EditIdentityNote, EditIdentityReporter) -> Void)? = nil
+        /// The document those reports go to, so a drag between two views of
+        /// it is known for the move it is (`MaughamTextView
+        /// .performDragOperation`). Nil where the door is not wired.
+        var editIdentityDocument: ObjectIdentifier? = nil
+        /// The same, asked at each drop, for a surface whose document binds
+        /// and rebinds under a mounted view (the statement editor); wins over
+        /// `editIdentityDocument` where set.
+        var editIdentityDocumentAtTheCall: (() -> ObjectIdentifier?)? = nil
         /// Fired when the cursor's screenplay element changes (or after retokenize).
         /// Delivers a gutter abbreviation ("CHAR", "SCENE", "DLG", etc.) or nil
         /// in prose mode. Omit at call sites that don't need element tracking.
@@ -289,6 +358,10 @@ struct EditorSurface: NSViewRepresentable {
         coordinator.initialCursorLocation = cb.initialCursorLocation
         coordinator.onCursorChanged = cb.onCursorChanged
         coordinator.onPostEditCursor = cb.onPostEditCursor
+        coordinator.onCommittedEdit = cb.onCommittedEdit
+        coordinator.onEditIdentityNote = cb.onEditIdentityNote
+        coordinator.editIdentityDocument = cb.editIdentityDocument
+        coordinator.editIdentityDocumentAtTheCall = cb.editIdentityDocumentAtTheCall
         coordinator.onElementChanged = cb.onElementChanged
         coordinator.onMetricsChanged = cb.onMetricsChanged
         coordinator.wikiLinkResolverForClick = pp.wikiLinkClickResolver
@@ -1051,7 +1124,70 @@ final class MaughamTextView: NSTextView {
     func paste(from pasteboard: NSPasteboard, sender: Any? = nil) {
         // A paste is never typing: a pasted `@` opens no completion list.
         guard let coordinator else { return pasteAsTyped(from: pasteboard, sender) }
-        coordinator.asNotTyping { pasteAsTyped(from: pasteboard, sender) }
+        // Its edits are a paste to the identity door, carrying the cut
+        // marker the board holds (one this editor's cut wrote), if any.
+        let marker = pasteboard.string(forType: CutMarker.pasteboardType)
+        coordinator.reportingEdits(as: .paste(token: marker)) {
+            coordinator.asNotTyping { pasteAsTyped(from: pasteboard, sender) }
+        }
+    }
+
+    /// Paste and Match Style, and its rich sibling: a paste to the door too.
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard let coordinator else { return super.pasteAsPlainText(sender) }
+        let marker = NSPasteboard.general.string(forType: CutMarker.pasteboardType)
+        coordinator.reportingEdits(as: .paste(token: marker)) {
+            coordinator.asNotTyping { super.pasteAsPlainText(sender) }
+        }
+    }
+
+    override func pasteAsRichText(_ sender: Any?) {
+        guard let coordinator else { return super.pasteAsRichText(sender) }
+        let marker = NSPasteboard.general.string(forType: CutMarker.pasteboardType)
+        coordinator.reportingEdits(as: .paste(token: marker)) {
+            coordinator.asNotTyping { super.pasteAsRichText(sender) }
+        }
+    }
+
+    /// **A cut writes a one-use marker beside its text** (recorded, not
+    /// guessed): a random token under `CutMarker.pasteboardType`, written
+    /// only when the cut's deletion was committed (a refused one leaves the
+    /// copy plain), and its deletion is reported as `.cut(token:)`, so the
+    /// door remembers which paragraphs that token took and the paste that
+    /// brings it back moves them. ⌘X is this with `.general`; a test passes
+    /// its own pasteboard (tripwire 60). A surface the door does not hear
+    /// (no host wired it) cuts as AppKit does, with no marker.
+    ///
+    /// The token's life: written here; it stays on the board until the board
+    /// is next written (a copy anywhere replaces it); every paste of that
+    /// board carries it; the door honours it once (a second paste is a copy)
+    /// and forgets it whenever its memory starts again (`applyExternalText`'s
+    /// page, a merge, a fallback, a load).
+    override func cut(_ sender: Any?) {
+        cut(to: .general, sender: sender)
+    }
+
+    func cut(to pasteboard: NSPasteboard, sender: Any? = nil) {
+        guard let coordinator, coordinator.onCommittedEdit != nil else {
+            return cutAsAppKitDoes(to: pasteboard, sender)
+        }
+        let token = UUID().uuidString
+        let committed = coordinator.reportingEdits(as: .cut(token: token)) {
+            cutAsAppKitDoes(to: pasteboard, sender)
+        }
+        guard committed else { return }
+        pasteboard.addTypes([CutMarker.pasteboardType], owner: nil)
+        pasteboard.setString(token, forType: CutMarker.pasteboardType)
+    }
+
+    /// AppKit's cut onto the general pasteboard; onto any other, what it
+    /// does there: the selection written as a copy writes it, then deleted.
+    private func cutAsAppKitDoes(to pasteboard: NSPasteboard, _ sender: Any?) {
+        if pasteboard === NSPasteboard.general { return super.cut(sender) }
+        let types = writablePasteboardTypes
+        pasteboard.declareTypes(types, owner: nil)
+        guard writeSelection(to: pasteboard, types: types) else { return }
+        delete(sender)
     }
 
     private func pasteAsTyped(from pasteboard: NSPasteboard, _ sender: Any?) {
@@ -1126,8 +1262,73 @@ final class MaughamTextView: NSTextView {
         case .notOurs?, nil:
             // A drop is never typing: a dropped `@` opens no completion list.
             guard let coordinator else { return super.performDragOperation(sender) }
-            return coordinator.asNotTyping { super.performDragOperation(sender) }
+            // To the identity door a drop from elsewhere (another document,
+            // another app), or a copy-only drag, is a paste (a copy); a drag
+            // that may move from a view of this same document (this one, or
+            // another window's) is a move whose source range no delegate call
+            // carries, so both its halves fall back, never guessed: the
+            // source view's deletion at its session's end too.
+            let source = sender.draggingSource as? MaughamTextView
+            let fromThisDocument = source === self || (source?.coordinator?.editIdentityDocument).map {
+                $0 == coordinator.editIdentityDocument
+            } == true
+            let movesWithinThisDocument = fromThisDocument
+                && sender.draggingSourceOperationMask.contains(.move)
+            var performed = false
+            coordinator.reportingEdits(as: movesWithinThisDocument ? .unreportable : .paste(token: nil)) {
+                performed = coordinator.asNotTyping { super.performDragOperation(sender) }
+            }
+            if movesWithinThisDocument && performed { source?.moveDroppedInThisDocumentAwaitingSessionEnd = true }
+            return performed
         }
+    }
+
+    /// **A move from this view, dropped in a view of the same document,
+    /// awaits its session's end** (recorded, not guessed): AppKit inserts
+    /// the dropped text at the drop
+    /// (`performDragOperation`) and deletes the dragged source only when the
+    /// session ends — `-[NSTextView draggingSession:endedAtPoint:operation:]`
+    /// enumerates the dragged ranges (kept current across the drop by
+    /// `_fixDragAndDropCharRangesForChangeInRanges:`) and deletes each with
+    /// `_NSDoUserDeleteForCharRange`, a user delete through the delegate,
+    /// synchronously (read from AppKit's disassembly on macOS 27.2; the test
+    /// host has no drag session to observe it). That deletion is the
+    /// move's source half, which no delegate call can tie to the drop, so it
+    /// is unreportable too and falls back rather than deleting the moved
+    /// paragraph's id exactly.
+    /// - Created: by a drop from this view, that may move, that AppKit
+    ///   performed, in this view or in another window's view of the same
+    ///   document (`EditingCallbacks.editIdentityDocument`), which arms it
+    ///   here, on the source.
+    /// - Ended: by the session's end, whatever its operation (a cancelled
+    ///   drag, or one dropped in another document or app, which then deletes
+    ///   the source as the paragraph leaving this page: reported exactly,
+    ///   never armed).
+    ///   Read nowhere else, so a later ordinary edit never sees it; the view
+    ///   goes with its document's mount. A merge, a flush or a crash do not
+    ///   touch it.
+    fileprivate(set) var moveDroppedInThisDocumentAwaitingSessionEnd = false
+
+    /// AppKit's end of a drag session this view started (see
+    /// `moveDroppedInThisDocumentAwaitingSessionEnd`).
+    override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                                  operation: NSDragOperation) {
+        draggingSessionEnded(operation: operation) {
+            super.draggingSession(session, endedAt: screenPoint, operation: operation)
+        }
+    }
+
+    /// The session's end, around AppKit's work (`appKit`): under a move
+    /// dropped in a view of this document, the edits it makes are
+    /// unreportable; otherwise (dropped in another document or app: the
+    /// source leaving this page) they are reported as the deletions they
+    /// are. Disarms whatever the operation.
+    func draggingSessionEnded(operation: NSDragOperation, appKit: () -> Void) {
+        let droppedHere = moveDroppedInThisDocumentAwaitingSessionEnd
+        moveDroppedInThisDocumentAwaitingSessionEnd = false
+        guard let coordinator else { return appKit() }
+        guard droppedHere else { return coordinator.asNotTyping { appKit() } }
+        coordinator.reportingEdits(as: .unreportable) { coordinator.asNotTyping { appKit() } }
     }
 
     /// Grows the frame to hold a trailing figure's room when it falls short

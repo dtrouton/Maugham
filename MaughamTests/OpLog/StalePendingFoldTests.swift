@@ -26,8 +26,7 @@ final class StalePendingFoldTests: XCTestCase {
             ids = doc.sequence
             await doc.close()
         }
-        let basis = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
         // This device's burst: Alpha becomes "new", AFTER the basis.
         do {
             let doc = try await Document.load(
@@ -43,7 +42,7 @@ final class StalePendingFoldTests: XCTestCase {
         // `BurstFlushConcurrentEditTests.test_aCrashInsideTheAppendRecoversTextNewerThanTheBurst`.)
         let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
         pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha new.")
-        pb.setSequence(ids, basis: basis)
+        pb.setSequence(ids, stampedFrom: stamp)
         try await pb.flushToDisk()
 
         let reopened = try await Document.load(
@@ -68,8 +67,7 @@ final class StalePendingFoldTests: XCTestCase {
             ids = doc.sequence
             await doc.close()
         }
-        let basis = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
         do {
             let doc = try await Document.load(
                 url: url, device: "m", session: "s2", presenter: nil)
@@ -79,7 +77,7 @@ final class StalePendingFoldTests: XCTestCase {
         }
         let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
         pb.recordChange(paragraphId: ids[1], prior: "Bravo.", next: "Bravo crashed.")
-        pb.setSequence(ids, basis: basis)
+        pb.setSequence(ids, stampedFrom: stamp)
         try await pb.flushToDisk()
 
         let reopened = try await Document.load(
@@ -106,8 +104,7 @@ final class StalePendingFoldTests: XCTestCase {
             ids = doc.sequence
             await doc.close()
         }
-        let basis = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
         let beforeTheBurst = Date()
         do {
             let doc = try await Document.load(
@@ -118,7 +115,7 @@ final class StalePendingFoldTests: XCTestCase {
         }
         let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
         pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha new")
-        pb.setSequence(ids, basis: basis)
+        pb.setSequence(ids, stampedFrom: stamp)
         try await pb.flushToDisk(writtenAt: beforeTheBurst.addingTimeInterval(-1))
 
         let reopened = try await Document.load(
@@ -194,8 +191,7 @@ final class StalePendingFoldTests: XCTestCase {
             if let before { try await before(doc, ids[0]) }
             await doc.close()
         }
-        let basis = try await OpLogStore(projectURL: project)
-            .load(docId: docId).map(\.opId).max()!
+        let stamp = try await PendingBuffer.Stamp.takenIn(project: project, docId: docId)
         let typedAt = Date().addingTimeInterval(-1)
         // The writer's own note on P, minted after the autosave wrote the file.
         do {
@@ -206,7 +202,7 @@ final class StalePendingFoldTests: XCTestCase {
         }
         let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
         pb.recordChange(paragraphId: ids[0], prior: "Alpha.", next: "Alpha typed.")
-        pb.setSequence(ids, basis: basis)
+        pb.setSequence(ids, stampedFrom: stamp)
         try await pb.flushToDisk(writtenAt: typedAt)
 
         let reopened = try await Document.load(

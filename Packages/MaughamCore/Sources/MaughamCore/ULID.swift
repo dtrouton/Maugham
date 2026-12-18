@@ -122,6 +122,13 @@ public enum ULID {
         return lastMillis
     }
 
+    /// Whether `id` has a ULID's shape: 26 characters of the alphabet. An
+    /// opId read from a file another device wrote (a companion's witness) is
+    /// asked this before it is believed.
+    public static func isWellFormed(_ id: String) -> Bool {
+        id.count == 26 && id.allSatisfy { alphabetIndex[$0] != nil }
+    }
+
     public static func timestampMillis(of ulid: String) -> UInt64? {
         guard ulid.count == 26 else { return nil }
         let prefix = String(ulid.prefix(10))

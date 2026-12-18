@@ -129,6 +129,71 @@ final class MaughamNoteAnswerTests: XCTestCase {
         }
     }
 
+    // MARK: - A deleted paragraph's note (close-out piece B)
+
+    /// The owner's ruling, 2026-12-17: B changes "Beta." to "Beta, B." and
+    /// saves; A, not having seen it, types in Beta (its version replaces
+    /// B's) and then deletes Beta, saving after each, or once for both.
+    /// Beta stays deleted, and B's words are never gone untold: on both Macs
+    /// and cold they stand on the page or in an open note, and where a note
+    /// holds them it is a replaced version on Beta's id, Keep This only,
+    /// saying the paragraph was deleted; Keep This settles it on both Macs
+    /// and it stays settled. The net records nothing.
+    func test_aNoteOutlivesItsParagraphsDeletion() async throws {
+        for twoSaves in [true, false] {
+            let rig = try await SyncRig.book("Alpha.\n\nBeta.", prefix: "DeletedNote-\(twoSaves)")
+            self.rig = rig
+            let (a, b) = (rig.macs[0], rig.macs[1])
+            let beta = a.page().map(\.id)[1]
+            b.type("Beta.", "Beta, B.")
+            try await b.flush()
+            a.type("Beta.", "Beta, A.")
+            if twoSaves { try await a.flush() }
+            a.type("\n\nBeta, A.", "")
+            try await a.flush()
+            try await rig.settle()
+
+            var told: MaughamNote?
+            for mac in [a, b] {
+                let tag = "\(mac.device), two saves \(twoSaves)"
+                let log = try await OpLogStore(projectURL: mac.dir).load(docId: mac.doc.docId)
+                let cold = MaughamNotes.derive(ops: log, state: Deriver.deriveWithSequenceFallback(ops: log),
+                                               docId: mac.doc.docId)
+                XCTAssertEqual(mac.losses, [], "\(tag): the net records nothing")
+                let page = mac.page().map(\.text)
+                if page.contains("Beta, B.") { continue }
+                XCTAssertEqual(page, ["Alpha."], "\(tag): Beta stays deleted")
+                for (place, notes) in [("open", mac.doc.maughamNotes()), ("cold", cold)] {
+                    let held = notes.filter { $0.status == .open && $0.replacedText == "Beta, B." }
+                    XCTAssertEqual(held.count, 1, "\(tag), \(place): B's words told: \(notes)")
+                    guard let note = held.first, case .replacedVersion(let facts) = note.kind else { continue }
+                    XCTAssertEqual(note.paragraphId, beta, "\(tag), \(place)")
+                    XCTAssertFalse(facts.canUseTheOther, "\(tag), \(place)")
+                    XCTAssertTrue(facts.paragraphDeleted, "\(tag), \(place)")
+                    XCTAssertEqual(MaughamNoteRow.sinceLine(for: note), MaughamNotes.deletedSinceLine, "\(tag), \(place)")
+                    told = note
+                }
+            }
+            if twoSaves { XCTAssertNotNil(told, "premise: the review's case is the note, not the page") }
+            if let told {
+                await assertThrows(.pageMovedOn) { try await a.doc.useTheOther(noteId: told.id, undoManager: nil) }
+                try await a.doc.keepThis(noteId: told.id, undoManager: nil)
+                try await rig.settle()
+                b.type("Alpha.", "Alpha, later.")
+                try await b.flush()
+                try await rig.settle()
+                for mac in [a, b] {
+                    XCTAssertEqual(mac.doc.maughamNotes().filter { $0.id == told.id }.map(\.status), [.settled],
+                                   "\(mac.device), two saves \(twoSaves): kept, and stays kept")
+                    XCTAssertEqual(mac.page().map(\.text), ["Alpha, later."], mac.device)
+                    XCTAssertEqual(mac.losses, [], mac.device)
+                }
+            }
+            await rig.closeAll()
+            self.rig = nil
+        }
+    }
+
     // MARK: - Keep This
 
     func test_keepThisSettlesItEverywhere() async throws {

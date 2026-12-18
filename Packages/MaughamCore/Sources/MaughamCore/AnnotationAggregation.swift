@@ -27,7 +27,7 @@ public enum AnnotationAggregation {
     ) -> [Annotation] {
         let state = Deriver.derive(ops: ops)
         return allAnnotations(
-            ops: ops, paragraphs: state.paragraphs, aliases: state.aliases,
+            ops: ops, paragraphs: state.paragraphs, homes: state.homes,
             amendments: amendments, figure: figureState(in: ops))
     }
 
@@ -45,17 +45,18 @@ public enum AnnotationAggregation {
     /// table, and an accept its fold did not apply is not the note's
     /// lifecycle line (`FigureState.didNotApply`).
     ///
-    /// `aliases` is the same derive's `DerivedState.aliases`, required so no
+    /// `homes` is the same derive's `DerivedState.homes`, required so no
     /// caller forgets it (plan 5 Task 5): a note on a re-minted copy is read
-    /// on the original the copy aliases onto. A figure's stream has none.
+    /// on the original the copy aliases onto, one on a joined paragraph on
+    /// its survivor. A figure's stream has none (`.none`).
     public static func allAnnotations(
-        ops: [Op], paragraphs: [String: String], aliases: [String: String],
+        ops: [Op], paragraphs: [String: String], homes: ParagraphHomes,
         amendments: AnnotationAmendments = .honourEverything,
         figure: FigureState? = nil
     ) -> [Annotation] {
         AnnotationDeriver.derive(
             ops: ops, paragraphs: paragraphs, amendments: amendments,
-            figure: figure, aliases: aliases)
+            figure: figure, homes: homes)
     }
 
     /// **The figure state a stream's figure ops fold to** (report plan 9c-1;

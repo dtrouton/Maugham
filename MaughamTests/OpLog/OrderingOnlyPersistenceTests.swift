@@ -98,7 +98,7 @@ final class OrderingOnlyPersistenceTests: XCTestCase {
             let newest = try await OpLogStore(projectURL: project)
                 .load(docId: docId).map(\.opId).max()
             let pb = PendingBuffer(projectURL: project, docId: docId, device: "m")
-            pb.setSequence([ids[0], ids[2]], basis: newest)
+            pb.setSequence([ids[0], ids[2]], stampedFrom: try await .takenIn(project: project, docId: docId))
             try await pb.flushToDisk()
         }
 

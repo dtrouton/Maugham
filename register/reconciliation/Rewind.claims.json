@@ -565,12 +565,12 @@
  },
  {
   "claim_id": "M4-RW-039",
-  "scope": "PartialRestorePicker.restore / revertNotes (History's Revert here…, manuscript text)",
+  "scope": "PartialRestorePicker.revert / revertNotes / revertPreview → Document.revertToCheckpoint (History's Revert here…, manuscript text)",
   "kind": "POSTCONDITION",
-  "statement": "a checkpoint revert answers the accepted suggestions it takes back, and the reverted ones it puts back: each note `RewindImpact.strandedAccepts(_:revertedBy:)` names — the full rewind's list past the checkpoint's pointer, kept to the paragraphs the restore op writes — is reopened by a changes-free `.claudeAcceptRevert` stamped with the checkpoint id, appended right after the restore op and only when that op landed. Each note `RewindImpact.returningAccepts` names on a paragraph the restore op writes (accepted at the checkpoint, reverted since, M4-RW-040 / M4-RW-041) is returned to accepted by a changes-free `.claudeAccept` carrying the accept's reply, stamped and appended the same way. A revert never removes a paragraph, so a stranded accept is always reopened, never archived; an accept on a paragraph the revert does not write keeps its text and stays accepted, and a Stet, reject, archive or reopen over the accept stands (the deriver's honoured-lifecycle rule). Both halves of RULING-28 come from one plan per document (`PartialRestorePicker.RevertPlan`): the sheet's confirm line ('N accepted suggestion(s) will be reopened on A, B.', 'N suggestion(s) will be restored to accepted on A.') before Revert and the sheet's result ('Reopened N accepted suggestion(s) on A, B.', 'Restored N suggestion(s) to accepted on A.') after; a deleted (withdrawn) note still gets its revert in the log but is neither promised nor reported. Both halves ask one door (`splitByTheDoor`'s settled posture), so the promise and the act cannot count different documents. What does not land is NAMED, never only logged (RULING-52): a restore op that will not write says 'Not restored: A (why).' and reopens nothing; a reopen that will not write says 'Couldn't reopen N accepted suggestion(s) on A — still marked accepted.'; a re-accept that will not write says 'Couldn't restore N suggestion(s) to accepted on A — still open.'; either keeps the sheet up. The reopen and re-accept lines are built by `Restore.travelStatusLines` and their append is a counted writer site (`manuscriptWriterCallSites`). An open document sees both text and status through the presenter re-read (`DocumentStore.reReadAfterExternalChange`). The revert's `.md` is rendered only after the restore op lands — a restore op that will not write renders nothing — from the log plus the restore op (so paragraphs made since the checkpoint stay), derived as `Document.load` derives it (`deriveWithSequenceFallback`), with anchors stripped (ADR 0019). Not registered for ⌘Z, as no checkpoint revert is (plan 6c ruling Q-2). Before #128 item 2 the path did no stranded-accept handling: a revert to a checkpoint from before an accept left the note 'accepted' over text that no longer held the change, and the sheet named nothing",
+  "statement": "a checkpoint revert answers the accepted suggestions it takes back, and the reverted ones it puts back: each note `RewindImpact.strandedAccepts(_:writing:removing:)` names on a paragraph the revert writes — the full rewind's list past the checkpoint's pointer — is reopened by a changes-free `.claudeAcceptRevert` stamped with the checkpoint id, appended right after the restore op and only when that op landed. Each note `RewindImpact.returningAccepts` names on a paragraph the restore op writes (accepted at the checkpoint, reverted since, M4-RW-040 / M4-RW-041) is returned to accepted by a changes-free `.claudeAccept` carrying the accept's reply, stamped and appended the same way. Since #163 a revert removes the paragraphs written since the checkpoint, and a stranded accept on one of those is archived with it (stamped `.rewind`, a rewind's step 8); an accept on a paragraph the revert neither writes nor removes keeps its text and stays accepted, and a Stet, reject, archive or reopen over the accept stands (the deriver's honoured-lifecycle rule). Both halves of RULING-28 come from one plan per document (`PartialRestorePicker.RevertPlan`): the sheet's confirm line ('N accepted suggestion(s) will be reopened on A, B.', 'N suggestion(s) will be restored to accepted on A.') before Revert and the sheet's result ('Reopened N accepted suggestion(s) on A, B.', 'Restored N suggestion(s) to accepted on A.') after; a deleted (withdrawn) note still gets its revert in the log but is neither promised nor reported. Both halves ask one door (`splitByTheDoor`'s settled posture), so the promise and the act cannot count different documents. What does not land is NAMED, never only logged (RULING-52): a restore op that will not write says 'Not restored: A (why).' and reopens nothing; a reopen that will not write says 'Couldn't reopen N accepted suggestion(s) on A — still marked accepted.'; a re-accept that will not write says 'Couldn't restore N suggestion(s) to accepted on A — still open.'; either keeps the sheet up. The reopen and re-accept lines are built by `Restore.travelStatusLines` and appended by `Document.revertToCheckpoint` (the shared notes step, `answerTheNotesAfterRestore`), a counted writer site (`manuscriptWriterCallSites`). Since #163 the revert goes through a `Document` — the open one, or a closed piece held through `openManuscriptForWriting` and closed after — so the open document shows text and status at once, and the `.md` is that Document's own clean render; a restore op that will not write changes nothing. A single-chapter revert of an open chapter is one ⌘Z ('Revert to Checkpoint', `registerRestoreUndo`); a closed piece's has none, and a whole-project revert registers none, and the wrapper itself clears no stack (`PartialRestorePicker.undoManager(_:for:transient:)`); an open chapter whose text it changes clears its own, as any external apply does. A revert to a moment holding none of the chapter's text is refused before the stack is touched, and the sheet says so instead of promising it ('Can't revert A: the checkpoint holds none of its text.') (`Document.refusesAsEmpty`); the ⌘Z of a revert or a rewind back to a really empty chapter is never refused. The notes archived with the paragraphs a revert removes are counted before and after ('…, and archive N notes on them.', '…, N notes archived.'). Before #128 item 2 the path did no stranded-accept handling: a revert to a checkpoint from before an accept left the note 'accepted' over text that no longer held the change, and the sheet named nothing",
   "source": {
    "type": "PRODUCTION",
-   "ref": "MaughamTests/Views/PartialRestoreStrandedAcceptTests.swift: test_aRevertReopensTheAcceptItTakesBack_andLeavesEveryOtherAnswer, test_documentScopeAnswersOnlyThatDocumentsNotes, test_aWithdrawnStrandedAcceptIsLoggedButNotNamed, test_theSheetNamesTheReopensBeforeAndConfirmsThemAfter, test_theNotesSentences, test_aReopenThatWillNotWriteIsNamed, test_aRestoreThatWillNotWriteIsNamedAndReopensNothing, test_anOpenDocumentReReadsTheRevertAndTheReopen, test_aRevertsRenderKeepsAParagraphMadeSinceTheCheckpoint, test_aRevertOfASequencelessLogRendersEveryParagraph, test_aCancelledScopesSentenceDoesNotLand, test_aRevertRestoresToAcceptedTheAcceptTheWriterRevertedSince, test_aRevertOverAnEarlierRevertsReopen_restoresToAccepted, test_aParagraphTheRevertDoesNotWriteStaysOpen, test_aReacceptThatWillNotWriteIsNamed, test_theReacceptSentences"
+   "ref": "MaughamTests/Views/PartialRestoreStrandedAcceptTests.swift: test_aRevertReopensTheAcceptItTakesBack_andLeavesEveryOtherAnswer, test_documentScopeAnswersOnlyThatDocumentsNotes, test_aWithdrawnStrandedAcceptIsLoggedButNotNamed, test_theSheetNamesTheReopensBeforeAndConfirmsThemAfter, test_theNotesSentences, test_aReopenThatWillNotWriteIsNamed, test_aRestoreThatWillNotWriteIsNamedAndReopensNothing, test_anOpenDocumentReReadsTheRevertAndTheReopen, test_aRevertsRenderLeavesOutAParagraphMadeSinceTheCheckpoint, test_aRevertOfASequencelessLogRendersEveryParagraph, test_aCancelledScopesSentenceDoesNotLand, test_aRevertRestoresToAcceptedTheAcceptTheWriterRevertedSince, test_aRevertOverAnEarlierRevertsReopen_restoresToAccepted, test_aParagraphTheRevertDoesNotWriteStaysOpen, test_aReacceptThatWillNotWriteIsNamed, test_theReacceptSentences; MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aRevertPutsBackOrderAndMembershipOnBothDevices, test_aParagraphThatHadLeftReturnsWithItsNoteReopened, test_theReturnJourneyAndTheOwedReopenEachAnswerTheirOwnArchiveOnce, test_revertOfALogWithNoRecordedOrderKeepsEveryParagraph, test_aRevertToAnEmptyMomentIsRefusedAndWritesNothing, test_undoOfARevertPutsTheChapterBackAsItWasBeforeIt, test_aClosedPieceRevertsTheSameWay, test_anOpenDocumentRevertsInPlaceWithItsUndo, test_undoOfARevertOfALogWithNoRecordedOrderKeepsEveryParagraph, test_anEmptyMomentIsRefusedForTheRevertOnly, test_undoBackToAnEmptiedChapterWorks_afterARestoreAndAfterARevert, test_aWholeProjectRevertRegistersNoUndoAndItsWrapperClearsNoStack, test_aRefusedRevertIsSaidBeforeAndClearsNoStack, test_theNotesArchivedWithRemovedParagraphsAreNamedBeforeAndAfter, test_theArchiveClause, test_aReorderOnTheOtherMacWhileARevertRuns, test_anEditOnTheOtherMacToAParagraphWrittenSinceBringsItBack, test_anEditOnTheOtherMacToADepartedParagraphWhileARevertBringsItBack, test_aReorderOnTheOtherMacAfterARevertItHasNotSeen"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL — ruled (RULING-28 both halves)",
@@ -581,7 +581,7 @@
  },
  {
   "claim_id": "M4-RW-040",
-  "scope": "RewindImpact.travelStatusChanges (returning class, via TravelNoteRule) → Document.restoreToOp step 8b, RewindImpact.preview/toast, Document.restoreToOpUndoable; PartialRestorePicker.revertPlan / answerNotes",
+  "scope": "RewindImpact.travelStatusChanges (returning class, via TravelNoteRule) → Document.restoreToOp step 8b, RewindImpact.preview/toast, Document.restoreToOpUndoable; PartialRestorePicker.revertPlan; Document.revertToCheckpoint",
   "kind": "POSTCONDITION",
   "statement": "a suggestion the WRITER accepted, then Reverted after the target (the pane's Revert, accept's ⌘Z, the phone's Reopen & Revert: a changes-carrying `.claudeAcceptRevert`), returns to .accepted when a restore to the target writes its paragraph back. Concretely: the note's latest honoured lifecycle line at the target is an accept; its latest honoured lifecycle op now is that revert, past the target; and the restore writes the paragraph (`RewindImpact.paragraphsWritten` for a full rewind, the restore op's changes for a checkpoint revert). A status-only `.claudeAccept` carrying the accept's reply is appended: `.rewind`-stamped in step 8b of a `.rewind` restore, checkpoint-stamped behind a landed partial-restore op. The rewind sheet ('N suggestion(s) restored to accepted.') and the revert sheet ('N suggestion(s) will be restored to accepted on A.') promise it; the toast and the revert result report it, and a re-accept that will not write is named. Controls: a Revert made before the target leaves the note open; a Stet, reject or archive the writer put after the target stands; a paragraph the restore does not write leaves the note open; a deleted note gets its op but is neither promised nor reported. ⌘Z of the full rewind reopens it status-only (`.undoRewind`), beside the re-accept of step 8's reopens, so every note's status is as before the rewind; redo re-runs the rewind. Before the fix the note stayed open, offering Accept for a change already in the text. \"At the target\" means the END of the moment the target names (`RewindImpact.momentEnd`). When the target is a restore op, or one of its trailing lines, the cut extends over the changes-free status lines that same restore wrote behind it: stamped `.rewind`/`.undoRewind`, or with the restore op's own `sourceCheckpoint`, plus an undo's task-window closer. The restore op's text already reflects the travel, so its moment's statuses must too. Before fix round 2 the cut sat on the restore op itself and read the pre-travel status: a tick on a rewind's restore op re-accepted a note that its own step 8 had reopened, over text without the change The rule is shared with the figure's walk (`TravelNoteRule`, Core; #153 S2, D5): 'accepted at the target' means the latest honoured lifecycle line at the moment's end is ANY accept, whether or not it carried text. Where no changes-carrying accept answers (a guarded, status-only accept), the note is judged by its anchor: the note's creation op gives the bare suggestion, its paragraph and its span, and `SuggestionSplice.stands` reads them against the text, on the paragraph each side resolves the note to (`SuggestionSplice.acceptTarget`, the alias fold the accept used, so a note on a re-minted copy is read on its original). The anchor arm: a suggestion the writer typed and accepted (status only) before the target, then Reverted (status only) and edited away since, returns to .accepted when the suggestion stands in its paragraph as the return leaves it; the re-accept carries that accept's reply. Before #153 S2 the manuscript required a changes-carrying accept at the target, so such a note stayed open over its own words.",
   "source": {
@@ -597,7 +597,7 @@
  },
  {
   "claim_id": "M4-RW-041",
-  "scope": "RewindImpact.travelStatusChanges (returning class) → Document.restoreToOp step 8b; PartialRestorePicker.answerNotes",
+  "scope": "RewindImpact.travelStatusChanges (returning class) → Document.restoreToOp step 8b; Document.revertToCheckpoint",
   "kind": "POSTCONDITION",
   "statement": "a suggestion MAUGHAM's own travel took the change out of returns to .accepted when a later restore to a moment at or after its accept writes the paragraph back. Maugham's own travel means a rewind's status-only `.claudeAcceptRevert` (step 8), a checkpoint revert's checkpoint-stamped one, or the return journey's `.rewind`-stamped `.annotationReopen` (step 9's before-accept arm). It is the same rule and instrument as M4-RW-040. A full rewind back then forward, two return journeys, or a revert to an earlier checkpoint and then a later one each end .accepted, with the text and the reported count. Before the fix only the rewind-undo re-accepted. A second, forward travel left the note open over the accepted text, because step 8 needs an accepted note and step 9 an archived one",
   "source": {
@@ -643,5 +643,69 @@
    "property_test": null
   },
   "fix_history": "Filed already fixed and unruled (hardening 2026-11-11 Task 5 fix round 4, 18b28714): the undo's step-7-style reopen left an accepted note open, so one ⌘Z did not return what the rewind had taken."
+ },
+ {
+  "claim_id": "M4-RW-044",
+  "scope": "Mac `Document.revertToCheckpoint(pointer:checkpointId:)` → `restoreChapter` → `applyRestore` (one `checkpointRestore` line)",
+  "kind": "POSTCONDITION",
+  "statement": "A checkpoint revert restores the chapter's words, paragraph order and membership as they were at the checkpoint, on every Mac and on a cold read: the restore line carries the checkpoint's order, paragraphs written since are removed through the removal door (witnessed), and paragraphs that had left come back as themselves with `restored` marks and their notes reopened. Before plan 1 Task 7 a revert restored words only: it left the order as it was and kept paragraphs written since (#163).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aRevertPutsBackOrderAndMembershipOnBothDevices, test_aParagraphThatHadLeftReturnsWithItsNoteReopened, test_aClosedPieceRevertsTheSameWay, test_revertOfALogWithNoRecordedOrderKeepsEveryParagraph; MaughamTests/OpLog/ToldNotSilentPropertyTests.swift: test_doorActs_keepEveryNoteOnItsParagraph"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — RULING-74 (Denver, 2026-12-11, #163)",
+  "reachability": "LIVE — History → a checkpoint → Revert here…",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M4-RW-045",
+  "scope": "`PartialRestorePicker.undoManager(_:for:transient:)` — a whole-project revert's ⌘Z",
+  "kind": "POSTCONDITION",
+  "statement": "A whole-project revert registers no ⌘Z and its wrapper clears no stack; an open chapter whose text it changes clears its own undo steps, as any external apply does. A single-chapter revert of an open chapter is one ⌘Z, 'Revert to Checkpoint'.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aWholeProjectRevertRegistersNoUndoAndItsWrapperClearsNoStack, test_anOpenDocumentRevertsInPlaceWithItsUndo"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 7 review I2): a ⌘Z that names the whole act and undoes a third of it is worse than none",
+  "reachability": "LIVE — History → a project checkpoint → Revert here… (whole project)",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M4-RW-046",
+  "scope": "`Document.refusesAsEmpty(act:current:target:)` — a revert to a checkpoint with none of the chapter's text",
+  "kind": "POSTCONDITION",
+  "statement": "A checkpoint revert whose checkpoint holds none of the chapter's text, over a chapter that has some, is refused before anything is written or the undo stack is touched; the sheet says \"Can't revert <chapter>: the checkpoint holds none of its text.\" History's own rewind, and the ⌘Z of a revert or a rewind back to a really empty chapter, are never refused.",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_aRevertToAnEmptyMomentIsRefusedAndWritesNothing, test_anEmptyMomentIsRefusedForTheRevertOnly, test_undoBackToAnEmptiedChapterWorks_afterARestoreAndAfterARevert, test_aRefusedRevertIsSaidBeforeAndClearsNoStack"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 7); the lead recommends allowing it when the chapter really was empty at the checkpoint, which needs Denver's word",
+  "reachability": "LIVE — reverting to a checkpoint taken before the chapter had text",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M4-RW-047",
+  "scope": "`Restore.RevertCounts` — the revert's sentences",
+  "kind": "POSTCONDITION",
+  "statement": "The revert sheet says before: \"Reverting will change N paragraphs, move M back, bring back K, and remove J written since.\" (only the non-zero clauses, with \"and archive N notes on them.\" when notes go with removed paragraphs), or \"Nothing to revert: the text is as it was then.\"; and after, as a notice: \"Reverted: N changed, M moved, K brought back, J removed.\" (with \", N notes archived.\" when any were).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/CheckpointRevertOrderTests.swift: test_thePreviewAndResultSentencesForEveryCombination, test_theCounts, test_theArchiveClause, test_theNotesArchivedWithRemovedParagraphsAreNamedBeforeAndAfter"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — lead's ruling on Denver's behalf, to be confirmed (plan 1 Task 7 and review M2, M4): the wording, including the archive clause and the all-zero sentence",
+  "reachability": "LIVE — History → Revert here…",
+  "evidence": {
+   "property_test": null
+  }
  }
 ]

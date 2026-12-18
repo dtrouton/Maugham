@@ -67,7 +67,7 @@ enum RewindImpact {
             .reduce(0, +)
 
         let annotations = AnnotationDeriver.derive(
-            ops: ops, paragraphs: now.paragraphs, amendments: amendments, aliases: now.aliases)
+            ops: ops, paragraphs: now.paragraphs, amendments: amendments, homes: now.homes)
         var lifecycleBySource: [String: [Op]] = [:]
         // The deriver's own lifecycle rule, asked for rather than restated —
         // this set and `restoreToOp`'s each carried a literal copy until M3 P2,
@@ -202,7 +202,7 @@ enum RewindImpact {
     ///   where it stands in `atTarget`.
     ///
     /// Whether the return writes the paragraph is the caller's half
-    /// (`strandedAccepts(_:revertedBy:)`, `returningAccepts`).
+    /// (`strandedAccepts(_:writing:removing:)`, `returningAccepts`).
     ///
     /// "At the target" means at the END of the moment the target names
     /// (`momentEnd`): a tick on a restore op includes the lines that restore
@@ -241,7 +241,7 @@ enum RewindImpact {
         // as the accept resolved it); nil where it is not in that text.
         func resolved(_ s: (pid: String, bare: String, span: SpanAnchor?),
                       in side: Deriver.DerivedState) -> (id: String, holds: Bool)? {
-            SuggestionSplice.acceptTarget(paragraphId: s.pid, in: side).map {
+            SuggestionSplice.acceptTarget(paragraphId: s.pid, span: s.span, in: side).map {
                 ($0.id, SuggestionSplice.stands(suggestion: s.bare, span: s.span, in: $0.text))
             }
         }
@@ -371,18 +371,20 @@ enum RewindImpact {
         changes.filter { $0.class == .stranded }
     }
 
-    /// **The accepts a checkpoint revert strands** (#128 item 2): the list
-    /// above, kept to the paragraphs `restoreOp` writes. A revert never
-    /// removes a paragraph — it rewrites the ones whose text differs at the
-    /// checkpoint and leaves the rest — so an accept on a paragraph it does
-    /// not write keeps its text and stays accepted, and each one it strands is
-    /// reopened, never archived. `PartialRestorePicker`'s confirm line counts
-    /// this and its restore acts on it.
+    /// **The accepts a checkpoint revert strands** (#128 item 2, #163): the
+    /// list above, kept to the paragraphs the revert writes (`written`,
+    /// `paragraphsWritten(from:to:)`) or removes (`removed`, written since the
+    /// checkpoint). An accept on a paragraph it neither writes nor removes
+    /// keeps its text and stays accepted; one on a paragraph it writes is
+    /// reopened, and one on a paragraph it removes is archived with it, as a
+    /// rewind's step 8 does. `PartialRestorePicker`'s confirm line counts this
+    /// and `Document.revertToCheckpoint` acts on it.
     static func strandedAccepts(
-        _ changes: [TravelStatusChange], revertedBy restoreOp: Op
+        _ changes: [TravelStatusChange], writing written: Set<String>, removing removed: Set<String>
     ) -> [TravelStatusChange] {
-        let written = Set(restoreOp.changes.map(\.paragraphId))
-        return strandedAccepts(changes).filter { written.contains($0.paragraphId) }
+        strandedAccepts(changes).filter {
+            written.contains($0.paragraphId) || removed.contains($0.paragraphId)
+        }
     }
 
     /// **The suggestions a return puts back to accepted** (RULING-57,

@@ -49,7 +49,7 @@ Every source file in `MaughamPhone/` appears once.
 - `AnnotationLoading.swift` — the pure core: `loadJudged`, `groupByChapter`, `allAnnotations`, `AnnotationsMode` and the visibility filters. Tripwire 20.
 - `AnnotationStatusChip.swift` — a note's status chip; `AnnotationsBanner.swift` — the pure map from op-log download states to the tab's header banner.
 - `ResolvedEntryDecision.swift` — the race-versus-review decision (`openedResolved`).
-- `MaughamNoteDetailView.swift`, `MaughamNotePresentation.swift` — a note from Maugham: its versions or words, answers.
+- `MaughamNoteDetailView.swift`, `MaughamNotePresentation.swift` — a note from Maugham: its versions or words (held or deleted too), answers.
 - `AnnotationWriter.swift` — lifecycle ops (`makeAccept`, reject, reopen, revert, `keepThis`) through `JSONLAppendStore`. Tripwires 17, 24.
 - `PhonePosture.swift` — the phone's one posture door. Tripwires 19, 46, 51.
 

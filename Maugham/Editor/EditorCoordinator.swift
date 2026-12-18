@@ -131,6 +131,98 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// per spec §2.4.3).
     var onPostEditCursor: ((Int) -> Void)?
 
+    /// **The identity door's reports** (recorded, not guessed, plan 1 Task 4):
+    /// every edit this view committed, as the delegate let it through
+    /// (`reportCommittedEdit`), and the facts beside them the door's memory
+    /// needs (`EditIdentityNote`). Plain callbacks into the document's
+    /// unobserved storage, the `onPostEditCursor` precedent; never the
+    /// binding (tripwires 3, 6). Nil on a surface no host wired (the
+    /// statement editor, a research note, a test surface): it reports
+    /// nothing and keeps none of the state below.
+    var onCommittedEdit: ((CommittedEdit, EditIdentityReporter) -> Void)?
+    var onEditIdentityNote: ((EditIdentityNote, EditIdentityReporter) -> Void)? {
+        didSet { observeUndoGroupsIfWired() }
+    }
+    /// This view, to the door: every report carries it, so the door never
+    /// judges this view's delivery against another view's undo, redo or
+    /// burst memory. Lives as long as the coordinator.
+    let editIdentityReporter = EditIdentityReporter()
+    /// The document the reports go to (`EditingCallbacks.editIdentityDocument`),
+    /// or, for a surface whose document binds after mount, the one bound at
+    /// the moment of asking (`EditingCallbacks.editIdentityDocumentAtTheCall`,
+    /// which wins). Read by a drop to tell a move between two views of one
+    /// document (`MaughamTextView.performDragOperation`).
+    var editIdentityDocument: ObjectIdentifier? {
+        get { editIdentityDocumentAtTheCall?() ?? fixedEditIdentityDocument }
+        set { fixedEditIdentityDocument = newValue }
+    }
+    private var fixedEditIdentityDocument: ObjectIdentifier?
+    var editIdentityDocumentAtTheCall: (() -> ObjectIdentifier?)?
+
+    /// **The act a paste, cut or drop in flight gives the edits it makes**
+    /// (`reportingEdits(as:_:)`). Created by `MaughamTextView`'s paste, cut
+    /// and drop around AppKit's own call; ended by the same call's return
+    /// (restored to what it was, so a nested one unwinds). Nothing else sets
+    /// it: an undo or redo is read off the undo manager, every other edit is
+    /// typing. A merge, a flush or a crash cannot meet it: it lives only
+    /// inside one synchronous AppKit call, and nothing persists it.
+    private(set) var editActInFlight: EditActInFlight?
+
+    /// **The delivery being made** — what the edits reported since the last
+    /// `textDidChange` tell about AppKit's undo step. Created by the first
+    /// edit reported after a `textDidChange` (`reportCommittedEdit`); grown
+    /// by each later one (nested edits, a composition's marks, each range of
+    /// a Replace All). Ended by `textDidChange`, which reads it once
+    /// (`settleEditDelivery`) just before the binding is set. A refused
+    /// proposal never creates or grows it. Proposals with no
+    /// `textDidChange` (marked text, a cancelled composition) keep it open
+    /// until the delivery that carries them. `applyExternalText` that
+    /// replaces the buffer and `detach` drop it and tell the document to
+    /// drop the edits no delivery will carry (`.undeliveredEditsAbandoned`).
+    private var editDeliveryInFlight: EditDelivery?
+    private struct EditDelivery {
+        /// The first edit's range (UTF-16, in the text it met).
+        var firstRange: NSRange
+        /// Where the last edit's replacement ends, in the text after it.
+        var end: Int
+        var allTyping: Bool
+        var undoOrRedo: Bool
+    }
+    /// **AppKit's undo step, read off the undo manager**: how many top-level
+    /// groups the editor's undo manager opened since the last delivery
+    /// settled (`NSUndoManagerDidOpenUndoGroup` at level 1, counted by
+    /// `undoGroupObserver`). A group opens lazily, at the first undo
+    /// registration of an event, so typing AppKit coalesced into an action
+    /// it already holds opens none, and anything that will undo on its own
+    /// opens one. Read and zeroed by `settleEditDelivery`; zeroed by
+    /// `abandonEditDelivery`. The observer is installed when the surface is
+    /// wired (`onEditIdentityNote` set) and removed by `detach` and `deinit`.
+    /// A merge reaches the view through `applyExternalText`, which zeroes
+    /// it; a flush or autosave registers no undo and leaves it alone; a
+    /// crash loses it with the view (never persisted), and the next
+    /// session's first delivery starts a group anyway.
+    private var undoGroupsOpened = 0
+    private var undoGroupObserver: NSObjectProtocol?
+    /// The previous delivery was typing: the door's burst (the typing run)
+    /// is running. Set by `settleEditDelivery`; cleared by an undo or redo,
+    /// `applyExternalText` (so by every merge that reaches the view) and
+    /// `detach`. A flush leaves it; a crash loses it (never persisted).
+    private var lastDeliveryWasTyping = false
+    /// Where the previous delivery's last edit ended (the caret a typing run
+    /// continues from). Set by `settleEditDelivery`; cleared by
+    /// `applyExternalText` (every merge that reaches the view) and `detach`.
+    /// A flush leaves it; a crash loses it (never persisted).
+    private var lastDeliveredEditEnd: Int?
+    /// The caret `textDidChange` left: a selection change away from it, with
+    /// no edit in flight, is the caret leaving (`.caretLeft`). Set by
+    /// `textDidChange`, cleared by the first move away, `applyExternalText`
+    /// (every merge that reaches the view) and `detach`. A flush leaves it;
+    /// a crash loses it (never persisted).
+    private var lastPostEditSelection: NSRange?
+    /// How many edits this coordinator has reported: `reportingEdits(as:)`
+    /// reads it to tell whether its body committed anything.
+    private(set) var reportedEditCount = 0
+
     /// Fired when the cursor's screenplay element changes. Delivers the gutter
     /// abbreviation ("CHAR", "SCENE", "DLG", etc.) or nil when no script is
     /// parsed (prose mode) or the cursor isn't on a classified line. Mirrors
@@ -1070,6 +1162,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     }
 
     deinit {
+        if let token = undoGroupObserver { NotificationCenter.default.removeObserver(token) }
         scriptUpdateNotifyTask?.cancel()
         metricsNotifyTask?.cancel()
         deferredRestyleTask?.cancel()
@@ -1260,6 +1353,11 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         // its open edit committed, or said as a notice when it will not read.
         forceFoldFigureGrid(.teardown)
         isDetached = true
+        // Edits reported that no delivery will now carry (a composition
+        // left open) are dropped in the document too.
+        abandonEditDelivery()
+        if let token = undoGroupObserver { NotificationCenter.default.removeObserver(token) }
+        undoGroupObserver = nil
         scriptUpdateNotifyTask?.cancel(); scriptUpdateNotifyTask = nil
         metricsNotifyTask?.cancel(); metricsNotifyTask = nil
         deferredRestyleTask?.cancel(); deferredRestyleTask = nil
@@ -1368,6 +1466,11 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         tableTidy.anchor = nil
         tableTidy.cancelPending()
         guard let textView, textView.string != text else { return }
+        // The identity door: this text came from outside it (the document
+        // reseeded at the render that made it, `Document
+        // .noteTextChangedOutsideTheDoor`); edits reported against the text
+        // it replaces are dropped, and a typing run cannot continue across it.
+        abandonEditDelivery()
         // Replacing the buffer out from under NSTextView invalidates every
         // native typing-undo action (they capture text-storage state; popping
         // one afterwards is the ⌘Z EXC_BAD_ACCESS in _NSUndoStack
@@ -1867,9 +1970,191 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
 
     // MARK: - NSTextViewDelegate
 
+    /// The membrane and every verdict below (`judgeEdit`); an edit let
+    /// through is reported to the identity door (`reportCommittedEdit`),
+    /// one refused never is. Only through here (and the multi-range
+    /// question below) does an edit of this view reach the door.
     func textView(_ textView: NSTextView,
                   shouldChangeTextIn affectedCharRange: NSRange,
                   replacementString: String?) -> Bool {
+        let allowed = judgeEdit(textView, affectedCharRange, replacementString)
+        if allowed, let replacementString, !isApplyingExternalUpdate {
+            reportCommittedEdit(range: affectedCharRange, replacement: replacementString, in: textView)
+        }
+        return allowed
+    }
+
+    /// **AppKit's multi-range question** (Replace All, a multi-selection
+    /// edit), answered so the door sees each range (spike h1m); AppKit asks
+    /// it instead of the single-range one whenever the delegate answers it,
+    /// so one range, or attributes only, is the single-range question as
+    /// before. Several ranges are judged as AppKit judged them before this
+    /// method existed: one covering range and the text it will hold. Let
+    /// through, each range is reported on its own, last first, so each is
+    /// in the text before it; an undo or redo is reported as the one
+    /// covering edit, the patch its undo group made.
+    func textView(_ textView: NSTextView, shouldChangeTextInRanges affectedRanges: [NSValue],
+                  replacementStrings: [String]?) -> Bool {
+        let ranges = affectedRanges.map(\.rangeValue)
+        guard let first = ranges.first else { return true }
+        guard ranges.count > 1 else {
+            return self.textView(textView, shouldChangeTextIn: first, replacementString: replacementStrings?.first)
+        }
+        let start = ranges.map(\.location).min() ?? first.location
+        let union = NSRange(location: start, length: (ranges.map { NSMaxRange($0) }.max() ?? start) - start)
+        guard let strings = replacementStrings, strings.count == ranges.count else {
+            return self.textView(textView, shouldChangeTextIn: union, replacementString: nil)
+        }
+        let pairs = zip(ranges, strings).sorted { $0.0.location > $1.0.location }
+        var span = (textView.string as NSString).substring(with: union) as NSString
+        for (range, string) in pairs {
+            span = span.replacingCharacters(in: NSRange(location: range.location - start, length: range.length),
+                                            with: string) as NSString
+        }
+        let allowed = judgeEdit(textView, union, span as String)
+        guard allowed, !isApplyingExternalUpdate else { return allowed }
+        let undo = undoManagerOverrideForTesting ?? textView.undoManager
+        if undo?.isUndoing == true || undo?.isRedoing == true {
+            reportCommittedEdit(range: union, replacement: span as String, in: textView)
+        } else {
+            for (range, string) in pairs { reportCommittedEdit(range: range, replacement: string, in: textView) }
+        }
+        return allowed
+    }
+
+    // MARK: - The identity door's reports (recorded, not guessed, Task 4)
+
+    /// Reports one committed edit: its act is the undo manager's (undoing,
+    /// redoing), else the paste, cut or drop in flight
+    /// (`editActInFlight`), else typing. A drop this view cannot describe
+    /// (`.unreportable`) is told as such, never guessed. Nothing on a
+    /// surface no host wired.
+    private func reportCommittedEdit(range: NSRange, replacement: String, in textView: NSTextView) {
+        guard let onCommittedEdit else { return }
+        let undo = undoManagerOverrideForTesting ?? textView.undoManager
+        let act: CommittedEdit.Act?
+        if undo?.isUndoing == true {
+            act = .undo
+        } else if undo?.isRedoing == true {
+            act = .redo
+        } else {
+            switch editActInFlight {
+            case nil: act = .typing
+            case .paste(let token)?: act = .paste(token: token)
+            case .cut(let token)?: act = .cut(token: token)
+            case .unreportable?: act = nil
+            }
+        }
+        let end = range.location + replacement.utf16.count
+        if var delivery = editDeliveryInFlight {
+            delivery.end = end
+            delivery.allTyping = delivery.allTyping && act == .typing
+            delivery.undoOrRedo = delivery.undoOrRedo || act == .undo || act == .redo
+            editDeliveryInFlight = delivery
+        } else {
+            editDeliveryInFlight = EditDelivery(
+                firstRange: range, end: end,
+                allTyping: act == .typing, undoOrRedo: act == .undo || act == .redo)
+        }
+        reportedEditCount += 1
+        guard let act else {
+            tellTheDoor(.unreportableEdit)
+            return
+        }
+        onCommittedEdit(CommittedEdit(range: range.location..<NSMaxRange(range), replacement: replacement,
+                                      act: act), editIdentityReporter)
+    }
+
+    private func tellTheDoor(_ note: EditIdentityNote) {
+        onEditIdentityNote?(note, editIdentityReporter)
+    }
+
+    /// Runs `body` (a paste, cut or drop) with `act` as the act of every
+    /// edit it commits; true when it committed any.
+    @discardableResult
+    func reportingEdits(as act: EditActInFlight, _ body: () -> Void) -> Bool {
+        let was = editActInFlight, count = reportedEditCount
+        editActInFlight = act
+        defer { editActInFlight = was }
+        body()
+        return reportedEditCount != count
+    }
+
+    /// **Where AppKit's undo step begins** (`textDidChange`, before the
+    /// binding is set): the door's undo groups must be AppKit's, so that an
+    /// undo replaces exactly the patch one group made. Read, not predicted:
+    /// a delivery starts a group when the undo manager opened a top-level
+    /// group since the last delivery (`undoGroupsOpened`), or when no
+    /// delivery came before it on this buffer. An empty group, or one a
+    /// foreign registration opened, is an extra boundary, which only makes
+    /// an undo fall back; a missed one can choose wrongly
+    /// (`ParagraphEditIdentity.Memory.noteUndoGroupBoundary`). An undo or
+    /// redo closes its group by itself.
+    ///
+    /// The typing run is the door's burst (b4: words typed in it give way
+    /// to the paragraph's own at a split): typing that does not start where
+    /// the last typing delivery ended starts one, anything but typing ends
+    /// it, and an undo or redo ends it by itself.
+    private func settleEditDelivery(in textView: NSTextView) {
+        guard let delivery = editDeliveryInFlight else { return }
+        editDeliveryInFlight = nil
+        let opened = undoGroupsOpened
+        undoGroupsOpened = 0
+        let lastEnd = lastDeliveredEditEnd, wasTyping = lastDeliveryWasTyping
+        lastDeliveredEditEnd = delivery.end
+        lastDeliveryWasTyping = delivery.allTyping && !delivery.undoOrRedo
+        guard !delivery.undoOrRedo else { return }
+        if opened > 0 || lastEnd == nil { tellTheDoor(.undoGroupBoundary) }
+        if delivery.allTyping {
+            let continues = wasTyping && lastEnd.map {
+                delivery.firstRange.location == $0 || NSMaxRange(delivery.firstRange) == $0
+            } == true
+            if !continues { tellTheDoor(.typingRunStarted) }
+        } else if wasTyping {
+            tellTheDoor(.typingRunEnded)
+        }
+    }
+
+    /// Counts the top-level groups the editor's undo manager opens
+    /// (`undoGroupsOpened`), once the surface is wired.
+    private func observeUndoGroupsIfWired() {
+        guard onEditIdentityNote != nil, undoGroupObserver == nil else { return }
+        undoGroupObserver = NotificationCenter.default.addObserver(
+            forName: .NSUndoManagerDidOpenUndoGroup, object: nil, queue: nil
+        ) { [weak self] note in
+            guard let manager = note.object as? UndoManager, manager.groupingLevel == 1 else { return }
+            MainActor.assumeIsolated {
+                guard let self, let textView = self.textView,
+                      manager === (self.undoManagerOverrideForTesting ?? textView.undoManager) else { return }
+                self.undoGroupsOpened += 1
+            }
+        }
+    }
+
+    /// The buffer is replaced, or the view goes: edits reported that no
+    /// delivery will carry are dropped, here and in the document.
+    private func abandonEditDelivery() {
+        if editDeliveryInFlight != nil { tellTheDoor(.undeliveredEditsAbandoned) }
+        editDeliveryInFlight = nil
+        lastDeliveredEditEnd = nil
+        lastDeliveryWasTyping = false
+        lastPostEditSelection = nil
+        undoGroupsOpened = 0
+    }
+
+    /// The selection moved with no edit in flight: the caret left the
+    /// place an edit left it, so an emptied line is no longer held.
+    private func noteSelectionForEditIdentity(_ textView: NSTextView) {
+        guard onEditIdentityNote != nil, editDeliveryInFlight == nil,
+              let left = lastPostEditSelection, textView.selectedRange() != left else { return }
+        lastPostEditSelection = nil
+        tellTheDoor(.caretLeft)
+    }
+
+    /// Every verdict on a proposed edit: the membrane, then each transform
+    /// that makes the edit itself (and refuses AppKit's).
+    private func judgeEdit(_ textView: NSTextView, _ affectedCharRange: NSRange,
+                           _ replacementString: String?) -> Bool {
         // Review posture (WF1): annotate-only read-only membrane. When review
         // mode is on, the manuscript text cannot be mutated through the editor.
         // This is the single choke point for every text mutation (typing, paste,
@@ -2053,6 +2338,12 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         // following setFullText call. Must fire BEFORE binding-set so the
         // host has a chance to stash the value on the Document.
         onPostEditCursor?(postEditSelection.location)
+        // The identity door hears where AppKit's undo step begins before the
+        // delivery its edits ride (`settleEditDelivery`).
+        if onEditIdentityNote != nil {
+            settleEditDelivery(in: textView)
+            lastPostEditSelection = postEditSelection
+        }
         // Nativize before handing the text to the Swift pipeline (setFullText
         // parse, word counting): NSString-backed strings pay per-character
         // objc dispatch on every scan — see the matching note in
@@ -2214,6 +2505,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         // A text view `makeNSView` built but `attach(to:)` has not yet taken:
         // its default selection is not the writer's.
         if let attached = self.textView, attached !== textView { return }
+        noteSelectionForEditIdentity(textView)
         // Clear lastCycleTarget when cursor moves to a different line.
         if let lineRange = lastCycleTargetLineRange {
             let cursor = textView.selectedRange().location

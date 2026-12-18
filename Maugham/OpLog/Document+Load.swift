@@ -73,7 +73,7 @@ extension Document {
                 initial = Deriver.DerivedState(
                     paragraphs: trimmed, sequence: initial.sequence,
                     latestChange: initial.latestChange.filter { sequenceIdSet.contains($0.key) },
-                    aliases: initial.aliases)
+                    aliases: initial.aliases, homes: initial.homes)
             }
         }
         return initial
@@ -115,9 +115,10 @@ extension Document {
     /// order, so attaching it whenever the basis was current restated an order
     /// the writer had not changed and took out a peer's paragraph written
     /// before the recovery and delivered after it. With a stale basis the
-    /// merged order is the frame and only what the writer MADE (a Return, a
-    /// paste) is placed into it after its predecessor; their deletions and
-    /// moves are not asserted over lines they never saw.
+    /// order is a merge's rebase from the order the file took in: what the
+    /// writer MADE (a Return, a paste), returned or typed in is placed after
+    /// its predecessor, and their deletions and moves are kept without being
+    /// asserted over lines they never saw.
     ///
     /// What they made includes what no logged line gave text (`givenText`),
     /// the same test the recovery burst's `created` marks use (spec rule 2a),
@@ -131,9 +132,27 @@ extension Document {
     /// log (`aliases`). Each is read as its root, the first occurrence kept,
     /// before anything is compared: a copy-keyed order equal to the derived
     /// roots changed nothing, and answers nil.
+    /// The words a returned paragraph brings when the recovery carries no
+    /// change for it: its standing words, for each mark (read through
+    /// `aliases`) whose paragraph `standing` holds and `carried` does not.
+    /// A mark on a paragraph off the page is spent unwritten, as the burst
+    /// spends it (`PendingBuffer.returned`).
+    internal nonisolated static func standingWordsOfReturns(
+        _ marks: Set<String>, carried: Set<String>, standing: Set<String>,
+        aliases: [String: String], words: [String: String]
+    ) -> [Op.ParagraphChange] {
+        marks.sorted().compactMap { id in
+            let root = aliases[id] ?? id
+            guard !carried.contains(id), !carried.contains(root),
+                  standing.contains(root), let text = words[root] else { return nil }
+            return Op.ParagraphChange(paragraphId: root, prior: text, next: text)
+        }
+    }
+
     internal nonisolated static func recoveredOrder(
         pending: [String], derived: [String], changes: [Op.ParagraphChange],
-        givenText: Set<String>, basisStale: Bool, aliases: [String: String] = [:]
+        givenText: Set<String>, basisStale: Bool, aliases: [String: String] = [:],
+        returned: Set<String> = [], takenIn: [String]? = nil
     ) -> [String]? {
         guard !pending.isEmpty else { return nil }
         var seen: Set<String> = []
@@ -147,11 +166,38 @@ extension Document {
             // in it (RULING-68) is not "made": the recovery burst's text
             // brings it back in play, placed by membership
             // (`MergeTypingTests.test_crash…KeepsTheWords`).
+            // A paragraph the writer brought back (`returned`) is placed the
+            // same way: the merged order may hold its removal, which the
+            // return answered (fix round 1).
             let made = Set(changes.filter { $0.prior == nil || !givenText.contains($0.paragraphId) }
                 .map { aliases[$0.paragraphId] ?? $0.paragraphId })
-            order = rebasedOrder(
-                base: roots.filter { !made.contains($0) }, live: roots,
-                merged: derived, edited: made)
+                .union(returned.map { aliases[$0] ?? $0 }.filter { roots.contains($0) })
+            // **A merge's rebase, from the order the file took in** (fix
+            // round 2, M2): the writer's unsaved moves and deletions are kept,
+            // and a paragraph the file never saw (not in `takenIn`) is never
+            // moved or removed by it. A deletion the order reapplies is
+            // witnessed by what the file recorded (`stepTwo`'s `held`), so a
+            // peer's change it never saw keeps the paragraph (RULING-68). A
+            // file from before the field (`takenIn` nil), or one an own later
+            // order supersedes, is rebased from its own order less what was
+            // made: words and placements only, no move or deletion reapplied.
+            let base: [String]
+            if let takenIn {
+                var once: Set<String> = []
+                base = takenIn.map { aliases[$0] ?? $0 }.filter { once.insert($0).inserted }
+            } else {
+                base = roots.filter { !made.contains($0) }
+            }
+            // **Edited is what a live merge calls edited** (wrap-up, N1):
+            // every paragraph the writer typed in that the file's order still
+            // holds, beside what they made or returned. A paragraph a peer
+            // deleted without seeing the typing then stays in the order, and
+            // no removal of it is written (the recovery line's own witness
+            // would take the writer's words out, against RULING-68);
+            // `Document+ExternalChange` passes the typed ids the same way.
+            let typed = Set(changes.map { aliases[$0.paragraphId] ?? $0.paragraphId })
+                .filter { roots.contains($0) }
+            order = rebasedOrder(base: base, live: roots, merged: derived, edited: made.union(typed))
         }
         return order == derived ? nil : order
     }
@@ -376,7 +422,7 @@ extension Document {
         // failure mode of the belt breaking must not be a crash on the writer.
         doc.autosaveScheduler = DebounceScheduler<Void>(delay: .milliseconds(750)) { _ in }
         doc.recomputeDisplayText()
-        doc._opLogMirror = partial.ops
+        doc.refoldMirror(partial.ops)
         doc.invalidateRestoreStandingMemo()
         doc._annotationsCacheValid = false
         doc._hasAnyAnnotationOps = partial.ops.contains {
@@ -554,10 +600,28 @@ extension Document {
                         : Document.rootLabelForWaiting(in: projectURL),
                     locked: locked)
             }
+            // **Edit Anyway reuses the real ids** (recorded, not guessed,
+            // design part 7; plan 2a Task 5): a companion some device wrote
+            // beside the very render on disk names each paragraph's id and
+            // its witness, so the opening is minted under the original's own
+            // ids, each vouched for (`Op.vouched`; the fold reads its words
+            // where the witness sorts, `VouchedWords`). Looked up from the
+            // bytes read above — no second read; a hint checked against the
+            // file (tripwire 20), never truth — and checked again by Bootstrap
+            // against the bytes it reads. No companion naming these bytes
+            // (missing, stale, another version, malformed): every id fresh,
+            // matched by words when the log arrives (not a counted fallback:
+            // no `IdentityFallback.Reason` is about a load). An ordinary
+            // bootstrap (a new or imported file) never asks.
+            let suppliedIds = editingAnyway
+                ? RenderIds.matching(
+                    fileBytes: Data(storedBytes.utf8), paragraphCount: parsed.count,
+                    projectRoot: projectURL, docId: docId)
+                : nil
             _ = try await Bootstrap.run(
                 projectURL: projectURL, docId: docId,
                 mdURL: url, device: emissionDevice, session: session,
-                opStore: opStore)
+                opStore: opStore, suppliedIds: suppliedIds)
         }
         let pending = PendingBuffer(projectURL: projectURL, docId: docId, device: device)
         // RULING-54: a pending file that exists but can't be read or decoded
@@ -674,15 +738,50 @@ extension Document {
         // held as its latest (the basis was current, so the writer saw it; a
         // paragraph the burst also carries words for is witnessed by the burst
         // itself), and marks the ids no line had given text before.
+        // **Lines that move the prose only** (recorded, not guessed, plan 1
+        // Task 10 fix round 1), asked of `Deriver.appliesToManuscript` as the
+        // stale-pending skip below asks it: the writer's note on a paragraph
+        // that never reached the log carries `{pid, prior, next: ""}`, and
+        // counted as text given it left the paragraph unmarked, so the derive
+        // dropped it, words and note (`NotedUnflushedParagraphTests`).
+        // So `givenText` now leaves out kinds this build does not know too
+        // (`appliesToManuscript` answers false for them); how a newer build
+        // reads `created` on a paragraph only such a line gave text is unknown.
         var givenText: Set<String> = []
-        for line in ops { for change in line.changes { givenText.insert(change.paragraphId) } }
-        let stepTwo: (Op) -> Op = { [givenText] op in
-            var given = givenText
+        for line in ops where Deriver.appliesToManuscript(line.kind) {
+            for change in line.changes { givenText.insert(change.paragraphId) }
+        }
+        // `held`: a stale file's recorded witnesses (`PendingBuffer
+        // .witnesses`, fix round 2, M2): each deletion it reapplies is
+        // witnessed by the change the writer last saw, so a peer's change the
+        // file never saw keeps the paragraph (RULING-68), judged by the
+        // deriver as a merge's held witness is.
+        let givenTextAtRecovery = givenText
+        // The joins and splits the crashed session's door chose and no line
+        // wrote (`PendingBuffer.joins`/`.splits`, plan 2a Task 6), written as
+        // the burst would have: a join on its removal, a split beside the
+        // half's creation (`Document.recordedLine`).
+        let pendingJoins = pending.joinMarks(), pendingSplits = pending.splitMarks()
+        // And the guesses its fallbacks marked (`PendingBuffer.guessed`, Task 7).
+        let pendingGuesses = pending.guessMarks()
+        // The order a recovered order says it was arranged from (D5), asked
+        // of `Document.rebasedLineBase` as the live merge asks it, once the
+        // file's `taken` is judged below: the base a merge saved, else
+        // `taken` where the file's order rearranges it, else the order the
+        // log derives (review I2).
+        var arrangedBase = derivedSequenceBeforeRecovery
+        // A closure, not a nested `func`: the writability census reads each
+        // `func` as its own writer (`ReadOnlyRecoveryTests`).
+        let stepTwo: (Op, [String: String]) -> Op = { op, held in
+            var given = givenTextAtRecovery
             var created: [String] = []
             for change in op.changes where given.insert(change.paragraphId).inserted {
                 created.append(change.paragraphId)
             }
-            guard let order = op.sequence else { return op.markedStepTwo(created: created) }
+            guard let order = op.sequence else {
+                return Document.recordedLine(op, removed: [], created: created, splits: pendingSplits,
+                                             guessed: pendingGuesses.guessed, arrangedFrom: [])
+            }
             // Through the one removal door (final review F1, C1): a copy id
             // in the pending order or changes means its original, so a root
             // still named (as a copy) is never taken out. Made and taken out
@@ -693,9 +792,11 @@ extension Document {
                 leavingOut: order, changes: op.changes, opId: op.opId,
                 basis: derivedSequenceBeforeRecovery,
                 latestChange: derivedBeforeRecovery.latestChange,
-                aliases: derivedBeforeRecovery.aliases, heldWitnesses: [:],
-                exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)))
-            return op.markedStepTwo(removed: removed, created: created)
+                aliases: derivedBeforeRecovery.aliases, heldWitnesses: held,
+                exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)), joins: pendingJoins,
+                guesses: pendingGuesses.removed)
+            return Document.recordedLine(op, removed: removed, created: created, splits: pendingSplits,
+                                         guessed: pendingGuesses.guessed, arrangedFrom: arrangedBase)
         }
 
         // Issue 2b — basis-aware staleness. The pending file's `sequence` was
@@ -706,12 +807,22 @@ extension Document {
         // basis; for the empty-changes fold that's treated as stale (skip — the
         // safer default, and legacy files predate the sequence field anyway),
         // while non-empty changes keep today's text+sequence recovery.
-        let newestFoldedOpId = ops.map(\.opId).max()
+        //
+        // **Current is asked of the one question** (recorded, not guessed,
+        // plan 1 Task 10 fix round 1): `PendingBuffer.sawEveryLine(of:)`,
+        // against the lines this load is about to fold, never `basis` against
+        // the newest opId. A peer's line minted earlier and delivered later
+        // sorted before the basis, so a stale order read as current and its
+        // step-2 removal took the peer's new paragraph out
+        // (`PendingSawEveryLineTests`). Anything not provably current is
+        // stale: a file from before the field, a set-aside file, a trust
+        // change that withholds lines. Its words still recover; its order is
+        // never asserted over lines it did not see.
         let pendingBasis = pending.basis
         // #143 Q1: the ops BEFORE a pending fold, kept only when one happens.
         var opsBeforeFold: [Op]?
-        let basisStale = pendingBasis != nil && pendingBasis != newestFoldedOpId
-        let basisCurrent = pendingBasis != nil && pendingBasis == newestFoldedOpId
+        let basisCurrent = pending.sawEveryLine(of: ops)
+        let basisStale = !basisCurrent
 
         // #152 Q6: a stale pending file can still hold a change this device
         // has since emitted (a burst appended, the crash before the file was
@@ -743,11 +854,34 @@ extension Document {
         // suggested text, but neither is words in the paragraph. Counted, a
         // note left after the autosave read as newer typing, and the typed
         // text was skipped and lost.
-        var skippedForNewerOwnOp = false
         var recoveredChanges = pending.snapshot()
+        // The ids the recovery burst brings back (`restored`), whose notes are
+        // reopened once the document stands.
+        var restoredAtRecovery: [String] = []
+        // **A mark an own line already wrote** (fix round 2, I2): a return
+        // whose `restored` a manuscript line this device wrote after the file
+        // carries, found as the skip below finds its lines. That line is in
+        // the log, and a peer may have answered it (deleted the paragraph
+        // again, having seen it back); written again, the old mark would
+        // outrank that informed removal. Spent, never rewritten.
+        var restoredSinceTheFile: Set<String> = []
+        // **The file's order predates one the writer wrote** (fix round 2,
+        // M2): an own line after the file carrying an order, minted at or
+        // after the file was written (Q6's shape for the order). Its moves and
+        // deletions are newer than the file's, so the file's are not
+        // reapplied over them; only what it made or returned is placed.
+        var anOwnOrderIsNewer = false
+        // **The writer's own line after the file's basis that last changed
+        // each paragraph** (wrap-up, N2): a burst whose append was in flight
+        // when the autosave stamped the file (the mirror had not taken it in,
+        // so the stamp's witness for a paragraph deleted meanwhile is older
+        // than the words the writer saw). The writer saw their own words, so
+        // that line witnesses the file's deletion (`heldAtRecovery`).
+        var newestOwnLine: [String: String] = [:]
         if basisStale, let pendingBasis {
             var newerOwnText: [String: Set<String>] = [:]
             var newestOwnMint: [String: UInt64] = [:]
+            var newestOwnOrderMint: UInt64?
             // opId is a ULID, compared lexically: the ordering the basis is minted with.
             for op in ops where op.opId > pendingBasis && op.device == emissionDevice
                 && Deriver.appliesToManuscript(op.kind) {
@@ -756,10 +890,13 @@ extension Document {
                     newerOwnText[change.paragraphId, default: []].insert(change.next)
                     newestOwnMint[change.paragraphId] = max(
                         newestOwnMint[change.paragraphId] ?? 0, minted)
+                    newestOwnLine[change.paragraphId] = max(newestOwnLine[change.paragraphId] ?? "", op.opId)
                 }
+                restoredSinceTheFile.formUnion(op.restored ?? [])
+                if op.sequence != nil { newestOwnOrderMint = max(newestOwnOrderMint ?? 0, minted) }
             }
             let writtenAt = pending.writtenAtMillis
-            let kept = recoveredChanges.filter { change in
+            recoveredChanges = recoveredChanges.filter { change in
                 guard let texts = newerOwnText[change.paragraphId] else { return true }
                 if texts.contains(change.next) { return false }
                 guard let writtenAt, let minted = newestOwnMint[change.paragraphId] else {
@@ -767,23 +904,70 @@ extension Document {
                 }
                 return writtenAt >= minted
             }
-            skippedForNewerOwnOp = kept.count != recoveredChanges.count
-            recoveredChanges = kept
+            if let newestOwnOrderMint {
+                // A tie goes to the line: it is in the log, and only the
+                // file's moves and deletions are at stake, never words.
+                anOwnOrderIsNewer = pending.writtenAtMillis.map { $0 <= newestOwnOrderMint } ?? true
+            }
+        }
+        let recoveryAliases = derivedBeforeRecovery.aliases
+        let marks = pending.returnedIds.filter {
+            !restoredSinceTheFile.contains($0)
+                && !restoredSinceTheFile.contains(recoveryAliases[$0] ?? $0)
+        }
+        // The order a stale file is rebased from (M2): what it took in, unless
+        // an own later order supersedes it or the file predates the field.
+        let takenIn = anOwnOrderIsNewer ? nil : pending.orderTakenIn
+        arrangedBase = Document.rebasedLineBase(
+            saved: takenIn == nil ? nil : pending.savedArrangedFrom, taken: takenIn,
+            page: pending.sequence) ?? derivedSequenceBeforeRecovery
+        var heldAtRecovery = takenIn == nil ? [:] : pending.witnesses
+        for (id, witness) in heldAtRecovery {
+            if let own = newestOwnLine[id] ?? newestOwnLine[recoveryAliases[id] ?? id] {
+                heldAtRecovery[id] = max(witness, own)
+            }
+        }
+        // The words a returned paragraph stands with: the derived text, else
+        // the last words the log gave it (a line that took it out, B1 in I1's
+        // shape, carried them; the derive no longer holds a paragraph it
+        // removed).
+        var returnWords = derivedBeforeRecovery.paragraphs
+        if !marks.isEmpty {
+            for op in ops.sorted(by: { $0.opId < $1.opId }) where Deriver.appliesToManuscript(op.kind) {
+                for change in op.changes where marks.contains(change.paragraphId)
+                    || marks.contains(where: { recoveryAliases[$0] == change.paragraphId }) {
+                    if derivedBeforeRecovery.paragraphs[change.paragraphId] == nil {
+                        returnWords[change.paragraphId] = change.next
+                    }
+                }
+            }
         }
 
-        if skippedForNewerOwnOp && recoveredChanges.isEmpty {
-            // Every pending change was already superseded by this device's own
-            // later op: nothing to recover, and the stale order is not asserted.
-            try await pending.clear()
-        } else if !pending.isEmpty() {
-            // Non-empty changes: recover the text (less any superseded above),
-            // with an order only where the writer changed one
-            // (`recoveredOrder`): never a superseded order over lines the
-            // pending file did not see.
+        if !recoveredChanges.isEmpty {
+            // Words to recover (less any superseded above), with an order
+            // only where the writer changed one (`recoveredOrder`): never a
+            // superseded order over lines the pending file did not see.
             let recoveredSequence = Document.recoveredOrder(
                 pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
                 changes: recoveredChanges, givenText: givenText, basisStale: basisStale,
-                aliases: derivedBeforeRecovery.aliases)
+                aliases: recoveryAliases, returned: marks, takenIn: takenIn)
+            // A paragraph that came back as itself before the crash
+            // (`PendingBuffer.returned`) is marked again, as the burst would
+            // have: beside its words, where the recovered order holds it. The
+            // order is read through the aliases (a re-minted copy's history
+            // arrived while it was down: the order names the original), the
+            // mark is written against the id the line carries (fix round 2).
+            let standing = Set(recoveredSequence ?? derivedSequenceBeforeRecovery)
+            // A mark whose words the buffer no longer holds (an earlier burst
+            // spent an equal entry) brings its standing words, as the burst
+            // would have (`emitBurst`): an unwritten return is never lost.
+            recoveredChanges += Document.standingWordsOfReturns(
+                marks, carried: Set(recoveredChanges.map(\.paragraphId)),
+                standing: standing, aliases: recoveryAliases,
+                words: returnWords)
+            restoredAtRecovery = recoveredChanges.map(\.paragraphId).filter {
+                marks.contains($0) && (standing.contains($0) || standing.contains(recoveryAliases[$0] ?? $0))
+            }
             // **It says what it is** (P3b Task 3, handoff ruling 3). This burst
             // is the LOAD's own — a crashed session's buffer, folded in before
             // the writer has touched anything — and until this label it was
@@ -795,22 +979,52 @@ extension Document {
                 device: emissionDevice, session: session, kind: .typingBurst,
                 changes: recoveredChanges,
                 sequence: recoveredSequence,
-                provenance: Op.Provenance(synthesisSource: .pendingRecovery)))
+                provenance: Op.Provenance(synthesisSource: .pendingRecovery),
+                restored: restoredAtRecovery.isEmpty ? nil : restoredAtRecovery), heldAtRecovery)
             opsBeforeFold = ops
             try await opStore.append(recovered)
-            try await pending.clear()
             ops.append(recovered)
-        } else if basisCurrent,
+        } else if !marks.isEmpty {
+            // **Only return marks** (fix round 1, (4)): a return made while a
+            // burst's append was suspended, its words already written, or
+            // whose words an own later line carried (fix round 2, I1: the
+            // words are skipped above, the mark is not). The mark is written
+            // against the page as it stands: the file's order where the file
+            // is current, else the merged order rebased as the words' branch
+            // rebases it; never an old order over lines the file did not see.
+            let order = Document.recoveredOrder(
+                pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
+                changes: [], givenText: givenText, basisStale: basisStale,
+                aliases: recoveryAliases, returned: marks, takenIn: takenIn)
+            let standing = Set(order ?? derivedSequenceBeforeRecovery)
+            let changes = Document.standingWordsOfReturns(
+                marks, carried: [], standing: standing, aliases: recoveryAliases,
+                words: returnWords)
+            if !changes.isEmpty || order != nil {
+                restoredAtRecovery = changes.map(\.paragraphId)
+                let recovered = stepTwo(Op(
+                    opId: ULID.generate(), docId: docId, at: Date(),
+                    device: emissionDevice, session: session, kind: .typingBurst,
+                    changes: changes,
+                    sequence: order,
+                    provenance: Op.Provenance(synthesisSource: .pendingRecovery),
+                    restored: restoredAtRecovery.isEmpty ? nil : restoredAtRecovery), heldAtRecovery)
+                opsBeforeFold = ops
+                try await opStore.append(recovered)
+                ops.append(recovered)
+            }
+        } else if basisCurrent || takenIn != nil,
             let orderOnly = Document.recoveredOrder(
                 pending: pending.sequence, derived: derivedSequenceBeforeRecovery,
-                changes: [], givenText: givenText, basisStale: false,
-                aliases: derivedBeforeRecovery.aliases) {
-            // Empty-changes ordering-only fold: only when the basis is CURRENT
-            // (present AND == the newest opId) and the pending order genuinely
-            // diverges from the derived order. A stale or missing basis means the
-            // order predates ops it never saw — skip, so a clean-quit
-            // `{sequence, changes: []}` mirror (Issue 2a already deletes it) or a
-            // peer's while-closed delete never reasserts a superseded order.
+                changes: [], givenText: givenText, basisStale: basisStale,
+                aliases: recoveryAliases, takenIn: takenIn) {
+            // Empty-changes ordering-only fold, where the order genuinely
+            // diverges from the derived one: a CURRENT file's order as it
+            // stands (`sawEveryLine(of:)`), a stale one's rebased from the
+            // order it took in (fix round 2, M2), so the writer's unsaved move
+            // or deletion is kept and nothing the file never saw is moved or
+            // removed. A file from before the field (or one an own later
+            // order supersedes) has no such base, and folds no order alone.
             // The same cause, its other half: the buffer's ORDER survived and
             // its text did not. One `SynthesisSource` for both arms — what a
             // reader needs to know is *the load wrote this*, and which half
@@ -820,11 +1034,39 @@ extension Document {
                 device: emissionDevice, session: session, kind: .typingBurst,
                 changes: [],
                 sequence: orderOnly,
-                provenance: Op.Provenance(synthesisSource: .pendingRecovery)))
+                provenance: Op.Provenance(synthesisSource: .pendingRecovery)), heldAtRecovery)
             opsBeforeFold = ops
             try await opStore.append(recovered)
-            try await pending.clear()
             ops.append(recovered)
+        }
+        // **Every file is spent here** (fix round 2, M3), after whatever it
+        // recovered has landed: one whose words an own later line carried
+        // (Q6), one a current fold wrote, a current one with nothing to fold,
+        // and a stale one that recovered nothing. None must stay: what it
+        // holds is in the log or was never to be asserted, and a file left on
+        // disk is only read again by the next load, against a log it saw even
+        // less of. A throw above leaves it on disk, for the next load.
+        // A file this load did not read stays byte for byte: one a permit
+        // that may not fold left unread (`.notPermitted`, the writer told it
+        // is safe there), or one quarantined as unreadable (`pendingFailure`,
+        // `DocumentWaitingTests`).
+        // Only where there was a file (wrap-up, N3): an open with none asks
+        // nothing more. A removal that fails where nothing was recovered is
+        // logged and the open goes on: the next load reads the file again,
+        // finds nothing to recover, and spends it. Where a line was written,
+        // a failure still throws, as any failed step of the recovery does
+        // (the next load's recovery of the same file writes nothing twice).
+        if pendingOnDisk != nil, pendingFailure == nil {
+            if opsBeforeFold == nil {
+                do {
+                    try await pending.clear()
+                } catch {
+                    documentLog.error(
+                        "pending file not spent for \(docId, privacy: .public), nothing recovered: \(error.localizedDescription, privacy: .public)")
+                }
+            } else {
+                try await pending.clear()
+            }
         }
 
         // ADR 0019: content + order come ONLY from the op log, never from the
@@ -923,7 +1165,7 @@ extension Document {
             try? await doc?.performAutosave()
         }
         doc.recomputeDisplayText()
-        doc._opLogMirror = ops
+        doc.refoldMirror(ops)
         doc.takeIn(initial, ops: ops)
         // The first burst anchors an order only in a log that holds none
         // (Task 1d; see `_orderingDirty`).
@@ -976,6 +1218,14 @@ extension Document {
         if divergedAtLoad && doc.rendersOnItsOwnAccount {
             doc.autosaveScheduler.schedule(())
         }
+        // A return whose reopen no line wrote yet (a crash after its line, a
+        // recovery that wrote it just now) brings its notes back here. Asked
+        // synchronously: where nothing is owed, the load gains no suspension
+        // point (the area rule), and where something is, the await is the
+        // crash-recovery kind the fold above already makes.
+        let owedReopens = doc.notesOwedReopening()
+        if !owedReopens.isEmpty { await doc.reopenNotesOwedToReturns(owedReopens) }
+        doc.reopenTasksOwedToReturns()
         return doc
     }
 }

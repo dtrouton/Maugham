@@ -38,7 +38,7 @@ final class FigureAnnotationOpsTests: XCTestCase {
 
     private func derive(_ ops: [Op]) -> [Annotation] {
         AnnotationAggregation.allAnnotations(
-            ops: ops, paragraphs: [:], aliases: [:], figure: AnnotationAggregation.figureState(in: ops))
+            ops: ops, paragraphs: [:], homes: .none, figure: AnnotationAggregation.figureState(in: ops))
     }
 
     private func suggestion() throws -> Op {

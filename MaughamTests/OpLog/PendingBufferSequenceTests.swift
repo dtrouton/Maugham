@@ -16,7 +16,7 @@ final class PendingBufferSequenceTests: XCTestCase {
         let root = tmpProject()
         let a = PendingBuffer(projectURL: root, docId: "doc-1", device: "d")
         a.recordChange(paragraphId: "aaaa", prior: nil, next: "Alpha.")
-        a.setSequence(["bbbb", "aaaa"])           // order differs from any op-log default
+        a.setSequence(["bbbb", "aaaa"], stampedFrom: .unrecorded)           // order differs from any op-log default
         try await a.flushToDisk()
 
         let b = PendingBuffer(projectURL: root, docId: "doc-1", device: "d")
@@ -30,7 +30,7 @@ final class PendingBufferSequenceTests: XCTestCase {
         let root = tmpProject()
         let a = PendingBuffer(projectURL: root, docId: "doc-1", device: "d")
         XCTAssertEqual(a.sequence, [])
-        a.setSequence(["aaaa"]); a.recordChange(paragraphId: "aaaa", prior: nil, next: "x")
+        a.setSequence(["aaaa"], stampedFrom: .unrecorded); a.recordChange(paragraphId: "aaaa", prior: nil, next: "x")
         try await a.clear()
         XCTAssertEqual(a.sequence, [])
         XCTAssertTrue(a.isEmpty())
@@ -71,7 +71,7 @@ final class PendingBufferSequenceTests: XCTestCase {
         a.recordChange(paragraphId: "xxxx", prior: "X.", next: "X typed.")
         a.recordChange(paragraphId: "yyyy", prior: "Y.", next: "Y typed.")
         a.recordChange(paragraphId: "zzzz", prior: "Z.", next: "Z typed.")
-        a.setSequence(["rrrr", "xxxx", "ssss", "yyyy", "zzzz"])
+        a.setSequence(["rrrr", "xxxx", "ssss", "yyyy", "zzzz"], stampedFrom: .unrecorded)
         a.rename(["xxxx": "rrrr", "yyyy": "ssss", "zzzz": "ssss"])
         let byId = Dictionary(uniqueKeysWithValues: a.snapshot().map { ($0.paragraphId, $0.next) })
         XCTAssertEqual(byId, ["rrrr": "R typed.", "xxxx": "X typed.", "ssss": "Y typed.", "zzzz": "Z typed."])
@@ -129,7 +129,10 @@ final class CrashRecoveryUsesPendingSequenceTests: XCTestCase {
         do {
             let pb = PendingBuffer(projectURL: project, docId: docId, device: device)
             pb.recordChange(paragraphId: mdOrder[0], prior: nil, next: "Alpha reordered.")
-            pb.setSequence(pendingOrder)
+            // Stamped as production stamps it: which lines it saw (a file
+            // without `seen` is not provably current, so its order is not
+            // asserted; recorded, not guessed, plan 1 Task 10 fix round 1).
+            pb.setSequence(pendingOrder, stampedFrom: try await .takenIn(project: project, docId: docId))
             try await pb.flushToDisk()
         }
 

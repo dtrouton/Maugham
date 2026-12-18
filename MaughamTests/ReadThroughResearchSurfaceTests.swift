@@ -502,6 +502,8 @@ final class ReadThroughResearchSurfaceTests: XCTestCase {
             "refused: the line it removes is in one of the figure's own pieces, so the gate refuses Send",
         "Maugham/Stores/ProjectStore+FigureResearch.swift#retargetFigureLine":
             "refused: Move into Figures edits that piece's own line (`readThroughGate().refusal(.piece)`)",
+        "Maugham/Views/PartialRestorePicker.swift#hold":
+            "deliberate sweep: a checkpoint revert the writer chose in History's sheet (#163)",
     ]
 
     /// The call sites of the two door-checked writers in `text`, by the

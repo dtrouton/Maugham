@@ -52,6 +52,26 @@ final class MaughamNotePresentationTests: XCTestCase {
         XCTAssertTrue(settled.showsReopen)
     }
 
+    /// Close-out piece B: the writer deleted the paragraph since. The other
+    /// version is drawn to read and copy, Keep This stays, and the sentence
+    /// says the paragraph was deleted.
+    func test_aNoteWhoseParagraphWasDeletedSaysSo() {
+        let gone = LoadedMaughamNote(
+            note: MaughamNote(
+                id: "mn-0123456789abcdef0123456789", kind: .replacedVersion(MaughamNote.Replaced(
+                    replacedText: "The old line.", standingText: "The new line.", replacedBy: "op-1",
+                    canUseTheOther: false, paragraphDeleted: true)),
+                paragraphId: "ab12", createdAt: Date(timeIntervalSince1970: 0), status: .open, answeredAt: nil),
+            docId: "doc-0f677d7e", chapterTitle: "One")
+        let p = MaughamNotePresentation.make(gone, disposeOffered: true)
+        XCTAssertNil(p.standingText)
+        XCTAssertEqual(p.otherText, "The old line.")
+        XCTAssertTrue(p.showsKeepThis)
+        XCTAssertNil(p.macOnlySentence)
+        XCTAssertEqual(p.changedSinceSentence, "This paragraph was deleted since.")
+        XCTAssertEqual(p.changedSinceSentence, MaughamNotes.deletedSinceLine, "one spelling, Core's")
+    }
+
     func test_whileTheOtherCanBeUsedNothingChanges() {
         let p = MaughamNotePresentation.make(loaded(.open), disposeOffered: true)
         XCTAssertEqual(p.rowSubtitle, "The new line.")

@@ -11,6 +11,12 @@ public enum AnnotationAcceptError: Error, Equatable {
     /// Applied once and its paragraph has changed since
     /// (`SuggestionSplice.AcceptPlan.changedSinceApplied`). Told the same way.
     case suggestionChangedSinceApplied
+    /// The paragraph the suggestion was left on was joined into another,
+    /// split, or taken out by a guess since, and the splice would land
+    /// anywhere but one exact occurrence of its span
+    /// (`SuggestionSplice.AcceptPlan.reshaped`, C1). Told with
+    /// `SuggestionSplice.reshapedSentence`.
+    case suggestionParagraphReshaped(SuggestionSplice.Reshaped)
     /// The paragraph the press would write changed while the press saved the
     /// writer's unsaved typing first (`flushBurstNow` waits for a merge in
     /// flight): another device's words arrived that the writer never had on
@@ -74,7 +80,7 @@ extension Document {
     private func rebuildAnnotationsCache() {
         _annotationsCache = AnnotationDeriver.derive(
             ops: _opLogMirror, paragraphs: paragraphs,
-            amendments: annotationAmendments, aliases: aliases)
+            amendments: annotationAmendments, homes: liveHomes)
         _annotationsCacheValid = true
     }
 
@@ -600,9 +606,10 @@ extension Document {
             // The paragraph in the text the note means (final review F1, C2):
             // its own id, or the one its re-minted copy folds onto. Gone from
             // the text: refused (RULING-5), never spliced into `orig.prior`.
+            let span = SuggestionSplice.spanAnchor(from: creation.provenance)
             guard let target = SuggestionSplice.acceptTarget(
-                paragraphId: orig.paragraphId, sequence: sequence,
-                paragraphs: paragraphs, aliases: aliases) else {
+                paragraphId: orig.paragraphId, span: span, sequence: sequence,
+                paragraphs: paragraphs, homes: liveHomes) else {
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
                 throw AnnotationAcceptError.suggestionAnchorLost
             }
@@ -617,10 +624,13 @@ extension Document {
             // tripwire 19). A status-only accept moves no words, so — like a
             // textless accept — it does not ask the yield-aware `.writeText`
             // question; a splice still does.
+            // A paragraph joined, split or guessed away since the note was
+            // made takes a splice only at one exact occurrence of its span
+            // (C1): the survivor's own words are never replaced.
             switch SuggestionSplice.planAccept(
-                annotationId: id, paragraphId: pid, suggestion: orig.next,
-                span: SuggestionSplice.spanAnchor(from: creation.provenance),
-                paragraph: current, ops: _opLogMirror, amendments: annotationAmendments) {
+                annotationId: id, anchoredOn: orig.paragraphId, paragraphId: pid, suggestion: orig.next,
+                span: span, paragraph: current, ops: _opLogMirror, amendments: annotationAmendments,
+                homes: liveHomes) {
             case .statusOnly:
                 changes = []
             case .splice(let next):
@@ -633,6 +643,9 @@ extension Document {
             case .changedSinceApplied:
                 try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
                 throw AnnotationAcceptError.suggestionChangedSinceApplied
+            case .reshaped(let why):
+                try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
+                throw AnnotationAcceptError.suggestionParagraphReshaped(why)
             }
         case .comment, .query, .craftNote:
             changes = []
@@ -1879,6 +1892,18 @@ extension Document {
         }
     }
 
+    /// **The pending sweep, less what came back** (recorded, not guessed,
+    /// plan 1 Task 5): an id flagged when its paragraph left and back on the
+    /// page since (⌘Z, a cut's paste, `returnParagraph`) is no orphan, so the
+    /// two sites that run `_pendingSweep` (the burst and the merge) drop it
+    /// first. Nil when nothing is left to sweep. The sweep itself still
+    /// archives exactly the set it is handed (M5-AN-042): this only decides
+    /// what goes in it, and never adds an id for being absent.
+    internal func pendingSweepLessWhatStands(_ reason: SweepReason) -> SweepReason? {
+        let gone = reason.removed.subtracting(sequence)
+        return gone.isEmpty ? nil : SweepReason(removed: gone, cause: reason.cause)
+    }
+
     /// Auto-archive any open annotations anchored to paragraphs that the
     /// caller observed being removed. Synthesizes `claude_archive` lifecycle
     /// ops with `provenance.synthesisSource = "paragraph_deleted"` for
@@ -1950,6 +1975,131 @@ extension Document {
         // really archived, on the same rule as `_sweptSinceLastReport`: a
         // sweep that swallowed every append changed nothing to hear about.
         if archived > 0 { announceAnnotationsChanged() }
+    }
+
+    /// **The notes come back with the paragraph** (recorded, not guessed,
+    /// plan 1 Task 5; design part 3, call 8). The notes this Mac's own
+    /// deletion sweep archived on a paragraph that has come back, each to be
+    /// reopened by Maugham's own `.annotationReopen`, stamped
+    /// `.paragraphDeleted` (RULING-25's return journey, `restoreToOp` step 9,
+    /// for a departure). A note is owed when:
+    /// - it is on a paragraph on the page;
+    /// - its latest honoured lifecycle line is a sweep archive (a
+    ///   `.claudeArchive` stamped `.paragraphDeleted`) that THIS Mac wrote
+    ///   (`op.device` one of its two: the Document's, or the author's it
+    ///   signs automation with). The writer's own archives carry no stamp and
+    ///   stay archived (RULING-23); a rewind's (`.rewind`) are the rewind's;
+    /// - the note was open when the sweeps archived it, in the log's order:
+    ///   the honoured line before them is none, a reopen or an accept's
+    ///   revert, never the writer's archive, reject, accept or stet, nor a
+    ///   rewind's archive (a sweep on another Mac that had not heard of them
+    ///   found it open; the writer had put it down);
+    /// - and some line, by any device, marks the paragraph `restored` later
+    ///   than the removal that archive answered (the latest removal of it
+    ///   older than the archive; under clock skew, the oldest). Every line
+    ///   in the mirror is one the load or merge applied: held and refused
+    ///   lines never reach it (`OpLogStore.heldLines`), so a mark here is a
+    ///   trusted one, folded by the deriver as it is read here.
+    ///
+    /// **Each archive has one answerer, its writer** (fix round 2): no two
+    /// Macs reopen for one archive, a return needs no word from the Mac that
+    /// made it, and a crash on either side is answered at its next load or
+    /// merge. Once a reopen lands it is the latest line, and a second pass
+    /// owes nothing. An archive whose writer can no longer write the piece
+    /// stays archived: its Mac's reopen is refused at the permit like the
+    /// sweep's own archive (`AutomationNotPermitted`), and no other Mac
+    /// answers for it.
+    ///
+    /// Synchronous, so a caller asks before it suspends (the load adds no
+    /// suspension point where nothing is owed). Cost where nothing is owed:
+    /// one pass over the mirror reading two fields per line (any `restored`
+    /// mark; any sweep archive this Mac wrote), stopping once both are seen;
+    /// only then the archived notes and the lifecycle walk.
+    internal func notesOwedReopening() -> [String] {
+        guard _hasAnyAnnotationOps else { return [] }
+        let mine: Set<String> = [device, Document.authorEmissionDevice(loadedAs: device)]
+        var anyRestore = false, anyOwnSweepArchive = false
+        for op in _opLogMirror {
+            if !anyRestore, op.restored != nil, op.orderRule != nil { anyRestore = true }
+            if !anyOwnSweepArchive, op.kind == .claudeArchive,
+               op.provenance?.synthesisSource == .paragraphDeleted, mine.contains(op.device) {
+                anyOwnSweepArchive = true
+            }
+            if anyRestore && anyOwnSweepArchive { break }
+        }
+        guard anyRestore && anyOwnSweepArchive else { return [] }
+
+        func root(_ id: String) -> String { aliases[id] ?? id }
+        let onPage = Set(sequence.map(root))
+        let archived = annotations(filter: AnnotationFilter(statuses: [.archived])).filter {
+            $0.paragraphId.map { onPage.contains(root($0)) } ?? false
+        }
+        guard !archived.isEmpty else { return [] }
+        let wanted = Set(archived.map(\.id))
+        let amendments = annotationAmendments
+        var lifecycle: [String: [Op]] = [:]   // honoured, in opId order
+        var restoredAt: [String: [String]] = [:]
+        var removedAt: [String: [String]] = [:]
+        for op in _opLogMirror {
+            if op.orderRule != nil {
+                for pid in op.restored ?? [] { restoredAt[root(pid), default: []].append(op.opId) }
+                for removal in op.removed ?? [] {
+                    removedAt[removal.isExact ? removal.paragraphId : root(removal.paragraphId), default: []]
+                        .append(op.opId)
+                }
+            }
+            if AnnotationDeriver.isHonouredLifecycleOp(op, amendments: amendments),
+               let src = op.provenance?.sourceAnnotationId, wanted.contains(src) {
+                lifecycle[src, default: []].append(op)
+            }
+        }
+        func isSweepArchive(_ op: Op) -> Bool {
+            op.kind == .claudeArchive && op.provenance?.synthesisSource == .paragraphDeleted
+        }
+        return archived.sorted(by: { $0.id < $1.id }).compactMap { note in
+            let lines = (lifecycle[note.id] ?? []).sorted { $0.opId < $1.opId }
+            guard let last = lines.last, isSweepArchive(last), mine.contains(last.device),
+                  let pid = note.paragraphId.map(root) else { return nil }
+            // Only a note the sweep found open (fix round 3, RULING-23): the
+            // honoured line before the sweeps' archives, in the log's order,
+            // is none, a reopen or an accept's revert. After the writer's
+            // archive, reject, accept or stet the writer had put it down; after
+            // a rewind's archive it is that rewind's return journey's to answer.
+            let before = lines.last { !isSweepArchive($0) }
+            if let before, before.kind != .annotationReopen, before.kind != .claudeAcceptRevert { return nil }
+            let removals = (removedAt[pid] ?? []).sorted()
+            guard let answered = removals.last(where: { $0 < last.opId }) ?? removals.first,
+                  (restoredAt[pid] ?? []).contains(where: { $0 > answered }) else { return nil }
+            return note.id
+        }
+    }
+
+    /// Reopens the notes `notesOwedReopening` names. Called by the burst that
+    /// wrote a `restored` mark, after each merge, and by the load where
+    /// anything is owed. Like the sweep it is the app's tidying, signed with
+    /// the author key whoever opened the file (`automation`), and not done
+    /// where this device may not answer notes.
+    internal func reopenNotesOwedToReturns(_ owed: [String]? = nil) async {
+        let owed = owed ?? notesOwedReopening()
+        guard !owed.isEmpty else { return }
+        var reopened = 0
+        for noteId in owed {
+            do {
+                try await appendLifecycleOp(
+                    kind: .annotationReopen,
+                    sourceAnnotationId: noteId,
+                    userResponse: nil,
+                    synthesisSource: .paragraphDeleted,
+                    automation: true,
+                    announcing: false)
+                reopened += 1
+            } catch is AutomationNotPermitted {
+                documentLog.debug("reopenNotesOwedToReturns: this Mac may not reopen \(noteId, privacy: .public) here")
+            } catch {
+                documentLog.error("reopenNotesOwedToReturns: reopen append failed for \(noteId, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if reopened > 0 { announceAnnotationsChanged() }
     }
 
     // MARK: - Withdrawn, and the lifecycle kinds
