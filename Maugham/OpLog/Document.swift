@@ -527,7 +527,10 @@ public final class Document {
             guessedOut.append((id: id, into: into, line: nil))
         }
         var guessed = guessedWrittenSinceTakeIn.map { (id: $0.key, line: Optional($0.value)) }
-        for id in pendingGuesses.guessed where page.contains(id) { guessed.append((id: id, line: nil)) }
+        // As the line writes them: only beside a guessed removal still owed.
+        if pendingGuesses.removed.keys.contains(where: { !page.contains($0) }) {
+            for id in pendingGuesses.guessed where page.contains(id) { guessed.append((id: id, line: nil)) }
+        }
         return homes.adding(joins: joins, splits: splits, order: sequence, guessedOut: guessedOut, guessed: guessed)
     }
 
@@ -861,9 +864,13 @@ public final class Document {
         }
         // The ids a fallback guessed (plan 2a Task 7; `PendingBuffer.guessed`),
         // where this line's page holds them (a line with no order: the
-        // paragraphs it gives words). Census: `test_guessesAreMarkedInOneFunction`.
+        // paragraphs it gives words), and only on a line that writes a guessed
+        // removal: a guess whose left-out ids all came back before the flush
+        // was undone, and marks nothing (closeout review, Minor 2). Census:
+        // `test_guessesAreMarkedInOneFunction`.
         let named = Set(op.changes.map(\.paragraphId))
-        let guessed = pendingGuesses.sorted().filter { page?.contains($0) ?? named.contains($0) }
+        let guessed = !removed.contains(where: \.isGuess) ? []
+            : pendingGuesses.sorted().filter { page?.contains($0) ?? named.contains($0) }
         // The order the line rearranged (D5), on every line that carries
         // one. A line bringing back a paragraph its base lacks is compared by
         // the fold against the base with the return in it (review I1), so

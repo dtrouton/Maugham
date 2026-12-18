@@ -128,16 +128,29 @@ final class FallbackGuessTests: XCTestCase {
     }
 
     /// A left-out id that comes back before the flush (the writer's ⌘Z of
-    /// the write, through the door) is no guessed removal.
+    /// the write, through the door) is no guessed removal, and the guess it
+    /// came with marks nothing either (closeout review, Minor 2): no
+    /// `guessed` on Gamma, and Gamma's note is not Stale "guessed", before
+    /// the flush or after it.
     func test_anIdThatReturnsBeforeTheFlushIsNoGuessedRemoval() async throws {
         let mac = try await rig("Alpha.\n\nBeta is the second paragraph here.\n\nGamma is the third paragraph of these.",
                                 "GuessReturn")
         let ids = mac.page().map(\.id)
+        let onGamma = try await mac.doc.addAnnotation(kind: .comment, paragraphId: ids[2], body: "on Gamma")
         mac.doc.setFullText("Alpha.\n\nGamma is the third paragraph of these, rewritten.")
         XCTAssertTrue(mac.doc.returnParagraph(id: ids[1], after: ids[0], text: "Beta is the second paragraph here."),
                       "premise: Beta back as itself")
+        let before = try XCTUnwrap(mac.doc.annotations(filter: .init(statuses: nil)).first { $0.id == onGamma })
+        XCTAssertNotEqual(before.staleReason, .guessed, "unflushed: the undone guess makes Gamma's note no Stale")
         try await mac.flush()
         let found = try await marks(mac)
         XCTAssertEqual(found.removals, [], "Beta is back: no guessed removal")
+        XCTAssertEqual(found.guessed, [], "the guess was undone: no `guessed` mark on Gamma")
+        let log = try await ops(mac)
+        for (place, notes) in [("open", mac.doc.annotations(filter: .init(statuses: nil))),
+                               ("cold", AnnotationAggregation.allAnnotations(ops: log))] {
+            let n = try XCTUnwrap(notes.first { $0.id == onGamma }, place)
+            XCTAssertNotEqual(n.staleReason, .guessed, "\(place): Gamma's note is not Stale for an undone guess")
+        }
     }
 }
