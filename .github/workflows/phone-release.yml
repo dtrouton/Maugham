@@ -31,7 +31,7 @@ jobs:
           # read-only `git rev-list`), so don't leave the token in .git/config.
           persist-credentials: false
 
-      - name: Set up Xcode 27.0
+      - name: Set up Xcode 27.3
         # Pinned (NOT latest-stable) so an unexpected Xcode bump on the runner
         # can't silently change the toolchain between releases. Same runner and
         # version as ci.yml and the Mac release so all pipelines share one
@@ -39,7 +39,7 @@ jobs:
         # this version the step fails loudly for both apps at once.
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: '27.0'
+          xcode-version: '27.3'
 
       - name: Print Xcode + SDK info
         run: |

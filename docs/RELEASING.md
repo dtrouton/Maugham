@@ -156,22 +156,32 @@ this is how a green local test run shipped a broken Release build to CI on the v
 `release.yml`, `phone-release.yml`) now pin the same toolchain so CI and the two
 release pipelines build identically and can't drift between releases:
 
-- **Xcode `27.0`** via `maxim-lobanov/setup-xcode` (was `latest-stable` in the
-  release workflows). 27.0 (27A266a) is the developer machine's Xcode, and
-  since 2026-09-19 the Mac jobs run on the **`xcode-27`** runner (image macOS
-  27.0), which carries that same build as its default — so what CI gates and
-  what release ships are built with the toolchain the code was written against.
+- **Xcode `27.3`** via `maxim-lobanov/setup-xcode` (was `latest-stable` in the
+  release workflows). 27.3 (27C47) is the developer machine's Xcode, and
+  every job in all three workflows (the Mac, core, claims and concurrency jobs,
+  the phone tests, both releases) runs on the **`xcode-27`** runner, which has
+  that exact build installed (its default is older, so the pin is load-bearing)
+  — so what CI gates and what release ships are built with the toolchain the
+  code was written against.
   This is the same rule that moved the pin to `macos-26` / `26.6` on 2026-08-04
   and off a `macos-15` / `26.3` ceiling before that (commit `a20e0da`, both now
   superseded): a runner behind the only machine anyone develops on makes
   mounted-view tests fail on CI and nowhere else — or, as in 2026-09-15's
   four-day gap, locally and nowhere else. `xcode-27` is a **public-preview**
   image and there is no `macos-27` label; `macos-latest` is still 26, so the
-  label cannot be softened to it. If GitHub updates the image and 27.0
-  disappears, the setup step fails loudly; bump all files together.
-  **`phone-tests` and `phone-release.yml` stay on `macos-15` / Xcode `26.3`** —
-  they build only the iOS app, whose floor is iOS 17 and which the macOS
-  deployment target does not touch.
+  label cannot be softened to it. If GitHub updates the image and 27.3
+  disappears, the setup step fails loudly for both apps at once; bump all
+  files together.
+  **There is no phone exception** (#165). The phone used to sit on `macos-15` /
+  `26.3` because it builds only the iOS app, but App Store Connect requires the
+  iOS 27 SDK (Xcode 27+) for uploads from April 2027, and two pins drift. The
+  phone's simulator, `iPhone 17`, is on the image. **A check keeps it one pin:**
+  `scripts/check-toolchain-pin.sh` reads every `runs-on:` and `xcode-version:`
+  in the workflows and fails, naming file and line, if more than one macOS
+  label or Xcode version appears (`ubuntu-*` exempt). The `action-pins` job in
+  `ci.yml` runs it, after its own test `scripts/tests/check-toolchain-pin.test.sh`.
+  To bump the toolchain, change every `xcode-version` (and the label, if it
+  moves) in one commit.
 - **xcodegen pinned to a specific released binary** (xcodegen 2.45.4) instead of
   the floating `brew install xcodegen`. Each workflow downloads the official
   `xcodegen.zip` release asset, verifies its `sha256`
@@ -214,7 +224,7 @@ Use `--skip-pin-check` only for an offline cut where you already trust the pins.
 ## Phone releases
 
 Phone releases use `scripts/cut-phone-release.sh` (mirrors the Mac cut script, `phone-v*` tags).
-Pipeline: `.github/workflows/phone-release.yml` (`macos-15`, version-from-tag,
+Pipeline: `.github/workflows/phone-release.yml` (`xcode-27` / Xcode 27.3, the same pin as the Mac, version-from-tag,
 build-number = `git rev-list --count HEAD`, archive → `-exportArchive` with `destination=upload`
 + ASC API key — **altool-free on purpose**: it's deprecated and silently broken on Xcode 26).
 
