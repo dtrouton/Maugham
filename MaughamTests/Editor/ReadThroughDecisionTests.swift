@@ -313,9 +313,8 @@ final class ReadThroughDecisionTests: XCTestCase {
 
     // MARK: - 5. The round's verbs
 
-    /// A bulk accept through `AnnotationBulkActions` and a triage mark land;
-    /// ⌘Z and ⇧⌘Z reach both.
-    func test_aBulkAcceptAndATriageLand_andUndoAndRedo() async throws {
+    /// A bulk accept through `AnnotationBulkActions` lands; ⌘Z and ⇧⌘Z reach it.
+    func test_aBulkAcceptLands_andUndoAndRedo() async throws {
         let rd = try await reading(night)
         let um = try undo(rd)
         let pid = try firstParagraph(rd)
@@ -333,7 +332,19 @@ final class ReadThroughDecisionTests: XCTestCase {
         try await menu(rd, redo: true)
         pass(rd)
         XCTAssertEqual(rd.harness.textView.string, pitch, "⇧⌘Z")
+        try await assertTypingRefused(rd)
+    }
 
+    /// A triage mark lands; ⌘Z and ⇧⌘Z reach it. Its own document and so its
+    /// own undo group: in the test host no event boundary closes the group a
+    /// ⇧⌘Z leaves open, so a mark made after the bulk accept's redo shared
+    /// that group, one ⌘Z took back both, and the pair's redo raced the
+    /// assertion on a slow machine (CI, 2026-12-18). In the app each menu
+    /// choice is its own event.
+    func test_aTriageMarkLands_andUndoAndRedo() async throws {
+        let rd = try await reading(night)
+        let um = try undo(rd)
+        let pid = try firstParagraph(rd)
         let note = try await comment(rd, pid: pid)
         let triaged = await AnnotationBulkActions.perform(.triage(.discuss), on: [note], in: rd.document,
                                                           undoManager: um)
