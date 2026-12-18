@@ -588,13 +588,16 @@
  },
  {
   "_summary": {
-   "reached": 47,
-   "complies": 46,
-   "violates": 1,
+   "reached": 53,
+   "complies": 53,
+   "violates": 0,
    "no_ruling": 12,
-   "total": 59,
-   "coverage": "80%",
+   "total": 65,
+   "coverage": "82%",
    "by_ruling": {
+    "RULING-13": [
+     "M9-OL-065"
+    ],
     "RULING-24": [
      "M9-OL-027",
      "M9-OL-028",
@@ -625,7 +628,6 @@
     ],
     "RULING-68": [
      "M9-OL-031",
-     "M9-OL-062",
      "M9-OL-063"
     ],
     "RULING-69": [
@@ -657,6 +659,9 @@
      "M9-OL-034",
      "M9-OL-036"
     ],
+    "RULING-75": [
+     "M9-OL-064"
+    ],
     "RULING-76": [
      "M9-OL-042",
      "M9-OL-045",
@@ -668,6 +673,15 @@
     ],
     "RULING-77": [
      "M9-OL-053"
+    ],
+    "RULING-78": [
+     "M9-OL-062"
+    ],
+    "RULING-79": [
+     "M9-OL-066",
+     "M9-OL-067",
+     "M9-OL-068",
+     "M9-OL-069"
     ],
     "RULING-8": [
      "M9-OL-005"
