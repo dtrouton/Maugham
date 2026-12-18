@@ -38,107 +38,67 @@ struct InspectorResearchPanel: View {
     @State private var draftURL: String = ""
     @State private var isLoaded: Bool = false
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(item.type == .group ? "Group" : kindLabel(item.kind))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    /// **Pulled up beside the preview, the panel folds to one row**: a
+    /// Details disclosure and the verb toward Figures, so the item's own text
+    /// gets the column. The binding is the pulled-up view's, one per window,
+    /// collapsed at first and kept across items; nil (no preview) shows the
+    /// whole panel as it always has.
+    var details: Binding<Bool>? = nil
+    /// The open panel's ceiling, so the preview keeps the rest of the column.
+    var detailsMaxHeight: CGFloat = .infinity
 
-                // Its piece in read-through: the fields read (M2), as the item does.
-                Group {
-                    LabeledContent("Title") {
-                        TextField("", text: $draftTitle, onCommit: commitTitle)
-                            .textFieldStyle(.plain)
-                    }
-                    LabeledContent("Caption") {
-                        TextEditor(text: $draftCaption)
-                            .font(.body)
-                            .frame(minHeight: 60)
-                            .onChange(of: draftCaption) { _, _ in commitCaption() }
-                    }
-                    LabeledContent("Tags") {
-                        TextField("comma-separated", text: $draftTags,
-                                  onCommit: commitTags)
-                            .textFieldStyle(.plain)
-                    }
-                    if item.kind == .link {
-                        LabeledContent("URL") {
-                            TextField("", text: $draftURL, onCommit: commitURL)
-                                .textFieldStyle(.plain)
-                        }
-                    }
-                }
-                .disabled(Self.fieldsRead(readThrough: readThrough))
-                if let figureTree, let refusal = Self.bringBackRefusal(for: item, store: store, tree: figureTree) {
-                    Text(refusal)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let figureTree, let verb = Self.figureVerb(for: item, store: store, tree: figureTree,
-                                                             windowRefusesWrites: figureWritesRefused) {
-                    Button(verb.title) {
-                        figureMessage = nil
-                        Self.useInDocument(item, store: store, tree: figureTree,
-                                           windowRefusesWrites: figureWritesRefused) { figureMessage = $0 }
-                    }
-                    // The verb flipping (a park, a return) retires what it said.
-                    .onChange(of: verb) { _, _ in figureMessage = nil }
-                    if let figureMessage {
-                        Text(figureMessage.text)
-                            .font(.caption)
-                            .foregroundStyle(figureMessage.isRefusal ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let versionsKind = ResearchVersionsModel.kind(for: item, structure: store.manifest.structure), let documentStore {
-                    Divider()
-                    ResearchVersionsSection(store: documentStore, itemId: item.id, shareIsReadOnly: shareIsReadOnly,
-                                            kind: versionsKind,
-                                            noun: ResearchVersionsModel.noun(for: item, structure: store.manifest.structure,
-                                                                             research: store.manifest.research),
-                                            readThrough: readThrough,
-                                            researchRefusal: documentStore.researchTextRefusal(itemId: item.id, in: store))
-                        .id(item.id)
-                }
-                if item.type != .group {
-                    Divider()
-                    // Keyed on the item: a selection change makes a fresh
-                    // section, so no commit of item A's draft can land on B.
-                    InspectorCitationSection(store: store, item: item)
-                        .id(item.id)
-                        .disabled(Self.fieldsRead(readThrough: readThrough))
-                    Divider()
-                }
-                if let added = item.addedAt {
-                    LabeledContent("Added") {
-                        Text(added, style: .date)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if let path = item.path {
-                    LabeledContent("Path") {
-                        HStack {
-                            Text(path)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .truncationMode(.middle)
-                                .lineLimit(1)
-                            Spacer()
-                            Button("Show in Finder") {
-                                guard let fullURL = try? store.resolvedProjectPath(path)
-                                else { return }
-                                NSWorkspace.shared.activateFileViewerSelecting(
-                                    [fullURL])
+    var body: some View {
+        Group {
+            if let details {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button {
+                            details.wrappedValue.toggle()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: details.wrappedValue ? "chevron.down" : "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 10)
+                                Text("Details")
+                                    .font(.callout.weight(.medium))
                             }
-                            .buttonStyle(.link)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Details")
+                        .accessibilityValue(details.wrappedValue ? "expanded" : "collapsed")
+                        Spacer(minLength: 8)
+                        figureVerbButton
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    figureLines
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                    if details.wrappedValue {
+                        Divider()
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                fieldsBlock
+                                restBlock
+                            }
+                            .padding(16)
+                        }
+                        .frame(maxHeight: detailsMaxHeight)
+                    }
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        fieldsBlock
+                        figureLines
+                        figureVerbButton
+                        restBlock
+                    }
+                    .padding(16)
                 }
             }
-            .padding(16)
         }
         .task(id: item.id) {
             draftTitle = item.title
@@ -147,6 +107,121 @@ struct InspectorResearchPanel: View {
             draftURL = item.url ?? ""
             figureMessage = nil
             isLoaded = true
+        }
+    }
+
+    /// The item's kind and its own fields: Title, Caption, Tags, URL.
+    @ViewBuilder private var fieldsBlock: some View {
+        Text(item.type == .group ? "Group" : kindLabel(item.kind))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+        // Its piece in read-through: the fields read (M2), as the item does.
+        Group {
+            LabeledContent("Title") {
+                TextField("", text: $draftTitle, onCommit: commitTitle)
+                    .textFieldStyle(.plain)
+            }
+            // A plain field like its neighbours, on the label's line, growing
+            // to four lines as it is typed.
+            LabeledContent("Caption") {
+                TextField("", text: $draftCaption, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...4)
+                    .onChange(of: draftCaption) { _, _ in commitCaption() }
+            }
+            LabeledContent("Tags") {
+                TextField("comma-separated", text: $draftTags,
+                          onCommit: commitTags)
+                    .textFieldStyle(.plain)
+            }
+            if item.kind == .link {
+                LabeledContent("URL") {
+                    TextField("", text: $draftURL, onCommit: commitURL)
+                        .textFieldStyle(.plain)
+                }
+            }
+        }
+        .disabled(Self.fieldsRead(readThrough: readThrough))
+    }
+
+    /// Why Bring Back is not offered, and what the verb last said.
+    @ViewBuilder private var figureLines: some View {
+        if let figureTree, let refusal = Self.bringBackRefusal(for: item, store: store, tree: figureTree) {
+            Text(refusal)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let figureMessage {
+            Text(figureMessage.text)
+                .font(.caption)
+                .foregroundStyle(figureMessage.isRefusal ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// *Use in Document* / *Bring Back to Figures*: an action, not metadata,
+    /// so it stands in the folded row too.
+    @ViewBuilder private var figureVerbButton: some View {
+        if let figureTree, let verb = Self.figureVerb(for: item, store: store, tree: figureTree,
+                                                     windowRefusesWrites: figureWritesRefused) {
+            Button(verb.title) {
+                figureMessage = nil
+                Self.useInDocument(item, store: store, tree: figureTree,
+                                   windowRefusesWrites: figureWritesRefused) { figureMessage = $0 }
+            }
+            // The verb flipping (a park, a return) retires what it said.
+            .onChange(of: verb) { _, _ in figureMessage = nil }
+        }
+    }
+
+    /// Versions, Citation, Added and Path.
+    @ViewBuilder private var restBlock: some View {
+        if let versionsKind = ResearchVersionsModel.kind(for: item, structure: store.manifest.structure), let documentStore {
+            Divider()
+            ResearchVersionsSection(store: documentStore, itemId: item.id, shareIsReadOnly: shareIsReadOnly,
+                                    kind: versionsKind,
+                                    noun: ResearchVersionsModel.noun(for: item, structure: store.manifest.structure,
+                                                                     research: store.manifest.research),
+                                    readThrough: readThrough,
+                                    researchRefusal: documentStore.researchTextRefusal(itemId: item.id, in: store))
+                .id(item.id)
+        }
+        if item.type != .group {
+            Divider()
+            // Keyed on the item: a selection change makes a fresh
+            // section, so no commit of item A's draft can land on B.
+            InspectorCitationSection(store: store, item: item)
+                .id(item.id)
+                .disabled(Self.fieldsRead(readThrough: readThrough))
+            Divider()
+        }
+        if let added = item.addedAt {
+            LabeledContent("Added") {
+                Text(added, style: .date)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        if let path = item.path {
+            LabeledContent("Path") {
+                HStack {
+                    Text(path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .truncationMode(.middle)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Show in Finder") {
+                        guard let fullURL = try? store.resolvedProjectPath(path)
+                        else { return }
+                        NSWorkspace.shared.activateFileViewerSelecting(
+                            [fullURL])
+                    }
+                    .buttonStyle(.link)
+                }
+            }
         }
     }
 
