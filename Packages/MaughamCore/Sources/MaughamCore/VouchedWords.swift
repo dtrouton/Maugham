@@ -63,16 +63,15 @@ import Foundation
 ///   (`Op.VouchedRemoval.standInWitness`). Apart from it and D2, D3 below,
 ///   partial + stand-in equals the whole (`VouchedOrderTests`' invariant
 ///   asserts exactly this).
-/// - *D2, the order line's own collision*: the stand-in arranges with no base,
-///   so a collision that line raises is told when it arrives (the page does
-///   not move). A later line keeps, places or collides against the stand-in
-///   as against the line.
+/// - *D2, the order line's own arrangement*: the stand-in arranges with no
+///   base (the page does not move when the line arrives). A later line keeps
+///   or places against the stand-in as against the line.
 /// - *D3, where a return lands*: a stand-in removal has no base, so a later
 ///   line bringing that paragraph back places it by the standing
 ///   arrangement, until the line arrives (placement only; it heals).
 /// - *Clock skew*: the writer's own move sorting before a skewed witness
-///   gives way to it with no collision told, with or without the stand-in
-///   (Task 4's collision rule; the lead's ruling (ii), a named limitation).
+///   gives way to it, with or without the stand-in (the lead's ruling (ii),
+///   a named limitation).
 /// - *An old build's order line*: membership by play is not vouched.
 /// - *A skewed told revert once it arrives* (review I2): when the witness
 ///   sorts after the bootstrap and the writer typed in the paragraph between

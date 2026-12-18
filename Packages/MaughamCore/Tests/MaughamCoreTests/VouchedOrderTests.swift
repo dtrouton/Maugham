@@ -78,7 +78,6 @@ final class VouchedOrderTests: XCTestCase {
         "\(render(s)) copies \(s.unmatchedCopies.map(\.paragraphId)) replaced "
             + "\(s.replaced.map { [$0.paragraphId, $0.replacedText, $0.replaced, $0.replacedBy] }) absorbed "
             + "\(s.absorbedVersions.map { [$0.survivor, $0.absorbed, $0.otherText] }) bbbb at \(s.homes.home(of: "bbbb"))"
-            + " collisions \(s.orderCollisions.map { [$0.replaced, $0.replacedBy] + $0.otherOrder })"
             + " guessed \(s.guessedRemovals.map { [$0.paragraphId, $0.cause] })"
     }
 
@@ -275,19 +274,6 @@ final class VouchedOrderTests: XCTestCase {
         let eMoves = op(21, device: "mac-e", seq: ["aaaa", "cccc"], arrangedFrom: ["cccc", "aaaa"])
         assertPage([a1(), e, eMoves, move, deletion], ["Charlie.", "Alpha."], "whole: R's skewed move stands")
         assertPartialIsWhole([a1(), e, eMoves], plus: [move, deletion], "skew, E moving")
-        // The lead's condition 1 (5b): E's move gives way silently, and NO
-        // collision is told on E or on R in any delivery, with or without the
-        // re-mint: Task 4's rule reads R's skewed move as replacing nothing E
-        // arranged (E's base is R's result). Reported to the lead (stop
-        // condition); pinned as it is, so a ruling flips these assertions.
-        for ops in [[a1(), e, eMoves], [a1(), e, eMoves, move, deletion], [a1(), move, deletion, e, eMoves],
-                    [a1(), eMoves, move, deletion]] {
-            for order in everyOrder(ops) {
-                for derive in both {
-                    XCTAssertEqual(derive(order).orderCollisions, [], "skew: no note (Task 4), \(order.map { $0.opId.suffix(2) })")
-                }
-            }
-        }
     }
 
     // MARK: - Not stood in for (stated)
@@ -321,13 +307,12 @@ final class VouchedOrderTests: XCTestCase {
     /// "Bravo." after it, E's own typing and addition after the re-mint), in
     /// three input orders and both derives: the history without W shows what
     /// it shows with W (the page, copies, replaced and absorbed versions,
-    /// where "Bravo."'s notes live, the order collisions, the guessed
+    /// where "Bravo."'s notes live, the guessed
     /// removals: everything keyed on a line's opId), and once W is handed, a
     /// device holding E's re-mint shows what one without it shows. Also with
     /// W's clock ahead (u30). Allowed, and nothing else (the lead's rulings,
     /// 5b): the named difference ("Bravo."'s presence and words, where R's
-    /// typing line witnessing its removal is not handed); D2, a collision W
-    /// itself raises is told when W arrives; D3, a return after a stand-in
+    /// typing line witnessing its removal is not handed); D3, a return after a stand-in
     /// removal is placed by the standing arrangement until W arrives
     /// (placement only).
     func test_theOrderStandInShowsWhatTheWholeHistoryShows() {
@@ -381,14 +366,6 @@ final class VouchedOrderTests: XCTestCase {
                         for derive in both where failures < 3 {
                             let p = derive(order), wh = derive(order + w)
                             let tag = "\(name)\(skewed ? " skewed" : ""), \(lines.map { $0.opId.suffix(2) })"
-                            // D2: a collision the witness line raises is told
-                            // when it arrives; none is lost or invented.
-                            let wIds = Set(w.map(\.opId))
-                            let told = wh.orderCollisions.filter { !wIds.contains($0.replacedBy) }
-                            if p.orderCollisions != told {
-                                failures += 1
-                                XCTFail("\(tag): collisions beyond D2 \(p.orderCollisions) vs \(wh.orderCollisions)")
-                            }
                             // D3: a return after a stand-in removal is placed by
                             // the standing arrangement until the removal's line
                             // arrives: the order may differ, nothing else.

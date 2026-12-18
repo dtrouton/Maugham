@@ -21,8 +21,8 @@ final class DeriveCost {
     /// each id's flattened home and cause, and the split records' halves.
     var homeSteps = 0
     /// Steps reading orders with an `arrangedFrom`: each id of the line, its
-    /// base, the arrangement standing and each open collision's two orders
-    /// compared, and each id a placing line places, read out in
+    /// base and the arrangement standing compared, and each id a placing
+    /// line places, read out in
     /// `resolveOrder`.
     var orderSteps = 0
 }
@@ -110,14 +110,11 @@ final class DeriveCost {
 ///   no order line here, and places only the ids its base lacked, as a
 ///   re-mint's order does (an addition never undoes another device's move).
 ///   One that rearranged its base arranges; if the arrangement standing when
-///   it folds rearranged that base too, the newer stands and an
-///   `OrderCollision` holds the one replaced, until the replaced order's
-///   device arranges again (a recorded rearrangement, a checkpoint revert
-///   or a rewind; not a plain line with no record), a rearrangement from the
-///   replaced order, or the replaced order standing again, ends it. With no arrangement standing a
+///   it folds rearranged that base too, the newer stands (untold: the owner
+///   dropped the collision note, 2026-12-18). With no arrangement standing a
 ///   line arranges. A line with no `arrangedFrom` (an older rule; the
 ///   phone's and Bootstrap's rule-5 lines; every revert, rewind and their ⌘Z,
-///   RULING-74) arranges as always and never collides.
+///   RULING-74) arranges as always.
 /// - **Re-mints (plan Task 3; spec call 3; fix round 2's ruling).** A later
 ///   `.bootstrap` keeps first-bootstrap-wins: its order never arranges.
 ///   `ReMintPlan` aligns every re-mint ONCE, before the fold, over the whole
@@ -174,8 +171,7 @@ final class DeriveCost {
 /// dictionary probe and `Deriver.visibleText` (a libc scan on plain text);
 /// per order line O(1), or with `arrangedFrom` linear in the line, its base
 /// and the arrangement standing (hashing only where they differ, and not at
-/// all for scattered additions and deletions or a moved block), plus each
-/// open collision's two orders. With a re-mint, one pre-pass more over the changes
+/// all for scattered additions and deletions or a moved block). With a re-mint, one pre-pass more over the changes
 /// (its visible texts are kept for the fold), and per re-mint an alignment
 /// near-linear in copy + candidates. The worst case is a member no order
 /// line names: proving it reads every distinct order line once
@@ -398,12 +394,6 @@ struct ParagraphMembership {
     private var arrangements: [[String]] = []
     private var arrangementIds: [String] = []
     private var arrangementDevices: [String] = []
-    /// **Rearrangements that replaced another device's unseen one, still
-    /// open** (`OrderCollision`; plan 2a Task 4): each with the order it
-    /// replaced and its own, as written (compared through the aliases). Made and ended
-    /// by `arranges(_:from:opId:)` and the order branch of `fold`, in fold
-    /// order; the result reports what is open at the end.
-    private var openCollisions: [(collision: OrderCollision, other: [String], standing: [String])] = []
 
     /// Copy id → the root it aliases (decided before the fold).
     private let alias: [String: String]
@@ -484,8 +474,8 @@ struct ParagraphMembership {
         }
         // A render's order, standing in for the line that decided it (plan
         // 2a Task 5b): it arranges as that line did in the renderer's fold,
-        // under its opId and device, so a later line keeps, places or
-        // collides against it as against the line.
+        // under its opId and device, so a later line keeps or places
+        // against it as against the line.
         while vouchedOrdersFolded < vouchedWords.orders.count, vouchedWords.orders[vouchedOrdersFolded].at <= i {
             let o = vouchedWords.orders[vouchedOrdersFolded]
             vouchedOrdersFolded += 1
@@ -655,14 +645,7 @@ struct ParagraphMembership {
             // The expansion's steps (M-N1): the line, and each id put back.
             cost?.orderSteps += s.count + (record.put?.count ?? 0) + (record.full?.count ?? 0)
             let base = record.expanded(against: op.sequence)
-            guard arranges(s, from: base, restored: op.restored ?? [], opId: op.opId, device: op.device) else { return }
-        } else if op.kind == .checkpointRestore, !openCollisions.isEmpty {
-            // A checkpoint revert, a rewind or their ⌘Z (RULING-74: never
-            // recorded) is its writer choosing another order there: the
-            // notes offering that device's older order end (N2, fix round
-            // 2). A plain line with no record (the phone's, Bootstrap's, an
-            // older build's) is no such act and ends nothing here.
-            openCollisions.removeAll { $0.collision.replacedDevice == op.device }
+            guard arranges(s, from: base, restored: op.restored ?? []) else { return }
         }
         arrange(s, opId: op.opId, device: op.device)
         if !step2 {
@@ -678,12 +661,6 @@ struct ParagraphMembership {
         arrangements.append(s)
         arrangementIds.append(opId)
         arrangementDevices.append(device)
-        if !openCollisions.isEmpty {
-            // The other order stands again (Use The Other Order, a revert to
-            // it, any line that writes it): its collision ends.
-            let orders = self.orders
-            openCollisions.removeAll { orders.compare($0.other, s).keeps }
-        }
     }
 
     /// **An order line with `arrangedFrom`** (rule 5; plan 2a Task 4; design
@@ -694,25 +671,11 @@ struct ParagraphMembership {
     ///   each after its nearest member predecessor in the line, and arranges
     ///   nothing (answers false). An addition never undoes another device's
     ///   move.
-    /// - It rearranged B: it arranges (answers true). An open collision ends
-    ///   where B keeps its replaced order (the writer saw that order and
-    ///   moved on from it), or where the writer is the replaced order's
-    ///   device (fix round 2, N2: it chose another order there, whatever its
-    ///   base; so a device has at most one open note, the one whose standing
-    ///   line replaced its newest arrangement). A base keeping S says
-    ///   nothing about the replaced order on another device (fix round 1,
-    ///   C1: the device that wrote S rearranging on has that base too). If the
-    ///   arrangement standing (S) does not keep B, S rearranged B too: the
-    ///   line records an `OrderCollision` holding S, unless the line keeps
-    ///   S's relative order (both made the same move: nothing was replaced),
-    ///   or S is the line's own device's (fix round 3: a device cannot
-    ///   disagree with itself; under a clock that stepped back, the order
-    ///   that sorts later stands), or B is an order this device cannot account for (I1: it keeps no
-    ///   earlier arrangement, so B's own move is held; no note until it
-    ///   lands).
+    /// - It rearranged B: it arranges (answers true), and the newer
+    ///   arrangement stands. Two devices rearranging apart are not told
+    ///   (the owner dropped the collision note, 2026-12-18).
     /// "Keeps" is judged over the ids both orders hold, so two orders
-    /// sharing at most one id keep each other (M1: a chapter mostly deleted
-    /// on one side ends or suppresses a note about paragraphs gone).
+    /// sharing at most one id keep each other.
     /// Called only while an arrangement stands: with none, the line has
     /// nothing to keep and arranges.
     /// **A line that keeps its base, read off its record without expanding
@@ -740,22 +703,12 @@ struct ParagraphMembership {
         return places.sorted { $0.position < $1.position }
     }
 
-    private mutating func arranges(_ line: [String], from recorded: [String], restored: [String],
-                                   opId: String, device: String) -> Bool {
-        let orders = self.orders
+    private mutating func arranges(_ line: [String], from recorded: [String], restored: [String]) -> Bool {
         let base = withReturns(recorded, line: line, restored: restored)
         let kept = orders.compare(line, base, places: true)
         if kept.keeps {
             if !kept.places.isEmpty { placements.append((arrangements.count, line, kept.places)) }
             return false
-        }
-        let standing = arrangements.last!
-        openCollisions.removeAll { $0.collision.replacedDevice == device || orders.compare($0.other, base).keeps }
-        if arrangementDevices.last! != device, !orders.compare(standing, base).keeps,
-           !orders.compare(standing, line).keeps, accountsFor(base, orders) {
-            openCollisions.append((OrderCollision(otherOrder: originals(standing), replaced: arrangementIds.last!,
-                                                  replacedDevice: arrangementDevices.last!, replacedBy: opId),
-                                   standing, line))
         }
         return true
     }
@@ -768,8 +721,7 @@ struct ParagraphMembership {
     /// the arrangement standing when the line folds (else at the front), in
     /// that arrangement's order. So a return to its old place keeps B′ and
     /// only places, as today (a peer's unseen move stands), and a return
-    /// elsewhere is a move: it arranges, and the collision test runs against
-    /// B′, in both sort orders. A paragraph the standing arrangement does
+    /// elsewhere is a move: it arranges, in both sort orders. A paragraph the standing arrangement does
     /// not name stays out of B′ (it is placed). Pure: the line, its record
     /// and the standing arrangement, all from the sorted log; B′ is never
     /// written. O(line + arrangement), and only on a returning line.
@@ -812,55 +764,6 @@ struct ParagraphMembership {
             if let xs = after.removeValue(forKey: root(id)) { out += xs }
         }
         return out
-    }
-
-    /// **Whether a base is an order this device could have seen** (fix
-    /// round 1, I1; fix round 2, N1): it keeps some counted arrangement
-    /// before the one standing that shares at least two ids with it. A page
-    /// keeps the order of the arrangement that stood under it (placed
-    /// paragraphs only hang between its ids), so a base from no handed
-    /// arrangement is a page whose own move is held. An arrangement sharing
-    /// fewer than two ids keeps every base vacuously (a chapter born in
-    /// Maugham starts as a line naming one paragraph, and grows by placing)
-    /// and is passed over. Newest first, a run of equal consecutive
-    /// arrangements read once (an older build wrote the whole order on
-    /// every burst; `resolveOrder` skips them too), at most 64 distinct
-    /// ones; past that, yes (err toward telling: a device apart for more
-    /// than 64 of the other's distinct rearrangements).
-    ///
-    /// Residual (fix round 3, kept): an older arrangement that predates the
-    /// paragraph a held move moved can keep the base, so the interim false
-    /// note returns. Mint [a,b]; the laptop adds c, an arrangement [a,b,c]
-    /// (no record, or a placing line followed by a laptop move [a,c,b]); the
-    /// desktop moves c up ([c,a,b], held) then b up from it: handed without
-    /// the held line, the mint keeps [c,a,b] and the laptop's order is
-    /// offered until the held line lands. Requiring every base id an
-    /// arrangement lacks to have been placed after it hides a true note for
-    /// good: the laptop places x after a; the desktop, unseen, moves c up;
-    /// from the page [c,a,x,b] the phone moves, and the laptop, not having
-    /// seen it, moves: the desktop's move lacks x, placed before it, so the
-    /// phone's move would never be told.
-    private func accountsFor(_ base: [String], _ orders: OrderComparer) -> Bool {
-        let baseIds = Set(base.map { alias[$0] ?? $0 })
-        cost?.orderSteps += base.count
-        var k = arrangements.count - 2
-        var looked = 0
-        while k >= 0 {
-            let candidate = arrangements[k]
-            cost?.orderSteps += 1
-            if candidate == arrangements[k + 1] { k -= 1; continue }
-            if looked == 64 { return true }
-            looked += 1
-            var shared = 0
-            for id in candidate where baseIds.contains(alias[id] ?? id) {
-                shared += 1
-                if shared == 2 { break }
-            }
-            cost?.orderSteps += candidate.count
-            if shared == 2, orders.compare(candidate, base).keeps { return true }
-            k -= 1
-        }
-        return false
     }
 
     private var orders: OrderComparer { OrderComparer(alias: alias, aliasTouched: aliasTouched, cost: cost) }
@@ -1339,7 +1242,6 @@ struct ParagraphMembership {
             unmatchedCopies: unmatchedCopies,
             homes: homes, absorbedVersions: absorbedVersions(cover, homes: homes),
             guessedCopies: guessed.copies, guessedRemovals: guessedRemovals, guessCrossings: guessed.crossings, guessPairs: guessed.pairs,
-            orderCollisions: openCollisions.map(\.collision).sorted { $0.replacedBy < $1.replacedBy },
             orderVouch: orderVouch(cover))
     }
 

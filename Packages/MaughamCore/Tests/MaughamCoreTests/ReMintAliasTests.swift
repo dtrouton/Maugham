@@ -993,18 +993,15 @@ final class ReMintAliasTests: XCTestCase {
                 XCTAssertEqual(log.count, 20_000)
                 XCTAssertEqual(got.sequence, arranged.order)
                 XCTAssertEqual(got.paragraphs, arranged.text.filter { Set(arranged.order).contains($0.key) })
-                XCTAssertEqual(got.orderCollisions, [])
                 XCTAssertGreaterThan(cost.orderSteps, 0, "premise: the orders were compared")
             case "two devices apart":
                 // Two Macs moving and adding apart between syncs (fix round
-                // 2, N3): the colliding path, its look-back and each open
-                // note's comparisons run under the bound below.
+                // 2, N3): two rearrangements of one base run under the bound
+                // below.
                 XCTAssertEqual(log.count, 10_000)
                 XCTAssertEqual(Set(got.sequence), colliding.ids, "nothing lost")
                 XCTAssertEqual(got.sequence.count, colliding.ids.count, "nothing twice")
                 XCTAssertGreaterThan(colliding.collided, 0, "premise: the devices collided")
-                XCTAssertFalse(got.orderCollisions.isEmpty, "premise: a note is open at the end")
-                XCTAssertLessThanOrEqual(got.orderCollisions.count, 2)
             case "repeat-36":
                 // A real chapter's worst repeat (the census's 36): the copy,
                 // taken after moves and with its last paragraph unflushed,
@@ -1033,11 +1030,7 @@ final class ReMintAliasTests: XCTestCase {
             // Reading orders with an `arrangedFrom` (plan 2a Task 4): each
             // order line, its base and the arrangement standing once, each
             // id a placing line places once. The factor assumes the standing
-            // arrangement and each open collision's two orders are about a
-            // line's length (a chapter) and that open collisions stay few
-            // (`ArrangementFoldTests.test_openCollisionsStayAtMostOnePerDevice`);
-            // this log collides nowhere, so a colliding line's look-back
-            // (`accountsFor`, at most 64 comparisons) is not in it.
+            // arrangement is about a line's length (a chapter).
             let orderEntries = log.reduce(0) { $0 + ($1.sequence?.count ?? 0) + ($1.arrangedFrom?.count ?? 0) }
             XCTAssertLessThanOrEqual(cost.orderSteps, 4 * orderEntries, name)
         }
@@ -1059,7 +1052,7 @@ final class ReMintAliasTests: XCTestCase {
                 "\(name): derive took \(current) s against today's \(legacy) s (best of 11)")
         }
         // Plan 2a Task 6: the arranged log (every order line carrying its
-        // base) and two devices apart (the colliding path), each against
+        // base) and two devices apart (two rearrangements of one base), each against
         // today's deriver over the same lines (which reads no base), with
         // its own ceiling. Measured 2026-12-14 near 4.6× and 11.8× in a
         // debug build (3.4× and 7.0× in release: 21 ms each); CI's runners

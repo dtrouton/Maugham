@@ -9,8 +9,9 @@ import XCTest
 /// Mac and an addition on the other both stand, whichever line is newer
 /// (the addition after the paragraph it was typed after, wherever that
 /// moved);
-/// two moves of one chapter while apart collide (the newer stands, an
-/// `OrderCollision` holds the other on both Macs). Through the door.
+/// of two moves of one chapter while apart, the newer stands on both Macs
+/// (untold: the owner dropped the collision note, 2026-12-18). Through the
+/// door.
 @MainActor
 final class ArrangementRecordTests: XCTestCase {
     override class func setUp() { super.setUp(); FontWarmup.ensure() }
@@ -80,7 +81,7 @@ final class ArrangementRecordTests: XCTestCase {
         }
     }
 
-    func test_twoMovesWhileApartCollide_theNewerStandsAndTheOtherIsHeld() async throws {
+    func test_twoMovesWhileApart_theNewerStands() async throws {
         for aFirst in [true, false] {
             let rig = try await rig("arranged-collide-\(aFirst)")
             let a = rig.macs[0], b = rig.macs[1]
@@ -92,8 +93,6 @@ final class ArrangementRecordTests: XCTestCase {
             let newer = aFirst ? ["Two.", "Three.", "One."] : ["Three.", "One.", "Two."]
             for mac in [a, b] {
                 XCTAssertEqual(mac.page().map(\.text), newer, "\(mac.device), A first \(aFirst): the newer stands")
-                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
-                XCTAssertEqual(state.orderCollisions.count, 1, "\(mac.device), A first \(aFirst): the other is held")
             }
         }
     }
@@ -141,8 +140,6 @@ final class ArrangementRecordTests: XCTestCase {
             for mac in [a, b] {
                 XCTAssertEqual(mac.page().map(\.text), ["Three.", "One.", "Two."],
                                "\(mac.device), B first \(bFirst): the return and the move both stand")
-                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
-                XCTAssertEqual(state.orderCollisions, [], "\(mac.device), B first \(bFirst): nothing to tell")
                 let cold = try await mac.logged()
                 XCTAssertEqual(cold, "Three.\n\nOne.\n\nTwo.", "\(mac.device): cold")
             }
@@ -177,8 +174,6 @@ final class ArrangementRecordTests: XCTestCase {
             for mac in [a, b] {
                 XCTAssertEqual(mac.page().map(\.text), ["Two.", "One.", "Three."],
                                "\(mac.device), B first \(bFirst): B's move stands")
-                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
-                XCTAssertEqual(state.orderCollisions, [], "\(mac.device), B first \(bFirst)")
                 let cold = try await mac.logged()
                 XCTAssertEqual(cold, "Two.\n\nOne.\n\nThree.", "\(mac.device), B first \(bFirst): cold")
             }
@@ -187,8 +182,8 @@ final class ArrangementRecordTests: XCTestCase {
 
     /// A cuts "Two." and saves, then pastes it after "Three." and saves: a
     /// move. B, unseen, moves "Three." up. The newer stands on both Macs
-    /// and the other is held as an `OrderCollision` (review I1).
-    func test_aPasteElsewhereAcrossASaveAgainstAPeersMove_theNewerStandsAndIsTold() async throws {
+    /// (review I1).
+    func test_aPasteElsewhereAcrossASaveAgainstAPeersMove_theNewerStands() async throws {
         for bFirst in [true, false] {
             let rig = try await rig("arranged-paste-\(bFirst)")
             let a = rig.macs[0], b = rig.macs[1]
@@ -207,8 +202,6 @@ final class ArrangementRecordTests: XCTestCase {
             let newer = bFirst ? ["One.", "Three.", "Two."] : ["Three.", "One.", "Two."]
             for mac in [a, b] {
                 XCTAssertEqual(mac.page().map(\.text), newer, "\(mac.device), B first \(bFirst): the newer stands")
-                let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
-                XCTAssertEqual(state.orderCollisions.count, 1, "\(mac.device), B first \(bFirst): the other is told")
             }
         }
     }
@@ -247,8 +240,6 @@ final class ArrangementRecordTests: XCTestCase {
         try await rig.settle()
         for mac in [a, b, c] {
             XCTAssertEqual(mac.page().map(\.text), ["Three.", "Four.", "Two.", "One."], "\(mac.device): C's move stands")
-            let state = Deriver.deriveWithSequenceFallback(ops: try await ops(mac))
-            XCTAssertEqual(state.orderCollisions, [], "\(mac.device): A moved nothing")
             let cold = try await mac.logged()
             XCTAssertEqual(cold, "Three.\n\nFour.\n\nTwo.\n\nOne.", "\(mac.device): cold")
         }
