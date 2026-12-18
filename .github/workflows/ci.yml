@@ -222,7 +222,9 @@ jobs:
   # ---------------------------------------------------------------------------
   phone-tests:
     name: Phone tests (MaughamPhone scheme)
-    runs-on: macos-15
+    # Same runner and Xcode as every other job (#165); the toolchain-pin job
+    # below fails the run if they ever disagree.
+    runs-on: xcode-27
     # 30 min: room for the documented one simulator-boot retry without ever
     # approaching the 6 h GitHub default on a hung sim.
     timeout-minutes: 30
@@ -232,12 +234,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Xcode 26.3
-        # 26.3 = newest Xcode on the macos-15 runner (26.5 is dev-machine-only;
-        # pinning it would fail the runner — commit a20e0da).
+      - name: Set up Xcode 27.0
+        # The one pinned toolchain (see the Mac job's note). No Metal toolchain
+        # step: the only .metal file is Maugham/Canvas/CanvasGround.metal, which
+        # the phone target does not build.
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: '26.3'
+          xcode-version: '27.0'
 
       - name: Print Xcode + SDK info
         run: |
@@ -527,6 +530,13 @@ jobs:
 
       - name: Unit-test the pin checker (offline, stubbed gh)
         run: bash scripts/tests/verify-action-pins.test.sh
+
+      - name: One toolchain pin (runner label + Xcode version agree, #165)
+        # Fails naming file:line if the workflows disagree on the macOS runner
+        # label or the Xcode version. Offline; no gh.
+        run: |
+          bash scripts/tests/check-toolchain-pin.test.sh
+          bash scripts/check-toolchain-pin.sh
 
       - name: Verify every pinned action against its tag
         shell: bash

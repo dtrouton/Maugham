@@ -12,9 +12,12 @@ permissions:
 
 jobs:
   release:
-    # iOS archive/sign/export requires a macOS runner. macos-15 matches the Mac
-    # workflow (Xcode 17.x + current SDK).
-    runs-on: macos-15
+    # iOS archive/sign/export requires a macOS runner. `xcode-27` is the one
+    # runner label every Mac and phone job uses (#165): Apple requires the
+    # iOS 27 SDK for uploads from April 2027, and one pin means the two
+    # releases move together. scripts/check-toolchain-pin.sh fails CI if any
+    # workflow's runner or Xcode version disagrees with the others.
+    runs-on: xcode-27
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,15 +31,15 @@ jobs:
           # read-only `git rev-list`), so don't leave the token in .git/config.
           persist-credentials: false
 
-      - name: Set up Xcode 26.3
+      - name: Set up Xcode 27.0
         # Pinned (NOT latest-stable) so an unexpected Xcode bump on the runner
-        # can't silently change the toolchain between releases. 26.3 is the newest
-        # Xcode the macos-15 runner has installed (26.5/26.6 exist only on the
-        # developer machine — pinning those would fail the runner; commit a20e0da).
-        # Matches ci.yml and the Mac release so all pipelines share one toolchain.
+        # can't silently change the toolchain between releases. Same runner and
+        # version as ci.yml and the Mac release so all pipelines share one
+        # toolchain (docs/RELEASING.md, "Pinned toolchain"); if the image drops
+        # this version the step fails loudly for both apps at once.
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: '26.3'
+          xcode-version: '27.0'
 
       - name: Print Xcode + SDK info
         run: |
@@ -172,7 +175,7 @@ jobs:
           # Generated at runtime so no account-specific values (team id, profile
           # name) are committed. destination=upload makes xcodebuild itself send the
           # build to App Store Connect during export — no altool (deprecated and
-          # silently broken on Xcode 26: fastlane#29743). method=app-store-connect
+          # silently broken on Xcode 26+: fastlane#29743). method=app-store-connect
           # (the old "app-store" value is deprecated).
           cat > build/ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
