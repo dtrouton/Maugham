@@ -27,7 +27,7 @@ These are non-negotiable. Violating one is a regression even if tests pass.
 ```
 ./gen.sh                    # xcodegen → Maugham.xcodeproj (run after every clone, after project.yml edits, AND after ADDING any source/test file)
 ./scripts/test.sh           # fast loop (~65s): core package tests + Mac scheme minus the CanvasViewMounting* family
-./scripts/test.sh full      # pre-merge/tag gate (~70-90s): core + full Mac scheme, NO skips; keeps the 5 newest xcresults
+./scripts/test.sh full      # pre-merge/tag gate (~70-90s): core + full Mac scheme, NO skips, then `ToldNotSilentPropertyTests` alone; keeps the 5 newest xcresults
 ./scripts/test.sh phone     # iOS simulator run
 ```
 
@@ -133,6 +133,7 @@ One line each; the why, the history and the full enforcement are in docs/tripwir
 | 59 | Every manuscript load by path passes the promotion door, `DocumentStore.loadManuscript`; no other production `Document.load(` | `TripwireGrepTests.test_everyManuscriptLoadPassesThePromotionDoor` +1 |
 | 60 | No test writes or pastes from the general pasteboard; it pastes from its own through `paste(from:)` | `TripwireGrepTests.test_noTestWritesTheGeneralPasteboard` +1 |
 | 61 | One answer to "is this in read-through": `ReadThrough.isOn` in the editor, `ReadThroughGate` elsewhere, each asker counted | `ReadThroughResearchSurfaceTests.test_everyReadThroughSiteAsksTheOneAnswer` +1 |
+| 62 | A fallback's guesses are marked in `Document.removals` and `recordedLine` only, and only beside a guessed removal | `TripwireGrepTests.test_guessesAreMarkedInOneFunction` +1 |
 
 ## Default workflow
 
