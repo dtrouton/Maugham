@@ -61,7 +61,7 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
     func test_keepThisIsAStetNamingTheNoteCarryingTheKeptSentenceAndNoText() async throws {
         let note = try await theNote()
         XCTAssertEqual(note.status, .open)
-        let op = try await writer().keepThis(noteId: note.id, docId: docId)
+        let op = try await writer().keepThis(note, noteId: note.id, docId: docId)
         XCTAssertEqual(op.kind, .annotationStet)
         XCTAssertEqual(op.provenance?.sourceAnnotationId, note.id)
         XCTAssertEqual(op.provenance?.userResponse, MaughamNotes.keptResponse)
@@ -71,8 +71,12 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
     }
 
     func test_keepBothIsTheSameStetCarryingTheKeptBothSentence() async throws {
-        let note = try await theNote()
-        let op = try await writer().keepBoth(noteId: note.id, docId: docId)
+        let replaced = try await theNote()
+        // The builder's shape, on a possible duplicate (Keep Both's kind).
+        let note = MaughamNote(
+            id: replaced.id, kind: .possibleDuplicate(.init(text: "One B.", reMintOpId: "01B000000000000000000000A3")),
+            paragraphId: "pppp", createdAt: replaced.createdAt, status: .open, answeredAt: nil)
+        let op = try await writer().keepBoth(note, noteId: note.id, docId: docId)
         XCTAssertEqual(op.kind, .annotationStet)
         XCTAssertEqual(op.provenance?.sourceAnnotationId, note.id)
         XCTAssertEqual(op.provenance?.userResponse, MaughamNotes.keptBothResponse)
@@ -83,7 +87,7 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
     func test_theLineIsChainedAndSealedLikeArchives() async throws {
         let note = try await theNote()
         let before = try phoneFileLines()
-        _ = try await writer().keepThis(noteId: note.id, docId: docId)
+        _ = try await writer().keepThis(note, noteId: note.id, docId: docId)
         let lines = try phoneFileLines()
         XCTAssertEqual(lines.count, before.count + 2, "the op and the seal that settles it")
         let op = lines[lines.count - 2]
@@ -98,7 +102,7 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
 
     func test_keepThenReopenRoundTripsThroughCoreDerive() async throws {
         let note = try await theNote()
-        _ = try await writer().keepThis(noteId: note.id, docId: docId)
+        _ = try await writer().keepThis(note, noteId: note.id, docId: docId)
         let kept = try await theNote()
         XCTAssertEqual(kept.status, .settled)
         XCTAssertEqual(kept.id, note.id, "the note keeps its id once answered")
@@ -115,14 +119,42 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
         let note = try await theNote()
         let before = try phoneFileLines().count
         do {
-            _ = try await writer().keepThis(noteId: "01B000000000000000000000A9", docId: docId)
+            _ = try await writer().keepThis(note, noteId: "01B000000000000000000000A9", docId: docId)
             XCTFail("not a note id")
         } catch AnnotationWriter.WriteError.noteChanged {}
         do {
-            _ = try await writer().keepThis(noteId: note.id, docId: "doc-other0001")
+            _ = try await writer().keepThis(note, noteId: note.id, docId: "doc-other0001")
             XCTFail("another document")
         } catch AnnotationWriter.WriteError.noteChanged {}
         XCTAssertEqual(try phoneFileLines().count, before)
+    }
+
+    /// **#170 N6: the phone's builders ask Core's question, as the Mac's
+    /// verbs do** (tripwire 19): a note the log no longer derives, one
+    /// already answered, or one of the other kind takes no stet.
+    func test_aGoneSettledOrOtherKindNoteIsRefusedAndWritesNothing() async throws {
+        let note = try await theNote()
+        let before = try phoneFileLines().count
+        for (attempt, why) in [
+            ({ try await self.writer().keepThis(nil, noteId: note.id, docId: self.docId) }, "a note no longer there"),
+            ({ try await self.writer().keepBoth(note, noteId: note.id, docId: self.docId) }, "Keep Both on a replaced version"),
+        ] as [(() async throws -> Op, String)] {
+            do {
+                _ = try await attempt()
+                XCTFail(why)
+            } catch AnnotationWriter.WriteError.noteChanged {}
+        }
+        XCTAssertEqual(try phoneFileLines().count, before, "nothing written")
+
+        _ = try await writer().keepThis(note, noteId: note.id, docId: docId)
+        let kept = try await theNote()
+        XCTAssertEqual(kept.status, .settled, "premise")
+        let afterKeep = try phoneFileLines().count
+        do {
+            _ = try await writer().keepThis(kept, noteId: kept.id, docId: docId)
+            XCTFail("already answered")
+        } catch AnnotationWriter.WriteError.noteChanged {}
+        XCTAssertEqual(try phoneFileLines().count, afterKeep, "no second stet")
     }
 
     // MARK: - The door
@@ -140,7 +172,7 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
             .keepNote, forDocId: docId, in: book.projectURL
         ) {
             wrote = true
-            _ = try await self.writer().keepThis(noteId: note.id, docId: self.docId)
+            _ = try await self.writer().keepThis(note, noteId: note.id, docId: self.docId)
         }
         XCTAssertFalse(wrote)
         XCTAssertEqual(outcome.refusal, PhonePosture.refusal(.keepNote, under: reviewer))
@@ -159,7 +191,7 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
         let outcome = try await cache.perform(
             .keepNote, forDocId: docId, in: book.projectURL
         ) {
-            _ = try await self.writer().keepThis(noteId: note.id, docId: self.docId)
+            _ = try await self.writer().keepThis(note, noteId: note.id, docId: self.docId)
         }
         XCTAssertNil(outcome.refusal)
         let kept = try await theNote()
@@ -168,7 +200,7 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
 
     func test_performRefusesReopenWhereDisposeIsRefusedAndWritesNothing() async throws {
         let note = try await theNote()
-        _ = try await writer().keepThis(noteId: note.id, docId: docId)
+        _ = try await writer().keepThis(note, noteId: note.id, docId: docId)
         let reviewer = Posture(LocalWritePermit(
             permit: .reviewer, actor: .author, documentClass: .piece(docId)))
         let cache = PhonePosture(prepare: { _ in }, ask: { _, _, _ in reviewer })
@@ -190,7 +222,7 @@ final class PhoneMaughamNoteAnswerTests: XCTestCase {
 
     func test_performReopensWhereDisposeIsOffered() async throws {
         let note = try await theNote()
-        _ = try await writer().keepThis(noteId: note.id, docId: docId)
+        _ = try await writer().keepThis(note, noteId: note.id, docId: docId)
         let author = Posture(LocalWritePermit(
             permit: .bookAuthor, actor: .author, documentClass: .piece(docId)))
         let cache = PhonePosture(prepare: { _ in }, ask: { _, _, _ in author })

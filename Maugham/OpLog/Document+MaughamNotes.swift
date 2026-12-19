@@ -19,6 +19,15 @@ public enum MaughamNoteError: Error, Equatable {
     /// that replaced it, so this Mac's clock is behind that device's (final
     /// review M2). The note stays open.
     case otherVersionDidNotStand
+
+    /// Core's answer refusal (`MaughamNotes.refusal`, #170 N6), said as this
+    /// door says it.
+    init(_ refusal: MaughamNotes.AnswerRefusal) {
+        switch refusal {
+        case .unknownNote: self = .unknownNote
+        case .alreadySettled: self = .alreadySettled
+        }
+    }
 }
 
 // MARK: - Maugham's notes (told-not-silent plan 2, Task 4)
@@ -206,12 +215,10 @@ extension Document {
     public func keepThis(noteId id: String, undoManager: UndoManager?) async throws {
         try requireWritable("keepThis")
         try requireDispositionPermitted(.annotationStet)
-        guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
-        switch note.kind {
-        case .replacedVersion: break
-        case .possibleDuplicate: throw MaughamNoteError.unknownNote
+        // The phone's Keep This asks the same (#170 N6).
+        if let refusal = MaughamNotes.refusal(answering: maughamNote(id), with: .keepThis) {
+            throw MaughamNoteError(refusal)
         }
-        guard note.status == .open else { throw MaughamNoteError.alreadySettled }
         try await appendLifecycleOp(
             kind: .annotationStet, sourceAnnotationId: id, userResponse: MaughamNotes.keptResponse)
         registerSettlingUndo(undoManager, actionName: "Keep This", id: id, drifted: .keepThis,
@@ -346,12 +353,10 @@ extension Document {
     public func keepBoth(noteId id: String, undoManager: UndoManager?) async throws {
         try requireWritable("keepBoth")
         try requireDispositionPermitted(.annotationStet)
-        guard let note = maughamNote(id) else { throw MaughamNoteError.unknownNote }
-        switch note.kind {
-        case .possibleDuplicate: break
-        case .replacedVersion: throw MaughamNoteError.unknownNote
+        // The phone's Keep Both asks the same (#170 N6).
+        if let refusal = MaughamNotes.refusal(answering: maughamNote(id), with: .keepBoth) {
+            throw MaughamNoteError(refusal)
         }
-        guard note.status == .open else { throw MaughamNoteError.alreadySettled }
         try await appendLifecycleOp(
             kind: .annotationStet, sourceAnnotationId: id, userResponse: MaughamNotes.keptBothResponse)
         registerSettlingUndo(undoManager, actionName: "Keep Both", id: id, drifted: .keepBoth,

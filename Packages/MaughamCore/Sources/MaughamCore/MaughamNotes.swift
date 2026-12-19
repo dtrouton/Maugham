@@ -172,6 +172,34 @@ public enum MaughamNotes {
     /// of Maugham's notes rather than an annotation.
     public static func isNoteId(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
 
+    /// An answer that settles a note: Keep This (a replaced version) or Keep
+    /// Both (a possible duplicate). Both write a stet naming the note.
+    public enum Answer: Sendable {
+        case keepThis, keepBoth
+    }
+
+    /// Why a note may not take an answer.
+    public enum AnswerRefusal: Error, Equatable, Sendable {
+        /// No such note, or a note of the other kind.
+        case unknownNote
+        /// Answered already (on this device or another).
+        case alreadySettled
+    }
+
+    /// **Whether `note` may be answered with `answer`** (#170 N6), or why
+    /// not: it exists (as the log now derives it), it is open, and it is of
+    /// the answer's kind. Both apps' Keep This and Keep Both ask it (tripwire
+    /// 19), so a stet is never written for a note that is gone, settled or of
+    /// the other kind. Nil: answerable.
+    public static func refusal(answering note: MaughamNote?, with answer: Answer) -> AnswerRefusal? {
+        guard let note else { return .unknownNote }
+        switch (answer, note.kind) {
+        case (.keepThis, .replacedVersion), (.keepBoth, .possibleDuplicate): break
+        case (.keepThis, .possibleDuplicate), (.keepBoth, .replacedVersion): return .unknownNote
+        }
+        return note.status == .open ? nil : .alreadySettled
+    }
+
     /// One note per record in `state.replaced` (a deleted paragraph's too:
     /// `paragraphDeleted`), one per word a join held
     /// (`state.absorbedVersions`: a replaced version on the survivor, by

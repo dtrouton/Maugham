@@ -364,24 +364,31 @@ struct AnnotationWriter: Sendable {
     /// phone through `makeLifecycleOp`, so there is no op-building function to
     /// move to Core; `MaughamNoteAnswerTests` pins the Mac's reading of this
     /// shape. No manuscript text: `changes` is empty.
-    func makeKeepThis(noteId: String, docId: String) throws -> Op {
-        guard docId == self.docId, MaughamNotes.isNoteId(noteId) else {
-            throw WriteError.noteChanged(noteId: noteId)
-        }
-        return makeLifecycleOp(
-            sourceId: noteId, kind: .annotationStet, changes: [],
-            userResponse: MaughamNotes.keptResponse)
+    ///
+    /// Takes the judged note (`note`: the log as just read derives it, nil
+    /// where it does not) and asks Core whether it may be answered so, as the
+    /// Mac's verb does (#170 N6, tripwire 19): gone, settled or of the other
+    /// kind, nothing is built.
+    func makeKeepThis(_ note: MaughamNote?, noteId: String, docId: String) throws -> Op {
+        try makeKeep(note, noteId: noteId, docId: docId, answer: .keepThis, response: MaughamNotes.keptResponse)
     }
 
     /// **Keep Both**, the line the Mac's `Document.keepBoth` appends: the same
-    /// stet as Keep This, carrying `MaughamNotes.keptBothResponse`.
-    func makeKeepBoth(noteId: String, docId: String) throws -> Op {
-        guard docId == self.docId, MaughamNotes.isNoteId(noteId) else {
+    /// stet as Keep This, carrying `MaughamNotes.keptBothResponse`, behind
+    /// the same question.
+    func makeKeepBoth(_ note: MaughamNote?, noteId: String, docId: String) throws -> Op {
+        try makeKeep(note, noteId: noteId, docId: docId, answer: .keepBoth, response: MaughamNotes.keptBothResponse)
+    }
+
+    private func makeKeep(
+        _ note: MaughamNote?, noteId: String, docId: String, answer: MaughamNotes.Answer, response: String
+    ) throws -> Op {
+        guard docId == self.docId, MaughamNotes.isNoteId(noteId), note.map({ $0.id == noteId }) ?? true,
+              MaughamNotes.refusal(answering: note, with: answer) == nil else {
             throw WriteError.noteChanged(noteId: noteId)
         }
         return makeLifecycleOp(
-            sourceId: noteId, kind: .annotationStet, changes: [],
-            userResponse: MaughamNotes.keptBothResponse)
+            sourceId: noteId, kind: .annotationStet, changes: [], userResponse: response)
     }
 
     /// The reopen of a settled note: Core's `AnnotationInverse.reopenOp` for a
@@ -514,14 +521,14 @@ struct AnnotationWriter: Sendable {
 
     /// Answer one of Maugham's notes with Keep This. See `makeKeepThis`.
     @discardableResult
-    func keepThis(noteId: String, docId: String) async throws -> Op {
-        try await append(makeKeepThis(noteId: noteId, docId: docId))
+    func keepThis(_ note: MaughamNote?, noteId: String, docId: String) async throws -> Op {
+        try await append(makeKeepThis(note, noteId: noteId, docId: docId))
     }
 
     /// Answer a possible duplicate with Keep Both. See `makeKeepBoth`.
     @discardableResult
-    func keepBoth(noteId: String, docId: String) async throws -> Op {
-        try await append(makeKeepBoth(noteId: noteId, docId: docId))
+    func keepBoth(_ note: MaughamNote?, noteId: String, docId: String) async throws -> Op {
+        try await append(makeKeepBoth(note, noteId: noteId, docId: docId))
     }
 
     /// Reopen a note this phone or another device answered. See

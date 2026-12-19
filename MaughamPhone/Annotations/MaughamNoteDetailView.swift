@@ -121,16 +121,18 @@ struct MaughamNoteDetailView: View {
             osVersion: "iOS " + UIDevice.current.systemVersion)
         let judged = try await AnnotationLoading.loadJudged(
             docId: note.docId, from: await postures.judgingStore(for: projectURL))
-        let standing = AnnotationLoading.read(judged, docId: note.docId).notes
-            .first { $0.id == note.note.id }?.status
+        let judgedNote = AnnotationLoading.read(judged, docId: note.docId).notes
+            .first { $0.id == note.note.id }
+        let standing = judgedNote?.status
         switch verb {
         case .keepNote:
-            guard standing == .open else { throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id) }
+            // The builders ask Core whether the judged note may take the
+            // answer (#170 N6): open, and of the answer's kind.
             switch note.note.kind {
             case .replacedVersion:
-                try await writer.keepThis(noteId: note.note.id, docId: note.docId)
+                try await writer.keepThis(judgedNote, noteId: note.note.id, docId: note.docId)
             case .possibleDuplicate:
-                try await writer.keepBoth(noteId: note.note.id, docId: note.docId)
+                try await writer.keepBoth(judgedNote, noteId: note.note.id, docId: note.docId)
             }
         case .reopenNote:
             guard standing == .settled else { throw AnnotationWriter.WriteError.noteChanged(noteId: note.note.id) }

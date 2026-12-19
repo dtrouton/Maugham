@@ -37,6 +37,28 @@ final class MaughamNotesTests: XCTestCase {
         MaughamNotes.derive(ops: ops, state: Deriver.deriveWithSequenceFallback(ops: ops), docId: "d_test")
     }
 
+    // MARK: - Which answer a note takes (#170 N6)
+
+    /// **One predicate for both apps** (tripwire 19): a note is answered
+    /// with Keep This or Keep Both only where it exists, is open and is of
+    /// that answer's kind. The Mac's verbs refused all three; the phone's
+    /// builders asked none.
+    func test_aNoteIsAnsweredOnlyWhereItExistsIsOpenAndIsOfTheAnswersKind() throws {
+        let replaced = try XCTUnwrap(notes(collision()).first)
+        let duplicate = MaughamNote(
+            id: "mn-0000000000000000000000000d", kind: .possibleDuplicate(.init(text: "One.", reMintOpId: u(4))),
+            paragraphId: "qqqq", createdAt: Date(timeIntervalSince1970: 4), status: .open, answeredAt: nil)
+        XCTAssertNil(MaughamNotes.refusal(answering: replaced, with: .keepThis))
+        XCTAssertNil(MaughamNotes.refusal(answering: duplicate, with: .keepBoth))
+        XCTAssertEqual(MaughamNotes.refusal(answering: nil, with: .keepThis), .unknownNote, "no such note")
+        XCTAssertEqual(MaughamNotes.refusal(answering: replaced, with: .keepBoth), .unknownNote, "the other kind")
+        XCTAssertEqual(MaughamNotes.refusal(answering: duplicate, with: .keepThis), .unknownNote, "the other kind")
+        let kept = try XCTUnwrap(notes(collision() + [
+            answer(5, .annotationStet, naming: replaced.id, MaughamNotes.keptResponse)]).first)
+        XCTAssertEqual(kept.status, .settled, "premise")
+        XCTAssertEqual(MaughamNotes.refusal(answering: kept, with: .keepThis), .alreadySettled)
+    }
+
     // MARK: - Worked out
 
     func test_aReplacedVersionBecomesOneOpenNote() throws {
