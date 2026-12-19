@@ -366,6 +366,28 @@ final class UnexplainedLossSurfaceTests: XCTestCase {
         await close(rig)
     }
 
+    /// #170 N3: the words come back while the press saves the writer's
+    /// typing (here, set down in the window after the save's line lands,
+    /// where a merge the save waits for would bring them). Asked again after
+    /// the save: refused in words, set down once, the entry kept.
+    func test_restoreAsksAgainAfterSavingTheTypingWhetherTheWordsStand() async throws {
+        let rig = try await verbRig()
+        rig.doc.setFullText("Alpha, typed.\n\nBeta.")
+        var landed = 0
+        rig.doc.burstAppendDidLandForTesting = { [doc = rig.doc] in
+            landed += 1
+            guard landed == 1 else { return }
+            _ = doc.insertParagraph(after: doc.sequence[0], text: "Gamma.")
+        }
+        let refusal = await rig.verbs.restoreLostWords(rig.doc, rig.gamma, store: rig.net)
+        rig.doc.burstAppendDidLandForTesting = nil
+        XCTAssertEqual(landed, 1, "premise: the typing was saved by the press")
+        XCTAssertEqual(refusal, "These words are on the page again.")
+        XCTAssertEqual(page(rig.doc), ["Alpha, typed.", "Gamma.", "Beta."], "the words once")
+        XCTAssertEqual(Set(rig.net.entries.map(\.id)), [rig.gamma.id, rig.delta.id])
+        await close(rig)
+    }
+
     /// Read-through asked at the press, not only when the row was drawn.
     func test_restoreAsksReadThroughAtThePress() async throws {
         let rig = try await verbRig()

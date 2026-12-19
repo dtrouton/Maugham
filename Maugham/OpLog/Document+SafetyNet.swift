@@ -111,13 +111,16 @@ extension Document {
     /// for all its presses (fix round 1, M1); else asked here, and only when
     /// the id is not standing. `unlessStanding`: where the words already
     /// stand, the id showing them; asked after the save drains, in the turn
-    /// that writes. Returns the id that stands.
+    /// that writes. `refusingWhereTheWordsStand`: asked in the same turn,
+    /// true refuses the press with `UnexplainedLoss.RestoreRefusal`
+    /// (the safety net's Restore, #170 N3). Returns the id that stands.
     @discardableResult
     func restoreLostWords(
         _ text: String, at place: UnexplainedLoss.Place, asParagraph paragraphId: String? = nil,
         undoManager: UndoManager?, mayWrite: (@MainActor () -> Bool)? = nil,
         keepingTheStack: Bool = false, trustedCreations: Set<String>? = nil,
         unlessStanding: (@MainActor () -> String?)? = nil,
+        refusingWhereTheWordsStand: (@MainActor () -> Bool)? = nil,
         whenSaved: (@MainActor () -> Void)? = nil
     ) async throws -> String {
         try requireWritable("restoreLostWords")
@@ -131,6 +134,9 @@ extension Document {
         // failed save, finds the paragraph an earlier one set down, and
         // writes nothing and clears no stack.
         if let standing = unlessStanding?() { return standing }
+        // The safety net's Restore asks again here (#170 N3): its verb asked
+        // before the save, and the words can come back during it.
+        if refusingWhereTheWordsStand?() == true { throw UnexplainedLoss.RestoreRefusal.wordsStandAgain }
 
         // Use The Other's choreography: the text reaches the editor as an
         // external replace, so native typing undo is dropped first and the

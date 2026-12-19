@@ -75,6 +75,13 @@ enum UnexplainedLoss {
         return showing > (lost.othersShowingTheWords ?? 0)
     }
 
+    /// **Restore refused because the words stand on the page again** (#170
+    /// N3): asked after the press has saved the writer's typing, a wait in
+    /// which a merge can bring them back. Restore would set them down twice.
+    enum RestoreRefusal: Error, Equatable {
+        case wordsStandAgain
+    }
+
     /// Where Show goes: the paragraph that stood before it while it stands,
     /// else the chapter's top (its first paragraph; nil for an empty page).
     static func showParagraph(_ lost: Lost, sequence: [String]) -> String? {

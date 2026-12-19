@@ -496,8 +496,13 @@ struct ResolveNoteVerbs {
         }
         let place = UnexplainedLoss.restorePlace(lost, sequence: document.sequence)
         return await Self.answering {
+            // Asked again after the save (#170 N3): a merge it waits for can
+            // bring the words back.
             try await document.restoreLostWords(
                 lost.text, at: place, asParagraph: lost.paragraphId, undoManager: undoManager, mayWrite: mayWrite,
+                refusingWhereTheWordsStand: {
+                    UnexplainedLoss.wordsStand(lost, paragraphs: document.paragraphs, sequence: document.sequence)
+                },
                 whenSaved: { store?.remove(id: lost.id) })
         }
     }
@@ -534,6 +539,9 @@ struct ResolveNoteVerbs {
             case .suggestionAnchorLost, .suggestionChangedSinceApplied, .suggestionParagraphReshaped:
                 return notAnsweredLine
             }
+        }
+        if error as? UnexplainedLoss.RestoreRefusal == .wordsStandAgain {
+            return UnexplainedLossRow.wordsStandLine
         }
         guard let error = error as? MaughamNoteError else {
             // A door's refusal (`PostureRefusal`) says its own sentence; a
