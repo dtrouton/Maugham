@@ -421,6 +421,7 @@ public final class Document {
         let sortsLast = _opLogMirror.last.map { $0.opId < op.opId } ?? true
         let notes = sortsLast ? maughamNotesMemo?.advanced(by: op) : nil
         seenLinesFolded.add(op.opId)
+        if mergesInFlight > 0 { writtenDuringMerge.append(op) }
         if let last = _opLogMirror.last, op.opId < last.opId {
             _opLogMirror.append(op)
             _opLogMirror.sort { $0.opId < $1.opId }
@@ -3213,6 +3214,11 @@ public final class Document {
     /// way one lands during its real suspensions. Nil in production.
     @ObservationIgnored internal var externalLogChangeWillBegin: (@MainActor () async -> Void)?
 
+    /// Test seam: awaited in `handleExternalLogChange` as its off-main
+    /// derive (`deriveForMerge`) returns, so a test can write a line of this
+    /// Mac's (an accept) inside that suspension (#170 N2). Nil in production.
+    @ObservationIgnored internal var mergeDeriveDidReturnForTesting: (@MainActor () async -> Void)?
+
     /// How many `handleExternalLogChange` calls are past their guards. A burst
     /// and a second merge wait for none (`awaitNoMergeInFlight`), so nothing
     /// writes an order from before the merge while it is suspended (Task 1d).
@@ -3251,13 +3257,24 @@ public final class Document {
         }
     }
 
+    /// **The lines this Document wrote while a merge was in flight** (#170
+    /// N2): an accept, a revert, an archive, a note — the verbs that wait for
+    /// a merge only when there is typing to save. The merge read the log
+    /// before them and derives off the main actor; it folds them back in
+    /// rather than assign a mirror without them (and never reads one as a
+    /// line that departed). Kept from the first merge's begin to the last's
+    /// end.
+    @ObservationIgnored internal private(set) var writtenDuringMerge: [Op] = []
+
     internal func beginMerge() {
+        if mergesInFlight == 0 { writtenDuringMerge = [] }
         mergesInFlight += 1
     }
 
     internal func endMerge() {
         mergesInFlight -= 1
         guard mergesInFlight == 0 else { return }
+        writtenDuringMerge = []
         let waiting = mergeWaiters
         mergeWaiters = [:]
         for waiter in waiting.values { waiter.resume(returning: true) }

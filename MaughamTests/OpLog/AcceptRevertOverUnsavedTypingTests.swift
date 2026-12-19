@@ -114,6 +114,47 @@ final class AcceptRevertOverUnsavedTypingTests: XCTestCase {
         try await pressDuringAMerge(typed: false, revert: true)
     }
 
+    /// **#170 N2: an accept written while a merge derives stays.** With no
+    /// unsaved typing the press waits for nothing, so it can land inside the
+    /// merge's off-main derive. The merge used to assign the mirror and take
+    /// in the log it read before that await: the accept left the mirror, the
+    /// pre-accept words came back on the screen, and the safety net recorded
+    /// the accepted words as "left the page". Pressed inside the derive here,
+    /// through the seam; the other device's line is elsewhere in the chapter.
+    func test_anAcceptWrittenWhileAMergeDerivesStaysAndRecordsNoLoss() async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", macs: 2, prefix: "accept-in-derive")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let pid = try XCTUnwrap(a.page().first { $0.text == "Two." }?.id)
+        let id = try await suggest(on: a, pid)
+        try await a.flush()
+        b.type("Three.", "Three, from the other device.")
+        try await b.flush()
+        try b.send(to: a)
+
+        var pressed = 0
+        a.doc.mergeDeriveDidReturnForTesting = {
+            pressed += 1
+            guard pressed == 1 else { return }
+            try? await a.doc.acceptAnnotation(id: id)
+        }
+        try await a.merge()
+        a.doc.mergeDeriveDidReturnForTesting = nil
+
+        XCTAssertEqual(pressed, 1, "premise: the accept was pressed inside the merge's derive")
+        let accepts = try await a.doc.opLog().filter { $0.kind == .claudeAccept }
+        XCTAssertEqual(accepts.count, 1, "the accept stays in the mirror")
+        XCTAssertEqual(a.page().map(\.text), ["One.", "Two B.", "Three, from the other device."],
+                       "the accepted words and the other device's both on the page")
+        XCTAssertEqual(a.losses, [], "no false 'left the page' entry")
+        try await a.merge()
+        XCTAssertEqual(a.page().map(\.text), ["One.", "Two B.", "Three, from the other device."])
+        let cold = try await a.logged()
+        XCTAssertEqual(cold, "One.\n\nTwo B.\n\nThree, from the other device.",
+                       "the screen is the log read cold")
+        XCTAssertEqual(a.losses, [])
+    }
+
     private func pressDuringAMerge(typed: Bool, revert: Bool) async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", macs: 2, prefix: "press-merge")
         self.rig = rig

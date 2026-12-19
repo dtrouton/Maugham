@@ -109,7 +109,7 @@ extension Document {
         let loaded = try await opStore.loadDiagnosed(
             docId: docId, amendmentPermits: amendmentPermits,
             lineSigners: lineSigners)
-        let ops = loaded.ops
+        var ops = loaded.ops
         // A close that ran while the load was suspended (a burst or close
         // waits for this merge only so long, `mergeWaitBound`) leaves nothing
         // to merge into.
@@ -157,7 +157,10 @@ extension Document {
         // Restore narrow trust the same way and arrive down the same path.
         let mirrorIds = Set(_opLogMirror.map(\.opId))
         let newOps = ops.filter { !mirrorIds.contains($0.opId) }
+        // A line this Document wrote during the load, not yet in what it
+        // read, is no departure (#170 N2): it is folded in below.
         let departed = mirrorIds.subtracting(ops.map(\.opId))
+            .subtracting(writtenDuringMerge.map(\.opId))
         if newOps.isEmpty, departed.isEmpty {
             return
         }
@@ -199,12 +202,27 @@ extension Document {
         // with its forget (`adoptTheLogIfSettled`).
         let mirrorCount = _opLogMirror.count, mirrorLast = _opLogMirror.last?.opId
         let departedOps = _opLogMirror.filter { departed.contains($0.opId) }
-        let (derived, orderWithDeparted) = await Document.deriveForMerge(
+        var (derived, orderWithDeparted) = await Document.deriveForMerge(
             ops: ops, departedOps: departedOps)
+        await mergeDeriveDidReturnForTesting?()
         if rejectMutationIfNotWritable("handleExternalLogChange") { return }
         // A line written here during the await (an accept, a sweep's archive)
         // is in the mirror and not in what the departure derive saw.
         let mirrorMoved = _opLogMirror.count != mirrorCount || _opLogMirror.last?.opId != mirrorLast
+        // **Nor in what the merge read** (#170 N2): a line this Document wrote
+        // during the load or the derive (Accept and Revert wait for no merge
+        // when there is no typing to save). Assigned without it, the mirror
+        // and the order taken in would drop it, the screen would show the
+        // words from before it, and the safety net would record its words as
+        // having left the page. So it is folded into the merged log, and the
+        // log re-derived here (rare: no suspension follows).
+        let loadedIds = Set(ops.map(\.opId))
+        let unread = writtenDuringMerge.filter { !loadedIds.contains($0.opId) }
+        if !unread.isEmpty {
+            ops = (ops + unread).sorted { $0.opId < $1.opId }
+            mainActorDerivesForTesting += 1
+            derived = Deriver.deriveWithSequenceFallback(ops: ops)
+        }
         let state = Document.reconcile(derived: derived)
         let priorSequence = self.sequence
         // The safety net's "before" (RULING-69): the page as the writer reads
@@ -305,7 +323,7 @@ extension Document {
             // is still flushed below, so it stays in the log. A paragraph a
             // peer merely DELETED and the writer typed in stays (RULING-20).
             var withDeparted = orderWithDeparted
-            if !departedOps.isEmpty, mirrorMoved {
+            if !departedOps.isEmpty, mirrorMoved || !unread.isEmpty {
                 // Rare: a departure and a line of this Mac's during the await.
                 mainActorDerivesForTesting += 1
                 withDeparted = Document.derivedOrder(
