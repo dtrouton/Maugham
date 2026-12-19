@@ -36,9 +36,10 @@ extension AnnotationProvenanceTests {
 }
 
 extension AnnotationProvenanceTests {
-    private func annotationOp(opId: String, pid: String, span: SpanAnchor?, author: AnnotationAuthor) -> Op {
+    private func annotationOp(opId: String, pid: String, span: SpanAnchor?, author: AnnotationAuthor,
+                              kind: OpKind = .claudeComment) -> Op {
         Op(opId: opId, docId: "doc-1", at: Date(timeIntervalSince1970: 1), device: "d", session: "s",
-           kind: .claudeComment,
+           kind: kind,
            changes: [Op.ParagraphChange(paragraphId: pid, prior: nil, next: "note")],
            provenance: Op.Provenance(
                annotationBody: "note",
@@ -87,5 +88,38 @@ extension AnnotationProvenanceTests {
         let r = try! XCTUnwrap(a.resolvedSpanRange)
         XCTAssertEqual(String(Array(display)[r]), "for the exercise")
         XCTAssertFalse(a.isStale)
+    }
+
+    /// **#170 N5: a suggestion is drawn, and marked, where its Accept would
+    /// write** (#169, RULING-5). Accept splices only where the quoted words
+    /// stand (`resolveExact`); the lenient resolver places "key" on "ke" in
+    /// "keeps". A suggestion read through it was drawn inline on the wrong
+    /// word and not marked stale, so Accept was offered and then refused. A
+    /// comment, which writes nothing, is still shown near where it was.
+    func test_deriver_aSuggestionsSpanIsResolvedAsItsAcceptResolvesIt() {
+        let edited = "Mara keeps the brass map."
+        let span = SpanAnchor(quote: "key", prefix: "the brass ", suffix: ".", posHint: 21)
+        XCTAssertNotNil(SpanAnchorResolver.resolve(anchor: span, in: edited),
+                        "premise: the lenient resolver still places it")
+        XCTAssertEqual(SuggestionSplice.attempt(suggestion: "latch", span: span, to: edited), .anchorLost,
+                       "premise: Accept refuses")
+        let suggestion = annotationOp(opId: "01DDDD", pid: "ab12", span: span,
+                                      author: .init(sourceKind: .claude, displayName: "Claude"),
+                                      kind: .claudeSuggestion)
+        let s = AnnotationDeriver.derive(ops: [suggestion], paragraphs: ["ab12": edited]).first!
+        XCTAssertNil(s.resolvedSpanRange, "not drawn on a near-match")
+        XCTAssertEqual(s.staleReason, .textChanged, "marked stale, as Accept would refuse")
+
+        let comment = annotationOp(opId: "01EEEE", pid: "ab12", span: span,
+                                   author: .init(sourceKind: .claude, displayName: "Claude"))
+        let c = AnnotationDeriver.derive(ops: [comment], paragraphs: ["ab12": edited]).first!
+        XCTAssertNotNil(c.resolvedSpanRange, "a comment is still shown near where it was")
+        XCTAssertFalse(c.isStale)
+
+        // The control: the quoted words standing, the suggestion is drawn on them.
+        let standing = AnnotationDeriver.derive(
+            ops: [suggestion], paragraphs: ["ab12": "Mara keeps the brass key."]).first!
+        XCTAssertEqual(standing.resolvedSpanRange, 21..<24)
+        XCTAssertFalse(standing.isStale)
     }
 }

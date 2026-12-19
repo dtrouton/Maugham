@@ -164,9 +164,21 @@ public enum AnnotationDeriver {
             // range is in display coordinates — matching the surface the span
             // was captured against and what the editor highlights. Idempotent
             // (no-op) when the paragraph has no inline anchors.
+            //
+            // **A suggestion is resolved as its Accept resolves it** (#170
+            // N5): only where the quoted words stand (`resolveExact`, #169,
+            // RULING-5). The lenient resolver's near-match drew it on the wrong
+            // word and left it unmarked, so Accept was offered and refused; read
+            // exactly, a lost span is stale, which every Accept surface asks
+            // (the Mac's stale confirm and bulk Accept, the phone's mark). A
+            // note that writes nothing is still shown near where it was.
+            let exactSpan = kind == .suggestedChange
             func resolveSpan(_ span: SpanAnchor, in pid: String) -> Range<Int>? {
                 paragraphs[pid].flatMap {
-                    SpanAnchorResolver.resolve(anchor: span, in: MarkdownDisplayFilter.stripTaskAnchorsInline($0))
+                    let display = MarkdownDisplayFilter.stripTaskAnchorsInline($0)
+                    return exactSpan
+                        ? SpanAnchorResolver.resolveExact(anchor: span, in: display)
+                        : SpanAnchorResolver.resolve(anchor: span, in: display)
                 }
             }
             var resolvedSpanRange: Range<Int>?

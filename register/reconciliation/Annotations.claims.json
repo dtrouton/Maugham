@@ -783,10 +783,10 @@
   "claim_id": "M5-AN-049",
   "scope": "Document.acceptAnnotation / SuggestionSplice",
   "kind": "POSTCONDITION",
-  "statement": "a span-anchored suggestion whose quoted phrase is NO LONGER in the paragraph is REFUSED: acceptAnnotation throws AnnotationAcceptError.suggestionAnchorLost before any accept line is appended (the press first saves the writer's unsaved typing as a burst, as Use The Other does: told-not-silent plan 4, Task 4 fix round 1) — the paragraph is untouched, the annotation stays open, and To resolve says why. The decision is SuggestionSplice.attempt's .anchorLost (MaughamCore), shared by the phone's makeAccept (WriteError.suggestionAnchorLost), so the surfaces cannot drift",
+  "statement": "a span-anchored suggestion whose quoted phrase is NO LONGER in the paragraph is REFUSED: acceptAnnotation throws AnnotationAcceptError.suggestionAnchorLost before any accept line is appended (the press first saves the writer's unsaved typing as a burst, as Use The Other does: told-not-silent plan 4, Task 4 fix round 1) — the paragraph is untouched, the annotation stays open, and To resolve says why. The decision is SuggestionSplice.attempt's .anchorLost (MaughamCore), shared by the phone's makeAccept (WriteError.suggestionAnchorLost), so the surfaces cannot drift; the deriver resolves a suggestion's span by the same exact answer (`SpanAnchorResolver.resolveExact`), so a near-match is neither drawn inline nor left unmarked: the span is stale, which the Mac's stale confirm and bulk Accept and the phone's stale mark ask (#170 N5; a note that writes nothing is still placed leniently)",
   "source": {
    "type": "CHARACTERIZATION",
-   "ref": "AnnotationsCharacterization.test_aLostSpanAnchorRefusesTheAccept (+ phone: AnnotationWriterTests.test_makeAccept_lostSpanAnchor_isRefused; core: SuggestionSpliceTests.test_attempt_unresolvableSpan_isRefused)"
+   "ref": "AnnotationsCharacterization.test_aLostSpanAnchorRefusesTheAccept (+ phone: AnnotationWriterTests.test_makeAccept_lostSpanAnchor_isRefused; core: SuggestionSpliceTests.test_attempt_unresolvableSpan_isRefused) (+ core: AnnotationProvenanceTests.test_deriver_aSuggestionsSpanIsResolvedAsItsAcceptResolvesIt, #170 N5)"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL — ruled (RULING-5); fixed 2026-08-09",
