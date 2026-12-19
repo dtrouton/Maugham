@@ -113,6 +113,8 @@ final class ToldSchemaGateTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: manifestURL), before,
                        "a book already at the number is not written")
+        let held = await session.documentStore.raiseToThisBuildsNumber()
+        XCTAssertEqual(held, .alreadyHeld, "#170 N4: the answer says the gate is held")
         await session.close()
     }
 
@@ -167,6 +169,9 @@ final class ToldSchemaGateTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: manifestURL), before,
                        "the premise: the raise could not be written")
+        // #170 N4: not holding the gate is told, never silent.
+        let refused = await session.documentStore.raiseToThisBuildsNumber()
+        XCTAssertEqual(refused, .notHeld(.writeRefused), "the answer says the gate is not held, and why")
         let chapter = try XCTUnwrap(
             session.projectStore.manifest.structure.first { $0.path != nil })
         let path = try XCTUnwrap(chapter.path)
@@ -195,8 +200,9 @@ final class ToldSchemaGateTests: XCTestCase {
 
         let store = try await DocumentStore.open(url: projectURL)
         XCTAssertEqual(try Data(contentsOf: manifestURL), torn, "the open wrote nothing")
-        await store.raiseToThisBuildsNumber()
+        let outcome = await store.raiseToThisBuildsNumber()
         XCTAssertEqual(try Data(contentsOf: manifestURL), torn, "nor does the raise asked again")
+        XCTAssertEqual(outcome, .notHeld(.unreadableNumber), "#170 N4: and it says the gate is not held")
         await store.close()
     }
 
@@ -311,9 +317,10 @@ final class ToldSchemaGateTests: XCTestCase {
         var writes = 0
         ds.writeManifestWillWrite = { writes += 1 }
 
-        await ds.raiseToThisBuildsNumber()
+        let outcome = await ds.raiseToThisBuildsNumber()
         ds.writeManifestWillWrite = nil
 
+        XCTAssertEqual(outcome, .raised, "#170 N4")
         XCTAssertEqual(writes, 1)
         XCTAssertEqual(
             try Data(contentsOf: manifestURL),
@@ -339,9 +346,10 @@ final class ToldSchemaGateTests: XCTestCase {
                 .write(to: self.manifestURL, options: .atomic)
         }
 
-        await ds.raiseToThisBuildsNumber()
+        let outcome = await ds.raiseToThisBuildsNumber()
         ds.writeManifestWillWrite = nil
 
+        XCTAssertEqual(outcome, .notHeld(.keptChanging), "#170 N4: told, never silent")
         let disk = try manifestOnDisk()
         XCTAssertEqual(disk.title, "Elsewhere \(round)", "the last foreign save stands")
         XCTAssertEqual(disk.schemaVersion, beforeTheTold,

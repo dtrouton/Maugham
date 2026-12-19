@@ -1557,15 +1557,22 @@ public final class DocumentStore {
     /// On both paths the live store, where one is wired, is lifted to the
     /// number too (`keepTheLiveStoreAtThisBuildsNumber`), so its next save
     /// carries it.
-    func raiseToThisBuildsNumber() async {
+    ///
+    /// **Not holding the gate is told, never silent** (#170 N4): each way
+    /// the raise can fail is a fault in the log naming the book, and the
+    /// answer says which (`SchemaRaise`). This build still writes its own
+    /// rules meanwhile; the live store's next save carries the number and the
+    /// next open asks again.
+    @discardableResult
+    func raiseToThisBuildsNumber() async -> SchemaRaise {
         defer { keepTheLiveStoreAtThisBuildsNumber() }
         let manifestURL = projectURL.appendingPathComponent(ProjectManifest.fileName)
         guard let onDisk = ProjectManifest.schemaVersion(ofFileAt: manifestURL) else {
-            documentStoreLog.info(
-                "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: its schema number could not be read")
-            return
+            documentStoreLog.fault(
+                "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: its schema number could not be read; the schema gate is not held")
+            return .notHeld(.unreadableNumber)
         }
-        guard onDisk < ProjectManifest.currentSchemaVersion else { return }
+        guard onDisk < ProjectManifest.currentSchemaVersion else { return .alreadyHeld }
         do {
             // The same door as every other save: coordinated, the echo
             // stamped, the shadow following, and only over the bytes it read
@@ -1583,15 +1590,42 @@ public final class DocumentStore {
             case .wrote:
                 documentStoreLog.info(
                     "Raised the manifest schema from \(onDisk, privacy: .public) to \(target, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public)")
+                return .raised
             case .alreadyRaised:
-                break
+                // Raised by another device meanwhile, or its number became
+                // unreadable at the door (left alone, as at the top).
+                return ProjectManifest.schemaVersion(ofFileAt: manifestURL).map {
+                    $0 >= target ? .alreadyHeld : .notHeld(.unreadableNumber)
+                } ?? .notHeld(.unreadableNumber)
             case .keptChanging:
-                documentStoreLog.error(
-                    "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: another device's manifest kept landing over it; the next open tries again")
+                documentStoreLog.fault(
+                    "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: another device's manifest kept landing over it; the schema gate is not held; the next open tries again")
+                return .notHeld(.keptChanging)
             }
         } catch {
-            documentStoreLog.error(
-                "Could not raise the manifest schema to \(ProjectManifest.currentSchemaVersion, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            documentStoreLog.fault(
+                "Could not raise the manifest schema to \(ProjectManifest.currentSchemaVersion, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public); the schema gate is not held")
+            return .notHeld(.writeRefused)
+        }
+    }
+
+    /// What `raiseToThisBuildsNumber` found (#170 N4): whether the number on
+    /// disk now gates older builds out, and if not, why.
+    enum SchemaRaise: Equatable {
+        /// The disk already held this build's number (or a newer one).
+        case alreadyHeld
+        /// This call wrote it.
+        case raised
+        /// The gate is not held: older builds can still open the book.
+        case notHeld(Reason)
+
+        enum Reason: Equatable {
+            /// No number could be read (a torn write, mid-sync): left as it is.
+            case unreadableNumber
+            /// The disk refused the write.
+            case writeRefused
+            /// Another device's manifest landed over every attempt.
+            case keptChanging
         }
     }
 
