@@ -152,6 +152,12 @@ public final class DocumentStore {
     /// production.
     @ObservationIgnored internal var writeManifestWillWrite: (@MainActor () async -> Void)?
 
+    /// Test seam: awaited in `raiseToThisBuildsNumber` after its first read
+    /// found a number below this build's and before the door reads again
+    /// (#170 N4), so a test can change the manifest in between. Nil in
+    /// production.
+    @ObservationIgnored internal var raiseWillReadAtTheDoorForTesting: (@MainActor () async -> Void)?
+
     /// The `ProjectStore` looking at this project, where one is. Set by
     /// `ProjectWindow` at open time, beside `ProjectStore.documentStore`, and
     /// weak for the same reason: the window owns them both and neither must
@@ -1582,9 +1588,14 @@ public final class DocumentStore {
             // manifest whose number cannot be read by then is left alone, as
             // at the top.
             let target = ProjectManifest.currentSchemaVersion
+            await raiseWillReadAtTheDoorForTesting?()
+            // What the door's last read found: the honest answer when it
+            // writes nothing (no re-read after it, which could see a third
+            // state).
+            var foundAtTheDoor: Int?
             switch try await raiseTheManifestOnDisk({ data in
-                guard let found = ProjectManifest.schemaVersion(of: data),
-                      found < target else { return nil }
+                foundAtTheDoor = ProjectManifest.schemaVersion(of: data)
+                guard let found = foundAtTheDoor, found < target else { return nil }
                 return ProjectManifest.raising(data, toAtLeast: target)
             }) {
             case .wrote:
@@ -1592,11 +1603,13 @@ public final class DocumentStore {
                     "Raised the manifest schema from \(onDisk, privacy: .public) to \(target, privacy: .public) at \(self.projectURL.lastPathComponent, privacy: .public)")
                 return .raised
             case .alreadyRaised:
-                // Raised by another device meanwhile, or its number became
-                // unreadable at the door (left alone, as at the top).
-                return ProjectManifest.schemaVersion(ofFileAt: manifestURL).map {
-                    $0 >= target ? .alreadyHeld : .notHeld(.unreadableNumber)
-                } ?? .notHeld(.unreadableNumber)
+                // The door wrote nothing: another device raised it meanwhile,
+                // or its number became unreadable at the door (left alone, as
+                // at the top; told, as there).
+                guard foundAtTheDoor == nil else { return .alreadyHeld }
+                documentStoreLog.fault(
+                    "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: its schema number could not be read at the write; the schema gate is not held")
+                return .notHeld(.unreadableNumber)
             case .keptChanging:
                 documentStoreLog.fault(
                     "Left the manifest at \(self.projectURL.lastPathComponent, privacy: .public) unraised: another device's manifest kept landing over it; the schema gate is not held; the next open tries again")

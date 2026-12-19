@@ -3219,6 +3219,12 @@ public final class Document {
     /// Mac's (an accept) inside that suspension (#170 N2). Nil in production.
     @ObservationIgnored internal var mergeDeriveDidReturnForTesting: (@MainActor () async -> Void)?
 
+    /// Test seam: awaited in `handleExternalLogChange` as its load
+    /// (`loadDiagnosed`) returns, before it compares what it read with the
+    /// mirror, so a test can write a line of this Mac's that the read did not
+    /// see (#170 N2). Nil in production.
+    @ObservationIgnored internal var mergeLoadDidReturnForTesting: (@MainActor () async -> Void)?
+
     /// How many `handleExternalLogChange` calls are past their guards. A burst
     /// and a second merge wait for none (`awaitNoMergeInFlight`), so nothing
     /// writes an order from before the merge while it is suspended (Task 1d).

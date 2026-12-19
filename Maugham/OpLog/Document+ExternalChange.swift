@@ -109,6 +109,7 @@ extension Document {
         let loaded = try await opStore.loadDiagnosed(
             docId: docId, amendmentPermits: amendmentPermits,
             lineSigners: lineSigners)
+        await mergeLoadDidReturnForTesting?()
         var ops = loaded.ops
         // A close that ran while the load was suspended (a burst or close
         // waits for this merge only so long, `mergeWaitBound`) leaves nothing
@@ -153,8 +154,11 @@ extension Document {
         // Nothing below needs to change for it: the re-derivation is already a
         // REBUILD from the loaded ops (`deriveWithSequenceFallback` +
         // `reconcile`, then `_opLogMirror = ops`), not a merge into what is
-        // held. It only had to be allowed to run. Retirement and a registry
-        // Restore narrow trust the same way and arrive down the same path.
+        // held — with one exception: the lines THIS Document wrote while the
+        // merge was in flight (`writtenDuringMerge`, #170 N2), which the load
+        // may not have read, are never departures and are folded in. It only
+        // had to be allowed to run. Retirement and a registry Restore narrow
+        // trust the same way and arrive down the same path.
         let mirrorIds = Set(_opLogMirror.map(\.opId))
         let newOps = ops.filter { !mirrorIds.contains($0.opId) }
         // A line this Document wrote during the load, not yet in what it

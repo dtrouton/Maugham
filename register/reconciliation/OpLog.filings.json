@@ -588,11 +588,11 @@
  },
  {
   "_summary": {
-   "reached": 53,
-   "complies": 53,
+   "reached": 54,
+   "complies": 54,
    "violates": 0,
    "no_ruling": 12,
-   "total": 65,
+   "total": 66,
    "coverage": "82%",
    "by_ruling": {
     "RULING-13": [
@@ -636,7 +636,8 @@
      "M9-OL-055",
      "M9-OL-057",
      "M9-OL-059",
-     "M9-OL-060"
+     "M9-OL-060",
+     "M9-OL-070"
     ],
     "RULING-7": [
      "M9-OL-002",
@@ -755,5 +756,15 @@
   "intent_expressed_when": "contemporaneous — Denver, 2026-12-14 and 2026-12-17",
   "call_path": "checkpoint restore → `.checkpointRestore` line with a sequence → ParagraphMembership arranges absolutely",
   "violation_or_enhancement": "neither — born with the milestone"
+ },
+ {
+  "claim_id": "M9-OL-070",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-69",
+  "clause_that_reaches_it": "Words the writer wrote may leave the page they see, other than by their own act on words they had seen, only if Maugham tells them and one step shows or restores those words.",
+  "why_in_scope": "The accepted words are the writer's; a merge that dropped them put the words from before back on the page and the net then recorded a false loss.",
+  "intent_expressed_when": "contemporaneous — #170 N2, 2026-12-19",
+  "call_path": "Document.acceptAnnotation → appendToMirror (writtenDuringMerge) ∥ Document.handleExternalLogChange → departed / unread fold → refoldMirror, takeIn → watchTheNet",
+  "violation_or_enhancement": "neither — born with the fix"
  }
 ]

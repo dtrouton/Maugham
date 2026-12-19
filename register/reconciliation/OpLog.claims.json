@@ -1046,5 +1046,22 @@
   "evidence": {
    "property_test": null
   }
+ },
+ {
+  "claim_id": "M9-OL-070",
+  "scope": "Mac `Document.handleExternalLogChange` (`writtenDuringMerge`, `beginMerge`/`endMerge`, `appendToMirror`) — a line this Mac writes while a merge is in flight",
+  "kind": "POSTCONDITION",
+  "statement": "A line this Mac's open chapter writes while a merge of that chapter is in flight (an Accept or Revert with no typing to save, which wait for no merge; an archive; a note), during the merge's load or its off-main derive, stays: the merge never reads it as a line that departed (so this Mac's own write is no change another hand made, and re-derives nothing), and where the load did not read it the merge folds it into the merged log before it sets the mirror, the page and the order it takes in. The words it wrote stay on the page and the safety net records no loss for them (#170 N2).",
+  "source": {
+   "type": "PRODUCTION",
+   "ref": "MaughamTests/OpLog/AcceptRevertOverUnsavedTypingTests.swift: test_anAcceptWrittenWhileAMergeDerivesStaysAndRecordsNoLoss, test_anAcceptWrittenWhileAMergeLoadsIsNoDepartureAndRecordsNoLoss"
+  },
+  "warrant": "HIGH",
+  "intent": "INTENTIONAL — the 2026-12-13 sweep's N2 (#170), fixed under RULING-69 and RULING-79's floor: the writer accepting a suggestion while a phone's edits merge is the single-writer case",
+  "reachability": "LIVE — a press of Accept or Revert while another device's lines are merging into the open chapter",
+  "evidence": {
+   "test": "disable experiments: without the fold, the derive-window accept left the mirror, the page showed the words before it and a loss was recorded; without the departure exclusion, the load-window accept passed the echo guard (externalChangesApplied 1, two main-actor derives)",
+   "property_test": null
+  }
  }
 ]

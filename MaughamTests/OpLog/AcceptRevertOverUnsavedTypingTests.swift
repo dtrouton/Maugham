@@ -155,6 +155,45 @@ final class AcceptRevertOverUnsavedTypingTests: XCTestCase {
         XCTAssertEqual(a.losses, [])
     }
 
+    /// **#170 N2, the load's window: an accept the merge's read did not see
+    /// is no departure.** Pressed as the load returns, it is in the mirror
+    /// and not in what was read. Read as a line that LEFT, the presenter
+    /// callback for this Mac's own write would pass the echo guard and
+    /// re-derive the chapter as if another hand had changed it; it is this
+    /// Mac's own line, so the guard holds and nothing is re-derived.
+    func test_anAcceptWrittenWhileAMergeLoadsIsNoDepartureAndRecordsNoLoss() async throws {
+        let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", macs: 1, prefix: "accept-in-load")
+        self.rig = rig
+        let a = rig.macs[0]
+        let pid = try XCTUnwrap(a.page().first { $0.text == "Two." }?.id)
+        let id = try await suggest(on: a, pid)
+        try await a.flush()
+        try await a.merge()   // settle: every line of the log is in the mirror
+        let applied = a.doc.externalChangesApplied
+        let derives = a.doc.mainActorDerivesForTesting
+
+        var pressed = 0
+        a.doc.mergeLoadDidReturnForTesting = {
+            pressed += 1
+            guard pressed == 1 else { return }
+            try? await a.doc.acceptAnnotation(id: id)
+        }
+        try await a.merge()
+        a.doc.mergeLoadDidReturnForTesting = nil
+
+        XCTAssertEqual(pressed, 1, "premise: the accept was pressed as the merge's load returned")
+        XCTAssertEqual(a.doc.externalChangesApplied, applied,
+                       "this Mac's own line is no change another hand made: the echo guard holds")
+        XCTAssertEqual(a.doc.mainActorDerivesForTesting, derives, "nothing re-derived")
+        let accepts = try await a.doc.opLog().filter { $0.kind == .claudeAccept }
+        XCTAssertEqual(accepts.count, 1, "the accept stays in the mirror")
+        XCTAssertEqual(a.page().map(\.text), ["One.", "Two B.", "Three."])
+        XCTAssertEqual(a.losses, [])
+        try await a.merge()
+        XCTAssertEqual(a.page().map(\.text), ["One.", "Two B.", "Three."])
+        XCTAssertEqual(a.losses, [])
+    }
+
     private func pressDuringAMerge(typed: Bool, revert: Bool) async throws {
         let rig = try await SyncRig.book("One.\n\nTwo.\n\nThree.", macs: 2, prefix: "press-merge")
         self.rig = rig

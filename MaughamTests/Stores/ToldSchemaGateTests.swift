@@ -328,6 +328,39 @@ final class ToldSchemaGateTests: XCTestCase {
         await session.close()
     }
 
+    /// #170 N4: the door's own read decides what a raise that wrote nothing
+    /// says. A number gone unreadable between the first read and the door is
+    /// the gate not held, for that reason; one another device raised
+    /// meanwhile is the gate held.
+    func test_whatTheDoorFoundIsTheAnswerWhenTheRaiseWritesNothing() async throws {
+        try await settleTheBook()
+        let session = try await ProjectSession.open(url: projectURL)
+        let ds = session.documentStore
+        try writeManifestSchema(beforeTheTold)
+        ds.presenterDidChangeSubitem(at: manifestURL)
+
+        var raised = try manifestOnDisk()
+        raised.schemaVersion = thisBuilds
+        let raisedBytes = try ProjectManifest.encodeForDisk(raised)
+        ds.raiseWillReadAtTheDoorForTesting = {
+            try? raisedBytes.write(to: self.manifestURL, options: .atomic)
+        }
+        let held = await ds.raiseToThisBuildsNumber()
+        XCTAssertEqual(held, .alreadyHeld, "raised elsewhere meanwhile: held")
+
+        try writeManifestSchema(beforeTheTold)
+        ds.presenterDidChangeSubitem(at: manifestURL)
+        let torn = Data(#"{"title":"Half a Book","schemaVer"#.utf8)
+        ds.raiseWillReadAtTheDoorForTesting = {
+            try? torn.write(to: self.manifestURL, options: .atomic)
+        }
+        let unreadable = await ds.raiseToThisBuildsNumber()
+        ds.raiseWillReadAtTheDoorForTesting = nil
+        XCTAssertEqual(unreadable, .notHeld(.unreadableNumber), "unreadable at the door: not held, and why")
+        XCTAssertEqual(try Data(contentsOf: manifestURL), torn, "left as it is")
+        await session.close()
+    }
+
     /// A manifest that changes under every attempt is never written over, and
     /// the raise still does not throw: the next open tries again.
     func test_aManifestThatNeverSettlesIsLeftAsItsOwnerWroteIt() async throws {
