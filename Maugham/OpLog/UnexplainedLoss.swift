@@ -113,6 +113,8 @@ enum UnexplainedLoss {
     /// - Core leaves it off as departed for trust (RULING-67) or out of play
     ///   (`absences`), by its id or the original it aliases.
     /// `notes` and `absences` are asked only when a paragraph is otherwise lost.
+    /// Of `arrived` and `departedLines`, only lines that move the prose
+    /// (`Deriver.appliesToManuscript`) explain anything (#170 N1).
     static func judge(
         docId: String, before: [Paragraph], after: [Paragraph], arrived: [Op], departedLines: [Op],
         aliases: [String: String], witnessLine: (String) -> Op?,
@@ -175,6 +177,13 @@ enum UnexplainedLoss {
         // The lines that arrived: a removal by a writer who had these words
         // on screen (its witness is the change that showed them), or a
         // change whose writer had them on screen (its `prior`).
+        //
+        // Only a line that moves the prose explains anything (#170 N1). A
+        // note's line (comment, query, suggestion, edit) carries a change on
+        // its paragraph too, never order-marked (`Op.markedStepTwo`): read as
+        // a change, a comment arriving with a fault would silence the net.
+        let arrived = arrived.filter { Deriver.appliesToManuscript($0.kind) }
+        let departedLines = departedLines.filter { Deriver.appliesToManuscript($0.kind) }
         var removals: [(removal: Op.Removal, line: Op)] = []
         var seenBy: [String: Set<String>] = [:]
         var changedUntold: Set<String> = []

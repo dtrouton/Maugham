@@ -14,10 +14,10 @@ final class UnexplainedLossTests: XCTestCase {
     private func u(_ n: Int) -> String { "01JD" + String(format: "%022d", n) }
 
     private func line(
-        _ n: Int, changes: [(String, String?, String)] = [], seq: [String]? = nil,
+        _ n: Int, kind: OpKind = .typingBurst, changes: [(String, String?, String)] = [], seq: [String]? = nil,
         removed: [Op.Removal]? = nil, rule: Int? = Op.currentOrderRule
     ) -> Op {
-        Op(opId: u(n), docId: "d_test", at: at, device: "mac-b", session: "s", kind: .typingBurst,
+        Op(opId: u(n), docId: "d_test", at: at, device: "mac-b", session: "s", kind: kind,
            changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: $0.1, next: $0.2) },
            sequence: seq, removed: removed, orderRule: rule)
     }
@@ -188,6 +188,29 @@ final class UnexplainedLossTests: XCTestCase {
         let elsewhere = line(10, changes: [("cccc", nil, "Charlie.")], rule: nil)
         XCTAssertEqual(judge(after: after, arrived: [elsewhere]).map(\.paragraphId), ["bbbb"],
                        "an older build's change to another paragraph explains nothing")
+    }
+
+    /// #170 N1: only a line that moves the prose explains anything. A note
+    /// line carries `{pid, prior, next}` too, and is never order-marked
+    /// (`Op.markedStepTwo`), so read as a change it both "saw" the words
+    /// (its `prior`) and "changed untold" (no rule). A comment on the
+    /// paragraph arriving in the same merge as a fault that drops it must not
+    /// silence the net; nor a departed suggestion whose bare text is the words.
+    func test_aNoteLineOnTheParagraphExplainsNothing() {
+        let fault = line(5, seq: ["aaaa", "cccc"])
+        for kind in [OpKind.claudeComment, .claudeQuery, .claudeSuggestion, .annotationEdit] {
+            let note = line(6, kind: kind, changes: [("bbbb", "Bravo.", "")], rule: nil)
+            XCTAssertEqual(judge(arrived: [note, fault]).map(\.paragraphId), ["bbbb"],
+                           "a \(kind) line arriving with the fault explains nothing")
+        }
+        let suggestion = line(7, kind: .claudeSuggestion, changes: [("bbbb", "Bravo earlier.", "Bravo.")])
+        XCTAssertEqual(judge(departed: [suggestion]).map(\.paragraphId), ["bbbb"],
+                       "a departed suggestion's bare text gave the paragraph nothing")
+        // The control: the same shapes as manuscript lines do explain it.
+        let seen = line(8, changes: [("bbbb", "Bravo.", "Bravo.")])
+        XCTAssertEqual(judge(arrived: [seen, fault]), [])
+        let gave = line(9, kind: .claudeAccept, changes: [("bbbb", "Bravo earlier.", "Bravo.")])
+        XCTAssertEqual(judge(departed: [gave]), [])
     }
 
     /// Core says it departed for trust (RULING-67) or is out of play.

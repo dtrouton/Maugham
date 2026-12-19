@@ -11083,6 +11083,11 @@ final class TripwireGrepTests: XCTestCase {
         // paragraph returns with are a manuscript line's by
         // `Deriver.newestText`, in `Deriver.swift` (fix round 1, M6).
         "RecoveredHistory.swift",
+        // Asks, so the safety net's judge reads as explaining a loss only the
+        // arrived and departed lines that move the prose (#170 N1): a note's
+        // line carries a change on its paragraph and no order rule, and read
+        // as a change, a comment arriving with a fault silenced the net.
+        "UnexplainedLoss.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of
