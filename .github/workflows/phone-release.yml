@@ -239,7 +239,7 @@ jobs:
         # Last step on purpose: TestFlight is the artifact testers consume; the GH
         # release is documentation. A build live on TestFlight without a release page
         # is acceptable; a release page advertising a build that never uploaded is not.
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           body_path: docs/release-notes/phone/v${{ steps.ver.outputs.version }}.md
           name: MaughamPhone ${{ steps.ver.outputs.version }}
