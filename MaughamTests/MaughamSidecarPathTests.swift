@@ -170,6 +170,16 @@ final class MaughamSidecarPathTests: XCTestCase {
         )
     }
 
+    /// A notebook's record (handwritten pages plan 2) has a case of its
+    /// own, so it is never mistaken for an unknown sidecar.
+    func testClassifies_notebookRecord() throws {
+        let url = try NotebookRecord.fileURL(forNotebook: "res-1a2b3c4d", in: projectURL)
+        XCTAssertEqual(
+            MaughamSidecarPath.classify(url: url, projectURL: projectURL),
+            .notebook(relativePath: ".maugham/notebooks/res-1a2b3c4d.json")
+        )
+    }
+
     /// A render's companion (recorded, not guessed, plan 1 Task 9) has a
     /// case of its own, so it is never mistaken for an unknown sidecar.
     func testClassifies_renderIds() throws {

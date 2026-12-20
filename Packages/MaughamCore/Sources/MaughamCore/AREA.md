@@ -191,6 +191,8 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `TableCSV.swift` — a table as CSV: the clean values render, research copies that keep formulas, RFC 4180 reading with separator detection, and import with formulas resolved to ids.
 - `ResearchTableSidecar.swift` — what a Research table's CSV cannot hold, at `.maugham/research-tables/<item id>.json`: the parked figure it copies, its name, caption, header and total rows, and formats and widths by position; tolerant.
 - `ResearchNoteRecord.swift` — a Research note's current writer, at `.maugham/research-notes/<item id>.json`.
+- `NotebookRecord.swift` — a notebook's derived page state (read or failed, Scribe's hash, doubts, left out), at `.maugham/notebooks/<notebook id>.json`; tolerant.
+- `TranscriptionSections.swift` — a transcription note as preamble plus `[[page]]` sections; one section replaced byte-exactly.
 - `ResearchRoots.swift` — the research-root predicate, shared.
 - `ResearchItemFiles.swift` — the removal the note record and table sidecar share: `remove(forItems:in:)`, `sweepOrphans`; a Trashed item keeps both.
 - `ResearchVersionStore.swift` — every save of a Research table or note keeps the prior bytes and sidecar, write-once per device (tripwire 17), at `.maugham/research-versions/<item id>/`; lists every device's, prunes (sparing the version just made and, for a restore, the one restored) and sweeps only its own; `ResearchWriter`.
@@ -209,9 +211,9 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `FigureTablePipe.swift` — a pipe table as a figure table.
 - `PinStatus.swift` — research pins: what a figure reads through one (a Research table, a parked figure), each source's status (current, changed, missing, unpinned), Compare's old and new values, the pins a refresh or formula entry writes, and `FigurePinChoice`, the one rule for which pin wins.
 - `FigureReturnDiff.swift` — a changed working copy's return to its parked figure: kept ids, three-way against what the parker read; `FigureReturnMatch.swift` matches its rows and columns.
-- `FigureRestoreDiff.swift` — a figure wound back to a checkpoint's op pointer, by id: revives carrying the checkpoint's slice, deletes, moves, cells, settings, pins, picture, folded through the return's shared `Simulation`; `changes` takes the book's `parks`, so a live pin is never replaced by an inert one; `wentToResearch(since:in:)` spots a park or resume since.
+- `FigureRestoreDiff.swift` — a figure wound back to a checkpoint's op pointer, by id, folded through the return's shared `Simulation`; `changes` takes the book's `parks`, so a live pin is never replaced by an inert one; `wentToResearch(since:in:)`.
 - `FigureRestoreNotePlan.swift` — a restore's note classes, by `TravelNoteRule.swift`.
-- `FigureCarry.swift` — what a Collection piece's promotion carries of the figures: its own move, those its text or carried formulas name are copied; the ops re-creating each with its ids, parked again when parked; reads of Research left behind; what staying in the Collection reads (`readByWhatStays`: the piece's own figures kept as copies; `stayingReadsOfCarriedResearch`). `canRecreate` is the one kind test (an unknown kind is refused); a picture missing or changed is listed.
+- `FigureCarry.swift` — what a Collection piece's promotion carries of the figures: its own move, those its text or formulas name copied, re-created with their ids; what staying reads (`readByWhatStays`, `stayingReadsOfCarriedResearch`). `canRecreate` is the one kind test.
 - `FigureSort.swift` — a table figure's row order sorted by one column (R7c-7); header and total rows stay put.
 - `FigureRangeAnchors.swift` — a row reorder keeps each range's positional span: own ranges re-anchored, another figure's reported.
 - `FigureGridModel.swift` — the in-place grid's keys (spec §6.3) as effects: selection by ids, the cell edit, references composed with arrows or clicks; `tableChanged` re-checks the ids.

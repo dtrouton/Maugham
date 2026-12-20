@@ -342,10 +342,13 @@ extension ProjectStore {
         let device = DeviceIdentity.author.slug
         await Task.detached {
             versions.sweepOrphans(liveItemIds: live, device: device, minimumAge: TrashStore.expiry, now: now)
-            // The note records and table sidecars: one file per item, no device,
-            // so the file's own age decides (an item in the Trash is in `live`).
+            // The note records, table sidecars and notebook records: one file
+            // per item, no device, so the file's own age decides (an item in
+            // the Trash is in `live`).
             let projectURL = versions.projectURL
             ResearchNoteRecord.sweepOrphans(
+                liveItemIds: live, in: projectURL, minimumAge: TrashStore.expiry, now: now)
+            NotebookRecord.sweepOrphans(
                 liveItemIds: live, in: projectURL, minimumAge: TrashStore.expiry, now: now)
             ResearchTableSidecar.sweepOrphans(
                 liveItemIds: live, in: projectURL, minimumAge: TrashStore.expiry, now: now)
@@ -373,6 +376,7 @@ extension ProjectStore {
         await Task.detached {
             versions.removeVersions(ofItems: gone, device: device)
             ResearchNoteRecord.remove(forItems: gone, in: versions.projectURL)
+            NotebookRecord.remove(forItems: gone, in: versions.projectURL)
             ResearchTableSidecar.remove(forItems: gone, in: versions.projectURL)
         }.value
     }

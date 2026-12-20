@@ -17055,6 +17055,7 @@ extension TripwireGrepTests {
         "ProjectStore+Structure.swift": 2,         // a new manuscript file's empty create, a staged manuscript's bytes
         "ResearchNoteDoor.swift": 2,               // the door's own write, and its record of who wrote last
         "ResearchNoteRecord.swift": 1,             // that record (MaughamCore)
+        "NotebookRecord.swift": 1,                 // a notebook's derived page state, never a note's text (MaughamCore)
         "ResearchPasteImporter.swift": 2,          // a pasted image's and text's temporary file, outside the project
         "ResearchTableHost.swift": 4,              // the table door's own writes (×3) and a table's sidecar
         "ResearchTableSidecar.swift": 1,           // a table's sidecar (MaughamCore)

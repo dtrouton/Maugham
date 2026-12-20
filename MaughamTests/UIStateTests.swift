@@ -406,3 +406,50 @@ final class UIStateAuthorReaderChoiceTests: XCTestCase {
         XCTAssertFalse(text.contains("assistantColumnWidth"), text)
     }
 }
+
+/// **The book's crossed-out writing setting** (handwritten pages plan 2, D11):
+/// Leave out, the default, or Keep struck through. It lives beside
+/// `compilerModel`, in the project's UI state, so it costs no schema bump.
+final class UIStateCrossedOutWritingTests: XCTestCase {
+
+    func test_theDefaultIsLeaveOut() {
+        XCTAssertEqual(UIState.empty.crossedOutWriting, .leaveOut)
+        XCTAssertEqual(CrossedOutWriting.allCases, [.leaveOut, .keepStruckThrough])
+    }
+
+    func test_eachValueSurvivesARoundTrip() throws {
+        for value in CrossedOutWriting.allCases {
+            var state = UIState.empty
+            state.crossedOutWriting = value
+            let decoded = try JSONDecoder().decode(UIState.self, from: JSONEncoder().encode(state))
+            XCTAssertEqual(decoded.crossedOutWriting, value)
+            XCTAssertEqual(decoded, state, "and nothing else moves with it")
+        }
+    }
+
+    /// A file written before the setting, and a value a newer build wrote,
+    /// both read as the default, and the rest of the file still arrives.
+    func test_aMissingOrUnknownValueReadsAsLeaveOut() throws {
+        let missing = try JSONDecoder().decode(
+            UIState.self, from: Data(#"{"schemaVersion": 5, "isNoChromeOn": true}"#.utf8))
+        XCTAssertEqual(missing.crossedOutWriting, .leaveOut)
+        let unknown = try JSONDecoder().decode(UIState.self, from: Data(
+            #"{"schemaVersion": 5, "isNoChromeOn": true, "crossedOutWriting": "someday"}"#.utf8))
+        XCTAssertEqual(unknown.crossedOutWriting, .leaveOut)
+        XCTAssertTrue(unknown.isNoChromeOn, "the rest of the file survives an unreadable value")
+    }
+
+    /// The default writes no key, so a project that never changed it keeps
+    /// the file it had; the other value does.
+    func test_onlyTheNonDefaultValueIsWritten() throws {
+        let plain = try XCTUnwrap(String(data: JSONEncoder().encode(UIState.empty), encoding: .utf8))
+        XCTAssertFalse(plain.contains("crossedOutWriting"), plain)
+        let kept = try XCTUnwrap(String(
+            data: JSONEncoder().encode(UIState(crossedOutWriting: .keepStruckThrough)), encoding: .utf8))
+        XCTAssertTrue(kept.contains(#""crossedOutWriting":"keepStruckThrough""#), kept)
+    }
+
+    func test_theSettingCostsNoSchemaBump() {
+        XCTAssertEqual(UIState.currentSchemaVersion, 5)
+    }
+}

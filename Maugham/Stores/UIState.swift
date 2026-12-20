@@ -18,6 +18,14 @@ public enum AuthorReaderChoice: String, Codable, Equatable, Sendable {
     case nobody
 }
 
+/// **What Scribe does with crossed-out writing** in this book (handwritten
+/// pages plan 2, D11): leave it out of the transcription (the default), or
+/// keep it, struck through as `~~…~~`. Counted either way.
+public enum CrossedOutWriting: String, Codable, CaseIterable, Equatable, Sendable {
+    case leaveOut
+    case keepStruckThrough
+}
+
 /// Per-project UI state persisted to `.maugham/ui-state.json`.
 /// Schema-versioned for forward compatibility.
 public struct UIState: Codable, Equatable, Sendable {
@@ -166,6 +174,14 @@ public struct UIState: Codable, Equatable, Sendable {
     /// of.
     public var activePassMemory: ActivePassMemory
 
+    /// **The book's crossed-out writing setting** (`CrossedOutWriting`, D11),
+    /// beside `compilerModel` because Scribe spawns on that model.
+    ///
+    /// **No schema bump**, for `resolveHeadOpen`'s reason: one additive key,
+    /// written only when it is not the default, and an unknown value reads
+    /// as the default rather than costing the rest of the file.
+    public var crossedOutWriting: CrossedOutWriting
+
     /// **`assistantColumnWidth` used to live here** (M2 §6.2) and died with the
     /// fourth column, 2026-08-25: what is pulled up beside the prose takes the
     /// RIGHT column at `detailColumnWidth`, so there is no second width to hold. The
@@ -237,7 +253,8 @@ public struct UIState: Codable, Equatable, Sendable {
         authorReaderChoice: AuthorReaderChoice? = nil,
         resolveHeadOpen: Bool = false,
         acknowledgedSetAsideRecords: Set<String> = [],
-        sentRecoveredOpIds: [String: Set<String>] = [:]
+        sentRecoveredOpIds: [String: Set<String>] = [:],
+        crossedOutWriting: CrossedOutWriting = .leaveOut
     ) {
         self.schemaVersion = schemaVersion
         self.windowSubject = windowSubject
@@ -257,6 +274,7 @@ public struct UIState: Codable, Equatable, Sendable {
         self.resolveHeadOpen = resolveHeadOpen
         self.acknowledgedSetAsideRecords = acknowledgedSetAsideRecords
         self.sentRecoveredOpIds = sentRecoveredOpIds
+        self.crossedOutWriting = crossedOutWriting
     }
 
     public static let empty = UIState()
@@ -269,7 +287,7 @@ public struct UIState: Codable, Equatable, Sendable {
              researchPreviewVisible, rightColumnPosition, outlineLayout,
              compilerModel, activePassMemory,
              detailColumnWidth, publishImprint, authorReaderChoice, resolveHeadOpen,
-             acknowledgedSetAsideRecords, sentRecoveredOpIds
+             acknowledgedSetAsideRecords, sentRecoveredOpIds, crossedOutWriting
     }
 
     /// Hand-written so the legacy keys above are decode-only: the legacy
@@ -292,6 +310,7 @@ public struct UIState: Codable, Equatable, Sendable {
         try c.encodeIfPresent(publishImprint, forKey: .publishImprint)
         try c.encodeIfPresent(authorReaderChoice, forKey: .authorReaderChoice)
         if resolveHeadOpen { try c.encode(true, forKey: .resolveHeadOpen) }
+        if crossedOutWriting != .leaveOut { try c.encode(crossedOutWriting, forKey: .crossedOutWriting) }
         // Written only once there IS one, so a `ui-state.json` on a project
         // where nothing was ever set aside stays exactly the file it was.
         if !acknowledgedSetAsideRecords.isEmpty {
@@ -371,6 +390,8 @@ public struct UIState: Codable, Equatable, Sendable {
             (try? c.decodeIfPresent(AuthorReaderChoice.self, forKey: .authorReaderChoice)) ?? nil
         // Absent is folded, the default.
         self.resolveHeadOpen = (try? c.decodeIfPresent(Bool.self, forKey: .resolveHeadOpen)) ?? false
+        self.crossedOutWriting =
+            (try? c.decodeIfPresent(CrossedOutWriting.self, forKey: .crossedOutWriting)) ?? .leaveOut
         // Absent is the state every project starts in and every file written
         // before P2a is in: nothing acknowledged, so every set-aside record
         // still has its say.

@@ -55,7 +55,7 @@ Every file in `Maugham/Stores/` appears once.
 - `RecentsStore.swift` — recently opened project folders (UserDefaults).
 - `SessionLog.swift` — the session event log type (.maugham/sessions.json).
 - `SessionTracker.swift` — the active writing session (`shiftBaseline(by:)`, idle threshold).
-- `UIState.swift` — per-project UI state (.maugham/ui-state.json), `AuthorReaderChoice`.
+- `UIState.swift` — per-project UI state (.maugham/ui-state.json), `AuthorReaderChoice`, `CrossedOutWriting`.
 - `ReadThroughStore.swift` — the pieces in read-through on this Mac. Tripwires 17, 24.
 - `UnexplainedLossStore.swift` — the safety net's record (RULING-69). Tripwires 17, 24.
 - `IdentityFallbackCounter.swift` — fallback counts by reason, read in Project Settings ▸ Advanced. Tripwires 17, 24.
@@ -107,6 +107,7 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 | `.maugham/research-tables/` | `ResearchTableSidecar` (Core) | what a Research table's CSV cannot hold; a parked picture's copy gets one too, naming its figure |
 | `.maugham/research-versions/<itemId>/` | `ResearchVersionStore` (Core) | each table, note or card save's prior bytes (a table's with its sidecar), write-once, per device; destroying the item removes them, its record and its sidecar |
 | `.maugham/research-notes/` | `ResearchNoteRecord` (Core) | who wrote each note's or card's text |
+| `.maugham/notebooks/` | `NotebookRecord` (Core) | per notebook: what Scribe read, doubted and left out of each page |
 | .maugham/manifest.shadow.json (+ .sha256) | `ManifestShadow` (Core) | the manifest's safety copy: a corrupt or missing manifest is restored from it (not while iCloud is still downloading it) (#92) |
 | `.maugham/publish/`, `.maugham/publications*` | Publish area | templates, config, build; the publication log and snapshots |
 | `.maugham/diagnostics/`, `.maugham/derived/` | Compiler area (`DiagnosticsStore`, `DeclaredWorldStore`) | compiler output |
@@ -118,7 +119,7 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 
 Two things deliberately live elsewhere:
 - **The Trash is `<project>/.trash/`** (`TrashStore.trashRoot`), not under `.maugham/`.
-- **This device's key material** is in `DeviceState.directory` (`~/Library/Application Support/<BuildVariant.current.supportFolderName>/device/`): one key blob and token per `DeviceActor` (`device-key.blob`/`device-token` for the author, `device-key.<actor>.blob`/`device-token.<actor>` for the others) and one op-log-state.json. It must never sync (tripwire 17). Under XCTest the path gains an `xctest-worker-<pid>` leaf, so parallel workers never share a key or a head.
+- **This device's key material** is in `DeviceState.directory` (`~/Library/Application Support/<BuildVariant.current.supportFolderName>/device/`): one key blob and token per `DeviceActor` (`device-key[.<actor>].blob`, `device-token[.<actor>]`, the author's unsuffixed) and one op-log-state.json. It must never sync (tripwire 17). Under XCTest it gains an `xctest-worker-<pid>` leaf, so parallel workers never share a key or head.
 
 ## Rules
 
@@ -178,7 +179,7 @@ Two things deliberately live elsewhere:
 ### Manifest adoption and structural verbs
 - **A manifest another device wrote is adopted, never merged.** `handleManifestChanged` passes the `ManifestEcho` guard, decodes through `decodeGuardingSchema` (a later build's manifest is archived, never adopted), and calls `ProjectStore.adoptExternalManifest`. Last writer wins.
 - **The copy an adoption replaces is archived** to `.maugham/conflicts/manifest-<ts>.json` (nothing when the two agree), a window's unsaved change included, logged.
-- **A function that awaits before saving the manifest is a structural verb** (`beginStructuralVerb()`/`endStructuralVerb()`): a manifest arriving during one is HELD. `StructuralVerbCensusTests` requires it of every production function that awaits before `saveManifest()`, a direct `writeManifest(`, or an unsaved mutation of `manifest`; exceptions are by file and function with a reason, a stale exception fails, and every caller of an allowed helper must itself be a verb.
+- **A function that awaits before saving the manifest is a structural verb** (`beginStructuralVerb()`/`endStructuralVerb()`): a manifest arriving during one is HELD. `StructuralVerbCensusTests` requires it of every production function that awaits before `saveManifest()`, `writeManifest(` or an unsaved `manifest` mutation; exceptions name file, function and reason, a stale one fails, and an allowed helper's callers must be verbs.
 - **The settle runs on the NEXT main-actor turn** (`scheduleStructuralSettle`), so a verb's rollback in its `catch` lands before any adoption. `DocumentStore.structuralVerbsSettled` then archives the held manifest if the verb saved after it, else adopts it.
 - **`readManifest()` waits for verbs and held manifests to settle** (`waitForStructuralVerbs`) and takes on unannounced bytes before returning. Never call it from inside a verb.
 - **A creation path that calls `writeManifest(` directly reads the starter before it writes anything** (`ProjectFactory`'s public callers): `StructuralVerbCensusTests` wants no await ahead of that write.
@@ -351,7 +352,7 @@ Two things deliberately live elsewhere:
 
 ### Starters and openings
 - **Every piece a creation site makes records `StructureItem.startedBy`** from `ProjectStore.thisMacAsAStarter` (`addStructureItem`, `duplicateStructureItem`, `addLoosePiece`, `addProjectReference`, the `ProjectFactory` seeds); a group records nothing (`TripwireGrepTests.test_everyStructureItemAProductionFileConstructsRecordsItsStarter`).
-- **A promotion brings the book's figures** (`figureCarryPlan`, read before the piece closes): the piece's own move; what its text or carried formulas name is copied, as is its own figure anything staying reads. Its Research's sidecars (groups' children too) are staged, each move recorded on landing; streams are re-created by this Mac's author in staging; `figures:` re-points. After the replace the moved leave through `removeFigure` (else `.notRemoved`). It refuses up front for its own unknown kind, a staying figure parked in its Research, or a moved one parked outside it.
+- **A promotion brings the book's figures** (`figureCarryPlan`, read before the piece closes): the piece's own move; what its text or formulas name is copied, as is its own figure anything staying reads. Its Research's sidecars are staged, each move recorded on landing; streams are re-created by this Mac's author; `figures:` re-points. After the replace the moved leave through `removeFigure` (else `.notRemoved`). It refuses up front for its own unknown kind, a staying figure parked in its Research, or a moved one parked outside it.
 - **`writePromotedManifest` carries the piece's own starter; rename, move, tidy and Trash restore carry the stored item.**
 - **A Duplicate mints its openings at creation** (`mintOpenings(of:)`: `Document.load` as `.author`, `performAutosave`, close); reference pieces are skipped, a refused load logged.
 

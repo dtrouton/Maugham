@@ -1,0 +1,162 @@
+import Foundation
+
+/// **A transcription note's body, one section per page** (handwritten pages
+/// plan 2, D5). Each page's text is opened by a marker line, a wiki-link to the
+/// page alone on its line (`[[Page 3]]`), then a blank line, then the text.
+/// Whatever stands before the first marker is the preamble.
+///
+/// A marker names a page by title; the caller resolves it within the
+/// notebook's own pages, never project-wide (two notebooks both hold a
+/// `Page 1`). Every marker-shaped line opens a section, so a section whose
+/// page has gone is kept, verbatim, as its own section rather than folded into
+/// the page above it.
+///
+/// **Byte-exact.** `composed` is the body it was parsed from, and a
+/// replacement rewrites one section's text and nothing else: the preamble,
+/// every other section, the blank lines between them and the line endings are
+/// the writer's and stay as they were. A body the writer reordered is never
+/// re-sorted; only a section that is inserted is placed in page order.
+public struct TranscriptionSections: Equatable, Sendable {
+
+    /// One page's section: its marker line through to the next marker.
+    public struct Section: Equatable, Sendable {
+        /// The title the marker names.
+        public let title: String
+        /// The marker line with its line ending (none on a body's last line).
+        let markerLine: String
+        /// Everything after the marker line, up to the next marker.
+        let body: String
+
+        /// The section exactly as it stands in the note.
+        public var raw: String { markerLine + body }
+
+        /// The page's text: the body without the blank lines and whitespace
+        /// around it, read with plain `\n` line endings.
+        public var text: String {
+            body.replacingOccurrences(of: "\r\n", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        /// The hash a record compares against to know the writer has not
+        /// changed this page's text (D7).
+        public var contentHash: String { TranscriptionSections.contentHash(ofText: text) }
+    }
+
+    public let preamble: String
+    public let sections: [Section]
+
+    /// The hash of a section's text, as `Section.contentHash` computes it:
+    /// the note record's own `ContentHash.of`, over the text read with plain
+    /// newlines and trimmed, so the body's line endings and the blank lines
+    /// around the text never move it.
+    public static func contentHash(ofText text: String) -> String {
+        let normalised = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return ContentHash.of(Data(normalised.utf8))
+    }
+
+    /// The marker line for a page titled `title`, without a line ending.
+    public static func markerLine(forPage title: String) -> String { "[[\(title)]]" }
+
+    public init(parsing body: String) {
+        var preamble = ""
+        var sections: [(title: String, marker: String, body: String)] = []
+        for line in Self.lines(of: body) {
+            if let title = Self.markerTitle(of: line) {
+                sections.append((title, line, ""))
+            } else if sections.isEmpty {
+                preamble += line
+            } else {
+                sections[sections.count - 1].body += line
+            }
+        }
+        self.preamble = preamble
+        self.sections = sections.map { Section(title: $0.title, markerLine: $0.marker, body: $0.body) }
+    }
+
+    /// The body, exactly as parsed.
+    public var composed: String { preamble + sections.map(\.raw).joined() }
+
+    /// The first section whose marker names `title`, or nil.
+    public func section(forPage title: String) -> Section? {
+        sections.first { $0.title == title }
+    }
+
+    /// The body with page `title`'s section holding `text`. An existing
+    /// section keeps its marker line and the whitespace after its text, and
+    /// only its text changes; an absent one is inserted before the first
+    /// section of a later page in `pageOrder` (else at the end), with a blank
+    /// line on either side. `text` is trimmed and written in the body's line
+    /// endings.
+    public func replacingSection(forPage title: String, with text: String,
+                                 pageOrder: [String]) -> String {
+        let eol = composed.contains("\r\n") ? "\r\n" : "\n"
+        let words = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: eol)
+
+        if let index = sections.firstIndex(where: { $0.title == title }) {
+            let old = sections[index]
+            let trailing = String(old.body.reversed().prefix { $0.isWhitespace }.reversed())
+            // On the UTF-8 view: `"x\r\n".hasSuffix("\n")` is false.
+            let marker = old.markerLine.utf8.last == UInt8(ascii: "\n") ? old.markerLine : old.markerLine + eol
+            let replaced = marker + eol + words + trailing
+            return preamble + sections[..<index].map(\.raw).joined() + replaced
+                + sections[(index + 1)...].map(\.raw).joined()
+        }
+
+        let rank = pageOrder.firstIndex(of: title) ?? pageOrder.count
+        let position = sections.firstIndex { section in
+            guard let other = pageOrder.firstIndex(of: section.title) else { return false }
+            return other > rank
+        } ?? sections.count
+        let before = preamble + sections[..<position].map(\.raw).joined()
+        let after = sections[position...].map(\.raw).joined()
+        let separator: String
+        if before.isEmpty || Self.ends(before, with: eol + eol) {
+            separator = ""
+        } else if Self.ends(before, with: eol) {
+            separator = eol
+        } else {
+            separator = eol + eol
+        }
+        let inserted = Self.markerLine(forPage: title) + eol + eol + words + eol + (after.isEmpty ? "" : eol)
+        return before + separator + inserted + after
+    }
+
+    // MARK: - Lines
+
+    /// A suffix test on the UTF-8 view, where `\n` is a byte of its own.
+    private static func ends(_ text: String, with suffix: String) -> Bool {
+        text.utf8.reversed().starts(with: suffix.utf8.reversed())
+    }
+
+    /// `body` cut after each `\n`, every line keeping its ending. Cut on the
+    /// UTF-8 view: a `\r\n` is one `Character`, and never equals `"\n"`.
+    private static func lines(of body: String) -> [String] {
+        var lines: [String] = []
+        var start = body.startIndex
+        var index = body.utf8.startIndex
+        while index != body.utf8.endIndex {
+            let next = body.utf8.index(after: index)
+            if body.utf8[index] == UInt8(ascii: "\n") {
+                lines.append(String(body[start..<next]))
+                start = next
+            }
+            index = next
+        }
+        if start != body.endIndex { lines.append(String(body[start...])) }
+        return lines
+    }
+
+    /// The title a marker line names: the line, without its ending and the
+    /// spaces around it, is `[[` + a title + `]]`.
+    private static func markerTitle(of line: String) -> String? {
+        let content = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard content.hasPrefix("[["), content.hasSuffix("]]"), content.count > 4 else { return nil }
+        let title = String(content.dropFirst(2).dropLast(2))
+        guard !title.contains("[["), !title.contains("]]"),
+              !title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return title
+    }
+}

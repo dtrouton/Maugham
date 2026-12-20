@@ -10,8 +10,8 @@ import AppKit
 /// renderer flips y internally for NSImage's bottom-up space.
 ///
 /// Caps payload under MCP's 1 MB transport budget by stepping the
-/// longest-edge dimension down ~25% per retry until the JPEG fits or the
-/// floor is reached.
+/// longest-edge dimension down ~25% per retry until the JPEG fits, down to
+/// the floor (`ladder(from:)`); one that fits nowhere is refused.
 public enum ImageResponseBuilder {
 
     /// Normalized 0–1 crop region. `width` and `height` are extents from
@@ -47,10 +47,21 @@ public enum ImageResponseBuilder {
     /// Raw-bytes budget for the JPEG payload. Base64 inflates ~33% and the
     /// JSON envelope adds a few hundred bytes; 720 KB leaves headroom under
     /// MCP's 1 MB result cap.
-    private static let jpegByteBudget = 720_000
-    /// Step-down sequence for auto-fallback when the encoded JPEG exceeds
-    /// jpegByteBudget. Each retry reduces longest-edge by roughly 25%.
-    private static let fallbackSteps: [Double] = [1.0, 0.75, 0.5625, 0.4218]
+    static let jpegByteBudget = 720_000
+    /// Each retry's longest edge is this fraction of the one before.
+    private static let fallbackStep = 0.75
+
+    /// **The longest edges tried, in order**: the request, then 25% smaller
+    /// each time, ending exactly at `dimensionFloor`. A fixed four steps used
+    /// to stop at 0.42× the request (1728 px of a 4096 request) and then say
+    /// it had tried the floor (handwritten pages plan 2, S6).
+    static func ladder(from requestedMax: Int) -> [Int] {
+        var dimensions = [max(dimensionFloor, requestedMax)]
+        while let last = dimensions.last, last > dimensionFloor {
+            dimensions.append(max(dimensionFloor, Int(Double(last) * fallbackStep)))
+        }
+        return dimensions
+    }
 
     public struct Rendered {
         public let jpeg: Data
@@ -104,12 +115,21 @@ public enum ImageResponseBuilder {
     public static func render(
         nsImage source: NSImage, region: Region?, requestedMax: Int, quality: Int
     ) throws -> Rendered {
+        try render(nsImage: source, region: region, requestedMax: requestedMax,
+                   quality: quality, byteBudget: jpegByteBudget)
+    }
+
+    /// `render(nsImage:…)` against a budget of the caller's: a test's way to
+    /// reach the refusal no real picture reaches.
+    static func render(
+        nsImage source: NSImage, region: Region?, requestedMax: Int, quality: Int, byteBudget: Int
+    ) throws -> Rendered {
         if let region { try validateRegion(region) }
         let clampedMax = clampDimension(requestedMax)
         let clampedQuality = clampQuality(quality)
         return try renderImageWithBudget(
             source: source, region: region,
-            requestedMax: clampedMax, quality: clampedQuality)
+            requestedMax: clampedMax, quality: clampedQuality, byteBudget: byteBudget)
     }
 
     /// Convenience: render an in-memory NSImage and return an MCP `content`
@@ -182,7 +202,8 @@ public enum ImageResponseBuilder {
     }
 
     private static func renderImageWithBudget(
-        source: NSImage, region: Region?, requestedMax: Int, quality: Int
+        source: NSImage, region: Region?, requestedMax: Int, quality: Int,
+        byteBudget: Int = jpegByteBudget
     ) throws -> Rendered {
         let sourceSize = source.size
         guard sourceSize.width > 0, sourceSize.height > 0 else {
@@ -202,18 +223,23 @@ public enum ImageResponseBuilder {
             sourceRect = NSRect(origin: .zero, size: sourceSize)
         }
 
-        for step in fallbackSteps {
-            let maxDim = max(dimensionFloor, Int(Double(requestedMax) * step))
+        var rendered = false
+        for maxDim in ladder(from: requestedMax) {
             guard let jpeg = renderJPEG(
                 source: source, sourceRect: sourceRect,
                 maxDimension: maxDim, quality: quality) else { continue }
-            if jpeg.count <= jpegByteBudget || maxDim <= dimensionFloor {
+            rendered = true
+            if jpeg.count <= byteBudget {
                 return Rendered(
                     jpeg: jpeg,
                     effectiveMax: maxDim,
-                    fallbackUsed: step != 1.0,
+                    fallbackUsed: maxDim != requestedMax,
                     requestedMax: requestedMax)
             }
+        }
+        // Said only once the floor was tried: the ladder ends there.
+        guard rendered else {
+            throw MCPError.invalidArgument("Could not render the image as a JPEG.")
         }
         throw MCPError.invalidArgument(
             "Could not fit image under the 1 MB transport cap even at \(dimensionFloor)px. Try a tighter region.")

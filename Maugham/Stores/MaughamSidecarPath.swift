@@ -132,6 +132,12 @@ internal enum MaughamSidecarPath: Equatable {
     /// `ResearchNoteRecord.folder` and never spelled here.
     case researchNote(relativePath: String)
 
+    /// A notebook's record (`NotebookRecord`, `.maugham/notebooks/<notebook
+    /// id>.json`, handwritten pages plan 2): what Scribe read, doubted and
+    /// left out. Routing intent: ignore — it is read when the notebook is
+    /// shown or read. The folder is asked of `NotebookRecord.folder`.
+    case notebook(relativePath: String)
+
     /// A language's round ledger (`TranslationRoundStore`,
     /// `.maugham/translations/rounds/<lang>.json`). Routing intent: another
     /// Mac's or the phone's write, or a restore, arrived — tell To resolve's
@@ -301,6 +307,10 @@ internal enum MaughamSidecarPath: Equatable {
 
         if relativePath.hasPrefix(ResearchNoteRecord.folder + "/") {
             return .researchNote(relativePath: relativePath)
+        }
+
+        if relativePath.hasPrefix(NotebookRecord.folder + "/") {
+            return .notebook(relativePath: relativePath)
         }
 
         if relativePath.hasPrefix(RenderIds.folder + "/") {

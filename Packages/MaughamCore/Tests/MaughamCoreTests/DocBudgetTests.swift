@@ -19,13 +19,13 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/OpLog/AREA.md": 7_981,
         "Maugham/Views/AREA.md": 7_977,
         "Maugham/Compiler/AREA.md": 7_934,
-        "Maugham/Stores/AREA.md": 7_996,
+        "Maugham/Stores/AREA.md": 7_995,
         "Maugham/MCP/AREA.md": 6_945,
         "MaughamPhone/AREA.md": 4_359,
         "Maugham/Editor/AREA.md": 6_805,
         "Maugham/Updates/AREA.md": 3_997,
         "Maugham/Publish/AREA.md": 3_895,
-        "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_314,
+        "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_296,
     ]
 
     /// Repo-relative path → the longest line it may hold, in characters.

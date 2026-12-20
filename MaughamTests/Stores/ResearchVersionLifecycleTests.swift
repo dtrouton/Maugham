@@ -82,17 +82,21 @@ final class ResearchVersionLifecycleTests: XCTestCase {
         try ResearchNoteRecord.write(
             ResearchNoteRecord(contentHash: "h", writtenBy: .assistant), forItem: itemId, in: url)
         try ResearchTableSidecar.write(ResearchTableSidecar(contentHash: "h"), forItem: itemId, in: url)
+        try NotebookRecord.write(NotebookRecord(pages: ["res-page": .init(state: .read)]), forNotebook: itemId, in: url)
     }
 
-    private func hasDerivedFiles(_ itemId: String, in url: URL) throws -> (record: Bool, sidecar: Bool) {
+    private func hasDerivedFiles(_ itemId: String, in url: URL) throws
+        -> (record: Bool, sidecar: Bool, notebook: Bool) {
         (try ResearchNoteRecord.read(forItem: itemId, in: url) != nil,
-         try ResearchTableSidecar.read(forItem: itemId, in: url) != nil)
+         try ResearchTableSidecar.read(forItem: itemId, in: url) != nil,
+         try NotebookRecord.read(forNotebook: itemId, in: url) != nil)
     }
 
     private func ageDerivedFiles(_ itemId: String, in url: URL) throws {
         let longAgo = Date().addingTimeInterval(-TrashStore.expiry - 86_400)
         for file in [try ResearchNoteRecord.fileURL(forItem: itemId, in: url),
-                     try ResearchTableSidecar.fileURL(forItem: itemId, in: url)] {
+                     try ResearchTableSidecar.fileURL(forItem: itemId, in: url),
+                     try NotebookRecord.fileURL(forNotebook: itemId, in: url)] {
             try FileManager.default.setAttributes([.modificationDate: longAgo], ofItemAtPath: file.path)
         }
     }
@@ -109,13 +113,13 @@ final class ResearchVersionLifecycleTests: XCTestCase {
 
         try await projectStore.deleteResearchItems(ids: [gone.id])
         let inTrash = try hasDerivedFiles(gone.id, in: projectStore.url)
-        XCTAssertTrue(inTrash.record && inTrash.sidecar, "an item in the Trash keeps both")
+        XCTAssertTrue(inTrash.record && inTrash.sidecar && inTrash.notebook, "an item in the Trash keeps them")
         try await projectStore.permanentlyDeleteTrashEntry(id: try XCTUnwrap(projectStore.trashEntries.first?.id))
 
         let after = try hasDerivedFiles(gone.id, in: projectStore.url)
-        XCTAssertFalse(after.record); XCTAssertFalse(after.sidecar)
+        XCTAssertFalse(after.record); XCTAssertFalse(after.sidecar); XCTAssertFalse(after.notebook)
         let sibling = try hasDerivedFiles(kept.id, in: projectStore.url)
-        XCTAssertTrue(sibling.record && sibling.sidecar, "a live item's files stay")
+        XCTAssertTrue(sibling.record && sibling.sidecar && sibling.notebook, "a live item's files stay")
     }
 
     func test_aRestoreBringsTheMarkAndTheSidecarBack() async throws {
@@ -130,7 +134,8 @@ final class ResearchVersionLifecycleTests: XCTestCase {
         _ = try await reopened.restoreTrashEntry(id: try XCTUnwrap(reopened.trashEntries.first?.id))
 
         let files = try hasDerivedFiles(item.id, in: projectStore.url)
-        XCTAssertTrue(files.record && files.sidecar, "old files of a trashed item survive the open sweep")
+        XCTAssertTrue(files.record && files.sidecar && files.notebook,
+                      "old files of a trashed item survive the open sweep")
         XCTAssertEqual(try ResearchNoteRecord.read(forItem: item.id, in: projectStore.url)?.writtenBy, .assistant)
     }
 
@@ -142,7 +147,7 @@ final class ResearchVersionLifecycleTests: XCTestCase {
         try await projectStore.deleteResearchItems(ids: [item.id])
         try await projectStore.emptyTrash()
         let files = try hasDerivedFiles(item.id, in: projectStore.url)
-        XCTAssertFalse(files.record); XCTAssertFalse(files.sidecar)
+        XCTAssertFalse(files.record); XCTAssertFalse(files.sidecar); XCTAssertFalse(files.notebook)
     }
 
     func test_theOpenSweepRemovesAnOldOrphansFiles_andKeepsAYoungOne() async throws {
@@ -154,9 +159,9 @@ final class ResearchVersionLifecycleTests: XCTestCase {
 
         let reopened = try await ProjectStore.load(from: projectStore.url)
         let old = try hasDerivedFiles("res-oldorph", in: reopened.url)
-        XCTAssertFalse(old.record); XCTAssertFalse(old.sidecar)
+        XCTAssertFalse(old.record); XCTAssertFalse(old.sidecar); XCTAssertFalse(old.notebook)
         let young = try hasDerivedFiles("res-younggg", in: reopened.url)
-        XCTAssertTrue(young.record && young.sidecar, "a young orphan may have a Trash entry on its way")
+        XCTAssertTrue(young.record && young.sidecar && young.notebook, "a young orphan may have a Trash entry on its way")
     }
 
     // MARK: - Trash keeps, restore brings back
