@@ -27,13 +27,14 @@ Each report gives, per finding: the traced path, current signatures, existing te
 | #171 F2 travel return picks the wrong accept | real | 4 |
 | #171 F6 #164's stale-basis arm has no pin | test gap | 4 |
 | #171 F3 a closing session's Briefs miss the quit | real, can lose text | 5 |
-| #155 E1b mid-mint close or quit files a partial run | real, open and closed paths | 6 |
+| #155 E1b mid-mint close or quit files a partial run | **not reachable** (found in Task 6): the mint loop never yields the main actor between two notes, on either path. Dropped; pinned by `CompilerClosedPieceTests.test_theOpenPiecesMintRunsInOneMainActorTurn` | 6 (pin only) |
 | #155 L2b Confirm names the cast before asking posture | real, two sites | 6 |
 | #174 R8 undo-group observer `assumeIsolated` before identity | real | 6 |
 
 **Dropped on merit** (record on the issues at merge):
 - #174 R1, R2: unreachable (above). #174 R5: reachable only past the 5 s `mergeWaitBound`. #174 R4: collaborator event in a narrow window (RULING-79).
 - #173 V2: the walk runs per line written, not per keystroke. V3: no writer-facing scenario. V4: no measured cost, and the named fix leaves it O(k·n). V5: only a malformed or foreign line trips it, and gating changes the fold on every device.
+- #155 E1b: unreachable (above); D5 was not built.
 - #171 F4: the dead state lasts only from `FigureWindowGrid.finish()` until its writes drain. F5: not as described; the controller is held until its writes land.
 
 ## Decisions (made on Denver's behalf; approval of the one new sentence is owed)
@@ -143,3 +144,16 @@ Contract:
 - [ ] `./scripts/test.sh full`, `./scripts/test.sh phone`, `swift test --package-path register/ExperimentTests`.
 - [ ] Register state regenerated; release-note stubs for the next Mac and phone versions.
 - [ ] Issue comments: fixes with commits, merit-drops with reasons (after Denver's go-ahead).
+
+## Outcome (2026-12-20)
+
+Tasks 1–6 built as `745f1f6ee`, `60711331e`, `8762b6f55`, `a0d128753`, `197808eb1`, `145fae9cd`. The whole-branch review found no Critical and two Importants, both in Task 2; the fix wave is `60ae0d5f4` and `6c7ef776b`:
+
+- A Revert is also refused where its paragraph has absorbed another since the accept (the reverse join: "Revert anyway" took the absorbed words off the page with no way back).
+- A split that no longer stands (restored whole, or its half deleted) no longer refuses a Revert.
+- The session's close flushes the pieces before it closes the Briefs, so the manuscript's typing never queues behind a Brief's merge wait at quit.
+- The classifier census also catches optional classifiers and continuation-line defaults, and counts each allowance.
+
+Reported, not built: Accept shares the false "split" refusal; the classifier census does not see a non-closure classifier (`Set<OpKind>`).
+
+Strings awaiting Denver's approval, all in `SuggestionSplice.revertRefusedSentence` bar the last: the joined, split and guessed refusals and their plurals; the phone alert title "Couldn't revert".
