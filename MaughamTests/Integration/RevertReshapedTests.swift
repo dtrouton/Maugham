@@ -19,12 +19,12 @@ final class RevertReshapedTests: XCTestCase {
 
     /// "It was late." | "Rain." with a suggestion on "Rain." accepted
     /// ("Rain fell."), its ⌘Z registered on `um`.
-    private func accepted() async throws -> Accepted {
+    private func accepted(_ md: String = "It was late.\n\nRain.\n") async throws -> Accepted {
         let url = temp.url.appendingPathComponent("RRS-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: url.appendingPathComponent("manuscript"), withIntermediateDirectories: true)
         let path = "manuscript/c1.md"
-        try Data("It was late.\n\nRain.\n".utf8).write(to: url.appendingPathComponent(path))
+        try Data(md.utf8).write(to: url.appendingPathComponent(path))
         let manifest = ProjectManifest(
             type: .novel, title: "T", author: "A", created: Date(), modified: Date(),
             structure: [StructureItem(id: "doc-test", title: "C1", type: .document, path: path)],
@@ -34,7 +34,7 @@ final class RevertReshapedTests: XCTestCase {
         let doc = try await Document.load(
             url: url.appendingPathComponent(path), device: "m", session: "s", presenter: nil)
         let late = try XCTUnwrap(doc.sequence.first)
-        let rain = try XCTUnwrap(doc.sequence.last)
+        let rain = doc.sequence[1]
         let note = try await doc.addAnnotation(
             kind: .suggestedChange, paragraphId: rain, body: "b", suggestedText: "Rain fell.")
         let um = UndoManager()
@@ -107,6 +107,92 @@ final class RevertReshapedTests: XCTestCase {
         XCTAssertTrue(AnnotationRowPolicy.revertEnabled(ann, livePids: Set(a.doc.sequence)),
                       "premise of the defect: the survivor is live, so its paragraph alone enables it")
         XCTAssertEqual(AnnotationRowPolicy.revertDisabledHelp(ann, refused: refused), sentence)
+        await a.doc.close()
+    }
+
+    /// **Review I1: the other direction of a join.** The writer joins the
+    /// next paragraph up into the accepted one (Backspace at its start):
+    /// the accepted paragraph is the survivor, and its words now hold
+    /// "Morning came." too. Revert would set it back to "Rain." and take
+    /// them off the page, and its ⌘Z (a re-accept) would not bring them
+    /// back: refused and told, unsaved and saved, nothing written.
+    func test_anAcceptWhoseParagraphAbsorbedTheNextIsRefusedAndTold() async throws {
+        let a = try await accepted(Self.withMorning)
+        joinMorningIntoRain(a)
+        XCTAssertEqual(a.doc.revertRefusals(), [a.note: .joined], "unsaved: the row already draws it disabled")
+
+        try await a.doc.flushBurstNow()
+        XCTAssertEqual(a.doc.revertRefusals(), [a.note: .joined], "saved")
+        XCTAssertFalse(a.doc.acceptedTextDrifted(annotationId: a.note), "refused: no confirm")
+        let lines = a.doc.opLogSnapshot.count
+        var said: [ResolveNoteVerbs.RevertPress] = []
+        let posted = await notices {
+            said.append(await ResolveNoteVerbs.revert(a.note, in: a.doc, undoManager: nil, mayWrite: nil))
+        }
+        XCTAssertEqual(said, [.refused(sentence)])
+        XCTAssertEqual(posted, [sentence])
+        XCTAssertEqual(a.doc.opLogSnapshot.count, lines, "nothing appended")
+        XCTAssertEqual(a.doc.paragraph(id: a.rain), "Rain fell.Morning came.", "the absorbed words stay")
+        XCTAssertEqual(status(a.doc, a.note), .accepted)
+        await a.doc.close()
+    }
+
+    private static let withMorning = "It was late.\n\nRain.\n\nMorning came.\n"
+
+    /// Backspace at the start of "Morning came.", through the editor's door
+    /// (unsaved).
+    private func joinMorningIntoRain(_ a: Accepted, file: StaticString = #filePath, line: UInt = #line) {
+        let text = a.doc.displayText
+        let seam = (text as NSString).range(of: "\n\nMorning").location
+        XCTAssertNotEqual(seam, NSNotFound, "premise: \(text)", file: file, line: line)
+        let reporter = EditIdentityReporter()
+        a.doc.noteEditIdentity(.undoGroupBoundary, from: reporter)
+        a.doc.recordCommittedEdit(CommittedEdit(range: seam..<(seam + 2), replacement: "", act: .typing), from: reporter)
+        a.doc.setFullText(text.replacingOccurrences(of: "\n\nMorning", with: "Morning"))
+        XCTAssertNotNil(a.doc.lastIdentityOutcome, "premise: the door chose, no fallback", file: file, line: line)
+        XCTAssertEqual(a.doc.sequence, [a.late, a.rain], "premise: joined into the accepted paragraph",
+                       file: file, line: line)
+    }
+
+    /// The control: a join the writer saved BEFORE the accept is part of
+    /// what the accept wrote over (its `prior` holds those words), so its
+    /// Revert writes, read from this Document's own unsaved-since-take-in
+    /// record of the join's line.
+    func test_anAcceptMadeAfterTheJoinStillReverts() async throws {
+        let a = try await accepted(Self.withMorning)
+        let press = await ResolveNoteVerbs.revert(a.note, in: a.doc, undoManager: nil, mayWrite: nil)
+        XCTAssertEqual(press, .done, "premise: back to \"Rain.\"")
+        joinMorningIntoRain(a)
+        try await a.doc.flushBurstNow()
+        XCTAssertEqual(a.doc.paragraph(id: a.rain), "Rain.Morning came.")
+        let note = try await a.doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: a.rain, body: "b", suggestedText: "Rain fell. Morning came.")
+        try await a.doc.acceptAnnotation(id: note, undoManager: nil)
+        XCTAssertEqual(a.doc.revertRefusals()[note], nil, "the join is older than this accept")
+        let again = await ResolveNoteVerbs.revert(note, in: a.doc, undoManager: nil, mayWrite: nil)
+        XCTAssertEqual(again, .done)
+        XCTAssertEqual(a.doc.paragraph(id: a.rain), "Rain.Morning came.", "back to what the accept wrote over")
+        await a.doc.close()
+    }
+
+    /// **Review M5a: the Settled section's refusals are walked once per
+    /// change** (tripwire 4: it asks in `body`). Two asks with nothing
+    /// changed walk the log once; a join typed (unsaved) is a change, and so
+    /// is the line that saves it.
+    func test_theRefusalsAreWalkedOncePerChange() async throws {
+        let a = try await accepted(Self.withMorning)
+        let walks = a.doc.revertRefusalsWalksForTesting
+        XCTAssertEqual(a.doc.revertRefusals(), [:])
+        XCTAssertEqual(a.doc.revertRefusals(), [:])
+        XCTAssertEqual(a.doc.revertRefusalsWalksForTesting, walks + 1, "two renders, nothing changed: one walk")
+
+        joinMorningIntoRain(a)
+        XCTAssertEqual(a.doc.revertRefusals(), [a.note: .joined], "a typed join is seen at once")
+        XCTAssertEqual(a.doc.revertRefusalsWalksForTesting, walks + 2)
+        try await a.doc.flushBurstNow()
+        XCTAssertEqual(a.doc.revertRefusals(), [a.note: .joined])
+        XCTAssertEqual(a.doc.revertRefusals(), [a.note: .joined])
+        XCTAssertEqual(a.doc.revertRefusalsWalksForTesting, walks + 3, "the saving line is one change")
         await a.doc.close()
     }
 

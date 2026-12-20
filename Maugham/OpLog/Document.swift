@@ -392,14 +392,28 @@ public final class Document {
     /// Kept across a local typing line that cannot make a note (`appendToMirror`).
     @ObservationIgnored internal var maughamNotesMemo: MaughamNoteMemo?
 
+    /// `revertRefusals()`'s memo (review M5a; tripwire 4: the Settled
+    /// section asks it in `body`). Its inputs are the mirror (cleared with
+    /// `restoreStandingMemo`, below), and the page's order and `liveHomes`
+    /// (the memo's key: a join or split typed and not yet saved changes
+    /// them). Ignored by observation: it is filled from inside a `body`.
+    @ObservationIgnored internal var revertRefusalsMemo:
+        (sequence: [String], homes: ParagraphHomes, answer: [String: SuggestionSplice.Reshaped])?
+
+    /// Test-observable: how many times `revertRefusals` walked the log
+    /// rather than answering from its memo.
+    @ObservationIgnored internal var revertRefusalsWalksForTesting = 0
+
     /// **Clear `restoreStanding`'s memo** — called at every site that assigns
     /// or appends to `_opLogMirror` or assigns `annotationAmendments` (P3 plan
     /// 3 Task 5). A site that changes either without calling this leaves a
     /// stale Restore drawn on the Deleted row. Maugham's notes are worked out
-    /// from the same two inputs, so their memo is cleared here too.
+    /// from the same two inputs, so their memo is cleared here too, as is
+    /// `revertRefusals`'s.
     internal func invalidateRestoreStandingMemo() {
         restoreStandingMemo.removeAll()
         maughamNotesMemo = nil
+        revertRefusalsMemo = nil
     }
 
     /// The ONE mirror-append (RULING-36: the timeline is the writer's own,
@@ -460,8 +474,9 @@ public final class Document {
     @ObservationIgnored internal var homes: ParagraphHomes = .none
 
     /// **The joins and splits this Document's own lines wrote since it last
-    /// took the log in** (plan 2a Task 6): absorbed → survivor, and each
-    /// split with the line that wrote it. `homes` is the log as last taken
+    /// took the log in** (plan 2a Task 6): absorbed → survivor and the line
+    /// that wrote the join (a Revert asks whether it is newer than the
+    /// accept, review I1), and each split with the line that wrote it. `homes` is the log as last taken
     /// in, so without these a note on a paragraph joined here would show on
     /// a paragraph off the page, and the sweep would archive it, until the
     /// next merge. Lifecycle: added to by `noteWritten` (every rule-5 line
@@ -470,7 +485,7 @@ public final class Document {
     /// adoption), whose `homes` then holds them; a flush and
     /// `applyExternalText` leave them; a crash loses nothing (the next load
     /// derives them). Read only by `liveHomes`.
-    @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: String] = [:]
+    @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: (into: String, line: String)] = [:]
     @ObservationIgnored internal var splitsWrittenSinceTakeIn: [(from: String, into: String, line: String)] = []
     /// **The guesses this Document's own lines wrote since it last took the
     /// log in** (plan 2a Task 7), as the joins above and for their reason:
@@ -512,9 +527,11 @@ public final class Document {
                 && pendingJoins.isEmpty && pendingSplits.isEmpty && pendingGuesses.isEmpty
                 && guessedOutWrittenSinceTakeIn.isEmpty && guessedWrittenSinceTakeIn.isEmpty) else { return homes }
         let page = Set(sequence)
-        var joins = joinsWrittenSinceTakeIn
+        var joins = joinsWrittenSinceTakeIn.mapValues(\.into)
+        var joinLines = joinsWrittenSinceTakeIn.mapValues(\.line)
         for (absorbed, survivor) in Document.resolvedJoins(pendingJoins, keeps: page.contains) {
             joins[absorbed] = survivor
+            joinLines[absorbed] = nil  // not written yet: newer than every line
         }
         var splits: [(from: String, into: String, line: String?)] =
             splitsWrittenSinceTakeIn.map { ($0.from, $0.into, $0.line) }
@@ -532,7 +549,7 @@ public final class Document {
         if pendingGuesses.removed.keys.contains(where: { !page.contains($0) }) {
             for id in pendingGuesses.guessed where page.contains(id) { guessed.append((id: id, line: nil)) }
         }
-        return homes.adding(joins: joins, splits: splits, order: sequence, guessedOut: guessedOut, guessed: guessed)
+        return homes.adding(joins: joins, joinLines: joinLines, splits: splits, order: sequence, guessedOut: guessedOut, guessed: guessed)
     }
 
     /// A merge's adoption of the log that could not run yet: the next burst
@@ -628,7 +645,7 @@ public final class Document {
         // (`liveHomes`). A paragraph it brings back is no longer joined.
         if (op.orderRule ?? 0) >= Op.recordedOrderRule {
             for removal in op.removed ?? [] where !removal.isGuess {
-                if let into = removal.into { joinsWrittenSinceTakeIn[removal.paragraphId] = into }
+                if let into = removal.into { joinsWrittenSinceTakeIn[removal.paragraphId] = (into, op.opId) }
             }
             for removal in op.removed ?? [] where removal.isGuess {
                 if let into = removal.into { guessedOutWrittenSinceTakeIn[removal.paragraphId] = (into, op.opId) }

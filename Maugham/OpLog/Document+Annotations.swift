@@ -867,15 +867,21 @@ extension Document {
     /// **Which accepted suggestions' Revert would be refused**, and why: each
     /// note's newest applied accept whose target is reshaped
     /// (`SuggestionSplice.revertTarget`). One walk of the log, for a list of
-    /// rows (tripwire 4); the press asks the same answer.
+    /// rows, and none while nothing it reads has changed (tripwire 4; review
+    /// M5a: `revertRefusalsMemo`, cleared with every mirror write, keyed on
+    /// the page's order and `liveHomes`); the press asks the same answer.
     public func revertRefusals() -> [String: SuggestionSplice.Reshaped] {
+        let homes = liveHomes
+        if let memo = revertRefusalsMemo, memo.sequence == sequence, memo.homes == homes { return memo.answer }
+        revertRefusalsWalksForTesting += 1
         var refused: [String: SuggestionSplice.Reshaped] = [:]
         for (id, accept) in SuggestionSplice.newestAppliedAccepts(in: _opLogMirror) {
             if case .reshaped(let why) = SuggestionSplice.revertTarget(
-                of: accept, sequence: sequence, paragraphs: paragraphs, homes: liveHomes) {
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes) {
                 refused[id] = why
             }
         }
+        revertRefusalsMemo = (sequence, homes, refused)
         return refused
     }
 

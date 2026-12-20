@@ -826,9 +826,9 @@
   "outcome": "COMPLIES",
   "ruling": "RULING-35",
   "clause_that_reaches_it": "Nothing renders an enabled control that silently does nothing.",
-  "why_in_scope": "The Settled row's Revert on an accepted suggestion whose paragraph was joined away was enabled (the note stands on the live survivor) and its press returned without a word; the phone's Reopen & Revert wrote a line that put nothing back. Revert now draws disabled with its reason, and every press that reaches it is refused in words.",
+  "why_in_scope": "The Settled row's Revert on an accepted suggestion whose paragraph was joined away was enabled (the note stands on the live survivor) and its press returned without a word; the phone's Reopen & Revert wrote a line that put nothing back. Revert now draws disabled with its reason, and every press that reaches it is refused in words. A paragraph that absorbed another since the accept (the other direction of a join) is refused and told the same way: its revert would take the absorbed words off the page with no way back.",
   "intent_expressed_when": "contemporaneous — the writer pressed Revert asking for their text back",
-  "call_path": "To resolve → Settled → accepted suggestion whose paragraph was joined → Revert → ResolveNoteVerbs.revert → Document.revertAcceptedAnnotation → SuggestionSplice.revertTarget; ⌘Z → refusingLoudly; phone Reopen & Revert → AnnotationWriter.makeRevert",
+  "call_path": "To resolve → Settled → accepted suggestion whose paragraph was joined into another, or absorbed another, → Revert → ResolveNoteVerbs.revert → Document.revertAcceptedAnnotation → SuggestionSplice.revertTarget; ⌘Z → refusingLoudly; phone Reopen & Revert → AnnotationWriter.makeRevert",
   "violation_or_enhancement": "neither — born with the fix (#173 R3)"
  },
  {

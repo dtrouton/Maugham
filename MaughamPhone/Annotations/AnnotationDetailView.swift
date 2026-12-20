@@ -92,6 +92,9 @@ struct AnnotationDetailView: View {
     @State private var rejectText = ""
 
     @State private var errorMessage: String?
+    /// The verb whose write the alert reports, for its title
+    /// (`errorTitle(for:)`); nil for a message no write raised.
+    @State private var errorVerb: PhonePosture.Verb?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -166,10 +169,10 @@ struct AnnotationDetailView: View {
             Button("Cancel", role: .cancel) {}
         }
         .alert(
-            "Couldn't apply",
-            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+            Self.errorTitle(for: errorVerb),
+            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil; errorVerb = nil } })
         ) {
-            Button("OK", role: .cancel) { errorMessage = nil }
+            Button("OK", role: .cancel) { errorMessage = nil; errorVerb = nil }
         } message: {
             Text(errorMessage ?? "")
         }
@@ -619,6 +622,7 @@ struct AnnotationDetailView: View {
     ) async {
         guard !resolving else { return }
         resolving = true
+        errorVerb = verb
         defer { resolving = false }
         do {
             // The fresh answer is drawn before the write runs, so a write
@@ -642,6 +646,14 @@ struct AnnotationDetailView: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// **The alert's title for a write that failed or was refused**: a
+    /// Revert's says so (review M5b; it read "Couldn't apply" over "This
+    /// change can't be reverted…"); every other verb's, and a message no
+    /// write raised, keeps "Couldn't apply".
+    nonisolated static func errorTitle(for verb: PhonePosture.Verb?) -> String {
+        verb == .reopenAndRevert ? "Couldn't revert" : "Couldn't apply"
     }
 
     /// Sentinel so `performAccept`'s malformed-branch can stop `runWrite` without

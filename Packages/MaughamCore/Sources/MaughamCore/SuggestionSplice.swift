@@ -661,11 +661,16 @@ public enum SuggestionSplice {
 
     /// **Where a Revert of `accept` writes** (#173 R3): the paragraph in
     /// `sequence` whose home is the accepted paragraph's home, as
-    /// `acceptTarget` finds an Accept's, refused (`.reshaped`) where the
-    /// accepted paragraph was joined, guessed away or split since the accept
-    /// line (`reshaped(anchoredOn:noteCreatedBy:writingInto:homes:)`, Accept's
-    /// rule, with the accept as the line the reshaping must postdate). An
-    /// accept that carries no change has nowhere to write: `.gone`.
+    /// `acceptTarget` finds an Accept's, refused (`.reshaped`) where, since
+    /// the accept line, the accepted paragraph was joined into another or
+    /// guessed away (`reshaped(anchoredOn:noteCreatedBy:writingInto:homes:)`,
+    /// Accept's rule, with the accept as the line the reshaping must
+    /// postdate), a half cut off it still stands beside it
+    /// (`ParagraphHomes.splitHalfStands`: a half deleted or restored away
+    /// since leaves nothing to duplicate, review I2), or it absorbed another
+    /// paragraph (`ParagraphHomes.absorbedAnother`: those words would leave
+    /// with the revert, review I1). An accept that carries no change has
+    /// nowhere to write: `.gone`.
     public static func revertTarget(
         of accept: Op, sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
     ) -> RevertTarget {
@@ -674,9 +679,11 @@ public enum SuggestionSplice {
         guard let id = sequence.contains(pid) ? pid : sequence.first(where: { homes.home(of: $0) == wanted }) else {
             return .gone
         }
-        if let why = reshaped(anchoredOn: pid, noteCreatedBy: accept.opId, writingInto: id, homes: homes) {
+        if let why = reshaped(anchoredOn: pid, noteCreatedBy: accept.opId, writingInto: id, homes: homes),
+           why != .split || homes.splitHalfStands(pid, after: accept.opId) {
             return .reshaped(why)
         }
+        if homes.absorbedAnother(into: pid, after: accept.opId) { return .reshaped(.joined) }
         return .paragraph(id: id, text: paragraphs[id] ?? "")
     }
 
