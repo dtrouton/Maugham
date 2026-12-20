@@ -160,6 +160,107 @@ struct InboxCaptureWriter: Sendable {
         return withAsset
     }
 
+    /// A sitting's pages (Scan Pages, or several photographs from the library):
+    /// one image entry per page, all sharing a fresh `batchId`, each carrying
+    /// its 0-based `pageIndex` and the set's `pageCount`.
+    ///
+    /// **Every asset, then every row, then one seal.** All the photographs are
+    /// on disk before any row names one (M8-IN-007's order, for the whole set),
+    /// and the rows land in ONE `appendBatch` inside ONE main-actor hop, so the
+    /// Mac never reads a manifest naming part of a set the phone meant whole: a
+    /// failing asset write appends no row, and a failing row write appends
+    /// none. Assets already written when a write fails are orphans, which is
+    /// M8-IN-007's crash window, unchanged.
+    ///
+    /// Each row's `writtenAt` is strictly later than the one before it
+    /// (tripwire 17's monotonic rule, held within the set as well as per row).
+    ///
+    /// A set of one is an ordinary image capture with no batch fields: one
+    /// photograph is not a notebook. An empty set writes nothing.
+    ///
+    /// Throws `SetSaveFailure`, which says how many pages landed.
+    @discardableResult
+    func writeImageSet(
+        _ pages: [(data: Data, ext: String)],
+        title: String? = nil
+    ) async throws -> [InboxEntry] {
+        guard pages.count > 1 else {
+            guard let only = pages.first else { return [] }
+            do {
+                return [try await writeImage(only.data, ext: only.ext, title: title)]
+            } catch {
+                throw SetSaveFailure(saved: 0, total: 1, underlying: error)
+            }
+        }
+        let batchId = ULID.generate()
+        var entries: [InboxEntry] = []
+        for (index, page) in pages.enumerated() {
+            var entry = buildEntry(kind: .image, title: title)
+            if let previous = entries.last?.writtenAt,
+               let mine = entry.writtenAt, mine <= previous {
+                entry.writtenAt = previous.addingTimeInterval(0.001)
+            }
+            entry.sourceFilename = "\(entry.id).\(page.ext)"
+            entry.batchId = batchId
+            entry.pageIndex = index
+            entry.pageCount = pages.count
+            entries.append(entry)
+        }
+        do {
+            try io.ensureDirectory(at: imagesDir)
+            for (index, (entry, page)) in zip(entries, pages).enumerated() {
+                try assetWriteFailpointForTesting?(index)
+                let assetURL = imagesDir.appendingPathComponent(entry.sourceFilename ?? entry.id) // local-path: a ULID this writer just minted
+                try io.coordinatedWrite(at: assetURL) { url in
+                    try page.data.write(to: url)
+                }
+            }
+        } catch {
+            throw SetSaveFailure(saved: 0, total: pages.count, underlying: error)
+        }
+        do {
+            try await Self.appendSetChained(
+                entries, to: manifestURL, identity: identity, projectRoot: projectRoot)
+        } catch let failure as SetSaveFailure {
+            throw failure
+        } catch {
+            throw SetSaveFailure(saved: 0, total: pages.count, underlying: error)
+        }
+        return entries
+    }
+
+    /// Test-only seam: called before each page's asset write in
+    /// `writeImageSet` with the page's index; throwing fails that write. Nil in
+    /// production.
+    var assetWriteFailpointForTesting: (@Sendable (Int) throws -> Void)?
+
+    /// What a set's save managed. `saved` is how many pages' rows landed: 0
+    /// when an asset or the row batch failed, `total` when the rows landed and
+    /// only their seal failed (the next capture's seal covers them).
+    struct SetSaveFailure: LocalizedError {
+        let saved: Int
+        let total: Int
+        let underlying: Error
+
+        var errorDescription: String? {
+            let reason = (underlying as? LocalizedError)?.errorDescription
+                ?? underlying.localizedDescription
+            return Self.sentence(saved: saved, total: total) + " " + reason
+        }
+
+        /// The honest sentence: what landed, never a claim of success.
+        static func sentence(saved: Int, total: Int) -> String {
+            let pages = total == 1 ? "page" : "pages"
+            if saved == 0 {
+                return total == 1 ? "The page was not saved." : "None of the \(total) \(pages) were saved."
+            }
+            if saved == total {
+                return "All \(total) \(pages) were saved but not yet signed; your next capture signs them."
+            }
+            return "\(saved) of \(total) \(pages) were saved."
+        }
+    }
+
     /// Audio capture: COPIES the recorded `.m4a` at `tempURL` into
     /// `inbox/audio/<id>.m4a`, then appends a manifest row. A non-nil
     /// `transcriptDraft` marks the entry `.onDeviceDraft` (a phone-side draft the
@@ -242,5 +343,28 @@ struct InboxCaptureWriter: Sendable {
                 docId: InboxManifest.chainDocId, projectURL: projectRoot))
         try await store.append(entry)
         try await store.appendSeal()
+    }
+
+    /// A set's rows in ONE batch and ONE seal over them, inside this one hop:
+    /// the rows land whole or not at all, and nothing else on the main actor
+    /// lands between them or between them and their signature.
+    @MainActor
+    private static func appendSetChained(
+        _ entries: [InboxEntry], to url: URL,
+        identity: DeviceIdentity, projectRoot: URL
+    ) async throws {
+        await PhoneDeviceRecord.ensure(in: projectRoot, identity: identity)
+        // The same write-only store `appendChained` builds, for the same reason.
+        let store = JSONLAppendStore<InboxEntry>(
+            fileURL: url,
+            chain: ChainPolicy(
+                identity: identity, state: .shared,
+                docId: InboxManifest.chainDocId, projectURL: projectRoot))
+        try await store.appendBatch(entries)
+        do {
+            try await store.appendSeal()
+        } catch {
+            throw SetSaveFailure(saved: entries.count, total: entries.count, underlying: error)
+        }
     }
 }
