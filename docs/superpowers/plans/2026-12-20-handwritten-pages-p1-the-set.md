@@ -114,6 +114,12 @@
 - `list_research` reports no role today: Task 7 adds none.
 - `InboxPageSet.rows(from:) -> [Row]`, `Row` is `.single(InboxEntry)` / `.set(PageSet)`, `Row.id` is stable; `PageSet` has `batchId`, `pages`, `expected`, `missing`, `isComplete`. It draws `.new` entries only.
 
+## Found while building (Tasks 3–4, 2026-12-20)
+
+- **D3 is stronger than written**: the set's rows land in one `appendBatch`, whole or not at all, so a set never reaches the Mac with fewer rows than `pageCount`. "K of N arrived" on the Mac is therefore iCloud asset lag, or an older Mac having rewritten a row.
+- A set's rows share `createdAt` to within milliseconds; `writtenAt` is at least 1 ms apart, in page order. Every page's `title` is nil.
+- Scans are `jpg`; library picks are `png` or `jpg`.
+
 ## Review Focus (whole-branch)
 
 1. An older Mac reading a set loses nothing and shows nothing wrong; a newer Mac reading single photographs is unchanged.
