@@ -131,6 +131,20 @@ Decisions these force:
 - **Ignore `continuesFromPrevious` on the first page.**
 - A Collection piece promoted to a project carries its notebook records as it carries its note records (Task 3, where promotion copies `research-notes/`).
 
+## Found while building (Tasks 3–5, 2026-12-20)
+
+Built (`210bcda21`, `4877fedea`, `72a9424c1`, `8457d4f54`); all four gates and a Release build green after Task 5.
+
+- **Scribe is not given the book's names.** No plain list exists; what exists is Claude's own derivations, which must not steer a verbatim read. The spec's "The read" says so.
+- **Stop Reading kills the turn in flight** and leaves that page untouched (departs from D3's "finish the page").
+- **The note is found by its title, `Transcription`.** Renamed, the next landed page makes a new one.
+- **A record write that fails after the note lands** leaves that section treated as the writer's (Read Again will ask).
+- **A click on a research row pulls it up beside** (`ClickRule`); the centre strip (`NotebookReadingStrip`) shows only when the notebook is the centre's subject. The tree row's line and menu cover the rest.
+- **The crossed-out count is said in the chat**, not at the head of the note: Scribe's note holds only marker sections.
+- **A blank page is not recorded as blank**, only as read with an empty section; "Page N is blank" is told once at the end of the run.
+- `NotebookReading` (Views) caches records, lines and the run; `statusLine` and `offer` are the pure seams plan 3 extends. `.notebook` sidecar changes post `MaughamEvent.postNotebookRecordChanged`.
+- Tests were written after the code in Task 4; four disable experiments are quoted in the hand-back.
+
 ## Review Focus (whole-branch)
 
 1. No path writes a page's text that did not come from a parsed report, and no path replaces text the writer changed without their consent.
