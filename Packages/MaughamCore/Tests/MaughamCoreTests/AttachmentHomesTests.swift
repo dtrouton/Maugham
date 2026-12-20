@@ -536,4 +536,87 @@ final class AttachmentHomesTests: XCTestCase {
                                resolvedAt: nil, isStale: false)
         XCTAssertNil(fresh.staleReason)
     }
+
+    // MARK: - Where a Revert writes (#173 R3)
+
+    /// The accept of the suggestion at line 2 ("Rain." → "Rain fell." on
+    /// "Rain."), as both apps write it, at line `n`.
+    private func acceptRain(_ n: Int) -> Op {
+        Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)),
+           device: "mac-a", session: "s", kind: .claudeAccept,
+           changes: [Op.ParagraphChange(paragraphId: "qqqq", prior: "Rain.", next: "Rain fell.")],
+           provenance: Op.Provenance(sourceAnnotationId: u(2)))
+    }
+
+    private func accepted() -> [Op] {
+        [mint(), note(2, .claudeSuggestion, on: "qqqq", captured: "Rain.", next: "Rain fell."), acceptRain(3)]
+    }
+
+    private func revertTarget(_ ops: [Op]) -> SuggestionSplice.RevertTarget {
+        SuggestionSplice.revertTarget(of: acceptRain(3), in: Deriver.deriveWithSequenceFallback(ops: ops))
+    }
+
+    private func drifted(_ ops: [Op]) -> Bool {
+        SuggestionSplice.acceptedTextDrifted(
+            annotationId: u(2), ops: ops, in: Deriver.deriveWithSequenceFallback(ops: ops))
+    }
+
+    /// **One answer to where a Revert writes, for both apps**: the accepted
+    /// paragraph where it stands; refused, with its reason, where it was
+    /// joined into another, split, or guessed away since the accept; `.gone`
+    /// (M5-AN-030's silent no-op) where it was deleted.
+    func test_aRevertsTargetIsItsParagraph_refusedWhereReshapedSinceTheAccept_goneWhereDeleted() {
+        XCTAssertEqual(revertTarget(accepted()), .paragraph(id: "qqqq", text: "Rain fell."), "plain")
+
+        let joined = line(4, changes: [("pppp", "It was late.", "It was late. Rain fell.")], seq: ["pppp", "rrrr"],
+                          removed: [Op.Removal(paragraphId: "qqqq", witness: u(3), into: "pppp")])
+        XCTAssertEqual(Deriver.derive(ops: accepted() + [joined]).homes.home(of: "qqqq"), "pppp", "premise: joined")
+        XCTAssertEqual(revertTarget(accepted() + [joined]), .reshaped(.joined),
+                       "the survivor holds \"It was late.\" too: setting it to \"Rain.\" would take it out")
+
+        let split = line(4, changes: [("qqqq", "Rain fell.", "Rain"), ("ssss", nil, "fell.")],
+                         seq: ["pppp", "qqqq", "ssss", "rrrr"], created: ["ssss"],
+                         splits: [Op.SplitRecord(from: "qqqq", into: "ssss")])
+        XCTAssertEqual(revertTarget(accepted() + [split]), .reshaped(.split),
+                       "\"Rain.\" over the first half would leave \"fell.\" standing beside it")
+
+        let guessed = line(4, changes: [("ssss", nil, "Rain fell hard.")], seq: ["pppp", "ssss", "rrrr"],
+                           removed: [Op.Removal(paragraphId: "qqqq", witness: u(3), into: "ssss", guess: true)],
+                           created: ["ssss"], guessed: ["ssss"])
+        XCTAssertEqual(revertTarget(accepted() + [guessed]), .reshaped(.guessed))
+
+        let deleted = line(4, seq: ["pppp", "rrrr"], removed: [Op.Removal(paragraphId: "qqqq", witness: u(3))])
+        XCTAssertEqual(revertTarget(accepted() + [deleted]), .gone, "deleted: today's silent no-op")
+
+        // A split BEFORE the accept is the paragraph the accept wrote into:
+        // reverted as any other.
+        let early = [mint(), note(2, .claudeSuggestion, on: "qqqq", captured: "Rain.", next: "Rain fell."),
+                     line(3, changes: [("qqqq", "Rain.", "Rain."), ("ssss", nil, "Later.")],
+                          seq: ["pppp", "qqqq", "ssss", "rrrr"], created: ["ssss"],
+                          splits: [Op.SplitRecord(from: "qqqq", into: "ssss")])]
+        let acceptAfter = Op(opId: u(5), docId: "d_test", at: Date(timeIntervalSince1970: 5), device: "mac-a",
+                             session: "s", kind: .claudeAccept,
+                             changes: [Op.ParagraphChange(paragraphId: "qqqq", prior: "Rain.", next: "Rain fell.")],
+                             provenance: Op.Provenance(sourceAnnotationId: u(2)))
+        XCTAssertEqual(SuggestionSplice.revertTarget(
+            of: acceptAfter, in: Deriver.deriveWithSequenceFallback(ops: early + [acceptAfter])),
+                       .paragraph(id: "qqqq", text: "Rain fell."), "a split older than the accept is no reshaping")
+
+        XCTAssertEqual(SuggestionSplice.revertRefusedSentence(.joined),
+                       "This change can't be reverted because its paragraph has been joined with another since.")
+    }
+
+    /// The drift confirm asks the same target: drifted only where the
+    /// target's words are not the accept's `next`; never over a refused or
+    /// gone target, whose press refuses on its own.
+    func test_theDriftConfirmAsksTheRevertsTarget() {
+        XCTAssertFalse(drifted(accepted()), "as accepted")
+        let typed = line(4, changes: [("qqqq", "Rain fell.", "Rain fell hard.")])
+        XCTAssertTrue(drifted(accepted() + [typed]), "typed over since")
+        let joined = line(4, changes: [("pppp", "It was late.", "It was late. Rain fell.")], seq: ["pppp", "rrrr"],
+                          removed: [Op.Removal(paragraphId: "qqqq", witness: u(3), into: "pppp")])
+        XCTAssertFalse(drifted(accepted() + [joined]), "joined: refused at the press, nothing to confirm")
+        let deleted = line(4, seq: ["pppp", "rrrr"], removed: [Op.Removal(paragraphId: "qqqq", witness: u(3))])
+        XCTAssertFalse(drifted(accepted() + [deleted]))
+    }
 }

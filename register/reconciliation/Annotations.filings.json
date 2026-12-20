@@ -822,13 +822,23 @@
   "violation_or_enhancement": "neither"
  },
  {
+  "claim_id": "M5-AN-096",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-35",
+  "clause_that_reaches_it": "Nothing renders an enabled control that silently does nothing.",
+  "why_in_scope": "The Settled row's Revert on an accepted suggestion whose paragraph was joined away was enabled (the note stands on the live survivor) and its press returned without a word; the phone's Reopen & Revert wrote a line that put nothing back. Revert now draws disabled with its reason, and every press that reaches it is refused in words.",
+  "intent_expressed_when": "contemporaneous — the writer pressed Revert asking for their text back",
+  "call_path": "To resolve → Settled → accepted suggestion whose paragraph was joined → Revert → ResolveNoteVerbs.revert → Document.revertAcceptedAnnotation → SuggestionSplice.revertTarget; ⌘Z → refusingLoudly; phone Reopen & Revert → AnnotationWriter.makeRevert",
+  "violation_or_enhancement": "neither — born with the fix (#173 R3)"
+ },
+ {
   "_summary": {
-   "reached": 35,
-   "complies": 35,
+   "reached": 36,
+   "complies": 36,
    "violates": 0,
    "no_ruling": 48,
-   "total": 83,
-   "coverage": "42%",
+   "total": 84,
+   "coverage": "43%",
    "by_ruling": {
     "RULING-1": [
      "M5-AN-006"
@@ -873,7 +883,8 @@
      "M5-AN-056"
     ],
     "RULING-35": [
-     "M5-AN-030"
+     "M5-AN-030",
+     "M5-AN-096"
     ],
     "RULING-36": [
      "M5-AN-046",

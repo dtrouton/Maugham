@@ -28,11 +28,20 @@ enum AnnotationRowPolicy {
 
     /// Revert makes sense only for an accepted suggestion whose anchor
     /// paragraph still exists — an enabled Revert that silently does nothing
-    /// was the M5-AN-030 defect.
-    static func revertEnabled(_ ann: Annotation, livePids: Set<String>) -> Bool {
+    /// was the M5-AN-030 defect — and was not joined, split or guessed away
+    /// since the accept (`refused`, `Document.revertRefusals`; #173 R3).
+    static func revertEnabled(_ ann: Annotation, livePids: Set<String>,
+                              refused: [String: SuggestionSplice.Reshaped] = [:]) -> Bool {
         guard ann.status == .accepted, ann.kind == .suggestedChange,
               let pid = ann.paragraphId else { return true }
-        return livePids.contains(pid)
+        return livePids.contains(pid) && refused[ann.id] == nil
+    }
+
+    /// What a disabled Revert says: Core's refusal where the paragraph was
+    /// reshaped, else that it was deleted.
+    static func revertDisabledHelp(_ ann: Annotation, refused: [String: SuggestionSplice.Reshaped]) -> String {
+        refused[ann.id].map { SuggestionSplice.revertRefusedSentence($0) }
+            ?? "Its paragraph was deleted — there is nothing to revert into"
     }
 }
 
@@ -128,6 +137,8 @@ struct AnnotationRowVerbs: Equatable {
 struct AnnotationRow: View {
     let annotation: Annotation
     var revertIsEnabled: Bool = true
+    /// Why Revert is disabled (`AnnotationRowPolicy.revertDisabledHelp`).
+    var revertDisabledHelp: String = "Its paragraph was deleted — there is nothing to revert into"
     var showingStet: Bool = false
     /// **Which verbs this Mac may offer on this row** (P3c Task 5), asked of
     /// the row's own document's posture by the pane (`AnnotationRowVerbs
@@ -556,7 +567,7 @@ struct AnnotationRow: View {
                             .disabled(!revertIsEnabled)
                             .help(revertIsEnabled
                                   ? "Restore the pre-accept text and reopen this suggestion"
-                                  : "Its paragraph was deleted — there is nothing to revert into")
+                                  : revertDisabledHelp)
                     }
                 }
             } else {

@@ -418,8 +418,7 @@ final class AnnotationWriterTests: XCTestCase {
         let acceptOp = try XCTUnwrap(AnnotationWriter.acceptToRevert(
             annotationId: accepted.id, in: all))
         XCTAssertEqual(acceptOp.opId, "01ARACE1MACACCEPT", "the accept that moved the text")
-        let revert = try writer.makeRevert(
-            for: accepted, in: all, currentParagraph: "Alpha SUGGESTED.")
+        let revert = try writer.makeRevert(for: accepted, in: all)
 
         XCTAssertEqual(revert.changes.first?.next, "Alpha original.")
         XCTAssertEqual(Deriver.derive(ops: all + [revert]).paragraphs["k7m3"], "Alpha original.")
@@ -447,8 +446,7 @@ final class AnnotationWriterTests: XCTestCase {
         XCTAssertEqual(accept.changes, [], "status only: no line records its own text")
         let accepted = reopened + [accept]
         XCTAssertEqual(try note(accepted).status, .accepted)
-        let revert = try writer.makeRevert(
-            for: note(accepted), in: accepted, currentParagraph: "Alpha SUGGESTED.")
+        let revert = try writer.makeRevert(for: note(accepted), in: accepted)
 
         XCTAssertEqual(revert.changes.first?.prior, "Alpha SUGGESTED.")
         XCTAssertEqual(Deriver.derive(ops: accepted + [revert]).paragraphs["k7m3"], "Alpha original.")
@@ -669,8 +667,7 @@ final class AnnotationWriterTests: XCTestCase {
         XCTAssertEqual(accepted.status, .accepted, "premise")
         XCTAssertNil(AnnotationWriter.acceptToRevert(annotationId: accepted.id, in: ops))
 
-        let revert = try writer.makeRevert(
-            for: accepted, in: ops, currentParagraph: "Alpha SUGGESTED.")
+        let revert = try writer.makeRevert(for: accepted, in: ops)
 
         XCTAssertEqual(revert.kind, .claudeAcceptRevert)
         XCTAssertEqual(revert.changes, [])

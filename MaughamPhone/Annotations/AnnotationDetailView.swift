@@ -74,7 +74,6 @@ struct AnnotationDetailView: View {
     /// (`adopt`). The accept guard's and the revert's fallback when a fresh
     /// read fails.
     @State private var loaded: AnnotationLoading.JudgedOps = .nothingLoaded
-    private var loadedOps: [Op] { loaded.ops }
     /// Drives the drift-confirm sheet before a Reopen-&-Revert (Mac parity:
     /// `AnnotationsPane.revert` gates behind `acceptedTextDrifted`).
     @State private var showRevertDriftConfirm = false
@@ -583,17 +582,10 @@ struct AnnotationDetailView: View {
             // the snapshot (#153 S4, as Accept; whole-branch review I2).
             let fresh = await freshRead()
             adopt(fresh)
-            // Gone-paragraph guard: the paragraph this accept applied to no
-            // longer exists (deleted on the Mac, say). The drift-confirm
-            // silently skips on nil, and a revert here would write a phantom
-            // `claudeAcceptRevert` against a nonexistent paragraph — decline
-            // with the existing alert instead. Only where there is text to
-            // restore: with no text-carrying accept (the writer typed the
-            // suggestion) Revert just reopens the note (`makeRevert`).
-            guard latestAcceptOp == nil || currentParagraphText != nil else {
-                errorMessage = "The paragraph this change applied to no longer exists in the manuscript, so it can't be reverted."
-                throw CancelledWrite()
-            }
+            // A paragraph gone, or joined, split or guessed away since the
+            // accept, is refused by the writer itself (Core's `revertTarget`,
+            // #173 R3), and its sentence reaches the alert through
+            // `runWrite`'s `localizedDescription`.
             do {
                 try await writer.revert(current, verifyingAgainst: fresh)
             } catch AnnotationWriter.WriteError.malformedAcceptRevert {
@@ -603,28 +595,13 @@ struct AnnotationDetailView: View {
         }
     }
 
-    /// The newest `claudeAccept` for `current` that CARRIES a change, from
-    /// the ops `rederive()` already loaded — Core's one lookup, the Mac's
-    /// `revertAcceptedAnnotation` asks the same (tripwire 19). A status-only
-    /// accept (R-B's guard, or a rewind's re-accept) moved no text and has
-    /// nothing to revert to.
-    private var latestAcceptOp: Op? {
-        AnnotationWriter.acceptToRevert(annotationId: current.id, in: loadedOps)
-    }
-
-    /// Live paragraph text for `current`, from the reloaded paragraph map.
-    private var currentParagraphText: String? {
-        current.paragraphId.flatMap { paragraphs[$0] }
-    }
-
-    /// True iff the paragraph has drifted since the accept — mirrors the
-    /// Mac's `Document.acceptedTextDrifted`. False (no confirm) when there's
-    /// no accept op / no change / no live paragraph, since the revert itself
-    /// loud-no-ops those cases.
+    /// True iff the paragraph has drifted since the accept: Core's one
+    /// answer, the Mac's `Document.acceptedTextDrifted` too
+    /// (`AnnotationWriter.acceptedTextDrifted`, #173 R3). False (no confirm)
+    /// when there's no accept that carried text, or its paragraph is gone or
+    /// was joined, split or guessed away since: the revert refuses those.
     private var acceptedTextDrifted: Bool {
-        guard let acceptOp = latestAcceptOp, let change = acceptOp.changes.first,
-              let live = currentParagraphText else { return false }
-        return live != change.next
+        AnnotationWriter.acceptedTextDrifted(annotationId: current.id, in: loaded)
     }
 
     /// Shared write driver: guards against re-entrancy, runs `body`, and on

@@ -26,6 +26,31 @@ public enum AnnotationAcceptError: Error, Equatable {
     case paragraphChangedDuringThePress
 }
 
+/// Thrown by `Document.revertAcceptedAnnotation` when the accepted paragraph
+/// was joined into another, split, or guessed away since the accept
+/// (`SuggestionSplice.RevertTarget.reshaped`, #173 R3): the paragraph holding
+/// its words holds other words too, so nothing is written. The pane says it
+/// (`ResolveNoteVerbs.revert`), a ⌘Z or ⇧⌘Z declines with it
+/// (`refusingLoudly`); never swallowed.
+public enum AnnotationRevertError: Error, Equatable, LocalizedError {
+    case paragraphReshaped(SuggestionSplice.Reshaped)
+
+    public var errorDescription: String? {
+        switch self {
+        case .paragraphReshaped(let why): return SuggestionSplice.revertRefusedSentence(why)
+        }
+    }
+
+    /// The decline a refused ⌘Z or ⇧⌘Z reports, in `UndoDecline`'s order.
+    var undoDecline: Document.UndoDecline {
+        switch self {
+        case .paragraphReshaped(.joined): return .revertJoined
+        case .paragraphReshaped(.split): return .revertSplit
+        case .paragraphReshaped(.guessed): return .revertGuessed
+        }
+    }
+}
+
 extension Document {
 
     internal static func isAnnotationOpKind(_ kind: OpKind) -> Bool {
@@ -828,16 +853,30 @@ extension Document {
     /// `revertAcceptedAnnotation` restores the PRE-accept text over whatever
     /// the paragraph now holds, so a drifted revert clobbers the intervening
     /// edits (mirror of the accept path's `isStale` → staleConfirm gate).
-    /// False when there's no accept op / no change / no live paragraph — the
-    /// revert itself loud-no-ops those, so there's nothing to confirm.
+    /// False when there's no accept op / no change / no live paragraph, or
+    /// the paragraph was joined, split or guessed away since — the revert
+    /// itself no-ops or refuses those, so there's nothing to confirm. Core's
+    /// one answer, the phone's too (`SuggestionSplice.acceptedTextDrifted`,
+    /// over `revertTarget`; #173 R3).
     public func acceptedTextDrifted(annotationId: String) -> Bool {
-        guard let acceptOp = SuggestionSplice.newestAppliedAccept(
-                  annotationId: annotationId, in: _opLogMirror),
-              let acceptChange = acceptOp.changes.first,
-              let liveText = paragraphs[acceptChange.paragraphId] else {
-            return false
+        SuggestionSplice.acceptedTextDrifted(
+            annotationId: annotationId, ops: _opLogMirror, sequence: sequence,
+            paragraphs: paragraphs, homes: liveHomes)
+    }
+
+    /// **Which accepted suggestions' Revert would be refused**, and why: each
+    /// note's newest applied accept whose target is reshaped
+    /// (`SuggestionSplice.revertTarget`). One walk of the log, for a list of
+    /// rows (tripwire 4); the press asks the same answer.
+    public func revertRefusals() -> [String: SuggestionSplice.Reshaped] {
+        var refused: [String: SuggestionSplice.Reshaped] = [:]
+        for (id, accept) in SuggestionSplice.newestAppliedAccepts(in: _opLogMirror) {
+            if case .reshaped(let why) = SuggestionSplice.revertTarget(
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: liveHomes) {
+                refused[id] = why
+            }
         }
-        return liveText != acceptChange.next
+        return refused
     }
 
     /// Inverse of an accepted suggestion — the ⌘Z path. Appends a
@@ -903,12 +942,24 @@ extension Document {
             acceptOp = accept
         }
         guard let acceptChange = acceptOp.changes.first else { return }
-        let pid = acceptChange.paragraphId
-        guard sequence.contains(pid) else {
-            documentLog.error("revertAcceptedAnnotation: paragraph \(pid, privacy: .public) no longer exists — ignoring")
+        // Where the revert writes: Core's one answer, the phone's too
+        // (#173 R3). The paragraph holding the accept's words, home-resolved;
+        // refused and told where it was joined, split or guessed away since
+        // (it holds other words too); a silent no-op where it was deleted
+        // (M5-AN-030: the row draws Revert disabled, RULING-35).
+        let pid: String
+        let currentText: String
+        switch SuggestionSplice.revertTarget(
+            of: acceptOp, sequence: sequence, paragraphs: paragraphs, homes: liveHomes) {
+        case .gone:
+            documentLog.error("revertAcceptedAnnotation: paragraph \(acceptChange.paragraphId, privacy: .public) no longer exists — ignoring")
             return
+        case .reshaped(let why):
+            throw AnnotationRevertError.paragraphReshaped(why)
+        case .paragraph(let id, let text):
+            pid = id
+            currentText = text
         }
-        let currentText = paragraphs[pid] ?? ""
         let restored = acceptChange.prior ?? ""
         // The live text already reads as the text Revert would restore (the
         // writer typed the original back, then chose "Revert anyway"): there
@@ -1814,6 +1865,8 @@ extension Document {
         do {
             try await work()
         } catch let refusal as PostureRefusal {
+            declineUndo(refusal.undoDecline)
+        } catch let refusal as AnnotationRevertError {
             declineUndo(refusal.undoDecline)
         } catch {
             documentLog.error("note undo/redo failed: \(error.localizedDescription, privacy: .public)")

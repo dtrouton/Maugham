@@ -124,6 +124,14 @@ struct AnnotationWriter: Sendable {
         /// ruling) — refused here by construction, before any op is built,
         /// whatever surface asked (`FigureAnnotationOps.acceptsOnlyInTheTable`).
         case acceptsInTheTable(annotationId: String)
+        /// Reopen & Revert refused: the accepted paragraph was joined into
+        /// another, split, or guessed away since the accept (Core's
+        /// `SuggestionSplice.RevertTarget.reshaped`, the Mac's
+        /// `AnnotationRevertError`; #173 R3). Nothing is appended.
+        case revertParagraphReshaped(annotationId: String, why: SuggestionSplice.Reshaped)
+        /// Reopen & Revert refused: the accepted paragraph has left the text
+        /// (`RevertTarget.gone`). Nothing is appended.
+        case revertParagraphGone(annotationId: String)
     }
 
     // MARK: - Paths
@@ -456,22 +464,16 @@ struct AnnotationWriter: Sendable {
     /// Annotations pane's Revert: restores the pre-accept text over whatever
     /// the paragraph currently holds AND reopens the annotation (user decision
     /// 2026-07-09; `claudeAcceptRevert` WITH changes, mirroring the Mac's
-    /// `Document.revertAcceptedAnnotation`: `ParagraphChange(paragraphId: pid,
-    /// prior: currentText, next: acceptChange.prior ?? "")`).
+    /// `Document.revertAcceptedAnnotation`).
     ///
-    /// `acceptOp` is the latest `claudeAccept` op for this annotation, from
-    /// the read the revert is planned on. `currentParagraph` is the paragraph
-    /// text at revert time, from that same read (`makeRevert(for:verifyingAgainst:)`)
-    /// (may have drifted since the accept; the caller is responsible for the
-    /// drift confirm, mirroring the Mac's `acceptedTextDrifted` gate).
-    func makeAcceptRevert(
-        for annotation: Annotation, acceptOp: Op, currentParagraph: String?
+    /// Writes only into Core's `revertTarget` (#173 R3): the paragraph that
+    /// holds the accept's words now, under its own id, with its own words as
+    /// `prior` — never the accepted id read raw, never another paragraph's
+    /// words. The caller is responsible for the drift confirm
+    /// (`acceptedTextDrifted`, the Mac's question).
+    private func makeAcceptRevert(
+        for annotation: Annotation, acceptOp: Op, into id: String, currentParagraph: String
     ) throws -> Op {
-        // A figure suggestion's accept wrote a cell: it is put back in the
-        // Mac's grid, never by a paragraph revert (report plan 9c-1).
-        if FigureAnnotationOps.acceptsOnlyInTheTable(annotation, docId: docId) {
-            throw WriteError.acceptsInTheTable(annotationId: annotation.id)
-        }
         guard let change = acceptOp.changes.first else {
             throw WriteError.malformedAcceptRevert(annotationId: annotation.id)
         }
@@ -482,7 +484,7 @@ struct AnnotationWriter: Sendable {
             device: deviceId, session: session,
             kind: .claudeAcceptRevert,
             changes: [Op.ParagraphChange(
-                paragraphId: change.paragraphId, prior: currentParagraph ?? "", next: restored)],
+                paragraphId: id, prior: currentParagraph, next: restored)],
             sequence: nil,
             provenance: Op.Provenance(
                 sessionId: session,
@@ -546,21 +548,29 @@ struct AnnotationWriter: Sendable {
 
     /// **Reopen & Revert's plan** (R-B fix round 1):
     /// Core's one revert decision (`SuggestionSplice.revertPlan`, the Mac's
-    /// too). The newest accept that carried text is restored
-    /// (`makeAcceptRevert`); where no accept ever carried text — the writer
-    /// typed the suggestion, so every accept was status-only — Revert writes
-    /// a `claudeAcceptRevert` with no change: the note reopens and the
+    /// too), over `ops`, the read the press is planned on. The newest accept
+    /// that carried text is restored into Core's `revertTarget` (#173 R3):
+    /// refused where its paragraph was joined, split or guessed away since
+    /// (`revertParagraphReshaped`) or has left the text
+    /// (`revertParagraphGone`) — this writer's own guard, whatever the view
+    /// checked. Where no accept ever carried text — the writer typed the
+    /// suggestion, so every accept was status-only — Revert writes a
+    /// `claudeAcceptRevert` with no change: the note reopens and the
     /// writer's words stay (RULING-29).
-    func makeRevert(
-        for annotation: Annotation, in ops: [Op], currentParagraph: String?
-    ) throws -> Op {
+    func makeRevert(for annotation: Annotation, in ops: [Op]) throws -> Op {
         if FigureAnnotationOps.acceptsOnlyInTheTable(annotation, docId: docId) {
             throw WriteError.acceptsInTheTable(annotationId: annotation.id)
         }
         switch SuggestionSplice.revertPlan(annotationId: annotation.id, in: ops) {
         case .restore(let accept):
-            return try makeAcceptRevert(
-                for: annotation, acceptOp: accept, currentParagraph: currentParagraph)
+            switch SuggestionSplice.revertTarget(of: accept, in: Deriver.deriveWithSequenceFallback(ops: ops)) {
+            case .paragraph(let id, let text):
+                return try makeAcceptRevert(for: annotation, acceptOp: accept, into: id, currentParagraph: text)
+            case .reshaped(let why):
+                throw WriteError.revertParagraphReshaped(annotationId: annotation.id, why: why)
+            case .gone:
+                throw WriteError.revertParagraphGone(annotationId: annotation.id)
+            }
         case .reopenOnly:
             return marked(makeLifecycleOp(
                 for: annotation, kind: .claudeAcceptRevert, changes: [], userResponse: nil))
@@ -576,14 +586,14 @@ struct AnnotationWriter: Sendable {
     func makeRevert(
         for annotation: Annotation, verifyingAgainst fresh: AnnotationLoading.JudgedOps
     ) throws -> Op {
-        // The paragraph holding the accept's words now (`DerivedState.homes`:
-        // its own, or the one a join took it into), never its id read raw.
-        let live = Self.acceptToRevert(annotationId: annotation.id, in: fresh.ops)?
-            .changes.first.flatMap { change in
-                let state = Deriver.deriveWithSequenceFallback(ops: fresh.ops)
-                return state.paragraphs[state.homes.home(of: change.paragraphId)]
-            }
-        return try makeRevert(for: annotation, in: fresh.ops, currentParagraph: live)
+        try makeRevert(for: annotation, in: fresh.ops)
+    }
+
+    /// **The drift confirm before Reopen & Revert**: Core's one answer, the
+    /// Mac's `Document.acceptedTextDrifted` too (#173 R3), over `read`.
+    static func acceptedTextDrifted(annotationId: String, in read: AnnotationLoading.JudgedOps) -> Bool {
+        SuggestionSplice.acceptedTextDrifted(
+            annotationId: annotationId, ops: read.ops, in: Deriver.deriveWithSequenceFallback(ops: read.ops))
     }
 
     /// **The phone marks a line only when it carries words, and only in a
@@ -648,16 +658,6 @@ struct AnnotationWriter: Sendable {
     ) async throws -> Op {
         await ensureManifestDownloaded()
         return try await append(makeRevert(for: annotation, verifyingAgainst: fresh))
-    }
-
-    /// Full revert of an accepted suggestion. See `makeAcceptRevert`.
-    @discardableResult
-    func revertAccept(
-        _ annotation: Annotation, acceptOp: Op, currentParagraph: String?
-    ) async throws -> Op {
-        await ensureManifestDownloaded()
-        return try await append(makeAcceptRevert(
-            for: annotation, acceptOp: acceptOp, currentParagraph: currentParagraph))
     }
 
     /// Append one op as a chained JSONL line to this device's op-log stream,
@@ -729,6 +729,10 @@ extension AnnotationWriter.WriteError: LocalizedError {
             return "You deleted this suggestion on another device, so it can no longer be applied."
         case .acceptsInTheTable:
             return "A suggested change to a table cell is accepted in the table, on your Mac."
+        case .revertParagraphReshaped(_, let why):
+            return SuggestionSplice.revertRefusedSentence(why)
+        case .revertParagraphGone:
+            return "The paragraph this change applied to no longer exists in the manuscript, so it can't be reverted."
         }
     }
 }

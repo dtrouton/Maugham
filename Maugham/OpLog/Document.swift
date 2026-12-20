@@ -1362,6 +1362,10 @@ public final class Document {
         /// changed or gone since, or refused by the text's doors; its ⇧⌘Z
         /// refused by them.
         case restoreLostWords, restoreLostWordsText, redoRestoreLostWordsText
+        /// A suggestion's revert (accept's ⌘Z, a Revert's ⇧⌘Z) whose paragraph
+        /// was joined, split or guessed away since the accept (#173 R3): said
+        /// in Core's words, `SuggestionSplice.revertRefusedSentence`.
+        case revertJoined, revertSplit, revertGuessed
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -1434,6 +1438,17 @@ public final class Document {
                 "Couldn't undo Restore in \(count) paragraphs — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore in \(count) paragraphs — this Mac can't change this text right now."
+            case .revertJoined, .revertSplit, .revertGuessed:
+                SuggestionSplice.revertRefusedSentence(reshaped, count: count)
+            }
+        }
+
+        /// The revert declines' reason, in Core's terms.
+        private var reshaped: SuggestionSplice.Reshaped {
+            switch self {
+            case .revertSplit: .split
+            case .revertGuessed: .guessed
+            default: .joined
             }
         }
 
@@ -1503,6 +1518,8 @@ public final class Document {
                 "Couldn't undo Restore — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore — this Mac can't change this text right now."
+            case .revertJoined, .revertSplit, .revertGuessed:
+                SuggestionSplice.revertRefusedSentence(reshaped)
             }
         }
     }

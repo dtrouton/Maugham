@@ -187,6 +187,14 @@ final class SuggestionSpliceTests: XCTestCase {
         ]
         XCTAssertEqual(SuggestionSplice.newestAppliedAccept(annotationId: "01NOTE", in: ops)?.opId, "01A")
         XCTAssertNil(SuggestionSplice.newestAppliedAccept(annotationId: "01NOTE", in: [line("01C", .claudeAccept)]))
+
+        // Every note's at once (the Mac's row list) is each note's own answer.
+        let later = line("01E", .claudeAccept, prior: "B.", next: "C.")
+        let all = SuggestionSplice.newestAppliedAccepts(in: [later] + ops)
+        XCTAssertEqual(all.mapValues(\.opId), ["01NOTE": "01E", "01OTHER": "01D"])
+        for id in ["01NOTE", "01OTHER"] {
+            XCTAssertEqual(all[id], SuggestionSplice.newestAppliedAccept(annotationId: id, in: [later] + ops))
+        }
     }
 
     // MARK: - Fix round 1: never spliced twice; Revert of a hand-typed accept

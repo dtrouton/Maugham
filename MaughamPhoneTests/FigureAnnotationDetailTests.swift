@@ -96,8 +96,7 @@ final class FigureAnnotationDetailTests: XCTestCase {
         let accepted = try XCTUnwrap(AnnotationDeriver.derive(ops: [op, accept], paragraphs: [:]).first)
         XCTAssertEqual(accepted.status, .accepted)
         XCTAssertNil(PhonePosture.reopenVerb(for: accepted, docId: figureId, under: author))
-        XCTAssertThrowsError(try writer(docId: figureId).makeAcceptRevert(
-            for: accepted, acceptOp: accept, currentParagraph: nil))
+        XCTAssertThrowsError(try writer(docId: figureId).makeRevert(for: accepted, in: [op, accept]))
         let reject = FigureAnnotationOps.reject(
             annotationId: op.opId, reason: nil, stamp: .init(figureId: figureId, device: "mac"))
         let rejected = try XCTUnwrap(AnnotationDeriver.derive(ops: [op, reject], paragraphs: [:]).first)
