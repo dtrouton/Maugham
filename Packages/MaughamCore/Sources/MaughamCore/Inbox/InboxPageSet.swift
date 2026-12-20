@@ -23,6 +23,14 @@ public enum InboxPageSet {
         public var isComplete: Bool { missing.isEmpty }
         /// When the set's newest page was made; where the row sorts.
         public var sortDate: Date { pages.map(\.createdAt).max() ?? .distantPast }
+
+        /// **One photograph as a set of one page** (Transcribe… on a single
+        /// photo row, handwritten pages plan 2 D12): keyed by the entry's own
+        /// id, whole, nothing missing. Never a row: `rows(from:)` draws it
+        /// as the single it is.
+        public static func ofOne(_ entry: InboxEntry) -> PageSet {
+            PageSet(batchId: entry.id, pages: [entry], expected: 1, missing: [])
+        }
     }
 
     public enum Row: Equatable, Sendable {

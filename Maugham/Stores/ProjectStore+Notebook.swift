@@ -29,8 +29,12 @@ enum NotebookShape: Equatable {
         let unique = Array(Set(ids))
         if unique.count == 1, let only = TreeWalk.find(id: unique[0], in: research),
            only.type == .group {
-            guard only.role == nil, let children = only.children, !children.isEmpty,
-                  children.allSatisfy(isPhotograph) else { return nil }
+            // D13 (plan 2): a group's own notes (its transcription) do not
+            // stop it being a notebook's shape; it holds photographs and
+            // notes, at least one photograph.
+            guard only.role == nil, let children = only.children,
+                  children.contains(where: isPhotograph),
+                  children.allSatisfy({ isPhotograph($0) || isNote($0) }) else { return nil }
             return .group(only.id)
         }
         guard unique.count >= 2 else { return nil }
@@ -47,6 +51,11 @@ enum NotebookShape: Equatable {
     /// A photograph: an image asset, carrying no role.
     static func isPhotograph(_ item: ResearchItem) -> Bool {
         item.type == .asset && item.kind == .image && item.role == nil
+    }
+
+    /// A text note carrying no role (a notebook's `Transcription`).
+    static func isNote(_ item: ResearchItem) -> Bool {
+        item.type == .asset && item.kind == .document && item.role == nil
     }
 
     private static func parent(
@@ -221,7 +230,10 @@ extension ProjectStore {
     /// place. Best-effort per page: one that refuses keeps its name (logged)
     /// and the rest are still retitled.
     private func retitlePages(in groupId: String) async {
-        let pages = findResearchItem(id: groupId, in: manifest.research)?.children ?? []
+        // Pages are the photographs, numbered among themselves (D13: a
+        // note in the group is not a page).
+        let pages = (findResearchItem(id: groupId, in: manifest.research)?.children ?? [])
+            .filter(NotebookShape.isPhotograph)
         for (index, page) in pages.enumerated() where NotebookShape.titleIsAFileName(page) {
             do {
                 try Self.notebookFinishingFailsForTesting?(page.id)

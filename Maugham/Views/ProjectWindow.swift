@@ -773,6 +773,11 @@ struct ProjectWindow: View {
                                               subject: subjectBinding,
                                               showInspector: $showInspector,
                                               position: $rightColumnPosition))
+        // Scribe's lines, offers and end-of-run notice (handwritten pages plan
+        // 2). Load-bearing line: without it no notebook says anything.
+        .modifier(NotebookReadingModifier(url: url, window: window, store: store,
+                                          scribe: roster.scribe, claudeIsOn: userPreferences.mcpEnabled,
+                                          reading: treeState.notebookReading, subject: subjectBinding))
         // ⌘\ on the canvas collapses both side columns (spec §8A.3). Load-bearing
         // line: deleting it leaves every decision test green, while ⌘\ on the
         // canvas moves nothing.

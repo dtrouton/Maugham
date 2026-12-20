@@ -76,6 +76,16 @@ final class InboxPageSetTests: XCTestCase {
         XCTAssertEqual(s.batchId, "B1")
     }
 
+    /// Transcribe… on a single photo row files a notebook of one page.
+    func test_onePhotograph_isAWholeSetOfOnePage_keyedByItsOwnId() {
+        let photo = single("p", at: 0)
+        let set = InboxPageSet.PageSet.ofOne(photo)
+        XCTAssertEqual(set.batchId, "p")
+        XCTAssertEqual(set.pages.map(\.id), ["p"])
+        XCTAssertEqual(set.expected, 1)
+        XCTAssertTrue(set.isComplete)
+    }
+
     func test_setMissingItsMiddlePage_saysWhichAndIsIncomplete() {
         let rows = InboxPageSet.rows(from: [page("a", index: 0), page("c", index: 2)])
         guard case .set(let s) = rows[0] else { return XCTFail("expected a set") }

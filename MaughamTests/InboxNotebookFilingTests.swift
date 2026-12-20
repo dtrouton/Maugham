@@ -120,6 +120,41 @@ final class InboxNotebookFilingTests: XCTestCase {
         XCTAssertEqual(store.trashEntries.count, 3, "each original went to the Trash, never off the disk")
     }
 
+    /// **Transcribe… on a single photo row** (plan 2, D12): the photograph
+    /// filed as a notebook of one page, through the set's own verb; a capture
+    /// that is not a photograph is refused and stays.
+    func test_onePhotographIsFiledAsANotebookOfOnePage() async throws {
+        let (url, store, inbox) = try await openProject()
+        let seed = JSONLAppendStore<InboxEntry>(
+            fileURL: url.appendingPathComponent(".maugham/inbox/inbox.seed-single.jsonl"))
+        let name = "01JSINGLEABCDEFGHJKMNPQRST.jpg"
+        try Data("one page".utf8).write(to: url.appendingPathComponent(".maugham/inbox/images/\(name)"))
+        try await seed.append(InboxEntry(id: "photo", createdAt: Self.sitting, deviceId: "phone",
+                                         kind: .image, sourceFilename: name))
+        try await seed.append(InboxEntry(id: "words", createdAt: Self.sitting, deviceId: "phone",
+                                         kind: .text, inlineText: "a line"))
+        await inbox.refresh()
+        let photo = try XCTUnwrap(inbox.entries.first { $0.id == "photo" })
+        let words = try XCTUnwrap(inbox.entries.first { $0.id == "words" })
+
+        do {
+            _ = try await inbox.fileAsNotebook(photo: words, projectStore: store)
+            XCTFail("a text capture is not a page")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "Only a photograph can be transcribed as a notebook page.")
+        }
+        XCTAssertTrue(groups(store).isEmpty, "nothing was made")
+
+        let notebook = try await inbox.fileAsNotebook(photo: photo, projectStore: store)
+
+        XCTAssertTrue(notebook.isNotebook)
+        let group = try XCTUnwrap(TreeWalk.find(id: notebook.id, in: store.manifest.research))
+        XCTAssertEqual(group.children?.map(\.title), ["Page 1"])
+        XCTAssertEqual(try bytes(url, try XCTUnwrap(group.children?.first)), "one page")
+        XCTAssertEqual(inbox.entries.map(\.id), ["words"], "the photograph left the inbox")
+    }
+
     /// The date title, in the writer's locale's long date.
     func test_theTitleIsTheSittingsLongDate() {
         let gb = Locale(identifier: "en_GB"), utc = TimeZone(identifier: "UTC")!

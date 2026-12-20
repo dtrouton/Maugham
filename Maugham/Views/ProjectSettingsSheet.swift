@@ -168,6 +168,7 @@ struct ProjectSettingsSheet: View {
                 ReportSettingsSection(store: store)
                 coachSection()
                 firstReaderSection()
+                handwrittenPagesSection()
                 if let peopleAndDevices {
                     peopleSection(peopleAndDevices)
                 }
@@ -461,6 +462,45 @@ struct ProjectSettingsSheet: View {
         }
         // Escape, ⌘W, and any other teardown Done does not run through.
         .onDisappear { commitFirstReaderName() }
+    }
+
+    // MARK: - Handwritten pages (plan 2, D11)
+
+    /// **Crossed-out writing: Leave out / Keep struck through**, the book's
+    /// setting Scribe reads at each page (`UIState.crossedOutWriting`),
+    /// beside the other readers' settings. Written straight through, as the
+    /// coach's seat is: one choice, no draft.
+    @ViewBuilder
+    private func handwrittenPagesSection() -> some View {
+        if let documentStore = store.documentStore {
+            Section {
+                Picker(Self.crossedOutLabel, selection: Binding(
+                    get: { documentStore.uiState.crossedOutWriting },
+                    set: { choice in documentStore.updateUIState { $0.crossedOutWriting = choice } })) {
+                    ForEach(CrossedOutWriting.allCases, id: \.self) { choice in
+                        Text(Self.crossedOutTitle(choice)).tag(choice)
+                    }
+                }
+            } header: {
+                Text("Handwritten pages")
+            } footer: {
+                Text(Self.crossedOutFooter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    static let crossedOutLabel = "Crossed-out writing"
+    static let crossedOutFooter =
+        "What Claude does with writing you crossed out when it transcribes a notebook\u{2019}s pages."
+
+    /// The two choices, in the writer's words.
+    static func crossedOutTitle(_ choice: CrossedOutWriting) -> String {
+        switch choice {
+        case .leaveOut: return "Leave out"
+        case .keepStruckThrough: return "Keep struck through"
+        }
     }
 
     /// **What the Describe button says and whether it can be pressed** — pure,

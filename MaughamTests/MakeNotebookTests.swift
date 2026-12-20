@@ -66,6 +66,20 @@ final class MakeNotebookTests: XCTestCase {
                        .pages(parent: .root(piece: nil), ids: ["x", "y"]))
     }
 
+    /// **D13 (plan 2)**: a group's own notes do not stop it being a
+    /// notebook's shape — a notebook made Not a Notebook while it holds its
+    /// `Transcription` is offered Make Notebook again. A note alone, or a PDF
+    /// beside the photographs, is still not a notebook's shape.
+    func test_aGroupOfPhotographsAndItsTranscription_isStillANotebooksShape() {
+        let g = Self.node("g", .group, children: [
+            Self.node("a"), Self.node("t", kind: .document), Self.node("b")])
+        XCTAssertEqual(NotebookShape.of(["g"], in: [g], structure: []), .group("g"))
+        let notesOnly = Self.node("n", .group, children: [Self.node("t", kind: .document)])
+        XCTAssertNil(NotebookShape.of(["n"], in: [notesOnly], structure: []))
+        let withAPDF = Self.node("p", .group, children: [Self.node("a"), Self.node("x", kind: .pdf)])
+        XCTAssertNil(NotebookShape.of(["p"], in: [withAPDF], structure: []))
+    }
+
     func test_aMixedSelection_isNotOffered() {
         let research = [Self.node("a"), Self.node("n", kind: .document), Self.node("p", kind: .pdf)]
         XCTAssertNil(NotebookShape.of(["a", "n"], in: research, structure: []))
@@ -84,7 +98,9 @@ final class MakeNotebookTests: XCTestCase {
     func test_aGroupOfPhotographs_isOfferedInPlace_andNothingElseIs() {
         let photos = Self.node("g", .group, children: [Self.node("a"), Self.node("b")])
         XCTAssertEqual(NotebookShape.of(["g"], in: [photos], structure: []), .group("g"))
-        let mixed = Self.node("m", .group, children: [Self.node("a"), Self.node("n", kind: .document)])
+        // A note beside the photographs is a notebook's own (D13, plan 2);
+        // anything else is not.
+        let mixed = Self.node("m", .group, children: [Self.node("a"), Self.node("n", kind: .link)])
         XCTAssertNil(NotebookShape.of(["m"], in: [mixed], structure: []), "a group with a non-image child")
         XCTAssertNil(NotebookShape.of(["e"], in: [Self.node("e", .group, children: [])], structure: []), "an empty group")
         let already = Self.node("k", .group, children: [Self.node("a")], role: .notebook)
@@ -190,6 +206,21 @@ final class MakeNotebookTests: XCTestCase {
         XCTAssertEqual(made.title, "Scans")
         XCTAssertEqual(made.children?.map(\.id), [a.id, b.id])
         XCTAssertEqual(made.children?.map(\.title), ["Page 1", "Page 2"])
+    }
+
+    /// D13: a group holding its `Transcription` regains the role, and its
+    /// photographs are numbered among themselves, the note not a page.
+    func test_makeNotebook_inPlace_numbersPhotographsAmongThemselves() async throws {
+        let (_, store, _) = try await openCollection()
+        let group = try await store.addResearchItem(parentId: nil, title: "Scans", kind: nil)
+        _ = try await store.addResearchTextNote(parentId: group.id, title: "Transcription")
+        _ = try await photo(store, "IMG_0001.jpg", in: group.id)
+        _ = try await photo(store, "IMG_0002.jpg", in: group.id)
+
+        let made = try await store.makeNotebook(ids: [group.id])
+
+        XCTAssertEqual(made.role, .notebook)
+        XCTAssertEqual(made.children?.map(\.title), ["Transcription", "Page 1", "Page 2"])
     }
 
     func test_makeNotebook_refusesWhatTheMenuDoesNotOffer() async throws {

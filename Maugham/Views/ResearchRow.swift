@@ -48,6 +48,10 @@ struct ResearchRow: View {
     /// a drag starts (`.draggable`'s payload is an autoclosure): the tree
     /// records which fold the drag came out of (`researchDragSource`).
     let onDragStart: () -> Void
+    /// **A notebook's line under its title** (handwritten pages plan 2):
+    /// "Reading page 3 of 6", "3 of 6 pages read"; nil draws nothing. A value
+    /// from the window's cache, never read here (tripwire 4).
+    var statusLine: String? = nil
 
     @Environment(\.rowThumbnailRoot) private var thumbnailRoot
     @State private var draftTitle: String = ""
@@ -87,12 +91,21 @@ struct ResearchRow: View {
         } else {
             HStack(spacing: 6) {
                 icon
-                Text(item.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    // The LABEL LEAF only (tripwire 9), and a mark rather than
-                    // a gesture — see BinderRow's twin and TreeTravel.swift.
-                    .treeTravelOnDoubleClick(.research(item.id))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.title)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        // The LABEL LEAF only (tripwire 9), and a mark rather
+                        // than a gesture — see BinderRow's twin and TreeTravel.swift.
+                        .treeTravelOnDoubleClick(.research(item.id))
+                    if let statusLine {
+                        Text(statusLine)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
                 Spacer(minLength: 4)
                 if let caption {
                     Text(caption)

@@ -189,6 +189,13 @@ enum MaughamEvent {
         post(.maughamTranslationRoundChanged, to: .project(for: projectURL))
     }
 
+    /// **The one spelling of the notebook-record post** (handwritten pages
+    /// plan 2): the presenter saw `.maugham/notebooks/` change. `projectURL`
+    /// is the project ROOT, as for `postTranslationRoundChanged`.
+    static func postNotebookRecordChanged(projectURL: URL) {
+        post(.maughamNotebookRecordChanged, to: .project(for: projectURL))
+    }
+
     /// Whether an admission request is the WRITER asking (History's *Admit…*)
     /// rather than the book reporting a stranger it has just noticed.
     static let admissionForcedKey = "maugham.admission.forced"

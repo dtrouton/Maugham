@@ -579,12 +579,16 @@ enum TreeAlert: Equatable {
     /// A Research group's Delete or Move over what a piece holds beneath it
     /// (`HeldResearchAct`, fix round 1 of shell p5 Task 4a).
     case confirmHeld(HeldResearchAct)
+    /// Read Again over a page the writer edited (handwritten pages plan 2,
+    /// D7): Replace reads it again with their consent.
+    case confirmReadAgain(ReadAgainAsk)
 
     var title: String {
         switch self {
         case .error(let message): return message
         case .confirmSend(let pending): return pending.title
         case .confirmHeld(let act): return act.title
+        case .confirmReadAgain(let ask): return ask.title
         }
     }
 
@@ -592,7 +596,7 @@ enum TreeAlert: Equatable {
     var isQuestion: Bool {
         switch self {
         case .error: return false
-        case .confirmSend, .confirmHeld: return true
+        case .confirmSend, .confirmHeld, .confirmReadAgain: return true
         }
     }
 }
@@ -625,12 +629,17 @@ struct TreeAlertPresentation: ViewModifier {
                     BinderTreeVerbs.confirmHeld(act, store: store, state: state)
                 }
                 Button("Cancel", role: .cancel) { state.dismissAlert(alert) }
+            case .confirmReadAgain(let ask):
+                Button(ReadAgainAsk.confirmTitle, role: .destructive) {
+                    BinderTreeVerbs.confirmReadAgain(ask, state: state)
+                }
+                Button("Cancel", role: .cancel) { state.dismissAlert(alert) }
             }
         } message: { alert in
             switch alert {
             case .confirmSend(let pending): Text(pending.message)
             case .confirmHeld(let act): Text(act.message)
-            case .error: EmptyView()
+            case .error, .confirmReadAgain: EmptyView()
             }
         }
     }

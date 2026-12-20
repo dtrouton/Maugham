@@ -237,6 +237,7 @@ enum ResearchCentreFixture {
                                         itemId: itemID, in: store),
                                      shareIsReadOnly: control.shareIsReadOnly,
                                      typography: control.typography,
-                                     presence: presence ?? FigureGridPresence(), window: window)
+                                     presence: presence ?? FigureGridPresence(), window: window,
+                                     notebookStrip: nil)
     }
 }

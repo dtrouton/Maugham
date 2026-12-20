@@ -17,7 +17,7 @@ final class DocBudgetTests: XCTestCase {
         "docs/INDEX.md": 466,
         "Maugham/Canvas/AREA.md": 7_951,
         "Maugham/OpLog/AREA.md": 7_981,
-        "Maugham/Views/AREA.md": 7_977,
+        "Maugham/Views/AREA.md": 7_969,
         "Maugham/Compiler/AREA.md": 7_934,
         "Maugham/Stores/AREA.md": 7_995,
         "Maugham/MCP/AREA.md": 6_945,

@@ -67,6 +67,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `DropIntent.swift` — top/middle/bottom drop position → structural action.
 - `DropClassification.swift` — one dropped `NSItemProvider`: file URL over image data; `ProviderDropRoute.swift`, a whole drop by type.
 - `ResearchTree.swift` — the recursive research node (`ResearchTreeNode`, `ResearchTreeActions`, `ResearchSelectionSync`, `ResearchNotebookVerb`).
+- `NotebookReading.swift` — Scribe's offers, notebook lines, run notices (pure), record cache; `NotebookReadingModifier.swift`, its wiring and banner.
 - `ResearchPasteImporter.swift` — ⌘V into research (`TreePasteRouting`).
 - `ResearchLinkPickerSheet.swift` — "Link Research…" on a document row.
 - `AddResearchLinkSheet.swift` — the Add Link sheet.
@@ -214,9 +215,9 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **No `NSPopover` for editor autocomplete** (tripwire 5): `TripwireGrepTests.test_noPopoverInEditorAutocomplete`.
 - **No parallel observable state on `EditorHost`; one `Binding` writes `displayText` exactly once** (tripwire 6): `EditorIntegrationHarnessTests`.
 - **No second caller of `EditorSurface.applyExternalText`** (tripwire 7): `TripwireGrepTests.test_applyExternalTextHasExactlyOneProductionCallSite`.
-- **No `.onTapGesture` for clickable rows inside `List(.sidebar)`; use `Button(.plain)`** (tripwire 9). A gesture attaches to a row's label leaf, never its container: a whole-row `.simultaneousGesture` ate drag initiation. `TripwireGrepTests.test_noTapGestureInASidebarListFile`, `TreeTravelGestureAttachmentTests.test_noTreeRowCarriesASwiftUITapGesture`.
-- **Move or delete user-editable content only through `DocumentStore`'s typed mover** (`relocate(plan:)`, `relocateUserContent(affectedPaths:perform:)`, `trash(relativePath:using:…)`), which closes and flushes before the FS call (tripwire 14): `TripwireGrepTests.test_noRawMoveOfUserContentOutsideTypedMover`.
-- **A pane that may show a `ContentUnavailableView` chains `.frame(maxWidth: .infinity, maxHeight: .infinity)` on it, and its outer `VStack` takes `.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)`** (tripwire 15), or the toolbar floats. `TripwireGrepTests.test_contentUnavailableViewAlwaysChainsFullFrame`.
+- **No `.onTapGesture` for clickable rows inside `List(.sidebar)`; use `Button(.plain)`** (tripwire 9). A gesture attaches to a row's label leaf, never its container. `TripwireGrepTests.test_noTapGestureInASidebarListFile`, `TreeTravelGestureAttachmentTests.test_noTreeRowCarriesASwiftUITapGesture`.
+- **Move or delete user-editable content only through `DocumentStore`'s typed mover** (`relocate(plan:)`, `relocateUserContent(affectedPaths:perform:)`, `trash(relativePath:using:…)`) (tripwire 14): `TripwireGrepTests.test_noRawMoveOfUserContentOutsideTypedMover`.
+- **A pane that may show a `ContentUnavailableView` chains `.frame(maxWidth: .infinity, maxHeight: .infinity)` on it, and its outer `VStack` takes `.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)`** (tripwire 15). `TripwireGrepTests.test_contentUnavailableViewAlwaysChainsFullFrame`.
 - **A rename-capable row copies `BinderRow`'s shape verbatim**: a `claimFocus()` that sleeps 30ms before focusing, fired from `.onAppear` and `.onChange(of: renamingItemId)` (tripwire 16). Prose only; `BinderRow.claimFocus()` is canonical.
 - **No raw `maugham.*` NotificationCenter traffic outside `MaughamEvent`; every post declares its scope** (tripwire 21): `TripwireGrepTests.test_noRawMaughamPostsOrSubscriptionsOutsideWrapper`.
 - **Key a Document-binding reload on the doc's PATH, not its id** (tripwire 22): a renamed or restored file keeps its id. `EditorHostReloadPredicateTests` pins `EditorHost.needsReload`.
@@ -231,7 +232,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 ### The window body and its family
 - **When `ProjectWindow.body` hits "unable to type-check this expression in reasonable time", extract a `ViewModifier`**: window behaviour lives in modifiers and a column arm is a call.
 - **A census reading "the window's code" reads the family BY TYPE**: `SourceTree.windowFamilyTypes` names the members: a member nothing declares throws. Absence checks still widen to the directory.
-- **`CentreColumn` and `RightColumn` are mounted once each, as the content and detail columns' roots**, so `EditorHost` and the canvas keep their identities across every route change.
+- **`CentreColumn` and `RightColumn` are mounted once each, as the content and detail columns' roots**.
 - **A column reads values and takes verbs as closures**; `CentreColumn` owns one piece of state, the board's open-notes counts.
 - **`canvasModel` is a `let`, and nothing in the window or columns reads `.scene`** (tripwire 30): `CanvasModel` rewrites its scene on every drag frame. `RegionInspectorPane` resolves the region one leaf down.
 - **The window's stores and `claude` services are the session's**: it gives its lease back in `.onDisappear`, and `CompilerRunModifier` runs `roster.shutdownAll()`, pipeline first; a merely released session is a live, billing process.
@@ -265,9 +266,9 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **A verb that files into a statement says where** (`FiledUnder`, from the write's own `FiledDestination`); the line links to any Brief it names.
 - **A statement host asks `statementIsInTheCentre` before it mounts** (`Maugham/Stores/AREA.md`, the gate).
 - **`PulledUpView.centreShows` is the one rule against a second editor on what the centre shows.** Open in Centre MOVES every kind; a canvas card or region is read-only beside (`PulledUpViewTests`, `PulledUpTests`). Back's `PulledUpHistory` never answers `beside`.
-- **On the canvas, a selection made after the last pull-up covers it** (`RightColumnContent.canvasDetailsCover`, `PulledUpMemory.canvasSelectionIsNewer`); only `CanvasDetailsCover` and `PulledUpWatch` read `selection`; Show it clears it; Esc declines while covered. Other centres' details stand above, collapsed.
+- **On the canvas, a selection made after the last pull-up covers it** (`RightColumnContent.canvasDetailsCover`, `PulledUpMemory.canvasSelectionIsNewer`); only `CanvasDetailsCover` and `PulledUpWatch` read `selection`; Show it clears it; Esc declines while covered.
 - **A fold is `PieceFoldIndex`, built per `Key` in `.task`**; a region row holds its palette cards; a Collection script's Scenes lead (`PieceFoldIndexTests`). Pull-up rows tag `TreeRowTag.pullUp` per piece: a key landing selects, then settles (`TreeRowSettle`); a click is the button's (`BinderTreeSelectionTests`).
-- **The old Inspector's fields live in `PieceRowMenus` and the status line** (`PieceTargetMenu`, over the OPEN piece), each asking `TreeStructureVerbs`; Brief's foot shows the set ones, opening the row's sheets (`PieceRowMenusTests`, `PieceTargetMenuTests`, `BriefAppraisalTests`).
+- **The old Inspector's fields live in `PieceRowMenus` and the status line** (`PieceTargetMenu`, over the OPEN piece), each asking `TreeStructureVerbs` (`PieceRowMenusTests`, `PieceTargetMenuTests`, `BriefAppraisalTests`).
 - **The ⌘⌥ keys are declared in `MaughamApp` alone**, grouped by destination (`RightColumnAppraisalTests`); ⌘⌥L is To resolve on Questions, ⌘⌥K the reading edition's To resolve (`EditionWiring`); ⌘⌥I/⌘⌥N's field consumes `briefFocus`.
 - **To resolve and Brief lead with the faces' title** (`RightColumnSubjectLine`).
 
@@ -294,6 +295,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **Research is the book's or a piece's: every tree surface and the gate ask `ResearchHomes`**; a fold row tags `TreeRowTag.inFold`.
 - **New Group at a piece's root has no store API** (`ResearchScope` routes notes, tables, assets, links; *New Table* is `ResearchTree`'s, not offered on a view-only share).
 - **Make Notebook / Not a Notebook come from the selection alone** (`ResearchNotebookVerb.of`); `performNotebookVerb` asks read-through.
+- **Transcribe / Stop Reading / Read Again are `NotebookReading.offer`, pure over (notebook, record, run, toggle)**; `performNotebookReading` asks read-through; Read Again over an edit asks (`TreeAlert.confirmReadAgain`). A notebook's line is `NotebookReading.lines`, cached, never read in a body (tripwire 4).
 - **A drop is classified by LOOKUP, never by an id's shape**, at every target (`TreeDropIntentTests.test_theGridCanTellALookupApartFromAGuessAtTheIdsShape`, `TripwireGrepTests.test_everyDropTargetInTheTreeReachesTheClassifier`).
 - **External drops route through `TreeDropIntent.classifyExternal`** to Add File's and paste's verbs.
 - **A drop target's hover asks its drop's own rules at `DropIntent.Position.of`** (`dropAnswers`, `TreeCanvasRowDrop.verdict`); its dashed look is no standing mark's (`TreeDropFeedbackTests`).
@@ -313,7 +315,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **The tree's cards come from its own `FigureCardCache`**, never the editor's.
 - **A drag onto Figures or Research is classified by `TreeDropIntent`, never in the row.** Research onto Figures is `useInDocument`, unasked; a figure onto Research or a group asks once (`PendingFigureSend`) and cannot be undone. Figures take no figure-on-figure drop.
 - **A legacy row is listed, never selected**: *Move into Figures* dry-runs the line, makes the figure, then `retargetFigureLine`s it; a parked copy named otherwise than the line's label is refused.
-- **The figure listing lives at window level** (`ReferenceIndexHost`, `FigureListingModel` in `ProjectWindow`), so rows need no mounted editor.
+- **The figure listing lives at window level** (`ReferenceIndexHost`, `FigureListingModel` in `ProjectWindow`).
 - **The palette wall is the subject's `open == .palette`, asked only through `showsPaletteWallCentre`** (`PaletteWallDoorTests.test_thePaletteIsComparedOnlyInTheOneQuestion`).
 - **Any subject change that takes `open` off the palette closes the wall and restores the inspector** (`PaletteWallState.applyPaletteWallChange`, in `PaletteWallModifier`); the wall's own Close returns to the subject it was opened over (`closingWall`).
 - **The Palette row is the wall's door**; nothing travels.
@@ -398,7 +400,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **A note has one source** (`ResolveFilter.source`): unstamped is Mine or Others, a coach-lane note its own pass, Maugham's `.maugham`; never another pass.
 - **The nudge keys on the RECORDED active pass and takes no filter argument**, document scope only.
 - **A held triage mark is checked and disabled**; re-applying appends an op whose ⌘Z undoes nothing visible.
-- **Four resolutions — Accept / Reject… / Stet / Archive — with Stet offered wherever Archive is; triage is a mark, not a resolution.** `AnnotationRow.showsReopen` is an exhaustive switch, so a new status must decide.
+- **Four resolutions — Accept / Reject… / Stet / Archive — with Stet offered wherever Archive is; triage is a mark, not a resolution.** `AnnotationRow.showsReopen` is an exhaustive switch.
 - **A figure note's row acts through the figure's host** (`FigureRowGate`, `withFigureHost`): Reject, Stet, Archive, Reopen, Got it and Reply work; a suggestion's Accept travels to its cell (off once deleted or in Research); ⌘Z only where the window holds the figure. A piece's figures follow its section; the board counts them on `FigureRecord.piece`.
 - **`ResolveScope` is derived from the faces**; the Book lays out by `TreeWalk.collect` and skips reference pieces.
 - **The cockpit reaches for the coach's seat nowhere** (`ReviewRoundCockpitTests.test_theProductionMountNeverReachesForTheSeat`); with no pass, both run buttons disable with `noEditorReason`.
@@ -422,7 +424,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **The second stet searches the whole project's UNFILTERED list** (`Document.annotations()` defaults to open); Escape on its dialog abandons.
 - **`FirstReaderRuling` is the only file that names `.firstReader` to `RulingPerformer`**: `TripwireGrepTests.test_theFirstReadersStatementIsWrittenFromOneFile`.
 - **`LessonLedgerVerbs` is the only file that writes the ledger**: `TripwireGrepTests.test_theLessonsLedgerIsWrittenFromOneFile`. Retire edits in place, never revokes; filing is find-or-create by heading.
-- **A habit's ledger heading is `Letter.Habit.ledgerHeading`'s answer**, so one habit has one identity.
+- **A habit's ledger heading is `Letter.Habit.ledgerHeading`'s answer**.
 - **The letter's two writing verbs are shared by both hosts** (`ReviewRoundCockpitTests.test_bothHostsKeepThroughTheOneVerb`); research-note filing callers are `TripwireGrepTests.test_filingAResearchNoteHasAKnownSetOfCallers`.
 - **`freshEyes` is a stated input, never inferred from wired closures.**
 - **A refused write clears the press memory** so the control comes back, and each verb has its own failure line.

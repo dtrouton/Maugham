@@ -809,7 +809,14 @@ struct BinderTreeVerbs {
             figureVerbRefusal: { [figures = figures] item in figures.bringBackRefusal(for: item) },
             // Make Notebook / Not a Notebook (handwritten pages plan 1, D8).
             notebookVerb: { [store] ids in ResearchNotebookVerb.of(ids, in: store.manifest) },
-            performNotebookVerb: { verb in performNotebookVerb(verb) })
+            performNotebookVerb: { verb in performNotebookVerb(verb) },
+            // Transcribe / Stop Reading / Read Again (handwritten pages plan
+            // 2, D12): the window's cache answers; the door asks read-through.
+            notebookReading: { [state, store] item in
+                state.notebookReading.offer(for: item, in: store.manifest.research)
+            },
+            performNotebookReading: { verb in performNotebookReading(verb) },
+            statusLine: { [state] item in state.notebookReading.lines[item.id] })
         // A shared row's feedback: `internalDrop`/`externalDrop`'s own rule.
         bundle.dropAnswers = { item in dropAnswers(on: .researchRow(item.id)) }
         // The click's twin and ⌘↓'s (shell p5 Task 7, rows 64–66).
@@ -967,6 +974,71 @@ struct BinderTreeVerbs {
                 state.pendingError = error.localizedDescription
             }
         }
+    }
+
+    /// **Transcribe, Stop Reading and Read Again, through the read-through
+    /// question** (handwritten pages plan 2, D12): a refusal is said in the
+    /// tree's alert; Read Again over the writer's edit asks first
+    /// (`ReadAgainAsk`, D7). A run that ends is told by the window's wiring
+    /// (`NotebookReadingModifier`), never here. Its work, which a test awaits.
+    @discardableResult
+    func performNotebookReading(_ verb: NotebookReadingOffer.Verb) -> Task<Void, Never>? {
+        switch verb {
+        case .stopReading:
+            state.notebookReading.scribe?.cancel()
+            return nil
+        case .transcribe(let notebookId):
+            if let refusal = readThroughRefusal([notebookId]) { state.pendingError = refusal; return nil }
+            guard let scribe = state.notebookReading.scribe else {
+                state.pendingError = NotebookReading.notWired
+                return nil
+            }
+            return Task { @MainActor [state] in
+                Self.say(await scribe.transcribe(notebookId: notebookId), state: state)
+            }
+        case .readAgain(let notebookId, let pageId):
+            if let refusal = readThroughRefusal([pageId]) { state.pendingError = refusal; return nil }
+            return Self.readAgain(notebookId: notebookId, pageId: pageId, consent: false, state: state)
+        }
+    }
+
+    /// **The inbox's Transcribe…, after its filing landed**: the notebook is
+    /// the window's subject (the writer sees its line), then it is read.
+    @discardableResult
+    func transcribeFiled(_ notebook: ResearchItem) -> Task<Void, Never>? {
+        $subject.navigate(to: .research(notebook.id), in: store)
+        return performNotebookReading(.transcribe(notebookId: notebook.id))
+    }
+
+    /// Read Again's Replace: the same page again, with the writer's consent.
+    @discardableResult
+    static func confirmReadAgain(_ ask: ReadAgainAsk, state: BinderTreeSectionsState) -> Task<Void, Never>? {
+        readAgain(notebookId: ask.notebookId, pageId: ask.pageId, consent: true, state: state)
+    }
+
+    private static func readAgain(notebookId: String, pageId: String, consent: Bool,
+                                  state: BinderTreeSectionsState) -> Task<Void, Never>? {
+        guard let scribe = state.notebookReading.scribe else {
+            state.pendingError = NotebookReading.notWired
+            return nil
+        }
+        return Task { @MainActor in
+            let outcome = await scribe.readAgain(notebookId: notebookId, pageId: pageId,
+                                                 overwritingWritersEdits: consent)
+            if !consent, case .refused(.writerEdited(let title)) = outcome {
+                state.pendingAlert = .confirmReadAgain(
+                    ReadAgainAsk(notebookId: notebookId, pageId: pageId, pageTitle: title))
+                return
+            }
+            say(outcome, state: state)
+        }
+    }
+
+    /// A refused verb, said in the tree's alert; anything else is the run's.
+    private static func say(_ outcome: ScribeOrchestrator.Outcome, state: BinderTreeSectionsState) {
+        guard case .refused(let refusal) = outcome,
+              let sentence = NotebookReading.sentence(for: refusal) else { return }
+        state.pendingError = sentence
     }
 
     /// **A tree rename, through the read-through question** (closing round A).
@@ -1401,6 +1473,10 @@ enum BinderTreeSection: CaseIterable {
 @MainActor
 @Observable
 final class BinderTreeSectionsState {
+    /// **Scribe as the tree draws it** (handwritten pages plan 2): each
+    /// notebook's line and record, cached, and the run and toggle the offers
+    /// read. Kept current by `NotebookReadingModifier`.
+    let notebookReading = NotebookReading()
     /// The row currently showing its inline-rename `TextField` (tripwire 16 —
     /// `ResearchRow` owns the focus dance; nothing here touches it).
     var renamingItemId: String?

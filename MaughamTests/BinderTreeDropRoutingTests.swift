@@ -1235,7 +1235,7 @@ final class BinderTreeDropRoutingTests: XCTestCase {
     /// refused by nothing), or only ask (offers, menus, the drag's record),
     /// and the figure verb, which has its own gate (`figureVerbRefusal`).
     static let changing = ["rename", "internalDrop", "delete", "move", "deleteMany", "performHome",
-                           "performNotebookVerb"]
+                           "performNotebookVerb", "performNotebookReading"]
     static let classified = Set(changing + [
         "externalDrop", "newNote", "newTable", "newGroup", "addFile", "addLink", "duplicate",
         "offersMaking", "offersDuplicate", "selectionForRow", "moveTargets", "dragStarted",
@@ -1245,10 +1245,14 @@ final class BinderTreeDropRoutingTests: XCTestCase {
         // window's subject, never the row, so read-through holds nothing back.
         "pullUpTitle", "pullUp", "openInCentre",
         // Make Notebook's offer (handwritten pages plan 1): asks only.
-        "notebookVerb"])
+        "notebookVerb",
+        // Scribe's offer and a notebook's line (plan 2): read the window's
+        // cache, change nothing.
+        "notebookReading", "statusLine"])
     /// The doors a changing verb goes through, and what reaches the question.
     static let doors = ["renameResearch": 0, "routeResearchRowDrop": 0, "requestDelete": 0,
-                        "requestMove": 0, "performHome": 0, "performNotebookVerb": 0]
+                        "requestMove": 0, "performHome": 0, "performNotebookVerb": 0,
+                        "performNotebookReading": 0]
 
     static func actionFields(in text: String) -> [String] {
         guard let start = text.range(of: "struct ResearchTreeActions {"),

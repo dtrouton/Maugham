@@ -116,6 +116,11 @@ extension Notification.Name {
     /// Status and an open round report read again. Data event, scope
     /// `.project(for: projectURL)`.
     public static let maughamTranslationRoundChanged = Notification.Name("maugham.translation.round.changed")
+    /// Posted by the presenter's `.notebook` arm when a notebook's record
+    /// changes on disk (another Mac's read arriving, or this Mac's own echo),
+    /// so the tree's notebook lines read the record again
+    /// (`NotebookReadingModifier`). Data event, scope `.project(for: projectURL)`.
+    public static let maughamNotebookRecordChanged = Notification.Name("maugham.notebook.record.changed")
     /// Posted by the round report and the Translation pane to take the writer
     /// to one paragraph of one edition, read in its language. Scope: .keyWindow.
     /// `userInfo["document_id"]`, `["language"]`, `["paragraph_id"]`.

@@ -19,6 +19,12 @@ struct InboxPane: View {
     let canTranscribe: Bool
     /// Re-arm + kick transcription for an entry (DocumentStore.retranscribe).
     let retranscribe: (InboxEntry) -> Void
+    /// **Why Transcribe… is drawn disabled** (Claude off, another notebook
+    /// being read; handwritten pages plan 2, D12, D14), or nil.
+    var transcribeRefusal: String? = nil
+    /// **What Transcribe… does once its notebook is filed**: the window shows
+    /// it and Scribe reads it. Nil offers no Transcribe….
+    var transcribeFiled: ((ResearchItem) -> Void)? = nil
 
     /// Local transcription exists only on Apple Silicon (see
     /// DocumentStore.makeTranscriber) — one answer for both mounts, the right
@@ -66,6 +72,25 @@ struct InboxPane: View {
     @State private var palettePicking: InboxEntry?
     @State private var palettePickingPages: InboxPagesRow?
     @State private var notebookPicking: InboxPagesRow?
+    /// The set or photograph Transcribe… is choosing a home for.
+    @State private var transcribePicking: TranscribeSource?
+
+    /// What Transcribe… files: a set of pages, or one photograph as a
+    /// notebook of one page.
+    enum TranscribeSource: Identifiable {
+        case pages(InboxPagesRow)
+        case photo(InboxEntry)
+
+        var id: String {
+            switch self {
+            case .pages(let pages): return "pages:\(pages.id)"
+            case .photo(let entry): return "photo:\(entry.id)"
+            }
+        }
+    }
+
+    static let transcribeTitle = "Transcribe\u{2026}"
+    static let transcribePickerTitle = "Transcribe into Research for\u{2026}"
 
     /// What was NOT applied from the inbox's manifests: rows something other
     /// than Maugham wrote into a capture stream. They are kept as forensics and
@@ -315,6 +340,14 @@ struct InboxPane: View {
         .sheet(item: $notebookPicking) { pages in
             PromoteTargetPickerSheet(store: projectStore) { docId in
                 file(pages, scope: .document(docId), role: .notebook)
+            }
+        }
+        .sheet(item: $transcribePicking) { source in
+            PromoteTargetPickerSheet(
+                store: projectStore, title: Self.transcribePickerTitle,
+                wholeBook: { transcribe(source, scope: .shared) }
+            ) { docId in
+                transcribe(source, scope: .document(docId))
             }
         }
         .sheet(item: $palettePickingPages) { pages in
@@ -576,6 +609,11 @@ struct InboxPane: View {
             // unreachable to VoiceOver, and unavailable when the Inbox is the
             // centre with no canvas on screen to drop onto.
             Button("Send to Canvas") { sendToCanvas(entry) }
+            if entry.kind == .image, transcribeFiled != nil {
+                Button(Self.transcribeTitle) { transcribePicking = .photo(entry) }
+                    .disabled(transcribeRefusal != nil)
+                    .help(transcribeRefusal ?? "")
+            }
             if entry.kind == .audio {
                 Button("Edit Transcript…") { editing = entry }
                 // Offer manual (re)transcription for any audio capture except one
@@ -644,6 +682,12 @@ struct InboxPane: View {
         .contextMenu {
             Group {
                 Group {
+                    if transcribeFiled != nil {
+                        // The set's own refusal (pages still arriving) first.
+                        Button(Self.transcribeTitle) { transcribePicking = .pages(pages) }
+                            .disabled(transcribeRefusal != nil)
+                            .help(refusal ?? transcribeRefusal ?? "")
+                    }
                     Button("File as Notebook") { file(pages, scope: .shared, role: .notebook) }
                     Button("File as Notebook for\u{2026}") { notebookPicking = pages }
                     Button("Keep as Photographs") { file(pages, scope: .shared, role: nil) }
@@ -746,6 +790,27 @@ struct InboxPane: View {
             do {
                 _ = try await store.fileAsNotebook(
                     pages.pageSet, projectStore: projectStore, scope: scope, role: role)
+            } catch { promoteError = Self.alertText(for: error) }
+        }
+    }
+
+    /// **Transcribe…, one act to the writer** (plan 2, D12): the set (or the
+    /// photograph, as a notebook of one page) filed as a notebook, then read.
+    /// A filing that fails is today's alert and nothing is read.
+    private func transcribe(_ source: TranscribeSource, scope: ResearchScope) {
+        audio.stop()
+        Task {
+            do {
+                let notebook: ResearchItem
+                switch source {
+                case .pages(let pages):
+                    notebook = try await store.fileAsNotebook(
+                        pages.pageSet, projectStore: projectStore, scope: scope, role: .notebook)
+                case .photo(let entry):
+                    notebook = try await store.fileAsNotebook(
+                        photo: entry, projectStore: projectStore, scope: scope)
+                }
+                transcribeFiled?(notebook)
             } catch { promoteError = Self.alertText(for: error) }
         }
     }

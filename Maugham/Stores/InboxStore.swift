@@ -771,8 +771,11 @@ final class InboxStore {
         case setNotReady(String)
         /// Another act on this set is in flight (`whileFiling`); quiet.
         case alreadyFiling(String)
+        /// Transcribe… on a capture that is not a photograph.
+        case notAPhotograph
         var errorDescription: String? {
             switch self {
+            case .notAPhotograph: return "Only a photograph can be transcribed as a notebook page."
             case .setNotReady(let reason): return reason
             case .alreadyFiling: return "This set is already being filed."
             case .assetMissing(let n): return "Inbox asset file is missing: \(n)"
@@ -892,6 +895,18 @@ final class InboxStore {
         try await whileFiling(set.batchId) {
             try await file(set, projectStore: projectStore, scope: scope, role: role)
         }
+    }
+
+    /// **One photograph filed as a notebook of one page** (Transcribe… on a
+    /// single photo row, plan 2 D12): the set verb above over the set of one
+    /// (`PageSet.ofOne`), so its order, refusals and convergence are the
+    /// set's. Anything but a photograph is refused before anything moves.
+    @discardableResult
+    func fileAsNotebook(
+        photo entry: InboxEntry, projectStore: ProjectStore, scope: ResearchScope = .shared
+    ) async throws -> ResearchItem {
+        guard entry.kind == .image else { throw InboxError.notAPhotograph }
+        return try await fileAsNotebook(.ofOne(entry), projectStore: projectStore, scope: scope)
     }
 
     private func file(

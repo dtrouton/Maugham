@@ -352,7 +352,7 @@ final class ReadThroughResearchSurfaceTests: XCTestCase {
     /// surface that refused without asking would refuse in silence.
     static let refusalSites: [String: Int] = [
         "Maugham/Views/ReadThrough.swift": 2,               // the gate: a target, a path
-        "Maugham/Views/CentreColumn.swift": 1,              // research in the centre
+        "Maugham/Views/CentreColumn.swift": 2,              // research in the centre; a notebook's verb strip (plan 2)
         "Maugham/Views/PulledUpView.swift": 1,              // research pulled up
         "Maugham/Views/ProjectWindow.swift": 1,             // the padlock over research
         "Maugham/Views/FigureSubjectColumns.swift": 1,      // the centre's grid
@@ -367,9 +367,10 @@ final class ReadThroughResearchSurfaceTests: XCTestCase {
         "Maugham/Views/ProjectSearchView.swift": 1,         // Find's manuscript arm, from its one gate
         // The tree's research rows (shell p5a closing round A): the one
         // question and the doors that ask it — rename, delete, move, unlink,
-        // Make Notebook (handwritten pages plan 1) — and a move's losing
-        // chapters (closing round A3).
-        "Maugham/Views/BinderTreeSections.swift": 8,
+        // Make Notebook (handwritten pages plan 1), Transcribe and Read
+        // Again (plan 2: `performNotebookReading`'s two arms that change a
+        // note) — and a move's losing chapters (closing round A3).
+        "Maugham/Views/BinderTreeSections.swift": 10,
         "Maugham/Views/BinderTreeDrops.swift": 2,           // a drag out, its named refusal
     ]
 

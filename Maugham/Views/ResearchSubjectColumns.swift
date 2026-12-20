@@ -299,12 +299,16 @@ struct ResearchSubjectCentre: View {
     var typography: TypographySettings = .defaults
     var presence: FigureGridPresence? = nil
     var window: NSWindow? = nil
+    /// A notebook's or a page's line and verb (handwritten pages plan 2), the
+    /// mount's answer; nil draws nothing.
+    var notebookStrip: NotebookReadingStrip? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             if let readThrough {
                 ReadThroughLine(offer: readThrough.resumeOffer, window: window)
             }
+            if let notebookStrip { notebookStrip }
             if let researchRefusal, case .note = ProjectWindow.researchCentreRoute(id: itemID, in: store.manifest) {
                 ResearchRefusalLine(refusal: researchRefusal)
             }

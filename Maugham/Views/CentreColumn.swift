@@ -165,7 +165,8 @@ struct CentreColumn: View {
                                   researchRefusal: documentStore.researchTextRefusal(itemId: id, in: store),
                                   shareIsReadOnly: editorControl.shareIsReadOnly,
                                   typography: editorControl.typography,
-                                  presence: figureGridPresence, window: window)
+                                  presence: figureGridPresence, window: window,
+                                  notebookStrip: notebookStrip(for: id, store: store))
         case .figure(let id):
             FigureSubjectSurface(
                 figureID: id, store: store, documentStore: documentStore, figureWindows: figureWindows,
@@ -185,7 +186,30 @@ struct CentreColumn: View {
             // (shell closing A7): the faces there were a piece only glanced at.
             InboxPane(store: documentStore.inboxStore, projectStore: store,
                       canTranscribe: InboxPane.localTranscriptionAvailable,
-                      retranscribe: { entry in Task { await documentStore.retranscribe(entry) } })
+                      retranscribe: { entry in Task { await documentStore.retranscribe(entry) } },
+                      transcribeRefusal: treeState.notebookReading.inboxRefusal,
+                      transcribeFiled: { notebook in
+                          BinderTreeVerbs(store: store, state: treeState, subject: $subject)
+                              .transcribeFiled(notebook)
+                      })
+        }
+    }
+
+    /// **A notebook or one of its pages in the centre**: its line and its
+    /// verb (handwritten pages plan 2), from the tree's cache, hidden where the
+    /// row's menu would hide it (read-through, the posture); nil for anything
+    /// else.
+    private func notebookStrip(for id: String, store: ProjectStore) -> NotebookReadingStrip? {
+        guard let item = TreeWalk.find(id: id, in: store.manifest.research) else { return nil }
+        let reading = treeState.notebookReading
+        // The row menu's own rule, asked through its one function.
+        let mayChange = BinderTreeVerbs.offersChanging(
+            item, readThroughRefuses: readThrough.refusal(.research(id)) != nil, store: store)
+        let offer = reading.offer(for: item, in: store.manifest.research, mayChange: mayChange)
+        let line = item.isNotebook ? reading.lines[id] : nil
+        guard offer != nil || line != nil else { return nil }
+        return NotebookReadingStrip(line: line, offer: offer) { verb in
+            BinderTreeVerbs(store: store, state: treeState, subject: $subject).performNotebookReading(verb)
         }
     }
 

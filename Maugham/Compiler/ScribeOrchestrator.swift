@@ -231,6 +231,10 @@ final class ScribeOrchestrator {
     private var stopRequested: Int?
 
     var isRunning: Bool { active != nil }
+    /// The notebook a run is claimed for, from the verb's first moment (before
+    /// `runState` names it) to its end; nil when nothing runs. What the
+    /// surfaces offer Stop Reading on, and refuse a second run beside.
+    var liveNotebookId: String? { active?.notebookId }
 
     func configure(environment: Environment) {
         self.environment = environment

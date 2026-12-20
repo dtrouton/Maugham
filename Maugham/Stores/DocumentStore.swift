@@ -2988,6 +2988,12 @@ extension DocumentStore: ProjectFolderPresenterDelegate {
                 try? await doc.handleExternalDiskChange(diskMd: diskText)
             }
 
+        case .notebook:
+            // A notebook's record changed: another Mac's read arriving (or
+            // this Mac's own write echoing, harmlessly). The tree's notebook
+            // lines read the records again (`NotebookReadingModifier`).
+            MaughamEvent.postNotebookRecordChanged(projectURL: projectURL)
+
         case .inbox(_, _):
             // A capture (or a Mac-side status transition) landed in `.maugham/inbox/`.
             // Refresh is a direct call — deliberately NOT a notification (ADR 0021).
@@ -3006,7 +3012,7 @@ extension DocumentStore: ProjectFolderPresenterDelegate {
         case .sessionLog, .uiState, .conflictBackup, .scratch, .pending, .trash,
              .publishTemplate, .publishStyles, .publishConfig, .publishAsset,
              .publishBuild, .publicationsLog, .publicationSnapshot, .exports,
-             .researchTable, .researchVersion, .researchNote, .notebook, .renderIds, .unknownSidecar,
+             .researchTable, .researchVersion, .researchNote, .renderIds, .unknownSidecar,
              .outsideProject:
             // No presenter routing today. Each case has a named owner in
             // `Maugham/Stores/AREA.md`; wiring one up is "add a case branch"

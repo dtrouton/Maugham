@@ -83,6 +83,15 @@ struct ResearchTreeActions {
     /// offers changing it; nil offers neither. Its work, which a test awaits.
     var notebookVerb: (_ ids: [String]) -> ResearchNotebookVerb? = { _ in nil }
     var performNotebookVerb: (ResearchNotebookVerb) -> Task<Void, Never>? = { _ in nil }
+    /// **Transcribe / Stop Reading / Read Again** (handwritten pages plan 2,
+    /// D12) on a notebook or one of its pages — `NotebookReading.offer` —
+    /// offered where the row offers changing it; nil offers none. Its work,
+    /// which a test awaits.
+    var notebookReading: (ResearchItem) -> NotebookReadingOffer? = { _ in nil }
+    var performNotebookReading: (NotebookReadingOffer.Verb) -> Task<Void, Never>? = { _ in nil }
+    /// A notebook row's line ("Reading page 3 of 6"), from the window's
+    /// cache (`NotebookReading.lines`); nil draws nothing.
+    var statusLine: (ResearchItem) -> String? = { _ in nil }
 }
 
 /// **What the row menu offers toward a notebook** (D8), a pure answer of the
@@ -255,7 +264,8 @@ struct ResearchTreeNode: View {
             },  // both pass the bundle's accept/refuse straight back to the row
             dropAnswers: { actions.dropAnswers(item) },
             caption: caption,
-            onDragStart: { [actions, item, inFold] in actions.dragStarted(item.id, inFold) })
+            onDragStart: { [actions, item, inFold] in actions.dragStarted(item.id, inFold) },
+            statusLine: actions.statusLine(item))
             .tag(rowTag)
             .contextMenu {
                 // What the row's click and double-click do, first (row 65).
@@ -291,6 +301,13 @@ struct ResearchTreeNode: View {
                 }
                 if changes, let verb = actions.notebookVerb(acting) {
                     Button(verb.title) { _ = actions.performNotebookVerb(verb) }
+                    Divider()
+                }
+                if changes, acting.count == 1, let offer = actions.notebookReading(item) {
+                    Button(offer.title) { _ = actions.performNotebookReading(offer.verb) }
+                        .disabled(offer.refusal != nil)
+                        .help(offer.refusal ?? "")
+                    if let refusal = offer.refusal { Text(refusal) }
                     Divider()
                 }
                 let targets = changes ? actions.moveTargets(acting) : []
