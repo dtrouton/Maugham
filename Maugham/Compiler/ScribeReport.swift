@@ -20,7 +20,10 @@ enum ScribeReport {
 
     /// One page's read.
     struct Read: Equatable {
+        /// Empty only on a blank page.
         let text: String
+        /// The page holds no writing: a read with no words, never a failure.
+        var blank: Bool = false
         let doubts: [NotebookRecord.Doubt]
         let leftOut: [NotebookRecord.LeftOut]
         /// Nil when the reply did not say (the first page has nothing before it).
@@ -34,6 +37,7 @@ enum ScribeReport {
         static let doubts = "doubts"
         static let leftOut = "left_out"
         static let continuesFromPrevious = "continues_from_previous"
+        static let blank = "blank"
         static let quote = "quote"
         static let reason = "reason"
         static let region = "region"
@@ -48,7 +52,8 @@ enum ScribeReport {
         "region": {"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.04}}], \
         "left_out": [{"region": {"x": 0.1, "y": 0.5, "width": 0.2, "height": \
         0.03}}], "continues_from_previous": true}
-        "text" is never empty. Each doubt quotes words exactly as they stand in \
+        "text" is never empty, except on a page with no writing on it, which \
+        answers "text": "" and "blank": true. Each doubt quotes words exactly as they stand in \
         "text" and says why. Each "left_out" entry is one crossed-out passage. \
         A region is where on the page, normalised to the page image: 0 to 1, \
         top-left origin; leave "region" out when you cannot place it. \
@@ -73,17 +78,37 @@ enum ScribeReport {
     // MARK: - Parsing
 
     /// A read's reply, or nil when it is unusable as a whole: no report
-    /// object, more than one, no `text`, or any malformed list or doubt.
+    /// object, more than one, no `text` (unless `blank` is true, when the
+    /// text must be empty or absent), or any malformed list or doubt.
     static func parseRead(_ raw: String) -> Read? {
         guard let object = ReportJSON.onlyObject(
                 in: raw, shapedBy: [WireField.text, WireField.doubts, WireField.leftOut,
-                                    WireField.continuesFromPrevious]),
-              let text = ReportJSON.nonEmptyString(object[WireField.text]),
+                                    WireField.continuesFromPrevious, WireField.blank]),
+              let blank = blankField(object),
+              let text = blank ? blankText(object) : ReportJSON.nonEmptyString(object[WireField.text]),
               let doubts = ReportJSON.parseList(object, key: WireField.doubts, parseItem: parseDoubt),
               let leftOut = ReportJSON.parseList(object, key: WireField.leftOut, parseItem: parseLeftOut),
               let continues = continuesField(object)
         else { return nil }
-        return Read(text: text, doubts: doubts, leftOut: leftOut, continuesFromPrevious: continues)
+        return Read(text: text, blank: blank, doubts: doubts, leftOut: leftOut,
+                    continuesFromPrevious: continues)
+    }
+
+    /// Absent or null is false; a Bool is itself; anything else is a
+    /// malformed report (`nil`).
+    private static func blankField(_ object: [String: Any]) -> Bool? {
+        guard let raw = object[WireField.blank], !(raw is NSNull) else { return false }
+        guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
+    /// A blank page's text: "" when absent, null or only whitespace; nil
+    /// (a malformed report) when it carries words.
+    private static func blankText(_ object: [String: Any]) -> String? {
+        guard let raw = object[WireField.text], !(raw is NSNull) else { return "" }
+        guard let text = raw as? String,
+              text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return ""
     }
 
     /// A check's doubts (an empty list is a check that found nothing), or nil

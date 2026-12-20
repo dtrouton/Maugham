@@ -304,6 +304,20 @@ final class AgentRosterTests: XCTestCase {
         pipelineEnvironment.model = "before"
         roster.pipeline.configure(environment: pipelineEnvironment)
 
+        roster.scribe.configure(environment: ScribeOrchestrator.Environment(
+            projectId: "p-1",
+            model: "before",
+            isEnabled: { true },
+            notebook: { _ in nil },
+            record: { _ in NotebookRecord() },
+            transcription: { _ in nil },
+            crossedOut: { .leaveOut },
+            writeMCPConfig: { configURL },
+            makeRunner: noRunner,
+            land: { _ in .abandoned },
+            recordFailure: { _, _, _ in },
+            recordCheck: { _, _, _ in }))
+
         roster.updateModel(.deep)
 
         let deep = CompilerModelChoice.deep.claudeModel
@@ -312,5 +326,7 @@ final class AgentRosterTests: XCTestCase {
         XCTAssertEqual(roster.designer.configuredModel, deep)
         XCTAssertEqual(roster.pipeline.configuredModel, deep,
                        "the pipeline's cold legs spawn their own readers on this model")
+        XCTAssertEqual(roster.scribe.configuredModel, deep,
+                       "Scribe's next page turn spawns on the depth menu's model (S8)")
     }
 }

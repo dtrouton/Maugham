@@ -1,0 +1,259 @@
+import Foundation
+import MaughamCore
+import os
+
+private let scribeLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.maugham.Maugham", category: "Scribe")
+
+/// **Scribe's production wiring: one project's stores, as the closures a run
+/// executes on.** `TranslatorEnvironment+Project.swift`'s peer: separate from
+/// `ScribeOrchestrator.swift` so that file names no store, and every capture
+/// weak, so a closed window's project is never held by a closure.
+extension ScribeOrchestrator.Environment {
+
+    /// - Parameters:
+    ///   - preferences: the AI toggle, read at every verb and every spawn.
+    ///   - model: the depth menu's (S8), kept current by `updateModel`.
+    @MainActor
+    static func production(
+        store: ProjectStore,
+        documentStore: DocumentStore,
+        projectURL: URL,
+        preferences: UserPreferences,
+        model: String = CompilerOrchestrator.defaultModel
+    ) -> ScribeOrchestrator.Environment {
+        ScribeOrchestrator.Environment(
+            projectId: ProjectIdentifier.id(for: projectURL),
+            model: model,
+            isEnabled: { [weak preferences] in preferences?.mcpEnabled ?? false },
+            notebook: { [weak store] id in store.flatMap { ScribeIngest.notebook(id, in: $0) } },
+            record: { id in NotebookRecord.load(forNotebook: id, in: projectURL) },
+            transcription: { [weak store, weak documentStore] id in
+                guard let store, let note = ScribeIngest.transcriptionNote(in: id, store: store) else {
+                    return nil
+                }
+                await documentStore?.settleResearchNoteEdits(itemId: note.id)
+                return ScribeIngest.body(of: note, store: store)?.text
+            },
+            crossedOut: { [weak documentStore] in
+                documentStore?.uiState.crossedOutWriting ?? .leaveOut
+            },
+            writeMCPConfig: {
+                try ClaudeCLISession.writeMCPConfig(
+                    bridgeBinary: ClaudeCLISession.bridgeBinary,
+                    socketPath: BuildVariant.current.mcpSocketPath,
+                    to: ClaudeCLISession.sessionConfigDirectory)
+            },
+            makeRunner: { [weak preferences] configURL, model in
+                // Bridged (D1: the page is seen through `read_document`), and
+                // keeping no transcript (S7).
+                ClaudeCLISession(
+                    model: model,
+                    confinement: .bridged(mcpConfigPath: configURL),
+                    transcript: .notKept,
+                    cliOverride: nil,
+                    isEnabled: { [weak preferences] in preferences?.mcpEnabled ?? false })
+            },
+            land: { [weak store, weak documentStore] landing in
+                guard let store, let documentStore else { return .abandoned }
+                return await ScribeIngest.land(landing, store: store, documentStore: documentStore,
+                                               projectURL: projectURL)
+            },
+            recordFailure: { notebookId, pageId, reason in
+                ScribeIngest.updatePage(pageId, of: notebookId, in: projectURL) { page in
+                    page.state = .failed
+                    page.failure = reason
+                }
+            },
+            recordCheck: { notebookId, pageId, result in
+                ScribeIngest.updatePage(pageId, of: notebookId, in: projectURL) { page in
+                    switch result {
+                    case .success(let doubts):
+                        page.doubts = ScribeIngest.merged(page.doubts, doubts)
+                        page.checkFailure = nil
+                    case .failure(let failure):
+                        page.checkFailure = failure.reason
+                    }
+                }
+            })
+    }
+}
+
+/// **Where a page's read lands** (D4–D7): the `Transcription` note in the
+/// notebook, and the notebook's record. The orchestrator reaches it through
+/// `Environment.land` from its one parsed-read arm.
+enum ScribeIngest {
+
+    /// The note's title (D4).
+    static let noteTitle = "Transcription"
+
+    /// The notebook's pages: its image children, in order; its notes are not
+    /// pages. Nil for anything that is not a notebook.
+    @MainActor
+    static func notebook(_ id: String, in store: ProjectStore) -> ScribeOrchestrator.Notebook? {
+        guard let group = TreeWalk.find(id: id, in: store.manifest.research), group.isNotebook else {
+            return nil
+        }
+        let pages = (group.children ?? [])
+            .filter { $0.type == .asset && $0.kind == .image }
+            .map { ScribeOrchestrator.Notebook.Page(id: $0.id, title: $0.title) }
+        return ScribeOrchestrator.Notebook(id: id, pages: pages)
+    }
+
+    /// The notebook's transcription note: its first text note titled
+    /// `Transcription`, or nil.
+    @MainActor
+    static func transcriptionNote(in notebookId: String, store: ProjectStore) -> ResearchItem? {
+        TreeWalk.find(id: notebookId, in: store.manifest.research)?.children?.first {
+            $0.type == .asset && $0.kind == .document && $0.title == noteTitle
+        }
+    }
+
+    /// A note's text and the bytes it was made from (the door's
+    /// compare-and-swap), or nil when the file will not read. A missing file
+    /// reads as empty.
+    @MainActor
+    static func body(of note: ResearchItem, store: ProjectStore)
+        -> (text: String, bytes: ResearchNoteExpectation)? {
+        guard let path = note.path, let url = try? store.resolvedProjectPath(path) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return ("", .of(nil)) }
+        guard let data = try? Data(contentsOf: url), // adr-0018-ok: a research note, not manuscript — no op log to derive from
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return (text, .of(data))
+    }
+
+    /// **The landing, in D4–D7's order**: the note door's refusal (RULING-65)
+    /// before anything is made; the note made on the first page that lands
+    /// (taken back if its first body write does not land); the section
+    /// replaced only under D7; saved through the note door as the
+    /// assistant's, `mustLand`; then the record. Anything that stops it before
+    /// the note's text is written writes nothing at all.
+    @MainActor
+    static func land(_ landing: ScribeOrchestrator.Landing, store: ProjectStore,
+                     documentStore: DocumentStore, projectURL: URL) async -> ScribeOrchestrator.Landed {
+        guard ScribeIngest.notebook(landing.notebookId, in: store) != nil else {
+            return .failed("The notebook is no longer in Research, so nothing was written.")
+        }
+        if let refusal = await documentStore.settledResearchTextRefusal(
+            forANewNoteIn: landing.notebookId, in: store) {
+            return .failed(ProjectStoreError.couldNotSave(noteTitle) + ": \(refusal.reason).")
+        }
+        guard landing.stillWanted() else { return .abandoned }
+        let text = landing.read.blank ? "" : landing.read.text
+        let title = landing.page.title
+
+        for _ in 1...2 {
+            guard let note = transcriptionNote(in: landing.notebookId, store: store) else {
+                return await landOnANewNote(landing, text: text, store: store,
+                                            documentStore: documentStore, projectURL: projectURL)
+            }
+            await documentStore.settleResearchNoteEdits(itemId: note.id)
+            guard landing.stillWanted() else { return .abandoned }
+            guard let current = body(of: note, store: store) else {
+                return .failed("The transcription note couldn\u{2019}t be read, so nothing was written.")
+            }
+            let sections = TranscriptionSections(parsing: current.text)
+            let scribeHash = NotebookRecord.load(forNotebook: landing.notebookId, in: projectURL)
+                .page(landing.page.id).scribeHash
+            guard ScribeOrchestrator.mayReplace(section: sections.section(forPage: title),
+                                                scribeHash: scribeHash, consent: landing.consent) else {
+                return .keptWritersText
+            }
+            let newBody = sections.replacingSection(forPage: title, with: text, pageOrder: landing.pageOrder)
+            switch await documentStore.saveResearchNote(
+                itemId: note.id, text: newBody, by: .assistant, mustLand: true,
+                expecting: current.bytes, notesOnly: true, from: store) {
+            case .saved:
+                return recordRead(landing, text: text, projectURL: projectURL)
+            case .changedSinceTheCallerRead:
+                continue
+            case .notSaved:
+                return .failed(ResearchTextRefusedAndSaid(title: note.title).errorDescription ?? "")
+            case .notSavedSilently:
+                return .failed(ProjectStoreError.researchTextNotSaved(title: note.title).localizedDescription)
+            }
+        }
+        return .failed(ProjectStoreError.couldNotSave(noteTitle)
+                       + ": it changed while the page was being written, so nothing was written.")
+    }
+
+    /// The first page that lands makes the note (D4), as `add_note` does.
+    @MainActor
+    private static func landOnANewNote(_ landing: ScribeOrchestrator.Landing, text: String,
+                                       store: ProjectStore, documentStore: DocumentStore,
+                                       projectURL: URL) async -> ScribeOrchestrator.Landed {
+        let created: ResearchItem
+        do {
+            created = try await store.addResearchTextNote(parentId: landing.notebookId, title: noteTitle)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        // A queued save for the same path must not land over the body.
+        try? await documentStore.flushPendingSave()
+        let newBody = TranscriptionSections(parsing: "")
+            .replacingSection(forPage: landing.page.title, with: text, pageOrder: landing.pageOrder)
+        let saved = await documentStore.saveResearchNote(
+            itemId: created.id, text: newBody, by: .assistant, mustLand: true, from: store)
+        guard case .saved = saved else {
+            // The empty note goes, so the next read makes one note, not two.
+            let error = await store.takeBackUnsavedNewNote(
+                created, refusal: saved == .notSaved
+                    ? ResearchTextRefusedAndSaid(title: created.title)
+                    : ProjectStoreError.researchTextNotSaved(title: created.title))
+            return .failed(error.localizedDescription)
+        }
+        return recordRead(landing, text: text, projectURL: projectURL)
+    }
+
+    /// The record, after the note's text landed: `read`, the hash of what
+    /// Scribe wrote (D7), the read's own doubts and what it left out.
+    @MainActor
+    private static func recordRead(_ landing: ScribeOrchestrator.Landing, text: String,
+                                   projectURL: URL) -> ScribeOrchestrator.Landed {
+        let read = landing.read
+        let recorded = updatePage(landing.page.id, of: landing.notebookId, in: projectURL) { page in
+            page = NotebookRecord.Page(
+                state: .read,
+                scribeHash: TranscriptionSections.contentHash(ofText: text),
+                doubts: merged([], read.doubts),
+                leftOut: read.leftOut,
+                // The first page has nothing before it to continue from.
+                continuesFromPrevious: landing.isFirstPage ? nil : read.continuesFromPrevious,
+                failure: nil, checkFailure: nil, readAt: Date())
+        }
+        guard recorded else {
+            return .failed("The page\u{2019}s text was written to the note, but its record couldn\u{2019}t be saved.")
+        }
+        return .landed
+    }
+
+    /// One page of a notebook's record changed and the record written whole.
+    /// False (logged) when the write failed.
+    @MainActor
+    @discardableResult
+    static func updatePage(_ pageId: String, of notebookId: String, in projectURL: URL,
+                           _ change: (inout NotebookRecord.Page) -> Void) -> Bool {
+        var record = NotebookRecord.load(forNotebook: notebookId, in: projectURL)
+        var page = record.page(pageId)
+        change(&page)
+        record.pages[pageId] = page
+        do {
+            try NotebookRecord.write(record, forNotebook: notebookId, in: projectURL)
+            return true
+        } catch {
+            scribeLog.error("A notebook record was not written: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// `existing` then each of `more` whose quote it does not already hold.
+    static func merged(_ existing: [NotebookRecord.Doubt],
+                       _ more: [NotebookRecord.Doubt]) -> [NotebookRecord.Doubt] {
+        var quotes = Set(existing.map(\.quote))
+        var result = existing
+        for doubt in more where quotes.insert(doubt.quote).inserted {
+            result.append(doubt)
+        }
+        return result
+    }
+}

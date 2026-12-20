@@ -484,6 +484,8 @@ enum RoundNarrative {
         /// A design round (publish department, P4's desk). The third owner of
         /// the one `ClaudeCLISession` machinery, and the third set of nouns.
         case design
+        /// Scribe reading a notebook page (handwritten pages plan 2).
+        case transcription
 
         /// What the writer asked for, as the subject of a sentence.
         var subject: String {
@@ -491,6 +493,7 @@ enum RoundNarrative {
             case .check: return "The check"
             case .translation: return "The translation round"
             case .design: return "The design round"
+            case .transcription: return "The page\u{2019}s read"
             }
         }
 
@@ -500,6 +503,7 @@ enum RoundNarrative {
             case .check: return "The compiler\u{2019}s session"
             case .translation: return "The translator\u{2019}s session"
             case .design: return "The designer\u{2019}s session"
+            case .transcription: return "Scribe\u{2019}s session"
             }
         }
 
@@ -509,6 +513,7 @@ enum RoundNarrative {
             case .check: return "notes"
             case .translation: return "translations"
             case .design: return "a design proposal"
+            case .transcription: return "a transcription"
             }
         }
 
@@ -518,6 +523,7 @@ enum RoundNarrative {
             case .check: return "check your writing"
             case .translation: return "translate your writing"
             case .design: return "design your book"
+            case .transcription: return "transcribe your notebooks"
             }
         }
     }

@@ -1,0 +1,592 @@
+import XCTest
+import MaughamCore
+@testable import Maugham
+
+/// **Scribe's run, end to end against a real project** (handwritten pages
+/// plan 2, Task 3): the production environment (`.production`) over a
+/// notebook of three photographs, with only the session replaced. Every
+/// runner the run makes is a `ScriptedRunner` the test keeps, so what each
+/// session was sent, and how many sessions there were, is asserted directly.
+/// No test launches the CLI: `makeRunner` and `writeMCPConfig` are replaced.
+@MainActor
+final class ScribeOrchestratorTests: XCTestCase {
+
+    private var keepAlive: [DocumentStore] = []
+
+    override func tearDown() async throws {
+        for ds in keepAlive { await ds.close() }
+        keepAlive = []
+        try await super.tearDown()
+    }
+
+    // MARK: - The scripted session
+
+    /// One session: answers its one message by `answer` (nil holds the turn
+    /// open until the test releases it, or a cancel or shutdown does).
+    @MainActor
+    final class ScriptedRunner: CompilerRunner {
+        let model: String
+        private(set) var sends: [(message: String, preamble: String?)] = []
+        private(set) var shutdowns = 0
+        var isRunning = false
+        var sessionEpoch = 1
+        /// False models a result already on its way when the shutdown lands.
+        var releasesOnShutdown = true
+        let answer: (String) -> CompilerRunEvent?
+        let onHold: (ScriptedRunner) -> Void
+        private var held: CheckedContinuation<CompilerRunEvent, Never>?
+
+        init(model: String, answer: @escaping (String) -> CompilerRunEvent?,
+             onHold: @escaping (ScriptedRunner) -> Void) {
+            self.model = model
+            self.answer = answer
+            self.onHold = onHold
+        }
+
+        func send(message: String, systemPreamble: String?) async -> CompilerRunEvent {
+            sends.append((message, systemPreamble))
+            if let event = answer(message) { return event }
+            isRunning = true
+            return await withCheckedContinuation { continuation in
+                held = continuation
+                onHold(self)
+            }
+        }
+
+        func release(_ event: CompilerRunEvent) {
+            isRunning = false
+            let continuation = held
+            held = nil
+            continuation?.resume(returning: event)
+        }
+
+        func cancelCurrentRun() {
+            release(.failed(.sessionDied(detail: CompilerRunFailure.Detail.cancelled)))
+        }
+
+        func shutdown() {
+            shutdowns += 1
+            if releasesOnShutdown {
+                release(.failed(.sessionDied(detail: CompilerRunFailure.Detail.sessionShutDown)))
+            }
+        }
+
+        var isRead: Bool { sends.first?.message.hasPrefix("Transcribe one") == true }
+        var isCheck: Bool { sends.first?.message.hasPrefix("Check a transcription") == true }
+        func names(_ pageId: String) -> Bool {
+            sends.first?.message.contains("document_id \"\(pageId)\"") == true
+        }
+    }
+
+    /// A one-shot signal a held runner opens.
+    @MainActor
+    final class Held {
+        private var waiting: CheckedContinuation<ScriptedRunner, Never>?
+        private var arrived: ScriptedRunner?
+        func open(_ runner: ScriptedRunner) {
+            if let waiting { self.waiting = nil; waiting.resume(returning: runner) } else { arrived = runner }
+        }
+        func wait() async -> ScriptedRunner {
+            if let arrived { return arrived }
+            return await withCheckedContinuation { waiting = $0 }
+        }
+    }
+
+    // MARK: - Fixture
+
+    private struct Book {
+        let url: URL
+        let store: ProjectStore
+        let ds: DocumentStore
+        let preferences: UserPreferences
+        let notebook: ResearchItem
+        let pages: [ResearchItem]
+        let scribe: ScribeOrchestrator
+    }
+
+    private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
+
+    /// Every runner a book's Scribe made, in order.
+    private var runners: [ScriptedRunner] = []
+    /// What a page's read answers, by page id; the default reads its words.
+    private var readAnswers: [String: CompilerRunEvent?] = [:]
+    private var checkAnswer: CompilerRunEvent? = .resultText(#"{"doubts": [{"quote": "of", "reason": "the page says off"}]}"#)
+    private let held = Held()
+
+    /// A read answer that holds the turn open.
+    static let hold: CompilerRunEvent? = nil
+
+    static func words(_ title: String) -> String { "The words of \(title)." }
+
+    private func defaultRead(_ message: String, pages: [ResearchItem]) -> CompilerRunEvent? {
+        guard let page = pages.first(where: { message.contains("document_id \"\($0.id)\"") }) else {
+            return .failed(.unusableOutput)
+        }
+        if let scripted = readAnswers[page.id] { return scripted }
+        return .resultText("""
+            {"text": "\(Self.words(page.title))", "doubts": [{"quote": "words", "reason": "smudged"}], \
+            "left_out": [{"region": {"x": 0.1, "y": 0.2, "width": 0.3, "height": 0.05}}], \
+            "continues_from_previous": true}
+            """)
+    }
+
+    private func openBook(pageCount: Int = 3) async throws -> Book {
+        let root = TestTemp.root.appendingPathComponent("scribe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = try await ProjectFactory.createCollectionProject(named: "Notebooks", in: root)
+        let store = try await ProjectStore.load(from: url)
+        let ds = try await DocumentStore.open(url: url)
+        store.documentStore = ds
+        ds.projectStore = store
+        keepAlive.append(ds)
+        let scans = try await store.addResearchItem(parentId: nil, title: "Scans", kind: nil)
+        for i in 1...pageCount {
+            let source = root.appendingPathComponent("IMG_000\(i).jpg")
+            try Data("page \(i)".utf8).write(to: source)
+            _ = try await store.addResearchAsset(parentId: scans.id, fromURL: source)
+        }
+        let notebook = try await store.makeNotebook(ids: [scans.id])
+        let pages = try XCTUnwrap(notebook.children)
+        XCTAssertEqual(pages.map(\.title), (1...pageCount).map { "Page \($0)" }, "premise")
+
+        let preferences = UserPreferences(defaults: UserDefaults(suiteName: "ScribeTests-\(UUID().uuidString)")!)
+        preferences.mcpEnabled = true
+        var environment = ScribeOrchestrator.Environment.production(
+            store: store, documentStore: ds, projectURL: url, preferences: preferences, model: "standard")
+        let config = root.appendingPathComponent("mcp.json")
+        environment.writeMCPConfig = {
+            try Data("{}".utf8).write(to: config)
+            return config
+        }
+        environment.makeRunner = { [unowned self] _, model in
+            let runner = ScriptedRunner(
+                model: model,
+                answer: { [unowned self] message in
+                    if message.hasPrefix("Check a transcription") { return self.checkAnswer }
+                    return self.defaultRead(message, pages: pages)
+                },
+                onHold: { [unowned self] in self.held.open($0) })
+            self.runners.append(runner)
+            return runner
+        }
+        let scribe = ScribeOrchestrator()
+        scribe.configure(environment: environment)
+        return Book(url: url, store: store, ds: ds, preferences: preferences,
+                    notebook: notebook, pages: pages, scribe: scribe)
+    }
+
+    private func noteBody(_ book: Book) throws -> String? {
+        guard let note = ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store),
+              let path = note.path else { return nil }
+        return try String(contentsOf: book.url.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    private func record(_ book: Book) -> NotebookRecord {
+        NotebookRecord.load(forNotebook: book.notebook.id, in: book.url)
+    }
+
+    /// **The note and the record agree** (Review Focus 4): a page is `read`
+    /// exactly when its section stands with the hash the record holds, and
+    /// a page that is not read has no section Scribe wrote.
+    private func assertAgree(_ book: Book, file: StaticString = #filePath, line: UInt = #line) throws {
+        let sections = TranscriptionSections(parsing: try noteBody(book) ?? "")
+        let record = record(book)
+        for page in book.pages {
+            let entry = record.page(page.id)
+            let section = sections.section(forPage: page.title)
+            switch entry.state {
+            case .read:
+                XCTAssertEqual(section?.contentHash, entry.scribeHash,
+                               "\(page.title) is read: its section is what Scribe wrote", file: file, line: line)
+            case .unread, .failed:
+                XCTAssertNil(section, "\(page.title) is \(entry.state): it has no section", file: file, line: line)
+            }
+        }
+    }
+
+    // MARK: - A run
+
+    /// **Three pages, one note, one record**: each page read in its own
+    /// session and checked in another (six sessions, one message each, each
+    /// ended), the sections in page order, the record holding what Scribe
+    /// wrote and the read's doubts with the check's. Disable experiment for
+    /// "one message per session": reuse the read's runner for the check in
+    /// `turn` and the counts fail.
+    func test_aThreePageRunReadsEachPageInItsOwnSessionsIntoOneNote() async throws {
+        let book = try await openBook()
+
+        let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary.pages.map(\.outcome), Array(repeating: .read(checkFailure: nil), count: 3))
+        XCTAssertFalse(summary.stopped)
+        XCTAssertEqual(book.scribe.runState, .finished(summary))
+
+        XCTAssertEqual(runners.count, 6, "a fresh session for each read and each check")
+        XCTAssertEqual(Set(runners.map { ObjectIdentifier($0) }).count, 6, "never the same session twice")
+        for (index, runner) in runners.enumerated() {
+            XCTAssertEqual(runner.sends.count, 1, "session \(index) is sent exactly one message")
+            XCTAssertEqual(runner.shutdowns, 1, "session \(index) is ended when it answers")
+            XCTAssertEqual(runner.sends.first?.preamble,
+                           ScribeBriefing.sessionPreamble(projectId: ProjectIdentifier.id(for: book.url)))
+            XCTAssertEqual(runner.model, "standard")
+        }
+        for (index, page) in book.pages.enumerated() {
+            let read = runners[index * 2], check = runners[index * 2 + 1]
+            XCTAssertTrue(read.isRead && read.names(page.id), "page \(index + 1)'s read")
+            XCTAssertTrue(check.isCheck && check.names(page.id), "page \(index + 1)'s check")
+            // D2: the check is shown the page and the text, never the read's turn.
+            let checkMessage = try XCTUnwrap(check.sends.first?.message)
+            XCTAssertTrue(checkMessage.contains(Self.words(page.title)))
+            XCTAssertFalse(checkMessage.contains("smudged"), "the read's doubts are not the check's to see")
+            XCTAssertFalse(checkMessage.contains("Transcribe one"), "the read's message is not the check's")
+        }
+        // The previous page's ending comes from the note.
+        XCTAssertTrue(try XCTUnwrap(runners[2].sends.first?.message).contains(Self.words("Page 1")))
+        XCTAssertFalse(try XCTUnwrap(runners[0].sends.first?.message).contains("previous page ends"))
+
+        let sections = TranscriptionSections(parsing: try XCTUnwrap(try noteBody(book)))
+        XCTAssertEqual(sections.sections.map(\.title), ["Page 1", "Page 2", "Page 3"])
+        XCTAssertEqual(sections.sections.map(\.text), book.pages.map { Self.words($0.title) })
+        let record = record(book)
+        for page in book.pages {
+            let entry = record.page(page.id)
+            XCTAssertEqual(entry.state, .read)
+            XCTAssertEqual(entry.doubts.map(\.quote), ["words", "of"], "the read's doubts, then the check's")
+            XCTAssertEqual(entry.leftOut.count, 1)
+            XCTAssertNil(entry.failure)
+            XCTAssertNil(entry.checkFailure)
+            XCTAssertNotNil(entry.readAt)
+        }
+        XCTAssertNil(record.page(book.pages[0].id).continuesFromPrevious,
+                     "the first page's continues_from_previous is ignored")
+        XCTAssertEqual(record.page(book.pages[1].id).continuesFromPrevious, true)
+        try assertAgree(book)
+        let note = try XCTUnwrap(ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store))
+        XCTAssertEqual(try ResearchNoteRecord.read(forItem: note.id, in: book.url)?.writtenBy, .assistant,
+                       "the note is the assistant's words until the writer edits them")
+    }
+
+    /// **A failed page writes nothing, and the run goes on** (D8), whichever
+    /// way the read fails: the session dies, the reply does not parse, the
+    /// reply holds two report objects (S2). Page 2 is `failed` with its
+    /// reason, has no section and no check; pages 1 and 3 are read. Disable
+    /// experiment: land a failed page's (empty) read in `readPage`'s failure
+    /// arm and `assertAgree` fails on page 2.
+    func test_aMiddlePageFailingWritesNothingAndTheRunGoesOn() async throws {
+        let twoObjects = #"{"text": "A.", "doubts": []} {"text": "B.", "doubts": []}"#
+        let arms: [(String, CompilerRunEvent)] = [
+            ("the session died", .failed(.sessionDied(detail: "the bridge went away"))),
+            ("an unreadable reply", .resultText("I could not read the page.")),
+            ("two report objects", .resultText(twoObjects)),
+        ]
+        for (arm, event) in arms {
+            runners = []
+            let book = try await openBook()
+            readAnswers = [book.pages[1].id: event]
+
+            let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+            guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(arm): \(outcome)") }
+            XCTAssertEqual(summary.pages.map(\.pageTitle), ["Page 1", "Page 2", "Page 3"], arm)
+            guard case .failed(let reason) = summary.pages[1].outcome else {
+                return XCTFail("\(arm): page 2 \(summary.pages[1].outcome)")
+            }
+            XCTAssertEqual(record(book).page(book.pages[1].id).state, .failed, arm)
+            XCTAssertEqual(record(book).page(book.pages[1].id).failure, reason, arm)
+            XCTAssertNil(TranscriptionSections(parsing: try noteBody(book) ?? "").section(forPage: "Page 2"), arm)
+            XCTAssertEqual(runners.filter { $0.isCheck && $0.names(book.pages[1].id) }.count, 0,
+                           "\(arm): a page that did not land is not checked")
+            XCTAssertEqual(record(book).page(book.pages[2].id).state, .read, "\(arm): the run went on")
+            try assertAgree(book)
+        }
+    }
+
+    /// Every page failing ends the run `.failed`, each page with its reason.
+    func test_aRunWhoseEveryPageFailedEndsFailed() async throws {
+        let book = try await openBook(pageCount: 2)
+        readAnswers = Dictionary(uniqueKeysWithValues: book.pages.map { ($0.id, .resultText("no")) })
+
+        let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        guard case .ended(.failed(book.notebook.id, .everyPageFailed(let summary))) = outcome else {
+            return XCTFail("\(outcome)")
+        }
+        XCTAssertEqual(summary.failedCount, 2)
+        XCTAssertNil(try noteBody(book), "no page landed, so no note was made")
+        try assertAgree(book)
+    }
+
+    /// **The check failing leaves the page read**, with the failure noted.
+    func test_aCheckThatFailsLeavesThePageReadWithItsFailureNoted() async throws {
+        let book = try await openBook(pageCount: 1)
+        checkAnswer = .resultText("not json")
+
+        let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        guard case .ended(.finished(let summary)) = outcome,
+              case .read(let checkFailure?) = summary.pages.first?.outcome else { return XCTFail("\(outcome)") }
+        let entry = record(book).page(book.pages[0].id)
+        XCTAssertEqual(entry.state, .read)
+        XCTAssertEqual(entry.checkFailure, checkFailure)
+        XCTAssertEqual(entry.doubts.map(\.quote), ["words"], "only the read's own doubts")
+        try assertAgree(book)
+    }
+
+    /// **A blank page is read, not failed**: an empty section, the record
+    /// `read`, no check spent on it.
+    func test_aBlankPageLandsAsAnEmptySection() async throws {
+        let book = try await openBook()
+        readAnswers = [book.pages[1].id: .resultText(#"{"text": "", "blank": true, "doubts": []}"#)]
+
+        let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary.pages[1].outcome, .blank)
+        let section = try XCTUnwrap(TranscriptionSections(parsing: try XCTUnwrap(try noteBody(book)))
+            .section(forPage: "Page 2"))
+        XCTAssertEqual(section.text, "")
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .read)
+        XCTAssertEqual(runners.filter { $0.isCheck && $0.names(book.pages[1].id) }.count, 0)
+        try assertAgree(book)
+    }
+
+    // MARK: - Stop, a second run, one at a time
+
+    /// **Stop Reading mid-run keeps page 1**: the read of page 2 is killed in
+    /// flight; page 2 is as it was (unread), page 3 is never sent, and the
+    /// run ends finished with `stopped`.
+    func test_cancelMidRunKeepsWhatLanded() async throws {
+        let book = try await openBook()
+        readAnswers = [book.pages[1].id: Self.hold]
+
+        let run = Task { await book.scribe.transcribe(notebookId: book.notebook.id) }
+        let page2 = await held.wait()
+        XCTAssertEqual(book.scribe.runState,
+                       .reading(notebookId: book.notebook.id, page: 2, of: 3, pageId: book.pages[1].id))
+        book.scribe.cancel()
+        let outcome = await run.value
+
+        guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertTrue(summary.stopped)
+        XCTAssertEqual(summary.pages.map(\.pageTitle), ["Page 1"])
+        XCTAssertEqual(page2.shutdowns, 1, "the killed session is ended")
+        XCTAssertEqual(record(book).page(book.pages[0].id).state, .read)
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .unread, "the writer stopped it: not failed")
+        XCTAssertFalse(runners.contains { $0.names(book.pages[2].id) }, "page 3 was never sent")
+        XCTAssertFalse(book.scribe.isRunning)
+        try assertAgree(book)
+    }
+
+    /// **A second run reads only unread and failed pages**, and the page it
+    /// lands goes in its place among the others.
+    func test_aSecondRunReadsOnlyWhatIsUnreadOrFailed() async throws {
+        let book = try await openBook()
+        readAnswers = [book.pages[1].id: .resultText("garbled")]
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .failed, "premise")
+
+        readAnswers = [:]
+        runners = []
+        let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary.pages.map(\.pageTitle), ["Page 2"])
+        XCTAssertTrue(runners.allSatisfy { $0.names(book.pages[1].id) }, "only page 2 was sent")
+        XCTAssertEqual(TranscriptionSections(parsing: try XCTUnwrap(try noteBody(book))).sections.map(\.title),
+                       ["Page 1", "Page 2", "Page 3"])
+        XCTAssertNil(record(book).page(book.pages[1].id).failure)
+
+        let again = await book.scribe.transcribe(notebookId: book.notebook.id)
+        XCTAssertEqual(again, .refused(.nothingToRead))
+        try assertAgree(book)
+    }
+
+    /// **One run at a time**, refused plainly; the AI toggle off spawns
+    /// nothing.
+    func test_aSecondRequestWhileOneRunsIsRefused_andClaudeOffSpawnsNothing() async throws {
+        let book = try await openBook()
+        readAnswers = [book.pages[0].id: Self.hold]
+        let run = Task { await book.scribe.transcribe(notebookId: book.notebook.id) }
+        let first = await held.wait()
+
+        let second = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[2].id,
+                                                 overwritingWritersEdits: true)
+        XCTAssertEqual(second, .refused(.busy(notebookId: book.notebook.id)))
+        first.release(.resultText(#"{"text": "One.", "doubts": []}"#))
+        _ = await run.value
+
+        runners = []
+        book.preferences.mcpEnabled = false
+        let off = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[0].id,
+                                              overwritingWritersEdits: true)
+        XCTAssertEqual(off, .refused(.claudeIsOff))
+        XCTAssertTrue(runners.isEmpty, "Claude off spawns nothing")
+    }
+
+    // MARK: - D7: the writer's words
+
+    /// **Read Again never overwrites the writer** (D7): the writer changes
+    /// page 2's text; Read Again without their consent is refused naming the
+    /// page and spends nothing; with it, the page is read and replaced.
+    /// Disable experiment: make `mayReplace` answer true and the refusal
+    /// assertions fail.
+    func test_readAgainOnAPageTheWriterEditedIsRefusedWithoutConsent() async throws {
+        let book = try await openBook()
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        let note = try XCTUnwrap(ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store))
+        let edited = try XCTUnwrap(try noteBody(book))
+            .replacingOccurrences(of: Self.words("Page 2"), with: "The writer's own words.")
+        guard case .saved = await book.ds.saveResearchNote(itemId: note.id, text: edited, from: book.store) else {
+            return XCTFail("premise: the writer edited page 2")
+        }
+        runners = []
+
+        let refused = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
+                                                  overwritingWritersEdits: false)
+        XCTAssertEqual(refused, .refused(.writerEdited(pageTitle: "Page 2")))
+        XCTAssertTrue(runners.isEmpty, "nothing was spent")
+        XCTAssertEqual(try noteBody(book), edited)
+        XCTAssertFalse(book.scribe.isRunning)
+
+        // Transcribe after a lost record: the writer's sections are kept.
+        try FileManager.default.removeItem(at: NotebookRecord.fileURL(forNotebook: book.notebook.id, in: book.url))
+        let transcribed = await book.scribe.transcribe(notebookId: book.notebook.id)
+        guard case .ended(.finished(let kept)) = transcribed else { return XCTFail("\(transcribed)") }
+        XCTAssertEqual(kept.pages.map(\.outcome), Array(repeating: .keptWritersText, count: 3),
+                       "the record can go without costing a word")
+        XCTAssertEqual(try noteBody(book), edited)
+        XCTAssertTrue(runners.isEmpty)
+        _ = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[0].id,
+                                        overwritingWritersEdits: true)
+        _ = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[2].id,
+                                        overwritingWritersEdits: true)
+        runners = []
+
+        let replaced = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
+                                                   overwritingWritersEdits: true)
+        guard case .ended(.finished(let summary)) = replaced else { return XCTFail("\(replaced)") }
+        XCTAssertEqual(summary.pages.map(\.outcome), [.read(checkFailure: nil)])
+        let body = try XCTUnwrap(try noteBody(book))
+        XCTAssertTrue(body.contains(Self.words("Page 2")))
+        XCTAssertFalse(body.contains("The writer's own words."))
+        try assertAgree(book)
+    }
+
+    /// **D7 at ingest**: the writer edits page 2 WHILE its Read Again is
+    /// out. The read comes back and is not landed; the writer's words stand.
+    /// Disable experiment: drop `land`'s `mayReplace` guard and the writer's
+    /// words are replaced.
+    func test_aWriterEditDuringTheReadIsKept() async throws {
+        let book = try await openBook()
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        readAnswers = [book.pages[1].id: Self.hold]
+
+        let run = Task {
+            await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
+                                        overwritingWritersEdits: false)
+        }
+        let read = await held.wait()
+        let note = try XCTUnwrap(ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store))
+        let edited = try XCTUnwrap(try noteBody(book))
+            .replacingOccurrences(of: Self.words("Page 2"), with: "Typed while Scribe read.")
+        _ = await book.ds.saveResearchNote(itemId: note.id, text: edited, from: book.store)
+        read.release(.resultText(#"{"text": "Scribe's second reading.", "doubts": []}"#))
+        let outcome = await run.value
+
+        guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary.pages.map(\.outcome), [.keptWritersText])
+        XCTAssertEqual(try noteBody(book), edited)
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .read, "the record is as it was")
+    }
+
+    // MARK: - Teardown
+
+    /// **Nothing ingests after detach**: the window closes while page 2's
+    /// read is out; the run is abandoned, page 2 is as it was, page 3 never
+    /// read, and Scribe is idle and unwired.
+    func test_detachMidRunIngestsNothingAfter() async throws {
+        let book = try await openBook()
+        readAnswers = [book.pages[1].id: Self.hold]
+        let run = Task { await book.scribe.transcribe(notebookId: book.notebook.id) }
+        let page2 = await held.wait()
+
+        book.scribe.detach()
+        let outcome = await run.value
+
+        XCTAssertEqual(outcome, .abandoned)
+        XCTAssertEqual(page2.shutdowns, 1)
+        XCTAssertEqual(book.scribe.runState, .idle)
+        XCTAssertNil(book.scribe.configuredModel, "unwired")
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .unread)
+        XCTAssertFalse(runners.contains { $0.names(book.pages[2].id) })
+        try assertAgree(book)
+        let unwired = await book.scribe.transcribe(notebookId: book.notebook.id)
+        XCTAssertEqual(unwired, .refused(.notWired))
+    }
+
+    /// **A result already on its way when Claude is turned off lands
+    /// nothing** (the generation is checked after the suspension). Two
+    /// guards stand: `readPage`'s after `turn`, and `land`'s `stillWanted`.
+    /// Disable experiment: drop both and page 2 lands; either alone holds.
+    func test_aResultArrivingAfterShutdownLandsNothing() async throws {
+        let book = try await openBook()
+        readAnswers = [book.pages[1].id: Self.hold]
+        let run = Task { await book.scribe.transcribe(notebookId: book.notebook.id) }
+        let page2 = await held.wait()
+        page2.releasesOnShutdown = false
+
+        book.scribe.shutdown()
+        page2.release(.resultText(#"{"text": "Too late.", "doubts": []}"#))
+        let outcome = await run.value
+
+        XCTAssertEqual(outcome, .abandoned)
+        XCTAssertFalse(try XCTUnwrap(try noteBody(book)).contains("Too late."))
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .unread)
+        XCTAssertNotNil(book.scribe.configuredModel, "shutdown keeps Scribe usable")
+        try assertAgree(book)
+    }
+
+    /// **The depth menu's model reaches Scribe's next turn** (S8).
+    func test_aModelChangeReachesTheNextTurn() async throws {
+        let book = try await openBook(pageCount: 1)
+        book.scribe.updateModel("deep")
+
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        XCTAssertEqual(runners.map(\.model), ["deep", "deep"])
+    }
+
+    // MARK: - The note door
+
+    /// **A first body write that does not land takes the empty note back**
+    /// and fails the page: no note is left, the record says failed, and the
+    /// next page makes the note afresh. The door is made to refuse by making
+    /// the new note's file unreadable as it reads it.
+    func test_aFirstWriteTheDoorRefusesTakesTheEmptyNoteBack() async throws {
+        let book = try await openBook(pageCount: 1)
+        var refusedOnce = false
+        book.ds.researchNoteDoor.willReadForTesting = { itemId in
+            guard !refusedOnce,
+                  let item = TreeWalk.find(id: itemId, in: book.store.manifest.research),
+                  let path = item.path else { return }
+            refusedOnce = true
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0], ofItemAtPath: book.url.appendingPathComponent(path).path)
+        }
+        defer { book.ds.researchNoteDoor.willReadForTesting = nil }
+
+        let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        guard case .ended(.failed(_, .everyPageFailed(let summary))) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertTrue(refusedOnce, "premise: the door was refused")
+        guard case .failed = summary.pages.first?.outcome else { return XCTFail("\(summary)") }
+        XCTAssertNil(ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store),
+                     "the empty note was taken back")
+        XCTAssertEqual(record(book).page(book.pages[0].id).state, .failed)
+        try assertAgree(book)
+    }
+}

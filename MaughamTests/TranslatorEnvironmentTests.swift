@@ -886,8 +886,10 @@ final class TranslatorEnvironmentTests: XCTestCase {
                                     "ProjectSession declares no attachWindow(")
         let open = try XCTUnwrap(Self.closureBody(after: "static func open(", in: sessionSource),
                                  "ProjectSession declares no open(")
+        // `scribe.configure(`: Scribe (handwritten pages plan 2), a member
+        // since then; unwired, Transcribe refuses as `notWired`.
         for token in ["compiler.configure(", "translator.configure(", "designer.configure(",
-                      "coldCall.configure(", "pipeline.configure(",
+                      "coldCall.configure(", "pipeline.configure(", "scribe.configure(",
                       "translator: translator, coldCall: coldCall",
                       "pipeline?.translatorRunEnded(", "pipeline?.translatorRunAbandoned("] {
             XCTAssertTrue(session.contains(token),

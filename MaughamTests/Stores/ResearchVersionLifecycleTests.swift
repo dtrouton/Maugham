@@ -391,4 +391,35 @@ final class ResearchVersionLifecycleTests: XCTestCase {
                        "the record travelled")
         XCTAssertNil(try ResearchNoteRecord.read(forItem: note.id, in: collection), "and left the Collection")
     }
+
+    /// **A notebook's record travels with it** (handwritten pages plan 2,
+    /// Task 3), as a note's does: what Scribe read of its pages is still read
+    /// in the promoted book. Disable experiment: drop `NotebookRecord` from
+    /// `stagePromotedResearchNoteRecords` and the first assertion fails.
+    func test_promotingAPieceCarriesItsNotebooksRecord() async throws {
+        let collection = try await ProjectFactory.createCollectionProject(named: "Anthology", in: root)
+        let projectStore = try await ProjectStore.load(from: collection)
+        let piece = try await projectStore.addLoosePiece(title: "Story A", format: .markdown)
+        let store = try await DocumentStore.open(url: collection)
+        projectStore.documentStore = store
+        store.projectStore = projectStore
+        defer { withExtendedLifetime(store) {} }
+        let doc = try await Document.load(
+            url: collection.appendingPathComponent(try XCTUnwrap(piece.path)),
+            actor: .author, session: "boot", presenter: nil)
+        doc.setFullText("Words.\n")
+        await doc.close()
+
+        let notebook = try await projectStore.addPieceResearchGroup(
+            pieceId: piece.id, title: "Notebook", role: .notebook)
+        let record = NotebookRecord(pages: ["res-page1": .init(state: .read, scribeHash: "h")])
+        try NotebookRecord.write(record, forNotebook: notebook.id, in: collection)
+
+        let promotion = try await projectStore.promotePieceToProject(
+            pieceId: piece.id, destination: root.appendingPathComponent("Promoted Story A"))
+
+        XCTAssertEqual(try NotebookRecord.read(forNotebook: notebook.id, in: promotion.url), record,
+                       "the record travelled")
+        XCTAssertNil(try NotebookRecord.read(forNotebook: notebook.id, in: collection), "and left the Collection")
+    }
 }

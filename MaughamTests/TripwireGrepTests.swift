@@ -14124,6 +14124,9 @@ final class TripwireGrepTests: XCTestCase {
     ///   the act lifts out first).
     /// - `BinderPieceFold` — a fold row offers no Rename (`offersRename`).
     /// - `MoveResearchItemTool` — the chapters a move takes a note from.
+    /// - `ScribeIngest` — a page's read landing in its notebook's
+    ///   `Transcription` note (handwritten pages plan 2), before the note is
+    ///   made or written: a refused page lands nothing.
     /// A MISSING one is a route that writes, or an editor that offers typing,
     /// without asking; an EXTRA one is a new asker: name it here.
     static let researchTextRefusalCallers: [String: Int] = [
@@ -14132,7 +14135,7 @@ final class TripwireGrepTests: XCTestCase {
         "type:ProjectStore": 7, "type:AddNoteTool": 1,
         "type:InspectorResearchPanel": 1, "type:InboxStore": 2, "type:LetterKeep": 1,
         "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
-        "type:BinderPieceFold": 1,
+        "type:BinderPieceFold": 1, "type:ScribeIngest": 1,
     ]
 
     /// The production uses of `.editResearch`: its probe arm in Core's
@@ -16756,6 +16759,9 @@ extension TripwireGrepTests {
     /// - `type:PromotionPerformer` — `write(_:over:at:)`: a Rewrite, a new
     ///   note's body, a line's link, an accepted offer's links.
     /// - `type:UpdateNoteTool` — the assistant's `update_note` (ADR 0034).
+    /// - `type:ScribeIngest` — a notebook page's read, as the assistant's:
+    ///   the `Transcription` note's body when the first page makes it, and
+    ///   one page's section replaced in it after (handwritten pages plan 2).
     /// A new caller is a new writer of note text: name it here. The census
     /// sees the `.saveResearchNote(` spelling only. The known escape is the
     /// restore (`restoreResearchNote`), which is a bare call from inside a
@@ -16772,6 +16778,7 @@ extension TripwireGrepTests {
         "type:ProjectStore": 4,
         "type:PromotionPerformer": 1,
         "type:UpdateNoteTool": 1,
+        "type:ScribeIngest": 2,
     ]
     static let researchTypedSaveCallers: [String: Int] = ["type:ProjectStore": 1]
 
@@ -17059,6 +17066,7 @@ extension TripwireGrepTests {
         "ResearchPasteImporter.swift": 2,          // a pasted image's and text's temporary file, outside the project
         "ResearchTableHost.swift": 4,              // the table door's own writes (×3) and a table's sidecar
         "ResearchTableSidecar.swift": 1,           // a table's sidecar (MaughamCore)
+        "ScribeEnvironment+Project.swift": 1,      // a notebook's derived record (`NotebookRecord.write`), never a note's text
         "UIState.swift": 1,                        // the ui-state.json door (`write(toProject:)`)
     ]
 

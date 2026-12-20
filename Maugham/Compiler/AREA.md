@@ -7,12 +7,12 @@ The `claude -p` runs Maugham spawns and everything they read and answer. ⌘R (�
 Every file in `Maugham/Compiler/` appears once.
 
 ### Sessions and their lifetime
-- `AgentRoster.swift` — the project session's `claude` services (compiler, translator, designer, `ColdCall`, the pipeline, the translation-run log) and the one teardown order: `shutdownAll()` and `detachAll()`, pipeline first; `updateModel(_:)` reaches every spawner but `ColdCall`.
+- `AgentRoster.swift` — the session's `claude` services and the one teardown order: `shutdownAll()` and `detachAll()`, pipeline first; `updateModel(_:)` reaches every spawner but `ColdCall`.
 - `ClaudeCLISession.swift` — the warm subprocess: `arguments`, `Confinement` (`.bridged`/`.sealed`), `writeMCPConfig`, `generation`, the idle, silence and run budgets, the death join.
 - `CompilerRunner.swift` — the protocol every orchestrator holds: `send(message:systemPreamble:) -> CompilerRunEvent`, `sessionEpoch`, every way a run fails (`CompilerRunFailure`, `.Stall`).
 - `CompilerAllowlist.swift` — the enumerated read-only MCP tools, passed as `--allowedTools`.
 - `ColdCall.swift` — the one runner for sealed sessions: one call, one fresh process, one report, process ended.
-- `RunTiming.swift` — `RunTiming` (timings, tokens, cost, model, effort; on `CompilerRun.timing`) and `RunProgress` (the live thinking-token estimate).
+- `RunTiming.swift` — `RunTiming` (on `CompilerRun.timing`) and `RunProgress` (the live thinking-token estimate).
 
 ### The compiler's run
 - `CompilerOrchestrator.swift` — **the run**: delta → prompt → session → parse → mint → store. `runRequested`, `beginRun`, `finish`, `record(...)`, `resolveWorld`, `shutdown()`/`detach()`/`retireSession()`. Closure-`Environment`, no store named (tripwires 2, 3, 6).
@@ -56,6 +56,8 @@ Every file in `Maugham/Compiler/` appears once.
 - `TranslatorEnvironment+Project.swift` — production wiring: `briefRound`/`BriefedRound`, `fixBriefing`, `ingest`, `midRunEdits`.
 - `TranslatorTableCells.swift` — `TableCellWork`, `TableCellPass` (resolves once a pass): the used tables' cells a round labels.
 - `ScribeBriefing.swift` — Scribe's pure briefing: preamble, a page's read and check, and `rules`, which the skill states word for word (`ScribeBriefingTests`).
+- `ScribeOrchestrator.swift` — Scribe's run: a fresh session per turn; `mayReplace` (D7).
+- `ScribeEnvironment+Project.swift` — production wiring; `ScribeIngest.land`, the one ingest.
 - `ScribeReport.swift` — a read (`text`, `doubts`, `left_out`, `continues_from_previous`) or a check (`doubts`), all-or-nothing, one report object only.
 - `DesignerOrchestrator.swift` — the third orchestrator: `runDesign`, `requestChanges`, warm per project, `hasOpenProposalRound`.
 - `DesignerBriefing.swift` — the pure designer briefing (a config summary, never the JSON).
@@ -366,5 +368,5 @@ Follow Core's recipe, "Add a Statement.Kind" in `Packages/MaughamCore/Sources/Ma
 - `docs/tripwires.md` rows 2, 3, 6, 11, 17, 20, 21, 24 and 34.
 - Tests worth knowing (the suites are the specification): `CompilerRunCommandTests` (⌘R's real path), `CompilerAllowlistTests`, `ClaudeCLISessionTests`, `CompilerPromptTests`, `DiagnosticIngestTests`, `DiagnosticsStoreTests`, `RulingPerformerTests`, `TranslatorEnvironmentTests`, `TranslationPipelineTests`, `AgentRosterTests`.
 - Known gap: the reply field's commit-on-Return and Escape are asserted at the source (`DiagnosticsPaneTests.test_theReplyFieldCommitsOnReturnAndCancelsOnEscape`); `CheckNarrative.commitAnswer` is a `static` so the rest runs for real.
-- Neighbouring guides: `Maugham/Views/AREA.md` (the panes, the cockpit; its Rules → "Publish and translation"), `Maugham/Stores/AREA.md` (project sessions, `DesignProposalStore`, `TranslationRoundStore`), `Maugham/MCP/AREA.md` (`write_translation`), `Maugham/Publish/AREA.md`.
+- Neighbouring guides: `Maugham/Views/AREA.md` (the panes, the cockpit), `Maugham/Stores/AREA.md` (project sessions, `DesignProposalStore`, `TranslationRoundStore`), `Maugham/MCP/AREA.md` (`write_translation`), `Maugham/Publish/AREA.md`.
 - `docs/history/compiler.md` — the whole previous guide: why each rule exists, the smoke finds and reviews behind them, the walk of the third door, the atomic switch.

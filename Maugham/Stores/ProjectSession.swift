@@ -191,6 +191,7 @@ final class ProjectSession {
         let designer = roster.designer
         let coldCall = roster.coldCall
         let pipeline = roster.pipeline
+        let scribe = roster.scribe
 
         compiler.configure(
             environment: .production(
@@ -276,6 +277,12 @@ final class ProjectSession {
                 // window on another book has no stake in it.
                 MaughamEvent.postTranslationRoundEnded(projectURL: url, round: round)
             }))
+        // Scribe (handwritten pages plan 2): reads a notebook's pages into its
+        // `Transcription` note, on the depth menu's model.
+        scribe.configure(environment: .production(
+            store: s, documentStore: ds, projectURL: url,
+            preferences: preferences,
+            model: ds.uiState.compilerModel.claudeModel))
         return token
     }
 

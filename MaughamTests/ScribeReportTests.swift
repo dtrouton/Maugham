@@ -43,6 +43,24 @@ final class ScribeReportTests: XCTestCase {
         XCTAssertNil(ScribeReport.parseRead(#"{"doubts": [], "left_out": []}"#))
         XCTAssertNil(ScribeReport.parseRead(#"{"text": "  ", "doubts": []}"#))
         XCTAssertNil(ScribeReport.parseRead("I could not read the page."))
+        XCTAssertNil(ScribeReport.parseRead(#"{"text": "", "blank": false}"#),
+                     "an empty text is a failed parse unless the page is said to be blank")
+    }
+
+    /// **A blank page is a read, not a failure** (plan 2, found while
+    /// building Tasks 1–2): `"blank": true` with an empty or absent text
+    /// parses as a read with no words. A page said to be blank that carries
+    /// words, or a `blank` that is not a Bool, refuses the whole report.
+    /// Disable experiment: ignore `blank` and the first assertion fails.
+    func test_aBlankPageParsesAsAReadWithNoWords() throws {
+        let blank = try XCTUnwrap(ScribeReport.parseRead(#"{"text": "", "blank": true, "doubts": []}"#))
+        XCTAssertTrue(blank.blank)
+        XCTAssertEqual(blank.text, "")
+        XCTAssertNotNil(ScribeReport.parseRead(#"{"blank": true}"#), "the text may be left out")
+        XCTAssertNil(ScribeReport.parseRead(#"{"text": "Words.", "blank": true}"#),
+                     "a blank page holds no words")
+        XCTAssertNil(ScribeReport.parseRead(#"{"text": "", "blank": "yes"}"#))
+        XCTAssertFalse(try XCTUnwrap(ScribeReport.parseRead(clean)).blank)
     }
 
     func test_unknownKeysAreIgnored() throws {
@@ -95,7 +113,8 @@ final class ScribeReportTests: XCTestCase {
     func test_theSchemaDescriptionsNameEveryWireField() {
         for field in [ScribeReport.WireField.text, ScribeReport.WireField.doubts, ScribeReport.WireField.leftOut,
                       ScribeReport.WireField.continuesFromPrevious, ScribeReport.WireField.quote,
-                      ScribeReport.WireField.reason, ScribeReport.WireField.region] {
+                      ScribeReport.WireField.reason, ScribeReport.WireField.region,
+                      ScribeReport.WireField.blank] {
             XCTAssertTrue(ScribeReport.readSchemaDescription.contains("\"\(field)\""), field)
         }
         for field in [ScribeReport.WireField.doubts, ScribeReport.WireField.quote,

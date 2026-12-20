@@ -823,18 +823,23 @@ extension ProjectStore {
     }
 
     /// Step 4c-3: move each carried note's record (`ResearchNoteRecord`,
-    /// `.maugham/research-notes/<id>.json`) into the staging tree under the
-    /// same name, as the table sidecars beside it: the record names its item
-    /// by id, so a note the assistant wrote is still labelled so in the new
-    /// book. An item with no record moves nothing; each move is recorded as
-    /// it lands so a failure part way undoes it.
+    /// `.maugham/research-notes/<id>.json`) and each carried notebook's
+    /// (`NotebookRecord`, `.maugham/notebooks/<id>.json`: what Scribe read of
+    /// its pages) into the staging tree under the same name, as the table
+    /// sidecars beside them: each names its item by id, so a note the
+    /// assistant wrote is still labelled so in the new book, and a notebook's
+    /// read pages still read as read. An item with no record moves nothing;
+    /// each move is recorded as it lands so a failure part way undoes it.
     private func stagePromotedResearchNoteRecords(
         staging: URL, itemIds: Set<String>, recordingInto moves: inout [PromotionStagedMove]
     ) throws {
-        for itemId in itemIds.sorted() {
-            let source = try ResearchNoteRecord.fileURL(forItem: itemId, in: url)
+        let records: [(String, URL) throws -> URL] = [
+            ResearchNoteRecord.fileURL(forItem:in:), NotebookRecord.fileURL(forNotebook:in:),
+        ]
+        for (recordURL, itemId) in records.flatMap({ record in itemIds.sorted().map { (record, $0) } }) {
+            let source = try recordURL(itemId, url)
             guard FileManager.default.fileExists(atPath: source.path) else { continue }
-            let destination = try ResearchNoteRecord.fileURL(forItem: itemId, in: staging)
+            let destination = try recordURL(itemId, staging)
             try FileManager.default.createDirectory(
                 at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             // internal-move: into the promote-to-project `staging/` temp tree,

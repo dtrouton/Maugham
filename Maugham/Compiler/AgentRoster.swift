@@ -4,7 +4,7 @@ import Observation
 /// **The window's `claude` services, owned in one place, torn down in one
 /// order** (foundations plan 3, Task 1).
 ///
-/// Each of the five services below either owns a warm `claude` session or
+/// Each of the services below either owns a warm `claude` session or
 /// sequences one, and every one of them inherits `ClaudeCLISession`'s sharp
 /// edge: its `deinit` is nonisolated and cannot reap its own child, so a
 /// service merely released is a live, billing process outliving the window
@@ -36,6 +36,9 @@ final class AgentRoster {
     let coldCall: ColdCall
     let pipeline: TranslationPipeline
     let translationRuns: TranslationRunLog
+    /// Scribe (handwritten pages plan 2): a fresh session per page turn,
+    /// held one at a time.
+    let scribe: ScribeOrchestrator
 
     /// Each argument is a seam for a test; production passes none. The
     /// defaults are `nil` rather than `.init()` because a default argument is
@@ -45,13 +48,15 @@ final class AgentRoster {
          designer: DesignerOrchestrator? = nil,
          coldCall: ColdCall? = nil,
          pipeline: TranslationPipeline? = nil,
-         translationRuns: TranslationRunLog? = nil) {
+         translationRuns: TranslationRunLog? = nil,
+         scribe: ScribeOrchestrator? = nil) {
         self.compiler = compiler ?? CompilerOrchestrator()
         self.translator = translator ?? TranslatorOrchestrator()
         self.designer = designer ?? DesignerOrchestrator()
         self.coldCall = coldCall ?? ColdCall()
         self.pipeline = pipeline ?? TranslationPipeline()
         self.translationRuns = translationRuns ?? TranslationRunLog()
+        self.scribe = scribe ?? ScribeOrchestrator()
     }
 
     /// Ends every warm session, pipeline first (a parked leg is resolved
@@ -64,6 +69,7 @@ final class AgentRoster {
         translator.shutdown()
         designer.shutdown()
         coldCall.shutdown()
+        scribe.shutdown()
     }
 
     /// Detaches every service from its project environment, pipeline first.
@@ -76,6 +82,7 @@ final class AgentRoster {
         translator.detach()
         designer.detach()
         coldCall.detach()
+        scribe.detach()
     }
 
     /// The depth-menu change: every service that spawns a session gets the
@@ -92,5 +99,7 @@ final class AgentRoster {
         // …and the pipeline, whose cold legs spawn their own readers on it
         // rather than through either orchestrator above.
         pipeline.updateModel(claudeModel)
+        // …and Scribe, whose next page turn spawns on it (S8).
+        scribe.updateModel(claudeModel)
     }
 }

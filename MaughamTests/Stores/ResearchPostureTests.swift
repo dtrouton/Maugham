@@ -707,6 +707,60 @@ final class ResearchPostureTests: XCTestCase {
         XCTAssertNil(TreeWalk.find(id: ours.id, in: book.store.manifest.research)?.role)
     }
 
+    /// **Scribe asks the note door first** (handwritten pages plan 2,
+    /// Task 3): a notebook in Chapter P's research, on a Mac that may not
+    /// change it, reads its page and lands nothing. The page is `failed`
+    /// with the refusal's reason and no note is made. Disable experiment:
+    /// drop `ScribeIngest.land`'s refusal question and a note IS made, the
+    /// door refuses its body and it is taken back: the page fails with the
+    /// door's sentence instead of the refusal's, and the reason assertion
+    /// fails.
+    func test_scribeInAnotherChaptersNotebookIsRefusedBeforeANoteIsMade() async throws {
+        let book = try await openBook()
+        let group = try await book.store.addResearchItem(parentId: nil, title: "Scans", kind: nil)
+        for i in 1...2 {
+            let source = projectURL.appendingPathComponent("IMG_000\(i).jpg")
+            try Data("page \(i)".utf8).write(to: source)
+            _ = try await book.store.addResearchAsset(parentId: group.id, fromURL: source)
+        }
+        let notebook = try await book.store.makeNotebook(ids: [group.id])
+        try await book.store.linkResearch(researchId: notebook.id, toDocumentId: Self.p)
+        let preferences = UserPreferences(defaults: UserDefaults(suiteName: "ScribePosture-\(UUID().uuidString)")!)
+        preferences.mcpEnabled = true
+        var environment = ScribeOrchestrator.Environment.production(
+            store: book.store, documentStore: book.ds, projectURL: projectURL, preferences: preferences)
+        let config = projectURL.appendingPathComponent("mcp.json")
+        environment.writeMCPConfig = { try Data("{}".utf8).write(to: config); return config }
+        environment.makeRunner = { _, _ in Self.AnsweringRunner() }
+        let scribe = ScribeOrchestrator()
+        scribe.configure(environment: environment)
+
+        let outcome = await scribe.transcribe(notebookId: notebook.id)
+
+        guard case .ended(.failed(_, .everyPageFailed(let summary))) = outcome else {
+            return XCTFail("\(outcome)")
+        }
+        let record = NotebookRecord.load(forNotebook: notebook.id, in: projectURL)
+        for page in summary.pages {
+            XCTAssertEqual(page.outcome, .failed(ProjectStoreError.couldNotSave("Transcription") + ": \(Self.refusedP)."))
+            XCTAssertEqual(record.page(page.pageId).state, .failed)
+        }
+        XCTAssertNil(ScribeIngest.transcriptionNote(in: notebook.id, store: book.store), "no note was made")
+        XCTAssertEqual(TreeWalk.find(id: notebook.id, in: book.store.manifest.research)?.children?.count, 2)
+    }
+
+    /// A session that reads every page as one line of words.
+    @MainActor
+    private final class AnsweringRunner: CompilerRunner {
+        var isRunning = false
+        var sessionEpoch = 1
+        func send(message: String, systemPreamble: String?) async -> CompilerRunEvent {
+            .resultText(message.hasPrefix("Check") ? #"{"doubts": []}"# : #"{"text": "Words.", "doubts": []}"#)
+        }
+        func cancelCurrentRun() {}
+        func shutdown() {}
+    }
+
     /// I2: Keep this letter into another chapter is refused the same way.
     func test_keepingALetterInAnotherChapterIsRefusedBeforeAnythingIsMade() async throws {
         let book = try await openBook()
