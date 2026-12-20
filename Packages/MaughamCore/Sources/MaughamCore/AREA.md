@@ -222,16 +222,17 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `FigureAnnotationOps.swift` — the ops of a figure note, once for Mac, phone and MCP: creation, accept (one `claudeAccept` carrying the cell) and its revert, status-only accept and revert, `acceptsOnlyInTheTable`, reject/stet/archive/reopen, and Claude's machine-form suggested value.
 - `FigureCellEntry.swift` — typed cell text as a `Cell` (prior format kept, a suggestion only over general, a formula error at its offset in the text), and the formula bar's text back.
 - `FigureInverse.swift` — a figure op's compensating op for undo (cell set, insert, delete, revive, move, setting, image, pin set, a pin clear that names its pin, and an accept ↔ its revert), and a visit's inverses as one all-or-nothing undo.
-- `FigureFill.swift` — Fill Down and Fill Right (R7d-1): the cells a fill writes, formulas translated from the head cell; a one-deep selection fills from the row above or column left.
-- `FigurePaste.swift` — a paste into the grid as ops (R7d-2): growth by row and column inserts, tiling into a whole-multiple selection, formulas of a same-table copy translated, refused past `figureCellLimit`.
-- `TableHTML.swift` — a table as the HTML Excel, Sheets, Numbers and web pages put on the pasteboard: a hand-written forgiving reader (spans, entities, `<br>`, nested tags) and a writer that reads back exactly.
+- `FigureFill.swift` — Fill Down and Fill Right (R7d-1): the cells a fill writes, formulas translated from the head cell; a one-deep selection fills from above or left.
+- `FigurePaste.swift` — a paste into the grid as ops (R7d-2): growth by row and column inserts, tiling into a whole-multiple selection, same-table formulas translated, refused past `figureCellLimit`.
+- `TableHTML.swift` — a table as the HTML Excel, Sheets, Numbers and web pages put on the pasteboard: a forgiving reader (spans, entities, `<br>`, nested tags) and a writer that reads back.
 
 ### Inbox and capture
-- `InboxEntry.swift` — one capture row in the per-device inbox manifest.
-- `InboxManifest.swift` — the per-device inbox manifest path builder.
+- `InboxEntry.swift` — one capture row in the inbox manifest.
+- `InboxPageSet.swift` — groups entries into rows; a page set is one.
+- `InboxManifest.swift` — the inbox manifest path builder.
 - `InboxConvention.swift` — inbox asset subdirectory names and the (kind, filename) → URL mapping.
 - `InboxFileKind.swift` — classifies a file under `.maugham/inbox/` by subtree.
-- `Transcriber.swift` — the speech-to-text seam the transcription worker depends on.
+- `Transcriber.swift` — the speech-to-text seam the transcription worker uses.
 
 ### Build variant, identity and utilities
 - `BuildVariant.swift` — stable vs. dev identity: names, support folder, socket path (tripwire 13).

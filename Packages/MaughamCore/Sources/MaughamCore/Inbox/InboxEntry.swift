@@ -102,6 +102,13 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     /// doesn't need to know the sense list. Same status as `paletteSubject`:
     /// read for rows already on disk, written by nobody.
     public var sense: String?
+    /// Handwritten pages: every image of one scanned sitting carries the same
+    /// `batchId` (a ULID), its 0-based `pageIndex` and the sitting's
+    /// `pageCount`. One entry per page; no new `Kind` (an older build sees N
+    /// ordinary photographs). `InboxPageSet` is the one grouping function.
+    public var batchId: String?
+    public var pageIndex: Int?
+    public var pageCount: Int?
 
     public init(
         id: String,
@@ -118,7 +125,10 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         resolvedAt: Date? = nil,
         transcriptionError: String? = nil,
         paletteSubject: String? = nil,
-        sense: String? = nil
+        sense: String? = nil,
+        batchId: String? = nil,
+        pageIndex: Int? = nil,
+        pageCount: Int? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -135,6 +145,9 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         self.transcriptionError = transcriptionError
         self.paletteSubject = paletteSubject
         self.sense = sense
+        self.batchId = batchId
+        self.pageIndex = pageIndex
+        self.pageCount = pageCount
     }
 
     enum CodingKeys: String, CodingKey {
@@ -153,5 +166,8 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         case transcriptionError = "transcription_error"
         case paletteSubject = "palette_subject"
         case sense
+        case batchId = "batch_id"
+        case pageIndex = "page_index"
+        case pageCount = "page_count"
     }
 }
