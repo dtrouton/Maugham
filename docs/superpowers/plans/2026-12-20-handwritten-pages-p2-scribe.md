@@ -112,6 +112,25 @@ Nothing in the app has ever had a bridged in-app run look at an image. Prove it 
 - [ ] The guide: Transcribe, Stop Reading, Read Again, the cross-out setting, what `[illegible]` means. Nothing about a desk or placing.
 - [ ] `Maugham/Compiler/AREA.md` (the new member, its one ingest), Stores and Views lines, within ceilings.
 
+## Found while building (Tasks 1–2, 2026-12-20)
+
+Signatures Task 3 calls (all built, tested):
+
+- `TranscriptionSections` (Core): `init(parsing:)`, `composed`, `preamble`, `sections: [Section]` (`title`, `raw`, `text`, `contentHash`), `section(forPage:)`, `replacingSection(forPage:with:pageOrder:) -> String` (the new body; only an INSERTED section is placed in page order; a body the writer reordered is never re-sorted), `static contentHash(ofText:)`, `static markerLine(forPage:)`. Titles match exactly; a stale marker keeps its own section.
+- `NotebookRecord` (Core, `Table/`): `pages: [String: Page]` keyed by page item id; `page(_:)` (no entry reads as unread); `State` `.unread/.read/.failed`; `Page(state:scribeHash:doubts:leftOut:continuesFromPrevious:failure:checkFailure:readAt:)`; `Doubt(quote:reason:region:)`, `LeftOut(region:)`, `Region(validX:y:width:height:)`; `static load(forNotebook:in:)` (missing or unreadable is empty), `static write(_:forNotebook:in:) throws`, `remove(forItems:in:)`. One file per notebook at `.maugham/notebooks/`, written whole, last write wins (state, never words). Removed with its notebook at permanent delete.
+- `scribeHash = TranscriptionSections.contentHash(ofText: read.text)`; D7 compares it with `section(forPage:)?.contentHash`.
+- `UIState.crossedOutWriting: CrossedOutWriting` (`.leaveOut` default, `.keepStruckThrough`).
+- `ScribeBriefing.sessionPreamble(projectId:)`, `.read(inputs: ReadInputs)` (`projectId`, `documentId`, `pageTitle`, `pageNumber`, `pageCount`, `previousPageEnding`, `names`, `crossedOut`), `.check(inputs: CheckInputs)` (`projectId`, `documentId`, `pageTitle`, `text`, `crossedOut`), `.ending(of:lines:)`.
+- `ScribeReport.parseRead(_:) -> Read?` (`text`, `doubts`, `leftOut`, `continuesFromPrevious: Bool?`), `.parseCheck(_:) -> [NotebookRecord.Doubt]?` (empty is "found nothing", nil is unusable). `ReportJSON.onlyObject(in:shapedBy:)` refuses two objects. An empty `text` is a failed parse: **a blank page reads as failed**; Task 4's wording for that page must not blame the reader (see below).
+- `MaughamSidecarPath` is in the Mac target; `.notebook(relativePath:)` is classified and ignored. Task 4 routes it to a re-read of the status line if another Mac's write should show.
+- `ImageResponseBuilder` now refuses an image still over budget at its 256 px floor (it used to return it anyway).
+
+Decisions these force:
+
+- **A blank page.** The read's reply may say the page holds no writing: add `"blank": true` to the read report (text may then be empty), recorded as `read` with an empty section and told as "Page 3 is blank". Task 3 extends `ScribeReport`/`ScribeBriefing` for it.
+- **Ignore `continuesFromPrevious` on the first page.**
+- A Collection piece promoted to a project carries its notebook records as it carries its note records (Task 3, where promotion copies `research-notes/`).
+
 ## Review Focus (whole-branch)
 
 1. No path writes a page's text that did not come from a parsed report, and no path replaces text the writer changed without their consent.
