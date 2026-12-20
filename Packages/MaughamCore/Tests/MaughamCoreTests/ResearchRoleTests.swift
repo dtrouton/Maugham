@@ -128,4 +128,41 @@ final class ResearchRoleTests: XCTestCase {
         XCTAssertEqual(PaletteLookup.craftIntentItem(
             in: [pieceDoc], researchPrefix: "pieces/01-story/research").map(\.id), "res-f")
     }
+
+    // MARK: - Notebook (handwritten pages)
+
+    func test_notebookRole_roundTripsAsItsRaw() throws {
+        let item = ResearchItem(id: "n1", title: "Notebook", type: .group,
+                                path: "research/notebook", role: .notebook)
+        let data = try JSONEncoder().encode(item)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#""role":"notebook""#))
+        XCTAssertEqual(try JSONDecoder().decode(ResearchItem.self, from: data).role, .notebook)
+        XCTAssertEqual(ResearchRole.notebook.rawValue, "notebook")
+    }
+
+    /// D4: an older build that does not know `notebook` reads it as `.unknown`
+    /// and writes the same string back. Simulated with an unknown raw, which is
+    /// the same decode path an older build takes.
+    func test_aRoleTheDecoderDoesNotKnow_reEncodesTheSameString() throws {
+        let json = #"{"id":"n1","title":"N","type":"group","role":"notebook_from_elsewhere"}"#
+        let item = try JSONDecoder().decode(ResearchItem.self, from: Data(json.utf8))
+        let back = String(decoding: try JSONEncoder().encode(item), as: UTF8.self)
+        XCTAssertTrue(back.contains(#""role":"notebook_from_elsewhere""#))
+    }
+
+    func test_isNotebook_isAGroupWithTheRole_only() {
+        XCTAssertTrue(ResearchItem(id: "a", title: "N", type: .group, role: .notebook).isNotebook)
+        XCTAssertFalse(ResearchItem(id: "b", title: "N", type: .group).isNotebook)
+        XCTAssertFalse(ResearchItem(id: "c", title: "N", type: .group, role: .paletteGroup).isNotebook)
+        XCTAssertFalse(ResearchItem(id: "d", title: "N", type: .asset, kind: .image, role: .notebook).isNotebook)
+    }
+
+    func test_paletteLookup_neverTakesANotebook_evenAtThePalettePath() {
+        let notebook = ResearchItem(id: "nb", title: "Palette", type: .group,
+                                    path: PaletteConvention.folderPath, role: .notebook)
+        XCTAssertNil(PaletteLookup.paletteGroup(in: [notebook]))
+        let real = ResearchItem(id: "pg", title: "Palette", type: .group,
+                                path: "research/moods", role: .paletteGroup)
+        XCTAssertEqual(PaletteLookup.paletteGroup(in: [notebook, real])?.id, "pg")
+    }
 }

@@ -17,7 +17,10 @@ public enum PaletteLookup {
         if let byRole = research.first(where: { $0.type == .group && $0.role == .paletteGroup }) {
             return byRole
         }
-        return research.first { $0.type == .group && $0.path == PaletteConvention.folderPath }
+        // A notebook is never the Palette, whatever it is titled or where it sits.
+        return research.first {
+            $0.type == .group && $0.role != .notebook && $0.path == PaletteConvention.folderPath
+        }
     }
 
     public static func craftIntentItem(

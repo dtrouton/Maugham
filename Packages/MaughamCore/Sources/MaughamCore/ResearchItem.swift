@@ -18,12 +18,16 @@ import Foundation
 public enum ResearchRole: Codable, Equatable, Sendable {
     case paletteGroup
     case craftIntent
+    /// A group holding the pages of a handwritten sitting. An ordinary group
+    /// everywhere but its glyph and the desk; never the Palette.
+    case notebook
     /// A role written by a newer build. Carries the original raw string so
     /// re-encode is lossless (see type doc).
     case unknown(String)
 
     private static let paletteGroupRaw = "palette_group"
     private static let craftIntentRaw = "craft_intent"
+    private static let notebookRaw = "notebook"
 
     /// The stable on-disk string. Known cases emit their canonical value; an
     /// `.unknown` emits the preserved original raw.
@@ -31,6 +35,7 @@ public enum ResearchRole: Codable, Equatable, Sendable {
         switch self {
         case .paletteGroup: return Self.paletteGroupRaw
         case .craftIntent: return Self.craftIntentRaw
+        case .notebook: return Self.notebookRaw
         case .unknown(let raw): return raw
         }
     }
@@ -40,6 +45,7 @@ public enum ResearchRole: Codable, Equatable, Sendable {
         switch raw {
         case Self.paletteGroupRaw: self = .paletteGroup
         case Self.craftIntentRaw: self = .craftIntent
+        case Self.notebookRaw: self = .notebook
         default: self = .unknown(raw)
         }
     }
@@ -136,4 +142,7 @@ public struct ResearchItem: Codable, Equatable, Identifiable, Sendable, TreeNode
         self.role = role
         self.citation = citation
     }
+
+    /// A group carrying `ResearchRole.notebook`.
+    public var isNotebook: Bool { type == .group && role == .notebook }
 }

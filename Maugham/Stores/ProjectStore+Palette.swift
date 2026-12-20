@@ -436,6 +436,7 @@ extension ProjectStore {
         let legacyGroups = TreeWalk.collect(in: manifest.research) {
             $0.type == .group
                 && $0.role != .paletteGroup
+                && $0.role != .notebook
                 && $0.path == PaletteConvention.folderPath
         }
         for group in legacyGroups {
