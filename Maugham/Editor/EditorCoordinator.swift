@@ -918,6 +918,11 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// text view (the window's undo manager — the one ⌘Z reaches).
     var undoManagerOverrideForTesting: UndoManager?
 
+    /// The top-level groups counted since the last delivery settled
+    /// (`undoGroupsOpened`), read by `EditorUndoGroupObserverTests`.
+    /// Production never reads it.
+    var undoGroupsOpenedForTesting: Int { undoGroupsOpened }
+
     /// Number of times `applyControl` has run. Internal so @testable importers
     /// can assert the control-plane observation is narrowed to `EditorControl`
     /// properties (ADR 0017 D1) — a mutation of a value `applyControl` merely
@@ -2117,12 +2122,21 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
 
     /// Counts the top-level groups the editor's undo manager opens
     /// (`undoGroupsOpened`), once the surface is wired.
+    ///
+    /// **App-wide, so the thread is asked first** (#174 R8): the manager to
+    /// compare is resolved per group (the window's, or a translation's reading
+    /// one), so `object:` cannot be pinned at registration, and every undo
+    /// manager in the process posts here, on its own thread. The editor's is
+    /// the main thread's, so a group opened anywhere else is not the editor's
+    /// and returns before `assumeIsolated`, which would trap off the main
+    /// thread. The identity check is the first thing under isolation.
     private func observeUndoGroupsIfWired() {
         guard onEditIdentityNote != nil, undoGroupObserver == nil else { return }
         undoGroupObserver = NotificationCenter.default.addObserver(
             forName: .NSUndoManagerDidOpenUndoGroup, object: nil, queue: nil
         ) { [weak self] note in
-            guard let manager = note.object as? UndoManager, manager.groupingLevel == 1 else { return }
+            guard Thread.isMainThread, let manager = note.object as? UndoManager,
+                  manager.groupingLevel == 1 else { return }
             MainActor.assumeIsolated {
                 guard let self, let textView = self.textView,
                       manager === (self.undoManagerOverrideForTesting ?? textView.undoManager) else { return }

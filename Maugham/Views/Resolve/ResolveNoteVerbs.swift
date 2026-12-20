@@ -388,17 +388,45 @@ struct ResolveNoteVerbs {
     /// Passing the window's undo manager makes the revert itself ⌘Z-undoable
     /// (re-accept, original reply preserved).
     func performRevert(_ document: Document, _ ann: Annotation) {
+        let mayWrite = mayWriteText(document)
+        let undoManager = undoManager
         Task {
-            do {
-                try await document.revertAcceptedAnnotation(
-                    id: ann.id, undoManager: undoManager,
-                    mayWrite: mayWriteText(document))
-            } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+            if await Self.revert(ann.id, in: document, undoManager: undoManager, mayWrite: mayWrite)
+                == .changedDuringThePress {
                 // As accept's: a merge changed the paragraph during the
                 // press, so it wrote nothing but the typing; the drift
                 // confirm, on the merged text, is the second press.
                 revertConfirm = ResolveNoteTarget(document: document, annotation: ann)
-            } catch {}
+            }
+        }
+    }
+
+    /// What a Revert press came to.
+    enum RevertPress: Equatable {
+        case done
+        /// The drift confirm is the second press.
+        case changedDuringThePress
+        /// Refused, and said (`sayRefused`).
+        case refused(String)
+    }
+
+    /// **A refused Revert is SAID** (#173 R3): a paragraph joined, split or
+    /// guessed away since the accept (`AnnotationRevertError`) goes to the
+    /// notice channel in Core's words. Other failures are logged, as
+    /// `performAccept`'s are.
+    static func revert(_ id: String, in document: Document, undoManager: UndoManager?,
+                       mayWrite: (@MainActor () -> Bool)?) async -> RevertPress {
+        do {
+            try await document.revertAcceptedAnnotation(
+                id: id, undoManager: undoManager, mayWrite: mayWrite)
+            return .done
+        } catch AnnotationAcceptError.paragraphChangedDuringThePress {
+            return .changedDuringThePress
+        } catch let refusal as AnnotationRevertError {
+            return .refused(sayRefused(refusal, in: document))
+        } catch {
+            documentLog.error("revertAcceptedAnnotation failed for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return .done
         }
     }
 

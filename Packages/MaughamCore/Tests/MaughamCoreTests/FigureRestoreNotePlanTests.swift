@@ -690,6 +690,31 @@ final class FigureRestoreNotePlanTests: XCTestCase {
         }
     }
 
+    /// **#171 F2, the figure walk of `carryRevertGuardedCutRevert`**: Accept
+    /// writes 42 (carrying), Revert puts "old" back, the writer types 42 and
+    /// accepts again (status only), checkpoint, ⌘Z (a status-only revert),
+    /// edit to 7. The accept the checkpoint held is the guarded one, so the
+    /// note returns by a status-only line and the cell set stays plain; it
+    /// does not take the earlier carrying accept's cell write.
+    func test_aGuardedAcceptAfterACarryingOneReturnsStatusOnly() throws {
+        var (h, key) = table()
+        let id = try suggest(number(42), at: key, in: &h)
+        accept(id, number(42), at: key, in: &h)
+        revert(id, to: text("old"), at: key, in: &h)
+        acceptByHand(id, number(42), at: key, in: &h)
+        let pointer = h.pointer
+        h.append(FigureAnnotationOps.statusOnlyRevert(annotationId: id, stamp: h.stamp))
+        h.set(key, number(7))
+
+        let (changes, plan) = plan(h, to: pointer)
+
+        XCTAssertEqual(changes.map(\.kind), [.figureCellSet], "premise: the restore writes the cell")
+        XCTAssertEqual(changes.first?.payload.next?.content, number(42).content, "premise: 7 → 42")
+        XCTAssertEqual(plan.changes, changes, "the cell set stays plain: the accept the pointer held wrote no cell")
+        XCTAssertEqual(plan.statusLines, [.init(kind: .claudeAccept, annotationId: id)])
+        XCTAssertEqual(plan.notes, FigureRestoreNotes(reaccepted: [id]))
+    }
+
     // MARK: - A re-run finishes its notes (#153 S3, decision D6)
 
     /// A stranded pair on `key` (the newer accept carries the restore's cell

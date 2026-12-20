@@ -41,10 +41,12 @@ public enum TravelNoteRule {
         /// (a guarded, status-only accept): the caller judges by the anchor.
         case strandedByAnchor
         /// Accepted at the cut, the change taken out since; the carrying
-        /// accept the cut held is what the return writes back.
+        /// accept the cut held (it IS the accept the cut held) is what the
+        /// return writes back.
         case returning(by: Op)
-        /// Accepted at the cut without a carrying accept there (a guarded
-        /// accept), the change taken out since: the caller judges by the
+        /// Accepted at the cut without a carrying accept being the one the cut
+        /// held (a guarded accept, alone or after a carrying one the writer
+        /// had Reverted), the change taken out since: the caller judges by the
         /// anchor. `accept` is the accept the cut held.
         case returningByAnchor(accept: Op)
     }
@@ -110,7 +112,13 @@ public enum TravelNoteRule {
             || (now.kind == .annotationReopen && now.provenance?.synthesisSource == .rewind)
         guard tookTheChangeOut, now.opId > cut, acceptedAtCut,
               let acceptAtCut = lines.latestAtCut else { return nil }
-        if let carrying = lines.carryingAtCut { return .returning(by: carrying) }
+        // The carrying accept answers only where it IS the accept the cut held:
+        // a later status-only accept (accept, Revert, typed, guarded accept)
+        // is what the cut held, so the anchor and that accept's reply judge
+        // (#171 F2).
+        if let carrying = lines.carryingAtCut, carrying.opId == acceptAtCut.opId {
+            return .returning(by: carrying)
+        }
         return .returningByAnchor(accept: acceptAtCut)
     }
 }

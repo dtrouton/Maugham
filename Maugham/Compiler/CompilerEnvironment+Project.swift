@@ -678,11 +678,15 @@ extension CompilerOrchestrator.Environment {
     /// piece's live `Document` (`mintAnnotations`) or the closed piece loaded
     /// for the landing (`landOnClosedPiece`). One body, so the dedupe backstop
     /// runs on both exactly alike.
-    @MainActor
     ///
-    /// `stillCurrent` is asked before each note (#152/#155 whole-branch M1): a
-    /// mint suspends per note, so a quit can begin between two of them, and a
-    /// quit mints nothing further. The open piece passes the default.
+    /// `stillCurrent` is asked before each note (#152/#155 whole-branch M1),
+    /// and a `false` mints nothing further. The loop never yields the main
+    /// actor between notes (`addAnnotation`'s one `await` is the op-log
+    /// append, which never suspends: `OpLogAppendNeverSuspendsTests`; the
+    /// whole loop: `CompilerClosedPieceTests.test_theOpenPiecesMintRunsInOneMainActorTurn`),
+    /// so no close or quit begins mid-mint (#155 E1b). The open piece's
+    /// default is therefore safe; the closed piece's `current` is defence.
+    @MainActor
     static func mintCompilerNotes(
         _ notes: [CompilerNote], _ context: CompilerMintContext, into document: Document,
         stillCurrent: @MainActor () -> Bool = { true }

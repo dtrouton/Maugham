@@ -476,6 +476,47 @@ final class CompilerClosedPieceTests: XCTestCase {
                       + "\(fx.orchestrator.runState)")
     }
 
+    // MARK: - #155 E1b: the mint runs in one main-actor turn
+
+    /// **No close or quit can begin between two notes** (#155 E1b, dropped
+    /// on this fact): the open piece's mint never yields the main actor, so
+    /// a main-actor job enqueued just before it runs only after every note
+    /// has landed. `stillCurrent` is the observation point — asked before
+    /// each note, it records whether the job has run yet. The op-log half of
+    /// the fact is MaughamCore's `OpLogAppendNeverSuspendsTests`; this pins
+    /// the whole loop, `addAnnotation` and both note kinds included.
+    func test_theOpenPiecesMintRunsInOneMainActorTurn() async throws {
+        let runner = HeldRunner()
+        let fx = try await makeHarness(runner: runner)
+        let ids = fx.document.sequence
+        let notes = [
+            CompilerNote(kind: .query, paragraphId: ids[0], body: "Whose fog?", fingerprint: "fp-1"),
+            CompilerNote(kind: .comment, paragraphId: ids[1], body: "Why three?", fingerprint: "fp-2"),
+            CompilerNote(kind: .craftNote, paragraphId: nil, body: "The weather.", fingerprint: "fp-3"),
+        ]
+        let context = CompilerMintContext(
+            docId: Self.docId, runId: "run-1", passId: nil, round: nil,
+            freshEyes: false, editorName: "Claude")
+        let jobRan = Box(false)
+        let seen = Box<[Bool]>([])
+
+        Task { @MainActor in jobRan.value = true }
+        let outcome = await CompilerOrchestrator.Environment.mintCompilerNotes(
+            notes, context, into: fx.document,
+            stillCurrent: { seen.value.append(jobRan.value); return true })
+        let ranDuringTheMint = jobRan.value
+
+        XCTAssertEqual(outcome.minted, 3, "precondition: every note landed")
+        XCTAssertEqual(seen.value, [false, false, false],
+                       "no main-actor job ran between two notes")
+        XCTAssertFalse(ranDuringTheMint, "nor before the mint returned")
+
+        // Control: the harness sees a yield. The same job, past one, has run.
+        for _ in 0..<10 where !jobRan.value { await Task.yield() }
+        XCTAssertTrue(jobRan.value, "control: a yield lets the enqueued job run")
+        await closeThePiece(fx)
+    }
+
     // MARK: - 4. The dedupe backstop runs on the landing path
 
     func test_theLandingPathDoesNotMintAFindingAlreadyOpenOnThePiece() async throws {

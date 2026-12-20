@@ -215,6 +215,35 @@ final class VouchedOrderTests: XCTestCase {
         assertPartialIsWhole([a1(), ej], plus: [join], "door join")
     }
 
+    /// **A note's line is never a stand-in witness** (#173 V1). A comment
+    /// carries a change on its paragraph (`prior` the words, `next` ""), so
+    /// a walk that counts every line takes it as the paragraph's latest
+    /// change, finds "" is not the deletion's prior, and answers the
+    /// deletion's own line, which covers nothing until it arrives. The fold
+    /// counts manuscript lines only and answers R's typing; the walk the Mac
+    /// asks (`standInWitness(…ops:applies:…)`, no default) agrees when it is
+    /// handed the same classifier.
+    func test_aCommentBetweenTheTypingAndTheDeletionIsNoStandIn() {
+        let typed = op(2, changes: [change("bbbb", "Bravo.", "Bravo, R.")])
+        let comment = Op(opId: u(3), docId: "d_test", at: Date(timeIntervalSince1970: 3), device: "mac-a",
+                         session: "s", kind: .claudeComment,
+                         changes: [change("bbbb", "Bravo, R.", "")])
+        let deletion = op(4, changes: [change("bbbb", "Bravo, R.", "")], seq: ["aaaa", "cccc"],
+                          removed: [Op.Removal(paragraphId: "bbbb", witness: u(4))], arrangedFrom: abc)
+        let ops = [a1(), typed, comment, deletion]
+        for derive in both {
+            XCTAssertEqual(derive(ops).orderVouch?.removed?.first?.witness, u(2), "the fold: R's typing")
+            XCTAssertEqual(derive([a1(), typed, deletion]).orderVouch?.removed?.first?.witness, u(2),
+                           "control: without the comment, the same")
+        }
+        func walk(_ applies: (Int) -> Bool) -> String {
+            Op.VouchedRemoval.standInWitness(u(4), line: deletion, paragraph: "bbbb", ops: ops,
+                                             applies: applies, root: { $0 })
+        }
+        XCTAssertEqual(walk { Deriver.appliesToManuscript(ops[$0].kind) }, u(2), "the walk, asking the classifier")
+        XCTAssertEqual(walk { _ in true }, u(4), "premise: counting every line answers the deletion's own")
+    }
+
     /// T added "Delta." after "Charlie." at u2, unseen by R: R's render
     /// lacks it and names it nowhere, so it stays, placed after "Charlie."
     /// in every shape.

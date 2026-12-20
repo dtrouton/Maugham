@@ -2085,12 +2085,16 @@ final class PostureSurfaceTests: XCTestCase {
             answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
         XCTAssertEqual(ran, [], "a refusing posture starts no run")
         XCTAssertEqual(refused, TranslationRunStart.notTranslatable(titles: ["B"]))
+        XCTAssertNil(h.store.manifest.storedTranslator(for: "xx"),
+                     "and names nobody: the posture is asked before the cast (#155 L2b)")
 
         try await become(.bookAuthor, h)
         let allowed = await ResolvePieceInLanguage.confirmCast(
             answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
         XCTAssertEqual(ran, ["doc-b"], "control: a permitting posture runs the piece")
         XCTAssertNil(allowed)
+        XCTAssertEqual(h.store.manifest.storedTranslator(for: "xx")?.effectiveName, "Ana",
+                       "control: a run that may go names its translator")
         await h.documentStore.close()
     }
 
@@ -2109,12 +2113,16 @@ final class PostureSurfaceTests: XCTestCase {
             answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
         XCTAssertEqual(ran, [], "a refusing posture starts no run")
         XCTAssertEqual(refused, TranslationRunStart.notTranslatable(titles: ["B"]))
+        XCTAssertNil(h.store.manifest.storedTranslator(for: "xx"),
+                     "and names nobody: the posture is asked before the cast (#155 L2b)")
 
         try await become(.bookAuthor, h)
         let allowed = await EditionHeadView.confirmCast(
             answer, prompt: prompt, store: h.store, documentStore: h.documentStore, verbs: verbs)
         XCTAssertEqual(ran, [["doc-b"]], "control: a permitting posture runs the queue")
         XCTAssertNil(allowed)
+        XCTAssertEqual(h.store.manifest.storedTranslator(for: "xx")?.effectiveName, "Ana",
+                       "control: a run that may go names its translator")
         await h.documentStore.close()
     }
 

@@ -3,16 +3,19 @@ import XCTest
 @testable import Maugham
 
 /// H1 (#152): `flushBurstNow` snapshots the pending buffer and the ordering
-/// flags, then awaits `opStore.append`. The main actor is free during that
-/// await, so the writer can type, press Return or delete a paragraph while the
-/// burst is still being written. Those changes are not in the op the flush is
-/// emitting, and the flush must not throw them away when the append returns:
-/// it forgets only what it emitted, and it resets the ordering flags only if no
+/// flags, then awaits `opStore.append`. A change made during that append (a
+/// keystroke, a Return, a deleted paragraph) is not in the op the flush is
+/// emitting, and the flush must not throw it away when the append returns: it
+/// forgets only what it emitted, and it resets the ordering flags only if no
 /// ordering change happened after its snapshot.
 ///
-/// Each test acts from `OpLogStore.beforeChainedAppendForTesting`, which runs
-/// on the main actor after the flush has taken its snapshot and before the
-/// line is written, and then reloads the book from disk.
+/// In production nothing can make such a change: the append never yields the
+/// main actor (`OpLogAppendNeverSuspendsTests` in MaughamCore holds that,
+/// #174). These tests make the window themselves, synchronously, from
+/// `OpLogStore.beforeChainedAppendForTesting`, which runs after the flush has
+/// taken its snapshot and before the line is written; then they reload the
+/// book from disk. The guard they pin is defence against a suspension being
+/// added to the append later.
 @MainActor
 final class BurstFlushConcurrentEditTests: XCTestCase {
 

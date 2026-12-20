@@ -566,7 +566,9 @@ public struct Op: Codable, Equatable, Sendable {
     /// log's derive into a step-2 one for no word.
     ///
     /// The one place a Mac writer marks a line, so a writer cannot set the
-    /// marker and forget a field, or copy a line and drop one.
+    /// marker and forget a field, or copy a line and drop one. A line may be
+    /// marked twice (the restore); the lists merge, but `arrangedFrom` is one
+    /// order, so a given base replaces the line's and none keeps it (#173 V6).
     public func markedStepTwo(
         removed: [Removal] = [], created: [String] = [], restored: [String] = [],
         splits: [SplitRecord] = [], guessed: [String] = [],
@@ -584,7 +586,7 @@ public struct Op: Codable, Equatable, Sendable {
             restored: .some(merged(self.restored, restored)),
             splits: .some(merged(self.splits, splits)),
             guessed: .some(merged(self.guessed, guessed)),
-            arrangedFrom: .some(merged(self.arrangedFrom, arrangedFrom)),
+            arrangedFrom: .some(arrangedFrom.isEmpty ? self.arrangedFrom : arrangedFrom),
             vouched: .some(merged(self.vouched, vouched)),
             vouchedOrder: .some(vouchedOrder ?? self.vouchedOrder))
     }

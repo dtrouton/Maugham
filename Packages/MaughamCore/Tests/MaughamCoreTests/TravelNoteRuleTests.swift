@@ -60,6 +60,12 @@ final class TravelNoteRuleTests: XCTestCase {
         // Case (b): typed and accepted → checkpoint → Revert.
         History(name: "guardedCutRevert", steps: [.guarded, .cut, .revert],
                 expected: .returningByAnchor(accept: 0)),
+        // #171 F2: the accept the cut held is a later status-only one (A1,
+        // Revert, hand-type, G, checkpoint, Revert): the return judges by G's
+        // anchor and carries G's reply, not A1's.
+        History(name: "carryRevertGuardedCutRevert",
+                steps: [.carry, .revert, .guarded, .cut, .revert],
+                expected: .returningByAnchor(accept: 2)),
         History(name: "carryCutTravelReopen", steps: [.carry, .cut, .travelReopen],
                 expected: .returning(by: 0)),
         // M4-RW-042: accepted at the cut, accepted now.

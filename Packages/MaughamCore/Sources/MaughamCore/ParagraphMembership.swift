@@ -1224,7 +1224,7 @@ struct ParagraphMembership {
         }
         let splits = splitRecordsByParagraph()
         let homes = ParagraphHomes(
-            aliases: alias, joinedInto: joinedInto,
+            aliases: alias, joinedInto: joinedInto, joinLines: cover.joined.mapValues(\.opId),
             directHalves: splits.halves, splitLines: splits.lines,
             place: splits.halves.isEmpty ? [:] : Dictionary(sequence.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a }),
             guessedInto: guessedInto, guessLine: guessedInto.keys.reduce(into: [:]) { $0[$1] = cover.guessedOut[$1]?.opId },

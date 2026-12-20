@@ -102,8 +102,9 @@ final class PendingBasisFoldTests: XCTestCase {
     }
 
     /// #146 (F4), the close's EARLIER window: held before its burst flush, whose
-    /// clear (after the append's suspension) must not delete the reopened
-    /// instance's file either.
+    /// clear (after the burst's append, across the close's own suspensions)
+    /// must not delete the reopened instance's file
+    /// either.
     func test_aCloseHeldBeforeItsBurstFlushLeavesTheReopenedDocumentsPendingFileInPlace() async throws {
         let (project, url) = try makeTestProject(prefix: "PBF", initialMd: "Alpha.\n\nBravo.")
         let first = try await Document.load(

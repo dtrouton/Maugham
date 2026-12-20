@@ -383,6 +383,44 @@ final class RewindReturningAcceptTests: XCTestCase {
         XCTAssertEqual(reaccept.provenance?.userResponse, "typed", "the writer's reply is kept")
     }
 
+    /// #171 F2, history `carryRevertGuardedCutRevert`: accept A1 (carries,
+    /// reply "yes") → Revert → the writer types the words and accepts again
+    /// (G, status only, reply "typed") → checkpoint → Revert → an edit takes
+    /// the words out → restore to the checkpoint. The accept the checkpoint
+    /// held is G, so the return judges by G's anchor and keeps G's reply, not
+    /// A1's.
+    func test_aGuardedAcceptAfterACarryingOne_returnsByTheGuardedAcceptNotTheCarryingOne() async throws {
+        let h = try await makeHarness()
+        let id = try await acceptFirst(h.doc, h.pid)
+        try await h.doc.revertAcceptedAnnotation(id: id)
+        h.doc.setParagraph(id: h.pid, text: "First, improved.")
+        try await h.doc.flushBurstNow()
+        try await h.doc.acceptAnnotation(id: id, userResponse: "typed")
+        let checkpoint = try await tip(h.doc)
+        let logAtCut = try await h.doc.opLog()
+        let guarded = try XCTUnwrap(logAtCut.last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertTrue(guarded.changes.isEmpty, "premise: the second accept was status only")
+        try await h.doc.revertAcceptedAnnotation(id: id)
+        h.doc.setParagraph(id: h.pid, text: "First, edited.")
+        try await h.doc.flushBurstNow()
+        XCTAssertEqual(status(h.doc, id), .open, "premise")
+
+        let p = RewindImpact.preview(ops: try await h.doc.opLog(), cursorOpId: checkpoint,
+                                     amendments: h.doc.annotationAmendments)
+        let r = try await h.doc.restoreToOp(opId: checkpoint)
+
+        XCTAssertTrue(h.doc.materialize().contains("First, improved."), "precondition: the words are back")
+        XCTAssertEqual(status(h.doc, id), .accepted)
+        XCTAssertEqual(r.returnedAcceptAnnotationIds, [id])
+        XCTAssertEqual(p.acceptsToRestore, 1)
+        let after = try await h.doc.opLog()
+        let reaccept = try XCTUnwrap(after.last {
+            $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == id })
+        XCTAssertEqual(reaccept.provenance?.userResponse, "typed",
+                       "the reply of the accept the checkpoint held, not the earlier carrying one's")
+    }
+
     /// A guarded accept whose words the rewind does NOT take out (the
     /// checkpoint's text already held them) is not stranded: the control on
     /// case (a)'s anchor arm.

@@ -392,14 +392,28 @@ public final class Document {
     /// Kept across a local typing line that cannot make a note (`appendToMirror`).
     @ObservationIgnored internal var maughamNotesMemo: MaughamNoteMemo?
 
+    /// `revertRefusals()`'s memo (review M5a; tripwire 4: the Settled
+    /// section asks it in `body`). Its inputs are the mirror (cleared with
+    /// `restoreStandingMemo`, below), and the page's order and `liveHomes`
+    /// (the memo's key: a join or split typed and not yet saved changes
+    /// them). Ignored by observation: it is filled from inside a `body`.
+    @ObservationIgnored internal var revertRefusalsMemo:
+        (sequence: [String], homes: ParagraphHomes, answer: [String: SuggestionSplice.Reshaped])?
+
+    /// Test-observable: how many times `revertRefusals` walked the log
+    /// rather than answering from its memo.
+    @ObservationIgnored internal var revertRefusalsWalksForTesting = 0
+
     /// **Clear `restoreStanding`'s memo** — called at every site that assigns
     /// or appends to `_opLogMirror` or assigns `annotationAmendments` (P3 plan
     /// 3 Task 5). A site that changes either without calling this leaves a
     /// stale Restore drawn on the Deleted row. Maugham's notes are worked out
-    /// from the same two inputs, so their memo is cleared here too.
+    /// from the same two inputs, so their memo is cleared here too, as is
+    /// `revertRefusals`'s.
     internal func invalidateRestoreStandingMemo() {
         restoreStandingMemo.removeAll()
         maughamNotesMemo = nil
+        revertRefusalsMemo = nil
     }
 
     /// The ONE mirror-append (RULING-36: the timeline is the writer's own,
@@ -460,8 +474,9 @@ public final class Document {
     @ObservationIgnored internal var homes: ParagraphHomes = .none
 
     /// **The joins and splits this Document's own lines wrote since it last
-    /// took the log in** (plan 2a Task 6): absorbed → survivor, and each
-    /// split with the line that wrote it. `homes` is the log as last taken
+    /// took the log in** (plan 2a Task 6): absorbed → survivor and the line
+    /// that wrote the join (a Revert asks whether it is newer than the
+    /// accept, review I1), and each split with the line that wrote it. `homes` is the log as last taken
     /// in, so without these a note on a paragraph joined here would show on
     /// a paragraph off the page, and the sweep would archive it, until the
     /// next merge. Lifecycle: added to by `noteWritten` (every rule-5 line
@@ -470,7 +485,7 @@ public final class Document {
     /// adoption), whose `homes` then holds them; a flush and
     /// `applyExternalText` leave them; a crash loses nothing (the next load
     /// derives them). Read only by `liveHomes`.
-    @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: String] = [:]
+    @ObservationIgnored internal var joinsWrittenSinceTakeIn: [String: (into: String, line: String)] = [:]
     @ObservationIgnored internal var splitsWrittenSinceTakeIn: [(from: String, into: String, line: String)] = []
     /// **The guesses this Document's own lines wrote since it last took the
     /// log in** (plan 2a Task 7), as the joins above and for their reason:
@@ -512,9 +527,11 @@ public final class Document {
                 && pendingJoins.isEmpty && pendingSplits.isEmpty && pendingGuesses.isEmpty
                 && guessedOutWrittenSinceTakeIn.isEmpty && guessedWrittenSinceTakeIn.isEmpty) else { return homes }
         let page = Set(sequence)
-        var joins = joinsWrittenSinceTakeIn
+        var joins = joinsWrittenSinceTakeIn.mapValues(\.into)
+        var joinLines = joinsWrittenSinceTakeIn.mapValues(\.line)
         for (absorbed, survivor) in Document.resolvedJoins(pendingJoins, keeps: page.contains) {
             joins[absorbed] = survivor
+            joinLines[absorbed] = nil  // not written yet: newer than every line
         }
         var splits: [(from: String, into: String, line: String?)] =
             splitsWrittenSinceTakeIn.map { ($0.from, $0.into, $0.line) }
@@ -532,7 +549,7 @@ public final class Document {
         if pendingGuesses.removed.keys.contains(where: { !page.contains($0) }) {
             for id in pendingGuesses.guessed where page.contains(id) { guessed.append((id: id, line: nil)) }
         }
-        return homes.adding(joins: joins, splits: splits, order: sequence, guessedOut: guessedOut, guessed: guessed)
+        return homes.adding(joins: joins, joinLines: joinLines, splits: splits, order: sequence, guessedOut: guessedOut, guessed: guessed)
     }
 
     /// A merge's adoption of the log that could not run yet: the next burst
@@ -628,7 +645,7 @@ public final class Document {
         // (`liveHomes`). A paragraph it brings back is no longer joined.
         if (op.orderRule ?? 0) >= Op.recordedOrderRule {
             for removal in op.removed ?? [] where !removal.isGuess {
-                if let into = removal.into { joinsWrittenSinceTakeIn[removal.paragraphId] = into }
+                if let into = removal.into { joinsWrittenSinceTakeIn[removal.paragraphId] = (into, op.opId) }
             }
             for removal in op.removed ?? [] where removal.isGuess {
                 if let into = removal.into { guessedOutWrittenSinceTakeIn[removal.paragraphId] = (into, op.opId) }
@@ -659,16 +676,20 @@ public final class Document {
     }
 
     /// `orderVouch` after this Document's own step-2 line `op` (its
-    /// lifecycle is on the property).
+    /// lifecycle is on the property). A stand-in witness is a line that
+    /// moves the prose, as in the cold fold (#173 V1).
     private func noteVouchedOrder(_ op: Op) {
         let root: (String) -> String = { [aliases] in aliases[$0] ?? $0 }
         var held: [String: Op.VouchedRemoval] = [:]
         for r in orderVouch?.removed ?? [] { held[r.paragraphId] = r }
         let exactAliased = Deriver.exactAliased(op, aliases: aliases)
+        let mirror = _opLogMirror
         for removal in op.removed ?? [] where !exactAliased.contains(removal.paragraphId) && !removal.isExact {
             let records = (op.orderRule ?? 0) >= Op.recordedOrderRule
             let witness = Op.VouchedRemoval.standInWitness(removal.witness, line: op, paragraph: root(removal.paragraphId),
-                                                      ops: _opLogMirror, root: root)
+                                                      ops: mirror,
+                                                      applies: { Deriver.appliesToManuscript(mirror[$0].kind) },
+                                                      root: root)
             held[root(removal.paragraphId)] = Op.VouchedRemoval(
                 paragraph: root(removal.paragraphId), line: op.opId, witness: witness,
                 into: records ? removal.into.map(root) : nil, guess: records && removal.isGuess)
@@ -1358,6 +1379,10 @@ public final class Document {
         /// changed or gone since, or refused by the text's doors; its ⇧⌘Z
         /// refused by them.
         case restoreLostWords, restoreLostWordsText, redoRestoreLostWordsText
+        /// A suggestion's revert (accept's ⌘Z, a Revert's ⇧⌘Z) whose paragraph
+        /// was joined, split or guessed away since the accept (#173 R3): said
+        /// in Core's words, `SuggestionSplice.revertRefusedSentence`.
+        case revertJoined, revertSplit, revertGuessed
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -1430,6 +1455,17 @@ public final class Document {
                 "Couldn't undo Restore in \(count) paragraphs — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore in \(count) paragraphs — this Mac can't change this text right now."
+            case .revertJoined, .revertSplit, .revertGuessed:
+                SuggestionSplice.revertRefusedSentence(reshaped, count: count)
+            }
+        }
+
+        /// The revert declines' reason, in Core's terms.
+        private var reshaped: SuggestionSplice.Reshaped {
+            switch self {
+            case .revertSplit: .split
+            case .revertGuessed: .guessed
+            default: .joined
             }
         }
 
@@ -1499,6 +1535,8 @@ public final class Document {
                 "Couldn't undo Restore — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore — this Mac can't change this text right now."
+            case .revertJoined, .revertSplit, .revertGuessed:
+                SuggestionSplice.revertRefusedSentence(reshaped)
             }
         }
     }
@@ -2913,12 +2951,15 @@ public final class Document {
             // `_orderingDirty` set, so `emitSequence` is always true for it —
             // the sequence IS its payload.
             let emitSequence = _orderingDirty
-            // What this burst emits, fixed before the append's suspension
-            // (H1, #152): `changes` above, and the ordering generation its
-            // `sequence` reflects. The main actor is free during the append,
-            // so the writer can type, press Return or delete a paragraph
-            // before it returns; those are not in this op, and the clear below
-            // is relative to this snapshot so they stay for the next burst.
+            // What this burst emits, fixed before it awaits the append (H1,
+            // #152): `changes` above, and the ordering generation its
+            // `sequence` reflects. The clear below is relative to this
+            // snapshot, so a change made during the append stays for the next
+            // burst. Today nothing can make one: the append never yields the
+            // main actor (`OpLogAppendNeverSuspendsTests`, #174), and the H1
+            // tests make the window synchronously through
+            // `beforeChainedAppendForTesting`. The guard is defence against a
+            // suspension being added to the append later.
             let orderingGenerationEmitted = _orderingGeneration
             // P3a Task 8: a burst is manuscript text, and manuscript text is
             // the AUTHOR's whatever actor opened this document. The redirect is
@@ -3021,8 +3062,9 @@ public final class Document {
             // left: the same `forgetEmitted`, minus the unlink.
             //
             // Compare-and-clear (#146): `close()` reaches this after the
-            // append's suspension, and a same-path Document reopened meanwhile
-            // may have written its own file there. A live Document's file is
+            // burst's append, across the close's own real suspensions (the
+            // append itself never yields), and a same-path Document reopened
+            // meanwhile may have written its own file there. A live Document's file is
             // its own last write, so the compare removes it as before.
             //
             // Relative to the snapshot (H1): the buffer forgets an entry only

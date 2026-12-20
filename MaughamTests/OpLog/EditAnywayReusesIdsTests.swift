@@ -549,6 +549,52 @@ final class EditAnywayReusesIdsTests: XCTestCase {
                        "each witnessed by the line that wrote its words")
     }
 
+    /// **The live order vouch reads only the lines that move the prose**
+    /// (#173 V1). A types in "Beta.", leaves a comment on it, then deletes
+    /// it through the door (the line witnesses its own removal, so it stands
+    /// in with the line that wrote the words it emptied). The comment's line
+    /// carries a change on Beta (`next` ""), and counted as the latest
+    /// change it made the live answer the deletion's own line while the
+    /// cold fold answers the typing: the companion carried a witness no
+    /// cold derive gives. Live equals cold; without the comment they always
+    /// did (the control).
+    func test_aCommentOnTheDeletedParagraphLeavesTheLiveOrderVouchTheColdOne() async throws {
+        let live = try await deleteTypedBeta(commenting: true, prefix: "LiveVouchComment")
+        XCTAssertEqual(live.removed?.first?.witness, live.typing, "the stand-in is A's typing")
+    }
+
+    func test_withoutTheCommentTheLiveOrderVouchWasAlreadyTheColdOne() async throws {
+        let live = try await deleteTypedBeta(commenting: false, prefix: "LiveVouchControl")
+        XCTAssertEqual(live.removed?.first?.witness, live.typing, "the stand-in is A's typing")
+    }
+
+    /// Asserts the live `orderVouch` equals the cold derive's, and returns
+    /// its removals with the typing line's id.
+    private func deleteTypedBeta(
+        commenting: Bool, prefix: String
+    ) async throws -> (removed: [Op.VouchedRemoval]?, typing: String?) {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", macs: 1, prefix: prefix)
+        self.rig = rig
+        let a = rig.macs[0]
+        let beta = try XCTUnwrap(a.page().first { $0.text == "Beta." }?.id)
+        a.type("Beta.", "Beta, typed.")
+        try await a.flush()
+        let typing = a.doc.latestChange[beta]
+        if commenting {
+            _ = try await a.doc.addAnnotation(kind: .comment, paragraphId: beta, body: "Cut this?")
+            let ops = try await a.doc.opLog()
+            XCTAssertTrue(ops.contains { !Deriver.appliesToManuscript($0.kind) && $0.changes.contains { $0.paragraphId == beta } },
+                          "premise: the comment's line carries a change on Beta")
+        }
+        a.doc.deleteParagraph(id: beta)
+        try await a.flush()
+        XCTAssertFalse(a.page().contains { $0.id == beta }, "premise: Beta is deleted")
+        let cold = Deriver.deriveWithSequenceFallback(ops: try await a.doc.opLog()).orderVouch
+        XCTAssertNotNil(cold?.removed?.first { $0.paragraphId == beta }, "premise: the cold fold vouches the removal")
+        XCTAssertEqual(a.doc.orderVouch, cold, "the live vouch is the cold one")
+        return (a.doc.orderVouch?.removed, typing)
+    }
+
     /// A crash between the `.md` write and the companion's leaves the
     /// companion of the render before: it names other bytes, so it matches
     /// nothing, and the next Edit Anyway mints fresh.

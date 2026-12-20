@@ -226,6 +226,23 @@ final class OpRecordShapeTests: XCTestCase {
         XCTAssertEqual(marked.vouchedOrder, Op.VouchedOrder(witness: "O", device: "R"))
     }
 
+    /// **A second mark replaces the order a line was arranged from** (#173
+    /// V6): it is one order, the line's base, so a merge would repeat every
+    /// id (`["A", "B", "A", "B"]` is no order). A line is legitimately
+    /// marked twice (the restore: `Restore.buildRestoreOp`, then
+    /// `applyRestore`), so this is not a precondition; a second mark that
+    /// names no base keeps the first's.
+    func test_markingTwiceWithAnArrangedFromRepeatsNoId() {
+        let once = base().markedStepTwo(arrangedFrom: ["A", "B"])
+        let twice = once.markedStepTwo(arrangedFrom: ["A", "B"])
+        XCTAssertEqual(twice.arrangedFrom, ["A", "B"], "the same base twice is the base once")
+        XCTAssertEqual(once.markedStepTwo(arrangedFrom: ["B", "A"]).arrangedFrom, ["B", "A"],
+                       "a second base replaces the first")
+        XCTAssertEqual(once.markedStepTwo(restored: ["C"]).arrangedFrom, ["A", "B"],
+                       "a second mark naming no base keeps the first's")
+        XCTAssertNil(base().markedStepTwo().markedStepTwo().arrangedFrom, "control: no base, none written")
+    }
+
     func test_markedStepTwoOnAnAnnotationLineReturnsItUnchanged() {
         let comment = base(kind: .claudeComment)
         let out = comment.markedStepTwo(

@@ -338,21 +338,27 @@ enum ResolvePieceInLanguage {
     /// The cast sheet's Confirm for this piece's run: name the cast, then run
     /// the piece the sheet was asked over. Returns the notice.
     ///
-    /// **The settled posture is asked again here** (#155 L2): the sheet's own
-    /// ask was made before it opened, and a permit can turn between that and
-    /// Confirm. The run is refused as the start door refuses it.
+    /// **The settled posture is asked again here, BEFORE the cast is named**
+    /// (#155 L2, L2b): the sheet's own ask was made before it opened, and a
+    /// permit can turn between that and Confirm. The run is refused as the
+    /// start door refuses it, and a refused run names nobody.
     @MainActor
     static func confirmCast(_ answer: EditionCastAnswer, prompt: EditionCastPrompt,
                             store: ProjectStore, documentStore: DocumentStore,
                             verbs: PieceInLanguageHeadVerbs) async -> String? {
         guard case .nameForRun(let language, let docId) = prompt.ask else { return nil }
-        let named = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
-        guard named.translatorNamed else { return named.failure }
+        var named: (translatorNamed: Bool, failure: String?, missing: [String])?
         var busy: String?
         let refusal = await TranslationRunStart.startTranslating(
             [docId], in: documentStore, structure: store.manifest.structure
-        ) { _ in busy = verbs.runNamed(language, docId) }
-        return busy ?? refusal ?? named.failure
+        ) { _ in
+            let cast = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
+            named = cast
+            guard cast.translatorNamed else { return }
+            busy = verbs.runNamed(language, docId)
+        }
+        if let named, !named.translatorNamed { return named.failure }
+        return busy ?? refusal ?? named?.failure
     }
 
     // MARK: The empty list

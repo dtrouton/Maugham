@@ -605,6 +605,17 @@ public enum SuggestionSplice {
         }.max(by: { $0.opId < $1.opId })
     }
 
+    /// `newestAppliedAccept` for every note at once, by its creation line's
+    /// opId: one walk, for a list of rows.
+    public static func newestAppliedAccepts(in ops: [Op]) -> [String: Op] {
+        var newest: [String: Op] = [:]
+        for op in ops where op.kind == .claudeAccept && !op.changes.isEmpty {
+            guard let id = op.provenance?.sourceAnnotationId else { continue }
+            if newest[id].map({ $0.opId < op.opId }) ?? true { newest[id] = op }
+        }
+        return newest
+    }
+
     /// What Revert writes on an accepted suggestion, one answer for the Mac
     /// (`Document.revertAcceptedAnnotation`) and the phone (`AnnotationWriter
     /// .makeAcceptRevert`).
@@ -625,5 +636,106 @@ public enum SuggestionSplice {
             return .restore(accept: accept)
         }
         return .reopenOnly
+    }
+
+    // MARK: - Where a Revert writes (#173 R3)
+
+    /// Where a `.restore(accept:)` Revert writes, one answer for the Mac
+    /// (`Document.revertAcceptedAnnotation`, `acceptedTextDrifted`) and the
+    /// phone (`AnnotationWriter.makeRevert`, its drift confirm).
+    public enum RevertTarget: Equatable, Sendable {
+        /// The paragraph in the text holding the accept's words (its own id,
+        /// or the re-minted copy that folds onto it) and its live words: the
+        /// revert's `prior`.
+        case paragraph(id: String, text: String)
+        /// The paragraph has left the text: nothing to write into. The Mac's
+        /// row draws Revert disabled (RULING-35), and its press is a silent
+        /// no-op (M5-AN-030).
+        case gone
+        /// Joined into another, split, or taken out by a guess since the
+        /// accept: the paragraph holding its words holds other words too, so
+        /// setting it back to the accept's `prior` would take those out.
+        /// Refused, nothing written, told with `revertRefusedSentence`.
+        case reshaped(Reshaped)
+    }
+
+    /// **Where a Revert of `accept` writes** (#173 R3): the paragraph in
+    /// `sequence` whose home is the accepted paragraph's home, as
+    /// `acceptTarget` finds an Accept's, refused (`.reshaped`) where, since
+    /// the accept line, the accepted paragraph was joined into another or
+    /// guessed away (`reshaped(anchoredOn:noteCreatedBy:writingInto:homes:)`,
+    /// Accept's rule, with the accept as the line the reshaping must
+    /// postdate), a half cut off it still stands beside it
+    /// (`ParagraphHomes.splitHalfStands`: a half deleted or restored away
+    /// since leaves nothing to duplicate, review I2), or it absorbed another
+    /// paragraph (`ParagraphHomes.absorbedAnother`: those words would leave
+    /// with the revert, review I1). An accept that carries no change has
+    /// nowhere to write: `.gone`.
+    public static func revertTarget(
+        of accept: Op, sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
+    ) -> RevertTarget {
+        guard let pid = accept.changes.first?.paragraphId else { return .gone }
+        let wanted = homes.home(of: pid)
+        guard let id = sequence.contains(pid) ? pid : sequence.first(where: { homes.home(of: $0) == wanted }) else {
+            return .gone
+        }
+        if let why = reshaped(anchoredOn: pid, noteCreatedBy: accept.opId, writingInto: id, homes: homes),
+           why != .split || homes.splitHalfStands(pid, after: accept.opId) {
+            return .reshaped(why)
+        }
+        if homes.absorbedAnother(into: pid, after: accept.opId) { return .reshaped(.joined) }
+        return .paragraph(id: id, text: paragraphs[id] ?? "")
+    }
+
+    /// `revertTarget` over a derived state.
+    public static func revertTarget(of accept: Op, in state: Deriver.DerivedState) -> RevertTarget {
+        revertTarget(of: accept, sequence: state.sequence, paragraphs: state.paragraphs, homes: state.homes)
+    }
+
+    /// **Whether a Revert asks "changed since?" first**, on both apps: the
+    /// note's newest applied accept (`newestAppliedAccept`) has a writable
+    /// target (`revertTarget`) whose words are no longer the accept's `next`.
+    /// False where there is no such accept, or the target is gone or
+    /// reshaped: the revert itself refuses those, so there is nothing to
+    /// confirm.
+    public static func acceptedTextDrifted(
+        annotationId: String, ops: [Op], sequence: [String], paragraphs: [String: String],
+        homes: ParagraphHomes
+    ) -> Bool {
+        guard let accept = newestAppliedAccept(annotationId: annotationId, in: ops),
+              let change = accept.changes.first,
+              case .paragraph(_, let text) = revertTarget(
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes) else { return false }
+        return text != change.next
+    }
+
+    /// `acceptedTextDrifted` over a derived state.
+    public static func acceptedTextDrifted(annotationId: String, ops: [Op], in state: Deriver.DerivedState) -> Bool {
+        acceptedTextDrifted(annotationId: annotationId, ops: ops, sequence: state.sequence,
+                            paragraphs: state.paragraphs, homes: state.homes)
+    }
+
+    /// **What both apps say for a refused Revert** (`RevertTarget.reshaped`),
+    /// for one change or `count` of them (the Mac's ⌘Z batch). The one place
+    /// these sentences live.
+    public static func revertRefusedSentence(_ why: Reshaped, count: Int = 1) -> String {
+        if count > 1 {
+            switch why {
+            case .joined:
+                return "These \(count) changes can't be reverted because their paragraphs have been joined with others since."
+            case .split:
+                return "These \(count) changes can't be reverted because their paragraphs have been split since."
+            case .guessed:
+                return "These \(count) changes can't be reverted because Maugham guessed where their paragraphs went."
+            }
+        }
+        switch why {
+        case .joined:
+            return "This change can't be reverted because its paragraph has been joined with another since."
+        case .split:
+            return "This change can't be reverted because its paragraph has been split since."
+        case .guessed:
+            return "This change can't be reverted because Maugham guessed where its paragraph went."
+        }
     }
 }

@@ -380,6 +380,150 @@ final class QuitCloseTests: XCTestCase {
         await registry.release(lease)
     }
 
+    // MARK: - #171 F3: a closing session's Briefs
+
+    /// Releases `lease` (the project's last window) in a `Task`, as the
+    /// window's `.onDisappear` does, and returns once the registry has
+    /// dropped the entry: the session's close is in flight.
+    private func releaseLastWindow(
+        _ registry: ProjectSessionRegistry, _ lease: ProjectSessionRegistry.Lease
+    ) async -> Task<Void, Never> {
+        let releasing = Task { @MainActor in await registry.release(lease) }
+        while registry.openCount != 0 { await Task.yield() }
+        return releasing
+    }
+
+    /// **⌘Q while the last window's close is in flight reaches its Brief**
+    /// (#171 F3): the session is out of `entries`, so the quit's own phases
+    /// miss it, and the pane's release has not run yet. The session's close
+    /// closes the Brief itself, and the quit's await of that close covers it.
+    /// Rotation-free, as every close during a quit is.
+    func test_aBriefInAClosingSessionIsOnDiskWhenTheQuitsClosersReturn() async throws {
+        let registry = ProjectSessionRegistry()
+        var quitting = false
+        registry.isQuitting = { quitting }
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let (brief, statement) = try await openBrief(lease, typing: "Grown past the threshold.")
+        try await brief.flushBurstNow()
+        Document.segmentSealThresholdForTesting = 1
+        let typed = "Typed into the Brief, then the last window shut, then ⌘Q."
+        brief.setFullText(typed)
+        XCTAssertFalse(isOnDisk(typed, docId: brief.docId), "precondition: only in memory")
+
+        let releasing = await releaseLastWindow(registry, lease)
+        quitting = true   // ⌘Q lands while the session's close is in flight
+        let closers = registry.quitClosers()
+        XCTAssertEqual(closers.count, 1, "precondition: the only closer is the closing session's")
+        for closer in closers { await closer() }
+
+        XCTAssertTrue(isOnDisk(typed, docId: brief.docId),
+                      "the Brief's typing is on disk when the quit's closers return")
+        XCTAssertTrue(brief.isClosed)
+        XCTAssertEqual(brief.segmentRotationsForTesting, 0, "a close during the quit rotates nothing (D3)")
+        await releasing.value
+        let reloaded = try await Document.load(
+            url: projectURL.appendingPathComponent(statement.path),
+            device: DeviceIdentity.author.deviceId, session: "relaunch", presenter: nil)
+        XCTAssertTrue(reloaded.displayText.contains(typed), "found: \(reloaded.displayText)")
+        await reloaded.close()
+    }
+
+    /// **The pane's close already running is joined, never run twice**
+    /// (#171 F3): the pane let go of its Brief first (its close is held open
+    /// across a real suspension), then the last window shut, then ⌘Q. The
+    /// quit's closers return only after that close has written the typing.
+    func test_aBriefClosingUnderItsPaneIsJoinedByTheClosingSessionAtQuit() async throws {
+        let registry = ProjectSessionRegistry()
+        var quitting = false
+        registry.isQuitting = { quitting }
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let store = lease.session.projectStore
+        let typed = "Typed into the Brief whose pane was already closing."
+        let (brief, statement) = try await openBrief(lease, typing: typed)
+        var closersReturned = false
+        brief.closeBodyWillRun = {
+            // The pane's close takes a while; it lets go once the quit's
+            // closers have returned (the defect) or after a bound (the fix,
+            // whose closers wait here).
+            let deadline = ContinuousClock.now + .milliseconds(500)
+            while !closersReturned, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        var paneCloseBegan = false
+        store.onStatementGateEvent = { if case .closing = $0 { paneCloseBegan = true } }
+        store.releaseStatementDocument(brief, id: statement.id)   // the pane's .onDisappear
+        while !paneCloseBegan { await Task.yield() }
+        XCTAssertNotNil(store.closingStatementDocuments[ObjectIdentifier(brief)],
+                        "precondition: the pane's close is in flight")
+
+        let releasing = await releaseLastWindow(registry, lease)
+        quitting = true
+        for closer in registry.quitClosers() { await closer() }
+        let onDiskAtReply = isOnDisk(typed, docId: brief.docId)
+        closersReturned = true
+
+        XCTAssertTrue(onDiskAtReply, "the quit's closers waited for the Brief's close")
+        XCTAssertEqual(brief.closeBodyRuns, 1, "the session joined the pane's close; it did not run a second")
+        await releasing.value
+    }
+
+    /// **The no-quit case** (#171 F3): the last window's release returns
+    /// once the session's close has closed its Brief, before the pane's own
+    /// release has run.
+    func test_aSessionsCloseClosesItsBriefsBeforeItReturns() async throws {
+        let registry = ProjectSessionRegistry()
+        registry.isQuitting = { false }
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let typed = "Typed into the Brief, then the last window shut."
+        let (brief, _) = try await openBrief(lease, typing: typed)
+
+        await registry.release(lease)
+
+        XCTAssertTrue(brief.isClosed)
+        XCTAssertTrue(isOnDisk(typed, docId: brief.docId), "the Brief's typing is on disk after the close")
+    }
+
+    /// **The manuscript's typing never queues behind a Brief's close**
+    /// (review M2): a Brief's close can wait up to `mergeWaitBound` on a
+    /// merge, and the session closed every Brief before the store flushed
+    /// its pieces, so two stalled Briefs could use up the quit's bound ahead
+    /// of the chapter's last typing (the part the 750 ms autosave had not
+    /// mirrored yet). The chapter is typed just before the last window
+    /// shuts; when the Brief's close body begins, the chapter's words are
+    /// already on disk. (It cannot go false-red: with the flush first they
+    /// are on disk before any Brief's close; only a run slower than the
+    /// autosave could make it false-green.)
+    func test_aChaptersTypingIsOnDiskBeforeABriefsCloseBegins() async throws {
+        let registry = ProjectSessionRegistry()
+        registry.isQuitting = { false }
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let chapter = try await loadRegistered("a.md", in: lease.session.documentStore)
+        let (brief, _) = try await openBrief(lease, typing: "The Brief's last words.")
+        let chapterTyped = "The chapter's last words, typed as the window shut."
+        var chapterOnDiskAsTheBriefClosed: Bool?
+        brief.closeBodyWillRun = { [unowned self] in
+            chapterOnDiskAsTheBriefClosed = self.isOnDisk(chapterTyped, docId: chapter.docId)
+        }
+        chapter.setParagraph(id: chapter.sequence[0], text: chapterTyped)
+        XCTAssertFalse(isOnDisk(chapterTyped, docId: chapter.docId), "precondition: only in memory")
+
+        await registry.release(lease)
+
+        XCTAssertEqual(chapterOnDiskAsTheBriefClosed, true,
+                       "the chapter's typing reached disk before the Brief's close, not after it")
+        XCTAssertTrue(brief.isClosed, "the Brief is still closed before the close returns")
+        XCTAssertTrue(chapter.isClosed)
+    }
+
     /// The control: a Brief's close with no quit rotates as before.
     func test_aStatementCloseWithNoQuitStillRotates() async throws {
         let registry = ProjectSessionRegistry()

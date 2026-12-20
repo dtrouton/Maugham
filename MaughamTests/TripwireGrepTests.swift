@@ -11088,6 +11088,12 @@ final class TripwireGrepTests: XCTestCase {
         // line carries a change on its paragraph and no order rule, and read
         // as a change, a comment arriving with a fault silenced the net.
         "UnexplainedLoss.swift",
+        // Asks, so the live order vouch (`Document.noteVouchedOrder`) stands
+        // a self-witnessed removal in with a line that moves the prose, as
+        // the cold fold does (#173 V1): a note's line carries a change on its
+        // paragraph too, and counted it made the companion name a witness no
+        // cold derive gives. `standInWitness`'s `applies` has no default.
+        "Document.swift",
     ]
 
     /// **Which ops become words is asked, never restated** — and the list of

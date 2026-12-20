@@ -217,6 +217,42 @@ final class AcceptNotReemittedTests: XCTestCase {
         await reloaded.close()
     }
 
+    /// #164's second shape (#171 F6): a paragraph typed new, a suggestion in
+    /// it accepted, the autosave runs, a peer's line is merged, then a crash
+    /// (the instance dropped without `close()`): the paragraph is in place
+    /// with the accepted words and the peer's text, and the accept's words
+    /// are not emitted a second time.
+    func test_newParagraph_accept_autosave_aPeersLine_thenACrash() async throws {
+        try await open()
+        doc.setFullText("Alpha.\n\nBeta.\n\nNew.\n\nLast.")
+        let newId = doc.sequence[2]
+        note = try await doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: newId, body: "b", suggestedText: "New SUGGESTED.")
+        try await doc.acceptAnnotation(id: note)
+        try await doc.performAutosave()
+        try await peerLineElsewhere()
+        let expected = "Alpha.\n\nBeta PEER.\n\nNew SUGGESTED.\n\nLast."
+
+        let reloaded = try await Document.load(
+            url: doc.url, device: "m", session: "crash", presenter: nil)
+        XCTAssertEqual(reloaded.displayText, expected, "in place, with the accepted words and the peer's")
+        XCTAssertEqual(reloaded.sequence, doc.sequence, "under its own id")
+        XCTAssertEqual(
+            reloaded.annotations(filter: .init(statuses: nil)).first { $0.id == note }?.status,
+            .accepted)
+
+        // The accept's words ride its own line only: no burst names them.
+        let emitted = try await ops().filter {
+            $0.kind == .typingBurst && $0.changes.contains { $0.paragraphId == newId && $0.next == "New SUGGESTED." }
+        }
+        XCTAssertEqual(emitted, [], "the accept is not re-emitted by a burst")
+        let accepts = try await ops().filter { $0.kind == .claudeAccept && $0.provenance?.sourceAnnotationId == note }
+        XCTAssertEqual(accepts.count, 1, "and the reload emitted no second accept")
+        await reloaded.close()
+        let finalLog = render(try await ops())
+        XCTAssertEqual(finalLog, expected, "the log's derive after the reload")
+    }
+
     /// Accepted over a paragraph no burst has carried yet: its text is the
     /// accept's, and its place is still the ordering's to carry.
     func test_acceptOverAParagraphNoBurstCarried_keepsItsPlace() async throws {
