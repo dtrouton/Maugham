@@ -490,6 +490,40 @@ final class QuitCloseTests: XCTestCase {
         XCTAssertTrue(isOnDisk(typed, docId: brief.docId), "the Brief's typing is on disk after the close")
     }
 
+    /// **The manuscript's typing never queues behind a Brief's close**
+    /// (review M2): a Brief's close can wait up to `mergeWaitBound` on a
+    /// merge, and the session closed every Brief before the store flushed
+    /// its pieces, so two stalled Briefs could use up the quit's bound ahead
+    /// of the chapter's last typing (the part the 750 ms autosave had not
+    /// mirrored yet). The chapter is typed just before the last window
+    /// shuts; when the Brief's close body begins, the chapter's words are
+    /// already on disk. (It cannot go false-red: with the flush first they
+    /// are on disk before any Brief's close; only a run slower than the
+    /// autosave could make it false-green.)
+    func test_aChaptersTypingIsOnDiskBeforeABriefsCloseBegins() async throws {
+        let registry = ProjectSessionRegistry()
+        registry.isQuitting = { false }
+        let lease = try await registry.acquire(projectURL, as: .reader) {
+            try await ProjectSession.open(url: self.projectURL)
+        }
+        let chapter = try await loadRegistered("a.md", in: lease.session.documentStore)
+        let (brief, _) = try await openBrief(lease, typing: "The Brief's last words.")
+        let chapterTyped = "The chapter's last words, typed as the window shut."
+        var chapterOnDiskAsTheBriefClosed: Bool?
+        brief.closeBodyWillRun = { [unowned self] in
+            chapterOnDiskAsTheBriefClosed = self.isOnDisk(chapterTyped, docId: chapter.docId)
+        }
+        chapter.setParagraph(id: chapter.sequence[0], text: chapterTyped)
+        XCTAssertFalse(isOnDisk(chapterTyped, docId: chapter.docId), "precondition: only in memory")
+
+        await registry.release(lease)
+
+        XCTAssertEqual(chapterOnDiskAsTheBriefClosed, true,
+                       "the chapter's typing reached disk before the Brief's close, not after it")
+        XCTAssertTrue(brief.isClosed, "the Brief is still closed before the close returns")
+        XCTAssertTrue(chapter.isClosed)
+    }
+
     /// The control: a Brief's close with no quit rotates as before.
     func test_aStatementCloseWithNoQuitStillRotates() async throws {
         let registry = ProjectSessionRegistry()

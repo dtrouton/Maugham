@@ -52,8 +52,13 @@ extension Document {
         // The flush waits for a merge in flight at the press; taken before it,
         // the tip predated that merge's lines, and the ⌘Z restored a prefix
         // without them: another device's words off the page for every device.
-        // From here to the restore's first synchronous section nothing
-        // suspends (`restoreToOp`'s own flush finds no merge to wait for).
+        // From here to the restore's derive nothing suspends: past its merge
+        // wait the flush path never yields the main actor (its appends and
+        // seal do not: `OpLogAppendNeverSuspendsTests`), so no merge and no
+        // keystroke can begin before `restoreToOp`'s own flush, which then
+        // finds no merge to wait for and nothing to write (review M3). That
+        // holds on both arms below; were a suspension added to that path,
+        // the no-op arm's restore could wait on a merge after this capture.
         // The pre-restore tip: undoing the rewind restores forward to here.
         let preTip = currentFoldBasis
         // Pre-restore paragraphs: tells the undo whether the original restore
@@ -74,11 +79,12 @@ extension Document {
         if restoreWouldBeGenuineNoOp(targetOpId: targetOpId) {
             let r = try await restoreToOp(opId: targetOpId)
             if r.restoreOp == nil { return r }
-            // The prediction raced a keystroke that landed inside the await
-            // and turned the no-op real (branch review). Register the undo
-            // below WITHOUT the stack clear — clearing now would eat the very
-            // keystroke that caused the race; stale native actions above the
-            // registration are the lesser harm than an unregistered restore.
+            // The prediction and the restore disagreed (branch review: a
+            // keystroke landing inside the await would do it; today none can,
+            // as above, so this is defence). Register the undo below WITHOUT
+            // the stack clear — clearing now could eat such a keystroke;
+            // stale native actions above the registration are the lesser
+            // harm than an unregistered restore.
             documentLog.error("restoreToOpUndoable: no-op prediction raced a keystroke — registering without the clear")
             precomputedResult = r
         }

@@ -345,12 +345,23 @@ final class ProjectSession {
     /// disk, so a window shut just before ⌘Q rotates no segment once the
     /// quit has begun (D3, #152 Q4).
     ///
-    /// **Every Brief closes first, and the close waits for it** (#171 F3):
-    /// a session out of the registry's entries gets no quit phase, so the
-    /// quit's await of this close is all that covers its Briefs, open or
-    /// already closing under their pane (`closeEveryStatement` joins those).
+    /// **The Briefs close before the store, and the close waits for them**
+    /// (#171 F3): a session out of the registry's entries gets no quit phase,
+    /// so the quit's await of this close is all that covers its Briefs —
+    /// those registered, or already closing under their pane, once the
+    /// pieces are flushed (`closeEveryStatement` joins those; a pane's load
+    /// that registers later is not among them, review M1). They close before the
+    /// store because a statement seals through the store's file presenter,
+    /// which the store's close removes.
+    ///
+    /// **The pieces' typing reaches disk before any Brief's close** (review
+    /// M2): each Brief's close can wait up to `mergeWaitBound` on a merge,
+    /// so the pieces are flushed first (`DocumentStore.flushForQuit`: the
+    /// close's own flush, no seal), and a stalled Brief cannot use up the
+    /// quit's bound ahead of the manuscript's last typing.
     func close() async {
         figureWindows.closeAll()
+        await documentStore.flushForQuit()
         await projectStore.closeEveryStatement(rotatingSegments: { [isQuitting] in !isQuitting() })
         await settleFigureWindows(within: Self.figureWindowsSettleLimit)
         roster.detachAll()

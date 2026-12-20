@@ -159,15 +159,20 @@ extension ProjectStore {
         await closeEveryStatement(rotatingSegments: { false })
     }
 
-    /// **Every statement `Document` this store holds, closed**: each
-    /// `openStatementDocuments` entry, and each close a pane began
-    /// (`closingStatementDocuments`), which is JOINED — `Document.close` is
-    /// single-flight, so a second caller awaits the running close and never
-    /// runs one of its own. Both sets are taken before the first suspension:
-    /// a pane's release moves a Brief from one to the other with none
-    /// between, so no Brief is missed. Not under the open gate: a load
-    /// holding it would hold the close, and the pane's own late release
-    /// finds the close done and withdraws the registration, which stays.
+    /// **Every statement `Document` this store holds when it is called,
+    /// closed**: each `openStatementDocuments` entry, and each close a pane
+    /// began (`closingStatementDocuments`), which is JOINED — `Document.close`
+    /// is single-flight, so a second caller awaits the running close and
+    /// never runs one of its own. Both sets are taken before the first
+    /// suspension: a pane's release moves a Brief from one to the other with
+    /// none between, so no Brief held then is missed. Not reached (review
+    /// M1): a pane's load still in flight, which registers afterwards, and a
+    /// one-off write's transient `Document` (`withStatementDocument`), in
+    /// neither set, which that function closes itself before it returns —
+    /// its words reach the log in the same main-actor turn as the write.
+    /// Not under the open gate: a load holding it would hold the close, and
+    /// the pane's own late release finds the close done and withdraws the
+    /// registration, which stays.
     /// The quit's close phase and `ProjectSession.close()` both end here
     /// (#171 F3), so a closing session's Briefs are part of the quit.
     func closeEveryStatement(rotatingSegments: @escaping @MainActor () -> Bool) async {
