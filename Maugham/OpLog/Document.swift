@@ -3045,8 +3045,9 @@ public final class Document {
             // left: the same `forgetEmitted`, minus the unlink.
             //
             // Compare-and-clear (#146): `close()` reaches this after the
-            // append's suspension, and a same-path Document reopened meanwhile
-            // may have written its own file there. A live Document's file is
+            // burst's append, across the close's own real suspensions (the
+            // append itself never yields), and a same-path Document reopened
+            // meanwhile may have written its own file there. A live Document's file is
             // its own last write, so the compare removes it as before.
             //
             // Relative to the snapshot (H1): the buffer forgets an entry only
