@@ -29,6 +29,11 @@ final class InboxStore {
     /// (they don't belong in the triage pane).
     private(set) var entries: [InboxEntry] = []
 
+    /// **What the pane draws**: `entries` grouped by `InboxPageSet` (the one
+    /// grouping, tripwire 19), each set carrying how many of its photographs
+    /// are on this Mac. Recomputed on `refresh`, never per draw (tripwire 4).
+    private(set) var rows: [InboxRow] = []
+
     /// `.trashed` entries, newest first — backs the inbox Trash view, where a
     /// capture can be restored. Trash only flips status (the asset stays in
     /// `inbox/`), so `restore` is a clean status flip back to `.new`.
@@ -282,6 +287,7 @@ final class InboxStore {
             unreadableRegistry = error.localizedDescription
             unreadableManifests = []
             entries = []
+            self.rows = []
             trashedEntries = []
             appliedManifestIDs = []
             bylines = [:]
@@ -348,6 +354,10 @@ final class InboxStore {
         entries = collapsed
             .filter { $0.status == .new }
             .sorted { $0.createdAt > $1.createdAt }
+        let inboxDir = self.inboxDir
+        self.rows = Self.rows(for: entries, inboxDir: inboxDir) { url in
+            FileManager.default.fileExists(atPath: url.path)
+        }
         // RULING-53: the inbox trash keeps the project trash's retention — a
         // trashed capture ages out at 30 days on RULING-39's quiet clock. The
         // sweep disposes the ASSET and hides the row; the manifest row itself
@@ -548,9 +558,16 @@ final class InboxStore {
     /// promote flows) so a failed terminal status write surfaces instead of
     /// being swallowed (S8).
     private func appendThrowing(_ entry: InboxEntry) async throws {
+        try await appendThrowing([entry])
+    }
+
+    /// Every row in `entries` in ONE chained write and one seal — a set of
+    /// pages flips whole or not at all, so no retry ever meets a set half
+    /// filed (`fileAsNotebook`, a set's Trash).
+    private func appendThrowing(_ entries: [InboxEntry]) async throws {
+        guard !entries.isEmpty else { return }
         try? FileManager.default.createDirectory(
             at: inboxDir, withIntermediateDirectories: true)
-        var stamped = entry
         // Monotonic per-entry writtenAt: strictly newer than the row this
         // transition supersedes, so the new state always wins the last-wins
         // merge even when the prior row's writtenAt is in the future relative to
@@ -559,10 +576,14 @@ final class InboxStore {
         // the max seen for this id; +1ms guarantees we out-rank it. Without this,
         // a future-dated draft out-ranks the Mac's transcript forever and the
         // worker re-transcribes in an infinite loop. (Smoke caught this.)
-        let basis = entry.writtenAt ?? entry.createdAt
-        stamped.writtenAt = max(Date(), basis.addingTimeInterval(0.001))
+        let stamped = entries.map { entry -> InboxEntry in
+            var next = entry
+            let basis = entry.writtenAt ?? entry.createdAt
+            next.writtenAt = max(Date(), basis.addingTimeInterval(0.001))
+            return next
+        }
         let store = manifestStore(at: ownManifestURL, trust: try await trust())
-        try await store.append(stamped)
+        try await store.appendBatch(stamped)
         // A seal per capture. Captures are rare — a photograph, a voice note, a
         // status flip — so one signature each is a cost the writer never feels,
         // and it means no capture ever sits in the tail merely chained. A
@@ -648,6 +669,27 @@ final class InboxStore {
 
     func trashThrowing(id: String) async throws {
         try await updateStatusThrowing(id: id, to: .trashed)
+    }
+
+    /// A set's Trash: every page in one write.
+    func trashThrowing(ids: [String]) async throws {
+        try await updateStatusesThrowing(ids: ids, to: .trashed)
+    }
+
+    /// `updateStatusThrowing` for several entries, in ONE write: every row
+    /// lands or none does. Throws `entryNotFound` for the first unknown id
+    /// before anything is written.
+    func updateStatusesThrowing(ids: [String], to status: InboxEntry.Status,
+                                resolvedAt: Date? = Date()) async throws {
+        var next: [InboxEntry] = []
+        for id in ids {
+            guard var row = currentEntry(id: id) else { throw InboxError.entryNotFound(id) }
+            row.status = status
+            row.resolvedAt = resolvedAt
+            next.append(row)
+        }
+        try await appendThrowing(next)
+        await refresh()
     }
 
     func restoreThrowing(id: String) async throws {
@@ -1105,10 +1147,87 @@ final class InboxStore {
     /// nil as "nothing to relocate/play" and fails loudly downstream (e.g.
     /// `InboxError.assetMissing`).
     func assetURL(for entry: InboxEntry) -> URL? {
+        Self.assetURL(for: entry, inboxDir: inboxDir)
+    }
+
+    nonisolated static func assetURL(for entry: InboxEntry, inboxDir: URL) -> URL? {
         guard let name = entry.sourceFilename,
               let dir = InboxConvention.assetDir(for: entry.kind, inboxDir: inboxDir) else {
             return nil
         }
         return try? SafeRelativePath.resolve(name, under: dir)
+    }
+
+    /// **The pane's rows** over `entries` (`.new`, newest first): the grouping
+    /// is `InboxPageSet`'s, and the one thing added is the Mac's own question,
+    /// whether each page's photograph is on disk (`exists`). Pure but for
+    /// `exists`.
+    nonisolated static func rows(for entries: [InboxEntry], inboxDir: URL,
+                                 exists: (URL) -> Bool) -> [InboxRow] {
+        InboxPageSet.rows(from: entries).map { row in
+            switch row {
+            case .single(let entry):
+                return .single(entry)
+            case .set(let set):
+                let arrived = set.pages.filter { page in
+                    assetURL(for: page, inboxDir: inboxDir).map(exists) ?? false
+                }.count
+                let strip = set.pages.prefix(InboxPagesRow.stripLength).compactMap {
+                    thumbnailSource(for: $0, inboxDir: inboxDir)
+                }
+                return .pages(InboxPagesRow(pageSet: set, arrived: arrived, thumbnails: strip))
+            }
+        }
+    }
+}
+
+/// **One row of the inbox pane**: a capture, or a set of handwritten pages
+/// (`InboxPageSet`). A plain value the pane draws from; its id is
+/// `InboxPageSet.Row.id`'s spelling.
+enum InboxRow: Identifiable, Equatable {
+    case single(InboxEntry)
+    case pages(InboxPagesRow)
+
+    var id: String {
+        switch self {
+        case .single(let entry): return "single:\(entry.id)"
+        case .pages(let row): return "set:\(row.pageSet.batchId)"
+        }
+    }
+}
+
+/// **A set of pages as the pane draws it**: "Pages · N", a strip of the
+/// first photographs, "K of N arrived" while any is missing, and the one
+/// reason the set may not be filed yet (nil when it may).
+struct InboxPagesRow: Identifiable, Equatable {
+    static let stripLength = 4
+
+    let pageSet: InboxPageSet.PageSet
+    /// How many of the present pages' photographs are on this Mac.
+    let arrived: Int
+    let thumbnails: [RowThumbnails.Source]
+
+    var id: String { pageSet.batchId }
+    var pages: [InboxEntry] { pageSet.pages }
+    var title: String { "Pages \u{00B7} \(pageSet.expected)" }
+
+    var arrivalLine: String? {
+        arrived == pageSet.expected ? nil : "\(arrived) of \(pageSet.expected) arrived"
+    }
+
+    /// Why every-page acts (File as Notebook, Keep as Photographs, Send to
+    /// Canvas, Promote to Palette) are not offered yet; nil when they are.
+    var filingRefusal: String? {
+        if !pageSet.missing.isEmpty {
+            let numbers = pageSet.missing.map { String($0 + 1) }
+            if numbers.count == 1 { return "Page \(numbers[0]) isn\u{2019}t in the inbox any more." }
+            let list = ListFormatter.localizedString(byJoining: numbers)
+            return "Pages \(list) aren\u{2019}t in the inbox any more."
+        }
+        let waiting = pageSet.expected - arrived
+        guard waiting > 0 else { return nil }
+        return waiting == 1
+            ? "1 page hasn\u{2019}t arrived from iCloud yet."
+            : "\(waiting) pages haven\u{2019}t arrived from iCloud yet."
     }
 }

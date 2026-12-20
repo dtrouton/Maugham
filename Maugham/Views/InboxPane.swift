@@ -64,6 +64,7 @@ struct InboxPane: View {
     @State private var showingTrash = false
     @State private var promotePicking: InboxEntry?
     @State private var palettePicking: InboxEntry?
+    @State private var palettePickingPages: InboxPagesRow?
 
     /// What was NOT applied from the inbox's manifests: rows something other
     /// than Maugham wrote into a capture stream. They are kept as forensics and
@@ -235,8 +236,11 @@ struct InboxPane: View {
             } else if store.entries.isEmpty {
                 emptyState
             } else {
-                List(store.entries) { entry in
-                    row(entry)
+                List(store.rows) { inboxRow in
+                    switch inboxRow {
+                    case .single(let entry): row(entry)
+                    case .pages(let pages): pagesRow(pages)
+                    }
                 }
                 .listStyle(.inset)
                 // No fill of its own: the right column's panes share one
@@ -307,6 +311,13 @@ struct InboxPane: View {
                 promoteToPaletteNewCard(entry, title: title)
             }
         }
+        .sheet(item: $palettePickingPages) { pages in
+            PalettePickerSheet(store: projectStore, subject: nil) { cardId in
+                promoteToPalette(pages.pages, cardId: cardId)
+            } onCreateCard: { title in
+                promoteToPaletteNewCard(pages.pages, title: title)
+            }
+        }
     }
 
     /// Resolve the set-aside sentence's two numbers from what the refresh
@@ -372,8 +383,8 @@ struct InboxPane: View {
             } else {
                 Label("Inbox", systemImage: "tray").font(.headline)
                 Spacer()
-                if !store.entries.isEmpty {
-                    Text("\(store.entries.count)")
+                if !store.rows.isEmpty {
+                    Text("\(store.rows.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -584,6 +595,68 @@ struct InboxPane: View {
         }
     }
 
+    /// **A set of handwritten pages as one row** (`InboxPagesRow`): "Pages · N",
+    /// the byline once, "K of N arrived" while any photograph is still on its
+    /// way, and a strip of the first pages. The acts that need every page are
+    /// off, with the reason as their help, until the set is whole and here.
+    @ViewBuilder
+    private func pagesRow(_ pages: InboxPagesRow) -> some View {
+        let refusal = pages.filingRefusal
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "rectangle.stack")
+                .foregroundStyle(.secondary)
+                .frame(width: RowThumbnail.inboxSide)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(pages.title).lineLimit(1)
+                if let first = pages.pages.first {
+                    Text(pages.arrivalLine.map { "\($0) \u{00B7} \(subtitle(for: first) ?? "")" }
+                         ?? subtitle(for: first) ?? "")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let byline = store.bylines[first.deviceId] {
+                        Text(byline)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                HStack(spacing: 4) {
+                    ForEach(pages.thumbnails, id: \.self) { source in
+                        RowThumbnail(source: source, glyph: icon(for: .image),
+                                     side: RowThumbnail.inboxSide, glyphScale: .medium)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        // The drag is the first page's, unchanged in shape: a new payload
+        // would be a second id space for the canvas to read.
+        .contentShape(Rectangle())
+        .draggable(CanvasDrop.inboxPayload(for: pages.pages.first?.id ?? "")) {
+            Text(pages.title)
+                .padding(6)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+        }
+        .contextMenu {
+            Group {
+                Button("Send to Canvas") { sendToCanvas(pages.pages) }
+                Button("Promote to Palette Card\u{2026}") { palettePickingPages = pages }
+            }
+            .disabled(refusal != nil)
+            .help(refusal ?? "")
+            Divider()
+            Button("Trash", role: .destructive) {
+                Task {
+                    do { try await store.trashThrowing(ids: pages.pages.map(\.id)) }
+                    catch { promoteError = Self.alertText(for: error) }
+                }
+            }
+        }
+    }
+
     // MARK: - Actions
 
     private func promote(_ entry: InboxEntry, scope: ResearchScope) {
@@ -643,6 +716,49 @@ struct InboxPane: View {
                 CanvasCapture.show(node, in: projectStore)
                 sentToCanvas = "Sent “\(title(for: entry))” to the canvas. "
                     + "Open the Canvas in the binder to see it."
+            } catch { promoteError = Self.alertText(for: error) }
+        }
+    }
+
+    /// A set's Send to Canvas: each page in order, the camera moved to the
+    /// last. A page that fails stops the rest and says why; the pages already
+    /// sent have left the inbox.
+    private func sendToCanvas(_ pages: [InboxEntry]) {
+        Task {
+            do {
+                var last: CanvasNodeID?
+                for page in pages {
+                    last = try await store.sendToCanvas(
+                        page, projectStore: projectStore, placement: .loose)
+                }
+                if let last { CanvasCapture.show(last, in: projectStore) }
+                sentToCanvas = "Sent \(pages.count) pages to the canvas. "
+                    + "Open the Canvas in the binder to see them."
+            } catch { promoteError = Self.alertText(for: error) }
+        }
+    }
+
+    /// A set's Promote to Palette: each page's photograph into the card, in
+    /// order.
+    private func promoteToPalette(_ pages: [InboxEntry], cardId: String) {
+        Task {
+            do {
+                for page in pages {
+                    try await store.promoteToPaletteCard(
+                        page, projectStore: projectStore, cardId: cardId)
+                }
+            } catch { promoteError = Self.alertText(for: error) }
+        }
+    }
+
+    private func promoteToPaletteNewCard(_ pages: [InboxEntry], title: String) {
+        Task {
+            do {
+                let card = try await projectStore.addPaletteCard(title: title, kind: .other)
+                for page in pages {
+                    try await store.promoteToPaletteCard(
+                        page, projectStore: projectStore, cardId: card.id)
+                }
             } catch { promoteError = Self.alertText(for: error) }
         }
     }
