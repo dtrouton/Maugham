@@ -107,6 +107,13 @@
 - [ ] `Maugham/Stores/AREA.md`, `MaughamPhone/AREA.md`, `Maugham/Views/AREA.md`: the new verb, sheet and row, inside the word ceilings.
 - [ ] Do not flip `docs/roadmap.md:249` or `docs/problem-map.md:20`; the milestone is not whole.
 
+## Found while building (Tasks 1–2, 2026-12-20)
+
+- **A role-bearing item has "a fixed home"**: `ProjectStore+ResearchMove.swift` refuses any item with `role != nil` a move to another scope, and `ResearchTree.moveTargets` reads `anyRoleBearing` the same way. The spec says a notebook moves like any group. Task 7 narrows both to the roles that have a fixed home (the Palette, a legacy craft intent), with a test that a notebook moves across scopes and the Palette still does not.
+- `ProjectStore+Palette.swift`'s `stampRole(itemId:role:)` is the narrowest existing role writer (Task 6).
+- `list_research` reports no role today: Task 7 adds none.
+- `InboxPageSet.rows(from:) -> [Row]`, `Row` is `.single(InboxEntry)` / `.set(PageSet)`, `Row.id` is stable; `PageSet` has `batchId`, `pages`, `expected`, `missing`, `isComplete`. It draws `.new` entries only.
+
 ## Review Focus (whole-branch)
 
 1. An older Mac reading a set loses nothing and shows nothing wrong; a newer Mac reading single photographs is unchanged.
