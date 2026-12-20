@@ -111,6 +111,7 @@ On the Mac a set is **one row** in the Inbox, **Pages · 4**, with the first pag
 
 - **File as Notebook** — the pages become a notebook in the book's research.
 - **File as Notebook for…** — a notebook that is one chapter's, chosen from a list.
+- **Transcribe…** — file and read in one go: choose where the notebook goes (the book's research, or a chapter's), and Claude starts reading it as soon as it is filed. A single photograph's row offers it too, as a notebook of one page.
 - **Keep as Photographs** — an ordinary group, *Photographs, 20 December 2026*, holding the pages.
 - **Send to Canvas** and **Promote to Palette Card…** act on every page, in order; **Trash** trashes the whole set.
 - **Separate Pages** — the set comes apart and each page becomes an ordinary photo row. Use it when a photograph never arrives: the pages that did can then be filed one by one.
@@ -121,9 +122,21 @@ While a set is being filed the row reads *Filing…*. A set row can't be dragged
 
 A **notebook** is a research group holding one sitting's pages: titled by the day the pages were captured (*Notebook, 20 December 2026*), with the photographs inside as **Page 1**, **Page 2** and on, in order. It shows a book glyph in the binder; otherwise it is a group like any other — rename it, move it, link it to a chapter, delete it.
 
-Photographs already in your research can become one. Select two or more photographs that sit in the same place, or right-click a group that holds only photographs, and choose **Make Notebook**: the selection becomes a new notebook where the first of them stood, or the group becomes a notebook in place. A photograph still named after its file is renamed **Page N** by its place; one you named keeps your name. **Not a Notebook** turns a notebook back into a plain group and changes nothing else.
+Photographs already in your research can become one. Select two or more photographs that sit in the same place, or right-click a group that holds only photographs (and perhaps its transcription), and choose **Make Notebook**: the selection becomes a new notebook where the first of them stood, or the group becomes a notebook in place. A photograph still named after its file is renamed **Page N** by its place; one you named keeps your name. **Not a Notebook** turns a notebook back into a plain group and changes nothing else.
 
-To have Claude transcribe a notebook, ask it to: its transcription goes into the notebook as a note, with crossed-out writing left out and counted at the top. See [Claude Desktop](claude-desktop.md).
+#### Transcribing a notebook
+
+Right-click a notebook and choose **Transcribe**. Claude reads the pages one at a time, in order, and writes what it reads into one note in the notebook, **Transcription**, which you can then edit like any research note. Each page's text sits under a line naming the page — `[[Page 1]]`, `[[Page 2]]` — so you can see where each page begins; leave those lines in place. A word Claude could not make out is written `[illegible]`, never guessed.
+
+While it works the notebook's row says how far it has got — *Reading page 3 of 6*, then *Checking page 3 of 6* as it reads its own work against the photograph — and **Stop Reading** takes the place of **Transcribe**. Stopping keeps every page already written. At rest the row says what is done — *4 of 6 pages read*, or *Page 5 couldn't be read*. If only some pages were read, the verb is **Transcribe Remaining Pages**; once every page is read it isn't offered. When a reading ends with something you should know — a page that couldn't be read, and why; a page that is blank; edits of yours it kept — a note says so at the top of the window; when everything went well it says nothing.
+
+To read one page again, right-click it and choose **Read Again**. If you have edited that page's text, Maugham asks first — *Page 2's text has been edited. Read it again and replace your edits?* — and changes nothing unless you choose **Replace**. **Transcribe** never writes over a page you edited: it keeps your text and tells you so.
+
+**Crossed-out writing** (Project Settings, under *Handwritten pages*) decides what happens to writing you crossed out: **Leave out** (the usual) or **Keep struck through**.
+
+Reading uses Claude, so it is off when Claude is: with *Allow Claude to connect (MCP)* turned off in Settings, the verbs are shown greyed and say why. A transcription is Claude's reading until you check it against the page.
+
+You can also ask Claude in a conversation to transcribe a notebook; it writes the same **Transcription** note, in the same shape. See [Claude Desktop](claude-desktop.md).
 
 ### Trash & undo
 

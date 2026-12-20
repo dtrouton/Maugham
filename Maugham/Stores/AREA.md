@@ -119,7 +119,7 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 
 Two things deliberately live elsewhere:
 - **The Trash is `<project>/.trash/`** (`TrashStore.trashRoot`), not under `.maugham/`.
-- **This device's key material** is in `DeviceState.directory` (`~/Library/Application Support/<BuildVariant.current.supportFolderName>/device/`): one key blob and token per `DeviceActor` (`device-key[.<actor>].blob`, `device-token[.<actor>]`, the author's unsuffixed) and one op-log-state.json. It must never sync (tripwire 17). Under XCTest it gains an `xctest-worker-<pid>` leaf, so parallel workers never share a key or head.
+- **This device's key material** is in `DeviceState.directory` (`~/Library/Application Support/<BuildVariant.current.supportFolderName>/device/`): one key blob and token per `DeviceActor` (`device-key[.<actor>].blob`, `device-token[.<actor>]`, the author's unsuffixed) and one op-log-state.json. It must never sync (tripwire 17). Under XCTest it gains an `xctest-worker-<pid>` leaf.
 
 ## Rules
 
@@ -167,10 +167,10 @@ Two things deliberately live elsewhere:
 | `trash(relativePath:using:…)` | soft-delete into `<project>/.trash/` (`deleteStructureItem`, `deleteResearchItem`, `deleteResearchItems`) |
 
 - **User content means** a manuscript `.md`/`.fountain`, a Collection piece folder, or a research note or folder.
-- **Each entry point closes, unregisters and flushes before any file call** (`closeFlushAndUnregister`: every open `Document` at an affected path, plus `flushPendingSave()` for the research-note debounce), so no caller forgets either half.
+- **Each entry point closes, unregisters and flushes before any file call** (`closeFlushAndUnregister`: every open `Document` at an affected path, plus `flushPendingSave()` for the research-note debounce).
 - **A note and its `<slug>_assets/` dedup jointly through the one helper, `researchDedupedNotePair`**: the stem must be free for the note AND for `<stem>_assets` (an orphaned assets folder makes a leaf-only dedup collide). Never write a second copy.
 - **`moveResearchItems` builds ONE `RenamePlan` for the whole batch** (files, group folders with descendant path rewrites, each note's `<slug>_assets/`) and calls `relocate(plan:)` once. Validation (unknown ids, cycles, cross-scope moves of a `hasAFixedHome` role) runs before any file call and fails the batch. `.link` items move in the manifest only.
-- **`deleteResearchItems(ids:)` is one validation pass, one `trashResearchItemCore` per id, one manifest save.** A `.link`, or a row whose file is gone (no-such-file only), takes `TrashStore.recordManifestOnlyTrash` (a meta.json, no file), so a pathless item never reaches the file mover. A failure partway saves what landed, arms ⌘⌥Z and throws `deletedInPart`. An item another verb is moving is refused (`researchItemIsInFlightElsewhere`).
+- **`deleteResearchItems(ids:)` is one validation pass, one `trashResearchItemCore` per id, one manifest save.** A `.link`, or a row whose file is gone (no-such-file only), takes `TrashStore.recordManifestOnlyTrash` (a meta.json, no file). A failure partway saves what landed, arms ⌘⌥Z and throws `deletedInPart`. An item another verb is moving is refused (`researchItemIsInFlightElsewhere`).
 - **A new mover of user content routes through one of the three entry points.** Raw moves need an `// internal-move:` marker and are allowed only for: `promotePieceToProject`'s staging moves; their inverse in `rollbackPromotionStaging`; the no-`DocumentStore` fallback branches (unit tests, and `ProjectStore.load`). A raw `removeItem` says `// raw-delete: <why>`.
 - **A promotion closes only what it moves**: `withdrawForPromotion` closes the piece's `Document` and holds its path; every manuscript load passes `DocumentStore.loadManuscript`, which refuses a held path (`ManuscriptBeingPromoted`, census). One promotion at a time; the presenter stays; the rollback stays raw.
 - **A failed promotion moves its staged files BACK from a record, never a re-derivation**: each staging helper returns its `PromotionStagedMove`, and `rollbackPromotionStaging` walks them in reverse. A failed move-back logs and keeps the staging tree; one stranded path aborts nothing; a consumed tree means it completed.
@@ -202,7 +202,7 @@ Two things deliberately live elsewhere:
 ### Project sessions
 - **An open project's stores live in a `ProjectSession`, owned outside any view.** `open(url:)` loads the manifest, opens the `DocumentStore`, cross-links them, builds the bible and declared world and an unconfigured `AgentRoster`; `attachWindow` configures the roster and makes the window's canvas model live; `detachWindow` undoes exactly that.
 - **`close()` is the one end, in one order**: the roster detaches first, then the `DocumentStore` flushes and drains.
-- **`ProjectSession.open` is not idempotent** (it declares this Mac, sweeps and rotates seals, starts transcription, installs a presenter), so every window asks the one `ProjectSessionRegistry`: the first `acquire(_:as:)` opens, later ones borrow, the last `release` closes.
+- **`ProjectSession.open` is not idempotent**: every window asks the one `ProjectSessionRegistry`: the first `acquire(_:as:)` opens, later ones borrow, the last `release` closes.
 - **One open in flight per project**: concurrent acquires await one task their cancellation cannot reach; a failed open registers nothing; an acquire during the last close waits and opens fresh.
 - **A `.window` borrow attaches its window (newest wins; releasing hands it to the newest live window or detaches every service); a `.reader` borrow (Statistics) holds only the stores.** MCP registration follows the window borrows.
 - **App quit calls `shutdownAll()`**, which reaches every roster, so no `claude` outlives a reader-held project.
@@ -212,6 +212,7 @@ Two things deliberately live elsewhere:
 - **The `.opLog` arm has two halves**: an OPEN document gets `handleExternalLogChange()` (its merge posts `.maughamAnnotationsChanged` past its echo guard, never the callback, which fires on our own appends); a CLOSED document gets the post directly.
 - **The `.registry` arm schedules a debounced `registryChanged`** (forget every trust table, re-read every open document) unless the change is an echo of this Mac's writes (`registryChangeIsAnEcho`).
 - **The `.letGo` arm schedules a debounced `refreshRemovedElsewhere()`.**
+- **The `.notebook` arm posts `.maughamNotebookRecordChanged`**: another Mac's read re-reads the tree's notebook lines.
 - **`.maugham/translations/`, `.maugham/design/` and `.maugham/statements/proposals/` classify as `.unknownSidecar`** on purpose: derived working areas with no route.
 - **`MaughamSidecarPath.trash` matches `.maugham/trash/`, which nothing writes**; the real Trash, `.trash/`, classifies as `.otherProjectFile`.
 
@@ -294,7 +295,7 @@ Two things deliberately live elsewhere:
 - **Scope is read most-specific first**: a loose piece's research prefix; a `linkedResearchIds` record naming exactly one document; else the project.
 - **Read every body before creating anything; trash the notes LAST** (`deleteResearchItems`). A scope adopts whole or not at all.
 - **A note claimed by two documents falls to the project**, never a guess.
-- **That trash takes the `// internal-move:` branch** because `documentStore` is not wired yet: safe for that branch's reason, not because a close or flush ran.
+- **That trash takes the `// internal-move:` branch** because `documentStore` is not wired yet.
 - **A note with no file or an empty body is not adopted and not touched**: a pathless item handed to `deleteResearchItems` leaves the manifest with no trash entry.
 - **Failure never blocks the open**; scopes are isolated and failures logged.
 - **`modified` shifts only when prose moved.** Tests cross a whole-second boundary first.
@@ -325,7 +326,7 @@ Two things deliberately live elsewhere:
 - **`highestOpIdApplied(fromPerson:)` is computed from OPEN documents only.**
 - **`heldLinesByDevice()` is `heldLines()`'s counts**, the union of open documents, the closed map and the inbox, so the surfaces cannot disagree. `heldLines()` also carries the stream slugs each holder was held in (`HeldLineUnion`); a key that is not a person's is never offered as one.
 - **`Document.handleExternalLogChange` re-stamps `provenance` ABOVE its echo guard, and only when it differs**.
-- **`register(document:for:)` and the presenter's `.opLog` arm both call `announcePendingHistory`; it posts once per new stranger; the presenter path debounces 1 s, `register`'s does not.** Its predicate is provenance, never the registry. Whether there is anything to ask stays `AdmissionDecision.requests`' question, so no verified registry read lands on the keystroke path.
+- **`register(document:for:)` and the presenter's `.opLog` arm both call `announcePendingHistory`; it posts once per new stranger; the presenter path debounces 1 s, `register`'s does not.** Its predicate is provenance, never the registry. Whether there is anything to ask stays `AdmissionDecision.requests`' question.
 - **Closed documents' held lines**: passes run at open, after every `invalidateTrust` (which bumps `closedTrustEpoch`), and per document through `pendingAnnounceScheduler`. They are chained (`closedSweepTask`), resolve one trust table off-main, skip open documents, and keep a throwing document's previous entry. Nothing lands if the epoch moved; a fresher entry wins; ids the manifest dropped go.
 - **The union counts each docId once** (open provenance, else the closed map) and only ids the live manifest lists (`countedClosedProvenance(excludingOpen:)`). A close MOVES provenance into the map; an open drops the entry.
 - **A landing posts `postAdmissionRequested` only when what it holds for a STRANGER changed.** `handleManifestChanged` prunes the closed map before adopting. `startedAPiece` stays open-documents-only, so a closed piece's piece question is put when it opens. Known limit: a chapter restored from Trash re-counts its stale entry until the next pass.
@@ -368,7 +369,7 @@ Two things deliberately live elsewhere:
 - **Asset subdirectories come from `InboxConvention`**.
 - **MCP may read and promote the inbox; it never adds or trashes.**
 - **Read `register/reconciliation/Inbox.{claims,filings}.json` before changing inbox behaviour.**
-- **The three promote siblings (`promoteToResearch`, `promoteToPaletteCard`, `sendToCanvas`) run every fallible write BEFORE the throwing `.promoted` flip and retire the original AFTER it**, so a failed flip leaves the original in place and a retry finds it.
+- **The three promote siblings (`promoteToResearch`, `promoteToPaletteCard`, `sendToCanvas`) run every fallible write BEFORE the throwing `.promoted` flip and retire the original AFTER it**.
 - **A promoted original goes to the project Trash** (`trashPromotedAsset`, a `captureAsset` entry), never `removeItem`; a failure is logged, leaving a duplicate, not a loss.
 - **Empty text or untranscribed audio is `nothingToPromote`; audio is never retired.**
 - **`promoteToPaletteCard` appends into an existing card** (`.text`/`.audio` as a `PaletteCard.SensoryNote`, untagged when `sense` is unknown; `.image` through `addImage(toPaletteCard:fileURL:)`).
@@ -377,7 +378,8 @@ Two things deliberately live elsewhere:
 - **No MCP path writes the inbox onto the canvas.**
 - **`InboxTranscriptionWorker` is poked on every inbox change**, audio or not.
 - **A page set is one row (Core's `InboxPageSet`); taken-out pages never block, late photographs do.** `fileAsNotebook` asks RULING-65, adopts only this set's group (title, role, children `Page k` by bytes), copies the rest, flips in one batch, retires originals; `whileFiling` allows one act per set.
-- **Make Notebook / Not a Notebook are `makeNotebook(ids:)` / `setResearchGroupRole`**: one answer (`NotebookShape.of`) offers and acts; RULING-65 is asked once, first.
+- **Make Notebook / Not a Notebook are `makeNotebook(ids:)` / `setResearchGroupRole`**: one answer (`NotebookShape.of`) offers and acts; RULING-65 is asked once, first. A group's notes are not pages (D13).
+- **A photograph is transcribed as a set of one** (`fileAsNotebook(photo:)`, `PageSet.ofOne`). A promoted piece carries its notebook records as its note records.
 
 ## Recipes
 

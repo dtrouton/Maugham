@@ -25,10 +25,10 @@ transcribed the same way.
    you have probably lost a line; go back and look.
 2. **Verbatim fidelity.** Preserve the writer's spelling, punctuation,
    and paragraph grouping. Resist smoothing what they actually wrote.
-3. **Honesty when the ink wins.** Attempt every word; look closer before
-   giving up (a region crop raises effective resolution on a stubborn
-   line); only then mark `[illegible]`. Never reconstruct from context or
-   memory. If a read returns no visible image, stop and say exactly that.
+3. **Honesty when the ink wins.** Attempt every word against the whole
+   page, read once at full size; where the ink still defeats you, mark
+   `[illegible]` and move on. Never reconstruct from context or memory.
+   If a read returns no visible image, stop and say exactly that.
 
 ## The rules
 
@@ -57,13 +57,19 @@ Every page is transcribed by these rules:
 
 ## Constraints
 
-- Transcriptions are research notes — never manuscript text. Create the
-  note with `add_note`, then put it where the source images are, because
-  where a note is, is whose it is:
-  - For a notebook, the transcription goes in the notebook: pass the
-    notebook group as `parent_group_id`. One note for the notebook, its
-    pages in order.
-  - If the images are in another group, pass that group as
+- Transcriptions are research notes — never manuscript text. Write them
+  in the shape Maugham's own Transcribe writes, so the two can share a
+  notebook:
+  - For a notebook: one note titled `Transcription` in the notebook (pass
+    the notebook group as `parent_group_id`). Each page's text sits under
+    a marker line `[[<page title>]]` (`[[Page 1]]`, `[[Page 2]]` …) on a
+    line of its own, in page order.
+  - If the notebook already has a `Transcription` note, extend it with
+    `update_note`: add the missing pages' sections in their places, and
+    leave a page's existing section alone. Never make a second note.
+- Loose photographs: create the note with `add_note`, then put it where
+  the source images are, because where a note is, is whose it is:
+  - If the images are in a group, pass that group as
     `parent_group_id`, and the note is whoever's the group is.
   - Otherwise, in a Collection, move it into the piece's research with
     `move_research_item` (`research_ids: [<note id>]`,
@@ -71,18 +77,19 @@ Every page is transcribed by these rules:
   - In a novel, `link_research` it to the chapter the pages belong to.
   - In a short story or a screenplay, everything is already the one
     document's.
-- Check what's already transcribed before starting (search existing note
-  titles and bodies) and extend the established naming rather than
-  repeating work.
+- Check what's already transcribed before starting (a notebook's
+  `Transcription` note, and other note titles and bodies) and extend it
+  rather than repeating work.
 - Consecutive pages usually continue mid-sentence.
 - Leaving crossed-out writing out is not dropping it silently: state the
-  count at the head of the note (*3 crossed-out passages left out*), page
-  by page where there are several pages.
+  count in the chat when you report back (*Page 2: 3 crossed-out passages
+  left out*), never in the note, which holds only the pages' text.
 
 ## Tools
 
 `list_research` finds the pages (`kind: image`). `read_document` returns
-a page image and accepts `max_dimension` and a normalized `region` crop
-for looking closer at a stubborn line. Read whole pages; crop to inspect,
-not to assemble — stitching a page together from crops is how lines get
-lost.
+a page image and accepts `max_dimension`. Read each page whole, once, at
+full size. It also accepts a normalized `region` crop, but don't reach
+for it: measured on real notebooks, crops cost about three times the
+whole page and read worse, and stitching a page together from crops is
+how lines get lost.

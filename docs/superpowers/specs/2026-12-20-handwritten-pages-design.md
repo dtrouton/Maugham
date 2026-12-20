@@ -73,7 +73,7 @@ Scribe, the reader, works a page at a time. The notebook shows **Reading page 3 
 
 Each page gets two passes:
 
-1. **The read.** The photograph, the last lines of the previous page, the book's names (characters and places, where the book has declared them), and the rules below.
+1. **The read.** The photograph, the last lines of the previous page, and the rules below. Scribe is not given the book's names: the declared world holds clauses, not a list of names, so no list exists to give, and the spike read 97–99% of words right without one (plan 2).
 2. **The check.** A second, separate call given the photograph and the text, asked only where they differ. It never rewrites; what it finds becomes doubts.
 
 The rules, written into the briefing (the skill's rules, plus the cross-out rule):
