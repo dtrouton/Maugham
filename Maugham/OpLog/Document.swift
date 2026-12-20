@@ -659,16 +659,20 @@ public final class Document {
     }
 
     /// `orderVouch` after this Document's own step-2 line `op` (its
-    /// lifecycle is on the property).
+    /// lifecycle is on the property). A stand-in witness is a line that
+    /// moves the prose, as in the cold fold (#173 V1).
     private func noteVouchedOrder(_ op: Op) {
         let root: (String) -> String = { [aliases] in aliases[$0] ?? $0 }
         var held: [String: Op.VouchedRemoval] = [:]
         for r in orderVouch?.removed ?? [] { held[r.paragraphId] = r }
         let exactAliased = Deriver.exactAliased(op, aliases: aliases)
+        let mirror = _opLogMirror
         for removal in op.removed ?? [] where !exactAliased.contains(removal.paragraphId) && !removal.isExact {
             let records = (op.orderRule ?? 0) >= Op.recordedOrderRule
             let witness = Op.VouchedRemoval.standInWitness(removal.witness, line: op, paragraph: root(removal.paragraphId),
-                                                      ops: _opLogMirror, root: root)
+                                                      ops: mirror,
+                                                      applies: { Deriver.appliesToManuscript(mirror[$0].kind) },
+                                                      root: root)
             held[root(removal.paragraphId)] = Op.VouchedRemoval(
                 paragraph: root(removal.paragraphId), line: op.opId, witness: witness,
                 into: records ? removal.into.map(root) : nil, guess: records && removal.isGuess)

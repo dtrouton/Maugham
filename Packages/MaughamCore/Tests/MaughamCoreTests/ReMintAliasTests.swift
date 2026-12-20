@@ -1235,7 +1235,9 @@ final class ReMintAliasTests: XCTestCase {
         for r in removed.enumerated().filter({ $0.offset % 25 == 0 }).map(\.element) {
             let line = byId[r.line]!
             XCTAssertEqual(r.witness, Op.VouchedRemoval.standInWitness(line.opId, line: line, paragraph: r.paragraphId,
-                                                                      ops: own, root: { $0 }),
+                                                                      ops: own,
+                                                                      applies: { Deriver.appliesToManuscript(own[$0].kind) },
+                                                                      root: { $0 }),
                            "the walk's stand-in, \(r.paragraphId)")
         }
         let clock = ContinuousClock()

@@ -322,10 +322,13 @@ extension Op.VouchedRemoval {
     /// stands in with the line that wrote the words the line's change
     /// replaced (its `prior`), where that line's words are exactly those;
     /// otherwise the line's own, which covers nothing until it arrives.
-    /// `ops` in any order; `applies` says which count (by index).
+    /// `ops` in any order; `applies` says which count (by index), and has no
+    /// default: a note's line carries a change on its paragraph too, and
+    /// counted it stands in for no words (#173 V1). The fold counts the lines
+    /// `Deriver.appliesToManuscript` admits; a caller asks the same.
     public static func standInWitness(
         _ witness: String, line: Op, paragraph pid: String, ops: [Op],
-        applies: (Int) -> Bool = { _ in true }, root: (String) -> String
+        applies: (Int) -> Bool, root: (String) -> String
     ) -> String {
         standInWitness(witness, line: line, paragraph: pid, root: root) {
             var best: (opId: String, next: String)?
