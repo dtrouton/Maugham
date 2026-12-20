@@ -128,7 +128,7 @@ The count is `MCPToolCatalog.all.count`; `DocSyncTests` checks this heading agai
 - `add_canvas_scraps` — cards marked `author: claude`, in one labelled region (a write tool).
 
 **Inbox / capture**
-- `list_inbox` — capture inbox entries (voice/text/photo), with the optional `palette_subject`/`sense` aim fields when present.
+- `list_inbox` — capture inbox entries (voice/text/photo), with the optional `palette_subject`/`sense` aim and `batch_id`/`page_index`/`page_count` set fields.
 - `read_inbox_entry` — one entry's content.
 - `promote_inbox_entry` — promote an entry to research or into an existing palette card.
 

@@ -89,11 +89,11 @@ final class InboxPageSetRowsTests: XCTestCase {
         XCTAssertNil(after.filingRefusal)
     }
 
-    /// A page no longer in the inbox (trashed here): the set is incomplete,
-    /// says which page, and may not be filed even though the rest arrived.
-    /// Disable experiment: answer nil from `filingRefusal` for an incomplete
-    /// set and this fails.
-    func test_aSetMissingAPageMayNotBeFiled() async throws {
+    /// A page taken out of the set (trashed here, promoted by MCP, dragged
+    /// away) never blocks it: the row counts the pages present, says plainly
+    /// what was taken out, and may be filed. Disable experiment: refuse
+    /// filing while `missing` is non-empty and this fails.
+    func test_aPageTakenOutOfTheSetNeverBlocksIt() async throws {
         let (url, store) = try project()
         let pages = (0..<3).map { page($0, of: 3) }
         try await seed(url, pages)
@@ -103,8 +103,50 @@ final class InboxPageSetRowsTests: XCTestCase {
 
         let row = try pagesRow(store)
         XCTAssertEqual(row.pages.map(\.id), [pages[0].id, pages[2].id])
-        XCTAssertEqual(row.arrivalLine, "2 of 3 arrived")
-        XCTAssertEqual(row.filingRefusal, "Page 2 isn\u{2019}t in the inbox any more.")
+        XCTAssertEqual(row.title, "Pages \u{00B7} 2", "N is the pages present")
+        XCTAssertNil(row.arrivalLine, "every page present has arrived")
+        XCTAssertEqual(row.takenOutLine, "Page 2 was taken out of the set")
+        XCTAssertEqual(row.statusLine(filing: false), "Page 2 was taken out of the set")
+        XCTAssertNil(row.filingRefusal, "a taken-out page never blocks")
+    }
+
+    /// Two pages taken out, one present page still on its way: the row says
+    /// both, and only the photograph that has not arrived blocks.
+    func test_takenOutPagesAndALatePhotographAreSaidTogether() async throws {
+        let (url, store) = try project()
+        let pages = (0..<4).map { page($0, of: 4) }
+        try await seed(url, pages)
+        try land(url, pages[0]); try land(url, pages[1])
+        await store.refresh()
+        try await store.trashThrowing(ids: [pages[0].id, pages[2].id])
+
+        let row = try pagesRow(store)
+        XCTAssertEqual(row.title, "Pages \u{00B7} 2")
+        XCTAssertEqual(row.arrivalLine, "1 of 2 arrived")
+        XCTAssertEqual(row.takenOutLine, "2 pages were taken out of the set")
+        XCTAssertEqual(row.statusLine(filing: false),
+                       "1 of 2 arrived \u{00B7} 2 pages were taken out of the set")
+        XCTAssertEqual(row.statusLine(filing: true), "Filing\u{2026}")
+        XCTAssertEqual(row.filingRefusal, "1 page hasn\u{2019}t arrived from iCloud yet.")
+    }
+
+    /// Separate Pages: the set dissolves and each page draws as an ordinary
+    /// photo row — the way out when a photograph never arrives — and stays
+    /// dissolved across a refresh (the transition rows carry no batch fields).
+    func test_separatePagesDrawsEachPageAsItsOwnRow() async throws {
+        let (url, store) = try project()
+        let pages = (0..<3).map { page($0, of: 3) }
+        try await seed(url, pages)
+        try land(url, pages[0])
+        await store.refresh()
+
+        try await store.separatePages(try pagesRow(store).pageSet)
+
+        XCTAssertEqual(Set(store.rows.map(\.id)), Set(pages.map { "single:\($0.id)" }))
+        XCTAssertTrue(store.entries.allSatisfy { $0.batchId == nil && $0.pageIndex == nil && $0.pageCount == nil })
+        XCTAssertEqual(store.entries.count, 3, "no page left the inbox")
+        await store.refresh()
+        XCTAssertEqual(store.rows.count, 3, "still three rows after a fresh read")
     }
 
     /// A photograph with no batch fields is today's single row, unchanged.

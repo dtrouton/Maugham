@@ -107,12 +107,15 @@ Promoted for a chapter, a capture becomes that chapter's note and shows in its f
 
 On the phone, **Capture → Scan Pages** opens the camera's document scanner (on phones that have it). Scan as many pages as you wrote, then check them before saving: drag to reorder, remove a page and retake it with **Scan More**. **Save** sends them as one set. **Photo** does the same for pictures you already took: choose several photos of notebook pages from your library and they go as one set, in the order they were taken.
 
-On the Mac a set is **one row** in the Inbox, **Pages · 4**, with the first pages' pictures beside it. While some photographs are still coming down from iCloud it says so — *3 of 4 arrived* — and filing waits until every page is here (hover the greyed item for the reason). Right-click the row:
+On the Mac a set is **one row** in the Inbox, **Pages · 4**, with the first pages' pictures beside it. While some photographs are still coming down from iCloud it says so — *3 of 4 arrived* — and filing waits until every page is here. If a page has left the set (you trashed it, or Claude filed it on its own), the row says so — *Page 2 was taken out of the set* — and everything works on the pages still there, numbered without a gap. Right-click the row:
 
 - **File as Notebook** — the pages become a notebook in the book's research.
 - **File as Notebook for…** — a notebook that is one chapter's, chosen from a list.
 - **Keep as Photographs** — an ordinary group, *Photographs, 20 December 2026*, holding the pages.
 - **Send to Canvas** and **Promote to Palette Card…** act on every page, in order; **Trash** trashes the whole set.
+- **Separate Pages** — the set comes apart and each page becomes an ordinary photo row. Use it when a photograph never arrives: the pages that did can then be filed one by one.
+
+While a set is being filed the row reads *Filing…*. A set row can't be dragged; use **Send to Canvas** instead. A single photograph still drags onto the canvas as before.
 
 #### Notebooks
 

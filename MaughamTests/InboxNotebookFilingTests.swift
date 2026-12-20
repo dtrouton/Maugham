@@ -250,20 +250,44 @@ final class InboxNotebookFilingTests: XCTestCase {
         XCTAssertEqual(store.manifest.research, before, "nothing was made")
     }
 
-    /// An incomplete set is refused before anything exists.
-    func test_anIncompleteSetIsRefusedBeforeAnythingIsMade() async throws {
+    /// A page taken out of the set never blocks it: the pages present are
+    /// filed as Page 1…K by their place among themselves (no gap), and the
+    /// taken-out page stays where it went. Disable experiment: refuse while
+    /// `missing` is non-empty and this throws.
+    func test_aSetWithAPageTakenOutFilesThePagesPresent() async throws {
         let (url, store, inbox) = try await openProject()
         let set = try await seedSet(url, inbox)
-        try await inbox.trashThrowing(id: set.pages[2].id)
+        try await inbox.trashThrowing(id: set.pages[1].id)
+
+        let notebook = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+
+        let group = try XCTUnwrap(TreeWalk.find(id: notebook.id, in: store.manifest.research))
+        XCTAssertEqual(group.children?.map(\.title), ["Page 1", "Page 2"])
+        XCTAssertEqual(try group.children!.map { try bytes(url, $0) },
+                       ["the bytes of B1 page 1", "the bytes of B1 page 3"])
+        XCTAssertTrue(inbox.entries.isEmpty)
+        XCTAssertEqual(inbox.trashedEntries.map(\.id), [set.pages[1].id], "the taken-out page stays trashed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: asset(url, set.pages[1]).path),
+                      "a trashed capture keeps its photograph in the inbox")
+    }
+
+    /// A photograph that has not arrived still blocks: its bytes are not here
+    /// to copy. Refused before anything exists, in the row's own sentence.
+    func test_aSetWaitingOnAPhotographIsRefusedBeforeAnythingIsMade() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        try FileManager.default.removeItem(at: asset(url, set.pages[2]))
+        await inbox.refresh()
         let before = store.manifest.research
 
         do {
             _ = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
-            XCTFail("an incomplete set is refused")
+            XCTFail("a set waiting on a photograph is refused")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Page 3 isn\u{2019}t in the inbox any more.")
+            XCTAssertEqual(error.localizedDescription, "1 page hasn\u{2019}t arrived from iCloud yet.")
         }
         XCTAssertEqual(store.manifest.research, before)
+        XCTAssertEqual(inbox.entries.count, 3)
     }
 
     /// A novel chapter: the notebook is in shared research and the chapter

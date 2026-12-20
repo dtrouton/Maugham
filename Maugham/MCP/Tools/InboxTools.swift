@@ -35,13 +35,19 @@ public enum ListInboxTool: MCPTool {
         public let created_at: String
         public let palette_subject: String?
         public let sense: String?
+        /// A set of handwritten pages: one sitting's pages share `batch_id`;
+        /// `page_index` is 0-based of `page_count`. Absent on anything else.
+        public var batch_id: String? = nil
+        public var page_index: Int? = nil
+        public var page_count: Int? = nil
     }
     public struct Result: Codable, Equatable { public let entries: [Summary] }
 
     public static let method = "list_inbox"
     public static let description =
         "List the project's open inbox captures (text, photo, voice) awaiting " +
-        "triage. Read-only."
+        "triage. Photos of one sitting's handwritten pages share a batch_id " +
+        "(page_index 0-based of page_count). Read-only."
     public static let inputSchemaJSON =
         #"{"type":"object","properties":{"project_id":{"type":"string"}},"required":["project_id"]}"#
 
@@ -56,7 +62,8 @@ public enum ListInboxTool: MCPTool {
                     transcript: e.transcript, inline_text: e.inlineText,
                     transcription_state: e.transcriptionState.rawValue,
                     created_at: iso.string(from: e.createdAt),
-                    palette_subject: e.paletteSubject, sense: e.sense)
+                    palette_subject: e.paletteSubject, sense: e.sense,
+                    batch_id: e.batchId, page_index: e.pageIndex, page_count: e.pageCount)
         }
         return try JSONEncoder().encode(Result(entries: summaries))
     }

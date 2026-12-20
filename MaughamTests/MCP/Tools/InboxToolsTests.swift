@@ -342,4 +342,36 @@ final class InboxToolsTests: XCTestCase {
         XCTAssertEqual(summary.sense, "smell")
         withExtendedLifetime(ds) {}
     }
+
+    /// A set of pages over MCP: `list_inbox` and `read_inbox_entry` both
+    /// report each page's `batch_id`, `page_index` and `page_count`, so Claude
+    /// can tell the pages of one sitting apart from single photographs.
+    func test_listAndReadReportASetsBatchFields() async throws {
+        let (url, _, ds, reg, projectId) = try await openNovelWithRegistry()
+        try await seed(url, [
+            InboxEntry(id: "p0", createdAt: Date(timeIntervalSince1970: 100), deviceId: "phone",
+                       kind: .image, sourceFilename: "p0.jpg", batchId: "B1", pageIndex: 0, pageCount: 2),
+            InboxEntry(id: "solo", createdAt: Date(timeIntervalSince1970: 90), deviceId: "phone",
+                       kind: .image, sourceFilename: "solo.jpg")])
+
+        let list = try await ListInboxTool.handle(
+            paramsJSON: Data(#"{"project_id":"\#(projectId)"}"#.utf8), registry: reg)
+        let result = try JSONDecoder().decode(ListInboxTool.Result.self, from: list)
+        let page = try XCTUnwrap(result.entries.first { $0.id == "p0" })
+        XCTAssertEqual(page.batch_id, "B1")
+        XCTAssertEqual(page.page_index, 0)
+        XCTAssertEqual(page.page_count, 2)
+        let solo = try XCTUnwrap(result.entries.first { $0.id == "solo" })
+        XCTAssertNil(solo.batch_id)
+        XCTAssertFalse(String(decoding: list, as: UTF8.self).contains(#""batch_id":null"#),
+                       "a single photograph carries no batch keys at all")
+
+        let read = try await ReadInboxEntryTool.handle(
+            paramsJSON: Data(#"{"project_id":"\#(projectId)","entry_id":"p0"}"#.utf8), registry: reg)
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: read) as? [String: Any])
+        XCTAssertEqual(raw["batch_id"] as? String, "B1")
+        XCTAssertEqual(raw["page_index"] as? Int, 0)
+        XCTAssertEqual(raw["page_count"] as? Int, 2)
+        withExtendedLifetime(ds) {}
+    }
 }

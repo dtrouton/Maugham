@@ -601,10 +601,12 @@ struct InboxPane: View {
         }
     }
 
-    /// **A set of handwritten pages as one row** (`InboxPagesRow`): "Pages · N",
-    /// the byline once, "K of N arrived" while any photograph is still on its
-    /// way, and a strip of the first pages. The acts that need every page are
-    /// off, with the reason as their help, until the set is whole and here.
+    /// **A set of handwritten pages as one row** (`InboxPagesRow`): "Pages · N"
+    /// for the pages present, the byline once, what is late or taken out, and
+    /// a strip of the first pages. The acts that need every page's photograph
+    /// are off, with the reason as their help, until each one is here.
+    /// Separate Pages is always offered. No drag: a set has no one payload,
+    /// and Send to Canvas in the menu sends every page.
     @ViewBuilder
     private func pagesRow(_ pages: InboxPagesRow) -> some View {
         let refusal = pages.filingRefusal
@@ -615,8 +617,8 @@ struct InboxPane: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(pages.title).lineLimit(1)
                 if let first = pages.pages.first {
-                    Text(pages.arrivalLine.map { "\($0) \u{00B7} \(subtitle(for: first) ?? "")" }
-                         ?? subtitle(for: first) ?? "")
+                    Text([pages.statusLine(filing: false), subtitle(for: first)]
+                        .compactMap { $0 }.joined(separator: " \u{00B7} "))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -638,14 +640,6 @@ struct InboxPane: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        // The drag is the first page's, unchanged in shape: a new payload
-        // would be a second id space for the canvas to read.
-        .contentShape(Rectangle())
-        .draggable(CanvasDrop.inboxPayload(for: pages.pages.first?.id ?? "")) {
-            Text(pages.title)
-                .padding(6)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
-        }
         .contextMenu {
             Group {
                 Button("File as Notebook") { file(pages, scope: .shared, role: .notebook) }
@@ -657,6 +651,12 @@ struct InboxPane: View {
             }
             .disabled(refusal != nil)
             .help(refusal ?? "")
+            Button("Separate Pages") {
+                Task {
+                    do { try await store.separatePages(pages.pageSet) }
+                    catch { promoteError = Self.alertText(for: error) }
+                }
+            }
             Divider()
             Button("Trash", role: .destructive) {
                 Task {

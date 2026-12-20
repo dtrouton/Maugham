@@ -671,6 +671,24 @@ final class InboxStore {
         try await updateStatusThrowing(id: id, to: .trashed)
     }
 
+    /// **Separate Pages**: the set dissolves and each page draws as an
+    /// ordinary photograph — the way out when a photograph never arrives.
+    /// One write of transition rows with the batch fields cleared (each
+    /// `writtenAt` past the row it supersedes, so they win the merge), one
+    /// seal; nothing leaves the inbox.
+    func separatePages(_ set: InboxPageSet.PageSet) async throws {
+        var next: [InboxEntry] = []
+        for page in set.pages {
+            guard var row = currentEntry(id: page.id) else { throw InboxError.entryNotFound(page.id) }
+            row.batchId = nil
+            row.pageIndex = nil
+            row.pageCount = nil
+            next.append(row)
+        }
+        try await appendThrowing(next)
+        await refresh()
+    }
+
     /// A set's Trash: every page in one write.
     func trashThrowing(ids: [String]) async throws {
         try await updateStatusesThrowing(ids: ids, to: .trashed)
@@ -813,10 +831,11 @@ final class InboxStore {
     /// plain group for Keep as Photographs (`role: nil`) — one verb, the
     /// copying half shared. Routed as `promoteToResearch` is (`scope`).
     ///
-    /// **RULING-7's order**: the set must be whole and every photograph here
-    /// (the row's own sentence when not); research this Mac may not change is
-    /// refused (RULING-65); then the group; then every page copied in, titled
-    /// `Page 1` … `Page N` in index order; then ONE throwing write flips every
+    /// **RULING-7's order**: every present page's photograph must be here
+    /// (the row's own sentence when not; a page taken out of the set is simply
+    /// not filed); research this Mac may not change is refused (RULING-65);
+    /// then the group; then every page present copied in, titled `Page 1` …
+    /// `Page K` by its place among them; then ONE throwing write flips every
     /// page `.promoted`, so no set is ever half filed; only then are the
     /// originals retired to the Trash. A throw anywhere before the flip leaves
     /// every page in the inbox with its original in place.
@@ -1303,9 +1322,10 @@ enum InboxRow: Identifiable, Equatable {
     }
 }
 
-/// **A set of pages as the pane draws it**: "Pages · N", a strip of the
-/// first photographs, "K of N arrived" while any is missing, and the one
-/// reason the set may not be filed yet (nil when it may).
+/// **A set of pages as the pane draws it**: "Pages · N" for the N pages
+/// present, a strip of the first photographs, "K of N arrived" while any is
+/// still on its way, a plain sentence for pages taken out of the set, and the
+/// one reason the every-page acts may not run yet (nil when they may).
 struct InboxPagesRow: Identifiable, Equatable {
     static let stripLength = 4
 
@@ -1315,23 +1335,39 @@ struct InboxPagesRow: Identifiable, Equatable {
     let thumbnails: [RowThumbnails.Source]
 
     var id: String { pageSet.batchId }
+    /// The pages present, in index order: what every act works on.
     var pages: [InboxEntry] { pageSet.pages }
-    var title: String { "Pages \u{00B7} \(pageSet.expected)" }
+    var title: String { "Pages \u{00B7} \(pages.count)" }
 
     var arrivalLine: String? {
-        arrived == pageSet.expected ? nil : "\(arrived) of \(pageSet.expected) arrived"
+        arrived == pages.count ? nil : "\(arrived) of \(pages.count) arrived"
+    }
+
+    /// Pages whose rows left the inbox (filed, trashed or sent elsewhere one
+    /// at a time): said, never a block.
+    var takenOutLine: String? {
+        let gone = pageSet.missing
+        switch gone.count {
+        case 0: return nil
+        case 1: return "Page \(gone[0] + 1) was taken out of the set"
+        default: return "\(gone.count) pages were taken out of the set"
+        }
+    }
+
+    /// The row's status: "Filing…" while an act on the set is in flight,
+    /// else what is late and what was taken out; nil when there is nothing.
+    func statusLine(filing: Bool) -> String? {
+        if filing { return "Filing\u{2026}" }
+        let parts = [arrivalLine, takenOutLine].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 
     /// Why every-page acts (File as Notebook, Keep as Photographs, Send to
-    /// Canvas, Promote to Palette) are not offered yet; nil when they are.
+    /// Canvas, Promote to Palette) are not offered yet; nil when they are. A
+    /// photograph not yet here blocks (its bytes are not here to copy); a
+    /// page taken out of the set does not.
     var filingRefusal: String? {
-        if !pageSet.missing.isEmpty {
-            let numbers = pageSet.missing.map { String($0 + 1) }
-            if numbers.count == 1 { return "Page \(numbers[0]) isn\u{2019}t in the inbox any more." }
-            let list = ListFormatter.localizedString(byJoining: numbers)
-            return "Pages \(list) aren\u{2019}t in the inbox any more."
-        }
-        let waiting = pageSet.expected - arrived
+        let waiting = pages.count - arrived
         guard waiting > 0 else { return nil }
         return waiting == 1
             ? "1 page hasn\u{2019}t arrived from iCloud yet."
