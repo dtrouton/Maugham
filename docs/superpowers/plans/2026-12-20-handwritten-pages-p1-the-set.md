@@ -120,6 +120,16 @@
 - A set's rows share `createdAt` to within milliseconds; `writtenAt` is at least 1 ms apart, in page order. Every page's `title` is nil.
 - Scans are `jpg`; library picks are `png` or `jpg`.
 
+## Found while building (Tasks 5–6, 2026-12-20)
+
+- All of a set's flips land in one `appendBatch`: there is no half-flipped set.
+- Convergence added no manifest field: a group is reused when it sits at the destination with the same role and every child is one of this set's pages by bytes, or when it is empty under the filing title.
+- **Groups are only ever born with a role** (`addResearchGroup(parentId:title:role:)`, `addPieceResearchGroup(pieceId:title:role:)`). `stampRole` cannot clear one, so Task 7 adds the set/clear verb.
+- Group title de-duplication did not exist; the new maker gives a second group "Title (2)" and its own folder.
+- Keep as Photographs titles its group `Photographs, <date>`.
+- A chapter-scoped notebook is shared research plus a link from the chapter to the GROUP.
+- Census counts raised with reasons: `researchTextRefusalCallers` (`type:InboxStore`), `test_theStoresLinkVerbsHaveCountedCallers` (`ResearchScope.swift`).
+
 ## Review Focus (whole-branch)
 
 1. An older Mac reading a set loses nothing and shows nothing wrong; a newer Mac reading single photographs is unchanged.
