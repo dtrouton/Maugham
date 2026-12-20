@@ -190,5 +190,37 @@
   "evidence": {
    "property_test": null
   }
+ },
+ {
+  "claim_id": "M8-IN-013",
+  "scope": "InboxStore.fileAsNotebook — a set of pages filed into Research (File as Notebook / Keep as Photographs)",
+  "kind": "POSTCONDITION",
+  "statement": "the set is refused before anything exists unless it is whole and every photograph has arrived (the row's own sentence) and unless this Mac may change the scope's research (RULING-65); then the group, then every page copied in as Page 1…N in index order, then ONE throwing write flips every page .promoted, then the originals are retired to the Trash. A throw anywhere before the flip leaves every page .new with its original in place; the flip is one appendBatch, so no set is ever half filed",
+  "source": {
+   "type": "CHARACTERIZATION",
+   "ref": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_anIncompleteSetIsRefusedBeforeAnythingIsMade; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
+  },
+  "warrant": "HIGH",
+  "intent": "STATED — handwritten pages spec, plan 1 D5",
+  "reachability": "LIVE — InboxPane set row: File as Notebook, File as Notebook for…, Keep as Photographs",
+  "evidence": {
+   "property_test": null
+  }
+ },
+ {
+  "claim_id": "M8-IN-014",
+  "scope": "InboxStore.fileAsNotebook — retry",
+  "kind": "POSTCONDITION",
+  "statement": "a retried filing converges with no recorded batch id: a group at the destination with the same role whose every child is one of the set's pages by bytes (or an empty one bearing the filing's title) is reused, and a page already in it is not copied again; a failure at the flip, partway through the copies, or before the first copy all retry to one group holding each page once, in order, with no duplicate file",
+  "source": {
+   "type": "CHARACTERIZATION",
+   "ref": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused"
+  },
+  "warrant": "HIGH",
+  "intent": "STATED — handwritten pages spec, plan 1 D5",
+  "reachability": "LIVE — the set row's filing, retried after a transient failure",
+  "evidence": {
+   "property_test": null
+  }
  }
 ]

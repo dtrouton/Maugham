@@ -148,13 +148,45 @@
   }
  },
  {
+  "claim_id": "M8-IN-013",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-7",
+  "clause_that_reaches_it": "Maugham never misrepresents a failure",
+  "why_in_scope": "every fallible write (group, copies) precedes the one throwing flip of every page, and the originals are retired after it: a failure never reports a page filed that is not, and never strands a .new page without its original",
+  "intent_expressed_when": "contemporaneous (plan 1 D5)",
+  "call_path": "InboxPane set row → InboxStore.fileAsNotebook",
+  "violation_or_enhancement": "enhancement — a new verb built to the promote siblings' order",
+  "fix": {
+   "commit": "Task 6 of claude/handwritten-pages (Handwritten pages T6)",
+   "date": "2026-12-20",
+   "authorised_by": "RULING-7 (standing)",
+   "pinned_by": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_anIncompleteSetIsRefusedBeforeAnythingIsMade; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
+  }
+ },
+ {
+  "claim_id": "M8-IN-014",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-8",
+  "clause_that_reaches_it": "a second code path may not answer the same question differently",
+  "why_in_scope": "a retry answers 'is this set already filed?' from the destination's bytes, the palette arm's convergence one kind over: one group, each page once",
+  "intent_expressed_when": "contemporaneous (plan 1 D5)",
+  "call_path": "InboxPane set row filing, retried",
+  "violation_or_enhancement": "enhancement — a new verb built to converge",
+  "fix": {
+   "commit": "Task 6 of claude/handwritten-pages (Handwritten pages T6)",
+   "date": "2026-12-20",
+   "authorised_by": "RULING-8 (standing)",
+   "pinned_by": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused"
+  }
+ },
+ {
   "_summary": {
-   "reached": 9,
-   "complies": 9,
+   "reached": 11,
+   "complies": 11,
    "violates": 0,
    "no_ruling": 3,
-   "total": 12,
-   "coverage": "75%",
+   "total": 14,
+   "coverage": "79%",
    "by_ruling": {
     "RULING-22": [
      "M8-IN-006"
@@ -169,11 +201,13 @@
      "M8-IN-001",
      "M8-IN-002",
      "M8-IN-010",
-     "M8-IN-012"
+     "M8-IN-012",
+     "M8-IN-013"
     ],
     "RULING-8": [
      "M8-IN-003",
-     "M8-IN-004"
+     "M8-IN-004",
+     "M8-IN-014"
     ]
    }
   }

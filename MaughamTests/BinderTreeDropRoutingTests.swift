@@ -1120,8 +1120,11 @@ final class BinderTreeDropRoutingTests: XCTestCase {
             "Maugham/Views/BinderTreeSections.swift": 1,
             // "Link Research…", opened only where the posture allows.
             "Maugham/Views/ResearchLinkPickerSheet.swift": 2,
-            // A new note in a document's scope (`createResearchAsset`).
-            "Maugham/Stores/ResearchScope.swift": 1,
+            // A new note in a document's scope (`createResearchAsset`), and a
+            // notebook's group filed for a chapter (`findOrCreateResearchGroup`,
+            // whose one caller, `InboxStore.fileAsNotebook`, asks the
+            // chapter's posture first).
+            "Maugham/Stores/ResearchScope.swift": 2,
             // The assistant's link tools (its own permission). Its move's link
             // edits ride in the move's own save (closing round A3).
             "Maugham/MCP/Tools/ResearchLinkTools.swift": 2,

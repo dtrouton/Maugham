@@ -14105,7 +14105,9 @@ final class TripwireGrepTests: XCTestCase {
     ///   before a delete (`deleteResearchItems`, the item and what it holds).
     /// - `InspectorResearchPanel` — Versions' Restore, off with the lock line.
     /// - `InboxStore`, `LetterKeep` — a new note in a chapter's scope, before
-    ///   it is made.
+    ///   it is made; `InboxStore` twice, the second for a set of pages filed
+    ///   as a notebook (`fileAsNotebook`, which will hold that chapter's
+    ///   transcription), before its group is made.
     /// - `BinderTreeVerbs` — a row offers no Delete or Move where the act
     ///   would take a chapter's note (`researchRemovalRefusal`: not a note
     ///   the act lifts out first).
@@ -14117,7 +14119,7 @@ final class TripwireGrepTests: XCTestCase {
         "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
         "type:CentreColumn": 1, "type:PulledUpView": 1,
         "type:ProjectStore": 5, "type:AddNoteTool": 1,
-        "type:InspectorResearchPanel": 1, "type:InboxStore": 1, "type:LetterKeep": 1,
+        "type:InspectorResearchPanel": 1, "type:InboxStore": 2, "type:LetterKeep": 1,
         "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
         "type:BinderPieceFold": 1,
     ]

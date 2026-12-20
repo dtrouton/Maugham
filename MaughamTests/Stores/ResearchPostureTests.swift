@@ -633,6 +633,41 @@ final class ResearchPostureTests: XCTestCase {
         XCTAssertEqual(try text(of: made), "An idea.")
     }
 
+    /// RULING-65 on a set of pages: filing a notebook into another chapter is
+    /// refused before a group exists, with the lock line, every page still in
+    /// the inbox; into the Mac's own chapter it lands, linked to that chapter.
+    /// Disable experiment: drop the ask in `fileAsNotebook` and a group is made.
+    func test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade() async throws {
+        let book = try await openBook()
+        let inbox = InboxStore(projectURL: projectURL, deviceId: "mac")
+        try FileManager.default.createDirectory(at: file(".maugham/inbox/images"), withIntermediateDirectories: true)
+        let seed = JSONLAppendStore<InboxEntry>(fileURL: file(".maugham/inbox/inbox.seed.jsonl"))
+        for i in 0..<2 {
+            try Data("page \(i)".utf8).write(to: file(".maugham/inbox/images/p\(i).jpg"))
+            try await seed.append(InboxEntry(id: "p\(i)", createdAt: Date(timeIntervalSince1970: 100),
+                                             deviceId: "phone", kind: .image, sourceFilename: "p\(i).jpg",
+                                             batchId: "B", pageIndex: i, pageCount: 2))
+        }
+        await inbox.refresh()
+        guard case .pages(let row)? = inbox.rows.first else { return XCTFail("premise: one set row") }
+        let before = book.store.manifest.research
+        let heard = listen()
+
+        do {
+            _ = try await inbox.fileAsNotebook(row.pageSet, projectStore: book.store, scope: .document(Self.p))
+            XCTFail("the filing must refuse")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, Self.lockP)
+        }
+        XCTAssertEqual(book.store.manifest.research, before, "no group was made")
+        XCTAssertEqual(inbox.entries.count, 2, "every page is still in the inbox")
+        XCTAssertEqual(heard.notices, [], "the error is the one thing said")
+
+        let made = try await inbox.fileAsNotebook(row.pageSet, projectStore: book.store, scope: .document(Self.q))
+        XCTAssertTrue(made.isNotebook)
+        XCTAssertEqual(book.store.manifest.structure.first { $0.id == Self.q }?.linkedResearchIds, [made.id])
+    }
+
     /// I2: Keep this letter into another chapter is refused the same way.
     func test_keepingALetterInAnotherChapterIsRefusedBeforeAnythingIsMade() async throws {
         let book = try await openBook()

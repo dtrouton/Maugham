@@ -1,0 +1,297 @@
+import XCTest
+import MaughamCore
+@testable import Maugham
+
+/// **Filing a set of pages as a notebook** (handwritten pages plan 1, Task 6):
+/// `InboxStore.fileAsNotebook`. RULING-7's order — the refusal, the group,
+/// every copy, ONE throwing flip of every page, then the originals retired —
+/// and RULING-8's convergence: a retry after a failure at any stage makes one
+/// group holding each page once, `Page 1` … `Page N` in order.
+@MainActor
+final class InboxNotebookFilingTests: XCTestCase {
+
+    private var keepAlive: [DocumentStore] = []
+
+    override func tearDown() async throws {
+        for ds in keepAlive { await ds.close() }
+        keepAlive = []
+        try await super.tearDown()
+    }
+
+    private func openProject(collection: Bool = false)
+        async throws -> (URL, ProjectStore, InboxStore) {
+        let parent = TestTemp.root.appendingPathComponent("notebook-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let url = collection
+            ? try await ProjectFactory.createCollectionProject(named: "Stories", in: parent)
+            : try await ProjectFactory.createNovelProject(named: "Notebook", in: parent)
+        let store = try await ProjectStore.load(from: url)
+        let ds = try await DocumentStore.open(url: url)
+        store.documentStore = ds
+        keepAlive.append(ds)
+        try FileManager.default.createDirectory(
+            at: url.appendingPathComponent(".maugham/inbox/images"), withIntermediateDirectories: true)
+        return (url, store, InboxStore(projectURL: url, deviceId: "mac"))
+    }
+
+    /// 20 December 2026, noon UTC.
+    private static let sitting = Date(timeIntervalSince1970: 1_797_768_000)
+
+    /// A set of `n` pages, every photograph landed, each with its own bytes.
+    private func seedSet(_ url: URL, _ inbox: InboxStore, pages n: Int = 3, batch: String = "B1")
+        async throws -> InboxPageSet.PageSet {
+        let seed = JSONLAppendStore<InboxEntry>(
+            fileURL: url.appendingPathComponent(".maugham/inbox/inbox.seed-\(batch).jsonl"))
+        for i in (0..<n).reversed() {
+            let name = "\(batch)-01J\(i)ABCDEFGHJKMNPQRSTV.jpg"
+            try Data("the bytes of \(batch) page \(i + 1)".utf8).write(
+                to: url.appendingPathComponent(".maugham/inbox/images/\(name)"))
+            try await seed.append(InboxEntry(
+                id: "\(batch)-p\(i)", createdAt: Self.sitting.addingTimeInterval(Double(i) * 0.001),
+                deviceId: "phone", kind: .image, sourceFilename: name,
+                batchId: batch, pageIndex: i, pageCount: n))
+        }
+        await inbox.refresh()
+        return try XCTUnwrap(pageSet(inbox, batch))
+    }
+
+    private func pageSet(_ inbox: InboxStore, _ batch: String = "B1") -> InboxPageSet.PageSet? {
+        for row in inbox.rows { if case .pages(let p) = row, p.id == batch { return p.pageSet } }
+        return nil
+    }
+
+    private func asset(_ url: URL, _ entry: InboxEntry) -> URL {
+        url.appendingPathComponent(".maugham/inbox/images/\(entry.sourceFilename!)")
+    }
+
+    private func groups(_ store: ProjectStore) -> [ResearchItem] {
+        TreeWalk.collect(in: store.manifest.research) { $0.type == .group && $0.title.hasPrefix("Notebook") }
+    }
+
+    private func bytes(_ url: URL, _ item: ResearchItem) throws -> String {
+        try String(contentsOf: url.appendingPathComponent(item.path!), encoding: .utf8)
+    }
+
+    /// A directory squats on this Mac's manifest: every append fails, reads survive.
+    private func sabotageAppends(_ url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: InboxManifest.inboxManifestURL(forDeviceSlug: DeviceSlug.make(from: "mac"), in: url),
+            withIntermediateDirectories: true)
+    }
+
+    private func healAppends(_ url: URL) throws {
+        try FileManager.default.removeItem(
+            at: InboxManifest.inboxManifestURL(forDeviceSlug: DeviceSlug.make(from: "mac"), in: url))
+    }
+
+    /// The pages' files in the group's folder on disk.
+    private func filesIn(_ url: URL, _ group: ResearchItem) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(
+            atPath: url.appendingPathComponent(group.path!).path).sorted()
+    }
+
+    /// The whole path: one notebook group at the top of shared research,
+    /// titled by the sitting's date, holding Page 1…N in order with the
+    /// pages' own bytes as `page-N.jpg`; the set has left the inbox and the
+    /// originals are in the Trash.
+    func test_aSetIsFiledAsOneNotebookOfPagesInOrder() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store)
+
+        XCTAssertTrue(notebook.isNotebook)
+        XCTAssertEqual(notebook.title, InboxStore.filingTitle(for: Self.sitting, role: .notebook))
+        let group = try XCTUnwrap(TreeWalk.find(id: notebook.id, in: store.manifest.research))
+        XCTAssertTrue(store.manifest.research.contains { $0.id == group.id }, "at the top of shared research")
+        let pages = try XCTUnwrap(group.children)
+        XCTAssertEqual(pages.map(\.title), ["Page 1", "Page 2", "Page 3"])
+        XCTAssertEqual(pages.map { ($0.path! as NSString).lastPathComponent },
+                       ["page-1.jpg", "page-2.jpg", "page-3.jpg"])
+        XCTAssertEqual(try pages.map { try bytes(url, $0) },
+                       (1...3).map { "the bytes of B1 page \($0)" })
+        XCTAssertTrue(pages.allSatisfy { $0.kind == .image })
+        XCTAssertNil(pageSet(inbox), "the set left the inbox")
+        XCTAssertTrue(inbox.entries.isEmpty)
+        for page in set.pages {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: asset(url, page).path),
+                           "the original was retired")
+        }
+        XCTAssertEqual(store.trashEntries.count, 3, "each original went to the Trash, never off the disk")
+    }
+
+    /// The date title, in the writer's locale's long date.
+    func test_theTitleIsTheSittingsLongDate() {
+        let gb = Locale(identifier: "en_GB"), utc = TimeZone(identifier: "UTC")!
+        XCTAssertEqual(InboxStore.filingTitle(for: Self.sitting, role: .notebook, locale: gb, timeZone: utc),
+                       "Notebook, 20 December 2026")
+        XCTAssertEqual(InboxStore.filingTitle(for: Self.sitting, role: nil, locale: gb, timeZone: utc),
+                       "Photographs, 20 December 2026")
+    }
+
+    /// Keep as Photographs: the same copying half into a plain group.
+    func test_keepAsPhotographsFilesAPlainGroup() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+
+        let group = try await inbox.fileAsNotebook(set, projectStore: store, role: nil)
+
+        XCTAssertNil(group.role)
+        XCTAssertFalse(group.isNotebook)
+        XCTAssertEqual(group.title, InboxStore.filingTitle(for: Self.sitting, role: nil))
+        XCTAssertEqual(TreeWalk.find(id: group.id, in: store.manifest.research)?.children?.map(\.title),
+                       ["Page 1", "Page 2", "Page 3"])
+        XCTAssertTrue(inbox.entries.isEmpty)
+    }
+
+    /// A second sitting the same day is its own notebook, its title and
+    /// folder de-duplicated, never a second set of pages in the first.
+    func test_aSecondSetTheSameDayIsItsOwnNotebook() async throws {
+        let (url, store, inbox) = try await openProject()
+        let first = try await inbox.fileAsNotebook(try await seedSet(url, inbox, batch: "B1"), projectStore: store)
+        let second = try await inbox.fileAsNotebook(try await seedSet(url, inbox, batch: "B2"), projectStore: store)
+
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(second.title, first.title + " (2)")
+        XCTAssertNotEqual(first.path, second.path)
+        let held = try XCTUnwrap(TreeWalk.find(id: second.id, in: store.manifest.research)?.children)
+        XCTAssertEqual(try held.map { try bytes(url, $0) }, (1...3).map { "the bytes of B2 page \($0)" })
+    }
+
+    /// RULING-7: the flip fails. Every page is still in the inbox and every
+    /// original is in place; the retry re-copies nothing, flips, retires.
+    /// Disable experiments: retire the originals before the flip and the
+    /// originals are gone after the failure; drop the byte check and the
+    /// retry copies every page a second time.
+    func test_aFailedFlipLeavesEverythingAndTheRetryConverges() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+
+        try sabotageAppends(url)
+        do {
+            _ = try await inbox.fileAsNotebook(set, projectStore: store)
+            XCTFail("a failed flip throws")
+        } catch {}
+        await inbox.refresh()
+        XCTAssertEqual(Set(inbox.entries.map(\.id)), Set(set.pages.map(\.id)), "no page was reported filed")
+        for page in set.pages {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: asset(url, page).path),
+                          "no original is retired before its flip")
+        }
+        XCTAssertEqual(groups(store).count, 1, "premise: the group and its pages landed before the flip")
+
+        try healAppends(url)
+        let retrySet = try XCTUnwrap(pageSet(inbox))
+        let notebook = try await inbox.fileAsNotebook(retrySet, projectStore: store)
+
+        XCTAssertEqual(groups(store).map(\.id), [notebook.id], "one group")
+        let group = try XCTUnwrap(TreeWalk.find(id: notebook.id, in: store.manifest.research))
+        XCTAssertEqual(group.children?.map(\.title), ["Page 1", "Page 2", "Page 3"], "no page copied twice")
+        XCTAssertEqual(try filesIn(url, group), ["page-1.jpg", "page-2.jpg", "page-3.jpg"], "no duplicate files")
+        XCTAssertTrue(inbox.entries.isEmpty)
+    }
+
+    /// A copy fails partway (page 2's photograph cannot be read): page 1 is
+    /// in the group, nothing is flipped; the retry reuses the group, copies
+    /// pages 2 and 3 after page 1, and the order holds.
+    func test_aCopyFailingPartwayIsFinishedByTheRetryInOrder() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        let second = asset(url, set.pages[1])
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: second.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: second.path) }
+
+        do {
+            _ = try await inbox.fileAsNotebook(set, projectStore: store)
+            XCTFail("an unreadable page fails the filing")
+        } catch {}
+        XCTAssertEqual(inbox.entries.count, 3, "nothing flipped")
+        XCTAssertEqual(groups(store).first?.children?.map(\.title), ["Page 1"], "premise: page 1 landed")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: second.path)
+        let notebook = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+
+        XCTAssertEqual(groups(store).map(\.id), [notebook.id])
+        let group = try XCTUnwrap(TreeWalk.find(id: notebook.id, in: store.manifest.research))
+        XCTAssertEqual(group.children?.map(\.title), ["Page 1", "Page 2", "Page 3"])
+        XCTAssertEqual(try group.children!.map { try bytes(url, $0) }, (1...3).map { "the bytes of B1 page \($0)" })
+        XCTAssertEqual(try filesIn(url, group), ["page-1.jpg", "page-2.jpg", "page-3.jpg"])
+    }
+
+    /// The group was made and no page landed (page 1 unreadable): the retry
+    /// reuses that empty notebook rather than making a second.
+    func test_anEmptyNotebookLeftByAFailureIsReused() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        let first = asset(url, set.pages[0])
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: first.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: first.path) }
+
+        do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") } catch {}
+        XCTAssertEqual(groups(store).count, 1)
+        XCTAssertEqual(groups(store).first?.children ?? [], [], "premise: an empty notebook was left")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: first.path)
+        let notebook = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+        XCTAssertEqual(groups(store).map(\.id), [notebook.id], "one group")
+        XCTAssertEqual(notebook.title, InboxStore.filingTitle(for: Self.sitting, role: .notebook),
+                       "the reused group keeps its title, no (2)")
+    }
+
+    /// Run twice: the second run finds the pages already filed and makes nothing.
+    func test_runningTheVerbTwiceMakesNothingTheSecondTime() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        _ = try await inbox.fileAsNotebook(set, projectStore: store)
+        let before = store.manifest.research
+
+        do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") }
+        catch InboxStore.InboxError.entryNotFound {}
+        XCTAssertEqual(store.manifest.research, before, "nothing was made")
+    }
+
+    /// An incomplete set is refused before anything exists.
+    func test_anIncompleteSetIsRefusedBeforeAnythingIsMade() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        try await inbox.trashThrowing(id: set.pages[2].id)
+        let before = store.manifest.research
+
+        do {
+            _ = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+            XCTFail("an incomplete set is refused")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Page 3 isn\u{2019}t in the inbox any more.")
+        }
+        XCTAssertEqual(store.manifest.research, before)
+    }
+
+    /// A novel chapter: the notebook is in shared research and the chapter
+    /// links the GROUP, not each page.
+    func test_aChaptersNotebookIsSharedAndTheChapterLinksTheGroup() async throws {
+        let (url, store, inbox) = try await openProject()
+        let chapter = try XCTUnwrap(TreeWalk.collect(in: store.manifest.structure) { $0.type == .document }.first)
+        let set = try await seedSet(url, inbox)
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store, scope: .document(chapter.id))
+
+        XCTAssertTrue(store.manifest.research.contains { $0.id == notebook.id })
+        let linked = TreeWalk.find(id: chapter.id, in: store.manifest.structure)?.linkedResearchIds ?? []
+        XCTAssertEqual(linked, [notebook.id], "the chapter links the notebook, not its pages")
+    }
+
+    /// A collection piece: the notebook lives in that piece's research folder.
+    func test_aPiecesNotebookLivesInThePiecesResearchFolder() async throws {
+        let (url, store, inbox) = try await openProject(collection: true)
+        let piece = try await store.addLoosePiece(title: "The Lake", format: .markdown)
+        let prefix = try XCTUnwrap(ProjectStore.pieceResearchPrefix(for: piece))
+        let set = try await seedSet(url, inbox)
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store, scope: .document(piece.id))
+
+        XCTAssertTrue(notebook.path?.hasPrefix(prefix) == true, "\(notebook.path ?? "nil") under \(prefix)")
+        let group = try XCTUnwrap(TreeWalk.find(id: notebook.id, in: store.manifest.research))
+        XCTAssertTrue(group.children?.allSatisfy { $0.path?.hasPrefix(group.path! + "/") == true } == true)
+        XCTAssertEqual(store.pieceResearchSectionRoots(forDocumentId: piece.id).map(\.id), [notebook.id])
+    }
+}

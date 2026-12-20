@@ -714,8 +714,11 @@ final class InboxStore {
         case assetMissing(String)
         case entryNotFound(String)
         case nothingToPromote(String)
+        /// A set not whole or not all here, in the row's own sentence.
+        case setNotReady(String)
         var errorDescription: String? {
             switch self {
+            case .setNotReady(let reason): return reason
             case .assetMissing(let n): return "Inbox asset file is missing: \(n)"
             case .entryNotFound(let id): return "Inbox entry not found or already resolved: \(id)"
             case .nothingToPromote:
@@ -803,6 +806,110 @@ final class InboxStore {
             await trashPromotedAsset(originalToRetire, entry: entry, projectStore: projectStore)
         }
         return created
+    }
+
+    /// **File a set of handwritten pages into Research as one group**
+    /// (handwritten pages plan 1, D5–D7): a notebook (`role: .notebook`), or a
+    /// plain group for Keep as Photographs (`role: nil`) — one verb, the
+    /// copying half shared. Routed as `promoteToResearch` is (`scope`).
+    ///
+    /// **RULING-7's order**: the set must be whole and every photograph here
+    /// (the row's own sentence when not); research this Mac may not change is
+    /// refused (RULING-65); then the group; then every page copied in, titled
+    /// `Page 1` … `Page N` in index order; then ONE throwing write flips every
+    /// page `.promoted`, so no set is ever half filed; only then are the
+    /// originals retired to the Trash. A throw anywhere before the flip leaves
+    /// every page in the inbox with its original in place.
+    ///
+    /// **RULING-8's convergence, with no recorded batch id**: a group at the
+    /// destination with this role whose every child is one of these pages by
+    /// bytes — or an empty one bearing this title — is the earlier attempt's
+    /// and is reused, and a page already in it is not copied again.
+    @discardableResult
+    func fileAsNotebook(
+        _ set: InboxPageSet.PageSet, projectStore: ProjectStore,
+        scope: ResearchScope = .shared, role: ResearchRole? = .notebook
+    ) async throws -> ResearchItem {
+        let pages = try set.pages.map { page -> InboxEntry in
+            guard let current = entries.first(where: { $0.id == page.id }) else {
+                throw InboxError.entryNotFound(page.id)
+            }
+            return current
+        }
+        let assets = pages.compactMap { page in
+            assetURL(for: page).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        }
+        if let refusal = InboxPagesRow(pageSet: set, arrived: assets.count, thumbnails: []).filingRefusal {
+            throw InboxError.setNotReady(refusal)
+        }
+        // Another chapter's research this Mac may not change (RULING-65): the
+        // notebook will hold that chapter's transcription, so it is refused
+        // before a group exists, said once.
+        if let ds = projectStore.documentStore,
+           let refusal = await ds.settledResearchTextRefusal(forANewNoteIn: scope, in: projectStore) {
+            throw ProjectStoreError.researchNotThisMacs(lockLine: refusal.lockLine)
+        }
+        let title = Self.filingTitle(for: pages[0].createdAt, role: role)
+        let group = try await projectStore.findOrCreateResearchGroup(
+            scope: scope, title: title, role: role
+        ) { candidate in
+            guard candidate.role == role else { return false }
+            let children = candidate.children ?? []
+            guard !children.isEmpty else { return Self.isFilingTitle(candidate.title, of: title) }
+            return Self.pagesHeld(by: children, of: assets, projectStore: projectStore) != nil
+        }
+        let held = Self.pagesHeld(
+            by: TreeWalk.find(id: group.id, in: projectStore.manifest.research)?.children ?? [],
+            of: assets, projectStore: projectStore) ?? [:]
+        for (index, asset) in assets.enumerated() where held[index] == nil {
+            _ = try await projectStore.addResearchAsset(
+                parentId: group.id, fromURL: asset, title: "Page \(index + 1)")
+        }
+        try await updateStatusesThrowing(ids: pages.map(\.id), to: .promoted)
+        for (page, asset) in zip(pages, assets) {
+            await trashPromotedAsset(asset, entry: page, projectStore: projectStore)
+        }
+        return TreeWalk.find(id: group.id, in: projectStore.manifest.research) ?? group
+    }
+
+    /// **The pages a group already holds**, by bytes: page index → the child
+    /// holding it. Nil when any child is not one of `pages` — then the group is
+    /// not an earlier attempt at this set. Two identical pages match two
+    /// children, never one twice.
+    private static func pagesHeld(
+        by children: [ResearchItem], of pages: [URL], projectStore: ProjectStore
+    ) -> [Int: ResearchItem]? {
+        var free = Array(pages.indices)
+        var held: [Int: ResearchItem] = [:]
+        for child in children {
+            guard child.type == .asset, let path = child.path,
+                  let url = try? projectStore.resolvedProjectPath(path),
+                  let at = free.firstIndex(where: {
+                      FileManager.default.contentsEqual(atPath: url.path, andPath: pages[$0].path)
+                  }) else { return nil }
+            held[free.remove(at: at)] = child
+        }
+        return held
+    }
+
+    /// `Notebook, 20 December 2026` (or `Photographs, …` for a plain group),
+    /// in the writer's locale's long date, from the first page's capture.
+    nonisolated static func filingTitle(
+        for date: Date, role: ResearchRole?,
+        locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        let noun = role == .notebook ? "Notebook" : "Photographs"
+        return "\(noun), \(formatter.string(from: date))"
+    }
+
+    /// `title`, or the de-duplicated `title (N)` the group maker gives a second.
+    private static func isFilingTitle(_ candidate: String, of title: String) -> Bool {
+        candidate == title || (candidate.hasPrefix(title + " (") && candidate.hasSuffix(")"))
     }
 
     /// Promote a capture INTO an existing palette card (sibling of

@@ -1156,6 +1156,20 @@ extension ProjectStore {
         return item
     }
 
+    /// A research group carrying `role` in a piece's research/ folder — a
+    /// top-level manifest row, as every piece-scoped item is, its title
+    /// de-duplicated against the groups already in that folder.
+    public func addPieceResearchGroup(
+        pieceId: String, title: String, role: ResearchRole?
+    ) async throws -> ResearchItem {
+        let (_, _, researchFolder) = try resolveLoosePiece(pieceId)
+        let beside = manifest.research.filter {
+            ($0.path as NSString?)?.deletingLastPathComponent == researchFolder
+        }
+        return try await makeResearchGroup(
+            in: researchFolder, parentId: nil, beside: beside, title: title, role: role)
+    }
+
     /// Add a web-link research item scoped to a piece. The manifest entry's
     /// path lives under pieces/<piece>/research/ (as a synthetic .link filename)
     /// so the pane's path-prefix filter includes it in the right section.

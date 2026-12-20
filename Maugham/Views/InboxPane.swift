@@ -65,6 +65,7 @@ struct InboxPane: View {
     @State private var promotePicking: InboxEntry?
     @State private var palettePicking: InboxEntry?
     @State private var palettePickingPages: InboxPagesRow?
+    @State private var notebookPicking: InboxPagesRow?
 
     /// What was NOT applied from the inbox's manifests: rows something other
     /// than Maugham wrote into a capture stream. They are kept as forensics and
@@ -309,6 +310,11 @@ struct InboxPane: View {
                 promoteToPalette(entry, cardId: cardId)
             } onCreateCard: { title in
                 promoteToPaletteNewCard(entry, title: title)
+            }
+        }
+        .sheet(item: $notebookPicking) { pages in
+            PromoteTargetPickerSheet(store: projectStore) { docId in
+                file(pages, scope: .document(docId), role: .notebook)
             }
         }
         .sheet(item: $palettePickingPages) { pages in
@@ -642,6 +648,10 @@ struct InboxPane: View {
         }
         .contextMenu {
             Group {
+                Button("File as Notebook") { file(pages, scope: .shared, role: .notebook) }
+                Button("File as Notebook for\u{2026}") { notebookPicking = pages }
+                Button("Keep as Photographs") { file(pages, scope: .shared, role: nil) }
+                Divider()
                 Button("Send to Canvas") { sendToCanvas(pages.pages) }
                 Button("Promote to Palette Card\u{2026}") { palettePickingPages = pages }
             }
@@ -716,6 +726,17 @@ struct InboxPane: View {
                 CanvasCapture.show(node, in: projectStore)
                 sentToCanvas = "Sent “\(title(for: entry))” to the canvas. "
                     + "Open the Canvas in the binder to see it."
+            } catch { promoteError = Self.alertText(for: error) }
+        }
+    }
+
+    /// File as Notebook (`role: .notebook`) or Keep as Photographs (`nil`):
+    /// one store verb; a failure is the alert's, the set stays in the inbox.
+    private func file(_ pages: InboxPagesRow, scope: ResearchScope, role: ResearchRole?) {
+        Task {
+            do {
+                _ = try await store.fileAsNotebook(
+                    pages.pageSet, projectStore: projectStore, scope: scope, role: role)
             } catch { promoteError = Self.alertText(for: error) }
         }
     }

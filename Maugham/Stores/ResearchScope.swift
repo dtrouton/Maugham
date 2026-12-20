@@ -146,6 +146,41 @@ extension ProjectStore {
             piece: { try await addPieceResearchAsset(pieceId: $0, fromURL: sourceURL) })
     }
 
+    /// **The group a filing lands in under `scope`, found or made**
+    /// (`InboxStore.fileAsNotebook`): routed as `createResearchAsset` is — the
+    /// top of shared Research, a collection piece's research folder, or
+    /// shared plus a link from the chapter to the GROUP (never to its pages).
+    /// A group already at that place that `reusing` accepts is returned
+    /// instead of a new one, so a retried filing converges on one group; the
+    /// chapter link is asked again either way (`linkResearch` is idempotent).
+    func findOrCreateResearchGroup(
+        scope: ResearchScope, title: String, role: ResearchRole?,
+        reusing: (ResearchItem) -> Bool
+    ) async throws -> ResearchItem {
+        func groups(in folder: String) -> [ResearchItem] {
+            manifest.research.filter {
+                $0.type == .group && ($0.path as NSString?)?.deletingLastPathComponent == folder
+            }
+        }
+        func shared() async throws -> ResearchItem {
+            if let found = groups(in: "research").first(where: reusing) { return found }
+            return try await addResearchGroup(parentId: nil, title: title, role: role)
+        }
+        guard case .document(let docId) = scope else { return try await shared() }
+        switch try researchRouting(forDocumentId: docId) {
+        case .pieceFolder(let pieceId):
+            let (_, _, folder) = try resolveLoosePiece(pieceId)
+            if let found = groups(in: folder).first(where: reusing) { return found }
+            return try await addPieceResearchGroup(pieceId: pieceId, title: title, role: role)
+        case .sharedPlusLink(let documentId):
+            let group = try await shared()
+            try await linkResearch(researchId: group.id, toDocumentId: documentId)
+            return group
+        case .sharedOnly:
+            return try await shared()
+        }
+    }
+
     @discardableResult
     public func createResearchLink(
         scope: ResearchScope, title: String, url linkURL: String

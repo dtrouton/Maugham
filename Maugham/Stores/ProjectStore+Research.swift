@@ -69,9 +69,56 @@ extension ProjectStore {
         return item
     }
 
+    /// **A new research group carrying `role`**, made with its role in the
+    /// one manifest save that makes it — a notebook is born one (handwritten
+    /// pages plan 1). `parentId` nil: the top of shared Research. See
+    /// `makeResearchGroup`.
+    public func addResearchGroup(
+        parentId: String?, title: String, role: ResearchRole?
+    ) async throws -> ResearchItem {
+        try await makeResearchGroup(
+            in: researchParentPath(parentId: parentId), parentId: parentId,
+            beside: childrenOfResearch(parentId: parentId), title: title, role: role)
+    }
+
+    /// The group maker behind `addResearchGroup` and `addPieceResearchGroup`:
+    /// its title is de-duplicated against the groups `beside` it
+    /// (`Title (2)`), and its folder against what is on disk, so a second
+    /// group of one name never shares the first's folder.
+    func makeResearchGroup(
+        in parentPath: String, parentId: String?, beside siblings: [ResearchItem],
+        title: String, role: ResearchRole?
+    ) async throws -> ResearchItem {
+        let taken = Set(siblings.filter { $0.type == .group }.map(\.title))
+        var resolved = title
+        var counter = 2
+        while taken.contains(resolved) {
+            resolved = "\(title) (\(counter))"
+            counter += 1
+        }
+        try Self.assertResearchGroupNameNotReserved(parentPath: parentPath, title: resolved)
+        let parentURL = try resolvedProjectPathToChange(parentPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: parentURL, withIntermediateDirectories: true)
+        let onDisk = (try? FileManager.default.contentsOfDirectory(atPath: parentURL.path)) ?? []
+        let folderPath = "\(parentPath)/\(Self.researchDedupedFilename(Slugifier.slug(from: resolved), existing: onDisk))"
+        try FileManager.default.createDirectory(
+            at: try resolvedProjectPathToChange(folderPath, isDirectory: true),
+            withIntermediateDirectories: false)
+        let item = ResearchItem(
+            id: Self.newId(prefix: "res-grp"), title: resolved, type: .group,
+            path: folderPath, addedAt: Date(), children: [], role: role)
+        appendResearchItem(item, to: parentId)
+        manifest.modified = Date()
+        try await saveManifest()
+        return item
+    }
+
+    /// `title`, when given, names the item AND its file (`Page 1` →
+    /// `page-1.jpg`); otherwise both come from the source file's name.
     public func addResearchAsset(
         parentId: String?,
-        fromURL externalURL: URL
+        fromURL externalURL: URL,
+        title: String? = nil
     ) async throws -> ResearchItem {
         beginStructuralVerb(); defer { endStructuralVerb() }
         guard let documentStore else {
@@ -84,7 +131,7 @@ extension ProjectStore {
         }
 
         let parentPath = researchParentPath(parentId: parentId)
-        let stem = (filename as NSString).deletingPathExtension
+        let stem = title ?? (filename as NSString).deletingPathExtension
         let ext = (filename as NSString).pathExtension.lowercased()
         let slug = Slugifier.slug(from:stem)
         var targetFilename = "\(slug).\(ext)"
