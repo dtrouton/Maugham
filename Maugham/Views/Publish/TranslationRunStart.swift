@@ -97,11 +97,12 @@ struct TranslationRunStart: Equatable {
     /// translator may write, asked of the SETTLED posture before a round
     /// spends a session. `start` gets the allowed pieces, in order, when
     /// there is at least one; the refused ones are named in the returned
-    /// notice (nil when none were).
+    /// notice (nil when none were). `start` may itself write (a cast sheet
+    /// names its translator there, #155 L2b), so a refused run writes nothing.
     @MainActor
     static func startTranslating(
         _ docIds: [String], in documentStore: DocumentStore,
-        structure: [StructureItem], start: ([String]) -> Void
+        structure: [StructureItem], start: ([String]) async -> Void
     ) async -> String? {
         var allowed: [String] = []
         var refused: [String] = []
@@ -109,7 +110,7 @@ struct TranslationRunStart: Equatable {
             let posture = await documentStore.settledPosture(forDocId: docId, as: .translator)
             if posture.allows(.translate) { allowed.append(docId) } else { refused.append(docId) }
         }
-        if !allowed.isEmpty { start(allowed) }
+        if !allowed.isEmpty { await start(allowed) }
         guard !refused.isEmpty else { return nil }
         return notTranslatable(titles: refused.map {
             TreeWalk.find(id: $0, in: structure)?.title ?? $0

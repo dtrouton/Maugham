@@ -1383,21 +1383,28 @@ struct EditionHeadView: View {
 
     /// The cast sheet's Confirm for a book run: name the cast, then run the
     /// queue it was asked over. Returns the notice.
-    /// **The settled posture is asked again here** (#155 L2), as the start
-    /// door asks it: pieces this Mac's translator may no longer write are
-    /// named and left out, and a queue with none left starts nothing.
+    /// **The settled posture is asked again here, BEFORE the cast is named**
+    /// (#155 L2, L2b), as the start door asks it: pieces this Mac's
+    /// translator may no longer write are named and left out, and a queue
+    /// with none left starts nothing and names nobody. One piece that may
+    /// run is enough to name the cast.
     @MainActor
     static func confirmCast(_ answer: EditionCastAnswer, prompt: EditionCastPrompt,
                             store: ProjectStore, documentStore: DocumentStore,
                             verbs: EditionHeadVerbs) async -> String? {
         guard case .nameForBookRun(let language, let documentIds) = prompt.ask else { return nil }
-        let named = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
-        guard named.translatorNamed else { return named.failure }
+        var named: (translatorNamed: Bool, failure: String?, missing: [String])?
         var busy: String?
         let refusal = await TranslationRunStart.startTranslating(
             documentIds, in: documentStore, structure: store.manifest.structure
-        ) { allowed in busy = verbs.runBookNamed(language, allowed) }
-        return busy ?? refusal ?? named.failure
+        ) { allowed in
+            let cast = await EditionCastVerbs.nameCast(language: language, answer: answer, store: store)
+            named = cast
+            guard cast.translatorNamed else { return }
+            busy = verbs.runBookNamed(language, allowed)
+        }
+        if let named, !named.translatorNamed { return named.failure }
+        return busy ?? refusal ?? named?.failure
     }
 
     // MARK: The Source edition
