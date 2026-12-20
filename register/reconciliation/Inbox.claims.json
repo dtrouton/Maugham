@@ -195,10 +195,10 @@
   "claim_id": "M8-IN-013",
   "scope": "InboxStore.fileAsNotebook — a set of pages filed into Research (File as Notebook / Keep as Photographs)",
   "kind": "POSTCONDITION",
-  "statement": "the set is refused before anything exists unless it is whole and every photograph has arrived (the row's own sentence) and unless this Mac may change the scope's research (RULING-65); then the group, then every page copied in as Page 1…N in index order, then ONE throwing write flips every page .promoted, then the originals are retired to the Trash. A throw anywhere before the flip leaves every page .new with its original in place; the flip is one appendBatch, so no set is ever half filed",
+  "statement": "the set is refused before anything exists unless every present page's photograph has arrived (the row's own sentence; a page taken out of the set is simply not filed and never blocks), unless this Mac may change the scope's research (RULING-65), and while another act on the set is in flight (alreadyFiling, quiet); then the group, then every present page copied in as Page 1…K by its place among them, then ONE throwing write flips every page .promoted, then the originals are retired to the Trash. A throw anywhere before the flip leaves every page .new with its original in place; the flip is one appendBatch, so no set is ever half filed; a seal failing after the flip's rows landed is logged, not reported as a failed filing",
   "source": {
    "type": "CHARACTERIZATION",
-   "ref": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_anIncompleteSetIsRefusedBeforeAnythingIsMade; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
+   "ref": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aSetWaitingOnAPhotographIsRefusedBeforeAnythingIsMade; InboxNotebookFilingTests.test_aSetWithAPageTakenOutFilesThePagesPresent; InboxNotebookFilingTests.test_twoFilingsOfOneSetAtOnceMakeOneNotebook; InboxNotebookFilingTests.test_aSealThatFailsAfterTheFlipLandedIsNotAFailedFiling; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
   },
   "warrant": "HIGH",
   "intent": "STATED — handwritten pages spec, plan 1 D5",
@@ -211,10 +211,10 @@
   "claim_id": "M8-IN-014",
   "scope": "InboxStore.fileAsNotebook — retry",
   "kind": "POSTCONDITION",
-  "statement": "a retried filing converges with no recorded batch id: a group at the destination with the same role whose every child is one of the set's pages by bytes (or an empty one bearing the filing's title) is reused, and a page already in it is not copied again; a failure at the flip, partway through the copies, or before the first copy all retry to one group holding each page once, in order, with no duplicate file",
+  "statement": "a retried filing converges with no recorded batch id: a group at the destination with the same role and the filing's title (or 'title (N)'), empty or whose every child is titled Page k and holds the bytes of the page at place k, is reused, and a page already in it is not copied again; no other group is adopted (one the writer made of the same photographs, or an earlier set's notebook under another title). A failure at the flip, partway through the copies, or before the first copy all retry to one group holding each page once, in order, with no duplicate file",
   "source": {
    "type": "CHARACTERIZATION",
-   "ref": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused"
+   "ref": "InboxNotebookFilingTests.test_aRetryAfterTheCopiesReusesTheGroupAndCopiesNothing; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused; InboxNotebookFilingTests.test_keepAsPhotographsNeverAdoptsAGroupTheWriterMadeUnderAnotherTitle; InboxNotebookFilingTests.test_anEarlierNotebookOfTheSamePhotographsUnderAnotherDayIsNotAdopted"
   },
   "warrant": "HIGH",
   "intent": "STATED — handwritten pages spec, plan 1 D5",

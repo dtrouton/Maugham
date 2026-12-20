@@ -319,9 +319,9 @@ struct InboxPane: View {
         }
         .sheet(item: $palettePickingPages) { pages in
             PalettePickerSheet(store: projectStore, subject: nil) { cardId in
-                promoteToPalette(pages.pages, cardId: cardId)
+                promoteToPalette(pages, cardId: cardId)
             } onCreateCard: { title in
-                promoteToPaletteNewCard(pages.pages, title: title)
+                promoteToPaletteNewCard(pages, title: title)
             }
         }
     }
@@ -610,6 +610,7 @@ struct InboxPane: View {
     @ViewBuilder
     private func pagesRow(_ pages: InboxPagesRow) -> some View {
         let refusal = pages.filingRefusal
+        let filing = store.filingBatchIds.contains(pages.id)
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "rectangle.stack")
                 .foregroundStyle(.secondary)
@@ -617,7 +618,7 @@ struct InboxPane: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(pages.title).lineLimit(1)
                 if let first = pages.pages.first {
-                    Text([pages.statusLine(filing: false), subtitle(for: first)]
+                    Text([pages.statusLine(filing: filing), subtitle(for: first)]
                         .compactMap { $0 }.joined(separator: " \u{00B7} "))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -642,28 +643,35 @@ struct InboxPane: View {
         .accessibilityElement(children: .combine)
         .contextMenu {
             Group {
-                Button("File as Notebook") { file(pages, scope: .shared, role: .notebook) }
-                Button("File as Notebook for\u{2026}") { notebookPicking = pages }
-                Button("Keep as Photographs") { file(pages, scope: .shared, role: nil) }
+                Group {
+                    Button("File as Notebook") { file(pages, scope: .shared, role: .notebook) }
+                    Button("File as Notebook for\u{2026}") { notebookPicking = pages }
+                    Button("Keep as Photographs") { file(pages, scope: .shared, role: nil) }
+                    Divider()
+                    Button("Send to Canvas") { sendToCanvas(pages) }
+                    Button("Promote to Palette Card\u{2026}") { palettePickingPages = pages }
+                }
+                .disabled(refusal != nil)
+                .help(refusal ?? "")
+                Button("Separate Pages") {
+                    Task {
+                        do { try await store.separatePages(pages.pageSet) }
+                        catch { promoteError = Self.alertText(for: error) }
+                    }
+                }
                 Divider()
-                Button("Send to Canvas") { sendToCanvas(pages.pages) }
-                Button("Promote to Palette Card\u{2026}") { palettePickingPages = pages }
-            }
-            .disabled(refusal != nil)
-            .help(refusal ?? "")
-            Button("Separate Pages") {
-                Task {
-                    do { try await store.separatePages(pages.pageSet) }
-                    catch { promoteError = Self.alertText(for: error) }
+                Button("Trash", role: .destructive) {
+                    Task {
+                        do {
+                            try await store.whileFiling(pages.id) {
+                                try await store.trashThrowing(ids: pages.pages.map(\.id))
+                            }
+                        } catch { promoteError = Self.alertText(for: error) }
+                    }
                 }
             }
-            Divider()
-            Button("Trash", role: .destructive) {
-                Task {
-                    do { try await store.trashThrowing(ids: pages.pages.map(\.id)) }
-                    catch { promoteError = Self.alertText(for: error) }
-                }
-            }
+            // While an act on the set is in flight, nothing else is offered.
+            .disabled(filing)
         }
     }
 
@@ -682,7 +690,8 @@ struct InboxPane: View {
     /// The "Couldn't promote" alert's text for `error`; nil (no alert) for
     /// a refusal the note door has already said in its notice.
     private static func alertText(for error: Error) -> String? {
-        ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
+        if case InboxStore.InboxError.alreadyFiling = error { return nil }
+        return ResearchTextRefusedAndSaid.wasSaid(error) ? nil : error.localizedDescription
     }
 
     private func promoteToPalette(_ entry: InboxEntry, cardId: String) {
@@ -744,13 +753,17 @@ struct InboxPane: View {
     /// A set's Send to Canvas: each page in order, the camera moved to the
     /// last. A page that fails stops the rest and says why; the pages already
     /// sent have left the inbox.
-    private func sendToCanvas(_ pages: [InboxEntry]) {
+    private func sendToCanvas(_ set: InboxPagesRow) {
+        let pages = set.pages
         Task {
             do {
-                var last: CanvasNodeID?
-                for page in pages {
-                    last = try await store.sendToCanvas(
-                        page, projectStore: projectStore, placement: .loose)
+                let last = try await store.whileFiling(set.id) { () async throws -> CanvasNodeID? in
+                    var last: CanvasNodeID?
+                    for page in pages {
+                        last = try await store.sendToCanvas(
+                            page, projectStore: projectStore, placement: .loose)
+                    }
+                    return last
                 }
                 if let last { CanvasCapture.show(last, in: projectStore) }
                 sentToCanvas = "Sent \(pages.count) pages to the canvas. "
@@ -761,24 +774,28 @@ struct InboxPane: View {
 
     /// A set's Promote to Palette: each page's photograph into the card, in
     /// order.
-    private func promoteToPalette(_ pages: [InboxEntry], cardId: String) {
+    private func promoteToPalette(_ set: InboxPagesRow, cardId: String) {
         Task {
             do {
-                for page in pages {
-                    try await store.promoteToPaletteCard(
-                        page, projectStore: projectStore, cardId: cardId)
+                try await store.whileFiling(set.id) {
+                    for page in set.pages {
+                        try await store.promoteToPaletteCard(
+                            page, projectStore: projectStore, cardId: cardId)
+                    }
                 }
             } catch { promoteError = Self.alertText(for: error) }
         }
     }
 
-    private func promoteToPaletteNewCard(_ pages: [InboxEntry], title: String) {
+    private func promoteToPaletteNewCard(_ set: InboxPagesRow, title: String) {
         Task {
             do {
-                let card = try await projectStore.addPaletteCard(title: title, kind: .other)
-                for page in pages {
-                    try await store.promoteToPaletteCard(
-                        page, projectStore: projectStore, cardId: card.id)
+                try await store.whileFiling(set.id) {
+                    let card = try await projectStore.addPaletteCard(title: title, kind: .other)
+                    for page in set.pages {
+                        try await store.promoteToPaletteCard(
+                            page, projectStore: projectStore, cardId: card.id)
+                    }
                 }
             } catch { promoteError = Self.alertText(for: error) }
         }

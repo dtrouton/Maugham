@@ -160,7 +160,7 @@
    "commit": "Task 6 of claude/handwritten-pages (Handwritten pages T6)",
    "date": "2026-12-20",
    "authorised_by": "RULING-7 (standing)",
-   "pinned_by": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_anIncompleteSetIsRefusedBeforeAnythingIsMade; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
+   "pinned_by": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aSetWaitingOnAPhotographIsRefusedBeforeAnythingIsMade; InboxNotebookFilingTests.test_aSetWithAPageTakenOutFilesThePagesPresent; InboxNotebookFilingTests.test_twoFilingsOfOneSetAtOnceMakeOneNotebook; InboxNotebookFilingTests.test_aSealThatFailsAfterTheFlipLandedIsNotAFailedFiling; ResearchPostureTests.test_filingANotebookIntoAnotherChapterIsRefusedBeforeAnythingIsMade"
   }
  },
  {
@@ -176,7 +176,7 @@
    "commit": "Task 6 of claude/handwritten-pages (Handwritten pages T6)",
    "date": "2026-12-20",
    "authorised_by": "RULING-8 (standing)",
-   "pinned_by": "InboxNotebookFilingTests.test_aFailedFlipLeavesEverythingAndTheRetryConverges; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused"
+   "pinned_by": "InboxNotebookFilingTests.test_aRetryAfterTheCopiesReusesTheGroupAndCopiesNothing; InboxNotebookFilingTests.test_aCopyFailingPartwayIsFinishedByTheRetryInOrder; InboxNotebookFilingTests.test_anEmptyNotebookLeftByAFailureIsReused; InboxNotebookFilingTests.test_keepAsPhotographsNeverAdoptsAGroupTheWriterMadeUnderAnotherTitle; InboxNotebookFilingTests.test_anEarlierNotebookOfTheSamePhotographsUnderAnotherDayIsNotAdopted"
   }
  },
  {

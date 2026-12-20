@@ -146,13 +146,13 @@ Two things deliberately live elsewhere:
 - **A new project-scoped seam is a new `extension ProjectStore` in its own peer file**, never a new top-level store class.
 - **A standalone sidecar store is a `@MainActor` struct over a bare `projectURL`** (`TrashStore`, `DesignProposalStore`, `PublicationSnapshotStore`), not a `ProjectStore` extension.
 - **No shared "current text" field on `DocumentStore`**: text lives on `Document` (`displayText`; `lastDiskEcho.bytes` for the echo guard). Look a document up through the registry's `document(for:)`.
-- **Test-only `wait*` helpers do not go in production code**: mark them `#if DEBUG` or move them to a test helper. `waitForStructuralVerbs` is production (`readManifest` uses it).
+- **Test-only `wait*` helpers stay out of production code** (`#if DEBUG` or a test helper); `waitForStructuralVerbs` is production (`readManifest` uses it).
 - **Apply an id prefix once, in the generator** (ADR 0008): `scene-scene-…` or `doc-doc-…` is a bug.
-- **Use `DebounceScheduler` for autosave-like behaviour**; for a different cadence add a configured instance, never ad-hoc debouncing.
+- **Use `DebounceScheduler` for autosave-like behaviour**; a different cadence is a configured instance, never ad-hoc debouncing.
 - **An existing Research note's or card's text is written through `saveResearchNote`** (`researchNoteDoorCallers`): path asked per save, one note's saves queued; `flushPendingSave` waits. Readers call `settleResearchNoteEdits` first; asset refs are rewritten before the manifest save, outside the verb's span. **A save finding the file gone while a verb is moving the note** (`withResearchItemsInFlight`) never writes it afresh or waits: a timer save stays pending, re-arming at the span's end, a flush keeps its text as a conflict backup, any other save is refused, said (`NoteLookup.beingMoved`). The card editor saves through `saveTypedResearchText`; writers and the typed mover touch nothing outside a research root (`ResearchTextRole`).
 - **Only the owner writes a `.maugham/` path** (the table above); the OpLog area's `.maugham/ops/` and checkpoints file are the exception.
 - **A new top-level `.maugham/` directory needs a reason**, and is a lowercase noun, plural for records.
-- **Read and write cloud-synced files through `NSFileCoordinator`** (`coordinatedMove`/`coordinatedWrite`): iCloud otherwise races you.
+- **Read and write cloud-synced files through `NSFileCoordinator`** (`coordinatedMove`/`coordinatedWrite`), or iCloud races you.
 - **Scan a directory without `.skipsHiddenFiles`**; skip dotfiles by name (`DotfileScan.isDotfile`): something outside Maugham hides `.maugham/` files (`TripwireGrepTests.test_noSkipsHiddenFilesInProductionScans`).
 - **`Task { [weak self] … guard let self … await … }` holds the owner across every await after the guard.** Bind `self` in a scope that ends before the suspension, take what the await needs as values, and end the pass when the store is gone.
 
@@ -358,8 +358,8 @@ Two things deliberately live elsewhere:
 ### The inbox
 - **Every inbox stream is read and written through `JSONLAppendStore<InboxEntry>` with `InboxStore.chainPolicy()`**, as the op log's tails are.
 - **`refresh` reads verified** (`loadVerifiedStrict()`); an unvouched run is set aside under `InboxManifest.chainDocId`. A broken chain is not an unreadable file.
-- **Every append is sealed on the spot** (`appendThrowing` then `appendSeal()`); a Mac with no key writes no seal.
-- **`identity` is injectable** (default `.author`); tests pass a software signer. `deviceId` names the row and manifest file; the chain is verified against the identity.
+- **Every append is sealed on the spot** (`appendSeal()`); a Mac with no key writes none, and a seal failing after landed rows is logged, not thrown.
+- **`identity` is injectable** (default `.author`; tests pass a software signer) and verifies the chain; `deviceId` names the row and manifest file.
 - **Bylines resolve once per `refresh`** off the trust table's verified registry. `InboxByline.swift` composes them; this Mac's captures and a chainless book get none.
 - **A byline names an admitted device by its label, a recorded but unadmitted one by its name plus *(not yet admitted)*, an unrecorded one by its four-character code.** A stranger's sealed rows are held and never become rows.
 - **`pendingByDevice`/`pendingDeviceNames` count held rows** from the verified read, emptied when the registry refuses; the Inbox's notice and People & Devices read both.
@@ -370,14 +370,12 @@ Two things deliberately live elsewhere:
 - **The three promote siblings (`promoteToResearch`, `promoteToPaletteCard`, `sendToCanvas`) run every fallible write BEFORE the throwing `.promoted` flip and retire the original AFTER it**, so a failed flip leaves the original in place and a retry finds it.
 - **A promoted original goes to the project Trash** (`trashPromotedAsset`, a `captureAsset` entry), never `removeItem`; a failure is logged, leaving a duplicate, not a loss.
 - **Empty text or untranscribed audio is `nothingToPromote`; audio is never retired.**
-- **`promote_inbox_entry`'s `palette_card_id`/`palette_subject` are mutually exclusive with `target_document_id`.**
 - **`promoteToPaletteCard` appends into an existing card** (`.text`/`.audio` as a `PaletteCard.SensoryNote`, untagged when `sense` is unknown; `.image` through `addImage(toPaletteCard:fileURL:)`).
-- **`sendToCanvas` asks `CanvasCapture.refuseUnlessWritable` first** (`CanvasStore.SidecarRefused`); with a canvas open the live model answers.
-- **`sendToCanvas` ingests, writes the canvas, flips, retires.**
+- **`sendToCanvas` asks `CanvasCapture.refuseUnlessWritable` first** (with a canvas open the live model answers), then ingests, writes the canvas, flips, retires.
 - **The retry converges**: the node id is `cap-<entryId>`, and the image arm asks `CanvasCapture.existingNode` before `ingestCanvasAsset`.
 - **No MCP path writes the inbox onto the canvas.**
 - **`InboxTranscriptionWorker` is poked on every inbox change**, audio or not.
-- **A page set is one row, grouped by Core's `InboxPageSet` alone.** `fileAsNotebook` asks RULING-65, makes or reuses the group, copies missing pages as `Page N`, flips all in one batch, retires the originals.
+- **A page set is one row (Core's `InboxPageSet`); taken-out pages never block, late photographs do.** `fileAsNotebook` asks RULING-65, adopts only this set's group (title, role, children `Page k` by bytes), copies the rest, flips in one batch, retires originals; `whileFiling` allows one act per set.
 - **Make Notebook / Not a Notebook are `makeNotebook(ids:)` / `setResearchGroupRole`**: one answer (`NotebookShape.of`) offers and acts; RULING-65 is asked once, first.
 
 ## Recipes

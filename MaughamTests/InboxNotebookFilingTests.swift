@@ -238,8 +238,31 @@ final class InboxNotebookFilingTests: XCTestCase {
                        "the reused group keeps its title, no (2)")
     }
 
-    /// Run twice: the second run finds the pages already filed and makes nothing.
-    func test_runningTheVerbTwiceMakesNothingTheSecondTime() async throws {
+    /// RULING-8 reuse, really exercised: the copies land and the flip fails,
+    /// then the retry adopts THAT group — the same group, the same page items
+    /// (nothing copied again), the same N files — and flips.
+    func test_aRetryAfterTheCopiesReusesTheGroupAndCopiesNothing() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        try sabotageAppends(url)
+        do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") } catch {}
+        let first = try XCTUnwrap(groups(store).first)
+        let pageIds = try XCTUnwrap(first.children).map(\.id)
+        XCTAssertEqual(pageIds.count, 3, "premise: every copy landed before the flip")
+
+        try healAppends(url)
+        let notebook = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+
+        XCTAssertEqual(notebook.id, first.id, "the earlier attempt's group was adopted")
+        XCTAssertEqual(notebook.children?.map(\.id), pageIds, "no page was copied again")
+        XCTAssertEqual(try filesIn(url, notebook), ["page-1.jpg", "page-2.jpg", "page-3.jpg"])
+        XCTAssertEqual(groups(store).count, 1)
+        XCTAssertTrue(inbox.entries.isEmpty)
+    }
+
+    /// A set already filed is stale: filing it again names the first page
+    /// that is no longer in the inbox and makes nothing.
+    func test_filingASetAlreadyFiledThrowsEntryNotFoundAndMakesNothing() async throws {
         let (url, store, inbox) = try await openProject()
         let set = try await seedSet(url, inbox)
         _ = try await inbox.fileAsNotebook(set, projectStore: store)
@@ -248,6 +271,155 @@ final class InboxNotebookFilingTests: XCTestCase {
         do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") }
         catch InboxStore.InboxError.entryNotFound {}
         XCTAssertEqual(store.manifest.research, before, "nothing was made")
+    }
+
+    /// F2: a second filing of one set starts while the first is between its
+    /// group and its copies (a double click; File as Notebook then Keep as
+    /// Photographs). It is refused quietly: one notebook, each page once, no
+    /// duplicate files, nothing left marked in flight. Disable experiment:
+    /// drop the in-flight guard and the group holds every page twice.
+    func test_twoFilingsOfOneSetAtOnceMakeOneNotebook() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        var second: Result<ResearchItem, Error>?
+        inbox.filingWillCopyForTesting = {
+            inbox.filingWillCopyForTesting = nil
+            do { second = .success(try await inbox.fileAsNotebook(set, projectStore: store)) }
+            catch { second = .failure(error) }
+        }
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store)
+
+        guard case .failure(InboxStore.InboxError.alreadyFiling)? = second else {
+            return XCTFail("the second filing is refused as already filing: \(String(describing: second))")
+        }
+        let all = TreeWalk.collect(in: store.manifest.research) { $0.type == .group }
+        XCTAssertEqual(all.map(\.id), [notebook.id], "one group")
+        let group = try XCTUnwrap(all.first)
+        XCTAssertEqual(group.children?.map(\.title), ["Page 1", "Page 2", "Page 3"])
+        XCTAssertEqual(try filesIn(url, group), ["page-1.jpg", "page-2.jpg", "page-3.jpg"])
+        XCTAssertTrue(inbox.entries.isEmpty)
+        XCTAssertTrue(inbox.filingBatchIds.isEmpty, "the flag is cleared")
+    }
+
+    /// While an act on a set is in flight its batch id is up, and every
+    /// other act on that set is refused with `alreadyFiling` (which the pane
+    /// does not alert on); the flag clears when the act fails as when it
+    /// succeeds.
+    func test_anActInFlightRefusesTheOthersAndItsFlagClearsOnFailure() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        struct Planted: Error {}
+
+        do {
+            try await inbox.whileFiling(set.batchId) {
+                XCTAssertEqual(inbox.filingBatchIds, ["B1"], "up while in flight")
+                do { _ = try await inbox.fileAsNotebook(set, projectStore: store, role: nil); XCTFail("refused") }
+                catch InboxStore.InboxError.alreadyFiling {}
+                do { try await inbox.separatePages(set); XCTFail("refused") }
+                catch InboxStore.InboxError.alreadyFiling {}
+                throw Planted()
+            }
+            XCTFail("the act's own failure is thrown")
+        } catch is Planted {}
+
+        XCTAssertTrue(inbox.filingBatchIds.isEmpty, "cleared on the failure path")
+        XCTAssertEqual(inbox.entries.count, 3, "nothing was filed or separated")
+        XCTAssertTrue(TreeWalk.collect(in: store.manifest.research) { $0.type == .group }.isEmpty)
+    }
+
+    /// F3: a plain group the writer made, of byte-identical photographs under
+    /// another title, is never adopted by Keep as Photographs — not even one
+    /// whose pages happen to be titled Page 1…N.
+    func test_keepAsPhotographsNeverAdoptsAGroupTheWriterMadeUnderAnotherTitle() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        let mine = try await store.addResearchGroup(parentId: nil, title: "Harbour", role: nil)
+        for (i, page) in set.pages.enumerated() {
+            _ = try await store.addResearchAsset(parentId: mine.id, fromURL: asset(url, page), title: "Page \(i + 1)")
+        }
+        let before = try XCTUnwrap(TreeWalk.find(id: mine.id, in: store.manifest.research))
+
+        let filed = try await inbox.fileAsNotebook(set, projectStore: store, role: nil)
+
+        XCTAssertNotEqual(filed.id, mine.id)
+        XCTAssertEqual(TreeWalk.find(id: mine.id, in: store.manifest.research), before, "the writer's group is untouched")
+        XCTAssertEqual(TreeWalk.find(id: filed.id, in: store.manifest.research)?.children?.count, 3)
+    }
+
+    /// F3: a group bearing the filing's own title is still not adopted when
+    /// its photographs are titled by the writer, not `Page k` for their place.
+    func test_aGroupUnderTheFilingTitleWhosePagesTheWriterNamedIsNotAdopted() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        let title = InboxStore.filingTitle(for: Self.sitting, role: nil)
+        let mine = try await store.addResearchGroup(parentId: nil, title: title, role: nil)
+        for (page, name) in zip(set.pages, ["Quay", "Nets", "Gulls"]) {
+            _ = try await store.addResearchAsset(parentId: mine.id, fromURL: asset(url, page), title: name)
+        }
+
+        let filed = try await inbox.fileAsNotebook(set, projectStore: store, role: nil)
+
+        XCTAssertNotEqual(filed.id, mine.id)
+        XCTAssertEqual(TreeWalk.find(id: mine.id, in: store.manifest.research)?.children?.map(\.title),
+                       ["Quay", "Nets", "Gulls"])
+    }
+
+    /// F3: a notebook from an earlier, smaller set of the same photographs,
+    /// filed under another day's title, is not this set's group.
+    func test_anEarlierNotebookOfTheSamePhotographsUnderAnotherDayIsNotAdopted() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        let earlier = try await store.addResearchGroup(
+            parentId: nil, title: InboxStore.filingTitle(for: Self.sitting.addingTimeInterval(-86_400), role: .notebook),
+            role: .notebook)
+        for (i, page) in set.pages.prefix(2).enumerated() {
+            _ = try await store.addResearchAsset(parentId: earlier.id, fromURL: asset(url, page), title: "Page \(i + 1)")
+        }
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store)
+
+        XCTAssertNotEqual(notebook.id, earlier.id)
+        XCTAssertEqual(TreeWalk.find(id: earlier.id, in: store.manifest.research)?.children?.count, 2,
+                       "the earlier notebook is untouched")
+        XCTAssertEqual(TreeWalk.find(id: notebook.id, in: store.manifest.research)?.children?.count, 3)
+    }
+
+    /// F4: the rows of the flip land and only the seal after them fails. That
+    /// is not a failed write: the filing proceeds as landed — the set leaves
+    /// the inbox, the originals are retired, success is returned — and the
+    /// next append seals. Disable experiment: let the seal's throw escape and
+    /// the filing reports a failure for a set it filed.
+    func test_aSealThatFailsAfterTheFlipLandedIsNotAFailedFiling() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        inbox.sealWillAppendForTesting = { throw CocoaError(.fileWriteUnknown) }
+
+        let notebook = try await inbox.fileAsNotebook(set, projectStore: store)
+
+        XCTAssertEqual(TreeWalk.find(id: notebook.id, in: store.manifest.research)?.children?.count, 3)
+        XCTAssertTrue(inbox.entries.isEmpty, "the flip landed")
+        for page in set.pages {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: asset(url, page).path), "the original was retired")
+        }
+    }
+
+    /// F4, the single-entry path: a promote whose flip landed unsealed reports
+    /// success too, so the writer never promotes it twice.
+    func test_aSinglePromoteWhoseSealFailsAfterTheFlipLandedSucceeds() async throws {
+        let (url, store, inbox) = try await openProject()
+        let name = "solo-01JABCDEFGHJKMNPQRSTVW.jpg"
+        try Data("solo".utf8).write(to: url.appendingPathComponent(".maugham/inbox/images/\(name)"))
+        try await JSONLAppendStore<InboxEntry>(
+            fileURL: url.appendingPathComponent(".maugham/inbox/inbox.seed-solo.jsonl")
+        ).append(InboxEntry(id: "solo", createdAt: Self.sitting, deviceId: "phone",
+                            kind: .image, sourceFilename: name))
+        await inbox.refresh()
+        inbox.sealWillAppendForTesting = { throw CocoaError(.fileWriteUnknown) }
+
+        _ = try await inbox.promoteToResearch(try XCTUnwrap(inbox.entries.first), projectStore: store)
+
+        XCTAssertTrue(inbox.entries.isEmpty, "the flip landed and was reported as landed")
     }
 
     /// A page taken out of the set never blocks it: the pages present are

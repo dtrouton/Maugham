@@ -34,6 +34,27 @@ final class InboxStore {
     /// are on this Mac. Recomputed on `refresh`, never per draw (tripwire 4).
     private(set) var rows: [InboxRow] = []
 
+    /// **The sets with an act in flight** (filing, Keep as Photographs,
+    /// Separate Pages, a set-wide Send, Promote or Trash), by batch id. The
+    /// row reads "Filing…" with its menu off while its id is here, and a
+    /// second act on the same set is refused (`whileFiling`), so a double
+    /// click can never copy a set's pages twice.
+    private(set) var filingBatchIds: Set<String> = []
+
+    /// Runs `body` with `batchId` marked in flight, cleared on every exit.
+    /// Throws `alreadyFiling` — quiet, the pane does not alert — when an act
+    /// on that set is already running.
+    func whileFiling<T>(_ batchId: String, _ body: () async throws -> T) async throws -> T {
+        guard filingBatchIds.insert(batchId).inserted else { throw InboxError.alreadyFiling(batchId) }
+        defer { filingBatchIds.remove(batchId) }
+        return try await body()
+    }
+
+    /// Test-only: thrown before the seal that follows a landed append.
+    @ObservationIgnored var sealWillAppendForTesting: (() throws -> Void)?
+    /// Test-only: awaited by `fileAsNotebook` between its group and its copies.
+    @ObservationIgnored var filingWillCopyForTesting: (@MainActor () async -> Void)?
+
     /// `.trashed` entries, newest first — backs the inbox Trash view, where a
     /// capture can be restored. Trash only flips status (the asset stays in
     /// `inbox/`), so `restore` is a clean status flip back to `.new`.
@@ -588,7 +609,17 @@ final class InboxStore {
         // status flip — so one signature each is a cost the writer never feels,
         // and it means no capture ever sits in the tail merely chained. A
         // device with no key writes no seal and reports nothing wrong.
-        try await store.appendSeal()
+        //
+        // **The rows have landed: a seal that fails now is not a failed
+        // write.** Throwing would tell the caller its flip failed when it
+        // did not, and a retry would file or promote again. It is logged; the
+        // next append's seal covers these rows (a seal signs the head).
+        do {
+            try sealWillAppendForTesting?()
+            try await store.appendSeal()
+        } catch {
+            inboxStoreLog.error("inbox rows landed but their seal failed; the next append seals them: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Replace an entry's transcript + transcription state (Whisper result, or a
@@ -677,6 +708,10 @@ final class InboxStore {
     /// `writtenAt` past the row it supersedes, so they win the merge), one
     /// seal; nothing leaves the inbox.
     func separatePages(_ set: InboxPageSet.PageSet) async throws {
+        try await whileFiling(set.batchId) { try await separate(set) }
+    }
+
+    private func separate(_ set: InboxPageSet.PageSet) async throws {
         var next: [InboxEntry] = []
         for page in set.pages {
             guard var row = currentEntry(id: page.id) else { throw InboxError.entryNotFound(page.id) }
@@ -734,9 +769,12 @@ final class InboxStore {
         case nothingToPromote(String)
         /// A set not whole or not all here, in the row's own sentence.
         case setNotReady(String)
+        /// Another act on this set is in flight (`whileFiling`); quiet.
+        case alreadyFiling(String)
         var errorDescription: String? {
             switch self {
             case .setNotReady(let reason): return reason
+            case .alreadyFiling: return "This set is already being filed."
             case .assetMissing(let n): return "Inbox asset file is missing: \(n)"
             case .entryNotFound(let id): return "Inbox entry not found or already resolved: \(id)"
             case .nothingToPromote:
@@ -841,13 +879,24 @@ final class InboxStore {
     /// every page in the inbox with its original in place.
     ///
     /// **RULING-8's convergence, with no recorded batch id**: a group at the
-    /// destination with this role whose every child is one of these pages by
-    /// bytes — or an empty one bearing this title — is the earlier attempt's
-    /// and is reused, and a page already in it is not copied again.
+    /// destination with this role and the filing's title (or `title (N)`),
+    /// empty or holding only this set's pages each as `Page k` for its place
+    /// (`pagesHeld`), is the earlier attempt's and is reused, and a page
+    /// already in it is not copied again. One act per set at a time
+    /// (`whileFiling`).
     @discardableResult
     func fileAsNotebook(
         _ set: InboxPageSet.PageSet, projectStore: ProjectStore,
         scope: ResearchScope = .shared, role: ResearchRole? = .notebook
+    ) async throws -> ResearchItem {
+        try await whileFiling(set.batchId) {
+            try await file(set, projectStore: projectStore, scope: scope, role: role)
+        }
+    }
+
+    private func file(
+        _ set: InboxPageSet.PageSet, projectStore: ProjectStore,
+        scope: ResearchScope, role: ResearchRole?
     ) async throws -> ResearchItem {
         let pages = try set.pages.map { page -> InboxEntry in
             guard let current = entries.first(where: { $0.id == page.id }) else {
@@ -872,14 +921,15 @@ final class InboxStore {
         let group = try await projectStore.findOrCreateResearchGroup(
             scope: scope, title: title, role: role
         ) { candidate in
-            guard candidate.role == role else { return false }
+            guard candidate.role == role, Self.isFilingTitle(candidate.title, of: title) else { return false }
             let children = candidate.children ?? []
-            guard !children.isEmpty else { return Self.isFilingTitle(candidate.title, of: title) }
-            return Self.pagesHeld(by: children, of: assets, projectStore: projectStore) != nil
+            return children.isEmpty
+                || Self.pagesHeld(by: children, of: assets, projectStore: projectStore) != nil
         }
         let held = Self.pagesHeld(
             by: TreeWalk.find(id: group.id, in: projectStore.manifest.research)?.children ?? [],
             of: assets, projectStore: projectStore) ?? [:]
+        if let hook = filingWillCopyForTesting { await hook() }
         for (index, asset) in assets.enumerated() where held[index] == nil {
             _ = try await projectStore.addResearchAsset(
                 parentId: group.id, fromURL: asset, title: "Page \(index + 1)")
@@ -891,22 +941,23 @@ final class InboxStore {
         return TreeWalk.find(id: group.id, in: projectStore.manifest.research) ?? group
     }
 
-    /// **The pages a group already holds**, by bytes: page index → the child
-    /// holding it. Nil when any child is not one of `pages` — then the group is
-    /// not an earlier attempt at this set. Two identical pages match two
-    /// children, never one twice.
+    /// **The pages a group already holds**: page index → the child holding
+    /// it. Nil when any child is not this set's page — titled `Page k` for the
+    /// place it would get AND holding that page's bytes — so a group is
+    /// adopted only as an earlier attempt at THIS set, never a group of the
+    /// same photographs the writer made or filed before.
     private static func pagesHeld(
         by children: [ResearchItem], of pages: [URL], projectStore: ProjectStore
     ) -> [Int: ResearchItem]? {
-        var free = Array(pages.indices)
         var held: [Int: ResearchItem] = [:]
         for child in children {
             guard child.type == .asset, let path = child.path,
+                  child.title.hasPrefix("Page "), let number = Int(child.title.dropFirst(5)),
+                  pages.indices.contains(number - 1), held[number - 1] == nil,
                   let url = try? projectStore.resolvedProjectPath(path),
-                  let at = free.firstIndex(where: {
-                      FileManager.default.contentsEqual(atPath: url.path, andPath: pages[$0].path)
-                  }) else { return nil }
-            held[free.remove(at: at)] = child
+                  FileManager.default.contentsEqual(atPath: url.path, andPath: pages[number - 1].path)
+            else { return nil }
+            held[number - 1] = child
         }
         return held
     }
@@ -928,7 +979,10 @@ final class InboxStore {
 
     /// `title`, or the de-duplicated `title (N)` the group maker gives a second.
     private static func isFilingTitle(_ candidate: String, of title: String) -> Bool {
-        candidate == title || (candidate.hasPrefix(title + " (") && candidate.hasSuffix(")"))
+        guard candidate != title else { return true }
+        guard candidate.hasPrefix(title + " ("), candidate.hasSuffix(")") else { return false }
+        let n = candidate.dropFirst(title.count + 2).dropLast()
+        return !n.isEmpty && n.allSatisfy(\.isNumber)
     }
 
     /// Promote a capture INTO an existing palette card (sibling of
