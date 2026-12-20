@@ -115,7 +115,7 @@ Every file in `Maugham/Compiler/` appears once.
 
 ### Two loops, two readers
 - **Every run names its kind**: a literal `.check`/`.round`, or the command's own (`request.kind`) in `CompilerRunModifier.swift` alone (`TripwireGrepTests.test_everyRunNamesItsKindLiterallyOrByItsCommand`).
-- **Two closures, two answer types**: `Environment.authorReader(docId)` → `AuthorReader`, `Environment.roundEditor(docId)` → `ActivePass?`, so asking the other loop's question does not type-check.
+- **Two closures, two answer types**: `Environment.authorReader(docId)` → `AuthorReader`, `Environment.roundEditor(docId)` → `ActivePass?`, so asking the other loop's question does not type-check. Never collapse them into one closure taking the kind.
 - **A check's reader is per project**: `ProjectManifest.authorReader(choice:statementText:)` takes the roster choice (`UIState.authorReaderChoice`) while its subject exists, else the coach while her seat is held, else a first reader, else nobody. *A reader is not a lane.*
 - **The first reader's description is read from her statement at the keystroke**, cached nowhere.
 - **A check files in no lane**: `beginRun` stamps `passId` only for a round, so a check mints no round number and is briefed on no prior round. Nobody (`nil`) signs "Claude".
@@ -150,7 +150,7 @@ Every file in `Maugham/Compiler/` appears once.
 - **A window closing gives its session back, never closes it**: `.onDisappear` calls `sessions.release(`, which hands the attachment to the newest other live window, else runs `ProjectSession.detachWindow` (`roster.detachAll()`); the last release detaches services BEFORE the `DocumentStore` closes.
 - **Idle death after ~10 min** (`idleTimeout`, 600 s; `idleDidExpire` refuses mid-turn). The per-turn budget is a SILENCE budget, `defaultSilenceTimeout` (180 s, reset by every line, thinking included), under `defaultRunTimeout` (1,200 s). A stall carries `CompilerRunFailure.Stall`, worded by `RoundNarrative.stallCopy`.
 - **Death mid-run fails that run once; the next keystroke starts fresh**: `finish`'s `.failed` arm leaves the marker and the intent hash where they were.
-- **Fresh Eyes (⌘⇧R) kills and replaces the session in one act** (`beginRun`'s `if freshEyes { retireSession() }`), BELOW the in-flight refusal, the generation check and the empty-delta guard, so a refused or empty press costs nothing.
+- **Fresh Eyes (⌘⇧R) kills and replaces the session in one act** (`beginRun`'s `if freshEyes { retireSession() }`), BELOW the in-flight refusal, the generation check and the empty-delta guard.
 - **Every teardown path must reach `shutdown()` explicitly.** `ClaudeCLISession.deinit` is nonisolated, and releasing a `Process` neither signals nor reaps its child: a released session is a live, billing `claude`.
 - **`AgentRoster` is the one list and the one order; a new service joins it.** `TranslatorEnvironmentTests.test_everyWindowEndingPathShutsEverySessionDown` checks every class holding a `CompilerRunner` or `ClaudeCLISession` is a member, both verbs reach each, and every ending path. The pipeline goes first on both verbs.
 - **The roster census is blind to a COLLECTION of runners** (an array, a pool, a map): its holder is not counted.
@@ -165,7 +165,7 @@ Every file in `Maugham/Compiler/` appears once.
 ### The delta, the stage and the process
 - **The delta marker is the CHECK's; a round neither reads nor moves it.** A round is built `since: nil`; the empty-delta arm advances the marker for a `.check` only (`test_anEmptyDeltaStillAdvancesTheMarker`, `test_anEmptyPieceMovesNoMarkerForARound`).
 - **`lastOpId` is `kind == .check ? (delta.newestOpId ?? marker) : marker`**: a round files the position it found, so a check's next delta begins where its own last run left it (`test_aCheckAfterARoundStillReadsWhatTheRoundDidNotConsume`).
-- **`ProcessSignals` is pure over `(ops, sequence, now)`**, no store or clock, so `beginRun` and Statistics' `ProjectPractice` cannot disagree.
+- **`ProcessSignals` is pure over `(ops, sequence, now)`**, no store or clock.
 - **A session is a run of manuscript ops** (filtered through `Deriver.appliesToManuscript`, never a local re-switch), split where `Op.session` changes or ops are at least `SessionTracker.idleThreshold` apart, the one constant shared with Statistics.
 - **The frontier is the latest `.typingBurst` mint still in `sequence`**, ties within one op by position (not change order). Churn counts `.typingBurst` OR `.claudeAccept` over the last `churnWindowSessions` sessions.
 - **The draft stage is derived, never set** (`DraftStage.derive(counts:signals:)`): `counts.new <= counts.revised` is `.revising`; no signals is `.drafting`; otherwise `.drafting` needs `sessionsSinceFrontierMoved == 0`, and no frontier reads `.revising`.
@@ -199,7 +199,7 @@ Every file in `Maugham/Compiler/` appears once.
 - **`setAsk` refuses over `askLimit` by answering `false`, not throwing**: nothing failed. The ask is outside `briefingHashInput` and stamped onto `Letter.asked`.
 
 ### Ingest, the sidecar and the mint
-- **Notes are anchored at ingest against the LIVE paragraph**, never echoed text, so exact-match staleness is right and a mid-run edit a non-case. The anchor is the FIRST resolving ref; `refs` are display-only.
+- **Notes are anchored at ingest against the LIVE paragraph**, never echoed text. The anchor is the FIRST resolving ref; `refs` are display-only.
 - **One section is one unit**: `parseAll` is `parseSection` folded over the turn. A bad note never fails a run (`DiagnosticIngestTests`).
 - **`SectionedOutcome.sidecarDiagnostics` keeps conformance strains only; `.mintable` is the other half**, built from the same accepted diagnostics, never re-parsed.
 - **The letter is asked LAST**, and is the one section of prose parts; each question that resolves a ref also mints a `.letterQuestion` diagnostic, reaching the queue as a `.query` and never the sidecar.
@@ -289,14 +289,15 @@ Every file in `Maugham/Compiler/` appears once.
 - **A paragraph EDITED mid-round rejects the batch**: `BriefedRound` hashes the RAW source, `IngestContext.briefedSourceHashes` (undefaulted) carries them to `midRunEdits`, checked BEFORE the pipeline.
 - **Words first; a rejected batch mints no queries** (queries have no fingerprint to dedupe).
 - **Queries mint through `Document.addAnnotation`, signed by the translator and language-tagged in `toolArgs`**; an anchorless one is a doc-scoped `.craftNote` with a `Translation query (<lang>) — ` prefix. The tag, not the kind, re-briefs and counts it.
-- **The translator identity is resolved before the briefing** (`ProjectStore.translatorRole(for:)`, find-or-create; read paths never mint a role), so the role frame and the signature name the same row.
+- **The translator identity is resolved before the briefing** (`ProjectStore.translatorRole(for:)`, find-or-create; read paths never mint a role).
 - **The translator has no run keys** (⌘R and ⌘⇧R are the compiler's) and starts on an edition head's Run alone.
 - **Translation runs only on the OPEN document** (`TranslationRunTarget.resolve`; `test_theBriefingAbandonIsClosedByTheOpenDocumentGate`). One round runs at a time across every language (`TranslationRunSession.busy`).
 - **A translator is named only through the cast sheet** (`EditionCastSheet.swift`; `EditionCastVerbs`): `translatorRole(for:)` + `renameProductionRole`.
 
 ### Scribe
-- **A fresh session per turn, never warm** (S7: no transcript kept); each page is read, then checked. One run at a time (`liveNotebookId`).
-- **`ScribeIngest.land` is the one ingest**, reached only from a parsed read. D7 (`mayReplace`): a section the writer edited is replaced only on `overwritingWritersEdits`, else `.keptWritersText`.
+- **A fresh session per turn, never warm** (S7: no transcript kept); each page is read, then checked (a blank read before it lands). One run at a time (`liveNotebookId`).
+- **`ScribeIngest.land` is the one ingest**, reached only from a parsed read. D7 (`standing`): a section that is not Scribe's is replaced only when it hashes to the writer's `consentedHash`.
+- **`Environment.refusal` is asked before each page's session**: a refusal ends the run, marking no page.
 - **The read gets no book names**: no list exists to give.
 
 ### The designer
@@ -314,7 +315,7 @@ Every file in `Maugham/Compiler/` appears once.
 - **A `stage` supersedes every pending proposal project-wide.** Everything under `.maugham/design/` is derived and deletable (`Maugham/Stores/AREA.md`).
 
 ### Cold calls, spot-checks and the pipeline
-- **A cold call is one fresh process per call** (`ColdCall`): no warm reader orchestrator, because warmth would cost blindness. One call at a time (`runInFlight`), no queue.
+- **A cold call is one fresh process per call** (`ColdCall`): no warm reader orchestrator. One call at a time (`runInFlight`), no queue.
 - **A blind briefing has no source field** (`ReaderBriefing.Inputs`, `GlossBriefing.Inputs`): the property is the type's. An untranslated paragraph reaches the reader as `gapMarker(_:)`, never source.
 - **Gloss reads its paragraph off the badge entries the pane holds, never the disk.** Ask the Collator narrows the pairs (`SpotCheck.narrow`) but keeps intent, brief, glossary and directives whole.
 - **Spot-checks are buttons, no shortcut bound, and mint nothing**; *Keep mine* / *Make it a rule* are separate verbs (`TripwireGrepTests.test_aSpotCheckMintsNothing`, so `SpotCheck.swift`'s prose never names a write door).

@@ -127,7 +127,7 @@ The notebook stays in research as the record. A piece made from it is linked to 
 
 - `ResearchRole` gains `notebook`. An older build keeps it losslessly as `.unknown`.
 - Filing a set: every page copied to the group, then the throwing status flip, then the originals retired (RULING-7). A retry converges per page (RULING-8): a page already in the group by content is not copied twice.
-- The transcription is a plain research note in the group, written through the note door as `.assistant`. Each page's text begins with a marker line, a wiki-link to its page item (`[[Page 3]]`), which is what keeps page and text aligned in plain text on disk, survives a rename (#24's propagation), and is the answer to "show the page" forever.
+- The transcription is a plain research note in the group, written through the note door as `.assistant`. Each page's text begins with a marker line, a wiki-link to its page item (`[[Page 3]]`), which is what keeps page and text aligned in plain text on disk and is the answer to "show the page" forever. #24's propagation covers manuscript documents only; renaming a page inside its notebook rewrites that page's marker line in that notebook's `Transcription` note (`ProjectStore.carryTranscriptionMarker`), when exactly one section names the old title and none the new. Where it cannot, the page's text reads as unrecorded and Read Again asks before replacing it. Two pages with one title stop Scribe on that notebook until one is renamed.
 - Review state (which pages are confirmed, against which content hash; open doubts with their regions; cross-out counts) is derived state under `.maugham/`, one record per notebook. Losing it costs the checkmarks, never the words.
 
 ### The reader (Compiler)

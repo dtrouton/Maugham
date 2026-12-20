@@ -266,9 +266,9 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **A verb that files into a statement says where** (`FiledUnder`, from the write's own `FiledDestination`); the line links to any Brief it names.
 - **A statement host asks `statementIsInTheCentre` before it mounts** (`Maugham/Stores/AREA.md`, the gate).
 - **`PulledUpView.centreShows` is the one rule against a second editor on what the centre shows.** Open in Centre MOVES every kind; a canvas card or region is read-only beside (`PulledUpViewTests`, `PulledUpTests`). Back's `PulledUpHistory` never answers `beside`.
-- **On the canvas, a selection made after the last pull-up covers it** (`RightColumnContent.canvasDetailsCover`, `PulledUpMemory.canvasSelectionIsNewer`); only `CanvasDetailsCover` and `PulledUpWatch` read `selection`; Show it clears it; Esc declines while covered.
+- **On the canvas, a selection made after the last pull-up covers it** (`RightColumnContent.canvasDetailsCover`, `PulledUpMemory.canvasSelectionIsNewer`); only `CanvasDetailsCover` and `PulledUpWatch` read `selection`; Show it clears it; Esc declines while covered. Other centres' details stand above, collapsed.
 - **A fold is `PieceFoldIndex`, built per `Key` in `.task`**; a region row holds its palette cards; a Collection script's Scenes lead (`PieceFoldIndexTests`). Pull-up rows tag `TreeRowTag.pullUp` per piece: a key landing selects, then settles (`TreeRowSettle`); a click is the button's (`BinderTreeSelectionTests`).
-- **The old Inspector's fields live in `PieceRowMenus` and the status line** (`PieceTargetMenu`, over the OPEN piece), each asking `TreeStructureVerbs` (`PieceRowMenusTests`, `PieceTargetMenuTests`, `BriefAppraisalTests`).
+- **The old Inspector's fields live in `PieceRowMenus` and the status line** (`PieceTargetMenu`, over the OPEN piece), each asking `TreeStructureVerbs`; Brief's foot shows the set ones, opening the row's sheets (`PieceRowMenusTests`, `PieceTargetMenuTests`, `BriefAppraisalTests`).
 - **The ⌘⌥ keys are declared in `MaughamApp` alone**, grouped by destination (`RightColumnAppraisalTests`); ⌘⌥L is To resolve on Questions, ⌘⌥K the reading edition's To resolve (`EditionWiring`); ⌘⌥I/⌘⌥N's field consumes `briefFocus`.
 - **To resolve and Brief lead with the faces' title** (`RightColumnSubjectLine`).
 
@@ -295,7 +295,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **Research is the book's or a piece's: every tree surface and the gate ask `ResearchHomes`**; a fold row tags `TreeRowTag.inFold`.
 - **New Group at a piece's root has no store API** (`ResearchScope` routes notes, tables, assets, links; *New Table* is `ResearchTree`'s, not offered on a view-only share).
 - **Make Notebook / Not a Notebook come from the selection alone** (`ResearchNotebookVerb.of`); `performNotebookVerb` asks read-through.
-- **Transcribe / Stop Reading / Read Again are `NotebookReading.offer`, pure over (notebook, record, run, toggle)**; `performNotebookReading` asks read-through; Read Again over an edit asks (`TreeAlert.confirmReadAgain`). A notebook's line is `NotebookReading.lines`, cached, never read in a body (tripwire 4).
+- **Transcribe / Stop Reading / Read Again are `NotebookReading.offer`, pure over (notebook, record, run, toggle)**; `performNotebookReading` and Replace ask read-through; Read Again over text Scribe did not write asks (`TreeAlert.confirmReadAgain`). Lines, records and `notebookOfPage` are cached at reload, never walked in a row's body (tripwire 4).
 - **A drop is classified by LOOKUP, never by an id's shape**, at every target (`TreeDropIntentTests.test_theGridCanTellALookupApartFromAGuessAtTheIdsShape`, `TripwireGrepTests.test_everyDropTargetInTheTreeReachesTheClassifier`).
 - **External drops route through `TreeDropIntent.classifyExternal`** to Add File's and paste's verbs.
 - **A drop target's hover asks its drop's own rules at `DropIntent.Position.of`** (`dropAnswers`, `TreeCanvasRowDrop.verdict`); its dashed look is no standing mark's (`TreeDropFeedbackTests`).
@@ -419,7 +419,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **A picture dropped into a scope with no statement leaves the empty draft showing until the pane is next opened there**; never bind the pane to close that gap.
 - **Visual language takes pictures; intent does not** (`StatementImageIngestTests.test_intentTakesNoPicturesAtAll`). The drop target is a well BESIDE the editor, never over it.
 - **A finished ingest names its destination** (`ProjectStore.appendToStatement` on the returned `Statement`); it never reads view state.
-- **A ruling is written FIRST, then the annotation op**, so a refusal cannot settle a note whose decision was lost (`QueryRuling`, `FirstReaderRuling`, `QueueLedgerVerbs`).
+- **A ruling is written FIRST, then the annotation op** (`QueryRuling`, `FirstReaderRuling`, `QueueLedgerVerbs`).
 - **`RulingDestination` is the one decision the row, sheet and commit all ask**.
 - **The second stet searches the whole project's UNFILTERED list** (`Document.annotations()` defaults to open); Escape on its dialog abandons.
 - **`FirstReaderRuling` is the only file that names `.firstReader` to `RulingPerformer`**: `TripwireGrepTests.test_theFirstReadersStatementIsWrittenFromOneFile`.
@@ -442,7 +442,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **An unreadable catalog is never presented as empty**: its own notice names the file (RULING-7). The notice banner takes no hits.
 - **`PublishPreviewResolver.readablePDFs` is both the picker's rows and the drawn book**; the pick is never persisted.
 - **`PublishPreviewModifier` is the resolution's only writer.**
-- **A proposal is a VALUE read once**, cleared on any change of `open` *before* `PublishPreviewModifier`'s edition guard, so leaving the edition clears it.
+- **A proposal is a VALUE read once**, cleared on any change of `open` *before* `PublishPreviewModifier`'s edition guard.
 - **An edition's rows call the round report's and the gate's verbs**; round verbs rewrite the stored record (`TranslationRoundStore.mutate`) and announce it; filing settles.
 - **Name, Add Language and Rename are asks of one sheet** (`EditionCastVerbs`; the cast on its edition's Brief, asked of that brief's posture); a language the book has says so and stops.
 - **A run's gate reads the pipeline first** (`TranslationRunSession.read`).
@@ -499,7 +499,7 @@ Checks: `CentreRouteTests`, `ProjectAltitudeCentreTests` (host lifetimes), `Regi
 1. `Maugham/Models/PulledUp.swift` — the case and its coding; `PullUpRequest` and an item in `Maugham/MaughamApp.swift` (through `MaughamEvent`) if a key pulls it up; `PieceFoldEntry.pulledUp` if a fold row does.
 2. `Maugham/Views/PulledUpView.swift` — its `Face` and arm, and `centreShows` for what the centre may already hold. Read-only unless an editor beside is safe (tripwires 26–28); read-through and posture apply.
 3. For the centre's own details instead: a `CentreDetails` case and its answer in `RightColumnContent.centreDetails`, from `open` alone, and its arm in `centreDetailsView`.
-4. `MaughamTests/TestSupport/RightColumnFixture.swift` — its kind in `kind(of:)` and `arms`, so the width and height censuses walk it.
+4. `MaughamTests/TestSupport/RightColumnFixture.swift` — its kind in `kind(of:)` and `arms`.
 
 Checks: `PulledUpTests`, `PulledUpViewTests`, `RightColumnMountingTests`, `RightColumnContentTests`.
 
