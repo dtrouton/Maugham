@@ -10,6 +10,13 @@ notebook pages (image research items). The deliverable is a transcription
 the writer can trust without re-checking the photos: complete, verbatim,
 honestly marked where the ink defeats you.
 
+**A notebook is where pages live**: a research group (titled like
+`Notebook, 20 December 2026`) holding one sitting's page photographs in
+order, `Page 1` … `Page N`. The writer makes one by filing a set of scanned
+pages from the Inbox, or with Make Notebook on photographs already in
+research. Read its pages in the group's order. Loose photographs are
+transcribed the same way.
+
 ## What matters, in order
 
 1. **Nothing silently dropped.** Every handwritten line ends up either
@@ -28,8 +35,11 @@ honestly marked where the ink defeats you.
 - Transcriptions are research notes — never manuscript text. Create the
   note with `add_note`, then put it where the source images are, because
   where a note is, is whose it is:
-  - If the images are in a group, pass that group as `parent_group_id`,
-    and the note is whoever's the group is.
+  - For a notebook, the transcription goes in the notebook: pass the
+    notebook group as `parent_group_id`. One note for the notebook, its
+    pages in order.
+  - If the images are in another group, pass that group as
+    `parent_group_id`, and the note is whoever's the group is.
   - Otherwise, in a Collection, move it into the piece's research with
     `move_research_item` (`research_ids: [<note id>]`,
     `target_document_id: <piece id>`).
@@ -41,6 +51,10 @@ honestly marked where the ink defeats you.
   repeating work.
 - Consecutive pages usually continue mid-sentence. If a page doesn't
   follow from the previous one, say so rather than smoothing it over.
+- Crossed-out writing is left out: the writer struck it. Leaving it out is
+  not dropping it silently — count the crossed-out passages and state the
+  count at the head of the note (*3 crossed-out passages left out*), page
+  by page where there are several pages.
 
 ## Tools
 

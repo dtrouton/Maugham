@@ -103,6 +103,25 @@ A capture can also go **straight to the planning canvas** instead — drag it on
 
 Promoted for a chapter, a capture becomes that chapter's note and shows in its fold. **Link Research…**, in a chapter's row menu, is the keyboard's way to do what a drag onto its row does: a searchable list with a toggle per note. A note you turn on becomes that chapter's.
 
+#### Handwritten pages
+
+On the phone, **Capture → Scan Pages** opens the camera's document scanner (on phones that have it). Scan as many pages as you wrote, then check them before saving: drag to reorder, remove a page and retake it with **Scan More**. **Save** sends them as one set. **Photo** does the same for pictures you already took: choose several photos of notebook pages from your library and they go as one set, in the order they were taken.
+
+On the Mac a set is **one row** in the Inbox, **Pages · 4**, with the first pages' pictures beside it. While some photographs are still coming down from iCloud it says so — *3 of 4 arrived* — and filing waits until every page is here (hover the greyed item for the reason). Right-click the row:
+
+- **File as Notebook** — the pages become a notebook in the book's research.
+- **File as Notebook for…** — a notebook that is one chapter's, chosen from a list.
+- **Keep as Photographs** — an ordinary group, *Photographs, 20 December 2026*, holding the pages.
+- **Send to Canvas** and **Promote to Palette Card…** act on every page, in order; **Trash** trashes the whole set.
+
+#### Notebooks
+
+A **notebook** is a research group holding one sitting's pages: titled by the day the pages were captured (*Notebook, 20 December 2026*), with the photographs inside as **Page 1**, **Page 2** and on, in order. It shows a book glyph in the binder; otherwise it is a group like any other — rename it, move it, link it to a chapter, delete it.
+
+Photographs already in your research can become one. Select two or more photographs that sit in the same place, or right-click a group that holds only photographs, and choose **Make Notebook**: the selection becomes a new notebook where the first of them stood, or the group becomes a notebook in place. A photograph still named after its file is renamed **Page N** by its place; one you named keeps your name. **Not a Notebook** turns a notebook back into a plain group and changes nothing else.
+
+To have Claude transcribe a notebook, ask it to: its transcription goes into the notebook as a note, with crossed-out writing left out and counted at the top. See [Claude Desktop](claude-desktop.md).
+
 ### Trash & undo
 
 Deleting an item moves it to the project's `.trash/` folder (project-local, syncs with iCloud), and it shows under **Trash** at the foot of the binder, where right-click → **Restore** puts it back. ⌘⌥Z restores the most-recent deletion in place — the whole of it, whether that gesture deleted one row or fifty, or it tells you why it can't. Entries older than 30 days are cleared automatically when the project opens.

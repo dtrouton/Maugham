@@ -1,6 +1,6 @@
 # Stores — area guide
 
-The persistence and coordination layer: the project session that owns an open project's stores; `ProjectStore` and `DocumentStore`; the inbox and its transcription; the small stores; and the `.maugham/` layout. The one rule from CLAUDE.md: **move or delete user content only through `DocumentStore`'s typed mover (tripwire 14).** The area carries tripwires 14, 17, 19, 20, 21, 22, 24, 35, 38, 40, 41, 46, 49, 50, 51, 52, 53 and 58. Why and history: `docs/history/stores.md`.
+The persistence and coordination layer: the project session; `ProjectStore` and `DocumentStore`; the inbox and its transcription; the small stores; and the `.maugham/` layout. The one rule from CLAUDE.md: **move or delete user content only through `DocumentStore`'s typed mover (tripwire 14).** The area carries tripwires 14, 17, 19, 20, 21, 22, 24, 35, 38, 40, 41, 46, 49, 50, 51, 52, 53 and 58. Why and history: `docs/history/stores.md`.
 
 ## Map
 
@@ -10,7 +10,7 @@ Every file in `Maugham/Stores/` appears once.
 - `ProjectSession.swift` — a project's stores and `claude` services, owned outside views: `open(url:)`, `attachWindow`/`detachWindow`, `close()`; the sole assigner of the store's live canvas model (`CanvasLiveSeamTests`).
 - `ProjectSessionRegistry.swift` — one `ProjectSession` per project, borrowed by every window (`acquire(_:as:)`, `release`, `shutdownAll()`; `quitClosers()`: ⌘Q waits, `QuitCoordinator`).
 - `ProjectStore.swift` — the façade's core types (`ProjectStoreError`, `StructureItemKind`), the `ProjectStore` class, `load`, word counts, `derivedCache`.
-- `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks (`presenterDidChangeSubitem`), the `Document` registry, manifest IO and adoption hand-off, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry (never hands back a closing or closed host), `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
+- `DocumentStore.swift` — the project-folder coordinator: the `NSFilePresenter` callbacks, the `Document` registry, manifest IO and adoption hand-off, sessions and UI state, the typed mover (`relocate(plan:)`, `relocateUserContent`, `trash`), `coordinatedMove`/`coordinatedWrite`, `performFileSave(path:text:expecting:)`, `openResearchTable`'s registry, `admit`, `invalidateTrust`, `reReadAfterExternalChange`. Tripwires 14, 40, 49, 50.
 - `DocumentStore+Registry.swift` — `revoke(person:)`, `retire(device:)`, `claim(adopting:)`, `forgetPersonKey(person:)`, `settle`, `heldLines()`/`heldLinesByDevice()`, `highestOpIdApplied(fromPerson:)`, the silent-admission queue. Tripwires 41, 53.
 - `DocumentStore+ClosedHeldLines.swift` — held lines in documents nobody has open (`closedProvenance`, `sweepClosedProvenance`).
 - `DocumentStore+Figures.swift`, `DocumentStore+CellTranslations.swift` — figures in a window: `openFigure`, the presenter's figure pass, `renderFigures` over `assembledFigures()`, `pinSources(for:)`, the figure cache's trust drop, a table's cell translations; `withFigureHost` lends a host for one act, closed when the last loan ends unless kept.
@@ -78,7 +78,7 @@ Every file in `Maugham/Stores/` appears once.
 - `ICloudShareMetadataReader.swift` — Mac alias for Core's `FileURLShareMetadataReader`.
 
 ### The inbox
-- `InboxStore.swift` — the capture inbox (`.maugham/inbox/`): verified chained read, sealed appends, bylines, held-row counts, promote/send verbs, photo `thumbnailSource`; counted caller of `createResearchNote(` (`TripwireGrepTests.test_filingAResearchNoteHasAKnownSetOfCallers`). Tripwires 17, 24.
+- `InboxStore.swift` — the capture inbox (`.maugham/inbox/`): verified chained read, sealed appends, bylines, held-row counts, promote/send verbs, page-set rows (`InboxPagesRow`) and `fileAsNotebook`, photo `thumbnailSource`; counted caller of `createResearchNote(` (`TripwireGrepTests.test_filingAResearchNoteHasAKnownSetOfCallers`). Tripwires 17, 24.
 - `InboxTranscriptionWorker.swift` — serial worker running an injected `Transcriber`; `WhisperKitTranscriber.swift` is production (Apple Silicon only).
 
 ### The `.maugham/` layout
@@ -167,9 +167,8 @@ Two things deliberately live elsewhere:
 
 - **User content means** a manuscript `.md`/`.fountain`, a Collection piece folder, or a research note or folder.
 - **Each entry point closes, unregisters and flushes before any file call** (`closeFlushAndUnregister`: every open `Document` at an affected path, plus `flushPendingSave()` for the research-note debounce), so no caller forgets either half.
-- **A bespoke move commits step by step, so choose every destination first.**
 - **A note and its `<slug>_assets/` dedup jointly through the one helper, `researchDedupedNotePair`**: the stem must be free for the note AND for `<stem>_assets` (an orphaned assets folder makes a leaf-only dedup collide). Never write a second copy.
-- **`moveResearchItems` builds ONE `RenamePlan` for the whole batch** (files, group folders with descendant path rewrites, each note's `<slug>_assets/`) and calls `relocate(plan:)` once. Validation (unknown ids, cycles, role-guarded cross-scope moves) runs before any file call and fails the batch. `.link` items move in the manifest only.
+- **`moveResearchItems` builds ONE `RenamePlan` for the whole batch** (files, group folders with descendant path rewrites, each note's `<slug>_assets/`) and calls `relocate(plan:)` once. Validation (unknown ids, cycles, cross-scope moves of a `hasAFixedHome` role) runs before any file call and fails the batch. `.link` items move in the manifest only.
 - **`deleteResearchItems(ids:)` is one validation pass, one `trashResearchItemCore` per id, one manifest save.** A `.link`, or a row whose file is gone (no-such-file only), takes `TrashStore.recordManifestOnlyTrash` (a meta.json, no file), so a pathless item never reaches the file mover. A failure partway saves what landed, arms ⌘⌥Z and throws `deletedInPart`. An item another verb is moving is refused (`researchItemIsInFlightElsewhere`).
 - **A new mover of user content routes through one of the three entry points.** Raw moves need an `// internal-move:` marker and are allowed only for: `promotePieceToProject`'s staging moves; their inverse in `rollbackPromotionStaging`; the no-`DocumentStore` fallback branches (unit tests, and `ProjectStore.load`). A raw `removeItem` says `// raw-delete: <why>`.
 - **A promotion closes only what it moves**: `withdrawForPromotion` closes the piece's `Document` and holds its path; every manuscript load passes `DocumentStore.loadManuscript`, which refuses a held path (`ManuscriptBeingPromoted`, census). One promotion at a time; the presenter stays; the rollback stays raw.
@@ -354,30 +353,32 @@ Two things deliberately live elsewhere:
 - **Every piece a creation site makes records `StructureItem.startedBy`** from `ProjectStore.thisMacAsAStarter` (`addStructureItem`, `duplicateStructureItem`, `addLoosePiece`, `addProjectReference`, the `ProjectFactory` seeds); a group records nothing (`TripwireGrepTests.test_everyStructureItemAProductionFileConstructsRecordsItsStarter`).
 - **A promotion brings the book's figures** (`figureCarryPlan`, read before the piece closes): the piece's own move; what its text or carried formulas name is copied, as is its own figure anything staying reads. Its Research's sidecars (groups' children too) are staged, each move recorded on landing; streams are re-created by this Mac's author in staging; `figures:` re-points. After the replace the moved leave through `removeFigure` (else `.notRemoved`). It refuses up front for its own unknown kind, a staying figure parked in its Research, or a moved one parked outside it.
 - **`writePromotedManifest` carries the piece's own starter; rename, move, tidy and Trash restore carry the stored item.**
-- **A Duplicate mints its openings at creation** (`mintOpenings(of:)`: `Document.load` as `.author`, `performAutosave`, close); reference pieces are skipped and a refused load is logged.
+- **A Duplicate mints its openings at creation** (`mintOpenings(of:)`: `Document.load` as `.author`, `performAutosave`, close); reference pieces are skipped, a refused load logged.
 
 ### The inbox
-- **Every inbox stream is read and written through `JSONLAppendStore<InboxEntry>` with `InboxStore.chainPolicy()`**, the same implementation as the op log's tails.
-- **`refresh` reads verified** (`loadVerifiedStrict()`); an unvouched run is set aside under `InboxManifest.chainDocId` (`"inbox"`). A broken chain is not an unreadable file.
+- **Every inbox stream is read and written through `JSONLAppendStore<InboxEntry>` with `InboxStore.chainPolicy()`**, as the op log's tails are.
+- **`refresh` reads verified** (`loadVerifiedStrict()`); an unvouched run is set aside under `InboxManifest.chainDocId`. A broken chain is not an unreadable file.
 - **Every append is sealed on the spot** (`appendThrowing` then `appendSeal()`); a Mac with no key writes no seal.
-- **`identity` is injectable** (`InboxStore(projectURL:deviceId:identity:…)`, default `.author`); tests pass a software signer. `deviceId` names the row and the manifest file; the identity is what the chain is verified against.
-- **Bylines resolve once per `refresh`** off the same verified registry as the trust table (`TrustResolution.resolveVerified`). `Maugham/Views/InboxByline.swift` composes them; this Mac's captures and a book with no chain get none.
+- **`identity` is injectable** (default `.author`); tests pass a software signer. `deviceId` names the row and manifest file; the chain is verified against the identity.
+- **Bylines resolve once per `refresh`** off the trust table's verified registry. `InboxByline.swift` composes them; this Mac's captures and a chainless book get none.
 - **A byline names an admitted device by its label, a recorded but unadmitted one by its name plus *(not yet admitted)*, an unrecorded one by its four-character code.** A stranger's sealed rows are held and never become rows.
-- **`pendingByDevice`/`pendingDeviceNames` count held rows** from the verified read, emptied when the registry refuses. `InboxPane.pendingNotice(counts:names:)` and People & Devices read the same two.
+- **`pendingByDevice`/`pendingDeviceNames` count held rows** from the verified read, emptied when the registry refuses; the Inbox's notice and People & Devices read both.
 - **Inbox `writtenAt` is monotonic** (tripwire 17's clock-skew rule), stamped on every append.
 - **Asset subdirectories come from `InboxConvention`**.
 - **MCP may read and promote the inbox; it never adds or trashes.**
 - **Read `register/reconciliation/Inbox.{claims,filings}.json` before changing inbox behaviour.**
-- **The three promote siblings (`promoteToResearch`, `promoteToPaletteCard`, `sendToCanvas`) run every fallible write BEFORE the throwing `.promoted` flip and retire the original AFTER it**, so a failed flip leaves the original in place and a retry finds it (never a stuck `.new` with `assetMissing`).
-- **A promoted original goes to the project Trash** (`trashPromotedAsset` → `ProjectStore.trashCaptureAsset`, a `captureAsset` entry), never `removeItem`; a failure there is logged, leaving a duplicate rather than a loss.
-- **An empty text or untranscribed audio is `nothingToPromote`. An audio recording is never retired.**
+- **The three promote siblings (`promoteToResearch`, `promoteToPaletteCard`, `sendToCanvas`) run every fallible write BEFORE the throwing `.promoted` flip and retire the original AFTER it**, so a failed flip leaves the original in place and a retry finds it.
+- **A promoted original goes to the project Trash** (`trashPromotedAsset`, a `captureAsset` entry), never `removeItem`; a failure is logged, leaving a duplicate, not a loss.
+- **Empty text or untranscribed audio is `nothingToPromote`; audio is never retired.**
 - **`promote_inbox_entry`'s `palette_card_id`/`palette_subject` are mutually exclusive with `target_document_id`.**
 - **`promoteToPaletteCard` appends into an existing card** (`.text`/`.audio` as a `PaletteCard.SensoryNote`, untagged when `sense` is unknown; `.image` through `addImage(toPaletteCard:fileURL:)`).
-- **`sendToCanvas` asks `CanvasCapture.refuseUnlessWritable` first**, before the copy and the flip (`CanvasStore.SidecarRefused`); with a canvas open the live model answers.
-- **`sendToCanvas` ingests, writes the canvas, flips, then retires.**
-- **The retry converges**: the node id is `cap-<entryId>`, and the image arm asks `CanvasCapture.existingNode` (via `CanvasClaudeWrite.liveModel`) before `ingestCanvasAsset`.
+- **`sendToCanvas` asks `CanvasCapture.refuseUnlessWritable` first** (`CanvasStore.SidecarRefused`); with a canvas open the live model answers.
+- **`sendToCanvas` ingests, writes the canvas, flips, retires.**
+- **The retry converges**: the node id is `cap-<entryId>`, and the image arm asks `CanvasCapture.existingNode` before `ingestCanvasAsset`.
 - **No MCP path writes the inbox onto the canvas.**
 - **`InboxTranscriptionWorker` is poked on every inbox change**, audio or not.
+- **A page set is one row, grouped by Core's `InboxPageSet` alone.** `fileAsNotebook` asks RULING-65, makes or reuses the group, copies missing pages as `Page N`, flips all in one batch, retires the originals.
+- **Make Notebook / Not a Notebook are `makeNotebook(ids:)` / `setResearchGroupRole`**: one answer (`NotebookShape.of`) offers and acts; RULING-65 is asked once, first.
 
 ## Recipes
 

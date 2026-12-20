@@ -9,7 +9,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 ### The window family
 - `ProjectWindow.swift` — root view: `body`, the window's `@State`, the pure static decisions (`showsStatusFooter`, `publishCentre`, `inspectorRoute`, `canvasCollapse`), `binderColumn`, `detailColumn`, four modifiers: `TopChromeModifier`, `PaletteWallModifier`, `SessionAndNavigationModifier`, `CollectionPieceModifier`.
 - `CentreRoute.swift` — `CentreRoute`, `CentreCover`, `ProjectWindow.centreRoute(…)`: centre as one value (tripwires 6, 27, 30); `CentreItem.swift`, `CentreItemCover.swift`: a statement or History as cover; `CentreKeys.swift`, keys under covers.
-- `CentreColumn.swift` — the centre column: one `switch` over `centreRoute`, the canvas's one mount, `manuscriptEditor` (`EditorHost`, Book's view, one cover), `statusBoard` (the board's one mount) and open-notes counts, the Inbox (tripwires 2, 6, 30).
+- `CentreColumn.swift` — the centre column: one `switch` over `centreRoute`, the canvas's one mount, `manuscriptEditor` (`EditorHost`, Book's view, one cover), `statusBoard` and open-notes counts, the Inbox (tripwires 2, 6, 30).
 - `RightColumn.swift` — resize handle, one arm's control, hidden arm; `RightColumnToggle.swift`, its button; `RightColumnControl.swift`, three positions (`ProposalExactWidth.swift` row); `RightColumnContent.swift`, their content; `PulledUpView.swift`, the pulled-up (`PulledUpRegionView.swift`, a region; `PulledUpHistory.swift`, Back); `PulledUpEscape.swift`, its Esc; `RightColumnSubjectLine.swift`, faces' title; `BriefFocus.swift`, ⌘⌥I/⌘⌥N's field, Going for's height.
 - `PaletteWallState.swift` — the wall's window state, its fold and its Close. Open is the subject's `open == .palette`.
 - `Maugham/Views/Publish/PublishCentreModel.swift` — an edition's centre and its compile; each rule a named method.
@@ -66,7 +66,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `BinderTreeDrops.swift` — performs what `TreeDropIntent` decided (the `route…Drop` family).
 - `DropIntent.swift` — top/middle/bottom drop position → structural action.
 - `DropClassification.swift` — one dropped `NSItemProvider`: file URL over image data; `ProviderDropRoute.swift`, a whole drop by type.
-- `ResearchTree.swift` — the recursive research node (`ResearchTreeNode`, `ResearchTreeActions`, `ResearchSelectionSync`).
+- `ResearchTree.swift` — the recursive research node (`ResearchTreeNode`, `ResearchTreeActions`, `ResearchSelectionSync`, `ResearchNotebookVerb`).
 - `ResearchPasteImporter.swift` — ⌘V into research (`TreePasteRouting`).
 - `ResearchLinkPickerSheet.swift` — "Link Research…" on a document row.
 - `AddResearchLinkSheet.swift` — the Add Link sheet.
@@ -110,7 +110,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `PieceRowMenus.swift` — a piece row's Tags…, Add Link…, Target…, Publishing… (a sheet each), History; `PieceLinkSearch.swift`, `InspectorTagsField.swift` (with `FlowLayout`) serve its sheets, `InspectorCitationSection.swift` the research panel.
 - `PassLadder.swift` — the per-piece pass ladder; `offersRulings`.
 - `TaskRow.swift` — one to-do's row, drawn in To resolve.
-- `InboxPane.swift` — phone captures triage; `InboxByline.swift` — who a capture is from.
+- `InboxPane.swift` — phone captures triage, page-set rows; `InboxByline.swift` — who a capture is from.
 - `RowThumbnails.swift` — the row-thumbnail cache (tree, Inbox) and `RowThumbnail`.
 - `AdaptiveFilterRow.swift` — the filter row that degrades labels to icons.
 
@@ -210,7 +210,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 ### Tripwires this area carries
 - **No SwiftUI ↔ AppKit two-way sync guarded by flags** (tripwire 2): `.onChange` fires after the flag clears. Every `@State` a column writes arrives as a `Binding`; a copy drifts. Prose only (`Maugham/Editor/AREA.md`).
 - **No heavy work inside a synchronous SwiftUI binding setter** (tripwire 3): `EditorIntegrationHarnessTests`.
-- **No uncached per-row computation in list rows or on a body path** (tripwire 4): panes take values; hosts do store, disk and walk work in `.task`. Prose only; `ReviewBoardPaneTests.test_theSourceReadsNoStoreAtAll` guards a named pane.
+- **No uncached per-row computation in list rows or on a body path** (tripwire 4): panes take values; hosts do store, disk and walk work in `.task`; `ReviewBoardPaneTests.test_theSourceReadsNoStoreAtAll` guards a named pane.
 - **No `NSPopover` for editor autocomplete** (tripwire 5): `TripwireGrepTests.test_noPopoverInEditorAutocomplete`.
 - **No parallel observable state on `EditorHost`; one `Binding` writes `displayText` exactly once** (tripwire 6): `EditorIntegrationHarnessTests`.
 - **No second caller of `EditorSurface.applyExternalText`** (tripwire 7): `TripwireGrepTests.test_applyExternalTextHasExactlyOneProductionCallSite`.
@@ -288,13 +288,14 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **Mounting the sections takes both halves** (rows inside the `List`, presentations outside via `.binderTreeSections(…)`): `TripwireGrepTests.test_everyBinderTreeMountsBothHalvesOfTheSections`.
 - **Every tree sheet mounts from `BinderTreeSectionsPresentations` or `TreeWindowWiring`, never from a row**; a row only sets state.
 - **Every row acts through the one `BinderTreeVerbs` value**; `perform` surfaces a store failure, never `try?`.
-- **`create` selects what it makes and defers the rename until the manifest shows the new row** (`pendingRenameId`).
+- **`create` selects what it makes, deferring the rename until the manifest shows it** (`pendingRenameId`).
 - **`reveal` only ever OPENS, and asks `ResearchHomes`, never existence or a path prefix**.
 - **Arrival is visible** (`consumingTreeScrollRequests`, both triggers): `TripwireGrepTests.test_everyBinderTreeHostConsumesTheScrollRequest`.
 - **Research is the book's or a piece's: every tree surface and the gate ask `ResearchHomes`**; a fold row tags `TreeRowTag.inFold`.
 - **New Group at a piece's root has no store API** (`ResearchScope` routes notes, tables, assets, links; *New Table* is `ResearchTree`'s, not offered on a view-only share).
+- **Make Notebook / Not a Notebook come from the selection alone** (`ResearchNotebookVerb.of`); `performNotebookVerb` asks read-through.
 - **A drop is classified by LOOKUP, never by an id's shape**, at every target (`TreeDropIntentTests.test_theGridCanTellALookupApartFromAGuessAtTheIdsShape`, `TripwireGrepTests.test_everyDropTargetInTheTreeReachesTheClassifier`).
-- **External drops route through `TreeDropIntent.classifyExternal`** to the same creation verbs as Add File and paste.
+- **External drops route through `TreeDropIntent.classifyExternal`** to Add File's and paste's verbs.
 - **A drop target's hover asks its drop's own rules at `DropIntent.Position.of`** (`dropAnswers`, `TreeCanvasRowDrop.verdict`); its dashed look is no standing mark's (`TreeDropFeedbackTests`).
 - **Every drop closure returns `Bool` to its `.dropDestination`**: `TripwireGrepTests.test_everyDropDestinationInTheResearchSurfacesDeclaresItsBool`.
 - **`TreeSectionDerivation` takes manifest values only** (`TreeSectionDerivationTests`).
@@ -334,7 +335,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **The window's one `.sheet(item:onDismiss:)` fires one callback for every sheet**, so `FirstReaderHandoff` acts only when Project Settings closed, and every presentation clears a standing request.
 - **Show one sheet per stranger, sequentially, with `queue` and `presented` held apart**: swapping a presented `sheet(item:)` to another item in one pass drops the second sheet; the next goes up from `onDismiss`.
 - **A context-menu verb is also drawn as a visible control**. Verb wiring inside a `Menu` is censused from source, never pressed.
-- **New Project's kind is a menu, and a Report asks its shape beneath it**, worded by `ProjectKindName`. **Project Settings' Report section is the pure `ReportSettingsModel`**, written only through `ProjectStore.setProfile`/`setSwitch`: absent for a screenplay, disabled with the reason for a Collection or a newer build's profile.
+- **New Project's kind is a menu; a Report asks its shape beneath it** (`ProjectKindName`). **Project Settings' Report section is the pure `ReportSettingsModel`**, written only through `ProjectStore.setProfile`/`setSwitch`: absent for a screenplay, disabled with the reason for a Collection or a newer build's profile.
 
 ### Posture surfaces
 - **Hide, don't disable**: a verb the posture forbids is not drawn. The editor stays and refuses mutation; the File menu's piece items disable (a menu-bar item greys).
@@ -389,7 +390,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **`StatusSwatch` is the one place a status becomes a colour.** `StructureItem.status` is a legacy read fallback, never written.
 - **Reorder rows with `.draggable`/`.dropDestination`, never `.onMove`**, which misfires in `List(.sidebar)`.
 - **An open-notes cell draws nothing for zero, and an em dash that is not a button for an unreadable piece**; reference rows get no chip verbs and no count.
-- **A bulk verb reaches exactly where the row's own verb reaches**: a stale suggestion and a `.query` are out of accept. The executor opens no undo group (ADR 0023) and collects refusals into one alert.
+- **A bulk verb reaches exactly where the row's own verb reaches**: a stale suggestion and a `.query` are out of accept. The executor opens no undo group (ADR 0023); refusals make one alert.
 - **Bulk acts on the open piece only.** To resolve holds the walks (`ResolveWalkHold`); open pieces splice live.
 - **A row's click in a Book or Part list keeps the faces** (`ClickRule.openInsideTheFaces`).
 - **Inside a group, notes take `AnnotationQueueOrder.sorted` (Do first)**; the deriver's projection is unchanged.
@@ -406,7 +407,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 ### Statements, the letter and rulings
 - **A statement host mounts `EditorSurface`, never `EditorHost`**, with the sanctioned binding; it is a second editor in the window (`Maugham/Editor/AREA.md`, "Two editors in one window").
 - **Text goes through `StatementTextTarget`, and the pre-file draft is keyed by scope** (`StatementDraftHandoffTests`).
-- **A load is refused on both sides of `Document.load`**: `gateArrival` before (is this statement already bound?), `loadMayBind` after (does the pane still want this scope?). Neither refusal drops the WORDS: each deposits them into that scope's file.
+- **A load is refused on both sides of `Document.load`**: `gateArrival` before (is this statement already bound?), `loadMayBind` after (does the pane still want this scope?). Neither drops the WORDS: each deposits them in that scope's file.
 - **The rulings verbs take `kind` undefaulted, before scope**: a brief and the craft intent share `.project` scope.
 - **"Carries rulings" and "is the bible" are separate questions** (`StatementEssay.carriesRulings`, `BibleStratum.belongsTo`).
 - **`liveParagraphIds == nil` is UNKNOWN and manufactures no orphan**; the `.task` resolving it is keyed on the directive ids AND the open documents' paragraph sequences.
