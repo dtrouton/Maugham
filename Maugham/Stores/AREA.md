@@ -29,7 +29,8 @@ Every file in `Maugham/Stores/` appears once.
 - `ProjectStore+Research.swift` — research CRUD, `createResearchTable` (blank, or holding cells), `deleteResearchItems(ids:)`, `trashResearchItemCore`, `renameResearchPath`. Tripwire 14.
 - `ProjectStore+Citation.swift` — `updateCitation(researchId:_:)`, citation details' one door (inspector and MCP), and `suggestedCitationKey`.
 - `ProjectStore+Profile.swift` — `setProfile`/`setSwitch`, the one door the Report profile and its switches are written through; a profile the kind cannot carry throws `profileNotOffered`; turning a Report's profile off writes the project's title over an "Untitled" publish config.
-- `ProjectStore+ResearchMove.swift` — `moveResearchItems(ids:to:atIndex:)`, `ResearchMoveTarget`, `researchDedupedNotePair`. Tripwire 14.
+- `ProjectStore+ResearchMove.swift` — `moveResearchItems(ids:to:atIndex:)`, `ResearchMoveTarget`, `researchDedupedNotePair`, `ResearchRole.hasAFixedHome`. Tripwire 14.
+- `ProjectStore+Notebook.swift` — `makeNotebook(ids:)` (`NotebookShape`), `setResearchGroupRole`.
 - `ProjectStore+CollectionPieces.swift` — Collection loose pieces, `movePiece`/`renamePiece`, `promotePieceToProject` (answers `PiecePromotion`: url, `figureProblems`, `figureNotice`) and its staging rollback. Tripwire 14.
 - `ProjectStore+References.swift` — Collection project-references (Mac-local, ADR 0009): `resolveReference`, `relinkReference`.
 - `ProjectStore+WikiLink.swift` — `[[…]]` title resolution (`WikiLinkProject` conformance).
@@ -66,8 +67,8 @@ Every file in `Maugham/Stores/` appears once.
 - `DesignProposalStore.swift` — staged design proposals (`.maugham/design/`).
 - `StatementProposalStore.swift` — staged brief and visual-language proposals.
 - `TranslationRoundStore.swift` — translation rounds: the ring, each piece's latest.
-- `ProjectFactory.swift` — new projects on disk (Novel/Screenplay/Short Story seeds, and a Report in either prose shape, writing only `profile`; a profile on any other kind throws `profileNotOffered` before anything is written). Tripwire 52 (starter).
-- `SampleProjectBuilder.swift` — builds the bundled sample project.
+- `ProjectFactory.swift` — new projects on disk (Novel/Screenplay/Short Story seeds, and a Report in either prose shape, writing only `profile`; any other kind throws `profileNotOffered` first). Tripwire 52 (starter).
+- `SampleProjectBuilder.swift` — the bundled sample project.
 - `ProjectSearchEngine.swift` — the walk behind project search.
 - `ResearchKindInference.swift` — file extension → `ResearchItem.AssetKind` (a CSV or TSV is a table).
 - `ResearchNoteDoor.swift` — the note door; `ResearchTextRole.of`, role-first note-or-card.

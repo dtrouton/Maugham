@@ -78,6 +78,34 @@ struct ResearchTreeActions {
     var pullUpTitle: ((String) -> String)? = nil
     var pullUp: ((String) -> Void)? = nil
     var openInCentre: ((String) -> Void)? = nil
+    /// **Make Notebook / Not a Notebook** (handwritten pages plan 1, D8) for
+    /// the acting rows — `ResearchNotebookVerb.of` — offered where the row
+    /// offers changing it; nil offers neither. Its work, which a test awaits.
+    var notebookVerb: (_ ids: [String]) -> ResearchNotebookVerb? = { _ in nil }
+    var performNotebookVerb: (ResearchNotebookVerb) -> Task<Void, Never>? = { _ in nil }
+}
+
+/// **What the row menu offers toward a notebook** (D8), a pure answer of the
+/// acting rows: Not a Notebook on one notebook; Make Notebook exactly where
+/// `NotebookShape.of` names a shape; else nothing.
+enum ResearchNotebookVerb: Equatable {
+    case make([String])
+    case unmake(String)
+
+    var title: String {
+        switch self {
+        case .make: return "Make Notebook"
+        case .unmake: return "Not a Notebook"
+        }
+    }
+
+    static func of(_ ids: [String], in manifest: ProjectManifest) -> ResearchNotebookVerb? {
+        if ids.count == 1, let only = TreeWalk.find(id: ids[0], in: manifest.research), only.isNotebook {
+            return .unmake(only.id)
+        }
+        guard NotebookShape.of(ids, in: manifest.research, structure: manifest.structure) != nil else { return nil }
+        return .make(ids)
+    }
 }
 
 extension ResearchTreeActions {
@@ -261,6 +289,10 @@ struct ResearchTreeNode: View {
                     homeMenuItems(home)
                     Divider()
                 }
+                if changes, let verb = actions.notebookVerb(acting) {
+                    Button(verb.title) { _ = actions.performNotebookVerb(verb) }
+                    Divider()
+                }
                 let targets = changes ? actions.moveTargets(acting) : []
                 if !targets.isEmpty {
                     Menu("Move to") {
@@ -402,14 +434,14 @@ enum ResearchSelectionSync {
     /// flattened as "Outer / Inner"), and — in collections — every loose
     /// piece. Excludes invalid destinations: groups inside a moving group
     /// (cycle), the moving groups themselves (no-op / self), and everything
-    /// cross-scope for role-bearing items.
+    /// for a role with a fixed home (`ResearchRole.hasAFixedHome`).
     static func moveTargets(
         forIds ids: [String], manifest: ProjectManifest
     ) -> [ResearchMoveMenuTarget] {
         let movingItems = ids.compactMap { TreeWalk.find(id: $0, in: manifest.research) }
         guard !movingItems.isEmpty else { return [] }
         let movingGroupIds = Set(movingItems.filter { $0.type == .group }.map(\.id))
-        let anyRoleBearing = movingItems.contains { $0.role != nil }
+        let anyFixedHome = movingItems.contains { $0.role?.hasAFixedHome == true }
 
         func isInsideMovingGroup(_ id: String) -> Bool {
             movingItems.contains { g in
@@ -441,8 +473,8 @@ enum ResearchSelectionSync {
                     target: .piece(piece.id)))
             }
         }
-        // Role-bearing selections may only move within their scope — cheapest
-        // honest menu: offer nothing (the store would refuse anyway).
-        return anyRoleBearing ? [] : targets
+        // A selection holding a fixed home may only move within its scope —
+        // cheapest honest menu: offer nothing (the store would refuse anyway).
+        return anyFixedHome ? [] : targets
     }
 }

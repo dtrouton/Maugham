@@ -57,6 +57,21 @@ public struct ResearchLinkEdit: Equatable, Sendable {
     }
 }
 
+extension ResearchRole {
+    /// **Whether an item with this role stays in the research it belongs to**
+    /// — the one answer the store's move and the tree's Move to ▸ ask
+    /// (counted: `TripwireGrepTests.countedLists[".hasAFixedHome"]`). The
+    /// Palette and a legacy craft intent are found by role and scope; a newer
+    /// build's role is kept where it is, unknown. A notebook is an ordinary
+    /// group and moves like one.
+    var hasAFixedHome: Bool {
+        switch self {
+        case .paletteGroup, .craftIntent, .unknown: return true
+        case .notebook: return false
+        }
+    }
+}
+
 extension ProjectStore {
 
     /// Path of the ROOT ancestor of `id` within `research` (the item's own
@@ -199,10 +214,11 @@ extension ProjectStore {
                     throw ProjectStoreError.cycle
                 }
             }
-            // Role-bearing items (palette group, craft intent, forward-compat
-            // unknown roles) are identity-bearing: they may reorder within
-            // their scope but never change scope.
-            if item.role != nil,
+            // A role with a fixed home (palette group, craft intent,
+            // forward-compat unknown roles) is identity-bearing: it may
+            // reorder within its scope but never change scope. A notebook
+            // moves like any group.
+            if item.role?.hasAFixedHome == true,
                researchScopePieceId(ofPath: item.path) != dest.destPieceId {
                 throw ProjectStoreError.fileSystemError(
                     "“\(item.title)” has a fixed home, so it stays in the research it belongs to")

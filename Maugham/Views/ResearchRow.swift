@@ -140,12 +140,24 @@ struct ResearchRow: View {
     /// The kind's glyph, or an image's thumbnail in its place — in the same
     /// fixed box for every row, so titles align and a picture arriving moves
     /// nothing.
+    @ViewBuilder
     private var icon: some View {
-        RowThumbnail(
+        let thumbnail = RowThumbnail(
             source: thumbnailRoot.flatMap { root in
                 Self.thumbnailPath(of: item).map { RowThumbnails.Source(path: $0, root: root) }
             },
             glyph: Self.glyphName(of: item), side: RowThumbnail.treeSide)
+        if let label = Self.kindAccessibilityLabel(of: item) {
+            thumbnail.accessibilityLabel(label)
+        } else {
+            thumbnail
+        }
+    }
+
+    /// What VoiceOver reads for the row's glyph where the glyph alone would
+    /// not say it: a notebook. Nil: the glyph's own reading. Pure.
+    static func kindAccessibilityLabel(of item: ResearchItem) -> String? {
+        item.isNotebook ? "Notebook" : nil
     }
 
     /// **Which research rows show a thumbnail**: an image asset, by its
@@ -158,6 +170,7 @@ struct ResearchRow: View {
     }
 
     static func glyphName(of item: ResearchItem) -> String {
+        if item.isNotebook { return "book.pages" }
         if item.type == .group { return "folder" }
         switch item.kind {
         case .image:    return "photo"

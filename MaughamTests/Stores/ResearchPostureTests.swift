@@ -668,6 +668,45 @@ final class ResearchPostureTests: XCTestCase {
         XCTAssertEqual(book.store.manifest.structure.first { $0.id == Self.q }?.linkedResearchIds, [made.id])
     }
 
+    /// RULING-65 on Make Notebook and Not a Notebook (Task 7): photographs in
+    /// a group Chapter P holds, or that group itself, are refused before
+    /// anything changes, the lock line said once; in Chapter Q's group the
+    /// same verbs land. Disable experiment: drop `refuseNotebookChange`'s ask
+    /// and P's group becomes a notebook.
+    func test_makingANotebookInAnotherChaptersResearchIsRefusedBeforeAnythingChanges() async throws {
+        let book = try await openBook()
+        func photos(linkedTo piece: String) async throws -> ResearchItem {
+            let group = try await book.store.addResearchItem(parentId: nil, title: "Scans \(piece)", kind: nil)
+            for i in 1...2 {
+                let source = projectURL.appendingPathComponent("IMG_000\(i)-\(piece).jpg")
+                try Data("page \(i)".utf8).write(to: source)
+                _ = try await book.store.addResearchAsset(parentId: group.id, fromURL: source)
+            }
+            try await book.store.linkResearch(researchId: group.id, toDocumentId: piece)
+            return try XCTUnwrap(TreeWalk.find(id: group.id, in: book.store.manifest.research))
+        }
+        let theirs = try await photos(linkedTo: Self.p)
+        let ours = try await photos(linkedTo: Self.q)
+        let before = book.store.manifest.research
+        let heard = listen()
+
+        for ids in [[theirs.id], theirs.children!.map(\.id)] {
+            do {
+                _ = try await book.store.makeNotebook(ids: ids)
+                XCTFail("Make Notebook in P's research must refuse")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, Self.lockP)
+            }
+        }
+        XCTAssertEqual(book.store.manifest.research, before, "nothing changed")
+        XCTAssertEqual(heard.notices, [], "the error is the one thing said")
+
+        let made = try await book.store.makeNotebook(ids: [ours.id])
+        XCTAssertTrue(made.isNotebook)
+        try await book.store.setResearchGroupRole(id: ours.id, to: nil)
+        XCTAssertNil(TreeWalk.find(id: ours.id, in: book.store.manifest.research)?.role)
+    }
+
     /// I2: Keep this letter into another chapter is refused the same way.
     func test_keepingALetterInAnotherChapterIsRefusedBeforeAnythingIsMade() async throws {
         let book = try await openBook()

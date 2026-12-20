@@ -12537,6 +12537,14 @@ final class TripwireGrepTests: XCTestCase {
         // the publications catalogue alone. Never a chained stream — the op
         // log and the inbox read through their store's chain policy.
         ".loadStrictPlain(": ["type:PublicationStore": 1],
+        // Which roles stay in the research they belong to (handwritten pages
+        // plan 1, Task 7): one predicate, `ResearchRole.hasAFixedHome`, asked
+        // by the store's move AND the tree's Move to ▸ (so the menu and the
+        // refusal cannot disagree about a notebook), and by Make Notebook's
+        // shape and role verb.
+        ".hasAFixedHome": [
+            "type:ResearchSelectionSync": 1, "type:ProjectStore": 2, "type:NotebookShape": 1,
+        ],
     ]
 
     /// Every line naming `pattern` under `roots`, comments excluded.
@@ -14102,7 +14110,10 @@ final class TripwireGrepTests: XCTestCase {
     ///   `ProjectStore` also asks for Replace's file no item names
     ///   (`rawReplaceRefusal`), which has no note door; for Replace All's
     ///   note targets (`replaceAllRefusal`, one sentence per chapter); and
-    ///   before a delete (`deleteResearchItems`, the item and what it holds).
+    ///   before a delete (`deleteResearchItems`, the item and what it holds);
+    ///   and twice in `refuseNotebookChange` (a group, a scope's root), before
+    ///   Make Notebook or Not a Notebook changes anything: a notebook holds
+    ///   that chapter's transcription.
     /// - `InspectorResearchPanel` — Versions' Restore, off with the lock line.
     /// - `InboxStore`, `LetterKeep` — a new note in a chapter's scope, before
     ///   it is made; `InboxStore` twice, the second for a set of pages filed
@@ -14118,7 +14129,7 @@ final class TripwireGrepTests: XCTestCase {
     static let researchTextRefusalCallers: [String: Int] = [
         "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
         "type:CentreColumn": 1, "type:PulledUpView": 1,
-        "type:ProjectStore": 5, "type:AddNoteTool": 1,
+        "type:ProjectStore": 7, "type:AddNoteTool": 1,
         "type:InspectorResearchPanel": 1, "type:InboxStore": 2, "type:LetterKeep": 1,
         "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
         "type:BinderPieceFold": 1,

@@ -806,7 +806,10 @@ struct BinderTreeVerbs {
             // the Figures section's helper, its refusals in this tree's alert.
             figureVerb: { [figures = figures] item in figures.researchVerb(for: item) },
             performFigureVerb: { [figures = figures] item in figures.useInDocument(item) },
-            figureVerbRefusal: { [figures = figures] item in figures.bringBackRefusal(for: item) })
+            figureVerbRefusal: { [figures = figures] item in figures.bringBackRefusal(for: item) },
+            // Make Notebook / Not a Notebook (handwritten pages plan 1, D8).
+            notebookVerb: { [store] ids in ResearchNotebookVerb.of(ids, in: store.manifest) },
+            performNotebookVerb: { verb in performNotebookVerb(verb) })
         // A shared row's feedback: `internalDrop`/`externalDrop`'s own rule.
         bundle.dropAnswers = { item in dropAnswers(on: .researchRow(item.id)) }
         // The click's twin and ⌘↓'s (shell p5 Task 7, rows 64–66).
@@ -814,6 +817,7 @@ struct BinderTreeVerbs {
             Self.pullUpTitle(.research(id), subject: subject, columnShowsPulledUp: state.columnShowsPulledUp)
         }
         bundle.pullUp = { id in pullUpOrPutAway(.research(id)) }
+
         bundle.openInCentre = { id in
             subject = TreeTravel.openInCentre(.research(id), current: subject,
                                               structure: store.manifest.structure,
@@ -937,6 +941,32 @@ struct BinderTreeVerbs {
         // holds (RULING-65 as amended 2026-11-30): its delete is refused.
         !readThroughRefuses
             && store.documentStore?.researchRemovalRefusal(itemIds: [item.id], in: store) == nil
+    }
+
+    /// **Make Notebook / Not a Notebook, through the read-through question**:
+    /// the store asks this Mac's posture (RULING-65) and says a refusal once;
+    /// a made notebook is selected.
+    @discardableResult
+    func performNotebookVerb(_ verb: ResearchNotebookVerb) -> Task<Void, Never>? {
+        let ids: [String]
+        switch verb {
+        case .make(let acting): ids = acting
+        case .unmake(let id): ids = [id]
+        }
+        if let refusal = readThroughRefusal(ids) { state.pendingError = refusal; return nil }
+        return Task { @MainActor in
+            do {
+                switch verb {
+                case .make(let acting):
+                    let made = try await store.makeNotebook(ids: acting)
+                    $subject.navigate(to: .research(made.id), in: store)
+                case .unmake(let id):
+                    try await store.setResearchGroupRole(id: id, to: nil)
+                }
+            } catch {
+                state.pendingError = error.localizedDescription
+            }
+        }
     }
 
     /// **A tree rename, through the read-through question** (closing round A).
