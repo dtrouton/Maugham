@@ -1,0 +1,94 @@
+# Handwritten pages, plan 3: the desk and placing
+
+Spec: `docs/superpowers/specs/2026-12-20-handwritten-pages-design.md` (§ The desk, § Placing it). Built on plan 1 (the set) and plan 2 (Scribe), both on `claude/handwritten-pages`. This plan does not restate their API: read plan 2's two "Found while building" sections and its "Review wave" for the names.
+
+**Goal.** The writer checks each page's text against its photograph, side by side, confirms it, and then places the confirmed text: a new chapter or story, or at the cursor. Nothing unconfirmed reaches the manuscript (constitution, reproduction corollary, `docs/constitution.md:90-98`).
+
+## Decisions
+
+- **D1. Where the desk lives.** The desk is the centre surface when a notebook is the centre's subject. `ClickRule` is not changed: a click on a notebook still pulls it up beside, like any research row. Beside, a notebook shows the **page view** (D8), which has an **Open Desk** button. The inbox's Transcribe… and the end-of-run banner's Show open the desk in the centre (today they put the notebook beside).
+- **D2. One text, one save path.** The desk's text is the notebook's `Transcription` note, edited through the note's existing editor and its existing debounce and door. The desk adds no second writer of that note. Task 3 decides between (A) the whole note in `ResearchNoteEditor` with the photograph following the caret's section, and (B) an editor on one section whose saves go through `saveTypedResearchText` with `replacingSection` and an expectation; it records which and why. (A) is preferred if the editor can report the caret's section, scroll to a marker line, and draw decorations without touching tripwires 2, 3, 6, 7.
+- **D3. Confirmed is a hash.** `NotebookRecord.Page` gains `confirmedHash` and `confirmedAt`. A page is **Unchecked** (no hash), **Checked** (the section's hash equals it), or **Changed since checked** (it differs). A typed edit on the desk to a checked page keeps it checked (the page is beside the text as it is typed); any other change to the section (the note opened elsewhere, Claude, another Mac) makes it Changed since checked. The record stays derived state: deleting it costs the checkmarks, never a word.
+- **D4. Scribe respects a check.** `ScribeOrchestrator.standing` is the one place taught: Read Again on a checked page asks first, whatever wrote it, and replacing clears the check. Transcribe never touches a checked page.
+- **D5. Doubts.** Drawn from the record against the section's text by quote. A doubt whose quote is gone is settled. A doubt can also be settled as it stands (`Doubt` gains an optional settled flag). Confirm Page with open doubts asks first.
+- **D6. Page order is the notebook's.** The thumbnail strip is not a reorder surface; pages are reordered in the binder as now. Placed text is composed in the notebook's page order whatever order the note's sections are in. (The spec's draggable thumbnails are dropped: the binder already does it, and the note's own order never reaches the manuscript.)
+- **D7. Placing.** Place… offers, for the checked pages only:
+  - **New chapter** (novel) / **New story** (collection): a piece created holding the text, by Duplicate's route (bytes first, `startedBy` this Mac, `mintOpenings`), so the words enter the op log as the author's through `Document.load` and no manuscript writer joins tripwire 52's census. Asks the settled `.startAPiece` posture first and tells a refusal. The piece is linked to the notebook and opened. Not offered where the project has one document.
+  - **At the cursor**: see D8.
+  - **Copy Text**: the same composed text on the pasteboard.
+  - Marker lines are stripped; pages are joined by one blank line, or by nothing where the record says the page continues the previous one mid-paragraph. Place… names the pages still unchecked and places the rest only if the writer agrees. Changed-since-checked counts as unchecked.
+- **D8. The page view, beside.** A notebook pulled up beside (⌘3) shows the photograph (zoomable), the thumbnail strip, each page's state, **Open Desk**, and **Insert Checked Pages at Cursor**. The insert is a new Insert command the manuscript editor observes (`insertCommandContext()`, one `applyCommandEdit`, one undo step), so it is offered exactly where Insert is. From the desk, Place… → At the cursor is offered when a piece is open: it returns the centre to that piece with the notebook beside, where the button is. It never inserts on its own after a navigation (tripwire 33's shape).
+- **D9. Show Pages.** A piece linked to a notebook offers **Show Pages** in its row menu, which pulls the notebook up beside.
+- **D10. The mark.** The `Transcription` note's row and its centre read **Unchecked transcription · 2 of 4 pages checked** until every page is checked; the notebook's row line gains the checked count.
+- **D11.** Every new surface asks read-through (`ReadThroughGate`, census) and the research posture (`researchTextRefusal` drawn, `settled…` acting); every verb that changes is hidden or refused with its reason, never silently inert.
+
+## Global constraints
+
+CLAUDE.md throughout. In particular: tripwire 4 (the row lines stay cached in `NotebookReading`; reload it after the desk's saves, since a note save posts no event and does not move the manifest), 9, 14, 19, 21, 25 (read its row before building the photograph view), 33, 52, 58. Image decode never in `body` (`ImagePreview` does; do not copy it) and never at full camera resolution per redraw. AREA word ceilings only go down. Each negative assertion gets its disable experiment, quoted. User-facing strings are listed in the hand-back.
+
+## Verified seams (2026-12-20, at `43f0ced57`)
+
+- Centre route: `ProjectWindow.researchCentreRoute(id:in:)` `ResearchSubjectColumns.swift:246`; a group falls to `.preview` and draws "Select an item to preview". `ResearchSubjectCentre` `:270`; `CentreColumn.swift:161-169, 202`.
+- Note editor: `ResearchNoteEditor.swift:20`; saves `DocumentStore.scheduleNoteSave(itemId:text:)`; door `saveResearchNote(...)`, `saveTypedResearchText(itemId:text:expecting:from:)`, `settleResearchNoteEdits(itemId:)`, `researchNoteReloadCount(itemId:)` in `ResearchNoteDoor.swift:1108+`. Refusals `DocumentStore+ResearchPosture.swift:46, 58`.
+- No zoomable image view exists outside the canvas. `ImagePreview` (`Views/research/ImagePreview.swift`).
+- Subject: `ClickRule.resolve` (click on research → beside), `TreeTravel.openInCentre` `TreeTravel.swift:107`, `ProjectWindow.pullUp(_:subject:showInspector:position:memory:)` `ProjectWindow.swift:3112`; `PullUpRequest` has no research case; `Binding<WindowSubject>.navigate(to:in:)` puts research beside.
+- `NotebookReading` (`Views/NotebookReading.swift`): `records`, `lines`, `notebookOfPage`, `reload(research:projectURL:transcription:)`, `asShown`, `statusLine`, `offer`. Reload triggers `NotebookReadingModifier.swift:27-43`.
+- Scribe: `standing(section:scribeHash:consentedHash:)` `ScribeOrchestrator.swift:255`; `readAgain(notebookId:pageId:consentedHash:)`; `ScribeIngest.transcriptionNote(in:store:)`, `.body(of:store:)`, `.updatePage`.
+- Core: `NotebookRecord` (`Table/NotebookRecord.swift`), `TranscriptionSections`.
+- New piece: `duplicateStructureItem(id:)` `ProjectStore+Structure.swift:959` and `mintOpenings(of:)` `:1036`; `addStructureItem(parentId:title:kind:)` `:11`; `addLoosePiece(title:format:)` `ProjectStore+CollectionPieces.swift:131`; `StartAPieceDoor.admits(store:)` `CollectionPiecesPane.swift:455`. No creation function takes text.
+- At the cursor: `applyCommandEdit(replacing:with:selecting:actionName:…)` `EditorCoordinator+Insert.swift:72`; observers `EditorCoordinator.swift:1104-1143`; `insertCommandContext()` `:233`; census `EditorWriteCommandCensusTests`.
+- Censuses a new site joins: `ReadThroughResearchSurfaceTests.refusalSites`; `TripwireGrepTests.researchTextRefusalCallers`, `researchNoteDoorCallers`, `manuscriptWriterCallSites` (expected unchanged: say so if not).
+- Links: `linkResearch` (piece ↔ research item).
+
+## Tasks
+
+### Task 1: the record and the pure rules (Core)
+- [ ] `NotebookRecord.Page`: `confirmedHash`, `confirmedAt`; `Doubt`: settled flag. An older record decodes; an older build rewriting the record may drop them (costs checkmarks only).
+- [ ] One pure function for a page's review state (unchecked / checked / changedSinceChecked) from the section and the record, and one for a doubt's standing (open / settled, by quote presence or flag).
+- [ ] One pure composer for placed text (D7): notebook page order, checked pages only, markers stripped, joins per `continuesFromPrevious`; returns the text and the titles left out.
+- [ ] `standing` learns the check (D4); replacing clears it; `ReadAgainAsk`'s question for a checked page.
+- Tests: each state; a reordered note composes in page order; a marker inside a page's own text is not stripped; Transcribe leaves a checked page; Read Again on a checked page asks.
+
+### Task 2: the photograph view
+- [ ] Zoom and pan (pinch, scroll, double-click to fit), `zoom(to: Region)`, region outlines; decoded once off the main thread, downsampled to the view, cached by path and size.
+- Tests: fit and region-to-rect maths as pure values; no decode in `body`.
+
+### Task 3: the desk
+- [ ] Route a notebook to the desk; photograph left, text right, thumbnails beneath with each page's state; selecting a thumbnail shows that page and its text. Decide D2 and record it.
+- [ ] Empty and partial states: no transcription yet (the reading strip's Transcribe is the call to action), a page unread or failed (its reason, Read Again).
+- [ ] `NotebookReading` reloads after the desk's saves. Inbox Transcribe… and the banner's Show open the desk (D1). D11.
+
+### Task 4: doubts and what was left out
+- [ ] Doubts underlined in the text; **Next Doubt** (⌘') steps through the page's open doubts and zooms the photograph to the region; editing the words settles it; a settle-as-is action.
+- [ ] The header line for cross-outs left out ("3 crossed-out passages left out"), stepping through their regions.
+
+### Task 5: confirm
+- [ ] **Confirm Page** (⌘↩): stamps the hash, moves to the next unchecked page; asks first with open doubts; **Unconfirm** on a checked page.
+- [ ] A typed edit on the desk to a checked page keeps it checked (D3); any other change shows Changed since checked.
+- [ ] D10's lines, cached.
+
+### Task 6: placing as a new piece
+- [ ] A store function that makes a piece holding given text by Duplicate's route (D7), for a novel chapter and a collection story; refusal told; linked to the notebook; opened.
+- [ ] The Place… sheet: destinations by project kind, the unchecked pages named, Copy Text.
+- Tests: the text is in the op log as the author's after the load; nothing is created on a refusal; an unchecked page's words are absent; `manuscriptWriterCallSites` unchanged.
+
+### Task 7: beside, and at the cursor
+- [ ] The page view beside (D8), **Open Desk**.
+- [ ] The insert command: event, the editor's observer, census entry, one undo step; offered only where Insert is; the desk's At the cursor route.
+- [ ] **Show Pages** on a linked piece (D9).
+
+### Task 8: what ships, said
+- [ ] `docs/guide/research.md` (the desk, checking, placing), the skill's pointer to the desk, AREA guides (Views, Stores, Compiler, Editor where touched).
+- [ ] `docs/problem-map.md`: write "Know the transcription says what the page says" (the constitution links to it) and flip line 20; `docs/roadmap.md:249` flips; sweep siblings for now-false claims; correct the spec where this plan departs from it (D1, D6, D8).
+
+## Review focus (whole-branch)
+
+1. No path puts an unchecked or changed-since-checked page's words in the manuscript.
+2. Placed words enter the op log only through `Document.load`'s bootstrap or `applyCommandEdit`.
+3. The desk never loses a typed word: its saves, Scribe's landing and a marker rename cannot overwrite one another silently.
+4. A check never survives a change it did not see.
+5. Every verb is refused with its reason in read-through and where the posture refuses.
+
+## Smoke (Denver)
+
+Transcribe a four-page notebook → open the desk → Next Doubt zooms the photograph → fix a word → Confirm Page ×3 → Place… → New chapter: says one page is unchecked, places three, the chapter opens with the text and no `[[Page N]]` lines → ⌘Q, relaunch, text intact. Then pull the notebook up beside a chapter → Insert Checked Pages at Cursor → ⌘Z removes it in one step.
