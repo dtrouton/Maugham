@@ -56,6 +56,22 @@ enum ReportJSON {
         return nil
     }
 
+    /// The ONE complete top-level JSON object in `raw` carrying any of
+    /// `keys`, or nil when there is none or more than one. For a reply that
+    /// must answer one question once (Scribe's, S2): two report objects mean
+    /// two turns were merged, and choosing one would file one answer under
+    /// another's question. `lastObject` stays for the parsers that want it.
+    static func onlyObject(in raw: String, shapedBy keys: [String]) -> [String: Any]? {
+        let shaped = objectSpans(in: raw).compactMap { span -> [String: Any]? in
+            guard let data = span.data(using: .utf8),
+                  let dictionary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  keys.contains(where: { dictionary[$0] != nil })
+            else { return nil }
+            return dictionary
+        }
+        return shaped.count == 1 ? shaped[0] : nil
+    }
+
     /// Every top-level `{...}` span in `text`, brace-balanced and string-aware.
     static func objectSpans(in text: String) -> [String] {
         var spans: [String] = []

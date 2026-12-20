@@ -38,7 +38,7 @@ Every file in `Maugham/Compiler/` appears once.
 - `DiagnosticPromotion.swift` — what a kept strain says once it is an op-logged task.
 - `Letter.swift` — the letter's shape (`Working`, `Habit`, `Question`, `Scene`, `retired`); `Habit.ledgerHeading`; `isEmpty`.
 - `LetterMarkdown.swift` — the letter as prose the writer keeps; a ref is the paragraph's words in italics, never a join key.
-- `ReportJSON.swift` — helpers every one-object report parser shares: `lastObject(in:shapedBy:)`, `parseList`, `nonEmptyString`, `enumValue`.
+- `ReportJSON.swift` — helpers every one-object report parser shares: `lastObject(in:shapedBy:)`, `onlyObject` (refuses two), `parseList`, `nonEmptyString`, `enumValue`.
 
 ### What the writer declared
 - `RulingPerformer.swift` — rule / revoke / edit / restore: the only writes into a statement's `## Rulings` stratum.
@@ -49,12 +49,14 @@ Every file in `Maugham/Compiler/` appears once.
 - `DeclaredWorldDeriver.swift` — `WorldDeriver`, `ClaudeWorldDeriver`: the one-shot, no-MCP derivation, with its pipe discipline and deadline.
 - `BibleStore.swift` — `BibleFact` and `BibleStore`, the per-device project ledger, graduated keys, `slice(matching:)`.
 
-### The translator and the designer
+### The translator, Scribe and the designer
 - `TranslatorOrchestrator.swift` — the second orchestrator: `runTranslation`, `runFix`/`briefFix`, warm per `(docId, language)`.
 - `TranslatorBriefing.swift` — the pure translator briefing (`compose(inputs:)`, `FixNote`).
 - `TranslatorReport.swift` — one JSON object (`entries`, `queries`, `cells`): entries all-or-nothing, `cells` its own; `schemaDescription`, `cellsSchemaDescription`.
 - `TranslatorEnvironment+Project.swift` — production wiring: `briefRound`/`BriefedRound`, `fixBriefing`, `ingest`, `midRunEdits`.
 - `TranslatorTableCells.swift` — `TableCellWork`, `TableCellPass` (resolves once a pass): the used tables' cells a round labels.
+- `ScribeBriefing.swift` — Scribe's pure briefing: preamble, a page's read and check, and `rules`, which the skill states word for word (`ScribeBriefingTests`).
+- `ScribeReport.swift` — a read (`text`, `doubts`, `left_out`, `continues_from_previous`) or a check (`doubts`), all-or-nothing, one report object only.
 - `DesignerOrchestrator.swift` — the third orchestrator: `runDesign`, `requestChanges`, warm per project, `hasOpenProposalRound`.
 - `DesignerBriefing.swift` — the pure designer briefing (a config summary, never the JSON).
 - `DesignerReport.swift` — a spec plus files; refuses config.json and path escapes at parse.
@@ -137,20 +139,20 @@ Every file in `Maugham/Compiler/` appears once.
 - **Whatever a run stamps (round, pass, `scenePosition`, `asked`, `stage`) is derived at the keystroke, rides `StreamingRun` and is stamped in the one `record(...)` spelling**, so a preview and its answer cannot disagree.
 - **`finish` mints before it records** (`record`'s `mintedNotes:`), then checks `runGeneration == generation`: a Cancel inside the mint leaves notes the sidecar never records, so joins must expect misses. A piece closed mid-run lands through `landOnClosedPiece` (MCP's door); one that cannot load files nothing (`.pieceClosed`).
 - **`finish`'s failure and unusable-output arms ignore a retired run generation**, so a dying session cannot end a newer run. A Cancel does not bump the session generation.
-- **The orchestrator names no store; it takes closures, and every hand-off is a value**, so a run drives end to end with no project on disk. Never reach for `ProjectStore` inside `CompilerOrchestrator.swift`; the wiring is a peer file.
+- **The orchestrator names no store; it takes closures, and every hand-off is a value**: never reach for `ProjectStore` inside `CompilerOrchestrator.swift`; the wiring is a peer file.
 
 ### The session's lifetime (ADR 0028 §1, §4)
 - **Entering Author never starts a session; only the first run does**: `CompilerOrchestrator.ensureRunner`, called only from `beginRun` (the continuation `runRequested` hands off to).
 - **The AI toggle going off kills every service**: `CompilerRunModifier`'s `.onChange(of: mcpEnabled)` calls `roster.shutdownAll()`, and `ClaudeCLISession` re-reads the toggle before every spawn.
 - **App quit kills every project's services**: `CompilerRunModifier`'s `.maughamAppWillTerminate` arm and `MaughamApp`'s observer through `ProjectSessionRegistry.shutdownAll()`, which reaches rosters no window holds.
-- **A window closing gives its session back, never closes it**: `.onDisappear` calls `sessions.release(`, which hands the attachment to the newest other live window, else runs `ProjectSession.detachWindow` (`roster.detachAll()`), so closing one of two windows ends nothing; the last release closes the session, detaching services BEFORE the `DocumentStore` closes.
-- **Idle death after ~10 min** (`idleTimeout`, 600 s; `idleDidExpire` refuses mid-turn). The per-turn budget is a SILENCE budget, `defaultSilenceTimeout` (180 s, reset by every line, thinking included), under `defaultRunTimeout` (1,200 s) for every session type. A stall carries `CompilerRunFailure.Stall`, worded by `RoundNarrative.stallCopy`.
+- **A window closing gives its session back, never closes it**: `.onDisappear` calls `sessions.release(`, which hands the attachment to the newest other live window, else runs `ProjectSession.detachWindow` (`roster.detachAll()`); the last release detaches services BEFORE the `DocumentStore` closes.
+- **Idle death after ~10 min** (`idleTimeout`, 600 s; `idleDidExpire` refuses mid-turn). The per-turn budget is a SILENCE budget, `defaultSilenceTimeout` (180 s, reset by every line, thinking included), under `defaultRunTimeout` (1,200 s). A stall carries `CompilerRunFailure.Stall`, worded by `RoundNarrative.stallCopy`.
 - **Death mid-run fails that run once; the next keystroke starts fresh**: `finish`'s `.failed` arm leaves the marker and the intent hash where they were.
-- **The ⌘⇧R lifetime row: Fresh Eyes kills and replaces the session in one act** (`beginRun`'s `if freshEyes { retireSession() }`), BELOW the in-flight refusal, the generation check and the empty-delta guard, so a refused or empty press costs nothing (`CompilerRunCommandTests.test_freshEyesWithNothingToReadKeepsTheWarmSession`).
-- **The shutdown contract: every teardown path must reach `shutdown()` explicitly.** `ClaudeCLISession.deinit` is nonisolated, and releasing a `Process` neither signals nor reaps its child, so a released session is a live, billing `claude`.
+- **Fresh Eyes (⌘⇧R) kills and replaces the session in one act** (`beginRun`'s `if freshEyes { retireSession() }`), BELOW the in-flight refusal, the generation check and the empty-delta guard, so a refused or empty press costs nothing.
+- **Every teardown path must reach `shutdown()` explicitly.** `ClaudeCLISession.deinit` is nonisolated, and releasing a `Process` neither signals nor reaps its child: a released session is a live, billing `claude`.
 - **`AgentRoster` is the one list and the one order; a new service joins it.** `TranslatorEnvironmentTests.test_everyWindowEndingPathShutsEverySessionDown` checks every class holding a `CompilerRunner` or `ClaudeCLISession` is a member, both verbs reach each, and every ending path. The pipeline goes first on both verbs, so a leg parked on the translator's summary resolves before the translator goes.
-- **The roster census is blind to a COLLECTION of runners** (`[CompilerRunner]`, a pool, a per-language map): its holder is not counted.
-- **`shutdown()` keeps the orchestrator usable** (Claude toggled back on still runs ⌘R); **`detach()` also drops the environment and the stores.** They are not interchangeable.
+- **The roster census is blind to a COLLECTION of runners** (an array, a pool, a map): its holder is not counted.
+- **`shutdown()` keeps the orchestrator usable** (Claude toggled back on still runs ⌘R); **`detach()` also drops the environment and the stores.**
 - **The roster belongs to the project's `ProjectSession`**, shared by its windows; `ProjectSession.attachWindow` configures every service and `open` configures none (a reader's borrow must not hold a billing session).
 - **The shutdown contract owns a FILE too**: a bridged session's `compiler-mcp-<UUID>.json` in `sessionConfigDirectory` is removed only by `retireSession()` (from `shutdown()`/`detach()` and a model or pair change).
 - **`writeMCPConfig` sweeps configs older than a day** (`StaleFileSweep`); never shorter, or it deletes a warm session's live config.
@@ -362,7 +364,7 @@ Follow Core's recipe, "Add a Statement.Kind" in `Packages/MaughamCore/Sources/Ma
 - ADRs: 0027 (the compiler and the editor boundary), 0028 (Maugham goes outbound: the toggle, two-flag confinement, the read-only allowlist, the warm session and `--resume`, billing), 0029 (the report is materialised), 0030 (three people, seven legs, directives as rulings), 0031 (the persona is an input to the run), 0038 (round letters per piece and per pass), 0018/0019 (derived reads), 0021 (scoped events), 0023 (undo conventions).
 - Specs (`docs/superpowers/specs/`): `2026-08-04-m2-author-compiler-design.md`, `2026-08-07-compiler-second-draft-design.md`, `2026-08-17-one-loop-two-tempos-design.md`, `2026-09-05-two-loops-two-readers-design.md`, `2026-08-19-publish-department-design.md`.
 - `docs/tripwires.md` rows 2, 3, 6, 11, 17, 20, 21, 24 and 34.
-- Tests worth knowing (the suites are the specification): `CompilerRunCommandTests` (⌘R's real path), `CompilerAllowlistTests`, `ClaudeCLISessionTests`, `CompilerPromptTests`, `DiagnosticIngestTests`, `DiagnosticsStoreTests`, `DiagnosticsPaneTests`, `RulingPerformerTests`, `StatementPaneStrataTests`, `DeclaredWorldDeriverTests`, `BibleStoreTests`, `LetterMarkdownTests`, `TranslatorEnvironmentTests`, `TranslationPipelineTests`, `AgentRosterTests`.
+- Tests worth knowing (the suites are the specification): `CompilerRunCommandTests` (⌘R's real path), `CompilerAllowlistTests`, `ClaudeCLISessionTests`, `CompilerPromptTests`, `DiagnosticIngestTests`, `DiagnosticsStoreTests`, `RulingPerformerTests`, `TranslatorEnvironmentTests`, `TranslationPipelineTests`, `AgentRosterTests`.
 - Known gap: the reply field's commit-on-Return and Escape are asserted at the source (`DiagnosticsPaneTests.test_theReplyFieldCommitsOnReturnAndCancelsOnEscape`); `CheckNarrative.commitAnswer` is a `static` so the rest runs for real.
 - Neighbouring guides: `Maugham/Views/AREA.md` (the panes, the cockpit; its Rules → "Publish and translation"), `Maugham/Stores/AREA.md` (project sessions, `DesignProposalStore`, `TranslationRoundStore`), `Maugham/MCP/AREA.md` (`write_translation`), `Maugham/Publish/AREA.md`.
 - `docs/history/compiler.md` — the whole previous guide: why each rule exists, the smoke finds and reviews behind them, the walk of the third door, the atomic switch.

@@ -21,6 +21,17 @@ final class ReportJSONTests: XCTestCase {
         XCTAssertNil(ReportJSON.lastObject(in: "{\"other\":1}", shapedBy: ["notes"]))
     }
 
+    func test_onlyObject_takesTheOneShapedObject_andRefusesTwo() throws {
+        let one = try XCTUnwrap(ReportJSON.onlyObject(
+            in: "Here: {\"aside\":1} then {\"text\":\"a\"} and done", shapedBy: ["text"]))
+        XCTAssertEqual(one["text"] as? String, "a", "an unshaped object beside it is not a second report")
+        XCTAssertNil(ReportJSON.onlyObject(in: "{\"text\":\"a\"}\n{\"text\":\"b\"}", shapedBy: ["text"]),
+                     "two reports in one reply are refused, never resolved")
+        XCTAssertNil(ReportJSON.onlyObject(in: "{\"other\":1}", shapedBy: ["text"]))
+        XCTAssertEqual(ReportJSON.lastObject(in: "{\"text\":\"a\"}\n{\"text\":\"b\"}", shapedBy: ["text"])?["text"]
+                       as? String, "b", "lastObject's own callers are unchanged")
+    }
+
     func test_parseList_absentKeyIsEmpty_wrongShapeIsNil_badItemIsNil() {
         let ok: [Int]? = ReportJSON.parseList([:], key: "k") { _ in 1 }
         XCTAssertEqual(ok, [])

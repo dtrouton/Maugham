@@ -30,6 +30,31 @@ transcribed the same way.
    line); only then mark `[illegible]`. Never reconstruct from context or
    memory. If a read returns no visible image, stop and say exactly that.
 
+## The rules
+
+Every page is transcribed by these rules:
+
+- Transcribe verbatim: the writer's spelling, capitals, punctuation and
+  paragraphing, exactly as written.
+- Keep the writer's misspellings exactly as written, never corrected to
+  the dictionary word, and add a doubt for each.
+- Every line of writing on the page is transcribed or marked
+  `[illegible]`.
+- Nothing is reconstructed: never fill in a word you cannot read from
+  context, from memory or from what would make sense.
+- Crossed-out writing is left out unless the book keeps it struck through,
+  and every crossed-out passage is counted.
+- A page number written on the page is left out, and is not counted as
+  crossed-out writing.
+- A margin insert goes where its caret or arrow points; one whose place is
+  unclear goes at the end of the page's text, with a doubt.
+- Join the wrapped lines of a sentence with a space; keep a line break
+  only where the writer began a new paragraph or a new speaker's line.
+- Anything that is not on this page, such as the edge of a facing page in
+  the photograph, is ignored.
+- When a page does not continue from the one before it, say so rather than
+  smoothing it over.
+
 ## Constraints
 
 - Transcriptions are research notes — never manuscript text. Create the
@@ -49,10 +74,8 @@ transcribed the same way.
 - Check what's already transcribed before starting (search existing note
   titles and bodies) and extend the established naming rather than
   repeating work.
-- Consecutive pages usually continue mid-sentence. If a page doesn't
-  follow from the previous one, say so rather than smoothing it over.
-- Crossed-out writing is left out: the writer struck it. Leaving it out is
-  not dropping it silently — count the crossed-out passages and state the
+- Consecutive pages usually continue mid-sentence.
+- Leaving crossed-out writing out is not dropping it silently: state the
   count at the head of the note (*3 crossed-out passages left out*), page
   by page where there are several pages.
 
