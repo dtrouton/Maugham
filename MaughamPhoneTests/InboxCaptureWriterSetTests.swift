@@ -164,4 +164,65 @@ final class InboxCaptureWriterSetTests: XCTestCase {
         XCTAssertEqual(F.sentence(saved: 0, total: 1), "The page was not saved.")
         XCTAssertTrue(F.sentence(saved: 6, total: 6).hasPrefix("All 6 pages were saved"))
     }
+
+    /// F4: one photograph whose row landed and whose seal failed is SAVED —
+    /// `saved: 1`, the "not yet signed" sentence — so the Scan Pages sheet
+    /// takes it off its list and Save again cannot write it twice. Disable
+    /// experiment: let `writeImage` throw the seal's error bare and `saved`
+    /// reads 0.
+    func test_aSinglePhotographLandedButUnsealedIsReportedSaved() async throws {
+        var writer = makeWriter()
+        writer.sealFailpointForTesting = { throw Planted() }
+
+        do {
+            _ = try await writer.writeImage(Data([0xFF, 0xD8, 1]), ext: "jpg")
+            XCTFail("an unsealed capture says so")
+        } catch {
+            let report = PageSetBuilder.report(error)
+            XCTAssertEqual(report.saved, 1, "the row landed")
+            XCTAssertTrue(report.message.hasPrefix("The page was saved but not yet signed"), report.message)
+        }
+        XCTAssertEqual(try manifestLines().count, 1, "the row, and no seal")
+        let landed = try await loadEntries()
+        XCTAssertEqual(landed.count, 1)
+    }
+
+    /// The same through `writeImageSet`'s set-of-one branch, and the sheet's
+    /// list: the landed page leaves it, so there is nothing left to save.
+    func test_aSetOfOneLandedButUnsealedLeavesNothingToSaveAgain() async throws {
+        var writer = makeWriter()
+        writer.sealFailpointForTesting = { throw Planted() }
+        var strip = PageStrip<Int>()
+        strip.add([1])
+
+        do {
+            _ = try await writer.writeImageSet(pages(1))
+            XCTFail("an unsealed capture says so")
+        } catch {
+            strip.removeSaved(PageSetBuilder.report(error).saved)
+        }
+        XCTAssertFalse(strip.canSave, "Save again would write the page twice")
+        let landed = try await loadEntries()
+        XCTAssertEqual(landed.count, 1)
+    }
+
+    /// A set whose rows landed and whose seal failed: every page saved, said.
+    func test_aSetLandedButUnsealedIsReportedSaved() async throws {
+        var writer = makeWriter()
+        writer.sealFailpointForTesting = { throw Planted() }
+
+        do {
+            _ = try await writer.writeImageSet(pages(3))
+            XCTFail("an unsealed set says so")
+        } catch let failure as InboxCaptureWriter.SetSaveFailure {
+            XCTAssertEqual(failure.saved, 3)
+            XCTAssertEqual(failure.total, 3)
+        }
+        XCTAssertEqual(try manifestLines().count, 3, "three rows, no seal")
+    }
+
+    func test_theSentenceForOneUnsignedPage() {
+        XCTAssertEqual(InboxCaptureWriter.SetSaveFailure.sentence(saved: 1, total: 1),
+                       "The page was saved but not yet signed; your next capture signs it.")
+    }
 }

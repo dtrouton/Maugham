@@ -130,6 +130,23 @@
 - A chapter-scoped notebook is shared research plus a link from the chapter to the GROUP.
 - Census counts raised with reasons: `researchTextRefusalCallers` (`type:InboxStore`), `test_theStoresLinkVerbsHaveCountedCallers` (`ResearchScope.swift`).
 
+## Review wave (2026-12-20)
+
+The whole-branch review's findings, each fixed with a failing test first and its disable experiment:
+
+- [x] **F1 — a set that loses a page was stranded.** A page taken out (trashed, promoted over MCP, filed alone, or rewritten by an older Mac) no longer blocks: every act works on the pages present, filed `Page 1…K` by place, and the row says "Page 2 was taken out of the set". A photograph not yet here still blocks. **Separate Pages** (`InboxStore.separatePages`) dissolves a set into single photo rows in one batched write. The set row is no longer draggable. `list_inbox` reports `batch_id`/`page_index`/`page_count`.
+- [x] **F2 — two filings at once duplicated pages.** `InboxStore.filingBatchIds` + `whileFiling`: one act per set; a second is the quiet `alreadyFiling`; the row reads "Filing…" with its menu off.
+- [x] **F3 — group adoption was not tied to the set.** Adopted only with the filing title (or `title (N)`), the same role, and every child `Page k` holding page k's bytes.
+- [x] **F4 — a failed seal after landed rows was reported as a failed write.** Mac: `appendThrowing` logs it and proceeds. Phone: `writeImage` throws `SetSaveFailure(saved: 1, total: 1)`, so neither sheet saves the photograph twice.
+- [x] **F5 — Make Notebook reported failure after making the notebook.** Placing and retitling are best-effort once the pages are in; only a failed move cleans up and throws.
+- [x] **F6 — the scanner's encode loop held every page's bitmap.** Each page is encoded inside `autoreleasepool`.
+- [x] **F7 — a test asserted less than its name.** Replaced by a real reuse test; the stale set's `entryNotFound` has its own test.
+
+Dropped on merit:
+
+- **M5, retrying after the writer moved a half-filed group.** The writer acted on the half-filed group; the retry making a fresh notebook is the honest outcome, and chasing the moved group would mean adopting by something other than place.
+- **`titleIsAFileName` and names like `Draft2`.** A single-word title with a digit that slugs to the file's stem is, in practice, the file's name; a rule fine enough to tell `Draft2` from `IMG_0412` would guess, and a wrong guess only leaves a page's name as it was.
+
 ## Review Focus (whole-branch)
 
 1. An older Mac reading a set loses nothing and shows nothing wrong; a newer Mac reading single photographs is unchanged.

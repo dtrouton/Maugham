@@ -1,5 +1,9 @@
 import Foundation
 import MaughamCore
+import os
+
+private let notebookLog = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "com.maugham.Maugham", category: "Notebook")
 
 /// **What Make Notebook would make of a selection** (handwritten pages plan 1,
 /// D8), or nil where it is not offered. The research tree's menu offers the
@@ -77,6 +81,10 @@ enum NotebookShape: Equatable {
 
 extension ProjectStore {
 
+    /// Test-only: thrown with `"place"` before the new notebook is placed and
+    /// with a page's id before it is retitled. Nil in production.
+    static var notebookFinishingFailsForTesting: ((String) throws -> Void)?
+
     /// **Make Notebook** (D8): the shape `NotebookShape.of` answers for `ids`,
     /// refused, said once, where this Mac may not put a note there (RULING-65:
     /// a notebook holds its transcription) before anything changes. Photographs
@@ -94,7 +102,7 @@ extension ProjectStore {
         case .group(let groupId):
             try await refuseNotebookChange(at: .group(groupId))
             try await writeGroupRole(id: groupId, to: .notebook)
-            try await retitlePages(in: groupId)
+            await retitlePages(in: groupId)
             return try notebook(groupId)
         case .pages(let parent, let pageIds):
             try await refuseNotebookChange(at: parent)
@@ -119,8 +127,15 @@ extension ProjectStore {
                 }
                 throw error
             }
-            try await placeGroup(group.id, at: place, in: parent)
-            try await retitlePages(in: group.id)
+            // The notebook exists and holds its pages: from here a failure is
+            // not a failed Make Notebook. Where it stands and what its pages
+            // are called are best-effort; the notebook is returned either way.
+            do {
+                try await placeGroup(group.id, at: place, in: parent)
+            } catch {
+                notebookLog.error("Make Notebook made the notebook but could not place it: \(error.localizedDescription, privacy: .public)")
+            }
+            await retitlePages(in: group.id)
             return try notebook(group.id)
         }
     }
@@ -181,6 +196,7 @@ extension ProjectStore {
     /// page stood (no page stood before it, so the index has not shifted).
     private func placeGroup(_ groupId: String, at index: Int,
                             in parent: NotebookShape.Parent) async throws {
+        try Self.notebookFinishingFailsForTesting?("place")
         func reorder(_ siblings: inout [ResearchItem]) -> Bool {
             guard let from = siblings.firstIndex(where: { $0.id == groupId }) else { return false }
             let group = siblings.remove(at: from)
@@ -201,11 +217,18 @@ extension ProjectStore {
         }
     }
 
-    /// Every child still titled by its file's name, renamed `Page N` by its place.
-    private func retitlePages(in groupId: String) async throws {
+    /// Every child still titled by its file's name, renamed `Page N` by its
+    /// place. Best-effort per page: one that refuses keeps its name (logged)
+    /// and the rest are still retitled.
+    private func retitlePages(in groupId: String) async {
         let pages = findResearchItem(id: groupId, in: manifest.research)?.children ?? []
         for (index, page) in pages.enumerated() where NotebookShape.titleIsAFileName(page) {
-            _ = try await updateResearchItem(id: page.id, title: "Page \(index + 1)")
+            do {
+                try Self.notebookFinishingFailsForTesting?(page.id)
+                _ = try await updateResearchItem(id: page.id, title: "Page \(index + 1)")
+            } catch {
+                notebookLog.error("Make Notebook kept a page's name; retitling it failed: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 

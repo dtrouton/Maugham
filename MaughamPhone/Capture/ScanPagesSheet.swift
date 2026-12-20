@@ -192,12 +192,16 @@ private struct DocumentScanner: UIViewControllerRepresentable {
             var pages: [ScanPagesSheet.Page] = []
             var unreadable = 0
             for index in 0..<scan.pageCount {
-                let image = scan.imageOfPage(at: index)
-                guard let jpeg = image.jpegData(compressionQuality: PageSetBuilder.jpegQuality)
-                else { unreadable += 1; continue }
-                pages.append(ScanPagesSheet.Page(
-                    jpeg: jpeg,
-                    thumbnail: image.preparingThumbnail(of: CGSize(width: 96, height: 128))))
+                // Each page's full-size image and its encoding are let go
+                // before the next: a long sitting never holds every bitmap.
+                autoreleasepool {
+                    let image = scan.imageOfPage(at: index)
+                    guard let jpeg = image.jpegData(compressionQuality: PageSetBuilder.jpegQuality)
+                    else { unreadable += 1; return }
+                    pages.append(ScanPagesSheet.Page(
+                        jpeg: jpeg,
+                        thumbnail: image.preparingThumbnail(of: CGSize(width: 96, height: 128))))
+                }
             }
             onFinish(.scanned(pages, unreadable: unreadable))
         }

@@ -139,6 +139,7 @@ struct InboxCaptureWriter: Sendable {
     /// Image capture: writes the bytes to `inbox/images/<id>.<ext>`, then appends
     /// a manifest row whose `sourceFilename` is exactly `<id>.<ext>` — the asset
     /// filename and `entry.id` share the one ULID so the Mac can locate the asset.
+    /// A row that landed unsealed throws `SetSaveFailure(saved: 1, total: 1)`.
     @discardableResult
     func writeImage(
         _ data: Data,
@@ -156,7 +157,13 @@ struct InboxCaptureWriter: Sendable {
         // (id, timestamps) is fixed from buildEntry.
         var withAsset = entry
         withAsset.sourceFilename = assetName
-        try await appendManifest(withAsset)
+        do {
+            try await appendManifest(withAsset)
+        } catch let unsealed as Unsealed {
+            // Saved, not yet signed: said as the set path says it, with
+            // `saved: 1`, so no sheet offers to save this photograph again.
+            throw SetSaveFailure(saved: 1, total: 1, underlying: unsealed.underlying)
+        }
         return withAsset
     }
 
@@ -188,6 +195,8 @@ struct InboxCaptureWriter: Sendable {
             guard let only = pages.first else { return [] }
             do {
                 return [try await writeImage(only.data, ext: only.ext, title: title)]
+            } catch let failure as SetSaveFailure {
+                throw failure
             } catch {
                 throw SetSaveFailure(saved: 0, total: 1, underlying: error)
             }
@@ -220,7 +229,8 @@ struct InboxCaptureWriter: Sendable {
         }
         do {
             try await Self.appendSetChained(
-                entries, to: manifestURL, identity: identity, projectRoot: projectRoot)
+                entries, to: manifestURL, identity: identity, projectRoot: projectRoot,
+                sealFailpoint: sealFailpointForTesting)
         } catch let failure as SetSaveFailure {
             throw failure
         } catch {
@@ -233,6 +243,10 @@ struct InboxCaptureWriter: Sendable {
     /// `writeImageSet` with the page's index; throwing fails that write. Nil in
     /// production.
     var assetWriteFailpointForTesting: (@Sendable (Int) throws -> Void)?
+
+    /// Test-only seam: called just before a capture's seal; throwing fails the
+    /// seal after the row has landed. Nil in production.
+    var sealFailpointForTesting: (@Sendable () throws -> Void)?
 
     /// What a set's save managed. `saved` is how many pages' rows landed: 0
     /// when an asset or the row batch failed, `total` when the rows landed and
@@ -255,7 +269,9 @@ struct InboxCaptureWriter: Sendable {
                 return total == 1 ? "The page was not saved." : "None of the \(total) \(pages) were saved."
             }
             if saved == total {
-                return "All \(total) \(pages) were saved but not yet signed; your next capture signs them."
+                return total == 1
+                    ? "The page was saved but not yet signed; your next capture signs it."
+                    : "All \(total) \(pages) were saved but not yet signed; your next capture signs them."
             }
             return "\(saved) of \(total) \(pages) were saved."
         }
@@ -310,7 +326,8 @@ struct InboxCaptureWriter: Sendable {
     /// nothing wrong — being unsigned is a state, not a failure (spec §4.1).
     private func appendManifest(_ entry: InboxEntry) async throws {
         try await Self.appendChained(
-            entry, to: manifestURL, identity: identity, projectRoot: projectRoot)
+            entry, to: manifestURL, identity: identity, projectRoot: projectRoot,
+            sealFailpoint: sealFailpointForTesting)
     }
 
     /// The one main-actor hop, doing the row and its seal inside it. Two hops
@@ -319,7 +336,8 @@ struct InboxCaptureWriter: Sendable {
     @MainActor
     private static func appendChained(
         _ entry: InboxEntry, to url: URL,
-        identity: DeviceIdentity, projectRoot: URL
+        identity: DeviceIdentity, projectRoot: URL,
+        sealFailpoint: (@Sendable () throws -> Void)?
     ) async throws {
         // Who wrote this, BEFORE what they wrote (P2a, spec §2.1): a reader
         // meeting the seal below should already have the record that says
@@ -342,7 +360,23 @@ struct InboxCaptureWriter: Sendable {
                 identity: identity, state: .shared,
                 docId: InboxManifest.chainDocId, projectURL: projectRoot))
         try await store.append(entry)
-        try await store.appendSeal()
+        // The row has landed: a seal that fails now is `Unsealed`, never a
+        // bare failure, so a caller can say the capture was saved.
+        do {
+            try sealFailpoint?()
+            try await store.appendSeal()
+        } catch {
+            throw Unsealed(underlying: error)
+        }
+    }
+
+    /// A capture whose row landed and whose seal did not; the next capture's
+    /// seal covers it. Says the underlying failure.
+    struct Unsealed: LocalizedError {
+        let underlying: Error
+        var errorDescription: String? {
+            (underlying as? LocalizedError)?.errorDescription ?? underlying.localizedDescription
+        }
     }
 
     /// A set's rows in ONE batch and ONE seal over them, inside this one hop:
@@ -351,7 +385,8 @@ struct InboxCaptureWriter: Sendable {
     @MainActor
     private static func appendSetChained(
         _ entries: [InboxEntry], to url: URL,
-        identity: DeviceIdentity, projectRoot: URL
+        identity: DeviceIdentity, projectRoot: URL,
+        sealFailpoint: (@Sendable () throws -> Void)?
     ) async throws {
         await PhoneDeviceRecord.ensure(in: projectRoot, identity: identity)
         // The same write-only store `appendChained` builds, for the same reason.
@@ -362,6 +397,7 @@ struct InboxCaptureWriter: Sendable {
                 docId: InboxManifest.chainDocId, projectURL: projectRoot))
         try await store.appendBatch(entries)
         do {
+            try sealFailpoint?()
             try await store.appendSeal()
         } catch {
             throw SetSaveFailure(saved: entries.count, total: entries.count, underlying: error)

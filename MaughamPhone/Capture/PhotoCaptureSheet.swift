@@ -156,7 +156,11 @@ struct PhotoCaptureSheet: View {
             onCommit()
             dismiss()
         } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            // A photograph saved but not yet signed is saved: say so, and
+            // let the inbox show it.
+            let report = PageSetBuilder.report(error)
+            if report.anyLanded { onCommit() }
+            errorMessage = report.message
             isSaving = false
         }
     }

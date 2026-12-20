@@ -152,6 +152,31 @@ final class MakeNotebookTests: XCTestCase {
         XCTAssertEqual(Array(top.prefix(2)), [before.id, made.id], "the notebook stands where the first page stood")
     }
 
+    /// F5: once the notebook exists and holds the pages, a failure placing it
+    /// or retitling a page is not a failed Make Notebook: the notebook is
+    /// returned, a page that refuses its new title keeps its name, the rest
+    /// are retitled. Disable experiment: let the placing's throw escape and
+    /// the verb reports failure for a notebook it made.
+    func test_makeNotebook_aFailureAfterThePagesAreInIsNotAFailure() async throws {
+        let (_, store, _) = try await openCollection()
+        let a = try await photo(store, "IMG_0001.jpg")
+        let b = try await photo(store, "IMG_0002.jpg")
+        let c = try await photo(store, "IMG_0003.jpg")
+        let bTitle = try XCTUnwrap(item(store, b.id)).title
+        struct PlantedFinishingFailure: Error {}
+        ProjectStore.notebookFinishingFailsForTesting = { step in
+            if step == "place" || step == b.id { throw PlantedFinishingFailure() }
+        }
+        defer { ProjectStore.notebookFinishingFailsForTesting = nil }
+
+        let made = try await store.makeNotebook(ids: [a.id, b.id, c.id])
+
+        XCTAssertTrue(made.isNotebook)
+        XCTAssertEqual(made.children?.map(\.id), [a.id, b.id, c.id], "the pages are in it")
+        XCTAssertEqual(made.children?.map(\.title), ["Page 1", bTitle, "Page 3"],
+                       "the page that refused keeps its name; the others are retitled")
+    }
+
     func test_makeNotebook_onAGroupOfPhotographs_givesItTheRoleInPlace() async throws {
         let (_, store, _) = try await openCollection()
         let group = try await store.addResearchItem(parentId: nil, title: "Scans", kind: nil)
