@@ -35,6 +35,8 @@ final class ClaudeCLISession: CompilerRunner {
     private let model: String
     /// What the spawned CLI can reach. See `Confinement`.
     let confinement: Confinement
+    /// Whether the CLI saves the session to disk. See `Transcript`.
+    let transcript: Transcript
     private let cliOverride: URL?
     /// Finds `claude` when no override is given. Runs OFF the main actor
     /// (hence `@Sendable`) because the fallback shells out.
@@ -108,6 +110,18 @@ final class ClaudeCLISession: CompilerRunner {
             case .sealed: return ClaudeCLISession.sessionConfigDirectory
             }
         }
+    }
+
+    /// **Whether the CLI saves the session to disk — a spawn-argument fact**
+    /// (handwritten pages plan 2, S7). The CLI keeps every session's
+    /// transcript, and every image the model was shown, under
+    /// `~/.claude/projects/`. `.kept` is every session's but Scribe's, and
+    /// emits nothing: their arguments are the ones the spike pinned. Scribe's
+    /// sessions are `.notKept` (`--no-session-persistence`, print mode only,
+    /// verified on `claude` 2.1.353): a photograph of the writer's notebook
+    /// must not leave a copy outside the book. Nothing here resumes a session.
+    enum Transcript: Equatable, Sendable {
+        case kept, notKept
     }
 
     /// **How hard the model thinks — the CLI's own dial, spelled as it
@@ -227,6 +241,7 @@ final class ClaudeCLISession: CompilerRunner {
     init(model: String,
          effort: Effort = ClaudeCLISession.defaultEffort,
          confinement: Confinement,
+         transcript: Transcript = .kept,
          cliOverride: URL?,
          isEnabled: @escaping () -> Bool,
          idleTimeout: TimeInterval = 600,
@@ -237,6 +252,7 @@ final class ClaudeCLISession: CompilerRunner {
         self.model = model
         self.effort = effort
         self.confinement = confinement
+        self.transcript = transcript
         self.cliOverride = cliOverride
         self.isEnabled = isEnabled
         self.idleTimeout = idleTimeout
@@ -401,7 +417,8 @@ final class ClaudeCLISession: CompilerRunner {
         let proc = Process()
         proc.executableURL = cli
         proc.arguments = Self.arguments(
-            model: model, effort: effort, confinement: confinement, preamble: lastPreamble)
+            model: model, effort: effort, confinement: confinement, preamble: lastPreamble,
+            transcript: transcript)
         proc.environment = ProcessInfo.processInfo.environment
         // Defence in depth behind `--tools ""`, for both confinements. An
         // unset `currentDirectoryURL` inherits Maugham's own, which for a
@@ -505,8 +522,11 @@ final class ClaudeCLISession: CompilerRunner {
     /// both, for the reason above. Verified live 2026-08-29 against `claude`
     /// 2.1.251: `--strict-mcp-config` with no `--mcp-config` beside it is
     /// accepted, the turn runs, and a `result` event comes back.
+    ///
+    /// **`.notKept` adds `--no-session-persistence`** after `--setting-sources`;
+    /// `.kept` adds nothing (`Transcript`).
     static func arguments(model: String, effort: Effort, confinement: Confinement,
-                          preamble: String?) -> [String] {
+                          preamble: String?, transcript: Transcript = .kept) -> [String] {
         var args = [
             "-p",
             "--input-format", "stream-json",
@@ -522,6 +542,7 @@ final class ClaudeCLISession: CompilerRunner {
             // the keychain are never read.
             "--setting-sources", "",
         ]
+        if transcript == .notKept { args.append("--no-session-persistence") }
         if case .bridged(let path) = confinement {
             args += ["--mcp-config", path.path]
         }

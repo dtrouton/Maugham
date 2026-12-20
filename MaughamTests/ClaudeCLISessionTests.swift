@@ -1075,6 +1075,41 @@ final class ClaudeCLISessionTests: XCTestCase {
         session.shutdown()
     }
 
+    /// **Scribe's twin of `test_spawnArgumentsMatchTheSpike`** (handwritten
+    /// pages plan 2, S7): a session that keeps no transcript spawns with
+    /// `--no-session-persistence`, so the CLI saves no copy of the writer's
+    /// notebook pages under `~/.claude/projects/`. Every other argument is the
+    /// bridged session's own, in its order; a session that says nothing keeps
+    /// the argv the spike pinned, without the flag.
+    /// Disable experiment: emit the flag for `.kept` too and the last
+    /// assertion fails; drop it for `.notKept` and the first does.
+    func test_aSessionThatKeepsNoTranscriptSpawnsWithNoSessionPersistence() async throws {
+        let cli = try makeFakeCLI(mode: .normal)
+        let config = tempDir.appendingPathComponent("mcp.json")
+        let session = ClaudeCLISession(
+            model: "haiku", confinement: .bridged(mcpConfigPath: config),
+            transcript: .notKept, cliOverride: cli, isEnabled: { true },
+            silenceTimeout: 20, runTimeout: 20, locator: { nil })
+
+        _ = await session.send(message: "hello", systemPreamble: "BE TERSE")
+
+        var argv = try String(contentsOf: argsURL, encoding: .utf8)
+            .components(separatedBy: "\n")
+        if argv.last?.isEmpty == true { argv.removeLast() }
+        XCTAssertEqual(argv.filter { $0 == "--no-session-persistence" }.count, 1,
+                       "Scribe's session must keep no transcript: \(argv)")
+        var kept = ClaudeCLISession.arguments(
+            model: "haiku", effort: .high, confinement: .bridged(mcpConfigPath: config),
+            preamble: "BE TERSE")
+        XCTAssertFalse(kept.contains("--no-session-persistence"),
+                       "every other session's arguments are unchanged")
+        argv.removeAll { $0 == "--no-session-persistence" }
+        kept.removeAll { $0 == "--no-session-persistence" }
+        XCTAssertEqual(argv, kept, "the flag is the only difference")
+
+        session.shutdown()
+    }
+
     /// **The sealed membrane, pinned the way the bridged one is** (translation
     /// pipeline spec §11): a reader, a collator or a gloss is blind by
     /// construction — no bridge config, no allowlist, built-ins emptied.
