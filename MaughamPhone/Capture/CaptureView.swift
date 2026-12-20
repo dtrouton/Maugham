@@ -1,4 +1,5 @@
 import SwiftUI
+import VisionKit
 import MaughamCore
 
 /// The Capture tab root: choose a target project, then land a text / photo /
@@ -18,7 +19,7 @@ struct CaptureView: View {
     @State private var activeSheet: CaptureKind?
 
     private enum CaptureKind: String, Identifiable {
-        case text, photo, voice
+        case text, photo, scan, voice
         var id: String { rawValue }
     }
 
@@ -50,6 +51,10 @@ struct CaptureView: View {
                 VStack(spacing: 16) {
                     actionButton(.text, title: "Text", systemImage: "text.alignleft")
                     actionButton(.photo, title: "Photo", systemImage: "camera")
+                    // The system scanner exists only on a device with a camera.
+                    if VNDocumentCameraViewController.isSupported {
+                        actionButton(.scan, title: "Scan Pages", systemImage: "doc.viewfinder")
+                    }
                     actionButton(.voice, title: "Voice", systemImage: "mic")
                 }
 
@@ -73,6 +78,8 @@ struct CaptureView: View {
                     TextCaptureSheet(writer: writer, onCommit: recordCapture)
                 case .photo:
                     PhotoCaptureSheet(writer: writer, onCommit: recordCapture)
+                case .scan:
+                    ScanPagesSheet(writer: writer, onCommit: recordCapture)
                 case .voice:
                     VoiceCaptureSheet(writer: writer, onCommit: recordCapture)
                 }

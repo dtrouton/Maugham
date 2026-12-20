@@ -5,7 +5,9 @@ import MaughamCore
 
 /// Photo capture: pick from the library (`PhotosPicker`) or take a new shot
 /// (`UIImagePickerController`, camera source). Either path yields image `Data`
-/// plus a sensible extension, which lands as a `.image` inbox entry.
+/// plus a sensible extension, which lands as a `.image` inbox entry. Several
+/// library photographs land as ONE set of pages, in the order they were taken
+/// (`PageSetBuilder.libraryOrder`); one is today's single capture.
 ///
 /// The camera option only appears when a camera is actually available
 /// (`isSourceTypeAvailable(.camera)` is false on the simulator), so the sheet
@@ -14,7 +16,7 @@ struct PhotoCaptureSheet: View {
     let writer: InboxCaptureWriter
     let onCommit: () -> Void
 
-    @State private var libraryItem: PhotosPickerItem?
+    @State private var libraryItems: [PhotosPickerItem] = []
     @State private var showCamera = false
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -40,7 +42,9 @@ struct PhotoCaptureSheet: View {
                     .disabled(isSaving)
                 }
 
-                PhotosPicker(selection: $libraryItem, matching: .images) {
+                PhotosPicker(
+                    selection: $libraryItems, selectionBehavior: .ordered, matching: .images
+                ) {
                     Label("Choose from Library", systemImage: "photo.on.rectangle")
                         .font(.title3)
                         .frame(maxWidth: .infinity)
@@ -48,6 +52,11 @@ struct PhotoCaptureSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(isSaving)
+
+                Text("Choose several photos of notebook pages to send them as one set.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
 
                 if isSaving {
                     ProgressView("Saving…")
@@ -66,9 +75,9 @@ struct PhotoCaptureSheet: View {
                     Button("Cancel") { dismiss() }
                 }
             }
-            .onChange(of: libraryItem) { _, newItem in
-                guard let newItem else { return }
-                Task { await saveLibraryItem(newItem) }
+            .onChange(of: libraryItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task { await saveLibraryItems(items) }
             }
             .fullScreenCover(isPresented: $showCamera) {
                 // Camera picker returns JPEG-encoded data; ext is fixed "jpg".
@@ -92,20 +101,50 @@ struct PhotoCaptureSheet: View {
         }
     }
 
-    /// Load the picked library asset's bytes and pick an extension from its
-    /// declared content type (png stays png; everything else → jpg).
-    private func saveLibraryItem(_ item: PhotosPickerItem) async {
+    /// Load each picked library asset's bytes and pick an extension from its
+    /// declared content type (png stays png; everything else → jpg). One is a
+    /// single capture; several are one set, ordered by when each was taken.
+    private func saveLibraryItems(_ items: [PhotosPickerItem]) async {
         isSaving = true
+        defer { libraryItems = [] }
+        var picks: [(data: Data, ext: String)] = []
         do {
-            guard let data = try await item.loadTransferable(type: Data.self) else {
-                errorMessage = "That photo couldn't be loaded."
-                isSaving = false
-                return
+            for item in items {
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    errorMessage = items.count == 1
+                        ? "That photo couldn't be loaded."
+                        : "One of those photos couldn't be loaded, so none were saved."
+                    isSaving = false
+                    return
+                }
+                picks.append((data: data, ext: item.supportedContentTypes.contains(.png) ? "png" : "jpg"))
             }
-            let ext = item.supportedContentTypes.contains(.png) ? "png" : "jpg"
-            await save(data: data, ext: ext)
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            isSaving = false
+            return
+        }
+        switch PageSetBuilder.route(pageCount: picks.count) {
+        case .nothing:
+            isSaving = false
+        case .single:
+            await save(data: picks[0].data, ext: picks[0].ext)
+        case .set:
+            let ordered = PageSetBuilder.libraryOrder(picks) { PageSetBuilder.takenAt(imageData: $0.data) }
+            await saveSet(ordered)
+        }
+    }
+
+    private func saveSet(_ pages: [(data: Data, ext: String)]) async {
+        do {
+            try await writer.writeImageSet(pages)
+            onCommit()
+            dismiss()
+        } catch {
+            // Say what landed, never claim success.
+            let report = PageSetBuilder.report(error)
+            if report.anyLanded { onCommit() }
+            errorMessage = report.message
             isSaving = false
         }
     }
@@ -150,8 +189,7 @@ private struct CameraPicker: UIViewControllerRepresentable {
             didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
         ) {
             let image = info[.originalImage] as? UIImage
-            // 0.9 keeps reference-photo legibility without bloating the inbox.
-            onPicked(image?.jpegData(compressionQuality: 0.9))
+            onPicked(image?.jpegData(compressionQuality: PageSetBuilder.jpegQuality))
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {

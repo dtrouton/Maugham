@@ -1,6 +1,6 @@
 # MaughamPhone — area guide
 
-The iOS companion app: a four-tab SwiftUI app (**Capture / Read / Annotations / Settings**) that reads and writes a security-scoped-bookmarked iCloud Drive projects folder, sharing `Packages/MaughamCore` with the Mac. It captures into the inbox, reads manuscripts, palette cards and statements, disposes of annotations, and declares itself to the Mac's admission. CLAUDE.md's rule: **AppKit never; WhisperKit is Mac-only.** The area carries tripwires 4, 13, 15, 17, 18, 19, 20, 24, 35, 37, 38, 39, 40, 41, 46, 51, 53, 54 and 55. Narrative and history: `docs/history/phone.md`.
+The iOS companion app: a four-tab SwiftUI app (**Capture / Read / Annotations / Settings**) that reads and writes a security-scoped-bookmarked iCloud Drive projects folder, sharing `Packages/MaughamCore` with the Mac. It captures into the inbox, reads manuscripts, palette cards and statements, disposes of annotations, and declares itself to the Mac's admission. CLAUDE.md's rule: **AppKit never; WhisperKit is Mac-only.** The area carries tripwires 4, 13, 15, 17, 18, 19, 20, 24, 35, 37, 38, 39, 40, 41, 46, 51, 53, 54 and 55.
 
 ## Map
 
@@ -25,8 +25,9 @@ Every source file in `MaughamPhone/` appears once.
 - `PhonePersonKeyAccess.swift` — the phone's one construction of a `PersonKeyStore`. Tripwire 53.
 
 ### `Capture/`
-- `InboxCaptureWriter.swift` — text/photo/voice → `.maugham/inbox/`; manifest rows chained and sealed through `JSONLAppendStore`. Tripwires 17, 24.
+- `InboxCaptureWriter.swift` — text/photo/voice and page sets (`writeImageSet`) → `.maugham/inbox/`; manifest rows chained and sealed through `JSONLAppendStore`. Tripwires 17, 24.
 - `CaptureView.swift`, `TextCaptureSheet.swift`, `PhotoCaptureSheet.swift`, `VoiceCaptureSheet.swift` (and its `VoiceRecorder`) — the capture UI.
+- `ScanPagesSheet.swift` — Scan Pages: the VisionKit scanner and a review list; `PageSetBuilder.swift` — its pure rules.
 - `ProjectPickerSheet.swift` — the project pill's picker (`ProjectPickerSections`).
 - `CapturePermissions.swift` — async wrappers for voice capture's two authorizations (microphone, speech recognition); photo permission is the system pickers'.
 
@@ -79,9 +80,9 @@ Every source file in `MaughamPhone/` appears once.
 - **54, 55 — No `"fountain"` literal and no kind/format equality**: ask `DocumentFormat`/`ProjectType`'s capabilities or switch exhaustively; the Mac censuses scan this target (`TripwireGrepTests.test_theFountainExtensionIsSpelledInDocumentFormatOnly`, `test_projectKindAndFormatAreAskedByCapabilityNotByEquality`).
 
 ### Build and shape
-- **No AppKit, and never WhisperKit**: WhisperKit is a Mac-target-only dependency.
+- **No AppKit, and never WhisperKit** (Mac-only).
 - **Tests `@testable import MaughamPhone` and `import MaughamCore`**; `MaughamPhoneTests` hosts into the app target.
-- **A simulator "Busy / failed preflight checks" is a flake: re-run.** Never `simctl shutdown all` right before a launch; that *causes* the Busy state.
+- **A simulator "Busy / failed preflight checks" is a flake: re-run.**
 - **A store is `@Observable` with injected dependencies, never `@AppStorage`**: `@AppStorage`'s change tracking fires only in a `View` and cannot be retargeted to a test `UserDefaults` suite. `RecentsTracker`, `ProjectsRoot` and `LaunchAuthGate` take an injected `UserDefaults`, a `now: () -> Date` clock where time matters, and a `BookmarkResolving`/`BiometricEvaluating` seam.
 - **Logic sits behind seams; views are build-verified.** `DownloadCoordinator` is tested against a fake `UbiquitousDownloader`, `CoordinatedFileIO`'s poll loop against a fake `UbiquitousFileSystem`; neither touches real iCloud.
 - **A test names no temp directory but `TestTemp`** (`TripwirePhoneGrepTest.test_noTestNamesTheTempDirectoryButTestTemp`).
