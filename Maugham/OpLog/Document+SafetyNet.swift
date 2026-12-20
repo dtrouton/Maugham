@@ -137,6 +137,9 @@ extension Document {
         // The safety net's Restore asks again here (#170 N3): its verb asked
         // before the save, and the words can come back during it.
         if refusingWhereTheWordsStand?() == true { throw UnexplainedLoss.RestoreRefusal.wordsStandAgain }
+        // How many paragraphs show the words before this press sets them
+        // down: its ⇧⌘Z asks against it (#174 R7).
+        let showingBefore = paragraphsShowing(text)
 
         // Use The Other's choreography: the text reaches the editor as an
         // external replace, so native typing undo is dropped first and the
@@ -204,8 +207,12 @@ extension Document {
             },
             redo: { [weak undoManager] doc in
                 do {
+                    // Where a merge has brought the words back since the
+                    // ⌘Z, the redo writes nothing and says nothing: they
+                    // stand (#174 R7, the plan's D2).
                     try await doc.restoreLostWords(
-                        text, at: place, asParagraph: returning, undoManager: undoManager, mayWrite: mayWrite)
+                        text, at: place, asParagraph: returning, undoManager: undoManager, mayWrite: mayWrite,
+                        unlessStanding: { doc.wordsStanding(text, root: returning, showingBefore: showingBefore) })
                 } catch is PostureRefusal {
                     doc.declineUndo(.redoRestoreLostWordsText)
                 } catch {
@@ -220,6 +227,25 @@ extension Document {
         try await flushBurstNow()
         whenSaved?()
         return restored
+    }
+
+    /// **Where `text`'s words stand**, or nil: more paragraphs show them
+    /// than `showingBefore`, counted by instance as
+    /// `UnexplainedLoss.wordsStand` counts them; `root`'s paragraph (or one
+    /// sharing its root) when it is one of them, else the last. Recovered
+    /// History's guard and a Restore's ⇧⌘Z both ask it.
+    func wordsStanding(_ text: String, root: String?, showingBefore: Int) -> String? {
+        let words = Deriver.visibleText(text)
+        let showing = sequence.filter { paragraphs[$0].map(Deriver.visibleText) == words }
+        guard showing.count > showingBefore else { return nil }
+        return showing.first { root != nil && (aliases[$0] ?? $0) == root } ?? showing.last
+    }
+
+    /// How many paragraphs show `text`'s words now: the count
+    /// `wordsStanding` starts from.
+    func paragraphsShowing(_ text: String) -> Int {
+        let words = Deriver.visibleText(text)
+        return sequence.filter { paragraphs[$0].map(Deriver.visibleText) == words }.count
     }
 
     /// **Whether `id` may come back as itself** (recorded, not guessed,

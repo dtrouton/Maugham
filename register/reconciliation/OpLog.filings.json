@@ -207,7 +207,7 @@
   "clause_that_reaches_it": "THE WORK — the prose, the screenplay, the thing being created — is protected AT ALL COSTS and is version-controlled: every change to it is retained.",
   "why_in_scope": "A keystroke, a Return or a paragraph delete in a manuscript is a change to THE WORK, and the op log is its version control. Before the fix a burst flush threw away the changes made during its own append, so the paragraph left the op log and dropped out at reload. The claim is that every such change reaches the op log. RULING-24 is cited rather than RULING-4 because R24 explicitly scopes R4 with the tier, as in the Rewind filings.",
   "intent_expressed_when": "earlier — RULING-24, ratified before this code changed; the fix keeps an existing promise",
-  "call_path": "type in a manuscript → BurstScheduler fires (30 s idle / 90 s max) or the piece closes → Document.flushBurstNow → OpLogStore.append suspends → the writer types, presses Return or deletes → the flush returns and forgets only what it emitted",
+  "call_path": "type in a manuscript → BurstScheduler fires (30 s idle / 90 s max) or the piece closes → Document.flushBurstNow → OpLogStore.append (which never yields the main actor in production, #174; a test hook makes the window synchronously) → the writer types, presses Return or deletes → the flush returns and forgets only what it emitted",
   "violation_or_enhancement": "neither"
  },
  {

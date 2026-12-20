@@ -37,7 +37,23 @@ extension Document {
         // restore must cost the writer nothing, and the stack clear below
         // runs before `restoreToOp`'s own door would throw.
         try requireRestorePermitted()
-        // — capture BEFORE the restore —
+
+        // RULING-37: an action that changes nothing costs nothing. Before the
+        // destructive clear below, establish whether this restore would be a
+        // genuine no-op — no text delta, no task window to move. The burst is
+        // flushed first so the answer is computed against the live text
+        // (restoreToOp re-flushes; flushBurstNow is idempotent), and the
+        // clear→mutate→register contiguity for the REAL-change path is
+        // untouched: the guard runs entirely before the clear, and a keystroke
+        // landing during ITS await merely re-runs the derive inside
+        // restoreToOp as before.
+        try await flushBurstNow()
+        // — capture BEFORE the restore, AFTER the flush (#174 R6) —
+        // The flush waits for a merge in flight at the press; taken before it,
+        // the tip predated that merge's lines, and the ⌘Z restored a prefix
+        // without them: another device's words off the page for every device.
+        // From here to the restore's first synchronous section nothing
+        // suspends (`restoreToOp`'s own flush finds no merge to wait for).
         // The pre-restore tip: undoing the rewind restores forward to here.
         let preTip = currentFoldBasis
         // Pre-restore paragraphs: tells the undo whether the original restore
@@ -54,17 +70,6 @@ extension Document {
                 acceptResponses[src] = op.provenance?.userResponse
             }
         }
-
-        // RULING-37: an action that changes nothing costs nothing. Before the
-        // destructive clear below, establish whether this restore would be a
-        // genuine no-op — no text delta, no task window to move. The burst is
-        // flushed first so the answer is computed against the live text
-        // (restoreToOp re-flushes; flushBurstNow is idempotent), and the
-        // clear→mutate→register contiguity for the REAL-change path is
-        // untouched: the guard runs entirely before the clear, and a keystroke
-        // landing during ITS await merely re-runs the derive inside
-        // restoreToOp as before.
-        try await flushBurstNow()
         var precomputedResult: RewindRestoreResult?
         if restoreWouldBeGenuineNoOp(targetOpId: targetOpId) {
             let r = try await restoreToOp(opId: targetOpId)

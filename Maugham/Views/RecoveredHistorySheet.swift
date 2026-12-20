@@ -114,11 +114,9 @@ struct RecoveredHistorySheet: View {
     /// are set down as a new paragraph, as before.
     static func standing(of orphan: RecoveredHistoryReport.Orphan, in document: Document,
                          showingBefore: Int) -> String? {
-        let root = document.aliases[orphan.paragraphId] ?? orphan.paragraphId
-        let words = Deriver.visibleText(orphan.text)
-        let showing = document.sequence.filter { document.paragraphs[$0].map(Deriver.visibleText) == words }
-        guard showing.count > showingBefore else { return nil }
-        return showing.first { (document.aliases[$0] ?? $0) == root } ?? showing.last
+        document.wordsStanding(
+            orphan.text, root: document.aliases[orphan.paragraphId] ?? orphan.paragraphId,
+            showingBefore: showingBefore)
     }
 
     /// How many paragraphs show each orphan's words now: taken before the
@@ -126,8 +124,7 @@ struct RecoveredHistorySheet: View {
     static func wordsShowing(_ orphans: [RecoveredHistoryReport.Orphan], in document: Document) -> [String: Int] {
         var out: [String: Int] = [:]
         for orphan in orphans {
-            let words = Deriver.visibleText(orphan.text)
-            out[orphan.id] = document.sequence.filter { document.paragraphs[$0].map(Deriver.visibleText) == words }.count
+            out[orphan.id] = document.paragraphsShowing(orphan.text)
         }
         return out
     }

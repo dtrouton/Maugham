@@ -163,10 +163,10 @@
   "claim_id": "M4-RW-011",
   "scope": "Document.restoreToOp",
   "kind": "INVARIANT",
-  "statement": "every word the rewind took away stays derivable at the pre-rewind tip: Deriver.derive(ops:upTo: preTip) reproduces the pre-rewind paragraphs exactly",
+  "statement": "every word the rewind took away stays derivable at the pre-rewind tip: Deriver.derive(ops:upTo: preTip) reproduces the pre-rewind paragraphs exactly. `restoreToOpUndoable` and `revertToCheckpointUndoable` take `preTip` after their first flush, so a merge in flight at the press lands before it and the ⌘Z keeps the merged lines, on the page and in a cold derive (#174 R6; before, `restoreToOpUndoable` took it before the flush and its ⌘Z took another device's merged words off the page for every device)",
   "source": {
    "type": "CHARACTERIZATION",
-   "ref": "RewindCharacterization.test_rewind_isAppendOnly_andThePreRewindWordsStayDerivable"
+   "ref": "RewindCharacterization.test_rewind_isAppendOnly_andThePreRewindWordsStayDerivable; MaughamTests/OpLog/RestoreUndoOverAMergeTests.swift: test_theUndoOfARestorePressedDuringAMergeKeepsTheMergedWords, test_theUndoOfACheckpointRevertPressedDuringAMergeKeepsTheMergedWords"
   },
   "warrant": "HIGH",
   "intent": "INTENTIONAL",

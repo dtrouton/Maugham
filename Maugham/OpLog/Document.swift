@@ -2934,12 +2934,15 @@ public final class Document {
             // `_orderingDirty` set, so `emitSequence` is always true for it —
             // the sequence IS its payload.
             let emitSequence = _orderingDirty
-            // What this burst emits, fixed before the append's suspension
-            // (H1, #152): `changes` above, and the ordering generation its
-            // `sequence` reflects. The main actor is free during the append,
-            // so the writer can type, press Return or delete a paragraph
-            // before it returns; those are not in this op, and the clear below
-            // is relative to this snapshot so they stay for the next burst.
+            // What this burst emits, fixed before it awaits the append (H1,
+            // #152): `changes` above, and the ordering generation its
+            // `sequence` reflects. The clear below is relative to this
+            // snapshot, so a change made during the append stays for the next
+            // burst. Today nothing can make one: the append never yields the
+            // main actor (`OpLogAppendNeverSuspendsTests`, #174), and the H1
+            // tests make the window synchronously through
+            // `beforeChainedAppendForTesting`. The guard is defence against a
+            // suspension being added to the append later.
             let orderingGenerationEmitted = _orderingGeneration
             // P3a Task 8: a burst is manuscript text, and manuscript text is
             // the AUTHOR's whatever actor opened this document. The redirect is
