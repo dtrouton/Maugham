@@ -25,6 +25,19 @@
 - **D13. A notebook's own notes do not stop it being a notebook's shape**: `NotebookShape.of` counts images and ignores note children for the in-place arm.
 - **D14. AI off means no Scribe**: the verbs are offered disabled with the app's existing sentence for that, as the compiler's are.
 
+## After the spike (2026-12-20, `docs/superpowers/notes/2026-12-20-scribe-spike.md`)
+
+The image reaches a bridged run. These replace or sharpen the decisions above; where they disagree, these win.
+
+- **S1 (settles D2). A fresh session per turn**: one for each page's read, one for each page's check, each ended when its `result` arrives. A second page in the same session read no better and cost more. Scribe therefore holds at most one runner at a time; the roster census must still see it (its blind spot is a *collection* of runners: do not hold one).
+- **S2. One user line per session, never a second before the `result`.** Two lines written up front were merged into one turn whose result held two JSON objects. `ScribeReport` **rejects a reply holding more than one top-level object**; it never takes the last.
+- **S3. One whole-page `read_document` call, no crops, no second look.** Crops tripled the cost and made the read worse. The briefing says so for the read and for the check, and names the size to ask for (the default; never 4096).
+- **S4. The briefing's rules are the whole rules.** It tells the model not to call `get_help` (opus fetched the conversation's skill unprompted and read by two rule sets).
+- **S5. Two more rules in D9**: the writer's misspellings are kept exactly, with a doubt, never corrected; a page number written on the page is left out and is not counted as crossed-out.
+- **S6. Fix `ImageResponseBuilder`'s fallback** (Task 1): at `max_dimension: 4096` on a 12 MP photograph it stops at 0.42× the request and fails with "even at 256px" though 256 was never tried. The ladder must reach its stated floor before it says so. An existing tool's defect; no new tool.
+- **S7. Scribe's sessions keep no transcript.** The CLI saves every image it is shown, with the conversation, under `~/.claude/projects/`: a copy of the writer's notebook outside the book. Scribe's sessions pass `--no-session-persistence` (verify the flag against `claude --help` on the located CLI; if it is not there, stop and report). It is an option on the session that only Scribe sets; every other session's arguments are unchanged and `ClaudeCLISessionTests.test_spawnArgumentsMatchTheSpike` stays as it is, with a twin for Scribe's.
+- **S8. The model is the depth menu's.** Standard read a page in about 30 s; the others were not more accurate.
+
 ## Global Constraints
 
 - Branch `claude/handwritten-pages`, `/Users/denver/src/Maugham`. Commit per task. Never push, merge or tag.
@@ -65,6 +78,7 @@ Nothing in the app has ever had a bridged in-app run look at an image. Prove it 
 - [ ] `NotebookRecord` per D6: Codable with unknown-tolerant decoding, read and written through the same coordination `ResearchNoteRecord` uses; the sync classifier knows the new directory (`MaughamSidecarPath`, in Core, with its tests); a missing or unreadable record is "nothing read yet", never an error screen.
 - [ ] `scribeHash` uses the note record's existing content hash function; do not invent a second.
 - [ ] The cross-out setting per D11, with its two values and its default.
+- [ ] S6: `ImageResponseBuilder`'s ladder, failing test first (a large synthetic image at 4096), with the message true when it does fail.
 - [ ] Gate: default (plus `core`, `phone` for the classifier).
 
 ### Task 2 — The briefing and the report (pure) · sonnet
