@@ -19,9 +19,13 @@ import MaughamCore
 ///   parsed. A failed turn, an unreadable reply and a cancelled turn reach
 ///   only `recordFailure` (the record, never the note): D8, a failed page
 ///   writes nothing.
-/// - **The writer's words are never overwritten** (D7): `mayReplace` is the
+/// - **The writer's words are never overwritten** (D7): `standing` is the
 ///   one rule, asked before a page's session is spent and again by `land`
-///   just before it writes.
+///   just before it writes. The writer's consent is the HASH of the text
+///   they were asked about, so text changed after they agreed is still kept.
+/// - **A refusal is asked before any session is spent** (`Environment.refusal`,
+///   before each page's turn): the notebook gone, the note door's refusal, an
+///   unreadable note end the run, told once, with no page marked.
 ///
 /// **Cancel kills the turn in flight**, as the translator's does: the page in
 /// flight is left as it was (not marked failed: the writer stopped it), every
@@ -54,6 +58,11 @@ final class ScribeOrchestrator {
         /// Nothing about any page: no CLI, Claude turned off mid-run, the
         /// bridge config could not be written. No page was marked.
         case run(CompilerRunFailure)
+        /// Nothing about any page either: the notebook can no longer be
+        /// written to (gone, no longer a notebook, the note door's refusal,
+        /// the note unreadable), found before a session was spent. The
+        /// sentence is the writer's. No page was marked.
+        case refused(String)
         /// Every page the run tried failed (D8); each is `failed` in the
         /// record with its reason.
         case everyPageFailed(Summary)
@@ -82,18 +91,26 @@ final class ScribeOrchestrator {
         /// Landed and checked; `checkFailure` is the check's failure, if it
         /// had one (the page stays read).
         case read(checkFailure: String?)
-        /// The page holds no writing: landed as an empty section.
-        case blank
+        /// The page holds no writing, and the check did not find any (or
+        /// could not run: `checkFailure`): landed as an empty section.
+        case blank(checkFailure: String?)
+        /// The text landed in the note, but the record of it could not be
+        /// written: the section reads as text Scribe did not record.
+        case writtenNotRecorded
         /// Nothing landed; the record holds this reason.
         case failed(String)
-        /// The page's section is the writer's (D7) and nobody consented: not
-        /// read, nothing written.
+        /// The writer changed the text Scribe wrote (D7) and nobody
+        /// consented: not read, nothing written.
         case keptWritersText
+        /// The page already has text in the note that Scribe holds no record
+        /// of writing (record lost, written by a conversation): kept, as the
+        /// writer's, until Read Again asks.
+        case keptUnrecordedText
 
         var landed: Bool {
             switch self {
-            case .read, .blank: return true
-            case .failed, .keptWritersText: return false
+            case .read, .blank, .writtenNotRecorded: return true
+            case .failed, .keptWritersText, .keptUnrecordedText: return false
             }
         }
     }
@@ -111,9 +128,14 @@ final class ScribeOrchestrator {
         case noSuchPage
         /// Every page is already read: Transcribe has nothing to do.
         case nothingToRead
-        /// Read Again on a page whose section the writer changed (D7): asked
-        /// again with `overwritingWritersEdits: true` once they agree.
-        case writerEdited(pageTitle: String)
+        /// Two pages share a title, so their sections in the note could not
+        /// be told apart.
+        case duplicatePageTitle(String)
+        /// Read Again on a page whose section is not what Scribe last wrote
+        /// (D7): asked, then called again with `consentedHash: sectionHash`.
+        /// `edited` is true when Scribe's record names other text (the
+        /// writer's edit), false when it records none.
+        case asksBeforeReplacing(pageTitle: String, sectionHash: String, edited: Bool)
     }
 
     /// What a verb answers when its run is over.
@@ -148,8 +170,9 @@ final class ScribeOrchestrator {
         let read: ScribeReport.Read
         /// The first page's `continues_from_previous` is ignored.
         let isFirstPage: Bool
-        /// The writer agreed to replace their edit of this page (D7).
-        let consent: Bool
+        /// The hash of the text the writer agreed to replace (D7); nil
+        /// without consent.
+        let consentedHash: String?
         /// False once the run was abandoned: `land` asks before its first
         /// write and writes nothing after a no.
         let stillWanted: @MainActor () -> Bool
@@ -158,10 +181,17 @@ final class ScribeOrchestrator {
     enum Landed: Equatable {
         /// The section and the record hold this read.
         case landed
+        /// The section holds this read; the record could not be written.
+        case landedNotRecorded
         /// Nothing written; the reason the record should hold.
         case failed(String)
-        /// D7: the section is the writer's. Nothing written.
+        /// Nothing written, and nothing about this page: the run ends, told
+        /// with this sentence (`Failure.refused`).
+        case refused(String)
+        /// D7: the section is the writer's edit. Nothing written.
         case keptWritersText
+        /// D7: the section is text Scribe holds no record of. Nothing written.
+        case keptUnrecordedText
         /// The run was abandoned before the first write.
         case abandoned
     }
@@ -180,9 +210,10 @@ final class ScribeOrchestrator {
         var transcription: @MainActor (String) async -> String?
         /// The book's cross-out setting (D11).
         var crossedOut: @MainActor () -> CrossedOutWriting
-        /// The book's names, for the read. Production passes none: the
-        /// declared world holds clauses, not a list of names.
-        var names: @MainActor () -> [String] = { [] }
+        /// Why nothing can be written to this notebook's note now, said for
+        /// the writer, or nil: the same refusals `land` meets, asked before
+        /// each page's session is spent.
+        var refusal: @MainActor (String) async -> String? = { _ in nil }
         var writeMCPConfig: @MainActor () throws -> URL
         /// `(configPath, model)` → a session that keeps no transcript (S7).
         var makeRunner: @MainActor (URL, String) -> CompilerRunner
@@ -205,14 +236,34 @@ final class ScribeOrchestrator {
 
     // MARK: - D7
 
+    /// Whose a page's section is, for a read about to replace it.
+    enum Standing: Equatable {
+        /// Absent, still exactly what Scribe last wrote, or exactly what the
+        /// writer agreed to replace.
+        case mayReplace
+        /// Scribe's record names other text: the writer edited it.
+        case writersEdit
+        /// Scribe holds no record of writing it.
+        case notRecorded
+    }
+
     /// **The one rule for replacing a page's text** (D7): an absent section,
-    /// a section still holding exactly what Scribe last wrote, or the
-    /// writer's consent. Asked before a page's session is spent and by
-    /// `land` just before it writes.
-    static func mayReplace(section: TranscriptionSections.Section?, scribeHash: String?,
-                           consent: Bool) -> Bool {
-        guard let section else { return true }
-        return consent || section.contentHash == scribeHash
+    /// a section still holding exactly what Scribe last wrote, or exactly
+    /// the text the writer consented to replace (`consentedHash`), so an
+    /// edit made after they agreed is kept. Asked before a page's session is
+    /// spent and by `land` just before it writes.
+    static func standing(section: TranscriptionSections.Section?, scribeHash: String?,
+                         consentedHash: String?) -> Standing {
+        guard let section else { return .mayReplace }
+        let hash = section.contentHash
+        if hash == scribeHash || hash == consentedHash { return .mayReplace }
+        return scribeHash == nil ? .notRecorded : .writersEdit
+    }
+
+    /// The title two of `pages` share, or nil.
+    static func duplicateTitle(in titles: [String]) -> String? {
+        var seen = Set<String>()
+        return titles.first { !seen.insert($0).inserted }
     }
 
     // MARK: - State
@@ -251,8 +302,9 @@ final class ScribeOrchestrator {
 
     // MARK: - The verbs
 
-    /// **Transcribe**: read every unread and failed page, in page order.
-    /// Returns when the run ends.
+    /// **Transcribe**: read every page not read yet, in page order: unread,
+    /// failed, or recorded read but with no section in the note (the note or
+    /// its section was deleted). Returns when the run ends.
     func transcribe(notebookId: String) async -> Outcome {
         let environment: Environment
         let notebook: Notebook
@@ -260,18 +312,26 @@ final class ScribeOrchestrator {
         case .failure(let refusal): return .refused(refusal)
         case .success(let admitted): (environment, notebook) = admitted
         }
-        let record = environment.record(notebookId)
-        let pages = notebook.pages.filter { record.page($0.id).state != .read }
-        guard !pages.isEmpty else { return .refused(.nothingToRead) }
         let generation = claim(notebookId)
-        return await run(notebook, pages: pages, consent: false, generation: generation)
+        let body = await environment.transcription(notebookId)
+        guard runGeneration == generation else { return .abandoned }
+        let sections = TranscriptionSections(parsing: body ?? "")
+        let record = environment.record(notebookId)
+        let pages = notebook.pages.filter {
+            record.page($0.id).state != .read || sections.section(forPage: $0.title) == nil
+        }
+        guard !pages.isEmpty else {
+            release()
+            return .refused(.nothingToRead)
+        }
+        return await run(notebook, pages: pages, consentedHash: nil, generation: generation)
     }
 
     /// **Read Again** on one page, whatever its state. Refused with
-    /// `.writerEdited` when the writer changed its section and
-    /// `overwritingWritersEdits` is false (D7); nothing is spent.
-    func readAgain(notebookId: String, pageId: String,
-                   overwritingWritersEdits consent: Bool) async -> Outcome {
+    /// `.asksBeforeReplacing` when its section is not what Scribe last wrote
+    /// and is not the text the writer consented to replace (D7); nothing is
+    /// spent. `consentedHash` is the `sectionHash` that refusal named.
+    func readAgain(notebookId: String, pageId: String, consentedHash: String?) async -> Outcome {
         let environment: Environment
         let notebook: Notebook
         switch admit(notebookId) {
@@ -282,17 +342,18 @@ final class ScribeOrchestrator {
             return .refused(.noSuchPage)
         }
         let generation = claim(notebookId)
-        if !consent {
-            let body = await environment.transcription(notebookId)
-            guard runGeneration == generation else { return .abandoned }
-            let section = TranscriptionSections(parsing: body ?? "").section(forPage: page.title)
+        let body = await environment.transcription(notebookId)
+        guard runGeneration == generation else { return .abandoned }
+        if let section = TranscriptionSections(parsing: body ?? "").section(forPage: page.title) {
             let scribeHash = environment.record(notebookId).page(pageId).scribeHash
-            guard Self.mayReplace(section: section, scribeHash: scribeHash, consent: false) else {
-                active = nil
-                return .refused(.writerEdited(pageTitle: page.title))
+            let standing = Self.standing(section: section, scribeHash: scribeHash, consentedHash: consentedHash)
+            guard standing == .mayReplace else {
+                release()
+                return .refused(.asksBeforeReplacing(pageTitle: page.title, sectionHash: section.contentHash,
+                                                     edited: standing == .writersEdit))
             }
         }
-        return await run(notebook, pages: [page], consent: consent, generation: generation)
+        return await run(notebook, pages: [page], consentedHash: consentedHash, generation: generation)
     }
 
     /// **Stop Reading.** Kills the turn in flight (the translator's
@@ -332,7 +393,16 @@ final class ScribeOrchestrator {
         guard let notebook = environment.notebook(notebookId), !notebook.pages.isEmpty else {
             return .failure(.notANotebook)
         }
+        if let title = Self.duplicateTitle(in: notebook.pages.map(\.title)) {
+            return .failure(.duplicatePageTitle(title))
+        }
         return .success((environment, notebook))
+    }
+
+    /// A claimed run that ends before its first page.
+    private func release() {
+        active = nil
+        stopRequested = nil
     }
 
     /// Claimed synchronously, before the verb's first suspension, so a
@@ -344,7 +414,7 @@ final class ScribeOrchestrator {
         return runGeneration
     }
 
-    private func run(_ notebook: Notebook, pages: [Notebook.Page], consent: Bool,
+    private func run(_ notebook: Notebook, pages: [Notebook.Page], consentedHash: String?,
                      generation: Int) async -> Outcome {
         var results: [PageResult] = []
         let order = notebook.pages.map(\.title)
@@ -354,13 +424,15 @@ final class ScribeOrchestrator {
             let step = index + 1
             runState = .reading(notebookId: notebook.id, page: step, of: pages.count, pageId: page.id)
             let outcome = await readPage(page, in: notebook, order: order, step: step, of: pages.count,
-                                         consent: consent, environment: environment,
+                                         consentedHash: consentedHash, environment: environment,
                                          generation: generation)
             switch outcome {
             case .abandoned: return .abandoned
             case .stopped: stopRequested = generation
             case .runFailed(let failure):
                 return end(.failed(notebookId: notebook.id, failure: .run(failure)))
+            case .refused(let sentence):
+                return end(.failed(notebookId: notebook.id, failure: .refused(sentence)))
             case .page(let result):
                 results.append(PageResult(pageId: page.id, pageTitle: page.title, outcome: result))
             }
@@ -389,22 +461,31 @@ final class ScribeOrchestrator {
         case stopped
         /// Nothing about this page: the run cannot go on.
         case runFailed(CompilerRunFailure)
+        /// Nothing can be written to the notebook: the run cannot go on.
+        case refused(String)
         case abandoned
     }
 
-    /// One page: D7 asked first, the read, the landing, the check.
+    /// One page: the refusal and D7 asked first, the read, the landing, the
+    /// check. A page read as blank is checked BEFORE it lands, so a check
+    /// that finds writing leaves it failed with nothing written.
     private func readPage(_ page: Notebook.Page, in notebook: Notebook, order: [String],
-                          step: Int, of count: Int, consent: Bool,
+                          step: Int, of count: Int, consentedHash: String?,
                           environment: Environment, generation: Int) async -> PageRun {
         let pageNumber = (notebook.pages.firstIndex(of: page) ?? 0) + 1
+        let refusal = await environment.refusal(notebook.id)
+        guard runGeneration == generation else { return .abandoned }
+        if let refusal { return .refused(refusal) }
         let body = await environment.transcription(notebook.id)
         guard runGeneration == generation else { return .abandoned }
         if stopRequested == generation { return .stopped }
         let sections = TranscriptionSections(parsing: body ?? "")
         let scribeHash = environment.record(notebook.id).page(page.id).scribeHash
-        guard Self.mayReplace(section: sections.section(forPage: page.title),
-                              scribeHash: scribeHash, consent: consent) else {
-            return .page(.keptWritersText)
+        switch Self.standing(section: sections.section(forPage: page.title),
+                             scribeHash: scribeHash, consentedHash: consentedHash) {
+        case .mayReplace: break
+        case .writersEdit: return .page(.keptWritersText)
+        case .notRecorded: return .page(.keptUnrecordedText)
         }
         // The previous page's ending, from the note (never a model's memory).
         let previous = pageNumber > 1 ? notebook.pages[pageNumber - 2].title : nil
@@ -414,9 +495,11 @@ final class ScribeOrchestrator {
         let message = ScribeBriefing.read(inputs: .init(
             projectId: environment.projectId, documentId: page.id, pageTitle: page.title,
             pageNumber: pageNumber, pageCount: notebook.pages.count,
-            previousPageEnding: ending, names: environment.names(), crossedOut: crossedOut))
+            previousPageEnding: ending, crossedOut: crossedOut))
 
-        let event = await turn(message, environment: environment)
+        guard let event = await turn(message, environment: environment) else {
+            return .runFailed(Self.bridgeConfigFailure)
+        }
         guard runGeneration == generation else { return .abandoned }
 
         let read: ScribeReport.Read
@@ -437,47 +520,98 @@ final class ScribeOrchestrator {
             }
             read = parsed
         }
+        if read.unseen { return failPage(page, notebook, Self.pageUnseen, environment: environment) }
+
+        // A blank page: is there really no writing on it? Asked before it
+        // lands, so a "yes" writes nothing.
+        var blankCheck: Result<[NotebookRecord.Doubt], CheckFailure>?
+        if read.blank {
+            if stopRequested == generation {
+                blankCheck = .failure(CheckFailure(reason: Self.checkStopped))
+            } else {
+                runState = .checking(notebookId: notebook.id, page: step, of: count, pageId: page.id)
+                let answer = await checkTurn(
+                    ScribeBriefing.blankCheck(inputs: .init(
+                        projectId: environment.projectId, documentId: page.id, pageTitle: page.title)),
+                    parse: ScribeReport.parseBlankCheck, environment: environment)
+                guard runGeneration == generation else { return .abandoned }
+                switch answer {
+                case .success(true):
+                    return failPage(page, notebook, Self.blankDisputed, environment: environment)
+                case .success(false): blankCheck = .success([])
+                case .failure(let failure): blankCheck = .failure(failure)
+                }
+            }
+        }
 
         // The one arm that lands words.
         let landed = await environment.land(Landing(
             notebookId: notebook.id, page: page, pageOrder: order, read: read,
-            isFirstPage: pageNumber == 1, consent: consent,
+            isFirstPage: pageNumber == 1, consentedHash: consentedHash,
             stillWanted: { [weak self] in self?.runGeneration == generation }))
         guard runGeneration == generation else { return .abandoned }
         switch landed {
         case .abandoned: return .abandoned
+        case .refused(let sentence): return .refused(sentence)
         case .keptWritersText: return .page(.keptWritersText)
+        case .keptUnrecordedText: return .page(.keptUnrecordedText)
         case .failed(let reason): return failPage(page, notebook, reason, environment: environment)
+        // No record to hold a check's doubts: not checked.
+        case .landedNotRecorded: return .page(.writtenNotRecorded)
         case .landed: break
         }
-        // A blank page has nothing to check against.
-        if read.blank { return .page(.blank) }
+        if let blankCheck {
+            environment.recordCheck(notebook.id, page.id, blankCheck)
+            if case .failure(let failure) = blankCheck { return .page(.blank(checkFailure: failure.reason)) }
+            return .page(.blank(checkFailure: nil))
+        }
         if stopRequested == generation {
             environment.recordCheck(notebook.id, page.id, .failure(CheckFailure(reason: Self.checkStopped)))
             return .page(.read(checkFailure: Self.checkStopped))
         }
 
         runState = .checking(notebookId: notebook.id, page: step, of: count, pageId: page.id)
-        let check = await turn(ScribeBriefing.check(inputs: .init(
-            projectId: environment.projectId, documentId: page.id, pageTitle: page.title,
-            text: read.text, crossedOut: crossedOut)), environment: environment)
+        let result = await checkTurn(
+            ScribeBriefing.check(inputs: .init(
+                projectId: environment.projectId, documentId: page.id, pageTitle: page.title,
+                text: read.text, crossedOut: crossedOut)),
+            parse: ScribeReport.parseCheck, environment: environment)
         guard runGeneration == generation else { return .abandoned }
-        let result: Result<[NotebookRecord.Doubt], CheckFailure>
-        switch check {
-        case .resultText(let text):
-            result = ScribeReport.parseCheck(text).map { .success($0) }
-                ?? .failure(CheckFailure(reason: RoundNarrative.failureCopy(.unusableOutput, session: .transcription)))
-        case .failed(let failure) where failure.isTheWritersOwnDoing:
-            result = .failure(CheckFailure(reason: Self.checkStopped))
-        case .failed(let failure):
-            result = .failure(CheckFailure(reason: RoundNarrative.failureCopy(failure, session: .transcription)))
-        case .started:
-            result = .failure(CheckFailure(reason: RoundNarrative.failureCopy(.unusableOutput, session: .transcription)))
-        }
         environment.recordCheck(notebook.id, page.id, result)
         if case .failure(let failure) = result { return .page(.read(checkFailure: failure.reason)) }
         return .page(.read(checkFailure: nil))
     }
+
+    /// One check turn, its reply parsed by `parse`; any way it fails is a
+    /// `CheckFailure` with its sentence (the page it checks stays as it is).
+    private func checkTurn<Answer>(_ message: String, parse: (String) -> Answer?,
+                                   environment: Environment) async -> Result<Answer, CheckFailure> {
+        let unusable = CheckFailure(reason: RoundNarrative.failureCopy(.unusableOutput, session: .transcription))
+        switch await turn(message, environment: environment) {
+        case nil:
+            return .failure(CheckFailure(reason: RoundNarrative.failureCopy(Self.bridgeConfigFailure,
+                                                                            session: .transcription)))
+        case .resultText(let text)?:
+            return parse(text).map { .success($0) } ?? .failure(unusable)
+        case .failed(let failure)? where failure.isTheWritersOwnDoing:
+            return .failure(CheckFailure(reason: Self.checkStopped))
+        case .failed(let failure)?:
+            return .failure(CheckFailure(reason: RoundNarrative.failureCopy(failure, session: .transcription)))
+        case .started?:
+            return .failure(unusable)
+        }
+    }
+
+    /// The record's sentence for a page whose photograph the reader could
+    /// not see (it says so rather than reporting the page blank).
+    static let pageUnseen = "Claude couldn\u{2019}t see the page\u{2019}s photograph, so nothing was written."
+    /// The record's sentence for a page read as blank that the check found
+    /// writing on.
+    static let blankDisputed =
+        "It was read as blank, but the check found writing on it, so nothing was written."
+    /// What a bridge config that could not be written is, as a run failure.
+    static let bridgeConfigFailure = CompilerRunFailure.sessionDied(
+        detail: "Scribe\u{2019}s bridge config could not be written")
 
     /// The record's sentence for a check the writer stopped.
     static let checkStopped = "Stopped before the check finished."
@@ -501,11 +635,10 @@ final class ScribeOrchestrator {
     // MARK: - The session
 
     /// One turn in a fresh session, ended when it answers (S1, S2): one
-    /// message per session, the session never reused.
-    private func turn(_ message: String, environment: Environment) async -> CompilerRunEvent {
-        guard let url = try? environment.writeMCPConfig() else {
-            return .failed(.sessionDied(detail: "Scribe's bridge config could not be written"))
-        }
+    /// message per session, the session never reused. Nil when the bridge
+    /// config could not be written: nothing was spawned.
+    private func turn(_ message: String, environment: Environment) async -> CompilerRunEvent? {
+        guard let url = try? environment.writeMCPConfig() else { return nil }
         let made = environment.makeRunner(url, environment.model)
         runner = made
         configURL = url

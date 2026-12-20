@@ -59,7 +59,8 @@ struct NotebookReadingModifier: ViewModifier {
 
     private func reload() {
         guard let store else { return }
-        reading.reload(research: store.manifest.research, projectURL: store.url)
+        reading.reload(research: store.manifest.research, projectURL: store.url,
+                       transcription: { ScribeIngest.body(of: $0, store: store)?.text })
     }
 
     private func title(of notebookId: String) -> String? {

@@ -6,11 +6,10 @@ import XCTest
 final class ScribeBriefingTests: XCTestCase {
 
     private func readInputs(pageNumber: Int = 2, ending: String? = "MURPHY bounds off.\nCUT TO.",
-                            names: [String] = ["Ivan", "Murphy"],
                             crossedOut: CrossedOutWriting = .leaveOut) -> ScribeBriefing.ReadInputs {
         ScribeBriefing.ReadInputs(
             projectId: "proj_abc", documentId: "res-1a2b3c4d", pageTitle: "Page \(pageNumber)",
-            pageNumber: pageNumber, pageCount: 6, previousPageEnding: ending, names: names,
+            pageNumber: pageNumber, pageCount: 6, previousPageEnding: ending,
             crossedOut: crossedOut)
     }
 
@@ -65,9 +64,24 @@ final class ScribeBriefingTests: XCTestCase {
         XCTAssertTrue(gap.contains("has not been transcribed"), gap)
     }
 
-    func test_theBooksNamesAreListedOnlyWhenItHasDeclaredThem() {
-        XCTAssertTrue(ScribeBriefing.read(inputs: readInputs()).contains("- Ivan\n- Murphy"))
-        XCTAssertFalse(ScribeBriefing.read(inputs: readInputs(names: [])).contains("Names this book uses"))
+    /// **A page that cannot be seen is said, never read as blank** (review
+    /// wave F3): the rule is printed with how the reply carries it.
+    func test_theReadSaysWhatToDoWhenThePageCannotBeSeen() {
+        let read = ScribeBriefing.read(inputs: readInputs())
+        XCTAssertTrue(read.contains("If you cannot see the page image, say so: never report the page blank"), read)
+        XCTAssertTrue(read.contains(#"Answer "unseen": true."#), read)
+    }
+
+    /// **The blank check asks only whether the page holds writing** (F3): one
+    /// whole-page look, the page named, never told the read found none.
+    func test_theBlankCheckAsksOnlyWhetherThereIsWriting() {
+        let check = ScribeBriefing.blankCheck(inputs: .init(projectId: "proj_abc", documentId: "res-1a2b3c4d",
+                                                            pageTitle: "Page 2"))
+        XCTAssertTrue(check.contains(#"document_id "res-1a2b3c4d""#), check)
+        XCTAssertTrue(check.contains(ScribeBriefing.oneLookSentence))
+        XCTAssertTrue(check.contains(ScribeBriefing.wholeRulesSentence))
+        XCTAssertTrue(check.hasSuffix(ScribeReport.blankCheckSchemaDescription))
+        XCTAssertFalse(check.lowercased().contains("blank"), "never told what the read found")
     }
 
     func test_theCrossOutSettingIsSaidByTheBooksChoice() {

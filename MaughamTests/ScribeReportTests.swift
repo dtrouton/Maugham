@@ -108,6 +108,33 @@ final class ScribeReportTests: XCTestCase {
         XCTAssertNil(ScribeReport.parseCheck(#"{"doubts": [{"reason": "r"}]}"#))
     }
 
+    /// **A page the reader could not see is said as that** (review wave
+    /// F3): `"unseen": true` parses as unseen whatever else is there, never
+    /// as a blank read; an `unseen` that is not a Bool refuses the report.
+    func test_anUnseenPageParsesAsUnseen() throws {
+        let unseen = try XCTUnwrap(ScribeReport.parseRead(#"{"unseen": true}"#))
+        XCTAssertTrue(unseen.unseen)
+        XCTAssertFalse(unseen.blank)
+        XCTAssertTrue(try XCTUnwrap(ScribeReport.parseRead(#"{"unseen": true, "blank": true, "text": ""}"#)).unseen)
+        XCTAssertNil(ScribeReport.parseRead(#"{"unseen": "yes", "text": "One."}"#))
+        XCTAssertFalse(try XCTUnwrap(ScribeReport.parseRead(clean)).unseen)
+    }
+
+    /// The blank check answers whether the page holds writing; an unseen
+    /// page or anything else is no answer.
+    func test_theBlankCheckParsesHasWriting() {
+        XCTAssertEqual(ScribeReport.parseBlankCheck(#"{"has_writing": false}"#), false)
+        XCTAssertEqual(ScribeReport.parseBlankCheck(#"{"has_writing": true}"#), true)
+        XCTAssertNil(ScribeReport.parseBlankCheck(#"{"unseen": true}"#))
+        XCTAssertNil(ScribeReport.parseBlankCheck(#"{"has_writing": false, "unseen": true}"#))
+        XCTAssertNil(ScribeReport.parseBlankCheck(#"{"has_writing": "no"}"#))
+        XCTAssertNil(ScribeReport.parseBlankCheck("There is nothing on it."))
+        XCTAssertEqual(ScribeReport.parseBlankCheck(ScribeReport.blankCheckSchemaDescription), false,
+                       "the worked example parses")
+        XCTAssertTrue(ScribeReport.blankCheckSchemaDescription.contains("\"\(ScribeReport.WireField.unseen)\""))
+        XCTAssertTrue(ScribeReport.readSchemaDescription.contains("\"\(ScribeReport.WireField.unseen)\""))
+    }
+
     /// The briefing prints the reply shape from here: every wire name the
     /// parser reads is in it, so a rewording cannot drift from the parser.
     func test_theSchemaDescriptionsNameEveryWireField() {

@@ -369,8 +369,9 @@ final class ReadThroughResearchSurfaceTests: XCTestCase {
         // question and the doors that ask it — rename, delete, move, unlink,
         // Make Notebook (handwritten pages plan 1), Transcribe and Read
         // Again (plan 2: `performNotebookReading`'s two arms that change a
-        // note) — and a move's losing chapters (closing round A3).
-        "Maugham/Views/BinderTreeSections.swift": 10,
+        // note), Read Again's Replace asked again (review wave F7) — and a
+        // move's losing chapters (closing round A3).
+        "Maugham/Views/BinderTreeSections.swift": 11,
         "Maugham/Views/BinderTreeDrops.swift": 2,           // a drag out, its named refusal
     ]
 

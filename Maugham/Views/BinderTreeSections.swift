@@ -812,11 +812,11 @@ struct BinderTreeVerbs {
             performNotebookVerb: { verb in performNotebookVerb(verb) },
             // Transcribe / Stop Reading / Read Again (handwritten pages plan
             // 2, D12): the window's cache answers; the door asks read-through.
-            notebookReading: { [state, store] item in
-                state.notebookReading.offer(for: item, in: store.manifest.research)
-            },
+            // Only a notebook or one of its pages reads the run's state, so
+            // the other rows are not redrawn as a run moves.
+            notebookReading: { [state] item in state.notebookReading.offer(for: item) },
             performNotebookReading: { verb in performNotebookReading(verb) },
-            statusLine: { [state] item in state.notebookReading.lines[item.id] })
+            statusLine: { [state] item in item.isNotebook ? state.notebookReading.lines[item.id] : nil })
         // A shared row's feedback: `internalDrop`/`externalDrop`'s own rule.
         bundle.dropAnswers = { item in dropAnswers(on: .researchRow(item.id)) }
         // The click's twin and ⌘↓'s (shell p5 Task 7, rows 64–66).
@@ -997,8 +997,8 @@ struct BinderTreeVerbs {
                 Self.say(await scribe.transcribe(notebookId: notebookId), state: state)
             }
         case .readAgain(let notebookId, let pageId):
-            if let refusal = readThroughRefusal([pageId]) { state.pendingError = refusal; return nil }
-            return Self.readAgain(notebookId: notebookId, pageId: pageId, consent: false, state: state)
+            if let refusal = readThroughRefusal([notebookId, pageId]) { state.pendingError = refusal; return nil }
+            return Self.readAgain(notebookId: notebookId, pageId: pageId, consentedHash: nil, state: state)
         }
     }
 
@@ -1010,13 +1010,21 @@ struct BinderTreeVerbs {
         return performNotebookReading(.transcribe(notebookId: notebook.id))
     }
 
-    /// Read Again's Replace: the same page again, with the writer's consent.
+    /// Read Again's Replace: the same page again, consenting to replace
+    /// exactly the text the writer was asked about. Read-through is asked
+    /// again: it may have begun while the question was up.
     @discardableResult
-    static func confirmReadAgain(_ ask: ReadAgainAsk, state: BinderTreeSectionsState) -> Task<Void, Never>? {
-        readAgain(notebookId: ask.notebookId, pageId: ask.pageId, consent: true, state: state)
+    static func confirmReadAgain(_ ask: ReadAgainAsk, store: ProjectStore,
+                                 state: BinderTreeSectionsState) -> Task<Void, Never>? {
+        if let refusal = readThroughRefusal([ask.notebookId, ask.pageId], store: store, state: state) {
+            state.pendingError = refusal
+            return nil
+        }
+        return readAgain(notebookId: ask.notebookId, pageId: ask.pageId, consentedHash: ask.consentedHash,
+                         state: state)
     }
 
-    private static func readAgain(notebookId: String, pageId: String, consent: Bool,
+    private static func readAgain(notebookId: String, pageId: String, consentedHash: String?,
                                   state: BinderTreeSectionsState) -> Task<Void, Never>? {
         guard let scribe = state.notebookReading.scribe else {
             state.pendingError = NotebookReading.notWired
@@ -1024,10 +1032,11 @@ struct BinderTreeVerbs {
         }
         return Task { @MainActor in
             let outcome = await scribe.readAgain(notebookId: notebookId, pageId: pageId,
-                                                 overwritingWritersEdits: consent)
-            if !consent, case .refused(.writerEdited(let title)) = outcome {
+                                                 consentedHash: consentedHash)
+            if case .refused(.asksBeforeReplacing(let title, let hash, let edited)) = outcome {
                 state.pendingAlert = .confirmReadAgain(
-                    ReadAgainAsk(notebookId: notebookId, pageId: pageId, pageTitle: title))
+                    ReadAgainAsk(notebookId: notebookId, pageId: pageId, pageTitle: title,
+                                 consentedHash: hash, edited: edited))
                 return
             }
             say(outcome, state: state)

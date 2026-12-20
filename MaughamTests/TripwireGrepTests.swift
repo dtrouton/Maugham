@@ -14126,13 +14126,16 @@ final class TripwireGrepTests: XCTestCase {
     /// - `MoveResearchItemTool` — the chapters a move takes a note from.
     /// - `ScribeIngest` — a page's read landing in its notebook's
     ///   `Transcription` note (handwritten pages plan 2), before the note is
-    ///   made or written: a refused page lands nothing.
+    ///   made or written: a refusal ends the run before a session is spent.
+    /// - `ProjectStore` (one more, review wave F4) — a page renamed inside a
+    ///   notebook carries its marker line only where this Mac may change the
+    ///   note (`carryTranscriptionMarker`).
     /// A MISSING one is a route that writes, or an editor that offers typing,
     /// without asking; an EXTRA one is a new asker: name it here.
     static let researchTextRefusalCallers: [String: Int] = [
         "type:ResearchNoteDoor": 1, "type:UpdateNoteTool": 1,
         "type:CentreColumn": 1, "type:PulledUpView": 1,
-        "type:ProjectStore": 7, "type:AddNoteTool": 1,
+        "type:ProjectStore": 8, "type:AddNoteTool": 1,
         "type:InspectorResearchPanel": 1, "type:InboxStore": 2, "type:LetterKeep": 1,
         "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
         "type:BinderPieceFold": 1, "type:ScribeIngest": 1,
@@ -16771,11 +16774,13 @@ extension TripwireGrepTests {
     /// own typed save of a card (`.saveTypedResearchText(`, one version per
     /// editing run): the palette funnel's `typed` arm, which only the card
     /// editor asks for.
+    /// `ProjectStore`'s fifth (review wave F4): `carryTranscriptionMarker`,
+    /// a renamed page's marker line in its notebook's `Transcription`.
     static let researchNoteDoorCallers: [String: Int] = [
         "type:AddNoteTool": 1,
         "type:InboxStore": 1,
         "type:LetterKeep": 1,
-        "type:ProjectStore": 4,
+        "type:ProjectStore": 5,
         "type:PromotionPerformer": 1,
         "type:UpdateNoteTool": 1,
         "type:ScribeIngest": 2,

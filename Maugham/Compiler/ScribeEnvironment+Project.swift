@@ -38,6 +38,10 @@ extension ScribeOrchestrator.Environment {
             crossedOut: { [weak documentStore] in
                 documentStore?.uiState.crossedOutWriting ?? .leaveOut
             },
+            refusal: { [weak store, weak documentStore] id in
+                guard let store, let documentStore else { return nil }
+                return await ScribeIngest.refusal(id, store: store, documentStore: documentStore)
+            },
             writeMCPConfig: {
                 try ClaudeCLISession.writeMCPConfig(
                     bridgeBinary: ClaudeCLISession.bridgeBinary,
@@ -109,6 +113,33 @@ enum ScribeIngest {
         }
     }
 
+    /// **Why nothing can be written to `notebookId`'s note now**, in the
+    /// writer's words, or nil (review wave F5): asked before each page's
+    /// session is spent, and again by `land` before it writes. The notebook
+    /// gone or no longer a notebook, the note door's refusal (RULING-65),
+    /// the note's file unreadable.
+    @MainActor
+    static func refusal(_ notebookId: String, store: ProjectStore,
+                        documentStore: DocumentStore) async -> String? {
+        guard let group = TreeWalk.find(id: notebookId, in: store.manifest.research) else {
+            return notebookGone
+        }
+        guard group.isNotebook else { return noLongerANotebook }
+        if let refusal = await documentStore.settledResearchTextRefusal(forANewNoteIn: notebookId, in: store) {
+            return ProjectStoreError.couldNotSave(noteTitle) + ": \(refusal.reason)."
+        }
+        if let note = transcriptionNote(in: notebookId, store: store) {
+            await documentStore.settleResearchNoteEdits(itemId: note.id)
+            if body(of: note, store: store) == nil { return noteUnreadable }
+        }
+        return nil
+    }
+
+    static let notebookGone = "The notebook is no longer in Research, so reading stopped."
+    static let noLongerANotebook = "It is no longer a notebook, so reading stopped."
+    static let noteUnreadable =
+        "The \u{201C}Transcription\u{201D} note couldn\u{2019}t be read, so reading stopped."
+
     /// A note's text and the bytes it was made from (the door's
     /// compare-and-swap), or nil when the file will not read. A missing file
     /// reads as empty.
@@ -122,8 +153,8 @@ enum ScribeIngest {
         return (text, .of(data))
     }
 
-    /// **The landing, in D4–D7's order**: the note door's refusal (RULING-65)
-    /// before anything is made; the note made on the first page that lands
+    /// **The landing, in D4–D7's order**: `refusal` (the note door's,
+    /// RULING-65, among them) before anything is made, which ends the run; the note made on the first page that lands
     /// (taken back if its first body write does not land); the section
     /// replaced only under D7; saved through the note door as the
     /// assistant's, `mustLand`; then the record. Anything that stops it before
@@ -131,12 +162,8 @@ enum ScribeIngest {
     @MainActor
     static func land(_ landing: ScribeOrchestrator.Landing, store: ProjectStore,
                      documentStore: DocumentStore, projectURL: URL) async -> ScribeOrchestrator.Landed {
-        guard ScribeIngest.notebook(landing.notebookId, in: store) != nil else {
-            return .failed("The notebook is no longer in Research, so nothing was written.")
-        }
-        if let refusal = await documentStore.settledResearchTextRefusal(
-            forANewNoteIn: landing.notebookId, in: store) {
-            return .failed(ProjectStoreError.couldNotSave(noteTitle) + ": \(refusal.reason).")
+        if let sentence = await refusal(landing.notebookId, store: store, documentStore: documentStore) {
+            return .refused(sentence)
         }
         guard landing.stillWanted() else { return .abandoned }
         let text = landing.read.blank ? "" : landing.read.text
@@ -149,15 +176,15 @@ enum ScribeIngest {
             }
             await documentStore.settleResearchNoteEdits(itemId: note.id)
             guard landing.stillWanted() else { return .abandoned }
-            guard let current = body(of: note, store: store) else {
-                return .failed("The transcription note couldn\u{2019}t be read, so nothing was written.")
-            }
+            guard let current = body(of: note, store: store) else { return .refused(noteUnreadable) }
             let sections = TranscriptionSections(parsing: current.text)
             let scribeHash = NotebookRecord.load(forNotebook: landing.notebookId, in: projectURL)
                 .page(landing.page.id).scribeHash
-            guard ScribeOrchestrator.mayReplace(section: sections.section(forPage: title),
-                                                scribeHash: scribeHash, consent: landing.consent) else {
-                return .keptWritersText
+            switch ScribeOrchestrator.standing(section: sections.section(forPage: title),
+                                               scribeHash: scribeHash, consentedHash: landing.consentedHash) {
+            case .mayReplace: break
+            case .writersEdit: return .keptWritersText
+            case .notRecorded: return .keptUnrecordedText
             }
             let newBody = sections.replacingSection(forPage: title, with: text, pageOrder: landing.pageOrder)
             switch await documentStore.saveResearchNote(
@@ -206,7 +233,9 @@ enum ScribeIngest {
     }
 
     /// The record, after the note's text landed: `read`, the hash of what
-    /// Scribe wrote (D7), the read's own doubts and what it left out.
+    /// Scribe wrote (D7), the read's own doubts and what it left out. A
+    /// record that will not write is `.landedNotRecorded`: the words are in
+    /// the note, so the page is never told as unread or failed.
     @MainActor
     private static func recordRead(_ landing: ScribeOrchestrator.Landing, text: String,
                                    projectURL: URL) -> ScribeOrchestrator.Landed {
@@ -221,10 +250,7 @@ enum ScribeIngest {
                 continuesFromPrevious: landing.isFirstPage ? nil : read.continuesFromPrevious,
                 failure: nil, checkFailure: nil, readAt: Date())
         }
-        guard recorded else {
-            return .failed("The page\u{2019}s text was written to the note, but its record couldn\u{2019}t be saved.")
-        }
-        return .landed
+        return recorded ? .landed : .landedNotRecorded
     }
 
     /// One page of a notebook's record changed and the record written whole.

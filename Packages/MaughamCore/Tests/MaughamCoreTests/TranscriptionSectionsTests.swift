@@ -133,4 +133,33 @@ final class TranscriptionSectionsTests: XCTestCase {
         let s = TranscriptionSections(parsing: body)
         XCTAssertEqual(s.sections.map(\.title), ["Page 1"])
     }
+
+    // MARK: - A page renamed
+
+    /// **A renamed page carries its marker** (review wave F4): only that
+    /// marker line changes, its line ending kept; every other byte stays.
+    func test_aRenamedPagesMarkerIsRewrittenAndNothingElse() {
+        let body = "Pre.\r\n\r\n[[Page 1]]\r\n\r\nOne.\r\n\r\n[[Page 2]]\r\n\r\nTwo.\r\n"
+        let renamed = TranscriptionSections(parsing: body).renamingSection(from: "Page 2", to: "The harbour")
+        XCTAssertEqual(renamed, "Pre.\r\n\r\n[[Page 1]]\r\n\r\nOne.\r\n\r\n[[The harbour]]\r\n\r\nTwo.\r\n")
+        let section = TranscriptionSections(parsing: renamed ?? "").section(forPage: "The harbour")
+        XCTAssertEqual(section?.contentHash, TranscriptionSections.contentHash(ofText: "Two."),
+                       "the text, and so its hash, is untouched")
+        XCTAssertEqual(TranscriptionSections(parsing: "[[A]]\n\nx").renamingSection(from: "A", to: "B"),
+                       "[[B]]\n\nx", "a body with no final newline")
+    }
+
+    /// Anything but one unambiguous change is refused: no section, two
+    /// sections with the old title, a section already holding the new one,
+    /// a title that cannot be a marker.
+    func test_anAmbiguousRenameChangesNothing() {
+        let body = "[[Page 1]]\n\nOne.\n\n[[Page 2]]\n\nTwo.\n\n[[Page 2]]\n\nAgain.\n"
+        let sections = TranscriptionSections(parsing: body)
+        XCTAssertNil(sections.renamingSection(from: "Page 3", to: "X"), "no section")
+        XCTAssertNil(sections.renamingSection(from: "Page 2", to: "X"), "two sections with the old title")
+        XCTAssertNil(sections.renamingSection(from: "Page 1", to: "Page 2"), "the new title is taken")
+        XCTAssertNil(sections.renamingSection(from: "Page 1", to: "a ]] b"), "not a marker")
+        // Control: the one unambiguous rename is made.
+        XCTAssertNotNil(sections.renamingSection(from: "Page 1", to: "X"))
+    }
 }

@@ -46,6 +46,8 @@ enum ScribeBriefing {
         Rule("Anything that is not on this page, such as the edge of a facing page in the photograph, is ignored."),
         Rule("When a page does not continue from the one before it, say so rather than smoothing it over.",
              detail: "Set continues_from_previous to false."),
+        Rule("If you cannot see the page image, say so: never report the page blank and never guess at it.",
+             detail: "Answer \"unseen\": true."),
     ]
 
     /// The book's setting (D11), said after the rules.
@@ -99,8 +101,6 @@ enum ScribeBriefing {
         /// The previous page's last lines, from the note (never from a
         /// model's memory); nil on the first page or when none landed.
         let previousPageEnding: String?
-        /// The characters and places the book has declared; empty for none.
-        let names: [String]
         let crossedOut: CrossedOutWriting
     }
 
@@ -120,12 +120,6 @@ enum ScribeBriefing {
             sections.append("This is the notebook's first page: there is no page before it.")
         } else {
             sections.append("The previous page has not been transcribed, so there is nothing to continue from.")
-        }
-        if !inputs.names.isEmpty {
-            sections.append(
-                "Names this book uses (characters and places), to help you read a name the writer "
-                + "scrawls or abbreviates. Never write a name that is not written on the page.\n"
-                + inputs.names.map { "- \($0)" }.joined(separator: "\n"))
         }
         let ruleLines = rules.map { rule in
             "- " + rule.key + (rule.detail.map { " " + $0 } ?? "")
@@ -169,6 +163,28 @@ enum ScribeBriefing {
         sections.append("The transcription:\n<<<\n\(inputs.text)\n>>>")
         sections.append(ScribeReport.checkSchemaDescription)
         return sections.joined(separator: "\n\n")
+    }
+
+    // MARK: - The blank check
+
+    struct BlankCheckInputs: Equatable {
+        let projectId: String
+        let documentId: String
+        let pageTitle: String
+    }
+
+    /// **A page read as blank, checked** (review wave F3): a fresh session
+    /// asked only whether the page holds any writing. It is never told the
+    /// read found none.
+    static func blankCheck(inputs: BlankCheckInputs) -> String {
+        [
+            "Check whether one handwritten notebook page holds any writing.",
+            "The page: \u{201C}\(inputs.pageTitle)\u{201D}; project_id \"\(inputs.projectId)\", document_id "
+                + "\"\(inputs.documentId)\". " + oneLookSentence,
+            "Look for any handwriting at all, however faint, small or crossed out. Do not transcribe it. "
+                + wholeRulesSentence,
+            ScribeReport.blankCheckSchemaDescription,
+        ].joined(separator: "\n\n")
     }
 
     // MARK: - The previous page

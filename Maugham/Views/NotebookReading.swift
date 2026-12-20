@@ -3,9 +3,9 @@ import MaughamCore
 
 /// **What the writer is offered on a notebook or one of its pages** (handwritten
 /// pages plan 2, D12, D14): Transcribe (or Transcribe Remaining Pages), Stop
-/// Reading while the notebook is being read, Read Again on a page that was
-/// read or failed. Drawn disabled, with its reason as help, while Claude is
-/// off or another run holds Scribe.
+/// Reading while the notebook is being read, Read Again on any page of a
+/// notebook. Drawn disabled, with its reason as help, while Claude is off,
+/// another run holds Scribe, or two pages share a title.
 struct NotebookReadingOffer: Equatable {
     enum Verb: Equatable {
         case transcribe(notebookId: String)
@@ -24,15 +24,24 @@ struct NotebookReadingOffer: Equatable {
     static let readAgainTitle = "Read Again"
 }
 
-/// **Read Again over the writer's own edit, asked** (D7): the page named, and
-/// Replace calls the verb again with the writer's consent.
+/// **Read Again over text Scribe did not write, asked** (D7): the page
+/// named, and Replace calls the verb again consenting to replace exactly the
+/// text the writer was asked about (`consentedHash`), so an edit made after
+/// they answered is still kept.
 struct ReadAgainAsk: Equatable {
     let notebookId: String
     let pageId: String
     let pageTitle: String
+    /// The hash of the section's text when the writer was asked.
+    let consentedHash: String
+    /// True when Scribe's record names other text (the writer edited it);
+    /// false when Scribe holds no record of the text at all.
+    let edited: Bool
 
     var title: String {
-        "\(pageTitle)\u{2019}s text has been edited. Read it again and replace your edits?"
+        edited
+            ? "\(pageTitle)\u{2019}s text has been edited. Read it again and replace your edits?"
+            : "\(pageTitle) already has text. Read it again and replace that text?"
     }
     static let confirmTitle = "Replace"
 }
@@ -57,21 +66,56 @@ final class NotebookReading {
     private(set) var claudeIsOn = false
     private(set) var liveNotebookId: String?
     private(set) var runState: ScribeOrchestrator.RunState = .idle
-    /// Each notebook's record, by notebook id.
+    /// Each notebook's record, by notebook id, as the writer sees it: a
+    /// page recorded read whose section is gone from the note reads unread
+    /// (`asShown`).
     private(set) var records: [String: NotebookRecord] = [:]
     /// Each notebook row's line, by notebook id; absent says nothing.
     private(set) var lines: [String: String] = [:]
+    /// Each notebook's page, by page id → its notebook: a page row's offer
+    /// finds its notebook here, never by walking the tree in a row's body
+    /// (tripwire 4).
+    private(set) var notebookOfPage: [String: ResearchItem] = [:]
     @ObservationIgnored private var notebooks: [ResearchItem] = []
 
     /// Every notebook's record read again, and the lines with them.
-    func reload(research: [ResearchItem], projectURL: URL) {
+    /// `transcription` reads a notebook's `Transcription` note body (nil when
+    /// it has none, or it will not read).
+    func reload(research: [ResearchItem], projectURL: URL,
+                transcription: (ResearchItem) -> String? = { _ in nil }) {
         notebooks = TreeWalk.collect(in: research) { $0.isNotebook }
         var next: [String: NotebookRecord] = [:]
+        var pages: [String: ResearchItem] = [:]
         for notebook in notebooks {
-            next[notebook.id] = NotebookRecord.load(forNotebook: notebook.id, in: projectURL)
+            let record = NotebookRecord.load(forNotebook: notebook.id, in: projectURL)
+            let note = (notebook.children ?? []).first { Self.isTranscriptionNote($0) }
+            let body = note.map { transcription($0) } ?? ""
+            next[notebook.id] = body.map {
+                Self.asShown(record, pages: Self.pages(of: notebook), sections: TranscriptionSections(parsing: $0))
+            } ?? record
+            for page in Self.pages(of: notebook) { pages[page.id] = notebook }
         }
         if next != records { records = next }
+        if pages != notebookOfPage { notebookOfPage = pages }
         recompute()
+    }
+
+    /// A notebook's `Transcription` note, as Scribe finds it (by its title).
+    static func isTranscriptionNote(_ item: ResearchItem) -> Bool {
+        item.type == .asset && item.kind == .document && item.title == ScribeIngest.noteTitle
+    }
+
+    /// **The record as the writer sees it**: a page recorded read whose
+    /// section is not in the note (the note or the section deleted) is
+    /// unread, as Transcribe treats it.
+    static func asShown(_ record: NotebookRecord, pages: [ResearchItem],
+                        sections: TranscriptionSections) -> NotebookRecord {
+        var shown = record
+        for page in pages where record.page(page.id).state == .read
+            && sections.section(forPage: page.title) == nil {
+            shown.pages[page.id]?.state = .unread
+        }
+        return shown
     }
 
     /// The run and the toggle as they are now.
@@ -93,17 +137,18 @@ final class NotebookReading {
         if next != lines { lines = next }
     }
 
-    /// The offer on `item` (a notebook, or a page of one) in `research`; nil
-    /// where none is. `mayChange` false (read-through, the posture) hides it.
-    func offer(for item: ResearchItem, in research: [ResearchItem], mayChange: Bool = true)
-        -> NotebookReadingOffer? {
+    /// The offer on `item` (a notebook, or a page of one); nil where none
+    /// is. `mayChange` false (read-through, the posture) hides it. A row that
+    /// is neither reads none of the run's state, so it is not redrawn as a
+    /// run moves.
+    func offer(for item: ResearchItem, mayChange: Bool = true) -> NotebookReadingOffer? {
         guard mayChange else { return nil }
         let notebook: ResearchItem?
         if item.isNotebook {
             notebook = nil
         } else if item.type == .asset, item.kind == .image {
-            notebook = TreeWalk.first(in: research) { ($0.children ?? []).contains { $0.id == item.id } }
-            guard notebook?.isNotebook == true else { return nil }
+            guard let found = notebookOfPage[item.id] else { return nil }
+            notebook = found
         } else {
             return nil
         }
@@ -127,15 +172,17 @@ final class NotebookReading {
 
     /// **The offer** on a notebook (`notebook` nil) or on a page of
     /// `notebook`. Transcribe is not offered once every page is read; Read
-    /// Again only on a page that was read or failed.
+    /// Again on any page, whatever its state (text Scribe holds no record of
+    /// is replaced only after asking, D7).
     static func offer(for item: ResearchItem, notebook: ResearchItem?, record: NotebookRecord,
                       liveNotebookId: String?, claudeIsOn: Bool) -> NotebookReadingOffer? {
         if let notebook {
-            guard notebook.isNotebook, record.page(item.id).state != .unread else { return nil }
+            guard notebook.isNotebook else { return nil }
             return NotebookReadingOffer(
                 verb: .readAgain(notebookId: notebook.id, pageId: item.id),
                 title: NotebookReadingOffer.readAgainTitle,
-                refusal: refusal(liveNotebookId: liveNotebookId, claudeIsOn: claudeIsOn, notebookId: notebook.id))
+                refusal: refusal(liveNotebookId: liveNotebookId, claudeIsOn: claudeIsOn, notebookId: notebook.id)
+                    ?? duplicateRefusal(notebook))
         }
         guard item.isNotebook else { return nil }
         let pages = pages(of: item)
@@ -149,7 +196,17 @@ final class NotebookReading {
         return NotebookReadingOffer(
             verb: .transcribe(notebookId: item.id),
             title: read == 0 ? NotebookReadingOffer.transcribeTitle : NotebookReadingOffer.transcribeRemainingTitle,
-            refusal: refusal(liveNotebookId: liveNotebookId, claudeIsOn: claudeIsOn, notebookId: item.id))
+            refusal: refusal(liveNotebookId: liveNotebookId, claudeIsOn: claudeIsOn, notebookId: item.id)
+                ?? duplicateRefusal(item))
+    }
+
+    /// Two pages sharing a title, said; nil when every title is its own.
+    static func duplicateRefusal(_ notebook: ResearchItem) -> String? {
+        ScribeOrchestrator.duplicateTitle(in: pages(of: notebook).map(\.title)).map(duplicateTitle)
+    }
+
+    static func duplicateTitle(_ title: String) -> String {
+        "Two pages are both called \u{201C}\(title)\u{201D}. Rename one, then transcribe."
     }
 
     /// Claude off first (the toggle's own sentence, D14), then a run that
@@ -203,8 +260,8 @@ final class NotebookReading {
         return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 
-    /// **A refused verb, said** — nil for `.writerEdited`, which is asked
-    /// (`ReadAgainAsk`), never said.
+    /// **A refused verb, said** — nil for `.asksBeforeReplacing`, which is
+    /// asked (`ReadAgainAsk`), never said.
     static func sentence(for refusal: ScribeOrchestrator.Refusal) -> String? {
         switch refusal {
         case .notWired: return notWired
@@ -213,7 +270,8 @@ final class NotebookReading {
         case .notANotebook: return "This notebook has no pages to read."
         case .noSuchPage: return "That page is no longer in the notebook."
         case .nothingToRead: return "Every page of this notebook has been read."
-        case .writerEdited: return nil
+        case .duplicatePageTitle(let title): return duplicateTitle(title)
+        case .asksBeforeReplacing: return nil
         }
     }
 
@@ -234,6 +292,9 @@ final class NotebookReading {
         case .failed(let id, .run(let failure)):
             notebookId = id
             sentences = [RoundNarrative.failureCopy(failure, session: .transcription)]
+        case .failed(let id, .refused(let sentence)):
+            notebookId = id
+            sentences = [sentence]
         case .failed(let id, .everyPageFailed(let summary)):
             notebookId = id
             sentences = Self.sentences(summary)
@@ -248,6 +309,8 @@ final class NotebookReading {
         var failed: [(reason: String, titles: [String])] = []
         var unchecked: [(reason: String, titles: [String])] = []
         var kept: [String] = []
+        var unrecorded: [String] = []
+        var notRecorded: [String] = []
         var blank: [String] = []
         func add(_ title: String, _ reason: String, to groups: inout [(reason: String, titles: [String])]) {
             if let at = groups.firstIndex(where: { $0.reason == reason }) {
@@ -260,7 +323,13 @@ final class NotebookReading {
             switch page.outcome {
             case .failed(let reason): add(page.pageTitle, reason, to: &failed)
             case .keptWritersText: kept.append(page.pageTitle)
-            case .blank: blank.append(page.pageTitle)
+            case .keptUnrecordedText: unrecorded.append(page.pageTitle)
+            case .writtenNotRecorded: notRecorded.append(page.pageTitle)
+            case .blank(let checkFailure):
+                blank.append(page.pageTitle)
+                if let checkFailure, checkFailure != ScribeOrchestrator.checkStopped {
+                    add(page.pageTitle, checkFailure, to: &unchecked)
+                }
             case .read(let checkFailure?) where checkFailure != ScribeOrchestrator.checkStopped:
                 add(page.pageTitle, checkFailure, to: &unchecked)
             case .read: break
@@ -268,6 +337,14 @@ final class NotebookReading {
         }
         var out = failed.map { "\(listed($0.titles)) couldn\u{2019}t be read \u{2014} \($0.reason)" }
         if !kept.isEmpty { out.append("Your edits to \(listed(kept)) were kept.") }
+        if !unrecorded.isEmpty {
+            out.append("\(listed(unrecorded)) already \(unrecorded.count == 1 ? "has" : "have") text in "
+                       + "Transcription. Use Read Again to replace it.")
+        }
+        if !notRecorded.isEmpty {
+            out.append("\(listed(notRecorded))\u{2019}s text was written to Transcription, but Maugham "
+                       + "couldn\u{2019}t record reading it, so Read Again will ask before replacing it.")
+        }
         out += unchecked.map { "\(listed($0.titles)) couldn\u{2019}t be checked \u{2014} \($0.reason)" }
         if !blank.isEmpty { out.append("\(listed(blank)) \(blank.count == 1 ? "is" : "are") blank.") }
         return out

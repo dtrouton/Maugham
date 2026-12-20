@@ -134,8 +134,9 @@ internal enum MaughamSidecarPath: Equatable {
 
     /// A notebook's record (`NotebookRecord`, `.maugham/notebooks/<notebook
     /// id>.json`, handwritten pages plan 2): what Scribe read, doubted and
-    /// left out. Routing intent: ignore — it is read when the notebook is
-    /// shown or read. The folder is asked of `NotebookRecord.folder`.
+    /// left out. Routing intent: another Mac's read arrived — tell the
+    /// window (`maughamNotebookRecordChanged`), which re-reads the tree's
+    /// notebook lines. The folder is asked of `NotebookRecord.folder`.
     case notebook(relativePath: String)
 
     /// A language's round ledger (`TranslationRoundStore`,

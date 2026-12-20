@@ -205,7 +205,7 @@ struct CentreColumn: View {
         // The row menu's own rule, asked through its one function.
         let mayChange = BinderTreeVerbs.offersChanging(
             item, readThroughRefuses: readThrough.refusal(.research(id)) != nil, store: store)
-        let offer = reading.offer(for: item, in: store.manifest.research, mayChange: mayChange)
+        let offer = reading.offer(for: item, mayChange: mayChange)
         let line = item.isNotebook ? reading.lines[id] : nil
         guard offer != nil || line != nil else { return nil }
         return NotebookReadingStrip(line: line, offer: offer) { verb in

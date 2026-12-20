@@ -105,7 +105,10 @@ final class NotebookReadingTests: XCTestCase {
                        NotebookReading.thisNotebookIsBeingRead)
     }
 
-    func test_readAgainIsOfferedOnAReadOrFailedPageOnly() {
+    /// **Read Again on any page of a notebook, whatever its state** (review
+    /// wave F2): an unread page may hold text Scribe has no record of (a lost
+    /// record, a conversation's), and Read Again is how it is replaced.
+    func test_readAgainIsOfferedOnEveryPageWhateverItsState() {
         let nb = Self.notebook()
         let record = Self.record(["p1": .read, "p2": .failed])
         func offer(_ id: String) -> NotebookReadingOffer? {
@@ -115,20 +118,68 @@ final class NotebookReadingTests: XCTestCase {
         XCTAssertEqual(offer("p1"), NotebookReadingOffer(verb: .readAgain(notebookId: "nb", pageId: "p1"),
                                                          title: "Read Again", refusal: nil))
         XCTAssertEqual(offer("p2")?.verb, .readAgain(notebookId: "nb", pageId: "p2"))
-        XCTAssertNil(offer("p3"), "an unread page is Transcribe's")
+        XCTAssertEqual(offer("p3")?.verb, .readAgain(notebookId: "nb", pageId: "p3"), "an unread page too")
     }
 
-    func test_theCacheOffersOnANotebooksPagesOnly() {
+    /// **Two pages with one title draw both verbs disabled, naming it**
+    /// (review wave F4).
+    func test_twoPagesWithOneTitleDrawTheVerbsDisabled() {
+        var nb = Self.notebook(pages: 3)
+        nb.children?.append(Self.page("p9", "Page 2"))
+        let sentence = "Two pages are both called \u{201C}Page 2\u{201D}. Rename one, then transcribe."
+        XCTAssertEqual(NotebookReading.offer(for: nb, notebook: nil, record: NotebookRecord(),
+                                             liveNotebookId: nil, claudeIsOn: true)?.refusal, sentence)
+        XCTAssertEqual(NotebookReading.offer(for: Self.page("p1", "Page 1"), notebook: nb, record: NotebookRecord(),
+                                             liveNotebookId: nil, claudeIsOn: true)?.refusal, sentence)
+        XCTAssertEqual(NotebookReading.sentence(for: .duplicatePageTitle("Page 2")), sentence)
+        // Control: titles that differ refuse nothing.
+        XCTAssertNil(NotebookReading.offer(for: Self.notebook(pages: 3), notebook: nil, record: NotebookRecord(),
+                                           liveNotebookId: nil, claudeIsOn: true)?.refusal)
+    }
+
+    private func cacheRoot() throws -> URL {
+        let root = TestTemp.root.appendingPathComponent("reading-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    /// **A page row finds its notebook in the cache**, built at reload, never
+    /// by walking the tree in a row's body (tripwire 4).
+    func test_theCacheOffersOnANotebooksPagesOnly() throws {
         let reading = NotebookReading()
         let nb = Self.notebook()
         let plain = ResearchItem(id: "g", title: "Scans", type: .group, kind: nil, path: "research/g",
                                  addedAt: Date(), children: [Self.page("x", "IMG_1")])
-        let research = [nb, plain]
-        XCTAssertNil(reading.offer(for: Self.page("x", "IMG_1"), in: research), "not a notebook's page")
-        XCTAssertNil(reading.offer(for: plain, in: research))
-        XCTAssertNil(reading.offer(for: nb.children![1], in: research), "the transcription is not a page")
-        XCTAssertEqual(reading.offer(for: nb, in: research)?.title, "Transcribe")
-        XCTAssertNil(reading.offer(for: nb, in: research, mayChange: false), "hidden, never disabled")
+        XCTAssertNil(reading.offer(for: nb.children![0]), "before a reload the cache knows no page")
+        reading.reload(research: [nb, plain], projectURL: try cacheRoot())
+        XCTAssertEqual(reading.notebookOfPage["p1"]?.id, "nb")
+        XCTAssertEqual(reading.offer(for: nb.children![0])?.verb, .readAgain(notebookId: "nb", pageId: "p1"))
+        XCTAssertNil(reading.offer(for: Self.page("x", "IMG_1")), "not a notebook's page")
+        XCTAssertNil(reading.offer(for: plain))
+        XCTAssertNil(reading.offer(for: nb.children![1]), "the transcription is not a page")
+        XCTAssertEqual(reading.offer(for: nb)?.title, "Transcribe")
+        XCTAssertNil(reading.offer(for: nb, mayChange: false), "hidden, never disabled")
+    }
+
+    /// **A page recorded read whose section is gone reads unread** (review
+    /// wave F7), in the row's count and the Transcribe offer; a note that
+    /// will not read changes nothing. Disable experiment: store the loaded
+    /// record unadjusted in `reload` and the count reads 2 of 4.
+    func test_aReadPageWhoseSectionIsGoneCountsAsUnread() throws {
+        let root = try cacheRoot()
+        let nb = Self.notebook()
+        try NotebookRecord.write(Self.record(["p1": .read, "p2": .read]), forNotebook: "nb", in: root)
+        let body = TranscriptionSections.markerLine(forPage: "Page 1") + "\n\nOne.\n"
+        let reading = NotebookReading()
+
+        reading.reload(research: [nb], projectURL: root, transcription: { _ in body })
+        XCTAssertEqual(reading.lines["nb"], "1 of 4 pages read")
+        XCTAssertEqual(reading.offer(for: nb)?.title, "Transcribe Remaining Pages")
+
+        reading.reload(research: [nb], projectURL: root, transcription: { _ in nil })
+        XCTAssertEqual(reading.lines["nb"], "2 of 4 pages read", "an unreadable note says nothing new")
+        reading.reload(research: [Self.notebook(note: false)], projectURL: root, transcription: { _ in "x" })
+        XCTAssertNil(reading.lines["nb"], "no note: nothing read")
     }
 
     // MARK: - The row's line
@@ -178,7 +229,7 @@ final class NotebookReadingTests: XCTestCase {
         let summary = ScribeOrchestrator.Summary(
             notebookId: "nb",
             pages: [.init(pageId: "p1", pageTitle: "Page 1", outcome: .read(checkFailure: nil)),
-                    .init(pageId: "p2", pageTitle: "Page 2", outcome: .blank)],
+                    .init(pageId: "p2", pageTitle: "Page 2", outcome: .blank(checkFailure: nil))],
             stopped: false, at: Date())
         let notice = NotebookReading.notice(for: .finished(summary), notebookTitle: { _ in "Notebook" })
         XCTAssertEqual(notice?.message, "\u{201C}Notebook\u{201D}: Page 2 is blank.")
@@ -246,16 +297,37 @@ final class NotebookReadingTests: XCTestCase {
         XCTAssertNotNil(NotebookReading.sentence(for: .notWired))
         XCTAssertNotNil(NotebookReading.sentence(for: .notANotebook))
         XCTAssertNotNil(NotebookReading.sentence(for: .noSuchPage))
-        XCTAssertNil(NotebookReading.sentence(for: .writerEdited(pageTitle: "Page 2")))
-        XCTAssertEqual(ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2").title,
+        XCTAssertNil(NotebookReading.sentence(for: .asksBeforeReplacing(pageTitle: "Page 2", sectionHash: "h",
+                                                                        edited: true)))
+        XCTAssertEqual(ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2", consentedHash: "h",
+                                    edited: true).title,
                        "Page 2\u{2019}s text has been edited. Read it again and replace your edits?")
+        // Text Scribe holds no record of was not "edited": the question says only what is true.
+        XCTAssertEqual(ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2", consentedHash: "h",
+                                    edited: false).title,
+                       "Page 2 already has text. Read it again and replace that text?")
+    }
+
+    /// The review wave's outcomes, each told in its own true sentence.
+    func test_unrecordedTextUnrecordedWordsAndARefusalAreEachSaid() {
+        let summary = Self.summary([("Page 1", .keptUnrecordedText), ("Page 2", .writtenNotRecorded),
+                                    ("Page 3", .blank(checkFailure: "The check stalled."))])
+        XCTAssertEqual(NotebookReading.notice(for: .finished(summary), notebookTitle: { _ in nil })?.message,
+                       "Page 1 already has text in Transcription. Use Read Again to replace it. "
+                       + "Page 2\u{2019}s text was written to Transcription, but Maugham couldn\u{2019}t record "
+                       + "reading it, so Read Again will ask before replacing it. "
+                       + "Page 3 couldn\u{2019}t be checked \u{2014} The check stalled. Page 3 is blank.")
+        XCTAssertFalse(NotebookReading.notice(for: .finished(Self.summary([("Page 1", .keptUnrecordedText)])),
+                                              notebookTitle: { _ in nil })?.message.contains("edits") ?? true,
+                       "text Scribe has no record of is never called the writer's edits")
+        XCTAssertEqual(NotebookReading.notice(for: .failed(notebookId: "nb", failure: .refused("Stopped.")),
+                                              notebookTitle: { _ in "N" })?.message, "\u{201C}N\u{201D}: Stopped.")
     }
 
     // MARK: - The window's cache
 
     func test_theCacheReadsEachNotebooksRecord_andFollowsTheRun() throws {
-        let root = TestTemp.root.appendingPathComponent("reading-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let root = try cacheRoot()
         let nb = Self.notebook()
         try NotebookRecord.write(Self.record(["p1": .read, "p2": .failed]), forNotebook: "nb", in: root)
         let reading = NotebookReading()
@@ -266,7 +338,7 @@ final class NotebookReadingTests: XCTestCase {
         reading.follow(runState: .reading(notebookId: "nb", page: 1, of: 3, pageId: "p2"),
                        liveNotebookId: "nb", claudeIsOn: true)
         XCTAssertEqual(reading.lines["nb"], "Reading page 2 of 4")
-        XCTAssertEqual(reading.offer(for: nb, in: [nb])?.verb, .stopReading)
+        XCTAssertEqual(reading.offer(for: nb)?.verb, .stopReading)
 
         // Another Mac's read arrives: the record is read again.
         try NotebookRecord.write(Self.record(["p1": .read, "p2": .read, "p3": .read, "p4": .read]),
@@ -276,7 +348,7 @@ final class NotebookReadingTests: XCTestCase {
                        "nothing re-read until told")
         reading.reload(research: [nb], projectURL: root)
         XCTAssertEqual(reading.lines["nb"], "4 of 4 pages read")
-        XCTAssertNil(reading.offer(for: nb, in: [nb]))
+        XCTAssertNil(reading.offer(for: nb))
     }
 
     /// The presenter's `.notebook` arm tells the window (another Mac's read).
@@ -351,23 +423,48 @@ final class NotebookReadingTests: XCTestCase {
     }
 
     func test_readAgainDoesNotReplaceWithoutTheSecondCall() async throws {
-        let (verbs, state, _) = try await tree()
+        let (verbs, state, store) = try await tree()
         let scribe = scribe()
         state.notebookReading.scribe = scribe
 
         await verbs.performNotebookReading(.readAgain(notebookId: "nb", pageId: "p2"))?.value
 
-        let ask = ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2")
-        XCTAssertEqual(state.pendingAlert, .confirmReadAgain(ask), "asked, naming the page")
+        let hash = TranscriptionSections.contentHash(ofText: "The writer's own words.")
+        let ask = ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2", consentedHash: hash, edited: true)
+        XCTAssertEqual(state.pendingAlert, .confirmReadAgain(ask), "asked, naming the page and the text")
         XCTAssertTrue(runners.isEmpty, "no session spent")
         XCTAssertTrue(landings.isEmpty, "nothing written")
         XCTAssertFalse(scribe.isRunning)
 
-        await BinderTreeVerbs.confirmReadAgain(ask, state: state)?.value
+        await BinderTreeVerbs.confirmReadAgain(ask, store: store, state: state)?.value
 
         XCTAssertEqual(landings.map(\.page.id), ["p2"])
-        XCTAssertEqual(landings.map(\.consent), [true], "replaced with the writer's consent")
+        XCTAssertEqual(landings.map(\.consentedHash), [hash], "consenting to replace exactly that text")
         XCTAssertEqual(runners.count, 2, "a read and a check")
+    }
+
+    /// **Replace asks read-through again** (review wave F7): read-through
+    /// that began while the question was up refuses it, and nothing is
+    /// read. Disable experiment: drop `confirmReadAgain`'s read-through ask
+    /// and a read is spent.
+    func test_replaceAsksReadThroughAgain() async throws {
+        let (_, state, store) = try await tree()
+        let group = try await store.addResearchGroup(parentId: nil, title: "Notebook", role: .notebook)
+        let chapter = try XCTUnwrap(store.manifest.structure.first)
+        try await store.linkResearch(researchId: group.id, toDocumentId: chapter.id)
+        state.figureReadThrough = ReadThroughGate(
+            pieces: [chapter.id], structure: store.manifest.structure, research: store.manifest.research,
+            projectType: store.manifest.type, figures: [], figureLines: [])
+        let scribe = scribe()
+        state.notebookReading.scribe = scribe
+        let ask = ReadAgainAsk(notebookId: group.id, pageId: "p2", pageTitle: "Page 2", consentedHash: "h",
+                               edited: true)
+
+        XCTAssertNil(BinderTreeVerbs.confirmReadAgain(ask, store: store, state: state))
+
+        XCTAssertNotNil(state.pendingError, "said")
+        XCTAssertTrue(runners.isEmpty)
+        XCTAssertTrue(landings.isEmpty)
     }
 
     func test_readAgainOnAPageScribeStillOwns_isNotAsked() async throws {
@@ -378,7 +475,7 @@ final class NotebookReadingTests: XCTestCase {
         await verbs.performNotebookReading(.readAgain(notebookId: "nb", pageId: "p1"))?.value
 
         XCTAssertNil(state.pendingAlert)
-        XCTAssertEqual(landings.map(\.consent), [false])
+        XCTAssertEqual(landings.map(\.consentedHash), [nil])
     }
 
     func test_aRefusedVerbIsSaidInTheTreesAlert() async throws {

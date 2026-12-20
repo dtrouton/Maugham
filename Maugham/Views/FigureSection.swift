@@ -631,7 +631,7 @@ struct TreeAlertPresentation: ViewModifier {
                 Button("Cancel", role: .cancel) { state.dismissAlert(alert) }
             case .confirmReadAgain(let ask):
                 Button(ReadAgainAsk.confirmTitle, role: .destructive) {
-                    BinderTreeVerbs.confirmReadAgain(ask, state: state)
+                    BinderTreeVerbs.confirmReadAgain(ask, store: store, state: state)
                 }
                 Button("Cancel", role: .cancel) { state.dismissAlert(alert) }
             }

@@ -24,6 +24,8 @@ enum ScribeReport {
         let text: String
         /// The page holds no writing: a read with no words, never a failure.
         var blank: Bool = false
+        /// The reader could not see the page image: never a read.
+        var unseen: Bool = false
         let doubts: [NotebookRecord.Doubt]
         let leftOut: [NotebookRecord.LeftOut]
         /// Nil when the reply did not say (the first page has nothing before it).
@@ -38,6 +40,8 @@ enum ScribeReport {
         static let leftOut = "left_out"
         static let continuesFromPrevious = "continues_from_previous"
         static let blank = "blank"
+        static let unseen = "unseen"
+        static let hasWriting = "has_writing"
         static let quote = "quote"
         static let reason = "reason"
         static let region = "region"
@@ -53,7 +57,8 @@ enum ScribeReport {
         "left_out": [{"region": {"x": 0.1, "y": 0.5, "width": 0.2, "height": \
         0.03}}], "continues_from_previous": true}
         "text" is never empty, except on a page with no writing on it, which \
-        answers "text": "" and "blank": true. Each doubt quotes words exactly as they stand in \
+        answers "text": "" and "blank": true. If you cannot see the page image, \
+        answer "unseen": true and nothing else. Each doubt quotes words exactly as they stand in \
         "text" and says why. Each "left_out" entry is one crossed-out passage. \
         A region is where on the page, normalised to the page image: 0 to 1, \
         top-left origin; leave "region" out when you cannot place it. \
@@ -75,6 +80,17 @@ enum ScribeReport {
         cannot place it. If nothing differs, "doubts" is an empty list.
         """
 
+    /// The blank check's reply shape, which `ScribeBriefing.blankCheck`
+    /// prints last.
+    static let blankCheckSchemaDescription: String = """
+        Reply with exactly one JSON object and nothing else: no words and no \
+        code fence before or after it, and never a second object.
+        {"has_writing": false}
+        "has_writing" is true if there is any handwriting on the page, even one \
+        word or a crossed-out line, and false if there is none. If you cannot \
+        see the page image, answer "unseen": true instead.
+        """
+
     // MARK: - Parsing
 
     /// A read's reply, or nil when it is unusable as a whole: no report
@@ -83,8 +99,14 @@ enum ScribeReport {
     static func parseRead(_ raw: String) -> Read? {
         guard let object = ReportJSON.onlyObject(
                 in: raw, shapedBy: [WireField.text, WireField.doubts, WireField.leftOut,
-                                    WireField.continuesFromPrevious, WireField.blank]),
-              let blank = blankField(object),
+                                    WireField.continuesFromPrevious, WireField.blank, WireField.unseen])
+        else { return nil }
+        // The reader could not see the page: nothing else in it is a read.
+        guard let unseen = boolField(object, WireField.unseen) else { return nil }
+        if unseen {
+            return Read(text: "", unseen: true, doubts: [], leftOut: [], continuesFromPrevious: nil)
+        }
+        guard let blank = blankField(object),
               let text = blank ? blankText(object) : ReportJSON.nonEmptyString(object[WireField.text]),
               let doubts = ReportJSON.parseList(object, key: WireField.doubts, parseItem: parseDoubt),
               let leftOut = ReportJSON.parseList(object, key: WireField.leftOut, parseItem: parseLeftOut),
@@ -94,12 +116,28 @@ enum ScribeReport {
                     continuesFromPrevious: continues)
     }
 
+    private static func blankField(_ object: [String: Any]) -> Bool? {
+        boolField(object, WireField.blank)
+    }
+
     /// Absent or null is false; a Bool is itself; anything else is a
     /// malformed report (`nil`).
-    private static func blankField(_ object: [String: Any]) -> Bool? {
-        guard let raw = object[WireField.blank], !(raw is NSNull) else { return false }
+    private static func boolField(_ object: [String: Any], _ key: String) -> Bool? {
+        guard let raw = object[key], !(raw is NSNull) else { return false }
         guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
         return number.boolValue
+    }
+
+    /// A blank check's answer: true when the page holds writing, false when
+    /// it holds none; nil when the reply is unusable, or the checker could
+    /// not see the page (it cannot vouch for a blank page it did not see).
+    static func parseBlankCheck(_ raw: String) -> Bool? {
+        guard let object = ReportJSON.onlyObject(in: raw, shapedBy: [WireField.hasWriting, WireField.unseen]),
+              boolField(object, WireField.unseen) == false,
+              let value = object[WireField.hasWriting] as? NSNumber,
+              CFGetTypeID(value) == CFBooleanGetTypeID()
+        else { return nil }
+        return value.boolValue
     }
 
     /// A blank page's text: "" when absent, null or only whitespace; nil

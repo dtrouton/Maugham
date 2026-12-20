@@ -708,13 +708,11 @@ final class ResearchPostureTests: XCTestCase {
     }
 
     /// **Scribe asks the note door first** (handwritten pages plan 2,
-    /// Task 3): a notebook in Chapter P's research, on a Mac that may not
-    /// change it, reads its page and lands nothing. The page is `failed`
-    /// with the refusal's reason and no note is made. Disable experiment:
-    /// drop `ScribeIngest.land`'s refusal question and a note IS made, the
-    /// door refuses its body and it is taken back: the page fails with the
-    /// door's sentence instead of the refusal's, and the reason assertion
-    /// fails.
+    /// Task 3; review wave F5): a notebook in Chapter P's research, on a Mac
+    /// that may not change it, spends no session: the run ends refused, said
+    /// once with the refusal's reason, no page is marked and no note is made.
+    /// Disable experiment: drop `readPage`'s `environment.refusal` ask and
+    /// sessions are spent (`land` still refuses, so nothing is written).
     func test_scribeInAnotherChaptersNotebookIsRefusedBeforeANoteIsMade() async throws {
         let book = try await openBook()
         let group = try await book.store.addResearchItem(parentId: nil, title: "Scans", kind: nil)
@@ -731,20 +729,19 @@ final class ResearchPostureTests: XCTestCase {
             store: book.store, documentStore: book.ds, projectURL: projectURL, preferences: preferences)
         let config = projectURL.appendingPathComponent("mcp.json")
         environment.writeMCPConfig = { try Data("{}".utf8).write(to: config); return config }
-        environment.makeRunner = { _, _ in Self.AnsweringRunner() }
+        var sessions = 0
+        environment.makeRunner = { _, _ in sessions += 1; return Self.AnsweringRunner() }
         let scribe = ScribeOrchestrator()
         scribe.configure(environment: environment)
 
         let outcome = await scribe.transcribe(notebookId: notebook.id)
 
-        guard case .ended(.failed(_, .everyPageFailed(let summary))) = outcome else {
-            return XCTFail("\(outcome)")
-        }
-        let record = NotebookRecord.load(forNotebook: notebook.id, in: projectURL)
-        for page in summary.pages {
-            XCTAssertEqual(page.outcome, .failed(ProjectStoreError.couldNotSave("Transcription") + ": \(Self.refusedP)."))
-            XCTAssertEqual(record.page(page.pageId).state, .failed)
-        }
+        XCTAssertEqual(outcome, .ended(.failed(
+            notebookId: notebook.id,
+            failure: .refused(ProjectStoreError.couldNotSave("Transcription") + ": \(Self.refusedP)."))))
+        XCTAssertEqual(sessions, 0, "no session spent")
+        XCTAssertEqual(NotebookRecord.load(forNotebook: notebook.id, in: projectURL), NotebookRecord(),
+                       "no page marked")
         XCTAssertNil(ScribeIngest.transcriptionNote(in: notebook.id, store: book.store), "no note was made")
         XCTAssertEqual(TreeWalk.find(id: notebook.id, in: book.store.manifest.research)?.children?.count, 2)
     }

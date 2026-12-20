@@ -26,7 +26,7 @@ transcribed the same way.
 2. **Verbatim fidelity.** Preserve the writer's spelling, punctuation,
    and paragraph grouping. Resist smoothing what they actually wrote.
 3. **Honesty when the ink wins.** Attempt every word against the whole
-   page, read once at full size; where the ink still defeats you, mark
+   page, read once at the default size; where the ink still defeats you, mark
    `[illegible]` and move on. Never reconstruct from context or memory.
    If a read returns no visible image, stop and say exactly that.
 
@@ -54,6 +54,8 @@ Every page is transcribed by these rules:
   the photograph, is ignored.
 - When a page does not continue from the one before it, say so rather than
   smoothing it over.
+- If you cannot see the page image, say so: never report the page blank
+  and never guess at it.
 
 ## Constraints
 
@@ -89,7 +91,8 @@ Every page is transcribed by these rules:
 
 `list_research` finds the pages (`kind: image`). `read_document` returns
 a page image and accepts `max_dimension`. Read each page whole, once, at
-full size. It also accepts a normalized `region` crop, but don't reach
+the default size: leave `max_dimension` out and never ask for a larger
+one. It also accepts a normalized `region` crop, but don't reach
 for it: measured on real notebooks, crops cost about three times the
 whole page and read worse, and stitching a page together from crops is
 how lines get lost.

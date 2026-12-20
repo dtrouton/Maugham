@@ -251,3 +251,34 @@ extension ProjectStore {
         return item
     }
 }
+
+extension ProjectStore {
+
+    /// **A page renamed inside a notebook carries its marker line** (review
+    /// wave F4): `[[old]]` becomes `[[new]]` in that one notebook's
+    /// `Transcription` note, through the note door Scribe's ingest uses,
+    /// only when exactly one section names the old title and none the new
+    /// (`TranscriptionSections.renamingSection`). Best effort: the rename
+    /// stands whatever happens here, and nothing is said. A note this Mac may
+    /// not change, or one that will not read, is left; Scribe then finds the
+    /// page's text unrecorded and Read Again asks before replacing it.
+    func carryTranscriptionMarker(ofPage pageId: String, from oldTitle: String, to newTitle: String) async {
+        guard let ds = documentStore,
+              let notebook = TreeWalk.first(in: manifest.research, where: { group in
+                  group.isNotebook && (group.children ?? []).contains { $0.id == pageId }
+              }),
+              let note = ScribeIngest.transcriptionNote(in: notebook.id, store: self) else { return }
+        if await ds.settledResearchTextRefusal(itemId: note.id, in: self) != nil { return }
+        await ds.settleResearchNoteEdits(itemId: note.id)
+        guard let current = ScribeIngest.body(of: note, store: self),
+              let renamed = TranscriptionSections(parsing: current.text)
+                .renamingSection(from: oldTitle, to: newTitle) else { return }
+        // Whoever's words the note was stays so: a marker line is the
+        // note's bookkeeping, not anybody's writing.
+        let whose = (try? ResearchNoteRecord.read(forItem: note.id, in: url))?.writtenBy ?? .writer
+        let saved = await ds.saveResearchNote(itemId: note.id, text: renamed, by: whose,
+                                              expecting: current.bytes, notesOnly: true, from: self)
+        if case .saved = saved { return }
+        notebookLog.error("A renamed page's marker was not carried into its transcription")
+    }
+}

@@ -124,6 +124,24 @@ public struct TranscriptionSections: Equatable, Sendable {
         return before + separator + inserted + after
     }
 
+    /// The body with the marker line of page `oldTitle` naming `newTitle`
+    /// (a page renamed inside its notebook), or nil when that is not one
+    /// unambiguous change: no section, or more than one, names `oldTitle`; a
+    /// section already names `newTitle`; or `newTitle` cannot be a marker.
+    /// Only that marker line changes; its line ending is kept.
+    public func renamingSection(from oldTitle: String, to newTitle: String) -> String? {
+        guard oldTitle != newTitle,
+              Self.markerTitle(of: Self.markerLine(forPage: newTitle)) == newTitle,
+              !sections.contains(where: { $0.title == newTitle }) else { return nil }
+        let matching = sections.indices.filter { sections[$0].title == oldTitle }
+        guard matching.count == 1, let index = matching.first else { return nil }
+        let old = sections[index]
+        let ending = String(old.markerLine.reversed().prefix { $0.isNewline }.reversed())
+        let renamed = Self.markerLine(forPage: newTitle) + ending + old.body
+        return preamble + sections[..<index].map(\.raw).joined() + renamed
+            + sections[(index + 1)...].map(\.raw).joined()
+    }
+
     // MARK: - Lines
 
     /// A suffix test on the UTF-8 view, where `\n` is a byte of its own.

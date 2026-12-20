@@ -1288,7 +1288,13 @@ extension ProjectStore {
         }
 
         manifest.modified = Date()
-        return try await saveManifest(saying: RenameOutcome(assetRefsLeftIn: assetRefsLeftIn, act: .renamed))
+        let outcome = try await saveManifest(saying: RenameOutcome(assetRefsLeftIn: assetRefsLeftIn, act: .renamed))
+        // A notebook's page carries its marker in the notebook's
+        // `Transcription` note (best effort, said nowhere).
+        if let title, title != oldItem.title, oldItem.type == .asset, oldItem.kind == .image {
+            await carryTranscriptionMarker(ofPage: id, from: oldItem.title, to: title)
+        }
+        return outcome
     }
 
     /// Rename the backing file or folder when a research item's title changes.
