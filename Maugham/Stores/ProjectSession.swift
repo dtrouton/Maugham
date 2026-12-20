@@ -344,8 +344,14 @@ final class ProjectSession {
     /// asks `isQuitting()` as it closes, after every piece's words are on
     /// disk, so a window shut just before ⌘Q rotates no segment once the
     /// quit has begun (D3, #152 Q4).
+    ///
+    /// **Every Brief closes first, and the close waits for it** (#171 F3):
+    /// a session out of the registry's entries gets no quit phase, so the
+    /// quit's await of this close is all that covers its Briefs, open or
+    /// already closing under their pane (`closeEveryStatement` joins those).
     func close() async {
         figureWindows.closeAll()
+        await projectStore.closeEveryStatement(rotatingSegments: { [isQuitting] in !isQuitting() })
         await settleFigureWindows(within: Self.figureWindowsSettleLimit)
         roster.detachAll()
         await documentStore.close(rotatingSegments: { [isQuitting] in !isQuitting() })

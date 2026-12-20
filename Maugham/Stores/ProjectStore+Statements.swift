@@ -128,10 +128,10 @@ extension ProjectStore {
     /// `willTerminate`), which cannot await: one detached `Task`, every step
     /// inside it under the gate.
     ///
-    /// At quit nothing depends on it: `ProjectSession`'s two quit phases
-    /// (`flushStatementsForQuit`, `closeStatementsForQuit`) have already put
-    /// every open statement's words on disk and closed it, so this finds a
-    /// closed `Document` and only withdraws its registration (#167 T4).
+    /// At quit and at a session's close nothing depends on it: the quit's
+    /// phases (`flushStatementsForQuit`, `closeStatementsForQuit`, #167 T4)
+    /// or `ProjectSession.close()` (#171 F3) close every statement and join
+    /// this one's close, so it only withdraws the registration.
     func releaseStatementDocument(_ document: Document?, id: String?) {
         guard let id else {
             if let document { Task { await document.close() } }
@@ -153,20 +153,28 @@ extension ProjectStore {
         }
     }
 
-    /// **App quit's second phase for the statements**: every
-    /// `openStatementDocuments` entry closes without segment rotation (D3,
-    /// #152 Q4). Not under the open gate: a load holding it would hold the
-    /// quit, and `Document.close` is idempotent, so the pane's own late
-    /// release finds the close done. The registration stays for that
-    /// release to withdraw. A close a pane began before ⌘Q
-    /// (`closingStatementDocuments`) is joined, so the quit waits for it.
+    /// **App quit's second phase for the statements**: every statement
+    /// closes without segment rotation (D3, #152 Q4).
     func closeStatementsForQuit() async {
-        for id in openStatementDocuments.keys.sorted() {
-            guard let document = openStatementDocuments[id]?.document else { continue }
-            await document.close(rotatingSegments: false)
-        }
-        for document in closingStatementDocuments.values {
-            await document.close(rotatingSegments: false)
+        await closeEveryStatement(rotatingSegments: { false })
+    }
+
+    /// **Every statement `Document` this store holds, closed**: each
+    /// `openStatementDocuments` entry, and each close a pane began
+    /// (`closingStatementDocuments`), which is JOINED — `Document.close` is
+    /// single-flight, so a second caller awaits the running close and never
+    /// runs one of its own. Both sets are taken before the first suspension:
+    /// a pane's release moves a Brief from one to the other with none
+    /// between, so no Brief is missed. Not under the open gate: a load
+    /// holding it would hold the close, and the pane's own late release
+    /// finds the close done and withdraws the registration, which stays.
+    /// The quit's close phase and `ProjectSession.close()` both end here
+    /// (#171 F3), so a closing session's Briefs are part of the quit.
+    func closeEveryStatement(rotatingSegments: @escaping @MainActor () -> Bool) async {
+        let registered = openStatementDocuments.keys.sorted()
+            .compactMap { openStatementDocuments[$0]?.document }
+        for document in registered + Array(closingStatementDocuments.values) {
+            await document.close(rotatingSegments: rotatingSegments)
         }
     }
 
