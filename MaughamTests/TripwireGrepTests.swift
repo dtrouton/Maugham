@@ -8503,7 +8503,9 @@ final class TripwireGrepTests: XCTestCase {
     /// excluded by scanning `sourceDir` (which is `Maugham/`, not
     /// `MaughamTests/`) rather than by an allowlist. As of this writing there
     /// are zero legitimate production uses to exclude — the guard is a flat
-    /// ban.
+    /// ban. `Views/PhotographView.swift` is named too (handwritten pages plan
+    /// 3, Task 2): the notebook photograph's zoom is its own camera
+    /// (`PhotographCamera`) for the canvas's reason.
     func test_noCanvasZoomViaScaleEffectOrMagnification() throws {
         let canvasDir = sourceDir.appendingPathComponent("Canvas", isDirectory: true)
         let viewsDir = sourceDir.appendingPathComponent("Views", isDirectory: true)
@@ -8514,7 +8516,7 @@ final class TripwireGrepTests: XCTestCase {
         )
         offenders += try grepSwift(
             in: viewsDir,
-            files: ["CanvasClaudeArrivalModifier.swift"],
+            files: ["CanvasClaudeArrivalModifier.swift", "PhotographView.swift"],
             patterns: [Self.tw25ScaleEffectPattern] + Self.tw25MagnificationPatterns,
             excludeLine: { Self.isCommentLine($0) }
         )
