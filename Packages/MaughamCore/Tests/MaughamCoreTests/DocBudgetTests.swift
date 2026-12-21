@@ -25,6 +25,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Editor/AREA.md": 6_804,
         "Maugham/Updates/AREA.md": 3_997,
         "Maugham/Publish/AREA.md": 3_895,
+        "Maugham/Import/AREA.md": 420,
         "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_296,
     ]
 
@@ -44,6 +45,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Updates/AREA.md": 1_000,
         "Maugham/Editor/AREA.md": 1_000,
         "Maugham/Publish/AREA.md": 1_000,
+        "Maugham/Import/AREA.md": 1_000,
     ]
 
     /// Docs whose backticked file names must name a file that exists.
@@ -63,6 +65,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Updates/AREA.md",
         "Maugham/Editor/AREA.md",
         "Maugham/Publish/AREA.md",
+        "Maugham/Import/AREA.md",
     ]
 
     /// Docs that must carry no milestone tag (a rule outlives the milestone
@@ -81,6 +84,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Updates/AREA.md",
         "Maugham/Editor/AREA.md",
         "Maugham/Publish/AREA.md",
+        "Maugham/Import/AREA.md",
     ]
 
     /// Guides already in the template (Map / Rules / Recipes / Pointers).
@@ -97,6 +101,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Updates/AREA.md",
         "Maugham/Editor/AREA.md",
         "Maugham/Publish/AREA.md",
+        "Maugham/Import/AREA.md",
     ]
 
     /// Guides still over the hard cap, awaiting their re-template. Shrinks to
