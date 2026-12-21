@@ -123,7 +123,7 @@ public enum KeyboardShortcuts {
         ]),
         // The notebook desk's keys (handwritten pages plan 3): its own
         // buttons', never menu equivalents; `KeyboardShortcutsTests` checks them.
-        Category(category: "Notebook desk", items: [
+        Category(category: "A notebook in the centre", items: [
             Entry(label: "Next Doubt",              shortcut: "⌘'"),
             Entry(label: "Confirm Page",            shortcut: "⌘↩"),
         ]),

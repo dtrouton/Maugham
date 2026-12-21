@@ -197,7 +197,8 @@ struct SceneNavigatorPane: View {
                         item: script, verbs: TreeStructureVerbs.decide(for: script, in: store),
                         state: treeState,
                         offersTarget: PieceRowMenus.target(for: script, store: store) != nil,
-                        offersLinks: false)
+                        offersLinks: false,
+                        homes: treeState.researchHomes(in: store.manifest))
                 }
             }
             .tag(TreeRowTag.subject(.item(documentID)))

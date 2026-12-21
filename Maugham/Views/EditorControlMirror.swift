@@ -88,8 +88,8 @@ enum InsertMenuGate {
     static let openAPiece = "Open a piece in the centre to insert at its cursor."
     static let screenplay = "A screenplay takes no inserted prose."
     static let sharedToRead = "This book is shared with you to read."
-    static let mayNotWrite = "This piece\u{2019}s text isn\u{2019}t yours to change here."
-    static let inReadThrough = "This piece is in read-through. Resume it to change its text."
+    static let mayNotWrite = "The open text isn\u{2019}t yours to change here."
+    static let inReadThrough = "The open text is in read-through. Resume writing to change it."
     static let readingTranslation = "You\u{2019}re reading a translation. Go back to the source to insert."
 }
 

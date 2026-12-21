@@ -221,7 +221,8 @@ struct CollectionPiecesPane: View {
                                     // The project's noun, not the row's: the
                                     // link may go to any piece, prose or script
                                     // (shell closing A9).
-                                    noun: PieceNoun.of(nil, in: store.manifest))
+                                    noun: PieceNoun.of(nil, in: store.manifest),
+                                    homes: treeState.researchHomes(in: store.manifest))
                 if verbs.delete {
                     Divider()
                     Button("Delete", role: .destructive) {

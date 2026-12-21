@@ -59,27 +59,27 @@ CLAUDE.md throughout. In particular: tripwire 4 (the row lines stay cached in `N
 - [x] `NotebookReading` reloads after the desk's saves. Inbox Transcribe… and the banner's Show open the desk (D1). D11.
 
 ### Task 4: doubts and what was left out
-- [ ] Doubts underlined in the text; **Next Doubt** (⌘') steps through the page's open doubts and zooms the photograph to the region; editing the words settles it; a settle-as-is action.
-- [ ] The header line for cross-outs left out ("3 crossed-out passages left out"), stepping through their regions.
+- [x] Doubts underlined in the text; **Next Doubt** (⌘') steps through the page's open doubts and zooms the photograph to the region; editing the words settles it; a settle-as-is action.
+- [x] The header line for cross-outs left out ("3 crossed-out passages left out"), stepping through their regions.
 
 ### Task 5: confirm
-- [ ] **Confirm Page** (⌘↩): stamps the hash, moves to the next unchecked page; asks first with open doubts; **Unconfirm** on a checked page.
-- [ ] A typed edit on the desk to a checked page keeps it checked (D3); any other change shows Changed since checked.
-- [ ] D10's lines, cached.
+- [x] **Confirm Page** (⌘↩): stamps the hash, moves to the next unchecked page; asks first with open doubts; **Unconfirm** on a checked page.
+- [x] A typed edit on the desk to a checked page keeps it checked (D3); any other change shows Changed since checked.
+- [x] D10's lines, cached.
 
 ### Task 6: placing as a new piece
-- [ ] A store function that makes a piece holding given text by Duplicate's route (D7), for a novel chapter and a collection story; refusal told; linked to the notebook; opened.
-- [ ] The Place… sheet: destinations by project kind, the unchecked pages named, Copy Text.
+- [x] A store function that makes a piece holding given text by Duplicate's route (D7), for a novel chapter and a collection story; refusal told; linked to the notebook; opened.
+- [x] The Place… sheet: destinations by project kind, the unchecked pages named, Copy Text.
 - Tests: the text is in the op log as the author's after the load; nothing is created on a refusal; an unchecked page's words are absent; `manuscriptWriterCallSites` unchanged.
 
 ### Task 7: beside, and at the cursor
-- [ ] The page view beside (D8), **Open Desk**.
-- [ ] The insert command: event, the editor's observer, census entry, one undo step; offered only where Insert is; the desk's At the cursor route.
-- [ ] **Show Pages** on a linked piece (D9).
+- [x] The page view beside (D8), **Open Desk**.
+- [x] The insert command: event, the editor's observer, census entry, one undo step; offered only where Insert is; the desk's At the cursor route.
+- [x] **Show Pages** on a linked piece (D9).
 
 ### Task 8: what ships, said
-- [ ] `docs/guide/research.md` (the desk, checking, placing), the skill's pointer to the desk, AREA guides (Views, Stores, Compiler, Editor where touched).
-- [ ] `docs/problem-map.md`: write "Know the transcription says what the page says" (the constitution links to it) and flip line 20; `docs/roadmap.md:249` flips; sweep siblings for now-false claims; correct the spec where this plan departs from it (D1, D6, D8).
+- [x] `docs/guide/research.md` (the desk, checking, placing), the skill's pointer to the desk, AREA guides (Views, Stores, Compiler, Editor where touched).
+- [x] `docs/problem-map.md`: write "Know the transcription says what the page says" (the constitution links to it) and flip line 20; `docs/roadmap.md:249` flips; sweep siblings for now-false claims; correct the spec where this plan departs from it (D1, D6, D8).
 
 ## Found while building (Tasks 1–3)
 
@@ -105,6 +105,18 @@ Decisions forced:
 - The photograph view joins tripwire 25's census by name (`PhotographView.swift`).
 - Typed text over unreadable note bytes writes nothing (RULING-7); a duplicate page title locks the text with the reading strip's sentence.
 - The Compiler AREA said `mayReplace`; it now says `standing`.
+
+## Found while building (Tasks 4–8)
+
+**Doubts are matched by quote, and placed only when the words stand once** (Task 4). `NotebookDeskModel.doubts(of:inText:)` counts the quote's occurrences in the page's text (UTF-16, overlapping); one gives the underline and Next Doubt's selection, more than one underlines nothing and the line says how many times the words appear, zero is settled (`NotebookReview.standing`). Settling with the words unchanged is **Keep as Written**, a button, not Return on the word: Return in a text view is a newline. It writes `Doubt.settled` through `ScribeIngest.updatePage` (the record's one writer), never the note. ⌘' was free everywhere; it is listed by hand in `KeyboardShortcuts` under a new non-menu category, *Notebook desk*, beside ⌘↩.
+
+**Confirm settles first and stamps what was saved** (Task 5). `NotebookDeskModel.settle()` lands the door (`settleResearchNoteEdits`), re-reads the note, and `confirm()` stamps the saved section's hash only when it equals the text on the desk; anything else refuses with a sentence. D3: `typed` remembers a checked page's typed text (`keptChecked`); the page reads Checked while its section is exactly that text, and `settle()` (1.5 s after the last keystroke, before every verb that reads the saved text, and when the desk goes away) stamps it again against the saved section, or lets it go to Changed since checked. Unconfirm while a restamp waits wins. The tree's cache counts a kept page as checked (`transcriptionChanged(…keptChecked:)`). D10's note mark is `NotebookReading.noteLines`, read through `line(for:)` by the tree row and the centre strip; the cache is read again when the writer leaves the `Transcription` note's own editor, since a note save posts nothing.
+
+**A new piece goes through the existing creation functions** (Task 6). `addStructureItem` and `addLoosePiece` take the first bytes and the linked research id (defaults: empty, none), so there is still one construction site per kind and the starter census is unchanged; `ProjectStore.addPieceHolding` picks by capability (`holdsPieces`, `primaryFormat.isScreenplay`; tripwire 55) and calls `mintOpenings`. The link rides the creation's one manifest save rather than a second `linkResearch` save. A short story is a binder whose File ▸ New offers New Story, so Place… offers it too (the spec said a short story had one document; `NewPieceOffer` is the answer the window already gives). Lines beginning `#`, `>` or `-` pass through unchanged: the writer checked those characters, and the note already reads them as Markdown. `manuscriptWriterCallSites` is unchanged. If `mintOpenings` cannot load the new piece, the words are in its `.md`, the row names this Mac as starter, and the piece's first open on this Mac mints them as the author's, exactly as a Duplicate's would; nothing is said, as for a Duplicate.
+
+**The page view beside reuses the desk's model read-only** (Task 7). `NotebookPagesBeside` drives a `NotebookDeskModel` with no tree cache (`reading: nil`) for the pages, states and strip, reloaded on appear, on the notebook changing and on `.maughamNotebookRecordChanged`. There is no separate Open Desk button: the beside header's Open in Centre already opens it. The insert's refusal is `InsertMenuGate.refusal`, a sibling of `isEnabled` (whose census requires it to ask `manuscriptIsVisible` itself), pinned to agree over every input, mirrored into `EditorControl.insertRefusal` by `EditorControlMirrorModifier` (the coordinator never reads it). At the Cursor from the desk is `NotebookPlacing.atTheCursor`: `ClickRule.navigate` to the last piece open in this centre (`CentreColumn.lastPiece`), then the one pull-up act. Show Pages posts `.maughamPullUp` with a research id (`pullUpResearchKey`), handled first in the window's receiver; the linked notebooks come from the tree's cache, not a walk per row. `ProjectWindow.body` changed; the local Release build succeeded.
+
+**The guide never says "desk"** (Task 8). It is a retired word in bundled help (`HelpWordsCensusTests`, the old Department desk), and no on-screen string uses it, so the guide says "the notebook in the centre". The AREA guides' map census needs every file named whole: a shortened list was restored, and the ceilings ratcheted to the new counts.
 
 ## Review focus (whole-branch)
 

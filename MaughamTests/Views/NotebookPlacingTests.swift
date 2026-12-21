@@ -231,8 +231,8 @@ final class NotebookPlacingTests: XCTestCase {
         XCTAssertEqual(NotebookPagesBeside.checkedLine(checked: 2, of: 3), "2 of 3 pages checked")
     }
 
-    /// **Show Pages finds a piece's linked notebooks from the cache**, in its
-    /// links' order, never another research item; the post names the
+    /// **Show Pages finds the notebooks that are a piece's research** (the
+    /// tree's one answer, `ResearchHomes`), never another piece's; the post names the
     /// notebook the window pulls up.
     func test_showPagesFindsThePiecesLinkedNotebooks() async throws {
         let book = try await book(.novel)
@@ -243,12 +243,12 @@ final class NotebookPlacingTests: XCTestCase {
                        transcription: { ScribeIngest.body(of: $0, store: book.store)?.text })
         let placed = try XCTUnwrap(TreeWalk.leaves(in: book.store.manifest.structure)
             .first { $0.linkedResearchIds != nil })
-        XCTAssertEqual(reading.linkedNotebooks(of: placed).map(\.id), [book.notebook.id])
-        var other = placed
-        other.linkedResearchIds = ["res-not-a-notebook", book.notebook.id]
-        XCTAssertEqual(reading.linkedNotebooks(of: other).map(\.id), [book.notebook.id])
-        other.linkedResearchIds = nil
-        XCTAssertEqual(reading.linkedNotebooks(of: other), [])
+        let manifest = book.store.manifest
+        let homes = ResearchHomes.derive(structure: manifest.structure, research: manifest.research,
+                                         projectType: manifest.type)
+        XCTAssertEqual(reading.notebooks(of: placed, homes: homes).map(\.id), [book.notebook.id])
+        let unlinked = try XCTUnwrap(TreeWalk.leaves(in: manifest.structure).first { $0.id != placed.id })
+        XCTAssertEqual(reading.notebooks(of: unlinked, homes: homes), [], "a piece the notebook is not research of")
 
         XCTAssertEqual(ProjectWindow.pullUpResearch(in: [MaughamEvent.pullUpResearchKey: "nb"]), "nb")
         XCTAssertNil(ProjectWindow.pullUpResearch(in: [MaughamEvent.pullUpKey: "history"]))

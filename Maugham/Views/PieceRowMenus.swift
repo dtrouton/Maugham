@@ -146,6 +146,9 @@ struct PieceRowMenuButtons: View {
     var offersLinks: Bool = true
     /// The project's word for what a link goes to (`PieceNoun`), for "Link to Another …".
     var noun: PieceNoun = .piece
+    /// Where research lives (`BinderTreeSectionsState.researchHomes(in:)`),
+    /// for Show Pages; nil offers it nowhere.
+    var homes: ResearchHomes? = nil
 
     var body: some View {
         let items = PieceRowMenus.items(
@@ -168,7 +171,7 @@ struct PieceRowMenuButtons: View {
         // Show Pages (handwritten pages plan 3, D8): a notebook linked to
         // this piece pulled up beside; several, a submenu naming each. It
         // reads; nothing is changed, so nothing refuses it.
-        let notebooks = state.notebookReading.linkedNotebooks(of: item)
+        let notebooks = homes.map { state.notebookReading.notebooks(of: item, homes: $0) } ?? []
         if notebooks.count == 1, let notebook = notebooks.first {
             Button(PieceRowMenus.showPagesTitle) { MaughamEvent.postPullUpResearch(notebook.id) }
         } else if notebooks.count > 1 {

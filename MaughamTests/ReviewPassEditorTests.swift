@@ -502,11 +502,13 @@ final class ReviewPassEditorTests: XCTestCase {
                        + "receiver (shell p5 Task 7) — counted across every "
                        + "view, so a copy in a sibling is one more")
         XCTAssertEqual(try Self.sites(of: "ProjectWindow.pullUp(") + Self.sites(of: "Self.pullUp(")
-                       + Self.sites(of: "static func pullUp("), 7,
+                       + Self.sites(of: "static func pullUp("), 9,
                        "the two declarations (a request's, and the one act it "
-                       + "goes through) plus five callers — the key's receiver, "
+                       + "goes through) plus seven callers — the key's receiver, "
                        + "the Describe\u{2026} hand-off, a statement mark's Open, "
-                       + "Brief's links and \u{2318}['s Back (`PulledUpHistoryWiring`)")
+                       + "Brief's links, \u{2318}['s Back (`PulledUpHistoryWiring`), "
+                       + "the receiver's research id (a piece row's Show Pages) and "
+                       + "a notebook's Place\u{2026} \u{2192} At the Cursor (`CentreColumn`)")
 
         let receiver = try SourceTree.declaration(
             named: "onKeyWindowCommand(.maughamSetRightColumn, window: window) { note in",

@@ -46,6 +46,7 @@ struct NotebookPagesBeside: View {
                 insertRow
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             model.environment = .production(store: store, documentStore: documentStore, reading: nil)
             show()

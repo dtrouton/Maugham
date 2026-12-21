@@ -352,7 +352,7 @@ final class NotebookDeskModel {
         "\(title) has no text to confirm yet. Type it here, or transcribe it."
     }
     static let changedAsItWasSaved =
-        "This page\u{2019}s saved text isn\u{2019}t what is on the desk, so it wasn\u{2019}t confirmed. Look again, then confirm."
+        "This page\u{2019}s saved text isn\u{2019}t the text shown here, so it wasn\u{2019}t confirmed. Look again, then confirm."
 
     /// The question Confirm Page asks over open doubts.
     static func confirmQuestion(title: String, openDoubts: Int) -> String {

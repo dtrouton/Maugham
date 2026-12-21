@@ -372,7 +372,8 @@ struct BinderView: View {
             // the old Inspector's controls, offered by the same verbs.
             PieceRowMenuButtons(item: item, verbs: verbs, state: treeState,
                                 offersTarget: PieceRowMenus.target(for: item, store: store) != nil,
-                                noun: PieceNoun.of(item, in: store.manifest))
+                                noun: PieceNoun.of(item, in: store.manifest),
+                                homes: treeState.researchHomes(in: store.manifest))
             if verbs.tidy, item.type == .group {
                 Divider()
                 Button("Tidy Filenames") {

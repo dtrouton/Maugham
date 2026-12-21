@@ -45,7 +45,7 @@ final class KeyboardShortcutsTests: XCTestCase {
     /// No menu binds them (`MenuBarCensusTests` would fail on a duplicate),
     /// so they act only while the desk is mounted.
     func test_theNotebookDeskKeysAreListed() throws {
-        let desk = try XCTUnwrap(KeyboardShortcuts.all.first { $0.category == "Notebook desk" })
+        let desk = try XCTUnwrap(KeyboardShortcuts.all.first { $0.category == "A notebook in the centre" })
         let listed = Dictionary(uniqueKeysWithValues: desk.items.map { ($0.label, $0.shortcut) })
         XCTAssertEqual(listed, ["Next Doubt": "⌘'", "Confirm Page": "⌘↩"])
         XCTAssertEqual(NotebookDesk.nextDoubtKey, "'")

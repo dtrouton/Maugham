@@ -202,10 +202,11 @@ final class NotebookReading {
         if marks != noteLines { noteLines = marks }
     }
 
-    /// **The notebooks linked to `piece`** (a piece row's Show Pages), in its
-    /// links' order, from the cache: no tree walk per row (tripwire 4).
-    func linkedNotebooks(of piece: StructureItem) -> [ResearchItem] {
-        (piece.linkedResearchIds ?? []).compactMap { id in notebooks.first { $0.id == id } }
+    /// **The notebooks that are `piece`'s research** (a piece row's Show
+    /// Pages): linked to it or in its research, as the tree's one answer
+    /// says (`ResearchHomes`, cached by the tree), in research order.
+    func notebooks(of piece: StructureItem, homes: ResearchHomes) -> [ResearchItem] {
+        notebooks.filter { homes.homes(of: $0.id).contains(piece.id) }
     }
 
     /// **A tree row's line**: a notebook's, or its `Transcription` note's mark.
