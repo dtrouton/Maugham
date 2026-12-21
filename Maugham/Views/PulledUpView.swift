@@ -133,6 +133,9 @@ struct PulledUpView: View {
         var centreItem: CentreItem? = nil
         /// The palette wall's selected card (`ProjectWindow.selectedPaletteCardId`).
         var paletteWallCard: String? = nil
+        /// The `Transcription` note the desk in the centre edits (plan 3, D2):
+        /// beside, it reads.
+        var deskNote: String? = nil
     }
 
     /// **Whether the centre already shows the pulled-up thing** — THE rule,
@@ -145,6 +148,14 @@ struct PulledUpView: View {
     /// refuse and nothing for the answer to change.
     /// Where it does, the pulled-up view draws the read-only form or the
     /// "open in the centre" line.
+    /// The note a notebook's desk edits when the centre holds one, else nil.
+    @MainActor
+    static func deskNote(open: BinderSubject, store: ProjectStore) -> String? {
+        guard case .research(let id) = open,
+              TreeWalk.find(id: id, in: store.manifest.research)?.isNotebook == true else { return nil }
+        return ScribeIngest.transcriptionNote(in: id, store: store)?.id
+    }
+
     static func centreShows(_ pulled: PulledUp, centre: Centre) -> Bool {
         var subject = centre.subject
         subject.beside = pulled
@@ -153,6 +164,7 @@ struct PulledUpView: View {
             if ProjectWindow.showsPaletteWallCentre(subject: subject), centre.paletteWallCard == id {
                 return true
             }
+            if centre.deskNote == id { return true }
             return !ProjectWindow.researchSubjectPlacement(subject: subject).previewsInTheRightColumn
         case .figure:
             return ProjectWindow.figureSubjectPlacement(subject: subject).besideFigureID == nil
@@ -487,7 +499,8 @@ struct PulledUpView: View {
     @ViewBuilder
     private func content(_ pulled: PulledUp) -> some View {
         let card = Self.liveCard(card, pulled: pulled, model: canvasModel)
-        let centre = Centre(subject: subject, centreItem: centreItem, paletteWallCard: paletteWallCard)
+        let centre = Centre(subject: subject, centreItem: centreItem, paletteWallCard: paletteWallCard,
+                            deskNote: Self.deskNote(open: subject.open, store: store))
         switch Self.face(of: pulled, centre: centre, readThrough: readThrough, card: card) {
         case .research(let id, let readOnly, let preview):
             researchInspector(id, showsPreview: preview, readOnly: readOnly)

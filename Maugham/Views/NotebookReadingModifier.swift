@@ -67,10 +67,9 @@ struct NotebookReadingModifier: ViewModifier {
         store.flatMap { TreeWalk.find(id: notebookId, in: $0.manifest.research)?.title }
     }
 
-    /// Show: the notebook is the window's subject, as Make Notebook selects
-    /// what it made.
+    /// Show: the notebook's desk takes the centre (plan 3, D1).
     private func show(_ notice: NotebookReadingNotice) {
-        if let store { $subject.navigate(to: .research(notice.notebookId), in: store) }
+        if let store { $subject.openInCentre(.research(notice.notebookId), in: store) }
         self.notice = nil
     }
 }

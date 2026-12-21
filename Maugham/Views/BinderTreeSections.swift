@@ -1002,11 +1002,12 @@ struct BinderTreeVerbs {
         }
     }
 
-    /// **The inbox's Transcribe…, after its filing landed**: the notebook is
-    /// the window's subject (the writer sees its line), then it is read.
+    /// **The inbox's Transcribe…, after its filing landed**: the notebook's
+    /// desk takes the centre (plan 3, D1: the writer sees each page arrive
+    /// beside its photograph), then it is read.
     @discardableResult
     func transcribeFiled(_ notebook: ResearchItem) -> Task<Void, Never>? {
-        $subject.navigate(to: .research(notebook.id), in: store)
+        $subject.openInCentre(.research(notebook.id), in: store)
         return performNotebookReading(.transcribe(notebookId: notebook.id))
     }
 
@@ -3016,6 +3017,17 @@ extension Binding where Value == WindowSubject {
         let next = ClickRule.navigate(to: target, current: wrappedValue,
                                       structure: store.manifest.structure,
                                       projectType: store.manifest.type)
+        if next != wrappedValue { wrappedValue = next }
+    }
+
+    /// **A verb opening what it names in the centre** — the double-click's
+    /// rule (`TreeTravel.openInCentre`): a notebook's desk, from the inbox's
+    /// Transcribe… and the reading banner's Show (handwritten pages plan 3, D1).
+    @MainActor
+    func openInCentre(_ target: BinderSubject, in store: ProjectStore) {
+        let next = TreeTravel.openInCentre(target, current: wrappedValue,
+                                           structure: store.manifest.structure,
+                                           projectType: store.manifest.type)
         if next != wrappedValue { wrappedValue = next }
     }
 }

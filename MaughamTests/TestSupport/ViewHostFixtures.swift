@@ -234,10 +234,10 @@ enum ResearchCentreFixture {
                                      itemID: itemID, previewVisible: previewVisible,
                                      readThrough: readThrough.refusal(.research(itemID)),
                                      researchRefusal: documentStore.researchTextRefusal(
-                                        itemId: itemID, in: store),
+                                        itemId: NotebookDesk.postureItem(for: itemID, in: store), in: store),
                                      shareIsReadOnly: control.shareIsReadOnly,
                                      typography: control.typography,
                                      presence: presence ?? FigureGridPresence(), window: window,
-                                     notebookStrip: nil)
+                                     notebookStrip: nil, notebookDesk: nil)
     }
 }

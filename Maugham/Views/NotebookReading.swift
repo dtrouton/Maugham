@@ -82,6 +82,8 @@ final class NotebookReading {
     /// (tripwire 4).
     private(set) var notebookOfPage: [String: ResearchItem] = [:]
     @ObservationIgnored private var notebooks: [ResearchItem] = []
+    /// Each notebook's record as it reads on disk, before `asShown`.
+    @ObservationIgnored private var stored: [String: NotebookRecord] = [:]
 
     /// Every notebook's record read again, and the lines with them.
     /// `transcription` reads a notebook's `Transcription` note body (nil when
@@ -91,8 +93,10 @@ final class NotebookReading {
         notebooks = TreeWalk.collect(in: research) { $0.isNotebook }
         var next: [String: NotebookRecord] = [:]
         var pages: [String: ResearchItem] = [:]
+        stored = [:]
         for notebook in notebooks {
             let record = NotebookRecord.load(forNotebook: notebook.id, in: projectURL)
+            stored[notebook.id] = record
             let note = (notebook.children ?? []).first { Self.isTranscriptionNote($0) }
             let body = note.map { transcription($0) } ?? ""
             next[notebook.id] = body.map {
@@ -102,6 +106,19 @@ final class NotebookReading {
         }
         if next != records { records = next }
         if pages != notebookOfPage { notebookOfPage = pages }
+        recompute()
+    }
+
+    /// **A notebook's `Transcription` note changed here** (the desk's
+    /// typing, plan 3 Task 3): its record as shown is derived again from
+    /// `sections`, with no disk read. A note save posts no event and moves no
+    /// manifest, so the desk, which made the text, says so.
+    func transcriptionChanged(notebookId: String, sections: TranscriptionSections) {
+        guard let notebook = notebooks.first(where: { $0.id == notebookId }),
+              let record = stored[notebookId] else { return }
+        let shown = Self.asShown(record, pages: Self.pages(of: notebook), sections: sections)
+        guard records[notebookId] != shown else { return }
+        records[notebookId] = shown
         recompute()
     }
 

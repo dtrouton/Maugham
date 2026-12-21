@@ -229,6 +229,9 @@ extension ProjectWindow {
         /// A table (a CSV) — the table grid (`ResearchTableGrid`, report plan
         /// 8b Task 7), saving back to its file.
         case table(item: ResearchItem, path: String)
+        /// A notebook — the desk (`NotebookDesk`, handwritten pages plan 3,
+        /// D1): its pages' photographs beside their transcription.
+        case notebook(ResearchItem)
         /// Everything the writer cannot edit here — a PDF, an image, audio, a
         /// link, a group — via `ResearchPreview`.
         case preview(ResearchItem)
@@ -246,6 +249,7 @@ extension ProjectWindow {
     static func researchCentreRoute(id: String?,
                                     in manifest: ProjectManifest) -> ResearchCentreRoute {
         guard let id, let item = TreeWalk.find(id: id, in: manifest.research) else { return .missing }
+        if item.isNotebook { return .notebook(item) }
         // A table outside a research root is not opened in the grid: it falls
         // to the preview, as a note outside one does.
         if let path = ResearchTextRole.tablePath(of: item, structure: manifest.structure) {
@@ -280,7 +284,8 @@ struct ResearchSubjectCentre: View {
     /// item's piece is in read-through: the line over it names the piece and
     /// resumes it (`ReadThroughLine`), the `.paletteCard` arm mounts
     /// `PaletteCardReadView` instead of `PaletteCardEditor`, and the `.note`
-    /// arm locks `ResearchNoteEditor`. `.preview` and `.missing` are
+    /// arm locks `ResearchNoteEditor`, the `.notebook` arm the desk's text.
+    /// `.preview` and `.missing` are
     /// unaffected — both were already read-only. The `.table` arm's grid reads
     /// the table and refuses its edits, naming the piece.
     let readThrough: ReadThroughRefusal?
@@ -291,7 +296,8 @@ struct ResearchSubjectCentre: View {
     /// here. Locks a `.note`'s editor as read-through does, under one line
     /// naming the chapter; a card, a table and a preview ask nothing.
     var researchRefusal: ResearchTextRefusal? = nil
-    /// Whether the `.note` arm's editor is locked: read-through, or the posture.
+    /// Whether the `.note` arm's editor (and the desk's text, whose posture
+    /// is its `Transcription` note's) is locked: read-through, or the posture.
     var locksTheNote: Bool { readOnly || researchRefusal != nil }
     /// The share is view-only: a Research table's grid reads, never writes.
     var shareIsReadOnly: Bool = false
@@ -302,6 +308,8 @@ struct ResearchSubjectCentre: View {
     /// A notebook's or a page's line and verb (handwritten pages plan 2), the
     /// mount's answer; nil draws nothing.
     var notebookStrip: NotebookReadingStrip? = nil
+    /// The desk's page verbs and the tree's cache (plan 3), the mount's answer.
+    var notebookDesk: NotebookDeskVerbs? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -309,10 +317,18 @@ struct ResearchSubjectCentre: View {
                 ReadThroughLine(offer: readThrough.resumeOffer, window: window)
             }
             if let notebookStrip { notebookStrip }
-            if let researchRefusal, case .note = ProjectWindow.researchCentreRoute(id: itemID, in: store.manifest) {
+            if let researchRefusal, Self.drawsTheRefusalLine(ProjectWindow.researchCentreRoute(id: itemID, in: store.manifest)) {
                 ResearchRefusalLine(refusal: researchRefusal)
             }
             surface.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// The posture's line stands over what it locks: a note, or the desk's text.
+    static func drawsTheRefusalLine(_ route: ProjectWindow.ResearchCentreRoute) -> Bool {
+        switch route {
+        case .note, .notebook: return true
+        case .paletteCard, .table, .preview, .missing: return false
         }
     }
 
@@ -338,6 +354,10 @@ struct ResearchSubjectCentre: View {
                 itemId: item.id, title: item.title, store: store, documentStore: documentStore,
                 typography: typography, readThrough: readThrough, shareIsReadOnly: shareIsReadOnly,
                 presence: presence, window: window)
+                .id(item.id)
+        case .notebook(let item):
+            NotebookDesk(store: store, documentStore: documentStore, notebook: item,
+                         locked: locksTheNote, shareIsReadOnly: shareIsReadOnly, verbs: notebookDesk)
                 .id(item.id)
         case .preview(let item):
             ResearchPreview(projectURL: store.url, item: item)
@@ -507,7 +527,9 @@ struct ResearchSubjectInspector: View {
             } else {
                 ResearchPreview(projectURL: store.url, item: item)
             }
-        case .preview(let item):
+        case .preview(let item), .notebook(let item):
+            // A notebook beside reads as its preview until the page view
+            // (plan 3, Task 7) takes this arm.
             ResearchPreview(projectURL: store.url, item: item)
         case .missing:
             // Unreachable — the caller found this item in the same manifest the

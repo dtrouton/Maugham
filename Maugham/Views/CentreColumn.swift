@@ -159,14 +159,17 @@ struct CentreColumn: View {
             PaletteWallCentre(store: store, selectedPaletteCardId: $selectedPaletteCardId,
                               onClose: closePaletteWall)
         case .research(let id):
+            let notebook = notebookReading(for: id, store: store)
+            // A notebook's desk is locked by its `Transcription` note's posture.
             ResearchSubjectCentre(store: store, documentStore: documentStore,
                                   itemID: id, previewVisible: researchPreviewVisible,
                                   readThrough: readThrough.refusal(.research(id)),
-                                  researchRefusal: documentStore.researchTextRefusal(itemId: id, in: store),
+                                  researchRefusal: documentStore.researchTextRefusal(
+                                      itemId: NotebookDesk.postureItem(for: id, in: store), in: store),
                                   shareIsReadOnly: editorControl.shareIsReadOnly,
                                   typography: editorControl.typography,
                                   presence: figureGridPresence, window: window,
-                                  notebookStrip: notebookStrip(for: id, store: store))
+                                  notebookStrip: notebook.strip, notebookDesk: notebook.desk)
         case .figure(let id):
             FigureSubjectSurface(
                 figureID: id, store: store, documentStore: documentStore, figureWindows: figureWindows,
@@ -196,21 +199,27 @@ struct CentreColumn: View {
     }
 
     /// **A notebook or one of its pages in the centre**: its line and its
-    /// verb (handwritten pages plan 2), from the tree's cache, hidden where the
-    /// row's menu would hide it (read-through, the posture); nil for anything
-    /// else.
-    private func notebookStrip(for id: String, store: ProjectStore) -> NotebookReadingStrip? {
-        guard let item = TreeWalk.find(id: id, in: store.manifest.research) else { return nil }
+    /// verb (handwritten pages plan 2), and a notebook's desk's page verbs
+    /// (plan 3), from the tree's cache, hidden where the row's menu would hide
+    /// them (read-through, the posture); nil for anything else.
+    private func notebookReading(for id: String, store: ProjectStore)
+        -> (strip: NotebookReadingStrip?, desk: NotebookDeskVerbs?) {
+        guard let item = TreeWalk.find(id: id, in: store.manifest.research) else { return (nil, nil) }
         let reading = treeState.notebookReading
         // The row menu's own rule, asked through its one function.
         let mayChange = BinderTreeVerbs.offersChanging(
             item, readThroughRefuses: readThrough.refusal(.research(id)) != nil, store: store)
-        let offer = reading.offer(for: item, mayChange: mayChange)
-        let line = item.isNotebook ? reading.lines[id] : nil
-        guard offer != nil || line != nil else { return nil }
-        return NotebookReadingStrip(line: line, offer: offer) { verb in
+        let perform: (NotebookReadingOffer.Verb) -> Void = { verb in
             BinderTreeVerbs(store: store, state: treeState, subject: $subject).performNotebookReading(verb)
         }
+        let desk = item.isNotebook
+            ? NotebookDeskVerbs(reading: reading, offer: { reading.offer(for: $0, mayChange: mayChange) },
+                                perform: perform)
+            : nil
+        let offer = reading.offer(for: item, mayChange: mayChange)
+        let line = item.isNotebook ? reading.lines[id] : nil
+        guard offer != nil || line != nil else { return (nil, desk) }
+        return (NotebookReadingStrip(line: line, offer: offer, perform: perform), desk)
     }
 
     /// **A card, a row or a chip pointing the window at a piece**:
