@@ -43,20 +43,20 @@ CLAUDE.md throughout. In particular: tripwire 4 (the row lines stay cached in `N
 ## Tasks
 
 ### Task 1: the record and the pure rules (Core)
-- [ ] `NotebookRecord.Page`: `confirmedHash`, `confirmedAt`; `Doubt`: settled flag. An older record decodes; an older build rewriting the record may drop them (costs checkmarks only).
-- [ ] One pure function for a page's review state (unchecked / checked / changedSinceChecked) from the section and the record, and one for a doubt's standing (open / settled, by quote presence or flag).
-- [ ] One pure composer for placed text (D7): notebook page order, checked pages only, markers stripped, joins per `continuesFromPrevious`; returns the text and the titles left out.
-- [ ] `standing` learns the check (D4); replacing clears it; `ReadAgainAsk`'s question for a checked page.
+- [x] `NotebookRecord.Page`: `confirmedHash`, `confirmedAt`; `Doubt`: settled flag. An older record decodes; an older build rewriting the record may drop them (costs checkmarks only).
+- [x] One pure function for a page's review state (unchecked / checked / changedSinceChecked) from the section and the record, and one for a doubt's standing (open / settled, by quote presence or flag).
+- [x] One pure composer for placed text (D7): notebook page order, checked pages only, markers stripped, joins per `continuesFromPrevious`; returns the text and the titles left out.
+- [x] `standing` learns the check (D4); replacing clears it; `ReadAgainAsk`'s question for a checked page.
 - Tests: each state; a reordered note composes in page order; a marker inside a page's own text is not stripped; Transcribe leaves a checked page; Read Again on a checked page asks.
 
 ### Task 2: the photograph view
-- [ ] Zoom and pan (pinch, scroll, double-click to fit), `zoom(to: Region)`, region outlines; decoded once off the main thread, downsampled to the view, cached by path and size.
+- [x] Zoom and pan (pinch, scroll, double-click to fit), `zoom(to: Region)`, region outlines; decoded once off the main thread, downsampled to the view, cached by path and size.
 - Tests: fit and region-to-rect maths as pure values; no decode in `body`.
 
 ### Task 3: the desk
-- [ ] Route a notebook to the desk; photograph left, text right, thumbnails beneath with each page's state; selecting a thumbnail shows that page and its text. Decide D2 and record it.
-- [ ] Empty and partial states: no transcription yet (the reading strip's Transcribe is the call to action), a page unread or failed (its reason, Read Again).
-- [ ] `NotebookReading` reloads after the desk's saves. Inbox Transcribe… and the banner's Show open the desk (D1). D11.
+- [x] Route a notebook to the desk; photograph left, text right, thumbnails beneath with each page's state; selecting a thumbnail shows that page and its text. Decide D2 and record it.
+- [x] Empty and partial states: no transcription yet (the reading strip's Transcribe is the call to action), a page unread or failed (its reason, Read Again).
+- [x] `NotebookReading` reloads after the desk's saves. Inbox Transcribe… and the banner's Show open the desk (D1). D11.
 
 ### Task 4: doubts and what was left out
 - [ ] Doubts underlined in the text; **Next Doubt** (⌘') steps through the page's open doubts and zooms the photograph to the region; editing the words settles it; a settle-as-is action.
@@ -80,6 +80,31 @@ CLAUDE.md throughout. In particular: tripwire 4 (the row lines stay cached in `N
 ### Task 8: what ships, said
 - [ ] `docs/guide/research.md` (the desk, checking, placing), the skill's pointer to the desk, AREA guides (Views, Stores, Compiler, Editor where touched).
 - [ ] `docs/problem-map.md`: write "Know the transcription says what the page says" (the constitution links to it) and flip line 20; `docs/roadmap.md:249` flips; sweep siblings for now-false claims; correct the spec where this plan departs from it (D1, D6, D8).
+
+## Found while building (Tasks 1–3)
+
+**D2 is (B), saved through the note door's own debounce.** `ResearchNoteEditor` is an `EditorSurface` over the whole note; it has no way to scroll to a range or draw a doubt's underline without editing the Editor area (tripwires 2, 3, 6, 7), and (A) would hand the writer the marker lines. So the desk has its own plain `NSTextView` holding one page's section (`DeskTextView`). Departure from (B)'s wording: it does not call `saveTypedResearchText` on a debounce of its own. Each keystroke composes the whole body (`TranscriptionSections.replacingSection`) and hands it to `DocumentStore.scheduleNoteSave`, the note editor's save. The door then holds the desk's pending text, so Scribe's `land` (which settles the door first), a marker rename and `update_note` all flush the typing before they write, as they do for the note editor. No new census entry: `scheduleNoteSave` is uncounted, and `saveTypedResearchText`'s census is untouched.
+
+Signatures Tasks 4–8 call:
+- Core `NotebookReview`: `state(confirmedHash:section:)`, `state(of:sections:record:) -> PageState` (`.unchecked`, `.checked`, `.changedSinceChecked`); `standing(of: Doubt, inText:) -> DoubtStanding` (`.open`, `.settled`); `openDoubts(of:sections:record:)`; `compose(pages:sections:record:) -> Composition { text, placed, leftOut }`. `NotebookRecord.Page.confirmedHash/confirmedAt`, `Doubt.settled`.
+- `ScribeOrchestrator.standing(section:page:consentedHash:)` → `.checked` first after consent; `Refusal.asksBeforeReplacing(pageTitle:sectionHash:standing:)`; `PageOutcome.keptCheckedText`.
+- `PhotographView(source: RowThumbnails.Source?, regions: [PhotographRegion], focus: PhotographFocus?, label:)`. Task 4 zooms with a new `PhotographFocus(ticket:region:)` (nil region = fit); outlines are `PhotographRegion(region:style: .plain/.current)`. The maths is `PhotographCamera` (pure).
+- `PageImages.shared.image(for:pixels:) async`; `PageThumbnailStrip(pages:selected:select:)` and `PageThumbnailImage(source:side:)` for Task 7's page view.
+- `NotebookDeskModel`: `show(notebook:noteId:record:root:)`, `select(_:)`, `typed(_:)`, `reload()`; read `pages`, `selectedPage`, `sections`, `record`, `states`, `thumbnails`, `editor`. Task 5's D3 (a desk edit to a checked page keeps the check) goes in `typed`: today a desk edit to a checked page reads Changed since checked.
+- `DeskTextView(text:font:editable:underlines: [DeskTextUnderline], reveal: DeskTextReveal?, onEdit:)`: Task 4 passes underlines (range, note) and a `reveal` with a new ticket for Next Doubt. Both are drawn and acted on already; nothing passes them yet.
+- `NotebookDeskVerbs` (from `CentreColumn.notebookReading(for:store:)`): `offer(page) -> NotebookReadingOffer?` and `perform`, the tree's own verb and gates. A new desk verb asks the same `mayChange`.
+- `Binding<WindowSubject>.openInCentre(_:in:)` (BinderTreeSections), the double-click's rule; Task 7's Open Desk uses it.
+- `NotebookReading.transcriptionChanged(notebookId:sections:)`: the desk tells the tree's cache, since a note save posts no event.
+- `PulledUpView.Centre.deskNote`: the `Transcription` note beside a desk reads.
+- `ResearchCentreRoute.notebook(ResearchItem)`; the inspector arm shows the preview until Task 7.
+
+Decisions forced:
+- A confirmed page whose section has gone is Changed since checked, not Unchecked: the writer is told the check no longer stands.
+- `compose` joins a continuing page with one space, and a checked blank page is placed with no text and breaks the run of joins.
+- The desk's lock is its `Transcription` note's research posture (`NotebookDesk.postureItem`), asked by the mount's existing `researchTextRefusal` call; read-through is the mount's existing `refusal(.research(id))`. `refusalSites` and `researchTextRefusalCallers` counts are unchanged.
+- The photograph view joins tripwire 25's census by name (`PhotographView.swift`).
+- Typed text over unreadable note bytes writes nothing (RULING-7); a duplicate page title locks the text with the reading strip's sentence.
+- The Compiler AREA said `mayReplace`; it now says `standing`.
 
 ## Review focus (whole-branch)
 
