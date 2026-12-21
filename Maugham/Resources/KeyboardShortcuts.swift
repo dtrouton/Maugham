@@ -121,6 +121,11 @@ public enum KeyboardShortcuts {
             Entry(label: "Canvas from binder",        shortcut: "⇥"),
             Entry(label: "Back to binder",            shortcut: "⇧⇥"),
         ]),
+        // The notebook desk's keys (handwritten pages plan 3): its own
+        // buttons', never menu equivalents; `KeyboardShortcutsTests` checks them.
+        Category(category: "Notebook desk", items: [
+            Entry(label: "Next Doubt",              shortcut: "⌘'"),
+        ]),
         Category(category: "Help", items: [
             Entry(label: "Maugham Help",            shortcut: "⌘?"),
             Entry(label: "Syntax & Keyboard Shortcuts", shortcut: "⌘/"),

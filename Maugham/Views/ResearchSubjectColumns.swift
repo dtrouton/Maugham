@@ -357,7 +357,9 @@ struct ResearchSubjectCentre: View {
                 .id(item.id)
         case .notebook(let item):
             NotebookDesk(store: store, documentStore: documentStore, notebook: item,
-                         locked: locksTheNote, shareIsReadOnly: shareIsReadOnly, verbs: notebookDesk)
+                         locked: locksTheNote,
+                         lockReason: readThrough.map { $0.because("this notebook") } ?? researchRefusal?.lockLine,
+                         shareIsReadOnly: shareIsReadOnly, verbs: notebookDesk)
                 .id(item.id)
         case .preview(let item):
             ResearchPreview(projectURL: store.url, item: item)

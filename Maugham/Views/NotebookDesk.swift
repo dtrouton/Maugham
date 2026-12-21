@@ -34,6 +34,22 @@ final class NotebookDeskModel {
         /// from it (`NotebookReading.transcriptionChanged`). A note save posts
         /// no event and moves no manifest, so the desk tells it.
         var bodyChanged: @MainActor (_ notebookId: String, _ sections: TranscriptionSections) -> Void
+        /// One page of the notebook's record changed and written whole
+        /// (`ScribeIngest.updatePage`, the record's one writer); the record
+        /// as written, or nil when it would not write.
+        var updateRecord: @MainActor (_ notebookId: String, _ pageId: String,
+                                      _ change: (inout NotebookRecord.Page) -> Void) -> NotebookRecord?
+    }
+
+    /// One of the chosen page's open doubts, as the desk shows it.
+    struct Doubt: Equatable {
+        let doubt: NotebookRecord.Doubt
+        /// Where its words are in the page's text; nil when they are there
+        /// more than once (which of them Scribe meant is not known, so none is
+        /// underlined) or the doubt quotes nothing.
+        let range: NSRange?
+        /// How many times its words are in the page's text.
+        let occurrences: Int
     }
 
     /// One page of the notebook, as the desk draws it.
@@ -71,6 +87,21 @@ final class NotebookDeskModel {
     private(set) var editor = EditorText(pageId: nil, text: "", generation: 0)
     /// The strip's pages, derived with `states`.
     private(set) var thumbnails: [PageThumbnail] = []
+    /// The chosen page's open doubts, against the text the editor holds
+    /// (Task 4, D5): derived as it changes, never in a body.
+    private(set) var doubts: [Doubt] = []
+    /// The doubt Next Doubt is on, an index into `doubts`; nil before the
+    /// first press on this page.
+    private(set) var doubtCursor: Int?
+    /// The crossed-out passage the header's line is on.
+    private(set) var leftOutCursor: Int?
+    /// Asks the text side to select and show a doubt's words (a new ticket each time).
+    private(set) var reveal: DeskTextReveal?
+    /// Asks the photograph to zoom to a region (a new ticket each time).
+    private(set) var focus: PhotographFocus?
+    /// Why the last verb wrote nothing, in the writer's words; nil when it did.
+    var verbFailure: String?
+    @ObservationIgnored private var ticket = 0
     /// The body the door holds or will (the last composed or read).
     @ObservationIgnored private var body = ""
     /// What the text view holds now, the writer's typing included. Not
@@ -103,8 +134,14 @@ final class NotebookDeskModel {
     /// The writer chose a page: its section's text replaces the editor's.
     func select(_ pageId: String) {
         guard pages.contains(where: { $0.id == pageId }) else { return }
+        if selectedPageId != pageId {
+            doubtCursor = nil
+            leftOutCursor = nil
+            verbFailure = nil
+        }
         selectedPageId = pageId
         replaceEditorText()
+        recomputeDoubts()
     }
 
     /// **The writer typed on the chosen page**: the body composed with this
@@ -114,6 +151,7 @@ final class NotebookDeskModel {
     func typed(_ text: String) {
         guard let noteId, let page = selectedPage, loadFailure == nil, let environment else { return }
         shown = text
+        recomputeDoubts()
         let hasSection = sections.section(forPage: page.title) != nil
         guard hasSection || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let next = sections.replacingSection(forPage: page.title, with: text, pageOrder: pageOrder)
@@ -174,7 +212,100 @@ final class NotebookDeskModel {
         guard editor.pageId != selectedPageId || shown != text else { return }
         shown = text
         editor = EditorText(pageId: selectedPageId, text: text, generation: editor.generation + 1)
+        recomputeDoubts()
     }
+
+    // MARK: - Doubts and what was left out (Task 4)
+
+    /// The chosen page's open doubts against the editor's text, the cursor
+    /// kept on the same doubt where it still stands.
+    private func recomputeDoubts() {
+        let next = selectedPage.map { Self.doubts(of: record.page($0.id), inText: shown) } ?? []
+        guard next != doubts else { return }
+        let current = doubtCursor.flatMap { doubts.indices.contains($0) ? doubts[$0].doubt : nil }
+        doubts = next
+        doubtCursor = current.flatMap { held in next.firstIndex { $0.doubt == held } }
+    }
+
+    /// **Next Doubt** (⌘'): the next open doubt on this page, after the one
+    /// the desk is on, round to the first. Its words are selected where they
+    /// are known, and the photograph zooms to its region (or fits the page,
+    /// with none). Nothing to do with none open.
+    func nextDoubt() {
+        guard !doubts.isEmpty else { return }
+        let next = doubtCursor.map { ($0 + 1) % doubts.count } ?? 0
+        doubtCursor = next
+        let doubt = doubts[next]
+        ticket += 1
+        if let range = doubt.range { reveal = DeskTextReveal(ticket: ticket, range: range) }
+        focus = PhotographFocus(ticket: ticket, region: doubt.doubt.region)
+    }
+
+    /// The doubt Next Doubt is on, while it is still open.
+    var currentDoubt: Doubt? {
+        doubtCursor.flatMap { doubts.indices.contains($0) ? doubts[$0] : nil }
+    }
+
+    /// **Settle the current doubt as it stands** (D5): the words are right as
+    /// written. Writes the record, never the note. False, with
+    /// `verbFailure` said, when the record would not write.
+    @discardableResult
+    func settleCurrentDoubt() -> Bool {
+        guard let page = selectedPage, let doubt = currentDoubt?.doubt, let environment else { return false }
+        let written = environment.updateRecord(notebookId, page.id) { stored in
+            for index in stored.doubts.indices
+            where stored.doubts[index].quote == doubt.quote && stored.doubts[index].reason == doubt.reason {
+                stored.doubts[index].settled = true
+            }
+        }
+        return adoptWritten(written)
+    }
+
+    /// The crossed-out passages Scribe left out of the chosen page.
+    var leftOut: [NotebookRecord.LeftOut] {
+        selectedPage.map { record.page($0.id).leftOut } ?? []
+    }
+
+    /// **The header's left-out line, pressed**: the photograph zooms to the
+    /// next crossed-out passage that has a place on the page, round to the first.
+    func nextLeftOut() {
+        let placed = leftOut.indices.filter { leftOut[$0].region != nil }
+        guard !placed.isEmpty else { return }
+        let next = leftOutCursor.flatMap { at in placed.first { $0 > at } } ?? placed[0]
+        leftOutCursor = next
+        ticket += 1
+        focus = PhotographFocus(ticket: ticket, region: leftOut[next].region)
+    }
+
+    /// The outlines over the photograph: each open doubt's and each passage
+    /// left out, the one the desk is on drawn strong.
+    var regions: [PhotographRegion] {
+        var out: [PhotographRegion] = []
+        for (index, doubt) in doubts.enumerated() {
+            guard let region = doubt.doubt.region else { continue }
+            out.append(PhotographRegion(region: region, style: index == doubtCursor ? .current : .plain))
+        }
+        for (index, passage) in leftOut.enumerated() {
+            guard let region = passage.region else { continue }
+            out.append(PhotographRegion(region: region, style: index == leftOutCursor ? .current : .plain))
+        }
+        return out
+    }
+
+    /// A record this desk wrote, taken; else the failure said.
+    private func adoptWritten(_ written: NotebookRecord?) -> Bool {
+        guard let written else {
+            verbFailure = Self.recordNotWritten
+            return false
+        }
+        verbFailure = nil
+        if written != record { record = written }
+        recomputeStates()
+        return true
+    }
+
+    static let recordNotWritten =
+        "Maugham couldn\u{2019}t record that, so nothing changed. Try again in a moment."
 
     private func recomputeStates() {
         var next: [String: NotebookReview.PageState] = [:]
@@ -185,7 +316,61 @@ final class NotebookDeskModel {
         if next != states { states = next }
         let strip = root.map(thumbnails(root:)) ?? []
         if strip != thumbnails { thumbnails = strip }
+        recomputeDoubts()
     }
+
+    // MARK: - Doubts against the text (pure)
+
+    /// **A page's open doubts, each placed in `text` by its quote**
+    /// (`NotebookReview.standing` decides open). Words found once are
+    /// underlined there; words found more than once are not underlined at
+    /// all, since which of them Scribe meant is not recorded and an underline
+    /// on the wrong words would send the writer to check the wrong place.
+    static func doubts(of page: NotebookRecord.Page, inText text: String) -> [Doubt] {
+        let plain = text.replacingOccurrences(of: "\r\n", with: "\n")
+        return page.doubts.compactMap { doubt in
+            guard NotebookReview.standing(of: doubt, inText: plain) == .open else { return nil }
+            let found = occurrences(of: doubt.quote.replacingOccurrences(of: "\r\n", with: "\n"), in: plain)
+            return Doubt(doubt: doubt, range: found.count == 1 ? found[0] : nil, occurrences: found.count)
+        }
+    }
+
+    /// Every place `quote` stands in `text`, as UTF-16 ranges, overlapping
+    /// ones included (so "aa" in "aaa" is twice, and never underlined).
+    static func occurrences(of quote: String, in text: String) -> [NSRange] {
+        let haystack = text as NSString
+        let length = (quote as NSString).length
+        guard length > 0 else { return [] }
+        var found: [NSRange] = []
+        var from = 0
+        while from < haystack.length {
+            let hit = haystack.range(of: quote, options: .literal,
+                                     range: NSRange(location: from, length: haystack.length - from))
+            guard hit.location != NSNotFound else { break }
+            found.append(hit)
+            from = hit.location + 1
+        }
+        return found
+    }
+
+    /// The line under the header for the doubt the desk is on.
+    static func doubtLine(_ doubt: Doubt) -> String {
+        let words = doubt.doubt.quote.isEmpty ? "" : " \u{201C}\(doubt.doubt.quote)\u{201D}"
+        var line = "Scribe wasn\u{2019}t sure of\(words): \(doubt.doubt.reason)"
+        if doubt.occurrences > 1 {
+            line += " These words are on this page \(doubt.occurrences) times, so none is underlined."
+        }
+        return line
+    }
+
+    /// "1 crossed-out passage left out" / "3 crossed-out passages left out".
+    static func leftOutLine(count: Int) -> String {
+        "\(count) crossed-out \(count == 1 ? "passage" : "passages") left out"
+    }
+
+    static let nextDoubtTitle = "Next Doubt"
+    static let keepAsWrittenTitle = "Keep as Written"
+    static let noOpenDoubts = "No open doubts on this page."
 
     // MARK: - What the writer is told (pure)
 
@@ -264,6 +449,13 @@ extension NotebookDeskModel.Environment {
             },
             bodyChanged: { [weak reading] notebookId, sections in
                 reading?.transcriptionChanged(notebookId: notebookId, sections: sections)
+            },
+            updateRecord: { [weak store, weak reading] notebookId, pageId, change in
+                guard let store,
+                      ScribeIngest.updatePage(pageId, of: notebookId, in: store.url, change) else { return nil }
+                let record = NotebookRecord.load(forNotebook: notebookId, in: store.url)
+                reading?.recordWritten(notebookId: notebookId, record: record)
+                return record
             })
     }
 }
@@ -291,6 +483,9 @@ struct NotebookDesk: View {
     let notebook: ResearchItem
     /// Read-through or the research posture (the mount's answers).
     let locked: Bool
+    /// Why it is locked, in the writer's words (the line over the desk says
+    /// it too); nil where nothing locks it.
+    var lockReason: String? = nil
     var shareIsReadOnly: Bool = false
     var verbs: NotebookDeskVerbs? = nil
 
@@ -315,6 +510,7 @@ struct NotebookDesk: View {
             } else {
                 HSplitView {
                     PhotographView(source: model.selectedPage?.path.map { RowThumbnails.Source(path: $0, root: store.url) },
+                                   regions: model.regions, focus: model.focus,
                                    label: model.selectedPage.map { "Photograph of \($0.title)" } ?? "")
                         .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
                     textSide
@@ -375,6 +571,10 @@ struct NotebookDesk: View {
                 DeskTextView(text: model.editor,
                              font: Self.font(userPreferences.typography),
                              editable: !locked && !shareIsReadOnly && duplicate == nil && model.selectedPage != nil,
+                             underlines: model.doubts.compactMap { doubt in
+                                 doubt.range.map { DeskTextUnderline(range: $0, note: doubt.doubt.reason) }
+                             },
+                             reveal: model.reveal,
                              onEdit: { model.typed($0) })
             }
         }
@@ -393,6 +593,7 @@ struct NotebookDesk: View {
                     .font(.callout)
                     .foregroundStyle(caption.warns ? Color.orange : Color.secondary)
                 Spacer(minLength: 4)
+                if hasSection { nextDoubtButton }
                 if let item = (notebook.children ?? []).first(where: { $0.id == page.id }),
                    let offer = verbs?.offer(item) {
                     Button(offer.title) { verbs?.perform(offer.verb) }
@@ -407,10 +608,72 @@ struct NotebookDesk: View {
                 title: page.title, hasSection: hasSection, page: model.record.page(page.id)) {
                 Text(notice).font(.callout).foregroundStyle(.secondary)
             }
+            reviewLines
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
     }
+
+    /// **Why the desk's verbs that change something are drawn disabled**
+    /// (D11), the mount's answer: read-through, the research posture, a
+    /// view-only share; nil when they may act.
+    private var changeRefusal: String? {
+        if let lockReason, locked { return lockReason }
+        if locked { return Self.lockedFallback }
+        if shareIsReadOnly { return Self.shareRefusal }
+        return nil
+    }
+
+    static let lockedFallback = "This notebook can\u{2019}t be changed here."
+    static let shareRefusal = "This book is shared with you to read, so its notebook can\u{2019}t be changed."
+
+    /// The page's doubts and what Scribe left out (Task 4), under its header.
+    @ViewBuilder
+    private var reviewLines: some View {
+        let leftOut = model.leftOut
+        if !leftOut.isEmpty {
+            let line = NotebookDeskModel.leftOutLine(count: leftOut.count)
+            if leftOut.contains(where: { $0.region != nil }) {
+                Button(line) { model.nextLeftOut() }
+                    .buttonStyle(.link)
+                    .font(.callout)
+                    .help("Show each one on the photograph")
+            } else {
+                Text(line).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        if let doubt = model.currentDoubt {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(NotebookDeskModel.doubtLine(doubt))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button(NotebookDeskModel.keepAsWrittenTitle) { model.settleCurrentDoubt() }
+                    .disabled(changeRefusal != nil)
+                    .help(changeRefusal ?? "The words are right as written: settle this doubt.")
+                    .accessibilityHint(changeRefusal ?? "")
+            }
+        }
+        if let failure = model.verbFailure {
+            Text(failure).font(.callout).foregroundStyle(.orange)
+        }
+    }
+
+    /// **Next Doubt (⌘')**: drawn while the page has text; disabled, saying
+    /// so, when none of its doubts is open. It moves nothing but the view, so
+    /// read-through and the posture do not refuse it.
+    @ViewBuilder
+    private var nextDoubtButton: some View {
+        Button(NotebookDeskModel.nextDoubtTitle) { model.nextDoubt() }
+            .keyboardShortcut(NotebookDesk.nextDoubtKey, modifiers: .command)
+            .disabled(model.doubts.isEmpty)
+            .help(model.doubts.isEmpty ? NotebookDeskModel.noOpenDoubts
+                  : "Go to the next words Scribe wasn\u{2019}t sure of (\u{2318}')")
+            .accessibilityHint(model.doubts.isEmpty ? NotebookDeskModel.noOpenDoubts : "")
+    }
+
+    /// ⌘' (Next Doubt), the desk's own key, listed in `KeyboardShortcuts`.
+    static let nextDoubtKey: KeyEquivalent = "'"
 
     /// The writer's own typeface and size, as the note editor uses.
     static func font(_ typography: TypographySettings) -> NSFont {

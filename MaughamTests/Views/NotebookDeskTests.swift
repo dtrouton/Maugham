@@ -309,4 +309,140 @@ final class NotebookDeskTests: XCTestCase {
         book.model.show(notebook: book.notebook, noteId: book.note.id, record: record, root: book.url)
         XCTAssertEqual(book.model.thumbnails.map(\.caption), ["Checked", "Unchecked", "Not read yet"])
     }
+
+    // MARK: - Doubts and what was left out (Task 4)
+
+    private static let region = NotebookRecord.Region(x: 0.1, y: 0.2, width: 0.3, height: 0.1)
+
+    /// Page `n`'s record gains `doubts` and `leftOut`, written, and the desk shown it.
+    private func give(_ book: Book, page n: Int, doubts: [NotebookRecord.Doubt],
+                      leftOut: [NotebookRecord.LeftOut] = []) throws {
+        var record = NotebookRecord.load(forNotebook: book.notebook.id, in: book.url)
+        record.pages[book.pages[n - 1].id]?.doubts = doubts
+        record.pages[book.pages[n - 1].id]?.leftOut = leftOut
+        try NotebookRecord.write(record, forNotebook: book.notebook.id, in: book.url)
+        book.reading.reload(research: book.store.manifest.research, projectURL: book.url,
+                            transcription: { ScribeIngest.body(of: $0, store: book.store)?.text })
+        book.model.show(notebook: book.notebook, noteId: book.note.id,
+                        record: book.reading.records[book.notebook.id] ?? NotebookRecord(), root: book.url)
+    }
+
+    /// **A quote is underlined only where it stands once.** Twice, it is not
+    /// underlined at all (which one Scribe meant is not recorded); gone, or
+    /// settled by the writer, it is not open. Disable experiment: underline
+    /// the first place (`found.first`) and the twice-over doubt gets a range:
+    /// `XCTAssertNil failed: "{4, 4}"`.
+    func test_aDoubtIsUnderlinedOnlyWhereItsWordsStandOnce() {
+        let text = "The fair fair maid of Perth."
+        let page = NotebookRecord.Page(state: .read, doubts: [
+            .init(quote: "maid", reason: "Could be \u{201C}main\u{201D}.", region: nil),
+            .init(quote: "fair", reason: "Smudged.", region: nil),
+            .init(quote: "Dundee", reason: "Gone from the text.", region: nil),
+            .init(quote: "Perth", reason: "Settled by hand.", region: nil, settled: true),
+        ])
+        let doubts = NotebookDeskModel.doubts(of: page, inText: text)
+        XCTAssertEqual(doubts.map(\.doubt.quote), ["maid", "fair"])
+        XCTAssertEqual(doubts[0].range, NSRange(location: 14, length: 4))
+        XCTAssertEqual(doubts[0].occurrences, 1)
+        XCTAssertNil(doubts[1].range)
+        XCTAssertEqual(doubts[1].occurrences, 2)
+        XCTAssertEqual(NotebookDeskModel.occurrences(of: "aa", in: "aaa").count, 2, "overlapping counts twice")
+        XCTAssertEqual(NotebookDeskModel.doubtLine(doubts[1]),
+                       "Scribe wasn\u{2019}t sure of \u{201C}fair\u{201D}: Smudged. "
+                       + "These words are on this page 2 times, so none is underlined.")
+        XCTAssertEqual(NotebookDeskModel.doubtLine(doubts[0]),
+                       "Scribe wasn\u{2019}t sure of \u{201C}maid\u{201D}: Could be \u{201C}main\u{201D}.")
+    }
+
+    /// A doubt's range is in UTF-16, the text view's own units.
+    func test_aDoubtsRangeCountsInTheTextViewsUnits() {
+        let page = NotebookRecord.Page(doubts: [.init(quote: "caf\u{00E9}", reason: "r", region: nil)])
+        let doubts = NotebookDeskModel.doubts(of: page, inText: "\u{1F4D6} caf\u{00E9}")
+        XCTAssertEqual(doubts.first?.range, NSRange(location: 3, length: 4))
+    }
+
+    /// **Next Doubt steps through the page's open doubts**: each press
+    /// selects the words (where they stand once) and zooms the photograph to
+    /// the region, round to the first.
+    func test_nextDoubtSelectsTheWordsAndZoomsToTheRegion() async throws {
+        let book = try await openBook()
+        try give(book, page: 2, doubts: [
+            .init(quote: "words", reason: "Could be \u{201C}wards\u{201D}.", region: Self.region),
+            .init(quote: "page", reason: "Faint.", region: nil),
+        ])
+        book.model.select(book.pages[1].id)
+        XCTAssertEqual(book.model.doubts.count, 2)
+        XCTAssertNil(book.model.currentDoubt, "nothing is selected before the first press")
+        book.model.nextDoubt()
+        XCTAssertEqual(book.model.currentDoubt?.doubt.quote, "words")
+        XCTAssertEqual(book.model.reveal?.range, NSRange(location: 4, length: 5))
+        XCTAssertEqual(book.model.focus?.region, Self.region)
+        XCTAssertEqual(book.model.regions, [PhotographRegion(region: Self.region, style: .current)])
+        let first = try XCTUnwrap(book.model.focus?.ticket)
+        book.model.nextDoubt()
+        XCTAssertEqual(book.model.currentDoubt?.doubt.quote, "page")
+        XCTAssertNil(book.model.focus?.region, "no region fits the page")
+        XCTAssertNotEqual(book.model.focus?.ticket, first, "each press is a new ticket")
+        book.model.nextDoubt()
+        XCTAssertEqual(book.model.currentDoubt?.doubt.quote, "words", "round to the first")
+        book.model.select(book.pages[0].id)
+        XCTAssertTrue(book.model.doubts.isEmpty, "page 1 has none")
+        XCTAssertNil(book.model.currentDoubt)
+    }
+
+    /// **Editing the words settles a doubt**: once the quote is gone from
+    /// the typed text, it is no longer open, and nothing is written to the
+    /// record.
+    func test_editingTheWordsSettlesTheDoubt() async throws {
+        let book = try await openBook()
+        try give(book, page: 2, doubts: [.init(quote: "words", reason: "r", region: nil)])
+        book.model.select(book.pages[1].id)
+        book.model.nextDoubt()
+        book.model.typed("The wards of page 2.")
+        XCTAssertTrue(book.model.doubts.isEmpty)
+        XCTAssertNil(book.model.currentDoubt)
+        XCTAssertEqual(NotebookRecord.load(forNotebook: book.notebook.id, in: book.url)
+                        .page(book.pages[1].id).doubts.first?.settled, false, "the record is not touched")
+    }
+
+    /// **Keep as Written settles the doubt in the record, never the note**,
+    /// and the tree's cache takes the record at once. Disable experiment:
+    /// `updateRecord` returning without writing leaves it open:
+    /// `XCTAssertEqual failed: ("[false, false]") is not equal to ("[true, false]")`.
+    func test_keepAsWrittenSettlesTheDoubtInTheRecordOnly() async throws {
+        let book = try await openBook()
+        try give(book, page: 2, doubts: [.init(quote: "words", reason: "r", region: nil),
+                                         .init(quote: "page", reason: "s", region: nil)])
+        book.model.select(book.pages[1].id)
+        let noteBefore = try noteText(book)
+        book.model.nextDoubt()
+        XCTAssertTrue(book.model.settleCurrentDoubt())
+        let stored = NotebookRecord.load(forNotebook: book.notebook.id, in: book.url).page(book.pages[1].id)
+        XCTAssertEqual(stored.doubts.map(\.settled), [true, false])
+        XCTAssertEqual(try noteText(book), noteBefore, "not a byte of the note")
+        XCTAssertFalse(book.ds.researchNoteHasPendingSave(itemId: book.note.id))
+        XCTAssertEqual(book.model.doubts.map(\.doubt.quote), ["page"])
+        XCTAssertEqual(book.reading.records[book.notebook.id]?.page(book.pages[1].id).doubts.map(\.settled),
+                       [true, false], "the cache has it with no reload")
+        XCTAssertNil(book.model.verbFailure)
+    }
+
+    /// The header says what was left out, and stepping visits only the
+    /// passages with a place on the page.
+    func test_theLeftOutLineStepsThroughThePlacedPassages() async throws {
+        let book = try await openBook()
+        let other = NotebookRecord.Region(x: 0.5, y: 0.5, width: 0.2, height: 0.2)
+        try give(book, page: 1, doubts: [],
+                 leftOut: [.init(region: Self.region), .init(region: nil), .init(region: other)])
+        book.model.select(book.pages[0].id)
+        XCTAssertEqual(NotebookDeskModel.leftOutLine(count: book.model.leftOut.count),
+                       "3 crossed-out passages left out")
+        XCTAssertEqual(NotebookDeskModel.leftOutLine(count: 1), "1 crossed-out passage left out")
+        book.model.nextLeftOut()
+        XCTAssertEqual(book.model.focus?.region, Self.region)
+        book.model.nextLeftOut()
+        XCTAssertEqual(book.model.focus?.region, other, "the passage with no place is skipped")
+        book.model.nextLeftOut()
+        XCTAssertEqual(book.model.focus?.region, Self.region)
+    }
 }

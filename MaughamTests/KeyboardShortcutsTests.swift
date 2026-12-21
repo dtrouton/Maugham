@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Maugham
 
 final class KeyboardShortcutsTests: XCTestCase {
@@ -38,5 +39,15 @@ final class KeyboardShortcutsTests: XCTestCase {
         ]
         XCTAssertEqual(canvas.items.count, expected.count)
         XCTAssertEqual(listed, expected)
+    }
+
+    /// The desk's keys are listed, and the buttons bind what the list says.
+    /// No menu binds them (`MenuBarCensusTests` would fail on a duplicate),
+    /// so they act only while the desk is mounted.
+    func test_theNotebookDeskKeysAreListed() throws {
+        let desk = try XCTUnwrap(KeyboardShortcuts.all.first { $0.category == "Notebook desk" })
+        let listed = Dictionary(uniqueKeysWithValues: desk.items.map { ($0.label, $0.shortcut) })
+        XCTAssertEqual(listed, ["Next Doubt": "⌘'"])
+        XCTAssertEqual(NotebookDesk.nextDoubtKey, "'")
     }
 }

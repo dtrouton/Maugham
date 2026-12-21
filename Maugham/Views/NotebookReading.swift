@@ -84,6 +84,8 @@ final class NotebookReading {
     @ObservationIgnored private var notebooks: [ResearchItem] = []
     /// Each notebook's record as it reads on disk, before `asShown`.
     @ObservationIgnored private var stored: [String: NotebookRecord] = [:]
+    /// Each notebook's `Transcription` note, parsed, as last read or typed.
+    @ObservationIgnored private var transcriptions: [String: TranscriptionSections] = [:]
 
     /// Every notebook's record read again, and the lines with them.
     /// `transcription` reads a notebook's `Transcription` note body (nil when
@@ -94,13 +96,16 @@ final class NotebookReading {
         var next: [String: NotebookRecord] = [:]
         var pages: [String: ResearchItem] = [:]
         stored = [:]
+        transcriptions = [:]
         for notebook in notebooks {
             let record = NotebookRecord.load(forNotebook: notebook.id, in: projectURL)
             stored[notebook.id] = record
             let note = (notebook.children ?? []).first { Self.isTranscriptionNote($0) }
             let body = note.map { transcription($0) } ?? ""
-            next[notebook.id] = body.map {
-                Self.asShown(record, pages: Self.pages(of: notebook), sections: TranscriptionSections(parsing: $0))
+            let sections = body.map(TranscriptionSections.init(parsing:))
+            if let sections, note != nil { transcriptions[notebook.id] = sections }
+            next[notebook.id] = sections.map {
+                Self.asShown(record, pages: Self.pages(of: notebook), sections: $0)
             } ?? record
             for page in Self.pages(of: notebook) { pages[page.id] = notebook }
         }
@@ -116,9 +121,22 @@ final class NotebookReading {
     func transcriptionChanged(notebookId: String, sections: TranscriptionSections) {
         guard let notebook = notebooks.first(where: { $0.id == notebookId }),
               let record = stored[notebookId] else { return }
+        transcriptions[notebookId] = sections
         let shown = Self.asShown(record, pages: Self.pages(of: notebook), sections: sections)
-        guard records[notebookId] != shown else { return }
-        records[notebookId] = shown
+        if records[notebookId] != shown { records[notebookId] = shown }
+        recompute()
+    }
+
+    /// **A notebook's record written here** (the desk's check, plan 3): the
+    /// cache takes it with no disk read of the rest, so the desk and the rows
+    /// follow at once whether or not the presenter reports the write.
+    func recordWritten(notebookId: String, record: NotebookRecord) {
+        guard let notebook = notebooks.first(where: { $0.id == notebookId }) else { return }
+        stored[notebookId] = record
+        let shown = transcriptions[notebookId].map {
+            Self.asShown(record, pages: Self.pages(of: notebook), sections: $0)
+        } ?? record
+        if records[notebookId] != shown { records[notebookId] = shown }
         recompute()
     }
 
