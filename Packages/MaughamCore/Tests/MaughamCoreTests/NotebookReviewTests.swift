@@ -87,6 +87,35 @@ final class NotebookReviewTests: XCTestCase {
         XCTAssertEqual(NotebookReview.standing(of: wordless, inText: "anything"), .open)
     }
 
+    /// **One matcher for a doubt's words** (plan 3 review): the standing and
+    /// the places the desk underlines agree on every text, combining marks
+    /// included. A quote never matches a letter without its mark; the
+    /// canonically equivalent spelling matches; overlapping places count;
+    /// ranges are UTF-16. Disable experiment: match as the desk's old NSString
+    /// literal search did (`(text as NSString).range(of:options:.literal…)`)
+    /// and "cafe" is found inside "cafe\u{301}":
+    /// `XCTAssertEqual failed: ("[{4, 4}]") is not equal to ("[]")`, the standing
+    /// `("open") is not equal to ("settled")`, and the precomposed spelling is
+    /// missed: `("[]") is not equal to ("[{4, 5}]")`.
+    func test_theStandingAndThePlacesAreOneMatcher() {
+        let decomposed = "the cafe\u{301} at night"
+        XCTAssertEqual(NotebookReview.occurrences(of: "cafe", in: decomposed), [])
+        XCTAssertEqual(NotebookReview.standing(of: .init(quote: "cafe", reason: "r", region: nil), inText: decomposed),
+                       .settled)
+        XCTAssertEqual(NotebookReview.occurrences(of: "caf\u{E9}", in: decomposed),
+                       [NSRange(location: 4, length: 5)], "the precomposed spelling matches, over the decomposed units")
+        XCTAssertEqual(NotebookReview.occurrences(of: "aa", in: "aaa").count, 2, "overlapping counts twice")
+        XCTAssertEqual(NotebookReview.occurrences(of: "caf\u{E9}", in: "\u{1F4D6} caf\u{E9}"),
+                       [NSRange(location: 3, length: 4)])
+        XCTAssertEqual(NotebookReview.occurrences(of: "end\r\nof", in: "the end\nof"),
+                       [NSRange(location: 4, length: 6)])
+        for (quote, text) in [("cafe", decomposed), ("caf\u{E9}", decomposed), ("aa", "aaa"),
+                              ("x", "abc"), ("light", "the light")] {
+            XCTAssertEqual(NotebookReview.standing(of: .init(quote: quote, reason: "r", region: nil), inText: text) == .open,
+                           !NotebookReview.occurrences(of: quote, in: text).isEmpty, quote)
+        }
+    }
+
     func test_openDoubtsAreThePagesOwnAgainstItsText() {
         let sections = TranscriptionSections(parsing: Self.body([("Page 1", "the emerging light of morning")]))
         var record = NotebookRecord()

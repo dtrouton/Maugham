@@ -16,6 +16,15 @@ import Foundation
 /// every other section, the blank lines between them and the line endings are
 /// the writer's and stay as they were. A body the writer reordered is never
 /// re-sorted; only a section that is inserted is placed in page order.
+///
+/// **A page's own marker-shaped line is escaped** (plan 3 review, F1): a
+/// line of the page's text that would read as a marker (`[[Page 2]]` typed or
+/// pasted on page 1) is written with a backslash before it (`\[[Page 2]]`, the
+/// Markdown escape, so the note reads it as text) and read back without it
+/// (`Section.text`). A line that is already backslashes then a marker gains one
+/// more, so the round trip is exact whatever the writer typed. The desk,
+/// Scribe's landing and `NotebookReview.compose` all read and write through
+/// here, so they agree.
 public struct TranscriptionSections: Equatable, Sendable {
 
     /// One page's section: its marker line through to the next marker.
@@ -31,10 +40,12 @@ public struct TranscriptionSections: Equatable, Sendable {
         public var raw: String { markerLine + body }
 
         /// The page's text: the body without the blank lines and whitespace
-        /// around it, read with plain `\n` line endings.
+        /// around it, read with plain `\n` line endings, its escaped
+        /// marker-shaped lines read back as typed.
         public var text: String {
-            body.replacingOccurrences(of: "\r\n", with: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            TranscriptionSections.unescapingMarkerLines(
+                body.replacingOccurrences(of: "\r\n", with: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
         /// The hash a record compares against to know the writer has not
@@ -57,6 +68,14 @@ public struct TranscriptionSections: Equatable, Sendable {
 
     /// The marker line for a page titled `title`, without a line ending.
     public static func markerLine(forPage title: String) -> String { "[[\(title)]]" }
+
+    /// **Whether a page titled `title` can head a section**: its marker line
+    /// reads back as exactly that title. A title holding `[[`, `]]` or a line
+    /// break, or only spaces, cannot; Scribe and the desk refuse such a page
+    /// and ask the writer to rename it.
+    public static func canBeMarker(_ title: String) -> Bool {
+        !title.contains(where: \.isNewline) && markerTitle(of: markerLine(forPage: title)) == title
+    }
 
     public init(parsing body: String) {
         var preamble = ""
@@ -91,8 +110,9 @@ public struct TranscriptionSections: Equatable, Sendable {
     public func replacingSection(forPage title: String, with text: String,
                                  pageOrder: [String]) -> String {
         let eol = composed.contains("\r\n") ? "\r\n" : "\n"
-        let words = text.replacingOccurrences(of: "\r\n", with: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = Self.escapingMarkerLines(
+            text.replacingOccurrences(of: "\r\n", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines))
             .replacingOccurrences(of: "\n", with: eol)
 
         if let index = sections.firstIndex(where: { $0.title == title }) {
@@ -140,6 +160,38 @@ public struct TranscriptionSections: Equatable, Sendable {
         let renamed = Self.markerLine(forPage: newTitle) + ending + old.body
         return preamble + sections[..<index].map(\.raw).joined() + renamed
             + sections[(index + 1)...].map(\.raw).joined()
+    }
+
+    // MARK: - A page's marker-shaped lines
+
+    /// `text` (plain `\n` endings) with each line that is backslashes, then
+    /// a marker, given one backslash more, after its leading spaces: none of
+    /// them then reads as a marker.
+    static func escapingMarkerLines(_ text: String) -> String {
+        mapLines(text) { lead, rest in isEscapable(rest) ? lead + "\\" + rest : nil }
+    }
+
+    /// The inverse: each such line with at least one backslash loses one.
+    static func unescapingMarkerLines(_ text: String) -> String {
+        mapLines(text) { lead, rest in
+            rest.hasPrefix("\\") && isEscapable(rest) ? lead + String(rest.dropFirst()) : nil
+        }
+    }
+
+    /// Whether `rest` (a line after its leading spaces) is any number of
+    /// backslashes, then a line `markerTitle` reads as a marker.
+    private static func isEscapable(_ rest: String) -> Bool {
+        markerTitle(of: String(rest.drop { $0 == "\\" })) != nil
+    }
+
+    /// `text` cut at `\n`, each line split into its leading spaces and the
+    /// rest and handed to `change` (nil leaves it), joined again.
+    private static func mapLines(_ text: String, _ change: (String, String) -> String?) -> String {
+        guard text.contains("[[") else { return text }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let lead = line.prefix { $0 == " " || $0 == "\t" }
+            return change(String(lead), String(line.dropFirst(lead.count))) ?? String(line)
+        }.joined(separator: "\n")
     }
 
     // MARK: - Lines

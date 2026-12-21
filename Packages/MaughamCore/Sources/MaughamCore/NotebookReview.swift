@@ -58,9 +58,31 @@ public enum NotebookReview {
     /// the writer.
     public static func standing(of doubt: NotebookRecord.Doubt, inText text: String) -> DoubtStanding {
         if doubt.settled { return .settled }
-        let quote = doubt.quote.replacingOccurrences(of: "\r\n", with: "\n")
-        guard !quote.isEmpty else { return .open }
-        return text.replacingOccurrences(of: "\r\n", with: "\n").contains(quote) ? .open : .settled
+        guard !doubt.quote.isEmpty else { return .open }
+        return occurrences(of: doubt.quote, in: text).isEmpty ? .settled : .open
+    }
+
+    /// **Every place `quote` stands in `text`**, the one matcher for a
+    /// doubt's words (its standing here, the desk's underline): whole
+    /// characters compared as Swift compares them (canonically equivalent
+    /// spellings match; a quote never matches part of a letter with its
+    /// combining mark), overlapping places included (so "aa" is in "aaa"
+    /// twice). Both are read with plain `\n` line endings; the ranges are
+    /// UTF-16, the text view's units, in that reading of `text`.
+    public static func occurrences(of quote: String, in text: String) -> [NSRange] {
+        let quote = quote.replacingOccurrences(of: "\r\n", with: "\n")
+        let text = text.replacingOccurrences(of: "\r\n", with: "\n")
+        guard !quote.isEmpty else { return [] }
+        var found: [NSRange] = []
+        var index = text.startIndex
+        while index != text.endIndex {
+            if text[index...].starts(with: quote),
+               let end = text.index(index, offsetBy: quote.count, limitedBy: text.endIndex) {
+                found.append(NSRange(index..<end, in: text))
+            }
+            index = text.index(after: index)
+        }
+        return found
     }
 
     /// Page `page`'s doubts still open against its section's text, in the

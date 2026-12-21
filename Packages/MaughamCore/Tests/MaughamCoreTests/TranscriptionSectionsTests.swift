@@ -162,4 +162,80 @@ final class TranscriptionSectionsTests: XCTestCase {
         // Control: the one unambiguous rename is made.
         XCTAssertNotNil(sections.renamingSection(from: "Page 1", to: "X"))
     }
+
+    // MARK: - A page's own marker-shaped lines (plan 3 review, F1)
+
+    /// **Typed keystroke by keystroke, a marker-shaped line stays the page's
+    /// own**: `foo⏎[[X]]⏎b` on page 1, each prefix composed over the body the
+    /// last one made (as the desk does), never opens a section, never grows
+    /// the body, and reads back exactly. Disable experiment: make
+    /// `escapingMarkerLines` return its text unchanged and the line opens a
+    /// section of its own, and every later keystroke leaves another stale copy:
+    /// `XCTAssertEqual failed: ("["Page 1", "X", "Page 2", "Page 3"]") is not equal to
+    /// ("["Page 1", "Page 2", "Page 3"]") - after "foo\n[[X]]"`, then
+    /// `("["Page 1", "X", "X", "X", "Page 2", "Page 3"]")` after the last keystroke.
+    func test_aMarkerShapedLineTypedOnAPageStaysItsText() {
+        var body = "[[Page 1]]\n\nOld.\n\n[[Page 2]]\n\nTwo.\n\n[[Page 3]]\n\nThree.\n"
+        let typed = "foo\n[[X]]\nb"
+        for end in typed.indices.dropFirst() + [typed.endIndex] {
+            body = TranscriptionSections(parsing: body)
+                .replacingSection(forPage: "Page 1", with: String(typed[..<end]), pageOrder: order)
+            let parsed = TranscriptionSections(parsing: body)
+            XCTAssertEqual(parsed.sections.map(\.title), order, "after \(String(typed[..<end]).debugDescription)")
+            XCTAssertEqual(parsed.section(forPage: "Page 1")?.text,
+                           String(typed[..<end]).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let parsed = TranscriptionSections(parsing: body)
+        XCTAssertEqual(parsed.composed, body, "the body round-trips")
+        XCTAssertEqual(parsed.section(forPage: "Page 1")?.text, typed)
+        XCTAssertEqual(parsed.section(forPage: "Page 1")?.contentHash,
+                       TranscriptionSections.contentHash(ofText: typed))
+        XCTAssertEqual(body, "[[Page 1]]\n\nfoo\n\\[[X]]\nb\n\n[[Page 2]]\n\nTwo.\n\n[[Page 3]]\n\nThree.\n",
+                       "the line is written with the Markdown escape")
+        XCTAssertEqual(parsed.replacingSection(forPage: "Page 1", with: typed, pageOrder: order), body,
+                       "writing it again changes nothing")
+    }
+
+    /// **Another page's marker pasted onto page 1 leaves page 2 alone**:
+    /// page 2's section is untouched and still found, the first under its
+    /// title. Disable experiment (as above): the pasted marker takes page 2's
+    /// title first: `XCTAssertEqual failed: ("["Page 1", "Page 2", "Page 2"]") is not
+    /// equal to ("["Page 1", "Page 2"]")` and `("Optional("Still page one.")") is not
+    /// equal to ("Optional("Two.")")`.
+    func test_anotherPagesMarkerPastedOnPageOneLeavesPageTwo() {
+        let body = "[[Page 1]]\n\nOne.\n\n[[Page 2]]\n\nTwo.\n"
+        let pasted = "One.\n[[Page 2]]\nStill page one."
+        let next = TranscriptionSections(parsing: body)
+            .replacingSection(forPage: "Page 1", with: pasted, pageOrder: order)
+        let parsed = TranscriptionSections(parsing: next)
+        XCTAssertEqual(parsed.sections.map(\.title), ["Page 1", "Page 2"])
+        XCTAssertEqual(parsed.section(forPage: "Page 2")?.text, "Two.")
+        XCTAssertEqual(parsed.section(forPage: "Page 1")?.text, pasted)
+        XCTAssertTrue(next.hasSuffix("[[Page 2]]\n\nTwo.\n"), "page 2's bytes are as they were")
+    }
+
+    /// The escape is exact whatever was typed: a line already escaped by the
+    /// writer, spaces before it, a section inserted fresh, a wiki-link inside
+    /// a line (never escaped).
+    func test_theEscapeRoundTripsEveryShape() {
+        for text in ["\\[[X]]", "\\\\[[X]]", "  [[X]]\nafter", "a\n\t[[Page 1]]", "See [[X]] here.",
+                     "[[X]] trailing", "\\not a marker"] {
+            let body = TranscriptionSections(parsing: "")
+                .replacingSection(forPage: "Page 2", with: "before\n" + text, pageOrder: order)
+            let parsed = TranscriptionSections(parsing: body)
+            XCTAssertEqual(parsed.sections.map(\.title), ["Page 2"], text)
+            XCTAssertEqual(parsed.section(forPage: "Page 2")?.text, "before\n" + text, text)
+        }
+        XCTAssertEqual(TranscriptionSections.escapingMarkerLines("See [[X]] here."), "See [[X]] here.")
+    }
+
+    /// A title that cannot head a section is said to be one.
+    func test_aTitleThatCannotBeAMarker() {
+        for title in ["Page 1", "a]", "[a", "Page [2]"] {
+            XCTAssertTrue(TranscriptionSections.canBeMarker(title), title)
+        }
+        for title in ["a ]] b", "[[a", "", "   ", "two\nlines"] {
+            XCTAssertFalse(TranscriptionSections.canBeMarker(title), title.debugDescription)
+        }
+    }
 }
