@@ -787,7 +787,7 @@ final class InsertCommandTests: XCTestCase {
     /// takes them (a research note's surface) it reports that they did not,
     /// for the button to say. Disable experiment: observe it with
     /// `insertCommandContext()` again and the focused sibling stops it:
-    /// `XCTAssertTrue failed - the pages went in with another field focused`.
+    /// `("Before. After.") is not equal to ("Before.\n\nPage one.\n\nAfter.")`.
     func test_insertCheckedPagesLandsAtTheManuscriptsSelectionWhateverHasTheFocus() throws {
         let m = try mount("Before. After.")
         m.textView.setSelectedRange(NSRange(location: ("Before." as NSString).length, length: 0))
@@ -804,7 +804,9 @@ final class InsertCommandTests: XCTestCase {
 
     /// Where no editor takes the pages the post says so: the button tells
     /// the writer rather than going silently inert. Control: the manuscript
-    /// surface takes them and the post says that.
+    /// surface takes them and the post says that. Disable experiment: answer
+    /// `true` from `postInsertCheckedPages` whatever the receipt says:
+    /// `XCTAssertFalse failed - a research note took the pages`.
     func test_insertCheckedPagesReportsWhenNoEditorTookThem() throws {
         let note = try mount("Research note.", answersInsertCommands: false)
         XCTAssertFalse(MaughamEvent.postInsertCheckedPages("Page one."), "a research note took the pages")

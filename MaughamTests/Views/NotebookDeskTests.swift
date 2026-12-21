@@ -498,7 +498,8 @@ final class NotebookDeskTests: XCTestCase {
         // was pending, so the refusal re-read the note; the next Confirm
         // stamps what the writer now sees. Disable experiment: drop the
         // `reload()` from `confirm`'s refusal and the desk keeps the old words:
-        // see the hand-back for the failure quoted.
+        // `("The words of page 1.") is not equal to ("Written behind the
+        // desk.") - the saved text is shown`; `the next Confirm can succeed`.
         XCTAssertEqual(book.model.editor.text, "Written behind the desk.", "the saved text is shown")
         let again = await book.model.confirm()
         XCTAssertTrue(again, "the next Confirm can succeed")
@@ -582,8 +583,8 @@ final class NotebookDeskTests: XCTestCase {
     /// close, ⌘Q all run `flushPendingSave`): a check typed on just before
     /// quitting is kept though the timer never fired. Disable experiment:
     /// drop the `followFlush` line from `scheduleRestamp` and the flush lands
-    /// the text but not the check:
-    /// see the hand-back for the failure quoted.
+    /// the text but not the check: `("Optional("3048932443abc71d")") is not
+    /// equal to ("Optional("75192936c5c624b5")") - the check landed with it`.
     func test_theRestampLandsWithTheFlushThatSavesTheTyping() async throws {
         let book = try await openBook()
         book.model.restampDelay = .seconds(3600)
@@ -652,8 +653,12 @@ final class NotebookDeskTests: XCTestCase {
     /// so with Scribe's sentence**; the typed text stays in the view (the
     /// view owns it) and the note is not touched. Disable experiment: drop
     /// both the title guard and the read-back guard from `typed` and every
-    /// keystroke adds another section to the note:
-    /// see the hand-back for the failure quoted.
+    /// keystroke adds another section to the note: `nothing reached the
+    /// door`, the note reading `[[Left ]] right]]` / `A` / `[[Left ]] right]]`
+    /// / `AB` between pages 2 and 3, and `("nil") is not equal to
+    /// ("Optional("A page called “Left ]] right” can’t head its text…")")`.
+    /// (The read-back guard alone is pinned by `test_theReadBackRule`; the
+    /// Core escape leaves no keystroke that reaches it.)
     func test_aPageWhoseTitleCannotBeAMarkerSavesNothingAndSaysSo() async throws {
         var book = try await openBook()
         try await book.store.updateResearchItem(id: book.pages[1].id, title: "Left ]] right")
@@ -687,8 +692,8 @@ final class NotebookDeskTests: XCTestCase {
     /// version and the door says so once. A write to another page merges
     /// silently (`test_typingAfterAWriteBehindIsMergedIntoIt`). Disable
     /// experiment: call `wasRead` before the merge as before and the version
-    /// is kept but nothing is said:
-    /// see the hand-back for the failure quoted.
+    /// is kept but nothing is said: `("[]") is not equal to ("["The assistant
+    /// changed “Transcription” while you were typing. …"]") - said once`.
     func test_anOutsideChangeToThePageBeingTypedOnIsKeptAndSaid() async throws {
         let book = try await openBook()
         var notices: [String] = []
@@ -723,8 +728,9 @@ final class NotebookDeskTests: XCTestCase {
     /// never schedules the note, marks it read (which would silence the
     /// door's notice for an editor that typed over a write behind it),
     /// writes the record, or joins a flush, and a re-read shows the file.
-    /// Disable experiment: return `self` from `readOnly()`:
-    /// see the hand-back for the failure quoted.
+    /// Disable experiment: return `self` from `readOnly()`: `("["wasRead",
+    /// "schedule", "bodyChanged", "updateRecord", "followFlush"]") is not
+    /// equal to ("[]")`, and `XCTAssertNil failed: "NotebookRecord(pages: [:])"`.
     func test_theBesidesEnvironmentCannotWrite() {
         var calls: [String] = []
         let spy = NotebookDeskModel.Environment(

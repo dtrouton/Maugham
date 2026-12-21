@@ -174,8 +174,10 @@ final class PhotographViewTests: XCTestCase {
     /// picture's own shape**, not the placeholder's: held, then applied on
     /// arrival. A landscape page shows it (the placeholder is portrait).
     /// Disable experiment: zoom at once in `take` (drop the hold) and the
-    /// camera is the placeholder's zoom, clamped:
-    /// see the hand-back for the failure quoted.
+    /// camera is the placeholder's zoom, clamped: `("nil") is not equal to
+    /// ("Optional(…Region(x: 0.6, y: 0.1, width: 0.2, height: 0.1))") - held
+    /// while the shape is unknown`, and `("PhotographCamera(zoom: 8.0, …)") is
+    /// not equal to ("PhotographCamera(zoom: 4.78125, …)")`.
     func test_aFocusTakenBeforeThePictureArrivesWaitsForItsShape() throws {
         let view = PhotographNSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         view.show(RowThumbnails.Source(path: "missing/never.jpg", root: TestTemp.root))

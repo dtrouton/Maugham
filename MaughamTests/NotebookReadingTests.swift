@@ -139,6 +139,9 @@ final class NotebookReadingTests: XCTestCase {
 
     /// **A page whose title cannot head its section draws both verbs
     /// disabled, naming it** (plan 3 review, F1), with Scribe's own sentence.
+    /// Disable experiment: drop the unmarkable ask from `titleRefusal`:
+    /// `("nil") is not equal to ("Optional("A page called “Left ]] right”
+    /// can’t head its text in the transcription. Rename it, then transcribe.")")`.
     func test_aPageTitleThatCannotBeAMarkerDrawsTheVerbsDisabled() {
         var nb = Self.notebook(pages: 2)
         nb.children?.append(Self.page("p9", "Left ]] right"))

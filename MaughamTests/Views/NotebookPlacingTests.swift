@@ -261,9 +261,9 @@ final class NotebookPlacingTests: XCTestCase {
     /// sheet named that it left out**: the sheet named pages 1 and 3; page
     /// 3's check is taken back before the press; the piece holds page 1 and
     /// the outcome names the pages, so the sheet says page 3 was left out.
-    /// Disable experiment: answer the sheet's own `composition.placed` from
-    /// `placeAsNewPiece` and nothing is left out:
-    /// see the hand-back for the failure quoted.
+    /// Disable experiment: make `leftOutSincePlaceOpened` answer nil and
+    /// nothing is said: `("nil") is not equal to ("Optional("Page 3 is no
+    /// longer checked, so it was left out.")")`.
     func test_aPressPlacingFewerPagesThanTheSheetNamedSaysWhich() async throws {
         let book = try await book(.novel)
         let composed = await NotebookPlacing.composition(of: book.notebook.id, store: book.store)
@@ -318,8 +318,8 @@ final class NotebookPlacingTests: XCTestCase {
     /// **At the Cursor is not offered where the last piece takes no inserted
     /// prose** (a screenplay), asked by capability through the Insert menu's
     /// own rule. Disable experiment: drop the `takesInsertedProse` ask from
-    /// `returnPiece` and the script is returned to:
-    /// see the hand-back for the failure quoted.
+    /// `returnPiece` and the script is returned to: `XCTAssertNil failed:
+    /// "StructureItem(id: …, title: "Scene 1", … path: Optional("manuscript/01-scene-1.fountain") …"`.
     func test_atTheCursorIsNotOfferedForAScreenplay() async throws {
         let script = try await book(.screenplay)
         let piece = try XCTUnwrap(TreeWalk.leaves(in: script.store.manifest.structure).first { $0.type == .document })
@@ -337,7 +337,10 @@ final class NotebookPlacingTests: XCTestCase {
 
     /// **Insert Checked Pages says what happened**: no editor took them
     /// (never silently inert), and after an insert, which pages were left
-    /// out, in the Place… sheet's words.
+    /// out, in the Place… sheet's words. Disable experiment: ignore the
+    /// post's answer in `insert` and the refused insert reads as done:
+    /// `("inserted(leftOut: Optional("Page 2 isn’t checked, so it is left
+    /// out."))") is not equal to ("failed("Nothing was inserted: …")")`.
     func test_theBesideInsertSaysWhatHappened() async throws {
         let book = try await book(.novel)
         var posted: [String] = []

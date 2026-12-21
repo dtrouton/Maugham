@@ -14120,8 +14120,8 @@ final class TripwireGrepTests: XCTestCase {
     }
 
     /// Disable experiment: a second production call (an `addPieceHolding(`
-    /// call added to `NotebookPagesBeside.insert`) fails it:
-    /// see the hand-back's quote of the failure.
+    /// call added to `NotebookPagesBeside`) fails it: `("["NotebookPagesBeside.swift":
+    /// 1, "NotebookPlacing.swift": 1]") is not equal to ("["NotebookPlacing.swift": 1]")`.
     func test_aNewPieceHoldingGivenWordsHasOneNamedCaller() throws {
         var files: [(name: String, text: String)] = []
         for root in SourceTree.productionRoots {
