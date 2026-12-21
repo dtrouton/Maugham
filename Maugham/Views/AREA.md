@@ -54,7 +54,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `CollectionPiecesPane.swift` — a Collection's flat pieces tree; `StartAPieceDoor`.
 - `BinderRow.swift`, `PieceRow.swift`, `ResearchRow.swift` — the tree's row views; the inline-rename shape (tripwire 16).
 - `ProjectRowLabel.swift` — every project row's label.
-- `FigureSection.swift` — the Figures section (shown unless parked with no legacy line) and its cached rows, piece counts and filter; `FigureSectionVerbs` (the row menu over `FigureActions`, the drops, `moveIntoFigures`, `PendingFigureSend`/`TreeAlert`), `FigureSectionWiring` (the tree's own card cache).
+- `FigureSection.swift` — the Figures section and its cached rows, piece counts and filter; `FigureSectionVerbs` (the row menu over `FigureActions`, the drops, `moveIntoFigures`, `PendingFigureSend`/`TreeAlert`), `FigureSectionWiring` (the tree's own card cache).
 - `FigureActions.swift` — the one helper the menus and inspectors share: Open in Window, Send to Research, Rename, Import/Refresh through the grid, Use in Document; the posture and `refusesWrites(to:)` gate the writes.
 - `FigureRow.swift` — a figure's tree row, a piece row's count button, `LegacyFigureRow` (a line into Research; selects nothing).
 - `TreeTopRows.swift` — `TreeRowSlot` (row order), the Inbox and Canvas rows, `TreeRowStateMark`.
@@ -67,7 +67,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `DropIntent.swift` — top/middle/bottom drop position → structural action.
 - `DropClassification.swift` — one dropped `NSItemProvider`: file URL over image data; `ProviderDropRoute.swift`, a whole drop by type.
 - `ResearchTree.swift` — the recursive research node (`ResearchTreeNode`, `ResearchTreeActions`, `ResearchSelectionSync`, `ResearchNotebookVerb`).
-- `NotebookReading.swift` — Scribe's offers, notebook lines, run notices (pure), record cache; `NotebookReadingModifier.swift`, its wiring and banner; `NotebookDesk.swift`, the desk; `PhotographView.swift`, a zoomable photograph; `PageImages.swift`, decode cache, page strip.
+- `NotebookReading.swift` — Scribe's offers, notebook lines, run notices (pure), record cache; `NotebookReadingModifier.swift`, its wiring and banner; `NotebookDesk.swift`, the desk; `NotebookPlacing.swift`, Place…; `NotebookPagesBeside.swift`, beside; `PhotographView.swift`, a zoomable photograph; `PageImages.swift`, decode cache, page strip.
 - `ResearchPasteImporter.swift` — ⌘V into research (`TreePasteRouting`).
 - `ResearchLinkPickerSheet.swift` — "Link Research…" on a document row.
 - `AddResearchLinkSheet.swift` — the Add Link sheet.
@@ -128,7 +128,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `ReviewPassEditorLogic.swift` — pure array transforms behind Project Settings' Review Passes editor.
 - `Maugham/Views/Resolve/ResolveScope.swift`, `ResolveItem.swift`, `ResolveReader.swift`, `ResolveFigureSource.swift`, `ResolvePresence.swift`, `ResolveChunkedWalk.swift` — To resolve's scope, items, loadless reader, changed figures; the tree's marks, walked off-main.
 - `Maugham/Views/Resolve/ResolveGrouping.swift`, `ParagraphOffsets.swift` — grouping by paragraph, scene or piece, after From Maugham; offsets placing a closed screenplay's paragraphs among scenes.
-- `Maugham/Views/Resolve/ResolveFilter.swift`, `ResolveTriage.swift`, `ResolveRefresh.swift` — To resolve's sources and chips, the triage choice (offered while a note carries a mark; ANDs with the chips), density past twelve, the caret's and open groups; its refresh key and may-be-incomplete notice.
+- `Maugham/Views/Resolve/ResolveFilter.swift`, `ResolveTriage.swift`, `ResolveRefresh.swift` — To resolve's sources and chips, the triage choice, density past twelve, the caret's and open groups; its refresh key and may-be-incomplete notice.
 - `Maugham/Views/Resolve/ResolveVerbGate.swift`, `ResolveNavigation.swift` — act only on the open piece; a row's click opens its piece and paragraph.
 - `Maugham/Views/Resolve/ResolveNoteVerbs.swift`, `ResolveNoteStatics.swift`, `ResolveDialogs.swift`, `AnnotationRowHost.swift`, `MaughamNoteRow.swift`, `UnexplainedLossRow.swift`, `ResolveTaskVerbs.swift`, `NewTaskSheet.swift` — note verbs, sheets and rows, a loss's row, to-do verbs and sheet.
 - `Maugham/Views/Resolve/AnnotationRowWiring.swift`, `FigureRowGate.swift`, `AnnotationsBulkBar.swift` — a row's closures, a figure note's gate, the multiselect bar.
@@ -136,7 +136,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `Maugham/Views/Resolve/ResolvePane.swift`, `ResolveListDecisions.swift`, `ResolveFilterBar.swift`, `ResolveSettledSection.swift` — the list (⌘1), decisions, chips, Settled section.
 - `Maugham/Views/Resolve/ResolveEditionItems.swift` — an edition's list: changes, glossary, design, compile; rows, verbs, head.
 - `Maugham/Views/Resolve/ResolvePieceInLanguage.swift`, `PieceInLanguageCaretSection.swift` — a piece read in a language: head, caret paragraph.
-- `Maugham/Views/Brief/BriefScope.swift`, `BriefLine.swift`, `BriefDecisions.swift`, `ClauseMarks.swift`, `BriefReader.swift` (model); `BriefPane.swift`, `BriefPieceView.swift`, `GoingForView.swift`, `BriefDecidedSection.swift`, `BriefPartView.swift`, `BriefBookView.swift`, `BriefEditionView.swift`, `FiledUnder.swift`, `BriefDetails.swift` (views).
+- `Maugham/Views/Brief/`: `BriefScope`, `BriefLine`, `BriefDecisions`, `ClauseMarks`, `BriefReader` (model); `BriefPane`, `BriefPieceView`, `GoingForView`, `BriefDecidedSection`, `BriefPartView`, `BriefBookView`, `BriefEditionView`, `FiledUnder`, `BriefDetails` (views).
 
 ### Statements, the letter and the ledger
 - `StatementPane.swift` — the Intent / Visual Language / What I've Learned / First Reader panes and an edition brief; `effectiveScope`, `proposalSlot`.
@@ -163,7 +163,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `EditionCastSheet.swift`, `EditionCastVerbs.swift`, `EditionWiring.swift` (Add/Remove Edition, ⌘⌥K), `PublishImprint.swift`.
 - `Maugham/Views/Publish/CompileSheet.swift`, `Maugham/Views/Publish/CompileRunner.swift` — Compile… and the window's runner.
 - `Maugham/Views/Publish/DesignGateView.swift` / `Maugham/Views/Publish/DesignGateVerbs.swift` — the design gate and its four verbs. **→ Compiler**
-- `Maugham/Views/Publish/TranslationRoundReport.swift`, `Maugham/Views/Publish/TranslationRoundReportView.swift`, `Maugham/Views/Publish/TranslationRoundReportHost.swift`, `Maugham/Views/Publish/TranslationRoundActions.swift`, `Maugham/Views/Publish/DepartureRow.swift`, `Maugham/Views/Publish/RoundRuleSheet.swift` — the round report.
+- `Maugham/Views/Publish/`: `TranslationRoundReport`, `…ReportView`, `…ReportHost`, `TranslationRoundActions`, `DepartureRow`, `RoundRuleSheet` — the round report.
 - `Maugham/Views/Publish/PublishProblemsView.swift` — Show Problems' list (`PublishProblems`), each row reveals its paragraph.
 - `Maugham/Views/Publish/ExportsListView.swift` — the tree's Exports footer.
 - `Maugham/Views/Publish/PiecePublishSettings.swift` — per-piece publish overrides from row menus.
@@ -199,7 +199,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `Maugham/Views/statistics/ProjectStatisticsView.swift`, `Maugham/Views/statistics/ProjectTotalSection.swift`, `Maugham/Views/statistics/WordsByChapterSection.swift`, `Maugham/Views/statistics/RecentSessionsSection.swift`, `Maugham/Views/statistics/DailyHeatmapSection.swift` — the other sections.
 - `WelcomeView.swift`, `WelcomeCarousel.swift`, `NewProjectSheet.swift` — launch window, first-run tour, new project.
 - `HelpWindow.swift`, `GuideMarkdownView.swift`, `SyntaxHelpSheet.swift`, `KeyboardCheatsheetView.swift`, `HelpClaudeDesktopSheet.swift`, `AcknowledgementsWindow.swift` — help surfaces.
-- `SettingsView.swift`, `Maugham/Views/SettingsTabs/GeneralSettingsTab.swift`, `Maugham/Views/SettingsTabs/EditorSettingsTab.swift`, `Maugham/Views/SettingsTabs/ThemeSettingsTab.swift`, `Maugham/Views/SettingsTabs/TypographySettingsTab.swift`, `Maugham/Views/SettingsTabs/VoiceSettingsTab.swift`, `Maugham/Views/SettingsTabs/BackupSettingsTab.swift`, `Maugham/Views/SettingsTabs/AboutSettingsTab.swift` — app Settings.
+- `SettingsView.swift`, `SettingsTabs/*SettingsTab.swift` — app Settings.
 
 ### `Maugham/Models/` files routed here
 - `RightColumnPosition.swift`, `PulledUp.swift` — the right column's three positions; the pulled-up thing.
@@ -295,8 +295,9 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **Research is the book's or a piece's: every tree surface and the gate ask `ResearchHomes`**; a fold row tags `TreeRowTag.inFold`.
 - **New Group at a piece's root has no store API** (`ResearchScope` routes notes, tables, assets, links; *New Table* is `ResearchTree`'s, not offered on a view-only share).
 - **Make Notebook / Not a Notebook come from the selection alone** (`ResearchNotebookVerb.of`); `performNotebookVerb` asks read-through.
-- **Transcribe / Stop Reading / Read Again are `NotebookReading.offer`, pure**; `performNotebookReading` and Replace ask read-through; Read Again over text Scribe did not write asks (`TreeAlert.confirmReadAgain`). Lines and records are cached (tripwire 4).
-- **The desk saves through the note door's debounce** (`scheduleNoteSave`): writes behind it settle its typing first. Photographs zoom by their own camera (tripwire 25).
+- **Transcribe / Stop Reading / Read Again are `NotebookReading.offer`, pure**; `performNotebookReading` and Replace ask read-through; Read Again over unrecorded text asks (`TreeAlert.confirmReadAgain`). Lines and records are cached (tripwire 4).
+- **The desk saves through the note door's debounce** (`scheduleNoteSave`); writes behind it settle its typing first. Confirm stamps the SAVED section (`settle()` first); desk edits keep a check. Photographs zoom (tripwire 25).
+- **Only checked pages are placed** (`NotebookReview.compose`): a new piece by `addPieceHolding` after `StartAPieceDoor.admits`, the cursor by `.maughamInsertCheckedPages` (`InsertMenuGate.refusal`).
 - **A drop is classified by LOOKUP, never by an id's shape**, at every target (`TreeDropIntentTests.test_theGridCanTellALookupApartFromAGuessAtTheIdsShape`, `TripwireGrepTests.test_everyDropTargetInTheTreeReachesTheClassifier`).
 - **External drops route through `TreeDropIntent.classifyExternal`** to Add File's and paste's verbs.
 - **A drop target's hover asks its drop's own rules at `DropIntent.Position.of`** (`dropAnswers`, `TreeCanvasRowDrop.verdict`); its dashed look is no standing mark's (`TreeDropFeedbackTests`).
@@ -410,7 +411,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 ### Statements, the letter and rulings
 - **A statement host mounts `EditorSurface`, never `EditorHost`**, with the sanctioned binding; it is a second editor in the window (`Maugham/Editor/AREA.md`, "Two editors in one window").
 - **Text goes through `StatementTextTarget`, and the pre-file draft is keyed by scope** (`StatementDraftHandoffTests`).
-- **A load is refused on both sides of `Document.load`**: `gateArrival` before (is this statement already bound?), `loadMayBind` after (does the pane still want this scope?). Neither drops the WORDS: each deposits them in that scope's file.
+- **A load is refused on both sides of `Document.load`**: `gateArrival` before, `loadMayBind` after. Neither drops the WORDS: each deposits them in that scope's file.
 - **The rulings verbs take `kind` undefaulted, before scope**: a brief and the craft intent share `.project` scope.
 - **"Carries rulings" and "is the bible" are separate questions** (`StatementEssay.carriesRulings`, `BibleStratum.belongsTo`).
 - **`liveParagraphIds == nil` is UNKNOWN and manufactures no orphan**; the `.task` resolving it is keyed on the directive ids AND the open documents' paragraph sequences.

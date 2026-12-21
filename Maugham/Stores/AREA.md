@@ -23,7 +23,7 @@ Every file in `Maugham/Stores/` appears once.
 - `ManifestConflictArchive.swift` — `.maugham/conflicts/manifest-<ts>.json`, spelled once.
 
 ### `ProjectStore` seams (one peer file per seam)
-- `ProjectStore+Structure.swift` — structure CRUD, `moveStructureItem`, `tidyFilenames`, `duplicateStructureItem`, `mintOpenings(of:)`, `propagateWikiLinkRename`. Tripwires 14, 52.
+- `ProjectStore+Structure.swift` — structure CRUD, `moveStructureItem`, `tidyFilenames`, `duplicateStructureItem`, `addPieceHolding`, `mintOpenings(of:)`, `propagateWikiLinkRename`. Tripwires 14, 52.
 - `ProjectStore+Trash.swift` — delete/restore, ⌘⌥Z (`armDeletion`, `TrashDeletion`), `emptyTrash`.
 - `ProjectStore+Metadata.swift` — metadata, pass states, targets, review passes, typography.
 - `ProjectStore+Research.swift` — research CRUD, `createResearchTable` (blank, or holding cells), `deleteResearchItems(ids:)`, `trashResearchItemCore`, `renameResearchPath`. Tripwire 14.
@@ -205,7 +205,7 @@ Two things deliberately live elsewhere:
 - **`ProjectSession.open` is not idempotent**: every window asks the one `ProjectSessionRegistry`: the first `acquire(_:as:)` opens, later ones borrow, the last `release` closes.
 - **One open in flight per project**: concurrent acquires await one task their cancellation cannot reach; a failed open registers nothing; an acquire during the last close waits and opens fresh.
 - **A `.window` borrow attaches its window (newest wins; releasing hands it to the newest live window or detaches every service); a `.reader` borrow (Statistics) holds only the stores.** MCP registration follows the window borrows.
-- **App quit calls `shutdownAll()`**, which reaches every roster, so no `claude` outlives a reader-held project.
+- **App quit calls `shutdownAll()`**, which reaches every roster.
 
 ### The presenter and sidecars
 - **`presenterDidChangeSubitem` switches on `MaughamSidecarPath`**, so a new sidecar owner is a compile error to route; a path with no routing joins the no-op arm.
@@ -222,7 +222,7 @@ Two things deliberately live elsewhere:
 - **`TrashStore.permanentlyDelete` and `TrashStore.sweep` are the two doors every permanent deletion passes**, and each records the removed entry's ids (a group's children too) in this device's let-go file once the folder is gone. Op logs stay on disk.
 - **A failed let-go write is logged, not thrown**: the deletion already happened.
 - **The wording names what happened to the binder, not who did it** (*Left the binder when two devices' outlines crossed*): the archive cannot say which.
-- **`refreshRemovedElsewhere()` reads files off-main, driven by `RemovedElsewhereRefresh`** (a `.task(id:)` keyed on structure ids and Trash entries), so no verb has to ask.
+- **`refreshRemovedElsewhere()` reads files off-main, driven by `RemovedElsewhereRefresh`** (a `.task(id:)` keyed on structure ids and Trash entries).
 - **Restore (`restoreRemovedElsewhere(id:)`) is a structural verb**: the row returns under its SAME id at its old parent and index, the manifest saves, then the `.md` is re-rendered through `Document.load` + `performAutosave`, never from the stale file. It moves no file, is not on ⌘Z, and moves the session baseline (`excludeForeignWords`).
 - **Known limits**: a piece dropped while every Mac holding it was closed left no archive and is not listed; a piece an earlier build emptied from Trash IS listed; a single-device book lists nothing.
 - **Known limit**: two Macs restoring one piece at once can leave a stray `.md` with no row; cleaning it up would belong in the adoption, through the typed mover, and is not built.
@@ -355,7 +355,7 @@ Two things deliberately live elsewhere:
 - **Every piece a creation site makes records `StructureItem.startedBy`** from `ProjectStore.thisMacAsAStarter` (`addStructureItem`, `duplicateStructureItem`, `addLoosePiece`, `addProjectReference`, the `ProjectFactory` seeds); a group records nothing (`TripwireGrepTests.test_everyStructureItemAProductionFileConstructsRecordsItsStarter`).
 - **A promotion brings the book's figures** (`figureCarryPlan`, read before the piece closes): the piece's own move; what its text or formulas name is copied, as is its own figure anything staying reads. Its Research's sidecars are staged, each move recorded on landing; streams are re-created by this Mac's author; `figures:` re-points. After the replace the moved leave through `removeFigure` (else `.notRemoved`). It refuses up front for its own unknown kind, a staying figure parked in its Research, or a moved one parked outside it.
 - **`writePromotedManifest` carries the piece's own starter; rename, move, tidy and Trash restore carry the stored item.**
-- **A Duplicate mints its openings at creation** (`mintOpenings(of:)`: `Document.load` as `.author`, `performAutosave`, close); reference pieces are skipped, a refused load logged.
+- **A Duplicate, and a notebook's placed pages (`addPieceHolding`), mint their openings at creation** (`mintOpenings(of:)`: `Document.load` as `.author`, `performAutosave`, close); reference pieces are skipped, a refused load logged.
 
 ### The inbox
 - **Every inbox stream is read and written through `JSONLAppendStore<InboxEntry>` with `InboxStore.chainPolicy()`**, as the op log's tails are.

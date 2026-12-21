@@ -71,6 +71,8 @@ The ones you'll use most:
 | `⌘⌃2` | View as Outline |
 | `⌘⌃3` | View as Status |
 | `⌘↓` | In the binder: Open in Centre — the selected row, in the centre (View ▸ Open in Centre) |
+| `⌘'` | With a notebook in the centre: Next Doubt — selects the next words Claude wasn't sure of and zooms the photograph to them |
+| `⌘↩` | With a notebook in the centre: Confirm Page — the page's text matches its photograph |
 | `⌘/` | Syntax & Keyboard Shortcuts |
 | `⌘?` | Maugham Help — this guide |
 
@@ -109,6 +111,7 @@ My Novel/
     ├── devices/            # the devices that write in this book
     ├── people/             # the people, and what each may write
     ├── inbox/              # captures from your phone
+    ├── notebooks/          # what Claude read, doubted and left out on each notebook page, and which pages you checked
     ├── canvas.json         # how the canvas is arranged
     ├── publish/            # your book's design and publishing settings
     ├── diagnostics/        # what Checking Your Writing last found

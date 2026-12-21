@@ -138,6 +138,24 @@ Reading uses Claude, so it is off when Claude is: with *Allow Claude to connect 
 
 You can also ask Claude in a conversation to transcribe a notebook; it writes the same **Transcription** note, in the same shape. See [Claude Desktop](claude-desktop.md).
 
+#### Checking a transcription
+
+Double-click a notebook (or choose **Open in Centre**) to check its transcription in the centre: the page's photograph on the left, its text on the right, the pages beneath, each saying **Unchecked**, **Checked** or **Changed since checked**. The photograph zooms and pans: pinch or scroll, double-click to fit. The text is that page's part of the **Transcription** note, without its `[[Page N]]` line; what you type is saved to the note as you go.
+
+Words Claude wasn't sure of are underlined. **Next Doubt** (⌘') selects the next of them and zooms the photograph to where they are on the page; the line above the text says what Claude doubted. Change the words and the doubt is settled; if they are right as written, **Keep as Written** settles it. When the same words appear more than once on the page, none of them is underlined, and the line says so. When Claude left crossed-out writing out, the header says how many passages, and clicking it shows each one on the photograph in turn.
+
+**Confirm Page** (⌘↩) says the page's text matches its photograph and moves on to the next page not yet checked. If the page still has open doubts, Maugham asks first. **Unconfirm** takes a check back. A checked page you correct there stays checked. If anything else changes its text afterwards (you in the note itself, a conversation, a reading), the page reads **Changed since checked** until you confirm it again. Until every page is checked, the **Transcription** note's row says so: *Unchecked transcription · 2 of 4 pages checked*. The notebook's row counts its checked pages too.
+
+#### Placing the pages
+
+Only checked pages reach the manuscript. **Place…**, above the page's text, names the pages it will place and the ones it leaves out, then offers:
+
+- **New Chapter** (or **New Story**, **New Piece**, **New Section**, whatever your project calls one): a new piece holding the checked pages, in page order, without their `[[Page N]]` lines, opened in the centre. It takes the notebook's name, or the usual new-piece name if the notebook still has its date. It's linked to the notebook. A screenplay has one document, so it isn't offered there; where you can't start a piece, it says why.
+- **At the Cursor**: goes back to the chapter you had open, with the notebook beside it.
+- **Copy Text**: the checked pages on the clipboard.
+
+With a notebook beside a chapter (⌘3), its pages show with their photographs, and **Insert Checked Pages at Cursor** puts the checked pages into the chapter at the cursor, as their own paragraphs; ⌘Z takes them out in one step. It's available where the Insert menu is, and otherwise says why. A chapter linked to a notebook has **Show Pages** in its right-click menu, which pulls the notebook up beside it.
+
 ### Trash & undo
 
 Deleting an item moves it to the project's `.trash/` folder (project-local, syncs with iCloud), and it shows under **Trash** at the foot of the binder, where right-click → **Restore** puts it back. ⌘⌥Z restores the most-recent deletion in place — the whole of it, whether that gesture deleted one row or fifty, or it tells you why it can't. Entries older than 30 days are cleared automatically when the project opens.

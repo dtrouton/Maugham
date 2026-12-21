@@ -88,15 +88,15 @@ The model is the depth menu's.
 
 ### The desk
 
-Selecting a notebook puts the **desk** in the centre: the page's photograph on the left, its text on the right, a strip of page thumbnails beneath.
+Opening a notebook in the centre (double-click, Open in Centre, the inbox's Transcribe…, the end-of-run banner's Show) puts the **desk** there: the page's photograph on the left, its text on the right, a strip of page thumbnails beneath. A single click pulls a notebook up beside, like any research row (plan 3, D1).
 
 - The photograph zooms and pans (pinch, scroll, double-click to fit).
-- The text is an ordinary editable note. Doubts are underlined; `[illegible]` is a chip.
-- **Next doubt** (⌘') steps through them. Landing on one zooms the photograph to its region. Editing the word, or pressing Return on it, settles it.
+- The text is the page's section of the `Transcription` note, without its marker line, in the desk's own plain text view, saved through the note door (plan 3, D2). Doubts are underlined.
+- **Next doubt** (⌘') steps through them. Landing on one zooms the photograph to its region. Editing the words settles it; **Keep as Written** settles one whose words are right. Words that appear more than once on the page are not underlined, and the line says so.
 - The page's header tells what was left out: **3 crossed-out passages left out**. Clicking it zooms to each in turn.
 - **Confirm page** (⌘↩) marks the page checked and moves to the next. A page with open doubts confirms only after asking.
-- A page reads **Unchecked**, **Checked**, or **Changed since checked** if the text was edited by anyone but the writer afterwards.
-- Dragging thumbnails reorders the pages and their text with them.
+- A page reads **Unchecked**, **Checked**, or **Changed since checked** if its text changed afterwards anywhere but at the desk: a desk edit keeps the check, stamped again against what was saved (plan 3, D3). **Unconfirm** takes a check back.
+- The strip is not a reorder surface: pages are reordered in the binder, and placed text follows the notebook's page order (plan 3, D6).
 
 The transcription note is readable anywhere a note is, and wears **Unchecked transcription** until every page is confirmed.
 
@@ -108,11 +108,12 @@ The transcription note is readable anywhere a note is, and wears **Unchecked tra
 |---|---|
 | Stay in research | Nothing moves. The note drops its unchecked mark when the last page is confirmed. |
 | New chapter (novel) / new story (collection) | A new piece is created holding the confirmed text, opened in the editor. Refused, with the reason, where the writer may not start a piece. |
-| At the cursor | The text is inserted in the open chapter as one undo step. Offered only where Insert is (a manuscript, not a screenplay, not in review). |
+| At the cursor | The centre goes back to the open chapter with the notebook beside it (plan 3, D8), where **Insert Checked Pages at Cursor** inserts the text as one undo step. Offered only where Insert is (a manuscript, not a screenplay, not in review). |
+| Copy Text | The checked pages on the clipboard. |
 
-A short story or a screenplay has one document, so New piece is not offered there; At the cursor or copy is the route. Unconfirmed pages are never placed in the manuscript: Place… names how many pages are still unchecked and places only the rest if the writer agrees.
+A screenplay has one document, so New piece is not offered there; At the cursor or copy is the route. A short story takes a new story, as File ▸ New offers one. Unconfirmed pages are never placed in the manuscript: Place… names how many pages are still unchecked and places only the rest if the writer agrees.
 
-The notebook stays in research as the record. A piece made from it is linked to it, and **Show Page** on the piece pulls the notebook up beside the text (⌘3).
+The notebook stays in research as the record. A piece made from it is linked to it, and **Show Pages** on the piece's row pulls the notebook up beside the text (⌘3); with several linked, a submenu names each. Beside, a notebook shows its pages: the photograph, the strip with each page's check, and Insert Checked Pages at Cursor (plan 3, D8). The beside header's Open in Centre opens the desk.
 
 ## How it is built
 
@@ -140,13 +141,13 @@ The notebook stays in research as the record. A piece made from it is linked to 
 
 ### The desk (Views)
 
-- A new centre surface for a notebook subject. The photograph view is new (`ImagePreview` neither zooms nor pans); the text side is the research note editor.
+- A new centre surface for a notebook subject. The photograph view is new (`ImagePreview` neither zooms nor pans); the text side is the desk's own plain text view over one page's section, saved through `scheduleNoteSave` (plan 3, D2).
 - Doubts are drawn from the review record against the note's text by quote; a doubt whose words are gone is settled.
 
 ### Placing (Stores)
 
 - **New piece** follows Duplicate's precedent: the bytes are written first, the row records its starter, and `mintOpenings` lets `Document.load` bootstrap them, so the words enter the op log as the author's on this Mac and no new manuscript writer is added to tripwire 52's census. It asks `settledPosture` for `.startAPiece` first.
-- **At the cursor** is `EditorCoordinator.applyCommandEdit`, the route Insert Footnote takes.
+- **At the cursor** is `EditorCoordinator.applyCommandEdit`, the route Insert Footnote takes, reached by a new Insert command (`.maughamInsertCheckedPages`) the page view beside posts.
 - The note-filing caller census (`test_filingAResearchNoteHasAKnownSetOfCallers`) gains its one new caller deliberately.
 - Marker lines are stripped from text placed in the manuscript.
 
@@ -160,7 +161,7 @@ Three, built in order, each re-derived against the code the one before it left (
 
 1. **The set.** Scan Pages, the three fields, the inbox row, the notebook role, Make Notebook, filing. Useful alone: the existing conversation works on a notebook.
 2. **The reader.** The roster member, the two passes, the briefing, ingest, progress, the skill's rewrite.
-3. **The desk and placing.** The photograph view, doubts, confirm, the three destinations, Show Page, help.
+3. **The desk and placing.** The photograph view, doubts, confirm, the three destinations, Show Pages, help.
 
 ## Sweep
 

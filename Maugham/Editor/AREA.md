@@ -60,7 +60,7 @@ Every source file in `Maugham/Editor/` appears once.
 - `TokenRestyleWindow.swift` — the typing path's character-diff window, and the `(kind, length)` token-diff oracle for `WindowedTypographyEquivalenceTests`.
 - `Maugham/Editor/Tokenizer/MarkdownTokenizer.swift` — the prose tokenizer; emphasis is paragraph-scoped through the shared `InlineEmphasisScanner`.
 - `Maugham/Editor/Tokenizer/ReportBlocks.swift` — report-element tokens (tables, figures, footnotes, citations).
-- `Maugham/Editor/Tokenizer/BlankLineBlocks.swift` — blank-line-delimited blocks, so emphasis scans per paragraph.
+- `Maugham/Editor/Tokenizer/BlankLineBlocks.swift` — blank-line-delimited blocks.
 - `Maugham/Editor/Tokenizer/SmartTypography.swift` — em dash, ellipsis and curly-quote substitution.
 - `MarkdownCheckboxTokenizer.swift` — the editor's checkbox attribute; the shared scanner is `Maugham/OpLog/InlineTaskScanners.swift`.
 - `Maugham/Editor/Fountain/ScreenplayCycle.swift` — the pure Tab-cycle order of screenplay elements.
@@ -168,7 +168,7 @@ A statement pane or a pulled-up research note holds a second `EditorSurface` whi
 
 ### Commands that write text
 - **A command writes through `applyCommandEdit`** (Route A): one `replaceCharacters` behind the membrane, one ⌘Z step, typing undo kept. Never Route B (`setParagraph` wipes typing undo, ADR 0023 D1).
-- **An insert acts on a manuscript only**: the Insert menu is disabled, and the membrane refuses on its own, where the centre is not the bare editor, the posture forbids writing text, the document is a screenplay, or review is on or a translation is read (`InsertMenuGate`, `InsertCommandTests`).
+- **An insert acts on a manuscript only**: the Insert menu (and Insert Checked Pages) is disabled, and the membrane refuses on its own, where the centre is not the bare editor, the posture forbids writing text, the document is a screenplay, or review is on or a translation is read (`InsertMenuGate`, `InsertCommandTests`).
 - **A table re-aligns (`TableText.formatted()`, through `applyCommandEdit`) only on Tab, Shift-Tab, Return or leaving it, never mid-keystroke** (Denver's ruling). The leave-tidy runs on the next runloop, never inside the selection callback, and an undo's selection change or an IME composition schedules none (`TableEditingTests`).
 - **A command closes its own undo group outside an event** (`applyCommandEdit`, with `groupsByEvent` off for the bracket): a figure lands in a Task, a table tidy on the next runloop, and an implicit group left open would take the writer's next typing.
 - **An edit that lands after its event lands `.deferred`** (`CommandLanding`): it never takes the focus, keeps a writer who has moved on where they are (selection shifted through the edit, no scroll), and waits out `hasMarkedText()` a bounded number of times, then gives up and says so (`FigureCommandTests`).

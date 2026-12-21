@@ -69,6 +69,11 @@ Every page is transcribed by these rules:
   - If the notebook already has a `Transcription` note, extend it with
     `update_note`: add the missing pages' sections in their places, and
     leave a page's existing section alone. Never make a second note.
+  - The writer checks each page against its photograph with the notebook
+    open in Maugham's centre (double-click it), and only checked pages
+    reach the manuscript. You never check a page or place its text: when
+    you finish, tell the writer the pages are ready to check there. A
+    change to a checked page's text unchecks it.
 - Loose photographs: create the note with `add_note`, then put it where
   the source images are, because where a note is, is whose it is:
   - If the images are in a group, pass that group as
