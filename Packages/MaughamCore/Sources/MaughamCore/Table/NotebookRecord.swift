@@ -59,20 +59,26 @@ public struct NotebookRecord: Codable, Equatable, Sendable {
         public let quote: String
         public let reason: String
         public let region: Region?
+        /// The writer settled it as it stands (plan 3, D5). A doubt whose
+        /// quote is gone from the text is settled without it
+        /// (`NotebookReview.standing(of:inText:)`).
+        public var settled: Bool
 
-        public init(quote: String, reason: String, region: Region?) {
+        public init(quote: String, reason: String, region: Region?, settled: Bool = false) {
             self.quote = quote
             self.reason = reason
             self.region = region
+            self.settled = settled
         }
 
-        enum CodingKeys: String, CodingKey { case quote, reason, region }
+        enum CodingKeys: String, CodingKey { case quote, reason, region, settled }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             quote = try c.decode(String.self, forKey: .quote)
             reason = try c.decode(String.self, forKey: .reason)
             region = (try? c.decodeIfPresent(Region.self, forKey: .region)) ?? nil
+            settled = ((try? c.decodeIfPresent(Bool.self, forKey: .settled)) ?? nil) ?? false
         }
     }
 
@@ -101,10 +107,18 @@ public struct NotebookRecord: Codable, Equatable, Sendable {
         /// Why the last check failed (D10): the page stays read.
         public var checkFailure: String?
         public var readAt: Date?
+        /// The hash of the section's text when the writer confirmed it
+        /// against the photograph (plan 3, D3); nil until they do. The page
+        /// is checked while its section still hashes to it
+        /// (`NotebookReview.state(confirmedHash:section:)`). An older build
+        /// rewriting the record drops it: that costs the checkmark, never a word.
+        public var confirmedHash: String?
+        public var confirmedAt: Date?
 
         public init(state: State = .unread, scribeHash: String? = nil, doubts: [Doubt] = [],
                     leftOut: [LeftOut] = [], continuesFromPrevious: Bool? = nil,
-                    failure: String? = nil, checkFailure: String? = nil, readAt: Date? = nil) {
+                    failure: String? = nil, checkFailure: String? = nil, readAt: Date? = nil,
+                    confirmedHash: String? = nil, confirmedAt: Date? = nil) {
             self.state = state
             self.scribeHash = scribeHash
             self.doubts = doubts
@@ -113,6 +127,8 @@ public struct NotebookRecord: Codable, Equatable, Sendable {
             self.failure = failure
             self.checkFailure = checkFailure
             self.readAt = readAt
+            self.confirmedHash = confirmedHash
+            self.confirmedAt = confirmedAt
         }
 
         enum CodingKeys: String, CodingKey {
@@ -124,6 +140,8 @@ public struct NotebookRecord: Codable, Equatable, Sendable {
             case failure
             case checkFailure = "check_failure"
             case readAt = "read_at"
+            case confirmedHash = "confirmed_hash"
+            case confirmedAt = "confirmed_at"
         }
 
         public init(from decoder: Decoder) throws {
@@ -138,6 +156,8 @@ public struct NotebookRecord: Codable, Equatable, Sendable {
             failure = (try? c.decodeIfPresent(String.self, forKey: .failure)) ?? nil
             checkFailure = (try? c.decodeIfPresent(String.self, forKey: .checkFailure)) ?? nil
             readAt = (try? c.decodeIfPresent(Date.self, forKey: .readAt)) ?? nil
+            confirmedHash = (try? c.decodeIfPresent(String.self, forKey: .confirmedHash)) ?? nil
+            confirmedAt = (try? c.decodeIfPresent(Date.self, forKey: .confirmedAt)) ?? nil
         }
     }
 

@@ -579,8 +579,8 @@ enum TreeAlert: Equatable {
     /// A Research group's Delete or Move over what a piece holds beneath it
     /// (`HeldResearchAct`, fix round 1 of shell p5 Task 4a).
     case confirmHeld(HeldResearchAct)
-    /// Read Again over a page the writer edited (handwritten pages plan 2,
-    /// D7): Replace reads it again with their consent.
+    /// Read Again over a page the writer edited or checked (handwritten
+    /// pages plan 2, D7; plan 3, D4): Replace reads it again with their consent.
     case confirmReadAgain(ReadAgainAsk)
 
     var title: String {

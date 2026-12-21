@@ -24,24 +24,29 @@ struct NotebookReadingOffer: Equatable {
     static let readAgainTitle = "Read Again"
 }
 
-/// **Read Again over text Scribe did not write, asked** (D7): the page
-/// named, and Replace calls the verb again consenting to replace exactly the
-/// text the writer was asked about (`consentedHash`), so an edit made after
-/// they answered is still kept.
+/// **Read Again over text that is not Scribe's to replace, asked** (D7;
+/// plan 3, D4): the page named, and Replace calls the verb again consenting to
+/// replace exactly the text the writer was asked about (`consentedHash`), so
+/// an edit made after they answered is still kept.
 struct ReadAgainAsk: Equatable {
     let notebookId: String
     let pageId: String
     let pageTitle: String
     /// The hash of the section's text when the writer was asked.
     let consentedHash: String
-    /// True when Scribe's record names other text (the writer edited it);
-    /// false when Scribe holds no record of the text at all.
-    let edited: Bool
+    /// Why it asks (`ScribeOrchestrator.standing`): the writer's edit, text
+    /// Scribe holds no record of, or a page the writer checked.
+    let standing: ScribeOrchestrator.Standing
 
     var title: String {
-        edited
-            ? "\(pageTitle)\u{2019}s text has been edited. Read it again and replace your edits?"
-            : "\(pageTitle) already has text. Read it again and replace that text?"
+        switch standing {
+        case .checked:
+            return "\(pageTitle) is checked. Read it again and replace its text?"
+        case .writersEdit:
+            return "\(pageTitle)\u{2019}s text has been edited. Read it again and replace your edits?"
+        case .notRecorded, .mayReplace:
+            return "\(pageTitle) already has text. Read it again and replace that text?"
+        }
     }
     static let confirmTitle = "Replace"
 }
@@ -310,6 +315,7 @@ final class NotebookReading {
         var unchecked: [(reason: String, titles: [String])] = []
         var kept: [String] = []
         var unrecorded: [String] = []
+        var checked: [String] = []
         var notRecorded: [String] = []
         var blank: [String] = []
         func add(_ title: String, _ reason: String, to groups: inout [(reason: String, titles: [String])]) {
@@ -324,6 +330,7 @@ final class NotebookReading {
             case .failed(let reason): add(page.pageTitle, reason, to: &failed)
             case .keptWritersText: kept.append(page.pageTitle)
             case .keptUnrecordedText: unrecorded.append(page.pageTitle)
+            case .keptCheckedText: checked.append(page.pageTitle)
             case .writtenNotRecorded: notRecorded.append(page.pageTitle)
             case .blank(let checkFailure):
                 blank.append(page.pageTitle)
@@ -340,6 +347,10 @@ final class NotebookReading {
         if !unrecorded.isEmpty {
             out.append("\(listed(unrecorded)) already \(unrecorded.count == 1 ? "has" : "have") text in "
                        + "Transcription. Use Read Again to replace it.")
+        }
+        if !checked.isEmpty {
+            out.append("\(listed(checked)) \(checked.count == 1 ? "is" : "are") checked, so "
+                       + "\(checked.count == 1 ? "it was" : "they were") not read again.")
         }
         if !notRecorded.isEmpty {
             out.append("\(listed(notRecorded))\u{2019}s text was written to Transcription, but Maugham "

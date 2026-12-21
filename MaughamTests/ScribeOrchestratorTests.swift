@@ -515,7 +515,7 @@ final class ScribeOrchestratorTests: XCTestCase {
         let refused = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
                                                   consentedHash: nil)
         let hash = TranscriptionSections.contentHash(ofText: "The writer's own words.")
-        XCTAssertEqual(refused, .refused(.asksBeforeReplacing(pageTitle: "Page 2", sectionHash: hash, edited: true)))
+        XCTAssertEqual(refused, .refused(.asksBeforeReplacing(pageTitle: "Page 2", sectionHash: hash, standing: .writersEdit)))
         XCTAssertTrue(runners.isEmpty, "nothing was spent")
         XCTAssertEqual(try noteBody(book), edited)
         XCTAssertFalse(book.scribe.isRunning)
@@ -582,7 +582,7 @@ final class ScribeOrchestratorTests: XCTestCase {
         let asked = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
                                                 consentedHash: nil)
         let hash = TranscriptionSections.contentHash(ofText: Self.words("Page 2"))
-        XCTAssertEqual(asked, .refused(.asksBeforeReplacing(pageTitle: "Page 2", sectionHash: hash, edited: false)))
+        XCTAssertEqual(asked, .refused(.asksBeforeReplacing(pageTitle: "Page 2", sectionHash: hash, standing: .notRecorded)))
         XCTAssertTrue(runners.isEmpty)
         let replaced = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
                                                    consentedHash: hash)
@@ -638,6 +638,92 @@ final class ScribeOrchestratorTests: XCTestCase {
         XCTAssertEqual(TranscriptionSections(parsing: try XCTUnwrap(try noteBody(book))).sections.map(\.title),
                        ["Page 1", "Page 2", "Page 3"])
         try assertAgree(book)
+    }
+
+    // MARK: - Plan 3, D4: a checked page
+
+    /// The writer confirms page `index`'s text as it stands (Task 5's verb,
+    /// written straight into the record here).
+    private func confirm(_ book: Book, page index: Int, state: NotebookRecord.State? = nil) throws {
+        let section = try XCTUnwrap(TranscriptionSections(parsing: try noteBody(book) ?? "")
+            .section(forPage: book.pages[index].title))
+        XCTAssertTrue(ScribeIngest.updatePage(book.pages[index].id, of: book.notebook.id, in: book.url) { page in
+            page.confirmedHash = section.contentHash
+            page.confirmedAt = Date()
+            if let state { page.state = state }
+        })
+    }
+
+    /// **Transcribe never touches a checked page** (D4): page 2 is checked
+    /// but its record says failed, page 3 failed; Transcribe takes page 3
+    /// alone and page 2's text and check stand. Disable experiments: drop
+    /// Transcribe's `.checked` filter and `summary.pages` names "Page 2"
+    /// (`["Page 2", "Page 3"]` is not `["Page 3"]`); drop `standing`'s
+    /// checked arm as well and page 2 is read and replaced.
+    func test_transcribeLeavesACheckedPage() async throws {
+        let book = try await openBook()
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        let before = try XCTUnwrap(try noteBody(book))
+        try confirm(book, page: 1, state: .failed)
+        XCTAssertTrue(ScribeIngest.updatePage(book.pages[2].id, of: book.notebook.id, in: book.url) {
+            $0.state = .failed
+        })
+        runners = []
+
+        let outcome = await book.scribe.transcribe(notebookId: book.notebook.id)
+
+        guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary.pages.map(\.pageTitle), ["Page 3"])
+        XCTAssertEqual(runners.filter(\.isRead).count, 1)
+        XCTAssertTrue(runners.allSatisfy { $0.names(book.pages[2].id) }, "every session is page 3's, none page 2's")
+        let after = TranscriptionSections(parsing: try XCTUnwrap(try noteBody(book)))
+        XCTAssertEqual(after.section(forPage: "Page 2")?.raw,
+                       TranscriptionSections(parsing: before).section(forPage: "Page 2")?.raw)
+        XCTAssertNotNil(record(book).page(book.pages[1].id).confirmedHash, "the check stands")
+    }
+
+    /// **Read Again on a checked page asks first, whoever wrote it** (D4):
+    /// Scribe's own text, untouched since, confirmed; Read Again is refused
+    /// with `.checked` and spends nothing; with consent it is read, replaced,
+    /// and the check is cleared. Disable experiment: drop `standing`'s
+    /// checked arm and the first Read Again runs (`.ended(.finished(…))` is
+    /// not `.refused(.asksBeforeReplacing(… standing: .checked))`).
+    func test_readAgainOnACheckedPageAsksAndReplacingClearsTheCheck() async throws {
+        let book = try await openBook()
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        try confirm(book, page: 1)
+        let body = try XCTUnwrap(try noteBody(book))
+        runners = []
+
+        let asked = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
+                                                consentedHash: nil)
+        let hash = TranscriptionSections.contentHash(ofText: Self.words("Page 2"))
+        XCTAssertEqual(asked, .refused(.asksBeforeReplacing(pageTitle: "Page 2", sectionHash: hash,
+                                                            standing: .checked)))
+        XCTAssertTrue(runners.isEmpty, "nothing was spent")
+        XCTAssertEqual(try noteBody(book), body)
+        XCTAssertEqual(ReadAgainAsk(notebookId: book.notebook.id, pageId: book.pages[1].id, pageTitle: "Page 2",
+                                    consentedHash: hash, standing: .checked).title,
+                       "Page 2 is checked. Read it again and replace its text?")
+
+        readAnswers = [book.pages[1].id: .resultText(#"{"text": "A second reading.", "doubts": []}"#)]
+        let replaced = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id,
+                                                   consentedHash: hash)
+        guard case .ended(.finished(let summary)) = replaced else { return XCTFail("\(replaced)") }
+        XCTAssertEqual(summary.pages.map(\.outcome), [.read(checkFailure: nil)])
+        XCTAssertEqual(TranscriptionSections(parsing: try noteBody(book) ?? "").section(forPage: "Page 2")?.text,
+                       "A second reading.")
+        XCTAssertNil(record(book).page(book.pages[1].id).confirmedHash, "replacing clears the check")
+        XCTAssertNil(record(book).page(book.pages[1].id).confirmedAt)
+    }
+
+    /// The run's notice for a page kept because it is checked.
+    func test_aKeptCheckedPageIsTold() {
+        let summary = ScribeOrchestrator.Summary(
+            notebookId: "nb", pages: [.init(pageId: "p2", pageTitle: "Page 2", outcome: .keptCheckedText)],
+            stopped: false, at: Date())
+        XCTAssertEqual(NotebookReading.notice(for: .finished(summary), notebookTitle: { _ in nil })?.message,
+                       "Page 2 is checked, so it was not read again.")
     }
 
     // MARK: - Teardown

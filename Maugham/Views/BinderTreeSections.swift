@@ -1033,10 +1033,10 @@ struct BinderTreeVerbs {
         return Task { @MainActor in
             let outcome = await scribe.readAgain(notebookId: notebookId, pageId: pageId,
                                                  consentedHash: consentedHash)
-            if case .refused(.asksBeforeReplacing(let title, let hash, let edited)) = outcome {
+            if case .refused(.asksBeforeReplacing(let title, let hash, let standing)) = outcome {
                 state.pendingAlert = .confirmReadAgain(
                     ReadAgainAsk(notebookId: notebookId, pageId: pageId, pageTitle: title,
-                                 consentedHash: hash, edited: edited))
+                                 consentedHash: hash, standing: standing))
                 return
             }
             say(outcome, state: state)

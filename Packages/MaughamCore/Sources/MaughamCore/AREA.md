@@ -191,8 +191,9 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `TableCSV.swift` — a table as CSV: the clean values render, research copies that keep formulas, RFC 4180 reading with separator detection, and import with formulas resolved to ids.
 - `ResearchTableSidecar.swift` — what a Research table's CSV cannot hold, at `.maugham/research-tables/<item id>.json`: the parked figure it copies, its name, caption, header and total rows, and formats and widths by position; tolerant.
 - `ResearchNoteRecord.swift` — a Research note's current writer, at `.maugham/research-notes/<item id>.json`.
-- `NotebookRecord.swift` — a notebook's derived page state (read or failed, Scribe's hash, doubts, left out), at `.maugham/notebooks/<notebook id>.json`; tolerant.
-- `TranscriptionSections.swift` — a transcription note as preamble plus `[[page]]` sections; one section replaced byte-exactly.
+- `NotebookRecord.swift` — each notebook page's read, Scribe's hash, doubts, cross-outs and check (`.maugham/notebooks/`).
+- `TranscriptionSections.swift` — a transcription note's `[[page]]` sections, replaced byte-exactly.
+- `NotebookReview.swift` — a page's check, a doubt's standing, placed text.
 - `ResearchRoots.swift` — the research-root predicate, shared.
 - `ResearchItemFiles.swift` — the removal the note record and table sidecar share: `remove(forItems:in:)`, `sweepOrphans`; a Trashed item keeps both.
 - `ResearchVersionStore.swift` — every save of a Research table or note keeps the prior bytes and sidecar, write-once per device (tripwire 17), at `.maugham/research-versions/<item id>/`; lists every device's, prunes (sparing the version just made and, for a restore, the one restored) and sweeps only its own; `ResearchWriter`.

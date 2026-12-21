@@ -56,7 +56,7 @@ Every file in `Maugham/Compiler/` appears once.
 - `TranslatorEnvironment+Project.swift` — production wiring: `briefRound`/`BriefedRound`, `fixBriefing`, `ingest`, `midRunEdits`.
 - `TranslatorTableCells.swift` — `TableCellWork`, `TableCellPass` (resolves once a pass): the used tables' cells a round labels.
 - `ScribeBriefing.swift` — Scribe's pure briefing: preamble, a page's read and check, and `rules`, which the skill states word for word (`ScribeBriefingTests`).
-- `ScribeOrchestrator.swift` — Scribe's run: a fresh session per turn; `mayReplace` (D7).
+- `ScribeOrchestrator.swift` — Scribe's run: a fresh session per turn; `standing` (D7).
 - `ScribeEnvironment+Project.swift` — production wiring; `ScribeIngest.land`, the one ingest.
 - `ScribeReport.swift` — a read (`text`, `doubts`, `left_out`, `continues_from_previous`) or a check (`doubts`), all-or-nothing, one report object only.
 - `DesignerOrchestrator.swift` — the third orchestrator: `runDesign`, `requestChanges`, warm per project, `hasOpenProposalRound`.

@@ -106,11 +106,14 @@ final class ScribeOrchestrator {
         /// of writing (record lost, written by a conversation): kept, as the
         /// writer's, until Read Again asks.
         case keptUnrecordedText
+        /// The writer checked the page's text against its photograph (plan 3,
+        /// D4): kept, whoever wrote it, until Read Again asks.
+        case keptCheckedText
 
         var landed: Bool {
             switch self {
             case .read, .blank, .writtenNotRecorded: return true
-            case .failed, .keptWritersText, .keptUnrecordedText: return false
+            case .failed, .keptWritersText, .keptUnrecordedText, .keptCheckedText: return false
             }
         }
     }
@@ -131,11 +134,11 @@ final class ScribeOrchestrator {
         /// Two pages share a title, so their sections in the note could not
         /// be told apart.
         case duplicatePageTitle(String)
-        /// Read Again on a page whose section is not what Scribe last wrote
-        /// (D7): asked, then called again with `consentedHash: sectionHash`.
-        /// `edited` is true when Scribe's record names other text (the
-        /// writer's edit), false when it records none.
-        case asksBeforeReplacing(pageTitle: String, sectionHash: String, edited: Bool)
+        /// Read Again on a page whose section is not Scribe's to replace
+        /// (D7; plan 3, D4): asked, then called again with
+        /// `consentedHash: sectionHash`. `standing` says why: the writer's
+        /// edit, text Scribe holds no record of, or a checked page.
+        case asksBeforeReplacing(pageTitle: String, sectionHash: String, standing: Standing)
     }
 
     /// What a verb answers when its run is over.
@@ -192,6 +195,8 @@ final class ScribeOrchestrator {
         case keptWritersText
         /// D7: the section is text Scribe holds no record of. Nothing written.
         case keptUnrecordedText
+        /// Plan 3, D4: the section is checked. Nothing written.
+        case keptCheckedText
         /// The run was abandoned before the first write.
         case abandoned
     }
@@ -238,26 +243,36 @@ final class ScribeOrchestrator {
 
     /// Whose a page's section is, for a read about to replace it.
     enum Standing: Equatable {
-        /// Absent, still exactly what Scribe last wrote, or exactly what the
-        /// writer agreed to replace.
+        /// Absent, still exactly what Scribe last wrote (and not checked), or
+        /// exactly what the writer agreed to replace.
         case mayReplace
         /// Scribe's record names other text: the writer edited it.
         case writersEdit
         /// Scribe holds no record of writing it.
         case notRecorded
+        /// The writer checked it against the photograph (plan 3, D4),
+        /// whoever wrote it.
+        case checked
     }
 
-    /// **The one rule for replacing a page's text** (D7): an absent section,
-    /// a section still holding exactly what Scribe last wrote, or exactly
-    /// the text the writer consented to replace (`consentedHash`), so an
-    /// edit made after they agreed is kept. Asked before a page's session is
-    /// spent and by `land` just before it writes.
-    static func standing(section: TranscriptionSections.Section?, scribeHash: String?,
+    /// **The one rule for replacing a page's text** (D7; plan 3, D4): an
+    /// absent section, or exactly the text the writer consented to replace
+    /// (`consentedHash`), so an edit made after they agreed is kept; else a
+    /// CHECKED section (`NotebookReview.state`) is kept whoever wrote it;
+    /// else a section still holding exactly what Scribe last wrote. `page`
+    /// is the page's record. Asked when Transcribe picks its pages, before a
+    /// page's session is spent, and by `land` just before it writes;
+    /// replacing writes a fresh record, which clears the check.
+    static func standing(section: TranscriptionSections.Section?, page: NotebookRecord.Page,
                          consentedHash: String?) -> Standing {
         guard let section else { return .mayReplace }
         let hash = section.contentHash
-        if hash == scribeHash || hash == consentedHash { return .mayReplace }
-        return scribeHash == nil ? .notRecorded : .writersEdit
+        if hash == consentedHash { return .mayReplace }
+        if NotebookReview.state(confirmedHash: page.confirmedHash, section: section) == .checked {
+            return .checked
+        }
+        if hash == page.scribeHash { return .mayReplace }
+        return page.scribeHash == nil ? .notRecorded : .writersEdit
     }
 
     /// The title two of `pages` share, or nil.
@@ -304,7 +319,8 @@ final class ScribeOrchestrator {
 
     /// **Transcribe**: read every page not read yet, in page order: unread,
     /// failed, or recorded read but with no section in the note (the note or
-    /// its section was deleted). Returns when the run ends.
+    /// its section was deleted). A checked page is never taken (plan 3, D4).
+    /// Returns when the run ends.
     func transcribe(notebookId: String) async -> Outcome {
         let environment: Environment
         let notebook: Notebook
@@ -318,7 +334,11 @@ final class ScribeOrchestrator {
         let sections = TranscriptionSections(parsing: body ?? "")
         let record = environment.record(notebookId)
         let pages = notebook.pages.filter {
-            record.page($0.id).state != .read || sections.section(forPage: $0.title) == nil
+            let section = sections.section(forPage: $0.title)
+            guard Self.standing(section: section, page: record.page($0.id), consentedHash: nil) != .checked else {
+                return false
+            }
+            return record.page($0.id).state != .read || section == nil
         }
         guard !pages.isEmpty else {
             release()
@@ -345,12 +365,12 @@ final class ScribeOrchestrator {
         let body = await environment.transcription(notebookId)
         guard runGeneration == generation else { return .abandoned }
         if let section = TranscriptionSections(parsing: body ?? "").section(forPage: page.title) {
-            let scribeHash = environment.record(notebookId).page(pageId).scribeHash
-            let standing = Self.standing(section: section, scribeHash: scribeHash, consentedHash: consentedHash)
+            let standing = Self.standing(section: section, page: environment.record(notebookId).page(pageId),
+                                         consentedHash: consentedHash)
             guard standing == .mayReplace else {
                 release()
                 return .refused(.asksBeforeReplacing(pageTitle: page.title, sectionHash: section.contentHash,
-                                                     edited: standing == .writersEdit))
+                                                     standing: standing))
             }
         }
         return await run(notebook, pages: [page], consentedHash: consentedHash, generation: generation)
@@ -480,12 +500,12 @@ final class ScribeOrchestrator {
         guard runGeneration == generation else { return .abandoned }
         if stopRequested == generation { return .stopped }
         let sections = TranscriptionSections(parsing: body ?? "")
-        let scribeHash = environment.record(notebook.id).page(page.id).scribeHash
         switch Self.standing(section: sections.section(forPage: page.title),
-                             scribeHash: scribeHash, consentedHash: consentedHash) {
+                             page: environment.record(notebook.id).page(page.id), consentedHash: consentedHash) {
         case .mayReplace: break
         case .writersEdit: return .page(.keptWritersText)
         case .notRecorded: return .page(.keptUnrecordedText)
+        case .checked: return .page(.keptCheckedText)
         }
         // The previous page's ending, from the note (never a model's memory).
         let previous = pageNumber > 1 ? notebook.pages[pageNumber - 2].title : nil
@@ -555,6 +575,7 @@ final class ScribeOrchestrator {
         case .refused(let sentence): return .refused(sentence)
         case .keptWritersText: return .page(.keptWritersText)
         case .keptUnrecordedText: return .page(.keptUnrecordedText)
+        case .keptCheckedText: return .page(.keptCheckedText)
         case .failed(let reason): return failPage(page, notebook, reason, environment: environment)
         // No record to hold a check's doubts: not checked.
         case .landedNotRecorded: return .page(.writtenNotRecorded)

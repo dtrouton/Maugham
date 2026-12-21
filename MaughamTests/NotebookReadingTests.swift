@@ -298,13 +298,13 @@ final class NotebookReadingTests: XCTestCase {
         XCTAssertNotNil(NotebookReading.sentence(for: .notANotebook))
         XCTAssertNotNil(NotebookReading.sentence(for: .noSuchPage))
         XCTAssertNil(NotebookReading.sentence(for: .asksBeforeReplacing(pageTitle: "Page 2", sectionHash: "h",
-                                                                        edited: true)))
+                                                                        standing: .writersEdit)))
         XCTAssertEqual(ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2", consentedHash: "h",
-                                    edited: true).title,
+                                    standing: .writersEdit).title,
                        "Page 2\u{2019}s text has been edited. Read it again and replace your edits?")
         // Text Scribe holds no record of was not "edited": the question says only what is true.
         XCTAssertEqual(ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2", consentedHash: "h",
-                                    edited: false).title,
+                                    standing: .notRecorded).title,
                        "Page 2 already has text. Read it again and replace that text?")
     }
 
@@ -430,7 +430,7 @@ final class NotebookReadingTests: XCTestCase {
         await verbs.performNotebookReading(.readAgain(notebookId: "nb", pageId: "p2"))?.value
 
         let hash = TranscriptionSections.contentHash(ofText: "The writer's own words.")
-        let ask = ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2", consentedHash: hash, edited: true)
+        let ask = ReadAgainAsk(notebookId: "nb", pageId: "p2", pageTitle: "Page 2", consentedHash: hash, standing: .writersEdit)
         XCTAssertEqual(state.pendingAlert, .confirmReadAgain(ask), "asked, naming the page and the text")
         XCTAssertTrue(runners.isEmpty, "no session spent")
         XCTAssertTrue(landings.isEmpty, "nothing written")
@@ -458,7 +458,7 @@ final class NotebookReadingTests: XCTestCase {
         let scribe = scribe()
         state.notebookReading.scribe = scribe
         let ask = ReadAgainAsk(notebookId: group.id, pageId: "p2", pageTitle: "Page 2", consentedHash: "h",
-                               edited: true)
+                               standing: .writersEdit)
 
         XCTAssertNil(BinderTreeVerbs.confirmReadAgain(ask, store: store, state: state))
 

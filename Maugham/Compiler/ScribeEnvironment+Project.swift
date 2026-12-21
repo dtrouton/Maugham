@@ -178,13 +178,13 @@ enum ScribeIngest {
             guard landing.stillWanted() else { return .abandoned }
             guard let current = body(of: note, store: store) else { return .refused(noteUnreadable) }
             let sections = TranscriptionSections(parsing: current.text)
-            let scribeHash = NotebookRecord.load(forNotebook: landing.notebookId, in: projectURL)
-                .page(landing.page.id).scribeHash
+            let page = NotebookRecord.load(forNotebook: landing.notebookId, in: projectURL).page(landing.page.id)
             switch ScribeOrchestrator.standing(section: sections.section(forPage: title),
-                                               scribeHash: scribeHash, consentedHash: landing.consentedHash) {
+                                               page: page, consentedHash: landing.consentedHash) {
             case .mayReplace: break
             case .writersEdit: return .keptWritersText
             case .notRecorded: return .keptUnrecordedText
+            case .checked: return .keptCheckedText
             }
             let newBody = sections.replacingSection(forPage: title, with: text, pageOrder: landing.pageOrder)
             switch await documentStore.saveResearchNote(
@@ -233,7 +233,8 @@ enum ScribeIngest {
     }
 
     /// The record, after the note's text landed: `read`, the hash of what
-    /// Scribe wrote (D7), the read's own doubts and what it left out. A
+    /// Scribe wrote (D7), the read's own doubts and what it left out, and no
+    /// check (plan 3, D4: replacing clears it; the page is written whole). A
     /// record that will not write is `.landedNotRecorded`: the words are in
     /// the note, so the page is never told as unread or failed.
     @MainActor
