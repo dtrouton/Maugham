@@ -118,7 +118,8 @@ final class PieceRowMenusTests: XCTestCase {
         XCTAssertTrue(flat.contains(
             ".contextMenu { if let script = TreeWalk.find(id: documentID, in: store.manifest.structure) { "
             + "PieceRowMenuButtons( item: script, verbs: TreeStructureVerbs.decide(for: script, in: store), state: treeState, "
-            + "offersTarget: PieceRowMenus.target(for: script, store: store) != nil, offersLinks: false) } }"),
+            + "offersTarget: PieceRowMenus.target(for: script, store: store) != nil, offersLinks: false, "
+            + "homes: treeState.researchHomes(in: store.manifest)) } }"),
             "the script row lost its menu")
         XCTAssertTrue(flat.contains(".binderTreeSections(store: store, state: treeState,"),
                       "premise: the navigator mounts the sections, whose sheets the menu opens")

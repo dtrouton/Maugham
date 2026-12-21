@@ -60,7 +60,7 @@ final class ShellClosingWordingTests: XCTestCase {
     /// to any piece, so the title names the project's noun, not the row's.
     func test_aCollectionsRowLinksToAnotherPiece() throws {
         XCTAssertTrue(try flat("Maugham/Views/CollectionPiecesPane.swift")
-            .contains("noun: PieceNoun.of(nil, in: store.manifest))"))
+            .contains("noun: PieceNoun.of(nil, in: store.manifest), homes:"))
         XCTAssertEqual(PieceRowMenus.Item.addLink.title(PieceNoun.of(nil, in: PieceNoun.Book(type: .collection))),
                        "Link to Another Piece\u{2026}")
     }
