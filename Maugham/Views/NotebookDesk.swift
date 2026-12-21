@@ -33,7 +33,12 @@ final class NotebookDeskModel {
         /// The note's body changed here: the tree's cache re-derives its lines
         /// from it (`NotebookReading.transcriptionChanged`). A note save posts
         /// no event and moves no manifest, so the desk tells it.
-        var bodyChanged: @MainActor (_ notebookId: String, _ sections: TranscriptionSections) -> Void
+        /// `kept` is the pages the desk keeps checked while their typing
+        /// settles (D3): page id → the section hash kept.
+        var bodyChanged: @MainActor (_ notebookId: String, _ sections: TranscriptionSections,
+                                     _ kept: [String: String]) -> Void
+        /// The door lands what it holds for the note now (`settleResearchNoteEdits`).
+        var settle: @MainActor (_ noteId: String) async -> Void
         /// One page of the notebook's record changed and written whole
         /// (`ScribeIngest.updatePage`, the record's one writer); the record
         /// as written, or nil when it would not write.
@@ -108,6 +113,15 @@ final class NotebookDeskModel {
     /// observed: a keystroke redraws nothing through it.
     @ObservationIgnored private var shown = ""
     @ObservationIgnored private var root: URL?
+    /// **Checked pages the writer is typing on at the desk** (D3): page id →
+    /// the text typed. Each reads Checked while its section holds exactly
+    /// that, and is stamped again against what the door saves
+    /// (`restampKept`), never against what was only typed.
+    @ObservationIgnored private var keptChecked: [String: String] = [:]
+    @ObservationIgnored private var restampTask: Task<Void, Never>?
+    /// How long after the last keystroke the kept check is stamped: past the
+    /// door's own debounce, so the save has usually landed by then.
+    @ObservationIgnored var restampDelay: Duration = .milliseconds(1500)
 
     var selectedPage: Page? { pages.first { $0.id == selectedPageId } }
     var pageOrder: [String] { pages.map(\.title) }
@@ -156,8 +170,11 @@ final class NotebookDeskModel {
         guard hasSection || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let next = sections.replacingSection(forPage: page.title, with: text, pageOrder: pageOrder)
         guard next != body else { return }
+        // D3: typed beside its photograph, a checked page stays checked.
+        if states[page.id] == .checked { keptChecked[page.id] = text }
         adopt(body: next)
         environment.schedule(noteId, next)
+        if !keptChecked.isEmpty { scheduleRestamp() }
     }
 
     /// **The note's file read again** (a write behind the desk moved its
@@ -201,7 +218,13 @@ final class NotebookDeskModel {
         let parsed = TranscriptionSections(parsing: next)
         if parsed != sections { sections = parsed }
         recomputeStates()
-        environment?.bodyChanged(notebookId, parsed)
+        tellTheTree()
+    }
+
+    private func tellTheTree() {
+        environment?.bodyChanged(notebookId, sections, keptChecked.mapValues {
+            TranscriptionSections.contentHash(ofText: $0)
+        })
     }
 
     /// The chosen page's section text into the editor; the generation moves
@@ -214,6 +237,130 @@ final class NotebookDeskModel {
         editor = EditorText(pageId: selectedPageId, text: text, generation: editor.generation + 1)
         recomputeDoubts()
     }
+
+    // MARK: - Confirm (Task 5, D3)
+
+    /// **Lands what the desk typed and stamps the pages it keeps checked**:
+    /// the door saves, then each kept page whose SAVED section is exactly
+    /// what was typed is stamped against it. A page whose saved text is
+    /// anything else (a refused save, someone else's write) is let go and
+    /// reads Changed since checked. Every verb that reads the saved text
+    /// (Confirm, Place…) and the desk going away call it first.
+    func settle() async {
+        restampTask?.cancel()
+        restampTask = nil
+        guard let noteId, let environment else { return }
+        let asked = keptChecked
+        await environment.settle(noteId)
+        guard !asked.isEmpty else { return }
+        let saved: TranscriptionSections?
+        if case .text(let text) = environment.read(noteId).load {
+            saved = TranscriptionSections(parsing: text)
+        } else {
+            saved = nil
+        }
+        var written: NotebookRecord?
+        for (pageId, typed) in asked where keptChecked[pageId] == typed {
+            // Typed on again while the door saved: the next settle has it.
+            keptChecked[pageId] = nil
+            guard let page = pages.first(where: { $0.id == pageId }),
+                  let section = saved?.section(forPage: page.title),
+                  section.contentHash == TranscriptionSections.contentHash(ofText: typed) else { continue }
+            let stamped = environment.updateRecord(notebookId, pageId) { stored in
+                // Unconfirmed meanwhile: the writer's word stands.
+                guard stored.confirmedHash != nil else { return }
+                stored.confirmedHash = section.contentHash
+                stored.confirmedAt = Date()
+            }
+            // Not recorded: the page reads Changed since checked, and says why.
+            if stamped == nil { verbFailure = Self.recordNotWritten }
+            written = stamped ?? written
+        }
+        if let written, written != record { record = written }
+        recomputeStates()
+        tellTheTree()
+    }
+
+    private func scheduleRestamp() {
+        restampTask?.cancel()
+        let delay = restampDelay
+        restampTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.settle()
+        }
+    }
+
+    /// The chosen page's state.
+    var selectedState: NotebookReview.PageState? { selectedPage.flatMap { states[$0.id] } }
+
+    /// **Confirm Page** (⌘↩): the page's text, as SAVED, checked against its
+    /// photograph. The desk's typing lands first (`settle`), so a check never
+    /// covers words it did not see; the stamp is the saved section's hash,
+    /// and only when that is exactly the text on the desk. Then the next page
+    /// not checked is chosen. False, with `verbFailure` said, when nothing
+    /// was stamped. (Open doubts are asked about by the view, before this.)
+    @discardableResult
+    func confirm() async -> Bool {
+        guard let page = selectedPage, let noteId, let environment, loadFailure == nil else { return false }
+        await settle()
+        guard selectedPageId == page.id else { return false }
+        guard case .text(let saved) = environment.read(noteId).load,
+              let section = TranscriptionSections(parsing: saved).section(forPage: page.title) else {
+            verbFailure = Self.nothingToConfirm(page.title)
+            return false
+        }
+        guard section.contentHash == TranscriptionSections.contentHash(ofText: shown) else {
+            verbFailure = Self.changedAsItWasSaved
+            return false
+        }
+        let written = environment.updateRecord(notebookId, page.id) { stored in
+            stored.confirmedHash = section.contentHash
+            stored.confirmedAt = Date()
+        }
+        guard adoptWritten(written) else { return false }
+        if let next = Self.nextUnchecked(after: page.id, in: pages.map(\.id), states: states) {
+            select(next)
+        }
+        return true
+    }
+
+    /// **Unconfirm**: the page's check taken back; its text is untouched.
+    @discardableResult
+    func unconfirm() -> Bool {
+        guard let page = selectedPage, let environment else { return false }
+        keptChecked[page.id] = nil
+        let written = environment.updateRecord(notebookId, page.id) { stored in
+            stored.confirmedHash = nil
+            stored.confirmedAt = nil
+        }
+        let done = adoptWritten(written)
+        tellTheTree()
+        return done
+    }
+
+    /// The first page after `pageId`, round to the start, that is not
+    /// checked; nil when every other page is.
+    static func nextUnchecked(after pageId: String, in order: [String],
+                              states: [String: NotebookReview.PageState]) -> String? {
+        guard let at = order.firstIndex(of: pageId) else { return nil }
+        let rest = order[(at + 1)...] + order[..<at]
+        return rest.first { states[$0] != .checked }
+    }
+
+    static func nothingToConfirm(_ title: String) -> String {
+        "\(title) has no text to confirm yet. Type it here, or transcribe it."
+    }
+    static let changedAsItWasSaved =
+        "This page\u{2019}s saved text isn\u{2019}t what is on the desk, so it wasn\u{2019}t confirmed. Look again, then confirm."
+
+    /// The question Confirm Page asks over open doubts.
+    static func confirmQuestion(title: String, openDoubts: Int) -> String {
+        "\(title) has \(openDoubts) open \(openDoubts == 1 ? "doubt" : "doubts"). Confirm it anyway?"
+    }
+
+    static let confirmTitle = "Confirm Page"
+    static let unconfirmTitle = "Unconfirm"
 
     // MARK: - Doubts and what was left out (Task 4)
 
@@ -310,8 +457,13 @@ final class NotebookDeskModel {
     private func recomputeStates() {
         var next: [String: NotebookReview.PageState] = [:]
         for page in pages {
-            next[page.id] = NotebookReview.state(of: NotebookReview.Page(id: page.id, title: page.title),
-                                                 sections: sections, record: record)
+            var state = NotebookReview.state(of: NotebookReview.Page(id: page.id, title: page.title),
+                                             sections: sections, record: record)
+            if let typed = keptChecked[page.id], record.page(page.id).confirmedHash != nil,
+               sections.section(forPage: page.title)?.contentHash == TranscriptionSections.contentHash(ofText: typed) {
+                state = .checked
+            }
+            next[page.id] = state
         }
         if next != states { states = next }
         let strip = root.map(thumbnails(root:)) ?? []
@@ -447,8 +599,11 @@ extension NotebookDeskModel.Environment {
             hasPending: { [weak documentStore] noteId in
                 documentStore?.researchNoteHasPendingSave(itemId: noteId) ?? false
             },
-            bodyChanged: { [weak reading] notebookId, sections in
-                reading?.transcriptionChanged(notebookId: notebookId, sections: sections)
+            bodyChanged: { [weak reading] notebookId, sections, kept in
+                reading?.transcriptionChanged(notebookId: notebookId, sections: sections, keptChecked: kept)
+            },
+            settle: { [weak documentStore] noteId in
+                await documentStore?.settleResearchNoteEdits(itemId: noteId)
             },
             updateRecord: { [weak store, weak reading] notebookId, pageId, change in
                 guard let store,
@@ -490,6 +645,8 @@ struct NotebookDesk: View {
     var verbs: NotebookDeskVerbs? = nil
 
     @State private var model = NotebookDeskModel()
+    /// The page Confirm Page asks about, over its open doubts.
+    @State private var confirmAsk: NotebookDeskModel.Page?
     @Environment(UserPreferences.self) private var userPreferences
 
     /// The notebook's `Transcription` note, as Scribe finds it.
@@ -542,10 +699,20 @@ struct NotebookDesk: View {
             guard let noteId else { return }
             await documentStore.holdResearchNoteOpen(itemId: noteId)
         }
-        // The desk going away lands what is pending now, not at the timer.
+        .confirmationDialog(
+            confirmAsk.map { NotebookDeskModel.confirmQuestion(title: $0.title, openDoubts: model.doubts.count) } ?? "",
+            isPresented: Binding(get: { confirmAsk != nil }, set: { if !$0 { confirmAsk = nil } })
+        ) {
+            Button(NotebookDeskModel.confirmTitle) {
+                confirmAsk = nil
+                Task { await model.confirm() }
+            }
+            Button("Cancel", role: .cancel) { confirmAsk = nil }
+        }
+        // The desk going away lands what is pending now, not at the timer,
+        // and stamps the checked pages typed on (D3).
         .onDisappear {
-            guard let noteId else { return }
-            Task { [documentStore] in await documentStore.settleResearchNoteEdits(itemId: noteId) }
+            Task { [model] in await model.settle() }
         }
     }
 
@@ -600,6 +767,20 @@ struct NotebookDesk: View {
                         .disabled(offer.refusal != nil)
                         .help(offer.refusal ?? "")
                         .accessibilityHint(offer.refusal ?? "")
+                }
+                if model.record.page(page.id).confirmedHash != nil {
+                    Button(NotebookDeskModel.unconfirmTitle) { model.unconfirm() }
+                        .disabled(changeRefusal != nil)
+                        .help(changeRefusal ?? "Take back this page\u{2019}s check. Its text is not changed.")
+                        .accessibilityHint(changeRefusal ?? "")
+                }
+                if model.selectedState != .checked {
+                    let refusal = confirmRefusal(hasSection: hasSection)
+                    Button(NotebookDeskModel.confirmTitle) { askToConfirm(page) }
+                        .keyboardShortcut(Self.confirmKey, modifiers: .command)
+                        .disabled(refusal != nil)
+                        .help(refusal ?? "This page\u{2019}s text says what its photograph says (\u{2318}\u{21A9})")
+                        .accessibilityHint(refusal ?? "")
                 }
             }
             if let duplicate {
@@ -674,6 +855,27 @@ struct NotebookDesk: View {
 
     /// ⌘' (Next Doubt), the desk's own key, listed in `KeyboardShortcuts`.
     static let nextDoubtKey: KeyEquivalent = "'"
+    /// ⌘↩ (Confirm Page), likewise.
+    static let confirmKey: KeyEquivalent = .return
+
+    /// Why Confirm Page is drawn disabled, or nil: what locks the desk, two
+    /// pages with one title, a note that will not read, no text on the page.
+    private func confirmRefusal(hasSection: Bool) -> String? {
+        if let changeRefusal { return changeRefusal }
+        if let duplicate { return duplicate }
+        if model.loadFailure != nil { return "The transcription can\u{2019}t be read." }
+        if !hasSection, let page = model.selectedPage { return NotebookDeskModel.nothingToConfirm(page.title) }
+        return nil
+    }
+
+    /// Confirm Page, asked first over open doubts (D5).
+    private func askToConfirm(_ page: NotebookDeskModel.Page) {
+        if model.doubts.isEmpty {
+            Task { await model.confirm() }
+        } else {
+            confirmAsk = page
+        }
+    }
 
     /// The writer's own typeface and size, as the note editor uses.
     static func font(_ typography: TypographySettings) -> NSFont {

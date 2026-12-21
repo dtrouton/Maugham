@@ -217,7 +217,7 @@ struct CentreColumn: View {
                                 perform: perform)
             : nil
         let offer = reading.offer(for: item, mayChange: mayChange)
-        let line = item.isNotebook ? reading.lines[id] : nil
+        let line = reading.line(for: item)
         guard offer != nil || line != nil else { return (nil, desk) }
         return (NotebookReadingStrip(line: line, offer: offer, perform: perform), desk)
     }

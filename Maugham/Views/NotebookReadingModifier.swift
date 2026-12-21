@@ -40,6 +40,11 @@ struct NotebookReadingModifier: ViewModifier {
                 notice = next
             }
             .onChange(of: store?.manifest.research, initial: true) { _, _ in reload() }
+            // A note's save posts nothing: a `Transcription` note edited in
+            // its own editor (the centre, or beside) is read again when the
+            // writer leaves it, so its mark and its notebook's count follow.
+            .onChange(of: subject.open) { old, _ in reloadLeaving(old) }
+            .onChange(of: subject.beside) { old, _ in reloadLeaving(old?.treeSubject) }
             .onProjectEvent(.maughamNotebookRecordChanged, url: url, window: window) { _ in reload() }
             .overlay(alignment: .top) {
                 if let notice {
@@ -61,6 +66,15 @@ struct NotebookReadingModifier: ViewModifier {
         guard let store else { return }
         reading.reload(research: store.manifest.research, projectURL: store.url,
                        transcription: { ScribeIngest.body(of: $0, store: store)?.text })
+    }
+
+    private func reloadLeaving(_ left: BinderSubject?) {
+        guard case .research(let id)? = left, reading.isTranscriptionNoteOfANotebook(id) else { return }
+        // Its editor's last keystrokes land first.
+        Task { @MainActor in
+            await store?.documentStore?.settleResearchNoteEdits(itemId: id)
+            reload()
+        }
     }
 
     private func title(of notebookId: String) -> String? {

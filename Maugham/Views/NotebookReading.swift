@@ -77,6 +77,9 @@ final class NotebookReading {
     private(set) var records: [String: NotebookRecord] = [:]
     /// Each notebook row's line, by notebook id; absent says nothing.
     private(set) var lines: [String: String] = [:]
+    /// Each notebook's `Transcription` note's mark (plan 3, D10), by the
+    /// note's id, while any page is unchecked; absent says nothing.
+    private(set) var noteLines: [String: String] = [:]
     /// Each notebook's page, by page id → its notebook: a page row's offer
     /// finds its notebook here, never by walking the tree in a row's body
     /// (tripwire 4).
@@ -86,6 +89,11 @@ final class NotebookReading {
     @ObservationIgnored private var stored: [String: NotebookRecord] = [:]
     /// Each notebook's `Transcription` note, parsed, as last read or typed.
     @ObservationIgnored private var transcriptions: [String: TranscriptionSections] = [:]
+    /// Each notebook's `Transcription` note's id, where it has one.
+    @ObservationIgnored private var notes: [String: String] = [:]
+    /// Pages the desk keeps checked while its typing settles (D3), by
+    /// notebook id: page id → the hash its section is kept checked at.
+    @ObservationIgnored private var kept: [String: [String: String]] = [:]
 
     /// Every notebook's record read again, and the lines with them.
     /// `transcription` reads a notebook's `Transcription` note body (nil when
@@ -97,13 +105,17 @@ final class NotebookReading {
         var pages: [String: ResearchItem] = [:]
         stored = [:]
         transcriptions = [:]
+        notes = [:]
         for notebook in notebooks {
             let record = NotebookRecord.load(forNotebook: notebook.id, in: projectURL)
             stored[notebook.id] = record
             let note = (notebook.children ?? []).first { Self.isTranscriptionNote($0) }
             let body = note.map { transcription($0) } ?? ""
             let sections = body.map(TranscriptionSections.init(parsing:))
-            if let sections, note != nil { transcriptions[notebook.id] = sections }
+            if let sections, let note {
+                transcriptions[notebook.id] = sections
+                notes[notebook.id] = note.id
+            }
             next[notebook.id] = sections.map {
                 Self.asShown(record, pages: Self.pages(of: notebook), sections: $0)
             } ?? record
@@ -118,10 +130,14 @@ final class NotebookReading {
     /// typing, plan 3 Task 3): its record as shown is derived again from
     /// `sections`, with no disk read. A note save posts no event and moves no
     /// manifest, so the desk, which made the text, says so.
-    func transcriptionChanged(notebookId: String, sections: TranscriptionSections) {
+    /// `keptChecked` is the desk's pages it keeps checked while their typing
+    /// settles (D3): page id → the section hash kept.
+    func transcriptionChanged(notebookId: String, sections: TranscriptionSections,
+                              keptChecked: [String: String] = [:]) {
         guard let notebook = notebooks.first(where: { $0.id == notebookId }),
               let record = stored[notebookId] else { return }
         transcriptions[notebookId] = sections
+        kept[notebookId] = keptChecked.isEmpty ? nil : keptChecked
         let shown = Self.asShown(record, pages: Self.pages(of: notebook), sections: sections)
         if records[notebookId] != shown { records[notebookId] = shown }
         recompute()
@@ -168,13 +184,51 @@ final class NotebookReading {
 
     private func recompute() {
         var next: [String: String] = [:]
+        var marks: [String: String] = [:]
         for notebook in notebooks {
-            if let line = Self.statusLine(notebook: notebook, record: records[notebook.id] ?? NotebookRecord(),
-                                          runState: runState) {
+            let record = records[notebook.id] ?? NotebookRecord()
+            let checked = transcriptions[notebook.id].map {
+                Self.checkedCount(notebook: notebook, sections: $0, record: record, kept: kept[notebook.id] ?? [:])
+            }
+            if let line = Self.statusLine(notebook: notebook, record: record, runState: runState, checked: checked) {
                 next[notebook.id] = line
+            }
+            if let note = notes[notebook.id], let checked,
+               let mark = Self.transcriptionMark(checked: checked, of: Self.pages(of: notebook).count) {
+                marks[note] = mark
             }
         }
         if next != lines { lines = next }
+        if marks != noteLines { noteLines = marks }
+    }
+
+    /// **A tree row's line**: a notebook's, or its `Transcription` note's mark.
+    /// Any other row reads neither, so it is not redrawn as they move.
+    func line(for item: ResearchItem) -> String? {
+        if item.isNotebook { return lines[item.id] }
+        if Self.isTranscriptionNote(item) { return noteLines[item.id] }
+        return nil
+    }
+
+    /// Whether `id` is a notebook's `Transcription` note this cache follows.
+    func isTranscriptionNoteOfANotebook(_ id: String) -> Bool { notes.values.contains(id) }
+
+    /// How many of the notebook's pages are checked (`NotebookReview.state`),
+    /// a page the desk keeps checked while its typing settles counting.
+    static func checkedCount(notebook: ResearchItem, sections: TranscriptionSections,
+                             record: NotebookRecord, kept: [String: String] = [:]) -> Int {
+        pages(of: notebook).filter { page in
+            let section = sections.section(forPage: page.title)
+            if let hash = kept[page.id], section?.contentHash == hash { return true }
+            return NotebookReview.state(confirmedHash: record.page(page.id).confirmedHash, section: section) == .checked
+        }.count
+    }
+
+    /// **The `Transcription` note's mark** (D10): "Unchecked transcription ·
+    /// 2 of 4 pages checked" until every page is; then none.
+    static func transcriptionMark(checked: Int, of pages: Int) -> String? {
+        guard pages > 0, checked < pages else { return nil }
+        return "Unchecked transcription \u{00B7} \(checked) of \(pages) \(pages == 1 ? "page" : "pages") checked"
     }
 
     /// The offer on `item` (a notebook, or a page of one); nil where none
@@ -270,8 +324,9 @@ final class NotebookReading {
     /// the NOTEBOOK's page, found by id), else from the record ("3 of 6 pages
     /// read", "Page 4 couldn't be read"). A blank page was read. Nothing read
     /// and nothing failed says nothing.
+    /// `checked`, where the note was read, adds the checked count (D10).
     static func statusLine(notebook: ResearchItem, record: NotebookRecord,
-                           runState: ScribeOrchestrator.RunState) -> String? {
+                           runState: ScribeOrchestrator.RunState, checked: Int? = nil) -> String? {
         let pages = pages(of: notebook)
         guard !pages.isEmpty else { return nil }
         switch runState {
@@ -292,6 +347,7 @@ final class NotebookReading {
         if read > 0 || !failed.isEmpty {
             parts.append("\(read) of \(pages.count) \(pages.count == 1 ? "page" : "pages") read")
         }
+        if let checked, checked > 0 { parts.append("\(checked) of \(pages.count) checked") }
         switch failed.count {
         case 0: break
         case 1: parts.append("\(failed[0].title) couldn\u{2019}t be read")

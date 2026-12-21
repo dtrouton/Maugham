@@ -816,7 +816,7 @@ struct BinderTreeVerbs {
             // the other rows are not redrawn as a run moves.
             notebookReading: { [state] item in state.notebookReading.offer(for: item) },
             performNotebookReading: { verb in performNotebookReading(verb) },
-            statusLine: { [state] item in item.isNotebook ? state.notebookReading.lines[item.id] : nil })
+            statusLine: { [state] item in state.notebookReading.line(for: item) })
         // A shared row's feedback: `internalDrop`/`externalDrop`'s own rule.
         bundle.dropAnswers = { item in dropAnswers(on: .researchRow(item.id)) }
         // The click's twin and ⌘↓'s (shell p5 Task 7, rows 64–66).

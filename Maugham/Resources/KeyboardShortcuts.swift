@@ -125,6 +125,7 @@ public enum KeyboardShortcuts {
         // buttons', never menu equivalents; `KeyboardShortcutsTests` checks them.
         Category(category: "Notebook desk", items: [
             Entry(label: "Next Doubt",              shortcut: "⌘'"),
+            Entry(label: "Confirm Page",            shortcut: "⌘↩"),
         ]),
         Category(category: "Help", items: [
             Entry(label: "Maugham Help",            shortcut: "⌘?"),

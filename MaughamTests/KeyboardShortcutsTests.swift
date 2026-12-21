@@ -47,7 +47,8 @@ final class KeyboardShortcutsTests: XCTestCase {
     func test_theNotebookDeskKeysAreListed() throws {
         let desk = try XCTUnwrap(KeyboardShortcuts.all.first { $0.category == "Notebook desk" })
         let listed = Dictionary(uniqueKeysWithValues: desk.items.map { ($0.label, $0.shortcut) })
-        XCTAssertEqual(listed, ["Next Doubt": "⌘'"])
+        XCTAssertEqual(listed, ["Next Doubt": "⌘'", "Confirm Page": "⌘↩"])
         XCTAssertEqual(NotebookDesk.nextDoubtKey, "'")
+        XCTAssertEqual(NotebookDesk.confirmKey, .return)
     }
 }

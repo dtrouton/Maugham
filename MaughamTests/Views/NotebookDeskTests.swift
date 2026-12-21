@@ -445,4 +445,162 @@ final class NotebookDeskTests: XCTestCase {
         book.model.nextLeftOut()
         XCTAssertEqual(book.model.focus?.region, Self.region)
     }
+
+    // MARK: - Confirm (Task 5)
+
+    private func stored(_ book: Book, _ n: Int) -> NotebookRecord.Page {
+        NotebookRecord.load(forNotebook: book.notebook.id, in: book.url).page(book.pages[n - 1].id)
+    }
+
+    /// **Confirm Page stamps the text as SAVED**: the desk's pending typing
+    /// lands first, the stamp is that saved section's hash, and the desk
+    /// moves to the next page not checked. Disable experiment (run with the
+    /// next test's): drop the `await settle()` from `confirm` and the stamp
+    /// covers the old saved words, not the typed ones:
+    /// `XCTAssertEqual failed: ("Optional("3048932443abc71d")") is not equal to ("Optional("a6dea95355ab3a83")")`.
+    func test_confirmStampsTheSavedTextAfterTheDesksTypingLands() async throws {
+        let book = try await openBook()
+        book.model.select(book.pages[0].id)
+        book.model.typed("Page one, corrected.")
+        XCTAssertTrue(book.ds.researchNoteHasPendingSave(itemId: book.note.id), "premise: typing is pending")
+        let confirmed = await book.model.confirm()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(try section(book, "Page 1"), "Page one, corrected.")
+        XCTAssertEqual(stored(book, 1).confirmedHash,
+                       TranscriptionSections.contentHash(ofText: "Page one, corrected."))
+        XCTAssertNotNil(stored(book, 1).confirmedAt)
+        XCTAssertEqual(book.model.states[book.pages[0].id], .checked)
+        XCTAssertEqual(book.model.selectedPage?.id, book.pages[1].id, "on to the next unchecked page")
+        XCTAssertEqual(book.reading.records[book.notebook.id]?.page(book.pages[0].id).confirmedHash,
+                       stored(book, 1).confirmedHash, "the tree's cache has it")
+    }
+
+    /// **A check never covers words the desk did not show**: the note
+    /// changed behind the desk before it re-read; Confirm refuses and stamps
+    /// nothing. Disable experiment: drop the saved-equals-shown guard and
+    /// the record holds the hash of words the writer never saw:
+    /// `XCTAssertNil failed: "07ce949a175e05c4"`.
+    func test_confirmRefusesWhenTheSavedTextIsNotWhatTheDeskShows() async throws {
+        let book = try await openBook()
+        book.model.select(book.pages[0].id)
+        let behind = TranscriptionSections(parsing: try noteText(book))
+            .replacingSection(forPage: "Page 1", with: "Written behind the desk.", pageOrder: ["Page 1", "Page 2", "Page 3"])
+        guard case .saved = await book.ds.saveResearchNote(itemId: book.note.id, text: behind, by: .assistant,
+                                                           mustLand: true, from: book.store) else {
+            return XCTFail("premise")
+        }
+        let confirmed = await book.model.confirm()
+        XCTAssertFalse(confirmed)
+        XCTAssertNil(stored(book, 1).confirmedHash)
+        XCTAssertEqual(book.model.verbFailure, NotebookDeskModel.changedAsItWasSaved)
+    }
+
+    /// A page with no text has nothing to confirm; Unconfirm takes a check back.
+    func test_unconfirmTakesTheCheckBackAndAnEmptyPageHasNothingToConfirm() async throws {
+        let book = try await openBook(sections: [1, 2])
+        book.model.select(book.pages[0].id)
+        _ = await book.model.confirm()
+        book.model.select(book.pages[0].id)
+        XCTAssertTrue(book.model.unconfirm())
+        XCTAssertNil(stored(book, 1).confirmedHash)
+        XCTAssertEqual(book.model.states[book.pages[0].id], .unchecked)
+        book.model.select(book.pages[2].id)
+        let empty = await book.model.confirm()
+        XCTAssertFalse(empty)
+        XCTAssertEqual(book.model.verbFailure, NotebookDeskModel.nothingToConfirm("Page 3"))
+    }
+
+    /// **D3: typed at the desk, a checked page stays checked**, stamped again
+    /// against the saved text; a change from anywhere else reads Changed
+    /// since checked. Disable experiment: drop the `keptChecked` line in
+    /// `typed` and the page reads changed the moment it is typed on:
+    /// `XCTAssertEqual failed: ("Optional(MaughamCore.NotebookReview.PageState.changedSinceChecked)")
+    /// is not equal to ("Optional(MaughamCore.NotebookReview.PageState.checked)") - kept while it is typed`.
+    func test_aDeskEditKeepsTheCheckAndAnyOtherChangeDoesNot() async throws {
+        let book = try await openBook()
+        book.model.restampDelay = .seconds(3600)
+        book.model.select(book.pages[0].id)
+        _ = await book.model.confirm()
+        book.model.select(book.pages[0].id)
+        book.model.typed("Page one, fixed at the desk.")
+        XCTAssertEqual(book.model.states[book.pages[0].id], .checked, "kept while it is typed")
+        XCTAssertEqual(NotebookReading.checkedCount(
+            notebook: book.notebook, sections: book.model.sections,
+            record: book.reading.records[book.notebook.id] ?? NotebookRecord(),
+            kept: [book.pages[0].id: TranscriptionSections.contentHash(ofText: "Page one, fixed at the desk.")]), 1)
+        XCTAssertEqual(book.reading.lines[book.notebook.id], "3 of 3 pages read \u{00B7} 1 of 3 checked",
+                       "the tree counts it checked too")
+        await book.model.settle()
+        XCTAssertEqual(stored(book, 1).confirmedHash,
+                       TranscriptionSections.contentHash(ofText: "Page one, fixed at the desk."),
+                       "stamped against what was saved")
+        XCTAssertEqual(book.model.states[book.pages[0].id], .checked)
+
+        // Anyone else's write.
+        let behind = TranscriptionSections(parsing: try noteText(book))
+            .replacingSection(forPage: "Page 1", with: "Claude's tidy.", pageOrder: ["Page 1", "Page 2", "Page 3"])
+        guard case .saved = await book.ds.saveResearchNote(itemId: book.note.id, text: behind, by: .assistant,
+                                                           mustLand: true, from: book.store) else {
+            return XCTFail("premise")
+        }
+        book.model.reload()
+        XCTAssertEqual(book.model.states[book.pages[0].id], .changedSinceChecked)
+    }
+
+    /// Typing on an unchecked page keeps it unchecked, and Unconfirm while a
+    /// kept check is pending is not undone by the stamp.
+    func test_typingNeverChecksAPageAndUnconfirmWins() async throws {
+        let book = try await openBook()
+        book.model.restampDelay = .seconds(3600)
+        book.model.select(book.pages[1].id)
+        book.model.typed("Typed on an unchecked page.")
+        await book.model.settle()
+        XCTAssertNil(stored(book, 2).confirmedHash)
+        book.model.select(book.pages[0].id)
+        _ = await book.model.confirm()
+        book.model.select(book.pages[0].id)
+        book.model.typed("Typed, then unconfirmed.")
+        book.model.unconfirm()
+        await book.model.settle()
+        XCTAssertNil(stored(book, 1).confirmedHash)
+        XCTAssertEqual(book.model.states[book.pages[0].id], .unchecked)
+    }
+
+    func test_theNextUncheckedPageAndTheQuestion() {
+        let order = ["a", "b", "c"]
+        XCTAssertEqual(NotebookDeskModel.nextUnchecked(after: "a", in: order, states: ["b": .checked]), "c")
+        XCTAssertEqual(NotebookDeskModel.nextUnchecked(after: "c", in: order, states: ["b": .checked]), "a")
+        XCTAssertNil(NotebookDeskModel.nextUnchecked(after: "a", in: order, states: ["b": .checked, "c": .checked]))
+        XCTAssertEqual(NotebookDeskModel.nextUnchecked(after: "a", in: order, states: ["b": .changedSinceChecked]), "b")
+        XCTAssertEqual(NotebookDeskModel.confirmQuestion(title: "Page 2", openDoubts: 1),
+                       "Page 2 has 1 open doubt. Confirm it anyway?")
+        XCTAssertEqual(NotebookDeskModel.confirmQuestion(title: "Page 2", openDoubts: 3),
+                       "Page 2 has 3 open doubts. Confirm it anyway?")
+    }
+
+    /// **D10's lines, cached**: the notebook's row gains the checked count;
+    /// the `Transcription` note's row and centre read the mark until every
+    /// page is checked; no other row reads either.
+    func test_theLinesCountTheChecks() async throws {
+        let book = try await openBook()
+        XCTAssertEqual(book.reading.lines[book.notebook.id], "3 of 3 pages read")
+        XCTAssertEqual(book.reading.line(for: book.note),
+                       "Unchecked transcription \u{00B7} 0 of 3 pages checked")
+        XCTAssertNil(book.reading.line(for: book.pages[0]))
+        for n in [0, 1] {
+            book.model.select(book.pages[n].id)
+            _ = await book.model.confirm()
+        }
+        XCTAssertEqual(book.reading.lines[book.notebook.id], "3 of 3 pages read \u{00B7} 2 of 3 checked")
+        XCTAssertEqual(book.reading.line(for: book.note),
+                       "Unchecked transcription \u{00B7} 2 of 3 pages checked")
+        book.model.select(book.pages[2].id)
+        _ = await book.model.confirm()
+        XCTAssertNil(book.reading.line(for: book.note), "every page checked: no mark")
+        XCTAssertEqual(book.reading.lines[book.notebook.id], "3 of 3 pages read \u{00B7} 3 of 3 checked")
+        XCTAssertTrue(book.reading.isTranscriptionNoteOfANotebook(book.note.id))
+        XCTAssertNil(NotebookReading.transcriptionMark(checked: 1, of: 1))
+        XCTAssertEqual(NotebookReading.transcriptionMark(checked: 0, of: 1),
+                       "Unchecked transcription \u{00B7} 0 of 1 page checked")
+    }
 }
