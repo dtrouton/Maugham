@@ -14092,6 +14092,65 @@ final class TripwireGrepTests: XCTestCase {
             "and a file that is not on the list fails the census it feeds")
     }
 
+    // MARK: - Tripwire 52's sibling: a new piece holding given words
+
+    /// **`ProjectStore.addPieceHolding` puts any text it is handed into the
+    /// manuscript as the AUTHOR's** (its first bytes, minted by `Document.load`
+    /// as `.author`), so it is not on `manuscriptWriterCallSites` and asks no
+    /// text posture. The constitution's rule is that Claude never authors
+    /// manuscript text: this door exists only for words the writer confirmed
+    /// against their photograph (handwritten pages plan 3, D7), and its one
+    /// production caller is `NotebookPlacing.placeAsNewPiece`, after
+    /// `StartAPieceDoor.admits`, with `NotebookReview.compose`'s checked pages.
+    /// A second caller (an MCP tool, a paste, an import) would write words
+    /// the writer never confirmed as theirs: it is a decision, made here with
+    /// its reason, never a drive-by (planted offender below).
+    static let addPieceHoldingCallers: [String: Int] = ["NotebookPlacing.swift": 1]
+
+    /// Calls of `addPieceHolding(` per file, its declaration and comments not counted.
+    static func addPieceHoldingCalls(in files: [(name: String, text: String)]) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for file in files {
+            let calls = SourceScan.codeLines(of: file.text).filter {
+                $0.contains("addPieceHolding(") && !$0.contains("func addPieceHolding(")
+            }.count
+            if calls > 0 { counts[file.name, default: 0] += calls }
+        }
+        return counts
+    }
+
+    /// Disable experiment: a second production call (an `addPieceHolding(`
+    /// call added to `NotebookPagesBeside.insert`) fails it:
+    /// see the hand-back's quote of the failure.
+    func test_aNewPieceHoldingGivenWordsHasOneNamedCaller() throws {
+        var files: [(name: String, text: String)] = []
+        for root in SourceTree.productionRoots {
+            for path in try SourceTree.swiftFiles(under: root) {
+                files.append(((path as NSString).lastPathComponent, try SourceTree.read(path)))
+            }
+        }
+        XCTAssertGreaterThan(files.count, 100, "the walk found almost nothing: vacuous")
+        XCTAssertEqual(Self.addPieceHoldingCalls(in: files), Self.addPieceHoldingCallers,
+            "`addPieceHolding` writes the words it is handed into the manuscript as the author's. "
+            + "Its one caller places pages the writer confirmed; a new caller must be words the "
+            + "writer confirmed too, named here with why (the constitution: Claude never authors "
+            + "manuscript text).")
+    }
+
+    /// Control: a planted second caller is counted, the declaration and a
+    /// comment are not, and the census then fails.
+    func test_theNewPieceHoldingCensusFiresOnAPlantedOffender() {
+        let planted: [(name: String, text: String)] = [
+            ("NotebookPlacing.swift", "let piece = try await store.addPieceHolding(composition.text, title: t, linkedTo: id)"),
+            ("MCPDraftTool.swift", "_ = try await store.addPieceHolding(args.text, title: args.title)"),
+            ("ProjectStore+Structure.swift",
+             "/// `addPieceHolding(` says\npublic func addPieceHolding(_ text: String, title: String,"),
+        ]
+        let counted = Self.addPieceHoldingCalls(in: planted)
+        XCTAssertEqual(counted, ["NotebookPlacing.swift": 1, "MCPDraftTool.swift": 1])
+        XCTAssertNotEqual(counted, Self.addPieceHoldingCallers)
+    }
+
     // MARK: - Tripwire 52: rewriting a chapter's research asks its posture (RULING-65)
 
     /// **Who asks whether this Mac may rewrite a chapter's Research note**

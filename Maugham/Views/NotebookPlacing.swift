@@ -19,8 +19,10 @@ enum NotebookPlacing {
 
     /// What a press on a destination came to.
     enum Outcome: Equatable {
-        /// The new piece, made and linked.
-        case placed(StructureItem)
+        /// The new piece, made and linked, and the titles of the pages it
+        /// holds (composed at the press, which may be fewer than the sheet
+        /// named: a check taken back meanwhile).
+        case placed(StructureItem, pages: [String])
         /// The start-a-piece door refused, and said so in the window's notice.
         case refusedAndTold
         /// Nothing was made, for this reason.
@@ -29,12 +31,12 @@ enum NotebookPlacing {
 
     /// **The text the notebook's checked pages place, as saved**: the note
     /// door lands what it holds for the note first. Nil when the note will
-    /// not read, or two pages share a title (which section is whose is not
-    /// known).
+    /// not read, or the pages' titles cannot be told apart in it
+    /// (`NotebookReading.titleRefusal`).
     @MainActor
     static func composition(of notebookId: String, store: ProjectStore) async -> NotebookReview.Composition? {
         guard let notebook = TreeWalk.find(id: notebookId, in: store.manifest.research), notebook.isNotebook,
-              NotebookReading.duplicateRefusal(notebook) == nil else { return nil }
+              NotebookReading.titleRefusal(notebook) == nil else { return nil }
         let pages = NotebookReading.pages(of: notebook).map { NotebookReview.Page(id: $0.id, title: $0.title) }
         let record = NotebookRecord.load(forNotebook: notebookId, in: store.url)
         guard let note = ScribeIngest.transcriptionNote(in: notebookId, store: store) else {
@@ -60,16 +62,23 @@ enum NotebookPlacing {
             return .failed(notebookGone)
         }
         guard let composition = await composition(of: notebookId, store: store) else {
-            return .failed(NotebookReading.duplicateRefusal(notebook) ?? unreadable)
+            return .failed(NotebookReading.titleRefusal(notebook) ?? unreadable)
         }
         guard !composition.placed.isEmpty else { return .failed(nothingChecked) }
         guard !composition.text.isEmpty else { return .failed(checkedPagesAreBlank) }
         let title = pieceTitle(notebookTitle: notebook.title, manifest: store.manifest)
         do {
-            return .placed(try await store.addPieceHolding(composition.text, title: title, linkedTo: notebookId))
+            let piece = try await store.addPieceHolding(composition.text, title: title, linkedTo: notebookId)
+            return .placed(piece, pages: composition.placed)
         } catch {
             return .failed(error.localizedDescription)
         }
+    }
+
+    /// Whether Copy Text is offered: only with text to copy (an empty copy
+    /// would clear the clipboard and put nothing on it).
+    static func offersCopy(_ composition: NotebookReview.Composition) -> Bool {
+        !composition.text.isEmpty
     }
 
     /// **Place… → Copy Text**: the same text on the general pasteboard.
@@ -110,12 +119,28 @@ enum NotebookPlacing {
     static func summary(_ composition: NotebookReview.Composition) -> String {
         guard !composition.placed.isEmpty else { return nothingChecked }
         var out = "Places \(NotebookReading.listed(composition.placed))."
-        if !composition.leftOut.isEmpty {
-            let many = composition.leftOut.count > 1
-            out += " \(NotebookReading.listed(composition.leftOut)) \(many ? "aren\u{2019}t" : "isn\u{2019}t") "
-                + "checked, so \(many ? "they are" : "it is") left out."
-        }
+        if let leftOut = leftOutSentence(composition.leftOut) { out += " " + leftOut }
         return out
+    }
+
+    /// "Page 2 isn’t checked, so it is left out."; nil for none. Said by the
+    /// sheet before a press and by Insert Checked Pages after one.
+    static func leftOutSentence(_ titles: [String]) -> String? {
+        guard !titles.isEmpty else { return nil }
+        let many = titles.count > 1
+        return "\(NotebookReading.listed(titles)) \(many ? "aren\u{2019}t" : "isn\u{2019}t") "
+            + "checked, so \(many ? "they are" : "it is") left out."
+    }
+
+    /// **The pages the sheet named that the press did not place** (a check
+    /// taken back, or the text changed, after the sheet opened), said; nil
+    /// when it placed every one.
+    static func leftOutSincePlaceOpened(named: [String], placed: [String]) -> String? {
+        let missing = named.filter { !placed.contains($0) }
+        guard !missing.isEmpty else { return nil }
+        let many = missing.count > 1
+        return "\(NotebookReading.listed(missing)) \(many ? "are" : "is") no longer checked, "
+            + "so \(many ? "they were" : "it was") left out."
     }
 
     static let placeTitle = "Place\u{2026}"
@@ -143,11 +168,38 @@ enum NotebookPlacing {
             to: .item(piece), current: current, structure: structure, projectType: projectType))
     }
 
+    /// **The window's act for At the Cursor and for a piece row's Show
+    /// Pages**: `piece` opened in the centre and `notebook` beside it
+    /// (`atTheCursor`), then the one pull-up act, which shows the column on
+    /// its pulled-up position (`ProjectWindow.pullUp`). So Insert goes into
+    /// the piece the writer chose, never whatever the centre held.
+    static func openBeside(piece: String, notebook: String, subject: Binding<WindowSubject>,
+                           showInspector: Binding<Bool>, position: Binding<RightColumnPosition>,
+                           structure: [StructureItem], projectType: ProjectType,
+                           memory: PulledUpMemory?) {
+        let next = atTheCursor(piece: piece, notebook: notebook, current: subject.wrappedValue,
+                               structure: structure, projectType: projectType)
+        if next != subject.wrappedValue { subject.wrappedValue = next }
+        ProjectWindow.pullUp(.research(notebook), subject: subject, showInspector: showInspector,
+                             position: position, memory: memory)
+    }
+
     /// **The piece At the Cursor returns to**: the last piece open in this
-    /// window's centre, while it is still a document in the manuscript.
+    /// window's centre, while it is still a document in the manuscript that
+    /// can take inserted prose (`InsertMenuGate.takesInsertedProse`: not a
+    /// screenplay, asked by capability, tripwire 55).
     static func returnPiece(_ id: String?, in structure: [StructureItem]) -> StructureItem? {
-        guard let id, let item = TreeWalk.find(id: id, in: structure), item.type == .document else { return nil }
+        guard let id, let item = TreeWalk.find(id: id, in: structure), item.type == .document,
+              InsertMenuGate.takesInsertedProse(DocumentFormat.ofManuscript(path: item.path)) else { return nil }
         return item
+    }
+
+    /// **Whether At the Cursor is offered at all**: not where the last piece
+    /// open is one that takes no inserted prose (a screenplay). With no piece
+    /// open it is offered, disabled with its reason.
+    static func offersAtTheCursor(_ id: String?, in structure: [StructureItem]) -> Bool {
+        guard let id, let item = TreeWalk.find(id: id, in: structure), item.type == .document else { return true }
+        return InsertMenuGate.takesInsertedProse(DocumentFormat.ofManuscript(path: item.path))
     }
 }
 
@@ -159,8 +211,10 @@ struct NotebookPlacingVerbs {
     let returnPiece: StructureItem?
     /// A placed piece opened in the centre.
     let open: (_ pieceId: String) -> Void
-    /// At the Cursor's navigation (`NotebookPlacing.atTheCursor`).
+    /// At the Cursor's navigation (`NotebookPlacing.openBeside`).
     let atTheCursor: (_ pieceId: String, _ notebookId: String) -> Void
+    /// False hides At the Cursor (`NotebookPlacing.offersAtTheCursor`).
+    var offersAtTheCursor = true
 }
 
 /// **Place…** (D7): the checked pages named, the pages left out named, and
@@ -175,6 +229,9 @@ struct NotebookPlaceSheet: View {
 
     @State private var working = false
     @State private var failure: String?
+    /// The piece placed with fewer pages than the sheet named, and the
+    /// sentence naming those left out: the sheet stays to say it.
+    @State private var placedShort: (piece: StructureItem, line: String)?
 
     private var newPieceTitle: String? { NotebookPlacing.newPieceTitle(store.manifest) }
     private var mayStart: Bool { StartAPieceDoor.drawn(store: store) == true }
@@ -189,32 +246,51 @@ struct NotebookPlaceSheet: View {
                 Text(failure).font(.callout).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let placedShort {
+                Text(placedShort.line).font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Open \u{201C}\(placedShort.piece.title)\u{201D}") {
+                        placing?.open(placedShort.piece.id)
+                        onDone()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                destinations
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+
+    private var destinations: some View {
             HStack {
                 if let newPieceTitle {
                     Button(newPieceTitle) { placeAsNewPiece() }
                         .disabled(nothing || working || !mayStart)
                         .help(mayStart ? "" : StartAPieceDoor.refusal)
                 }
-                Button(NotebookPlacing.atTheCursorTitle) {
-                    guard let piece = placing?.returnPiece else { return }
-                    placing?.atTheCursor(piece.id, notebookId)
-                    onDone()
+                if placing?.offersAtTheCursor ?? true {
+                    Button(NotebookPlacing.atTheCursorTitle) {
+                        guard let piece = placing?.returnPiece else { return }
+                        placing?.atTheCursor(piece.id, notebookId)
+                        onDone()
+                    }
+                    .disabled(nothing || placing?.returnPiece == nil)
+                    .help(placing?.returnPiece.map { "Back to \u{201C}\($0.title)\u{201D}, with the notebook beside it" }
+                          ?? NotebookPlacing.noPieceToReturnTo)
                 }
-                .disabled(nothing || placing?.returnPiece == nil)
-                .help(placing?.returnPiece.map { "Back to \u{201C}\($0.title)\u{201D}, with the notebook beside it" }
-                      ?? NotebookPlacing.noPieceToReturnTo)
                 Button(NotebookPlacing.copyTitle) {
                     NotebookPlacing.copy(composition)
                     onDone()
                 }
-                .disabled(nothing)
+                .disabled(!NotebookPlacing.offersCopy(composition))
                 Spacer()
                 Button("Cancel", role: .cancel) { onDone() }
                     .keyboardShortcut(.cancelAction)
             }
-        }
-        .padding(20)
-        .frame(width: 460)
     }
 
     private func placeAsNewPiece() {
@@ -222,9 +298,13 @@ struct NotebookPlaceSheet: View {
         Task { @MainActor in
             defer { working = false }
             switch await NotebookPlacing.placeAsNewPiece(notebookId: notebookId, store: store) {
-            case .placed(let piece):
-                placing?.open(piece.id)
-                onDone()
+            case .placed(let piece, let pages):
+                if let line = NotebookPlacing.leftOutSincePlaceOpened(named: composition.placed, placed: pages) {
+                    placedShort = (piece, line)
+                } else {
+                    placing?.open(piece.id)
+                    onDone()
+                }
             case .refusedAndTold:
                 onDone()
             case .failed(let why):

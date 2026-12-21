@@ -346,7 +346,7 @@ final class NotebookDeskTests: XCTestCase {
         XCTAssertEqual(doubts[0].occurrences, 1)
         XCTAssertNil(doubts[1].range)
         XCTAssertEqual(doubts[1].occurrences, 2)
-        XCTAssertEqual(NotebookDeskModel.occurrences(of: "aa", in: "aaa").count, 2, "overlapping counts twice")
+        XCTAssertEqual(NotebookReview.occurrences(of: "aa", in: "aaa").count, 2, "overlapping counts twice")
         XCTAssertEqual(NotebookDeskModel.doubtLine(doubts[1]),
                        "Scribe wasn\u{2019}t sure of \u{201C}fair\u{201D}: Smudged. "
                        + "These words are on this page 2 times, so none is underlined.")
@@ -493,6 +493,16 @@ final class NotebookDeskTests: XCTestCase {
         XCTAssertFalse(confirmed)
         XCTAssertNil(stored(book, 1).confirmedHash)
         XCTAssertEqual(book.model.verbFailure, NotebookDeskModel.changedAsItWasSaved)
+
+        // **"Look again" looks at the saved text** (plan 3 review): nothing
+        // was pending, so the refusal re-read the note; the next Confirm
+        // stamps what the writer now sees. Disable experiment: drop the
+        // `reload()` from `confirm`'s refusal and the desk keeps the old words:
+        // see the hand-back for the failure quoted.
+        XCTAssertEqual(book.model.editor.text, "Written behind the desk.", "the saved text is shown")
+        let again = await book.model.confirm()
+        XCTAssertTrue(again, "the next Confirm can succeed")
+        XCTAssertEqual(stored(book, 1).confirmedHash, TranscriptionSections.contentHash(ofText: "Written behind the desk."))
     }
 
     /// A page with no text has nothing to confirm; Unconfirm takes a check back.
@@ -564,6 +574,179 @@ final class NotebookDeskTests: XCTestCase {
         await book.model.settle()
         XCTAssertNil(stored(book, 1).confirmedHash)
         XCTAssertEqual(book.model.states[book.pages[0].id], .unchecked)
+    }
+
+    // MARK: - Plan 3 review wave
+
+    /// **The restamp lands on the door's own flush** (⌘S, the window's
+    /// close, ⌘Q all run `flushPendingSave`): a check typed on just before
+    /// quitting is kept though the timer never fired. Disable experiment:
+    /// drop the `followFlush` line from `scheduleRestamp` and the flush lands
+    /// the text but not the check:
+    /// see the hand-back for the failure quoted.
+    func test_theRestampLandsWithTheFlushThatSavesTheTyping() async throws {
+        let book = try await openBook()
+        book.model.restampDelay = .seconds(3600)
+        book.model.select(book.pages[0].id)
+        _ = await book.model.confirm()
+        book.model.select(book.pages[0].id)
+        book.model.typed("Corrected just before quitting.")
+        try await book.ds.flushPendingSave(commitOpenEdits: true)
+        XCTAssertEqual(try section(book, "Page 1"), "Corrected just before quitting.", "premise: the text landed")
+        XCTAssertEqual(stored(book, 1).confirmedHash,
+                       TranscriptionSections.contentHash(ofText: "Corrected just before quitting."),
+                       "the check landed with it")
+    }
+
+    /// **A restamp that would not write says what is true**: the text WAS
+    /// saved; only the check was not kept.
+    func test_aRestampThatWouldNotWriteSaysTheTextWasSaved() async throws {
+        let book = try await openBook()
+        book.model.restampDelay = .seconds(3600)
+        book.model.select(book.pages[0].id)
+        _ = await book.model.confirm()
+        book.model.select(book.pages[0].id)
+        book.model.environment?.updateRecord = { _, _, _ in nil }
+        book.model.typed("Typed while the record would not write.")
+        await book.model.settle()
+        XCTAssertEqual(try section(book, "Page 1"), "Typed while the record would not write.")
+        XCTAssertEqual(book.model.verbFailure, NotebookDeskModel.checkNotKept("Page 1"))
+        XCTAssertEqual(NotebookDeskModel.checkNotKept("Page 1"),
+                       "Page 1\u{2019}s text was saved, but its check couldn\u{2019}t be kept, so it reads "
+                       + "Changed since checked. Confirm it again.")
+        XCTAssertEqual(book.model.states[book.pages[0].id], .changedSinceChecked)
+    }
+
+    /// **A marker-shaped line typed on the desk, keystroke by keystroke,
+    /// is the page's own text** (F1): the saved note holds one section per
+    /// page and reads back as typed; nothing is refused.
+    func test_typingAMarkerShapedLineKeepsOneSectionPerPage() async throws {
+        let book = try await openBook()
+        book.model.select(book.pages[0].id)
+        let typed = "foo\n[[X]]\nb"
+        for end in typed.indices.dropFirst() + [typed.endIndex] {
+            book.model.typed(String(typed[..<end]))
+            XCTAssertNil(book.model.typingRefusal)
+        }
+        await book.ds.settleResearchNoteEdits(itemId: book.note.id)
+        let saved = TranscriptionSections(parsing: try noteText(book))
+        XCTAssertEqual(saved.sections.map(\.title), ["Page 1", "Page 2", "Page 3"])
+        XCTAssertEqual(saved.section(forPage: "Page 1")?.text, typed)
+        XCTAssertEqual(saved.composed, try noteText(book))
+        book.model.reload()
+        XCTAssertEqual(book.model.sections.section(forPage: "Page 1")?.text, typed)
+    }
+
+    /// **Page 2's marker pasted on page 1 leaves page 2 untouched and found**.
+    func test_pastingAnotherPagesMarkerLeavesThatPage() async throws {
+        let book = try await openBook()
+        book.model.select(book.pages[0].id)
+        book.model.typed("\(Self.words(1))\n[[Page 2]]\nPasted from elsewhere.")
+        await book.ds.settleResearchNoteEdits(itemId: book.note.id)
+        XCTAssertEqual(try section(book, "Page 2"), Self.words(2))
+        XCTAssertEqual(TranscriptionSections(parsing: try noteText(book)).sections.map(\.title),
+                       ["Page 1", "Page 2", "Page 3"])
+    }
+
+    /// **A page whose title cannot head its section saves nothing, and says
+    /// so with Scribe's sentence**; the typed text stays in the view (the
+    /// view owns it) and the note is not touched. Disable experiment: drop
+    /// both the title guard and the read-back guard from `typed` and every
+    /// keystroke adds another section to the note:
+    /// see the hand-back for the failure quoted.
+    func test_aPageWhoseTitleCannotBeAMarkerSavesNothingAndSaysSo() async throws {
+        var book = try await openBook()
+        try await book.store.updateResearchItem(id: book.pages[1].id, title: "Left ]] right")
+        book.notebook = try XCTUnwrap(TreeWalk.find(id: book.notebook.id, in: book.store.manifest.research))
+        book.model.show(notebook: book.notebook, noteId: book.note.id,
+                        record: book.reading.records[book.notebook.id] ?? NotebookRecord(), root: book.url)
+        let before = try noteText(book)
+        book.model.select(book.pages[1].id)
+        book.model.typed("A")
+        book.model.typed("AB")
+        XCTAssertFalse(book.ds.researchNoteHasPendingSave(itemId: book.note.id), "nothing reached the door")
+        await book.ds.settleResearchNoteEdits(itemId: book.note.id)
+        XCTAssertEqual(try noteText(book), before)
+        XCTAssertEqual(book.model.typingRefusal, NotebookReading.unmarkableTitle("Left ]] right"))
+        XCTAssertNotNil(NotebookReading.titleRefusal(book.notebook), "the desk locks its text with it")
+    }
+
+    /// The read-back rule itself: a body that would not read the page back
+    /// as typed, or holds another count of sections, is refused.
+    func test_theReadBackRule() {
+        let body = "[[Page 1]]\n\nfoo\n"
+        XCTAssertTrue(NotebookDeskModel.readsBack(body, page: "Page 1", text: "foo", sections: 1))
+        XCTAssertFalse(NotebookDeskModel.readsBack(body, page: "Page 1", text: "bar", sections: 1))
+        XCTAssertFalse(NotebookDeskModel.readsBack(body, page: "Page 1", text: "foo", sections: 2))
+        XCTAssertFalse(NotebookDeskModel.readsBack(body, page: "A ]] B", text: "foo", sections: 1))
+    }
+
+    /// **An outside write that changed the page being typed on is kept and
+    /// said** (plan 3 review): the desk does not mark it read, so the save
+    /// that puts the writer's text over it keeps the assistant's as a
+    /// version and the door says so once. A write to another page merges
+    /// silently (`test_typingAfterAWriteBehindIsMergedIntoIt`). Disable
+    /// experiment: call `wasRead` before the merge as before and the version
+    /// is kept but nothing is said:
+    /// see the hand-back for the failure quoted.
+    func test_anOutsideChangeToThePageBeingTypedOnIsKeptAndSaid() async throws {
+        let book = try await openBook()
+        var notices: [String] = []
+        let token = NotificationCenter.default.addObserver( // adr-0021-ok: a test observing the production post, not a production subscription
+            forName: .maughamDocumentNotice, object: nil, queue: nil
+        ) { note in
+            if let message = note.userInfo?[MaughamEvent.noticeMessageKey] as? String { notices.append(message) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        book.model.select(book.pages[1].id)
+        book.model.typed("Typed first.")
+        await book.ds.settleResearchNoteEdits(itemId: book.note.id)
+        let theirs = TranscriptionSections(parsing: try noteText(book))
+            .replacingSection(forPage: "Page 2", with: "The assistant's page two.", pageOrder: ["Page 1", "Page 2", "Page 3"])
+        guard case .saved = await book.ds.saveResearchNote(itemId: book.note.id, text: theirs, by: .assistant,
+                                                           mustLand: true, from: book.store) else {
+            return XCTFail("premise: the write behind landed")
+        }
+        notices = []
+        book.model.typed("Typed first, then more.")     // before the desk re-read
+        book.model.reload()
+        await book.ds.settleResearchNoteEdits(itemId: book.note.id)
+        XCTAssertEqual(try section(book, "Page 2"), "Typed first, then more.", "the writer's text stands")
+        let versions = ResearchVersionStore(projectURL: book.url).versions(itemId: book.note.id)
+        let kept = try versions.map { String(decoding: try ResearchVersionStore(projectURL: book.url).read($0).0, as: UTF8.self) }
+        XCTAssertTrue(kept.contains { $0.contains("The assistant's page two.") }, "the other text is a version")
+        XCTAssertEqual(notices, [ResearchNoteDoor.typedOverTextWrittenBehind(ScribeIngest.noteTitle, by: .assistant)],
+                       "said once")
+    }
+
+    /// **The page view beside cannot write** (`Environment.readOnly`): it
+    /// never schedules the note, marks it read (which would silence the
+    /// door's notice for an editor that typed over a write behind it),
+    /// writes the record, or joins a flush, and a re-read shows the file.
+    /// Disable experiment: return `self` from `readOnly()`:
+    /// see the hand-back for the failure quoted.
+    func test_theBesidesEnvironmentCannotWrite() {
+        var calls: [String] = []
+        let spy = NotebookDeskModel.Environment(
+            read: { _ in (.text("[[Page 1]]\n\nOne.\n"), nil) },
+            wasRead: { _, _ in calls.append("wasRead") },
+            schedule: { _, _ in calls.append("schedule") },
+            hasPending: { _ in true },
+            bodyChanged: { _, _, _ in calls.append("bodyChanged") },
+            settle: { _ in },
+            updateRecord: { _, _, _ in calls.append("updateRecord"); return NotebookRecord() },
+            followFlush: { _, _ in calls.append("followFlush") })
+        let readOnly = spy.readOnly()
+        readOnly.wasRead("n", Data())
+        readOnly.schedule("n", "body")
+        readOnly.bodyChanged("nb", TranscriptionSections(parsing: ""), [:])
+        XCTAssertNil(readOnly.updateRecord("nb", "p") { _ in })
+        readOnly.followFlush(ObjectIdentifier(self)) {}
+        XCTAssertFalse(readOnly.hasPending("n"))
+        XCTAssertEqual(calls, [])
+        // Control: the spy itself records.
+        spy.schedule("n", "body")
+        XCTAssertEqual(calls, ["schedule"])
     }
 
     func test_theNextUncheckedPageAndTheQuestion() {

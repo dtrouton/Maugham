@@ -167,4 +167,30 @@ final class PhotographViewTests: XCTestCase {
         XCTAssertEqual(offenders("let image = NSImage(contentsOf: url)"), ["let image = NSImage(contentsOf: url)"],
                        "control: a planted decoder is caught")
     }
+
+    // MARK: - A focus before the picture arrives (plan 3 review)
+
+    /// **A region asked for before the decode arrives is zoomed against the
+    /// picture's own shape**, not the placeholder's: held, then applied on
+    /// arrival. A landscape page shows it (the placeholder is portrait).
+    /// Disable experiment: zoom at once in `take` (drop the hold) and the
+    /// camera is the placeholder's zoom, clamped:
+    /// see the hand-back for the failure quoted.
+    func test_aFocusTakenBeforeThePictureArrivesWaitsForItsShape() throws {
+        let view = PhotographNSView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        view.show(RowThumbnails.Source(path: "missing/never.jpg", root: TestTemp.root))
+        let region = NotebookRecord.Region(x: 0.6, y: 0.1, width: 0.2, height: 0.1)
+        view.take(PhotographFocus(ticket: 1, region: region))
+        XCTAssertEqual(view.heldRegion, region, "held while the shape is unknown")
+        XCTAssertEqual(view.camera, .fit)
+
+        let landscape = CGSize(width: 40, height: 30)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 40, height: 30, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        view.arrived(PageImages.Decoded(image: try XCTUnwrap(context.makeImage()), nativeLongSide: 40))
+        XCTAssertNil(view.heldRegion)
+        XCTAssertEqual(view.camera, PhotographCamera.zoomed(to: region, imageSize: landscape,
+                                                            viewSize: CGSize(width: 600, height: 400)))
+    }
 }

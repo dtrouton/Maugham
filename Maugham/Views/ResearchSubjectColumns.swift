@@ -537,7 +537,8 @@ struct ResearchSubjectInspector: View {
             // Cursor (handwritten pages plan 3, D8).
             if let documentStore {
                 NotebookPagesBeside(store: store, documentStore: documentStore, notebook: item,
-                                    insertRefusal: insertRefusal, window: window)
+                                    insertRefusal: insertRefusal, reading: figureTree?.notebookReading,
+                                    window: window)
                     .id(item.id)
             } else {
                 ResearchPreview(projectURL: store.url, item: item)

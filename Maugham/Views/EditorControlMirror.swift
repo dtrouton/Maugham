@@ -61,7 +61,7 @@ enum InsertMenuGate {
                           isReadingTranslation: Bool, gridHoldsTheKeys: Bool,
                           route: CentreRoute?) -> Bool {
         guard !gridHoldsTheKeys, ProjectWindow.manuscriptIsVisible(route: route),
-              let posture, let format, !format.isScreenplay else { return false }
+              let posture, let format, takesInsertedProse(format) else { return false }
         return posture.allows(.writeText) && !shareIsReadOnly
             && !readThrough && !isReadingTranslation
     }
@@ -76,13 +76,18 @@ enum InsertMenuGate {
                         route: CentreRoute?) -> String? {
         if gridHoldsTheKeys { return foldTheGrid }
         guard ProjectWindow.manuscriptIsVisible(route: route), let posture, let format else { return openAPiece }
-        if format.isScreenplay { return screenplay }
+        if !takesInsertedProse(format) { return screenplay }
         if shareIsReadOnly { return sharedToRead }
         if !posture.allows(.writeText) { return mayNotWrite }
         if readThrough { return inReadThrough }
         if isReadingTranslation { return readingTranslation }
         return nil
     }
+
+    /// **Whether a document of `format` takes inserted prose** — the one
+    /// rule, asked by capability (tripwire 55): the menu, the notebook's
+    /// Insert Checked Pages and Place…'s At the Cursor all ask it.
+    static func takesInsertedProse(_ format: DocumentFormat) -> Bool { !format.isScreenplay }
 
     static let foldTheGrid = "Fold the table first: its grid has the keys."
     static let openAPiece = "Open a piece in the centre to insert at its cursor."

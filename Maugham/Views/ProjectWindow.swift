@@ -1201,11 +1201,20 @@ struct ProjectWindow: View {
                 // ⌘⌥G, ⌘⌥Y, ⌘⌥V and ⌃⌘H: a Book statement, or the faces'
                 // piece's History, pulled up beside the centre.
                 .onKeyWindowCommand(.maughamPullUp, window: window) { note in
-                    // A research item by id: a piece row's Show Pages.
+                    // A research item by id: a piece row's Show Pages, which
+                    // opens its piece in the centre first.
                     if let research = ProjectWindow.pullUpResearch(in: note.userInfo) {
-                        ProjectWindow.pullUp(.research(research), subject: $subject,
-                                             showInspector: $showInspector, position: $position,
-                                             memory: pulledUpMemory)
+                        if let piece = ProjectWindow.pullUpPiece(in: note.userInfo), let store {
+                            NotebookPlacing.openBeside(
+                                piece: piece, notebook: research, subject: $subject,
+                                showInspector: $showInspector, position: $position,
+                                structure: store.manifest.structure,
+                                projectType: store.manifest.type, memory: pulledUpMemory)
+                        } else {
+                            ProjectWindow.pullUp(.research(research), subject: $subject,
+                                                 showInspector: $showInspector, position: $position,
+                                                 memory: pulledUpMemory)
+                        }
                         return
                     }
                     guard let request = ProjectWindow.pullUpRequest(in: note.userInfo) else { return }

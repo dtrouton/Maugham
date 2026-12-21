@@ -168,16 +168,17 @@ struct PieceRowMenuButtons: View {
                 MaughamEvent.postPullUpHistory(ofPiece: item.id)
             }
         }
-        // Show Pages (handwritten pages plan 3, D8): a notebook linked to
-        // this piece pulled up beside; several, a submenu naming each. It
+        // Show Pages (handwritten pages plan 3, D8): this piece opened in the
+        // centre, a notebook linked to it pulled up beside; several, a
+        // submenu naming each. It
         // reads; nothing is changed, so nothing refuses it.
         let notebooks = homes.map { state.notebookReading.notebooks(of: item, homes: $0) } ?? []
         if notebooks.count == 1, let notebook = notebooks.first {
-            Button(PieceRowMenus.showPagesTitle) { MaughamEvent.postPullUpResearch(notebook.id) }
+            Button(PieceRowMenus.showPagesTitle) { MaughamEvent.postPullUpResearch(notebook.id, besidePiece: item.id) }
         } else if notebooks.count > 1 {
             Menu(PieceRowMenus.showPagesTitle) {
                 ForEach(notebooks) { notebook in
-                    Button(notebook.title) { MaughamEvent.postPullUpResearch(notebook.id) }
+                    Button(notebook.title) { MaughamEvent.postPullUpResearch(notebook.id, besidePiece: item.id) }
                 }
             }
         }

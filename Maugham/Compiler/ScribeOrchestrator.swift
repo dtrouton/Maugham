@@ -134,6 +134,10 @@ final class ScribeOrchestrator {
         /// Two pages share a title, so their sections in the note could not
         /// be told apart.
         case duplicatePageTitle(String)
+        /// A page's title cannot head its section in the note (it holds
+        /// `[[`, `]]` or a line break: `TranscriptionSections.canBeMarker`),
+        /// so its text could never be found again (plan 3 review, F1).
+        case unmarkablePageTitle(String)
         /// Read Again on a page whose section is not Scribe's to replace
         /// (D7; plan 3, D4): asked, then called again with
         /// `consentedHash: sectionHash`. `standing` says why: the writer's
@@ -281,6 +285,11 @@ final class ScribeOrchestrator {
         return titles.first { !seen.insert($0).inserted }
     }
 
+    /// The first of `titles` that cannot head a section, or nil.
+    static func unmarkableTitle(in titles: [String]) -> String? {
+        titles.first { !TranscriptionSections.canBeMarker($0) }
+    }
+
     // MARK: - State
 
     private(set) var runState: RunState = .idle
@@ -415,6 +424,9 @@ final class ScribeOrchestrator {
         }
         if let title = Self.duplicateTitle(in: notebook.pages.map(\.title)) {
             return .failure(.duplicatePageTitle(title))
+        }
+        if let title = Self.unmarkableTitle(in: notebook.pages.map(\.title)) {
+            return .failure(.unmarkablePageTitle(title))
         }
         return .success((environment, notebook))
     }

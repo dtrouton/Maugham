@@ -85,6 +85,17 @@ enum MaughamEvent {
     static let pullUpResearchKey = "pull_up_research"
     /// Payload key for `.maughamInsertCheckedPages`: the text to insert.
     static let checkedPagesKey = "checked_pages"
+    /// Payload key for `.maughamInsertCheckedPages`: the `InsertReceipt` the
+    /// editor that took the pages marks, so the button that posted knows.
+    static let checkedPagesReceiptKey = "checked_pages_receipt"
+
+    /// **Whether an editor took a posted insert** (handwritten pages plan 3
+    /// review, F2): the post is synchronous on the main actor, so the poster
+    /// reads it the moment `post` returns.
+    @MainActor
+    final class InsertReceipt {
+        var inserted = false
+    }
 
     /// Payload key for `.maughamChooseCentreView`: `CentreViewSwitch.token`.
     static let centreViewKey = "centre_view"
@@ -344,16 +355,22 @@ enum MaughamEvent {
                        pullUpPieceKey: docId])
     }
 
-    /// Ask the key window to pull up research item `id` beside what is open
-    /// (a piece row's Show Pages: the notebook linked to it).
-    static func postPullUpResearch(_ id: String) {
-        post(.maughamPullUp, to: .keyWindow, payload: [pullUpResearchKey: id])
+    /// Ask the key window to open `piece` in the centre and pull research item
+    /// `id` up beside it (a piece row's Show Pages: the notebook linked to
+    /// it), so Insert Checked Pages goes into that piece.
+    static func postPullUpResearch(_ id: String, besidePiece piece: String) {
+        post(.maughamPullUp, to: .keyWindow, payload: [pullUpResearchKey: id, pullUpPieceKey: piece])
     }
 
     /// Ask the key window's manuscript editor to insert a notebook's checked
-    /// pages at its caret (`.maughamInsertCheckedPages`).
-    static func postInsertCheckedPages(_ text: String) {
-        post(.maughamInsertCheckedPages, to: .keyWindow, payload: [checkedPagesKey: text])
+    /// pages at its caret (`.maughamInsertCheckedPages`). True when an editor
+    /// put them in; false when none could, which the caller says.
+    @MainActor @discardableResult
+    static func postInsertCheckedPages(_ text: String) -> Bool {
+        let receipt = InsertReceipt()
+        post(.maughamInsertCheckedPages, to: .keyWindow,
+             payload: [checkedPagesKey: text, checkedPagesReceiptKey: receipt])
+        return receipt.inserted
     }
 
     /// Ask the key window to pull up again what was pulled up before (⌘[,

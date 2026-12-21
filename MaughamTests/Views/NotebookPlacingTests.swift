@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Maugham
 @testable import MaughamCore
 
@@ -98,7 +99,7 @@ final class NotebookPlacingTests: XCTestCase {
         let before = book.store.manifest.structure
         let outcome = await NotebookPlacing.placeAsNewPiece(
             notebookId: book.notebook.id, store: book.store, admits: { _ in true })
-        guard case .placed(let piece) = outcome else { return XCTFail("placed: \(outcome)") }
+        guard case .placed(let piece, _) = outcome else { return XCTFail("placed: \(outcome)") }
         XCTAssertEqual(newPieces(book, before: before).map(\.id), [piece.id])
         XCTAssertEqual(piece.title, "Lisbon", "the notebook's own title")
         XCTAssertEqual(piece.startedBy, identities.author.deviceId, "started by this Mac")
@@ -158,7 +159,7 @@ final class NotebookPlacingTests: XCTestCase {
         let book = try await book(.collection, notebookTitle: "Notebook, 20 December 2026")
         let outcome = await NotebookPlacing.placeAsNewPiece(
             notebookId: book.notebook.id, store: book.store, admits: { _ in true })
-        guard case .placed(let piece) = outcome else { return XCTFail("placed: \(outcome)") }
+        guard case .placed(let piece, _) = outcome else { return XCTFail("placed: \(outcome)") }
         XCTAssertEqual(piece.title, NotebookPlacing.untitledPiece)
         XCTAssertEqual(piece.pieceKind, .loose)
         XCTAssertEqual(piece.linkedResearchIds, [book.notebook.id])
@@ -221,13 +222,13 @@ final class NotebookPlacingTests: XCTestCase {
     /// Insert Checked Pages at Cursor says the Insert menu's reason first,
     /// then a notebook with nothing checked.
     func test_theBesideInsertsRefusal() {
-        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: InsertMenuGate.inReadThrough, checked: 2, duplicate: nil),
+        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: InsertMenuGate.inReadThrough, checked: 2, titles: nil),
                        InsertMenuGate.inReadThrough)
-        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: nil, checked: 0, duplicate: nil),
+        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: nil, checked: 0, titles: nil),
                        NotebookPlacing.nothingChecked)
-        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: nil, checked: 2, duplicate: "Two pages."),
+        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: nil, checked: 2, titles: "Two pages."),
                        "Two pages.")
-        XCTAssertNil(NotebookPagesBeside.insertRefusal(gate: nil, checked: 1, duplicate: nil))
+        XCTAssertNil(NotebookPagesBeside.insertRefusal(gate: nil, checked: 1, titles: nil))
         XCTAssertEqual(NotebookPagesBeside.checkedLine(checked: 2, of: 3), "2 of 3 pages checked")
     }
 
@@ -252,5 +253,100 @@ final class NotebookPlacingTests: XCTestCase {
 
         XCTAssertEqual(ProjectWindow.pullUpResearch(in: [MaughamEvent.pullUpResearchKey: "nb"]), "nb")
         XCTAssertNil(ProjectWindow.pullUpResearch(in: [MaughamEvent.pullUpKey: "history"]))
+    }
+
+    // MARK: - Plan 3 review wave
+
+    /// **The press places what is checked at the press, and says what the
+    /// sheet named that it left out**: the sheet named pages 1 and 3; page
+    /// 3's check is taken back before the press; the piece holds page 1 and
+    /// the outcome names the pages, so the sheet says page 3 was left out.
+    /// Disable experiment: answer the sheet's own `composition.placed` from
+    /// `placeAsNewPiece` and nothing is left out:
+    /// see the hand-back for the failure quoted.
+    func test_aPressPlacingFewerPagesThanTheSheetNamedSaysWhich() async throws {
+        let book = try await book(.novel)
+        let composed = await NotebookPlacing.composition(of: book.notebook.id, store: book.store)
+        let sheet = try XCTUnwrap(composed)
+        XCTAssertEqual(sheet.placed, ["Page 1", "Page 3"], "premise")
+        var record = NotebookRecord.load(forNotebook: book.notebook.id, in: book.url)
+        let page3 = try XCTUnwrap(book.notebook.children?.first { $0.title == "Page 3" })
+        record.pages[page3.id]?.confirmedHash = nil
+        try NotebookRecord.write(record, forNotebook: book.notebook.id, in: book.url)
+        let outcome = await NotebookPlacing.placeAsNewPiece(notebookId: book.notebook.id, store: book.store,
+                                                            admits: { _ in true })
+        guard case .placed(_, let pages) = outcome else { return XCTFail("placed: \(outcome)") }
+        XCTAssertEqual(pages, ["Page 1"])
+        XCTAssertEqual(NotebookPlacing.leftOutSincePlaceOpened(named: sheet.placed, placed: pages),
+                       "Page 3 is no longer checked, so it was left out.")
+        XCTAssertNil(NotebookPlacing.leftOutSincePlaceOpened(named: ["Page 1"], placed: ["Page 1"]))
+        XCTAssertEqual(NotebookPlacing.leftOutSincePlaceOpened(named: ["A", "B", "C"], placed: ["B"]),
+                       "A and C are no longer checked, so they were left out.")
+    }
+
+    /// Copy Text is offered only with text to copy.
+    func test_copyTextIsOfferedOnlyWithText() {
+        XCTAssertFalse(NotebookPlacing.offersCopy(.init(text: "", placed: ["Page 1"], leftOut: [])),
+                       "a checked blank page: nothing to copy, so the clipboard is not cleared")
+        XCTAssertTrue(NotebookPlacing.offersCopy(.init(text: "Words.", placed: ["Page 1"], leftOut: [])))
+    }
+
+    /// **At the Cursor and Show Pages: the piece in the centre, the notebook
+    /// beside it, the column shown** — the one act the window's receiver and
+    /// Place…'s closure both make (`openBeside`), from wherever the window was.
+    func test_openBesideOpensThePieceThenPullsTheNotebookUp() async throws {
+        let book = try await book(.novel)
+        let piece = try XCTUnwrap(book.store.manifest.structure.first)
+        var subject = WindowSubject.book
+        var shown = false
+        var position = RightColumnPosition.brief
+        NotebookPlacing.openBeside(piece: piece.id, notebook: book.notebook.id,
+                                   subject: Binding(get: { subject }, set: { subject = $0 }),
+                                   showInspector: Binding(get: { shown }, set: { shown = $0 }),
+                                   position: Binding(get: { position }, set: { position = $0 }),
+                                   structure: book.store.manifest.structure,
+                                   projectType: book.store.manifest.type, memory: nil)
+        XCTAssertEqual(subject.open, .item(piece.id), "the piece the writer chose is in the centre")
+        XCTAssertEqual(subject.beside, .research(book.notebook.id))
+        XCTAssertTrue(shown)
+        XCTAssertEqual(position, .pulledUp)
+        XCTAssertEqual(ProjectWindow.pullUpPiece(in: [MaughamEvent.pullUpResearchKey: "nb",
+                                                      MaughamEvent.pullUpPieceKey: piece.id]), piece.id,
+                       "Show Pages' post names its piece")
+    }
+
+    /// **At the Cursor is not offered where the last piece takes no inserted
+    /// prose** (a screenplay), asked by capability through the Insert menu's
+    /// own rule. Disable experiment: drop the `takesInsertedProse` ask from
+    /// `returnPiece` and the script is returned to:
+    /// see the hand-back for the failure quoted.
+    func test_atTheCursorIsNotOfferedForAScreenplay() async throws {
+        let script = try await book(.screenplay)
+        let piece = try XCTUnwrap(TreeWalk.leaves(in: script.store.manifest.structure).first { $0.type == .document })
+        XCTAssertNil(NotebookPlacing.returnPiece(piece.id, in: script.store.manifest.structure))
+        XCTAssertFalse(NotebookPlacing.offersAtTheCursor(piece.id, in: script.store.manifest.structure))
+        root = root.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let novel = try await book(.novel)
+        let chapter = try XCTUnwrap(novel.store.manifest.structure.first)
+        XCTAssertEqual(NotebookPlacing.returnPiece(chapter.id, in: novel.store.manifest.structure)?.id, chapter.id)
+        XCTAssertTrue(NotebookPlacing.offersAtTheCursor(chapter.id, in: novel.store.manifest.structure))
+        XCTAssertTrue(NotebookPlacing.offersAtTheCursor(nil, in: novel.store.manifest.structure),
+                      "no piece open: offered, disabled with its reason")
+    }
+
+    /// **Insert Checked Pages says what happened**: no editor took them
+    /// (never silently inert), and after an insert, which pages were left
+    /// out, in the Place… sheet's words.
+    func test_theBesideInsertSaysWhatHappened() async throws {
+        let book = try await book(.novel)
+        var posted: [String] = []
+        let refused = await NotebookPagesBeside.insert(notebookId: book.notebook.id, store: book.store,
+                                                       post: { posted.append($0); return false })
+        XCTAssertEqual(refused, .failed(NotebookPagesBeside.notInserted))
+        let inserted = await NotebookPagesBeside.insert(notebookId: book.notebook.id, store: book.store,
+                                                        post: { posted.append($0); return true })
+        XCTAssertEqual(inserted, .inserted(leftOut: "Page 2 isn\u{2019}t checked, so it is left out."))
+        XCTAssertEqual(posted, Array(repeating: "\(Self.words(1))\n\n\(Self.words(3))", count: 2))
     }
 }

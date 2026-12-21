@@ -185,6 +185,9 @@ final class PhotographNSView: NSView {
     private var decodeTask: Task<Void, Never>?
     private var requestedPixels = 0
     private var lastFocusTicket: Int?
+    /// A region asked for before the picture arrived: zoomed against the
+    /// picture's own shape when it does, never against the placeholder's.
+    private(set) var heldRegion: NotebookRecord.Region?
     private var dragStart: CGPoint?
 
     var regions: [PhotographRegion] = [] {
@@ -215,6 +218,7 @@ final class PhotographNSView: NSView {
         guard next != source else { return }
         source = next
         decoded = nil
+        heldRegion = nil
         requestedPixels = 0
         camera = .fit
         decodeTask?.cancel()
@@ -225,7 +229,12 @@ final class PhotographNSView: NSView {
     func take(_ focus: PhotographFocus) {
         guard focus.ticket != lastFocusTicket else { return }
         lastFocusTicket = focus.ticket
-        if let region = focus.region {
+        heldRegion = nil
+        if let region = focus.region, decoded == nil, source != nil {
+            // The picture's shape is not known yet: held until it arrives.
+            heldRegion = region
+            camera = .fit
+        } else if let region = focus.region {
             camera = .zoomed(to: region, imageSize: imageSize, viewSize: bounds.size)
         } else {
             camera = .fit
@@ -257,11 +266,25 @@ final class PhotographNSView: NSView {
         decodeTask = Task { @MainActor [weak self] in
             guard let found = await PageImages.shared.image(for: source, pixels: wanted),
                   !Task.isCancelled, let self, self.source == source else { return }
-            let firstArrival = self.decoded == nil
-            self.decoded = found
-            if firstArrival { self.camera = self.camera.clamped(imageSize: self.imageSize, viewSize: self.bounds.size) }
-            self.needsDisplay = true
+            self.arrived(found)
         }
+    }
+
+    /// A decode arrived for the source shown. The first one fixes the
+    /// picture's shape: a region held for it is zoomed to now.
+    func arrived(_ found: PageImages.Decoded) {
+        let firstArrival = decoded == nil
+        decoded = found
+        if firstArrival {
+            if let region = heldRegion {
+                heldRegion = nil
+                camera = .zoomed(to: region, imageSize: imageSize, viewSize: bounds.size)
+                requestPixels()
+            } else {
+                camera = camera.clamped(imageSize: imageSize, viewSize: bounds.size)
+            }
+        }
+        needsDisplay = true
     }
 
     // MARK: Drawing

@@ -36,6 +36,16 @@ final class EditorWriteCommandCensusTests: XCTestCase {
 
     static let askingContexts = ["manuscriptCommandContext()", "insertCommandContext()"]
 
+    /// **Writers pressed from a control beside the text, never a keystroke**,
+    /// and why each asks `manuscriptCommandContext()` and not
+    /// `insertCommandContext()` (whose extra rule is that no OTHER text input
+    /// has the focus: right for a menu key, which belongs to the focused field).
+    static let buttonWriters: [String: String] = [
+        ".maughamInsertCheckedPages": "a notebook's Insert Checked Pages at Cursor, a button beside the manuscript: "
+            + "with ⌘F's field or a rename field focused it must still reach the manuscript, which inserts at its "
+            + "own selection (plan 3 review, F2)",
+    ]
+
     struct Observer: Equatable { let name: String; let context: String }
 
     /// Every `MaughamEvent.observe(.name, context: { … })` in `code`.
@@ -56,6 +66,9 @@ final class EditorWriteCommandCensusTests: XCTestCase {
             if writers.contains(observer.name) {
                 if !askingContexts.contains(where: observer.context.contains) {
                     faults.append("\(observer.name) writes the manuscript without asking manuscriptIsVisible")
+                } else if buttonWriters[observer.name] != nil,
+                          !observer.context.contains("manuscriptCommandContext()") {
+                    faults.append("\(observer.name) is pressed beside the text and must ask manuscriptCommandContext()")
                 }
             } else if nonWriters[observer.name] == nil {
                 faults.append("\(observer.name) is unclassified")
@@ -75,6 +88,7 @@ final class EditorWriteCommandCensusTests: XCTestCase {
     func test_everyEditorCommandThatWritesTheManuscriptAsksTheQuestion() throws {
         let found = try editorSources().flatMap(Self.observers(in:))
         XCTAssertEqual(Self.faults(found), [])
+        XCTAssertTrue(Set(Self.buttonWriters.keys).isSubset(of: Self.writers), "a button writer is a writer")
         XCTAssertEqual(Set(found.map(\.name)), Self.writers.union(Self.nonWriters.keys),
                        "the census names exactly the observers there are")
         // The shared door asks the one question.
@@ -94,10 +108,15 @@ final class EditorWriteCommandCensusTests: XCTestCase {
             .maughamMakeBold,
             context: { [weak self] in self?.manuscriptCommandContext() }
         ) { _ in }
+        pagesObserver = MaughamEvent.observe(
+            .maughamInsertCheckedPages,
+            context: { [weak self] in self?.insertCommandContext() }
+        ) { _ in }
         """
         XCTAssertEqual(Self.faults(Self.observers(in: planted)), [
             ".maughamConvertTable writes the manuscript without asking manuscriptIsVisible",
             ".maughamMakeBold is unclassified",
+            ".maughamInsertCheckedPages is pressed beside the text and must ask manuscriptCommandContext()",
         ])
     }
 

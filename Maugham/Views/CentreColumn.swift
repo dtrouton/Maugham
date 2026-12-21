@@ -222,10 +222,12 @@ struct CentreColumn: View {
             returnPiece: NotebookPlacing.returnPiece(lastPiece, in: store.manifest.structure),
             open: { piece in navigate(to: .item(piece), store: store) },
             atTheCursor: { piece, notebook in
-                navigate(to: .item(piece), store: store)
-                ProjectWindow.pullUp(.research(notebook), subject: $subject, showInspector: $showInspector,
-                                     position: $position, memory: nil)
-            })
+                NotebookPlacing.openBeside(piece: piece, notebook: notebook, subject: $subject,
+                                           showInspector: $showInspector, position: $position,
+                                           structure: store.manifest.structure,
+                                           projectType: store.manifest.type, memory: nil)
+            },
+            offersAtTheCursor: NotebookPlacing.offersAtTheCursor(lastPiece, in: store.manifest.structure))
         let desk = item.isNotebook
             ? NotebookDeskVerbs(reading: reading, offer: { reading.offer(for: $0, mayChange: mayChange) },
                                 perform: perform, placing: placing)

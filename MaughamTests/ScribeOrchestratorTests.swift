@@ -867,6 +867,25 @@ final class ScribeOrchestratorTests: XCTestCase {
         XCTAssertFalse(book.scribe.isRunning)
     }
 
+    /// **A page whose title cannot head its section stops Scribe on that
+    /// notebook** (plan 3 review, F1): its text could never be found in the
+    /// note again, so each landing would add another copy. Transcribe and
+    /// Read Again are refused, naming the page, and nothing is spent.
+    /// Disable experiment: drop the `unmarkableTitle` guard from `admit` and
+    /// the run starts:
+    /// `XCTAssertEqual failed: ("ended(…)") is not equal to ("refused(…unmarkablePageTitle("Left ]] right"))")`.
+    func test_aPageTitleThatCannotBeAMarkerIsRefused() async throws {
+        let book = try await openBook(pageCount: 2)
+        try await book.store.updateResearchItem(id: book.pages[1].id, title: "Left ]] right")
+        let transcribe = await book.scribe.transcribe(notebookId: book.notebook.id)
+        XCTAssertEqual(transcribe, .refused(.unmarkablePageTitle("Left ]] right")))
+        let readAgain = await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[0].id,
+                                                    consentedHash: nil)
+        XCTAssertEqual(readAgain, .refused(.unmarkablePageTitle("Left ]] right")))
+        XCTAssertTrue(runners.isEmpty)
+        XCTAssertFalse(book.scribe.isRunning)
+    }
+
     /// **A refusal is found before a session is spent, ends the run, and
     /// marks no page** (F5). Disable experiment: drop `readPage`'s
     /// `environment.refusal` ask and sessions are spawned.

@@ -547,7 +547,7 @@ final class InsertCommandTests: XCTestCase {
     /// **Insert Checked Pages at Cursor** (handwritten pages plan 3, D8): a
     /// notebook's checked pages land as paragraphs of their own at the caret,
     /// one Route A step that one ⌘Z takes back whole. Disable experiment:
-    /// drop the observer's `insertCommandContext()` (context nil) and the
+    /// drop the observer's `manuscriptCommandContext()` (context nil) and the
     /// post reaches nothing:
     /// `XCTAssertEqual failed: ("Before. After.") is not equal to ("Before.\n\nPage one.\n\nPage three.\n\nAfter.")`.
     func test_insertCheckedPagesIsOneUndoStepOnParagraphsOfItsOwn() throws {
@@ -777,6 +777,42 @@ final class InsertCommandTests: XCTestCase {
         m.window.makeFirstResponder(m.textView)
         await insertTable(m)
         XCTAssertEqual(recorder.taken.count, 1, "the focused manuscript answers Insert Table")
+    }
+
+    /// **Insert Checked Pages reaches the manuscript whatever text input has
+    /// the focus** (plan 3 review, F2): it is a button beside the text, not a
+    /// keystroke of the focused field. With a sibling field focused (⌘F's
+    /// field, a rename field) the pages land at the MANUSCRIPT's own
+    /// selection, and the post reports that they went in; where no editor
+    /// takes them (a research note's surface) it reports that they did not,
+    /// for the button to say. Disable experiment: observe it with
+    /// `insertCommandContext()` again and the focused sibling stops it:
+    /// `XCTAssertTrue failed - the pages went in with another field focused`.
+    func test_insertCheckedPagesLandsAtTheManuscriptsSelectionWhateverHasTheFocus() throws {
+        let m = try mount("Before. After.")
+        m.textView.setSelectedRange(NSRange(location: ("Before." as NSString).length, length: 0))
+        let sibling = NSTextView(frame: NSRect(x: 0, y: 0, width: 80, height: 20))
+        m.window.contentView?.addSubview(sibling)
+        m.window.makeFirstResponder(sibling)
+        XCTAssertTrue(m.window.firstResponder === sibling, "precondition: the sibling has the focus")
+
+        XCTAssertTrue(MaughamEvent.postInsertCheckedPages("Page one."),
+                      "the pages went in with another field focused")
+        XCTAssertEqual(m.textView.string, "Before.\n\nPage one.\n\nAfter.")
+        XCTAssertEqual(sibling.string, "", "nothing was typed into the focused field")
+    }
+
+    /// Where no editor takes the pages the post says so: the button tells
+    /// the writer rather than going silently inert. Control: the manuscript
+    /// surface takes them and the post says that.
+    func test_insertCheckedPagesReportsWhenNoEditorTookThem() throws {
+        let note = try mount("Research note.", answersInsertCommands: false)
+        XCTAssertFalse(MaughamEvent.postInsertCheckedPages("Page one."), "a research note took the pages")
+        XCTAssertEqual(note.textView.string, "Research note.")
+        note.window.reportsKey = false
+        let manuscript = try mount("Chapter.")
+        XCTAssertTrue(MaughamEvent.postInsertCheckedPages("Page one."))
+        XCTAssertNotEqual(manuscript.textView.string, "Chapter.")
     }
 
     // MARK: - Census: who may say "this surface answers Insert"

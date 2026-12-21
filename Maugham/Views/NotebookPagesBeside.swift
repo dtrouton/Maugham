@@ -8,8 +8,12 @@ import MaughamCore
 /// (the beside header's Open in Centre).
 ///
 /// The pages, their states and the strip are the desk's own derivation
-/// (`NotebookDeskModel`), read once when shown and again when the record or
-/// the notebook changes: nothing is read in `body` (tripwire 4).
+/// (`NotebookDeskModel`, through an environment that cannot write:
+/// `Environment.readOnly`), read when shown and again whenever what they are
+/// derived from moves: the notebook, the note's reload signal (a write
+/// behind an editor), the record (`.maughamNotebookRecordChanged`, and the
+/// tree's cache, which the desk's own checks and typing reach in-process),
+/// and before the insert composes. Nothing is read in `body` (tripwire 4).
 struct NotebookPagesBeside: View {
     let store: ProjectStore
     let documentStore: DocumentStore
@@ -17,10 +21,15 @@ struct NotebookPagesBeside: View {
     /// Why an insert at the editor's cursor is refused (`InsertMenuGate.refusal`,
     /// through `EditorControl.insertRefusal`), or nil.
     let insertRefusal: String?
+    /// The tree's cache (`BinderTreeSectionsState.notebookReading`): what the
+    /// desk tells in-process. Nil leaves the re-reads to the events.
+    var reading: NotebookReading? = nil
     var window: NSWindow? = nil
 
     @State private var model = NotebookDeskModel()
     @State private var failure: String?
+    /// What the last insert left out, in the Place… sheet's words.
+    @State private var leftOutLine: String?
 
     private var noteId: String? {
         (notebook.children ?? []).first { NotebookReading.isTranscriptionNote($0) }?.id
@@ -48,16 +57,20 @@ struct NotebookPagesBeside: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
-            model.environment = .production(store: store, documentStore: documentStore, reading: nil)
+            model.environment = NotebookDeskModel.Environment.production(
+                store: store, documentStore: documentStore, reading: nil).readOnly()
             show()
         }
         .onChange(of: notebook) { _, _ in show() }
+        .onChange(of: noteId.map { documentStore.researchNoteReloadCount(itemId: $0) }) { _, _ in show() }
+        .onChange(of: reading?.records[notebook.id]) { _, _ in show() }
+        .onChange(of: reading?.lines[notebook.id]) { _, _ in show() }
         .onProjectEvent(.maughamNotebookRecordChanged, url: store.url, window: window) { _ in show() }
     }
 
     private var insertRow: some View {
         let refusal = Self.insertRefusal(gate: insertRefusal, checked: checked,
-                                         duplicate: NotebookReading.duplicateRefusal(notebook))
+                                         titles: NotebookReading.titleRefusal(notebook))
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(Self.checkedLine(checked: checked, of: model.pages.count))
@@ -68,7 +81,7 @@ struct NotebookPagesBeside: View {
                     .help(refusal ?? "Put the checked pages into the text at its cursor, as their own paragraphs")
                     .accessibilityHint(refusal ?? "")
             }
-            if let line = refusal ?? failure {
+            if let line = refusal ?? failure ?? leftOutLine {
                 Text(line).font(.callout).foregroundStyle(failure != nil && refusal == nil ? .orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -77,29 +90,57 @@ struct NotebookPagesBeside: View {
         .padding(.vertical, 8)
     }
 
+    /// The notebook, its record and its note read again. A failure said
+    /// stays until the next press.
     private func show() {
-        failure = nil
         model.show(notebook: notebook, noteId: noteId,
                    record: NotebookRecord.load(forNotebook: notebook.id, in: store.url), root: store.url)
+        model.reload()
     }
 
     /// The checked pages as saved, composed, handed to the manuscript editor,
-    /// which writes them at its caret as one undo step.
+    /// which writes them at its caret as one undo step. Said: no editor took
+    /// them, and which pages were left out.
     private func insert() {
         Task { @MainActor in
-            guard let composition = await NotebookPlacing.composition(of: notebook.id, store: store) else {
-                failure = NotebookPlacing.unreadable
-                return
-            }
-            guard !composition.text.isEmpty else {
-                failure = composition.placed.isEmpty ? NotebookPlacing.nothingChecked
-                                                     : NotebookPlacing.checkedPagesAreBlank
-                return
-            }
             failure = nil
-            MaughamEvent.postInsertCheckedPages(composition.text)
+            leftOutLine = nil
+            let outcome = await Self.insert(notebookId: notebook.id, store: store)
+            show()
+            switch outcome {
+            case .inserted(let leftOut): leftOutLine = leftOut
+            case .failed(let why): failure = why
+            }
         }
     }
+
+    /// What a press on Insert Checked Pages at Cursor came to.
+    enum InsertOutcome: Equatable {
+        /// The pages went in; the sentence naming those left out, or nil.
+        case inserted(leftOut: String?)
+        /// Nothing went in, for this reason.
+        case failed(String)
+    }
+
+    /// **The insert, as pressed**: the checked pages as saved, composed and
+    /// posted to the key window's manuscript editor; its receipt says
+    /// whether one took them. `post` is the event; a test hands its own.
+    static func insert(notebookId: String, store: ProjectStore,
+                       post: @MainActor (String) -> Bool = { MaughamEvent.postInsertCheckedPages($0) })
+        async -> InsertOutcome {
+        guard let composition = await NotebookPlacing.composition(of: notebookId, store: store) else {
+            return .failed(NotebookPlacing.unreadable)
+        }
+        guard !composition.text.isEmpty else {
+            return .failed(composition.placed.isEmpty ? NotebookPlacing.nothingChecked
+                                                      : NotebookPlacing.checkedPagesAreBlank)
+        }
+        guard post(composition.text) else { return .failed(notInserted) }
+        return .inserted(leftOut: NotebookPlacing.leftOutSentence(composition.leftOut))
+    }
+
+    static let notInserted =
+        "Nothing was inserted: no open text took the pages. Open the piece in the centre, then try again."
 
     // MARK: - The words (pure)
 
@@ -107,9 +148,9 @@ struct NotebookPagesBeside: View {
 
     /// Why Insert Checked Pages at Cursor is drawn disabled, or nil: the
     /// Insert menu's own answer first, then a notebook with nothing checked.
-    static func insertRefusal(gate: String?, checked: Int, duplicate: String?) -> String? {
+    static func insertRefusal(gate: String?, checked: Int, titles: String?) -> String? {
         if let gate { return gate }
-        if let duplicate { return duplicate }
+        if let titles { return titles }
         if checked == 0 { return NotebookPlacing.nothingChecked }
         return nil
     }

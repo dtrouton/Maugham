@@ -283,7 +283,7 @@ final class NotebookReading {
                 verb: .readAgain(notebookId: notebook.id, pageId: item.id),
                 title: NotebookReadingOffer.readAgainTitle,
                 refusal: refusal(liveNotebookId: liveNotebookId, claudeIsOn: claudeIsOn, notebookId: notebook.id)
-                    ?? duplicateRefusal(notebook))
+                    ?? titleRefusal(notebook))
         }
         guard item.isNotebook else { return nil }
         let pages = pages(of: item)
@@ -298,16 +298,25 @@ final class NotebookReading {
             verb: .transcribe(notebookId: item.id),
             title: read == 0 ? NotebookReadingOffer.transcribeTitle : NotebookReadingOffer.transcribeRemainingTitle,
             refusal: refusal(liveNotebookId: liveNotebookId, claudeIsOn: claudeIsOn, notebookId: item.id)
-                ?? duplicateRefusal(item))
+                ?? titleRefusal(item))
     }
 
-    /// Two pages sharing a title, said; nil when every title is its own.
-    static func duplicateRefusal(_ notebook: ResearchItem) -> String? {
-        ScribeOrchestrator.duplicateTitle(in: pages(of: notebook).map(\.title)).map(duplicateTitle)
+    /// **Why a notebook's pages cannot be told apart in its note**, said:
+    /// two pages sharing a title, or a title that cannot head a section
+    /// (`TranscriptionSections.canBeMarker`); nil when every title is its own
+    /// and can. Scribe refuses with the same (`ScribeOrchestrator.admit`).
+    static func titleRefusal(_ notebook: ResearchItem) -> String? {
+        let titles = pages(of: notebook).map(\.title)
+        if let title = ScribeOrchestrator.duplicateTitle(in: titles) { return duplicateTitle(title) }
+        return ScribeOrchestrator.unmarkableTitle(in: titles).map(unmarkableTitle)
     }
 
     static func duplicateTitle(_ title: String) -> String {
         "Two pages are both called \u{201C}\(title)\u{201D}. Rename one, then transcribe."
+    }
+
+    static func unmarkableTitle(_ title: String) -> String {
+        "A page called \u{201C}\(title)\u{201D} can\u{2019}t head its text in the transcription. Rename it, then transcribe."
     }
 
     /// Claude off first (the toggle's own sentence, D14), then a run that
@@ -374,6 +383,7 @@ final class NotebookReading {
         case .noSuchPage: return "That page is no longer in the notebook."
         case .nothingToRead: return "Every page of this notebook has been read."
         case .duplicatePageTitle(let title): return duplicateTitle(title)
+        case .unmarkablePageTitle(let title): return unmarkableTitle(title)
         case .asksBeforeReplacing: return nil
         }
     }

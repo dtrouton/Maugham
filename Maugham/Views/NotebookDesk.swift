@@ -44,6 +44,28 @@ final class NotebookDeskModel {
         /// as written, or nil when it would not write.
         var updateRecord: @MainActor (_ notebookId: String, _ pageId: String,
                                       _ change: (inout NotebookRecord.Page) -> Void) -> NotebookRecord?
+        /// Hands the door's flush (⌘S, a window's close, ⌘Q) work to run once
+        /// the note's pending save has landed, keyed by its owner; nil takes
+        /// it back (`DocumentStore.followNoteFlush`). The restamp rides it.
+        var followFlush: @MainActor (_ owner: ObjectIdentifier,
+                                     _ work: (@MainActor () async -> Void)?) -> Void = { _, _ in }
+
+        /// **This environment, unable to write**: the page view beside the
+        /// manuscript reads through the desk's model and must never write
+        /// the note, clear the door's memory of a write behind an editor
+        /// (`wasRead`), write the record, or join a flush; a re-read shows
+        /// the file as it is, never merged with typing it does not hold.
+        func readOnly() -> Environment {
+            var copy = self
+            copy.wasRead = { _, _ in }
+            copy.schedule = { _, _ in }
+            // Nothing pending is ever this model's: a re-read shows the file.
+            copy.hasPending = { _ in false }
+            copy.bodyChanged = { _, _, _ in }
+            copy.updateRecord = { _, _, _ in nil }
+            copy.followFlush = { _, _ in }
+            return copy
+        }
     }
 
     /// One of the chosen page's open doubts, as the desk shows it.
@@ -106,6 +128,11 @@ final class NotebookDeskModel {
     private(set) var focus: PhotographFocus?
     /// Why the last verb wrote nothing, in the writer's words; nil when it did.
     var verbFailure: String?
+    /// **Why the text typed on this page is not being saved**, in the
+    /// writer's words (plan 3 review, F1); nil while it is. The typed text
+    /// stays in the view; nothing reaches the door until it would read back
+    /// as typed.
+    private(set) var typingRefusal: String?
     @ObservationIgnored private var ticket = 0
     /// The body the door holds or will (the last composed or read).
     @ObservationIgnored private var body = ""
@@ -119,6 +146,10 @@ final class NotebookDeskModel {
     /// (`restampKept`), never against what was only typed.
     @ObservationIgnored private var keptChecked: [String: String] = [:]
     @ObservationIgnored private var restampTask: Task<Void, Never>?
+    /// **The chosen page's texts this desk has shown or typed** since the
+    /// page was put in the editor (each as `contentHash(ofText:)`): a re-read
+    /// whose section for the page is none of them was changed from outside.
+    @ObservationIgnored private var knownPageText: Set<String> = []
     /// How long after the last keystroke the kept check is stamped: past the
     /// door's own debounce, so the save has usually landed by then.
     @ObservationIgnored var restampDelay: Duration = .milliseconds(1500)
@@ -162,13 +193,31 @@ final class NotebookDeskModel {
     /// page's section holding `text`, and handed to the door's debounce.
     /// A page with no section yet gains one in page order once it holds
     /// words. Nothing is written while the note does not read.
+    ///
+    /// **The body is saved only when it reads back as typed** (plan 3 review,
+    /// F1): the same sections, this page's holding exactly `text`. Core
+    /// escapes a marker-shaped line, so this holds for anything typed on a
+    /// page whose title can head a section; a title that cannot is refused
+    /// with its own sentence. Otherwise nothing is handed to the door and
+    /// `typingRefusal` says so; the typed text stays in the view.
     func typed(_ text: String) {
         guard let noteId, let page = selectedPage, loadFailure == nil, let environment else { return }
         shown = text
         recomputeDoubts()
+        knownPageText.insert(TranscriptionSections.contentHash(ofText: text))
+        guard TranscriptionSections.canBeMarker(page.title) else {
+            typingRefusal = NotebookReading.unmarkableTitle(page.title)
+            return
+        }
         let hasSection = sections.section(forPage: page.title) != nil
         guard hasSection || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let next = sections.replacingSection(forPage: page.title, with: text, pageOrder: pageOrder)
+        guard Self.readsBack(next, page: page.title, text: text,
+                             sections: sections.sections.count + (hasSection ? 0 : 1)) else {
+            typingRefusal = Self.typingNotSaved
+            return
+        }
+        typingRefusal = nil
         guard next != body else { return }
         // D3: typed beside its photograph, a checked page stays checked.
         if states[page.id] == .checked { keptChecked[page.id] = text }
@@ -177,11 +226,27 @@ final class NotebookDeskModel {
         if !keptChecked.isEmpty { scheduleRestamp() }
     }
 
+    /// Whether `body` holds `count` sections, page `title`'s holding `text`.
+    static func readsBack(_ body: String, page title: String, text: String, sections count: Int) -> Bool {
+        let parsed = TranscriptionSections(parsing: body)
+        return parsed.sections.count == count
+            && parsed.section(forPage: title)?.contentHash == TranscriptionSections.contentHash(ofText: text)
+    }
+
+    static let typingNotSaved =
+        "This page\u{2019}s text isn\u{2019}t being saved: the transcription wouldn\u{2019}t read it back as typed. Undo the last change and it saves again."
+
     /// **The note's file read again** (a write behind the desk moved its
     /// reload signal, or the note is new to it). While the door still holds
     /// an edit typed after that write, the file's sections are kept and this
     /// page's typed text is put back over them, and saved again: nobody's
     /// write is undone but this page's, and the writer's words stand.
+    ///
+    /// **A write that changed THIS page is not marked read** (plan 3 review):
+    /// the door still remembers it was written behind the editor, so the save
+    /// that puts the writer's text over it keeps it as a version first and
+    /// says so once (`ResearchNoteDoor.typedOverTextWrittenBehind`, or the
+    /// outside-change sentence). A write to other pages merges silently.
     func reload() {
         guard let environment else { return }
         guard let noteId else {
@@ -197,15 +262,18 @@ final class NotebookDeskModel {
             adopt(body: "")
             replaceEditorText()
         case .text(let text):
-            environment.wasRead(noteId, bytes ?? Data(text.utf8))
             loadFailure = nil
             if environment.hasPending(noteId), let page = selectedPage, editor.pageId == page.id {
-                let merged = TranscriptionSections(parsing: text)
-                    .replacingSection(forPage: page.title, with: shown, pageOrder: pageOrder)
+                let incoming = TranscriptionSections(parsing: text)
+                if let theirs = incoming.section(forPage: page.title)?.contentHash, knownPageText.contains(theirs) {
+                    environment.wasRead(noteId, bytes ?? Data(text.utf8))
+                }
+                let merged = incoming.replacingSection(forPage: page.title, with: shown, pageOrder: pageOrder)
                 adopt(body: merged)
                 if merged != text { environment.schedule(noteId, merged) }
                 return
             }
+            environment.wasRead(noteId, bytes ?? Data(text.utf8))
             adopt(body: text)
             replaceEditorText()
         }
@@ -234,6 +302,8 @@ final class NotebookDeskModel {
         let text = selectedPage.flatMap { sections.section(forPage: $0.title)?.text } ?? ""
         guard editor.pageId != selectedPageId || shown != text else { return }
         shown = text
+        knownPageText = [TranscriptionSections.contentHash(ofText: text)]
+        typingRefusal = nil
         editor = EditorText(pageId: selectedPageId, text: text, generation: editor.generation + 1)
         recomputeDoubts()
     }
@@ -251,6 +321,8 @@ final class NotebookDeskModel {
         restampTask = nil
         guard let noteId, let environment else { return }
         let asked = keptChecked
+        // Nothing kept waits once this is done: the flush need not ask again.
+        defer { if keptChecked.isEmpty { environment.followFlush(ObjectIdentifier(self), nil) } }
         await environment.settle(noteId)
         guard !asked.isEmpty else { return }
         let saved: TranscriptionSections?
@@ -272,8 +344,9 @@ final class NotebookDeskModel {
                 stored.confirmedHash = section.contentHash
                 stored.confirmedAt = Date()
             }
-            // Not recorded: the page reads Changed since checked, and says why.
-            if stamped == nil { verbFailure = Self.recordNotWritten }
+            // Not recorded: the text is saved; the page reads Changed since
+            // checked, and says so.
+            if stamped == nil { verbFailure = Self.checkNotKept(page.title) }
             written = stamped ?? written
         }
         if let written, written != record { record = written }
@@ -281,7 +354,11 @@ final class NotebookDeskModel {
         tellTheTree()
     }
 
+    /// The restamp after the typing settles: on a timer while the desk is
+    /// open, and on the door's own flush (⌘S, the window's close, ⌘Q) if that
+    /// comes first, so a check typed on just before quitting is kept.
     private func scheduleRestamp() {
+        environment?.followFlush(ObjectIdentifier(self)) { [self] in await self.settle() }
         restampTask?.cancel()
         let delay = restampDelay
         restampTask = Task { @MainActor [weak self] in
@@ -311,6 +388,9 @@ final class NotebookDeskModel {
             return false
         }
         guard section.contentHash == TranscriptionSections.contentHash(ofText: shown) else {
+            // Nothing of the writer's waits: show the saved text, so "look
+            // again" looks at it and the next Confirm can stamp it.
+            if !environment.hasPending(noteId) { reload() }
             verbFailure = Self.changedAsItWasSaved
             return false
         }
@@ -454,6 +534,12 @@ final class NotebookDeskModel {
     static let recordNotWritten =
         "Maugham couldn\u{2019}t record that, so nothing changed. Try again in a moment."
 
+    /// A restamp that would not write: the typing was saved; only the check
+    /// was not kept.
+    static func checkNotKept(_ title: String) -> String {
+        "\(title)\u{2019}s text was saved, but its check couldn\u{2019}t be kept, so it reads Changed since checked. Confirm it again."
+    }
+
     private func recomputeStates() {
         var next: [String: NotebookReview.PageState] = [:]
         for page in pages {
@@ -479,30 +565,12 @@ final class NotebookDeskModel {
     /// all, since which of them Scribe meant is not recorded and an underline
     /// on the wrong words would send the writer to check the wrong place.
     static func doubts(of page: NotebookRecord.Page, inText text: String) -> [Doubt] {
-        let plain = text.replacingOccurrences(of: "\r\n", with: "\n")
-        return page.doubts.compactMap { doubt in
-            guard NotebookReview.standing(of: doubt, inText: plain) == .open else { return nil }
-            let found = occurrences(of: doubt.quote.replacingOccurrences(of: "\r\n", with: "\n"), in: plain)
+        page.doubts.compactMap { doubt in
+            guard NotebookReview.standing(of: doubt, inText: text) == .open else { return nil }
+            // Core's one matcher, the standing's own (plan 3 review).
+            let found = NotebookReview.occurrences(of: doubt.quote, in: text)
             return Doubt(doubt: doubt, range: found.count == 1 ? found[0] : nil, occurrences: found.count)
         }
-    }
-
-    /// Every place `quote` stands in `text`, as UTF-16 ranges, overlapping
-    /// ones included (so "aa" in "aaa" is twice, and never underlined).
-    static func occurrences(of quote: String, in text: String) -> [NSRange] {
-        let haystack = text as NSString
-        let length = (quote as NSString).length
-        guard length > 0 else { return [] }
-        var found: [NSRange] = []
-        var from = 0
-        while from < haystack.length {
-            let hit = haystack.range(of: quote, options: .literal,
-                                     range: NSRange(location: from, length: haystack.length - from))
-            guard hit.location != NSNotFound else { break }
-            found.append(hit)
-            from = hit.location + 1
-        }
-        return found
     }
 
     /// The line under the header for the doubt the desk is on.
@@ -611,6 +679,9 @@ extension NotebookDeskModel.Environment {
                 let record = NotebookRecord.load(forNotebook: notebookId, in: store.url)
                 reading?.recordWritten(notebookId: notebookId, record: record)
                 return record
+            },
+            followFlush: { [weak documentStore] owner, work in
+                documentStore?.followNoteFlush(owner, work)
             })
     }
 }
@@ -633,7 +704,7 @@ struct NotebookDeskVerbs {
 /// note's section for that page, saved through the note door
 /// (`NotebookDeskModel`). Locked, as the note editor is, in read-through, where
 /// this Mac may not change the notebook's research (RULING-65), on a
-/// view-only share, and where two pages share a title.
+/// view-only share, and where two pages share a title or one has a title that cannot head its text.
 struct NotebookDesk: View {
     let store: ProjectStore
     let documentStore: DocumentStore
@@ -660,7 +731,7 @@ struct NotebookDesk: View {
 
     private var record: NotebookRecord { verbs?.reading.records[notebook.id] ?? NotebookRecord() }
 
-    private var duplicate: String? { NotebookReading.duplicateRefusal(notebook) }
+    private var titleRefusal: String? { NotebookReading.titleRefusal(notebook) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -748,7 +819,7 @@ struct NotebookDesk: View {
             } else {
                 DeskTextView(text: model.editor,
                              font: Self.font(userPreferences.typography),
-                             editable: !locked && !shareIsReadOnly && duplicate == nil && model.selectedPage != nil,
+                             editable: !locked && !shareIsReadOnly && titleRefusal == nil && model.selectedPage != nil,
                              underlines: model.doubts.compactMap { doubt in
                                  doubt.range.map { DeskTextUnderline(range: $0, note: doubt.doubt.reason) }
                              },
@@ -796,11 +867,11 @@ struct NotebookDesk: View {
                 // Place… reads the notebook and writes no research; what it
                 // writes (a new piece) asks its own door.
                 Button(NotebookPlacing.placeTitle) { openPlace() }
-                    .disabled(duplicate != nil || model.loadFailure != nil)
-                    .help(duplicate ?? "Put the checked pages into the manuscript")
+                    .disabled(titleRefusal != nil || model.loadFailure != nil)
+                    .help(titleRefusal ?? "Put the checked pages into the manuscript")
             }
-            if let duplicate {
-                Text(duplicate).font(.callout).foregroundStyle(.secondary)
+            if let titleRefusal {
+                Text(titleRefusal).font(.callout).foregroundStyle(.secondary)
             } else if noteId != nil, let notice = NotebookDeskModel.pageNotice(
                 title: page.title, hasSection: hasSection, page: model.record.page(page.id)) {
                 Text(notice).font(.callout).foregroundStyle(.secondary)
@@ -851,6 +922,10 @@ struct NotebookDesk: View {
                     .accessibilityHint(changeRefusal ?? "")
             }
         }
+        if let refusal = model.typingRefusal {
+            Text(refusal).font(.callout).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if let failure = model.verbFailure {
             Text(failure).font(.callout).foregroundStyle(.orange)
         }
@@ -878,7 +953,7 @@ struct NotebookDesk: View {
     /// pages with one title, a note that will not read, no text on the page.
     private func confirmRefusal(hasSection: Bool) -> String? {
         if let changeRefusal { return changeRefusal }
-        if let duplicate { return duplicate }
+        if let titleRefusal { return titleRefusal }
         if model.loadFailure != nil { return "The transcription can\u{2019}t be read." }
         if !hasSection, let page = model.selectedPage { return NotebookDeskModel.nothingToConfirm(page.title) }
         return nil

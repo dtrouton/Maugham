@@ -137,6 +137,20 @@ final class NotebookReadingTests: XCTestCase {
                                            liveNotebookId: nil, claudeIsOn: true)?.refusal)
     }
 
+    /// **A page whose title cannot head its section draws both verbs
+    /// disabled, naming it** (plan 3 review, F1), with Scribe's own sentence.
+    func test_aPageTitleThatCannotBeAMarkerDrawsTheVerbsDisabled() {
+        var nb = Self.notebook(pages: 2)
+        nb.children?.append(Self.page("p9", "Left ]] right"))
+        let sentence = "A page called \u{201C}Left ]] right\u{201D} can\u{2019}t head its text in the transcription. "
+            + "Rename it, then transcribe."
+        XCTAssertEqual(NotebookReading.titleRefusal(nb), sentence)
+        XCTAssertEqual(NotebookReading.offer(for: nb, notebook: nil, record: NotebookRecord(),
+                                             liveNotebookId: nil, claudeIsOn: true)?.refusal, sentence)
+        XCTAssertEqual(NotebookReading.sentence(for: .unmarkablePageTitle("Left ]] right")), sentence)
+        XCTAssertNil(NotebookReading.titleRefusal(Self.notebook(pages: 2)))
+    }
+
     private func cacheRoot() throws -> URL {
         let root = TestTemp.root.appendingPathComponent("reading-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

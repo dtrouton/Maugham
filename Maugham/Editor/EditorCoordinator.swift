@@ -1139,12 +1139,18 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         ) { [weak self] _ in
             self?.insertCrossReference()
         }
+        // A notebook's Insert Checked Pages at Cursor (handwritten pages plan
+        // 3, D8): a button beside the text, never a keystroke of the field
+        // that has the focus, so it asks the manuscript's question only — a
+        // find field or a rename field focused does not stop it — and lands
+        // at the manuscript's own selection. The receipt tells the button.
         insertCheckedPagesObserver = MaughamEvent.observe(
             .maughamInsertCheckedPages,
-            context: { [weak self] in self?.insertCommandContext() }
+            context: { [weak self] in self?.manuscriptCommandContext() }
         ) { [weak self] note in
-            guard let text = note.userInfo?[MaughamEvent.checkedPagesKey] as? String else { return }
-            self?.insertCheckedPages(text)
+            guard let text = note.userInfo?[MaughamEvent.checkedPagesKey] as? String,
+                  self?.insertCheckedPages(text) == true else { return }
+            (note.userInfo?[MaughamEvent.checkedPagesReceiptKey] as? MaughamEvent.InsertReceipt)?.inserted = true
         }
         convertTableObserver = MaughamEvent.observe(
             .maughamConvertTable,

@@ -257,6 +257,12 @@ public final class DocumentStore {
     /// known, the writer's run, the last kept hash, and the saves in flight.
     /// Not observed: a save invalidates no view.
     @ObservationIgnored let researchNoteDoor = ResearchNoteDoor()
+    /// **Work that lands right after the notes' pending edits do**, on every
+    /// flush (⌘S, a window's close, ⌘Q): a notebook's desk hands over the
+    /// restamp of the checked pages typed on (handwritten pages plan 3, D3),
+    /// so the check lands with the save it covers, never on a timer the quit
+    /// outruns. Keyed by its owner; each runs once and is taken out as it runs.
+    @ObservationIgnored private var noteFlushFollowers: [ObjectIdentifier: @MainActor () async -> Void] = [:]
     @ObservationIgnored private(set) var researchTables: [String: ResearchTableHost] = [:]
     @ObservationIgnored private(set) var researchTableUses: [String: Int] = [:]
     @ObservationIgnored private var researchTableOpenings: [String: Task<ResearchTableHost, Error>] = [:]
@@ -1021,6 +1027,12 @@ public final class DocumentStore {
         researchNoteDoor.schedule(itemId, text: text, in: self)
     }
 
+    /// `work` runs on the next flush, once every pending note edit has
+    /// landed (`noteFlushFollowers`); nil takes `key`'s back.
+    func followNoteFlush(_ key: ObjectIdentifier, _ work: (@MainActor () async -> Void)?) {
+        noteFlushFollowers[key] = work
+    }
+
     /// **Brief's line, saved 500 ms after the last edit** (shell p3 final
     /// wave, I1) — the old Inspector's debounce, kept by the field that
     /// replaced it. One pending line per piece: scheduling piece B never drops
@@ -1069,6 +1081,11 @@ public final class DocumentStore {
         // `saveResearchNote`) landed before the flush returns: ⌘S, the typed
         // mover and the close all wait for them.
         await researchNoteDoor.settle(in: self)
+        // What follows a note's save (a desk's restamp): after the edits it
+        // covers have landed, before the close removes the presenter.
+        while let key = noteFlushFollowers.keys.first, let work = noteFlushFollowers.removeValue(forKey: key) {
+            await work()
+        }
         // And Brief's line (final wave, I1): a manifest write, so it lands
         // before the close removes the presenter.
         await flushBriefLines()
