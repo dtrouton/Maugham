@@ -33,7 +33,24 @@ enum ZipArchive {
         case duplicateName(String)
         case crcMismatch(String)
         case badData(String)
+        /// `list` only: the directory's sizes add up past its cap.
+        case tooLargeUnpacked
     }
+
+    /// One file entry of `list`: its bytes, or why it alone could not be read.
+    struct ListedEntry {
+        let path: String
+        /// The DOS date and time, which carry no time zone (read as local) and
+        /// resolve to two seconds. Nil when unset, invalid, or the 1980-01-01
+        /// 00:00 placeholder a writer with no date stamps (this one does).
+        let modified: Date?
+        /// A Unix symlink: its bytes are the target path, not a document.
+        let isSymlink: Bool
+        let result: Result<Data, ReadError>
+    }
+
+    /// The most `list` will unpack from one archive, all entries together.
+    static let maxTotalBytes = 2 * 1024 * 1024 * 1024
 
     /// Entries larger than this are refused on read (a zip bomb guard).
     static let maxEntryBytes = 512 * 1024 * 1024
@@ -136,14 +153,73 @@ enum ZipArchive {
 
     static func decode(_ z: Data) throws -> [String: Data] {
         let bytes = [UInt8](z)
-        func u16(_ o: Int) throws -> Int {
-            guard o >= 0, o + 2 <= bytes.count else { throw ReadError.truncated }
-            return Int(bytes[o]) | Int(bytes[o + 1]) << 8
+        let directory = try locateDirectory(bytes)
+        var result = [String: Data]()
+        try forEachRecord(bytes, directory) { record in
+            try checkHeader(record)
+            if record.name.hasSuffix("/") { return }
+            guard record.usize <= maxEntryBytes else { throw ReadError.unsupported("entry too large") }
+            guard result[record.name] == nil else { throw ReadError.duplicateName(record.name) }
+            result[record.name] = try contents(of: record, bytes, directory)
         }
-        func u32(_ o: Int) throws -> Int {
-            guard o >= 0, o + 4 <= bytes.count else { throw ReadError.truncated }
-            return Int(bytes[o]) | Int(bytes[o + 1]) << 8 | Int(bytes[o + 2]) << 16 | Int(bytes[o + 3]) << 24
+        return result
+    }
+
+    /// Every file entry in the central directory's order, directory entries
+    /// skipped. One entry that cannot be read carries its own error and costs
+    /// no other; only a directory that cannot be read, or one whose sizes add
+    /// up past `maxTotalBytes` (checked before anything is inflated), throws.
+    /// Two entries of one name are both listed.
+    static func list(_ z: Data, maxTotalBytes: Int = maxTotalBytes) throws -> [ListedEntry] {
+        let bytes = [UInt8](z)
+        let directory = try locateDirectory(bytes)
+        var records = [Record]()
+        var total = 0
+        try forEachRecord(bytes, directory) { record in
+            if record.name.hasSuffix("/") { return }
+            // A ZIP64 sentinel is no size; that entry is refused on its own.
+            if record.usize != 0xFFFF_FFFF { total += record.usize }
+            records.append(record)
         }
+        guard total <= maxTotalBytes else { throw ReadError.tooLargeUnpacked }
+        return records.map { record in
+            let result: Result<Data, ReadError>
+            do {
+                try checkHeader(record)
+                guard record.usize <= maxEntryBytes else { throw ReadError.unsupported("entry too large") }
+                result = .success(try contents(of: record, bytes, directory))
+            } catch let error as ReadError {
+                result = .failure(error)
+            } catch {
+                result = .failure(.badData(record.name))
+            }
+            return ListedEntry(path: record.name, modified: date(record),
+                               isSymlink: record.isSymlink, result: result)
+        }
+    }
+
+    private struct Directory { let count, offset: Int }
+
+    private struct Record {
+        let name: String
+        let flags, method: Int
+        let crc: UInt32
+        let csize, usize, localHeader: Int
+        let dosTime, dosDate: Int
+        let isSymlink: Bool
+    }
+
+    private static func u16(_ bytes: [UInt8], _ o: Int) throws -> Int {
+        guard o >= 0, o + 2 <= bytes.count else { throw ReadError.truncated }
+        return Int(bytes[o]) | Int(bytes[o + 1]) << 8
+    }
+
+    private static func u32(_ bytes: [UInt8], _ o: Int) throws -> Int {
+        guard o >= 0, o + 4 <= bytes.count else { throw ReadError.truncated }
+        return Int(bytes[o]) | Int(bytes[o + 1]) << 8 | Int(bytes[o + 2]) << 16 | Int(bytes[o + 3]) << 24
+    }
+
+    private static func locateDirectory(_ bytes: [UInt8]) throws -> Directory {
         guard bytes.count >= 22 else { throw ReadError.notAZip }
         // The end-of-central-directory record: scan back past a possible comment.
         var eocd = -1
@@ -156,57 +232,80 @@ enum ZipArchive {
             i -= 1
         }
         guard eocd >= 0 else { throw ReadError.notAZip }
-        let count = try u16(eocd + 10)
-        let cdSize = try u32(eocd + 12)
-        let cdOffset = try u32(eocd + 16)
+        let count = try u16(bytes, eocd + 10)
+        let cdSize = try u32(bytes, eocd + 12)
+        let cdOffset = try u32(bytes, eocd + 16)
         if count == 0xFFFF || cdSize == 0xFFFF_FFFF || cdOffset == 0xFFFF_FFFF {
             throw ReadError.unsupported("zip64")
         }
         guard cdOffset + cdSize <= eocd else { throw ReadError.truncated }
+        return Directory(count: count, offset: cdOffset)
+    }
 
-        var result = [String: Data]()
-        var p = cdOffset
-        for _ in 0..<count {
-            guard try u32(p) == 0x02014b50 else { throw ReadError.badData("central directory") }
-            let flags = try u16(p + 8)
-            let method = try u16(p + 10)
-            let crc = UInt32(try u32(p + 16))
-            let csize = try u32(p + 20)
-            let usize = try u32(p + 24)
-            let nlen = try u16(p + 28), xlen = try u16(p + 30), clen = try u16(p + 32)
-            let lho = try u32(p + 42)
+    private static func forEachRecord(
+        _ bytes: [UInt8], _ directory: Directory, _ body: (Record) throws -> Void
+    ) throws {
+        var p = directory.offset
+        for _ in 0..<directory.count {
+            guard try u32(bytes, p) == 0x02014b50 else { throw ReadError.badData("central directory") }
+            let nlen = try u16(bytes, p + 28), xlen = try u16(bytes, p + 30), clen = try u16(bytes, p + 32)
             guard p + 46 + nlen <= bytes.count else { throw ReadError.truncated }
-            let name = String(decoding: bytes[(p + 46)..<(p + 46 + nlen)], as: UTF8.self)
+            // Version-made-by host 3 is Unix, 19 is OS X: the high half of the
+            // external attributes is then a st_mode.
+            let host = try u16(bytes, p + 4) >> 8
+            let mode = try u32(bytes, p + 38) >> 16
+            let record = Record(
+                name: String(decoding: bytes[(p + 46)..<(p + 46 + nlen)], as: UTF8.self),
+                flags: try u16(bytes, p + 8), method: try u16(bytes, p + 10),
+                crc: UInt32(try u32(bytes, p + 16)),
+                csize: try u32(bytes, p + 20), usize: try u32(bytes, p + 24),
+                localHeader: try u32(bytes, p + 42),
+                dosTime: try u16(bytes, p + 12), dosDate: try u16(bytes, p + 14),
+                isSymlink: (host == 3 || host == 19) && mode & 0xF000 == 0xA000)
             p += 46 + nlen + xlen + clen
-
-            if flags & 0x1 != 0 || flags & 0x40 != 0 { throw ReadError.unsupported("encrypted") }
-            if csize == 0xFFFF_FFFF || usize == 0xFFFF_FFFF || lho == 0xFFFF_FFFF {
-                throw ReadError.unsupported("zip64")
-            }
-            if isUnsafe(name) { throw ReadError.unsafeName(name) }
-            if name.hasSuffix("/") { continue }
-            guard usize <= maxEntryBytes else { throw ReadError.unsupported("entry too large") }
-            guard result[name] == nil else { throw ReadError.duplicateName(name) }
-
-            guard try u32(lho) == 0x04034b50 else { throw ReadError.badData(name) }
-            let start = lho + 30 + (try u16(lho + 26)) + (try u16(lho + 28))
-            guard start + csize <= cdOffset else { throw ReadError.truncated }
-            let raw = bytes[start..<(start + csize)]
-
-            let data: Data
-            switch method {
-            case 0:
-                guard csize == usize else { throw ReadError.badData(name) }
-                data = Data(raw)
-            case 8:
-                data = try inflate(Array(raw), expecting: usize, name: name)
-            default:
-                throw ReadError.unsupported("method \(method)")
-            }
-            guard crc32(data) == crc else { throw ReadError.crcMismatch(name) }
-            result[name] = data
+            try body(record)
         }
-        return result
+    }
+
+    /// The refusals the directory alone answers: encryption, ZIP64, an unsafe name.
+    private static func checkHeader(_ r: Record) throws {
+        if r.flags & 0x1 != 0 || r.flags & 0x40 != 0 { throw ReadError.unsupported("encrypted") }
+        if r.csize == 0xFFFF_FFFF || r.usize == 0xFFFF_FFFF || r.localHeader == 0xFFFF_FFFF {
+            throw ReadError.unsupported("zip64")
+        }
+        if isUnsafe(r.name) { throw ReadError.unsafeName(r.name) }
+    }
+
+    private static func contents(of r: Record, _ bytes: [UInt8], _ directory: Directory) throws -> Data {
+        let lho = r.localHeader
+        guard try u32(bytes, lho) == 0x04034b50 else { throw ReadError.badData(r.name) }
+        let start = lho + 30 + (try u16(bytes, lho + 26)) + (try u16(bytes, lho + 28))
+        guard start + r.csize <= directory.offset else { throw ReadError.truncated }
+        let raw = bytes[start..<(start + r.csize)]
+
+        let data: Data
+        switch r.method {
+        case 0:
+            guard r.csize == r.usize else { throw ReadError.badData(r.name) }
+            data = Data(raw)
+        case 8:
+            data = try inflate(Array(raw), expecting: r.usize, name: r.name)
+        default:
+            throw ReadError.unsupported("method \(r.method)")
+        }
+        guard crc32(data) == r.crc else { throw ReadError.crcMismatch(r.name) }
+        return data
+    }
+
+    private static func date(_ r: Record) -> Date? {
+        if r.dosDate == Int(dosDate), r.dosTime == Int(dosTime) { return nil }
+        let calendar = Calendar(identifier: .gregorian)
+        let parts = DateComponents(
+            calendar: calendar,
+            year: 1980 + (r.dosDate >> 9), month: (r.dosDate >> 5) & 0xF, day: r.dosDate & 0x1F,
+            hour: r.dosTime >> 11, minute: (r.dosTime >> 5) & 0x3F, second: (r.dosTime & 0x1F) * 2)
+        guard parts.isValidDate else { return nil }
+        return calendar.date(from: parts)
     }
 
     private static func inflate(_ raw: [UInt8], expecting size: Int, name: String) throws -> Data {

@@ -1,0 +1,197 @@
+import Foundation
+import MaughamCore
+
+/// One dropped or chosen file, read into memory.
+struct ImportFile: Sendable, Equatable {
+    /// The file's own name with its extension. Never a path, and never used as one.
+    let name: String
+    let modified: Date?
+    /// Empty for a `.pages` document saved as a folder, which no reader opens.
+    let data: Data
+    /// The item the writer chose that this came from: itself, a folder or a zip.
+    let topLevel: URL
+}
+
+/// Something `ImportSource.expand` found and will not hand to a reader.
+struct ImportPassedOver: Sendable, Equatable {
+    enum Reason: Sendable, Equatable {
+        case unknownType, zipInsideZip, googleDocLink, maughamProject
+        case zipTooLarge, unsafeName, passwordProtected, damaged
+
+        var message: String {
+            switch self {
+            case .unknownType: return "Maugham can’t read this kind of file."
+            case .zipInsideZip: return "A zip inside a zip is not opened. Unzip it and import it on its own."
+            case .googleDocLink: return "This is only a link to a Google Doc. In Google Drive, download the document as Word."
+            case .maughamProject: return "This is a Maugham project. Open it instead."
+            case .zipTooLarge: return "This zip unpacks to more than 2 GB, so it was not opened."
+            case .unsafeName: return "Its name in the zip points outside the zip, so it was not read."
+            case .passwordProtected: return "It is protected by a password."
+            case .damaged: return "It could not be read; it may be damaged or missing."
+            }
+        }
+    }
+
+    let name: String
+    let reason: Reason
+    let topLevel: URL
+}
+
+/// What the writer dropped, as a flat list of files (in memory) and a list of
+/// what was passed over. Folders are walked and zips listed; clutter and
+/// symlinks are skipped without a word. Synchronous: call it off the main actor.
+enum ImportSource {
+
+    struct Expansion: Sendable, Equatable {
+        var files: [ImportFile] = []
+        var passedOver: [ImportPassedOver] = []
+    }
+
+    static func expand(_ urls: [URL], maxZipBytes: Int = ZipArchive.maxTotalBytes) -> Expansion {
+        var walk = Walk(maxZipBytes: maxZipBytes)
+        for url in urls { walk.visit(url, topLevel: url) }
+        return walk.out
+    }
+
+    /// The extensions a reader answers for, with a document or with its own
+    /// refusal. None at all passes too: old Mac files often have none, and the
+    /// readers go by content first.
+    private static let readableExtensions: Set<String> = Set(
+        ["", "docx", "doc", "rtf", "txt", "text", "markdown", "pages", "fdr", "fdx"]
+            + DocumentFormat.allCases.map(\.fileExtension))
+
+    /// Folders that are one document, or one app's own store: never walked.
+    private static let packageExtensions: Set<String> = ["pages", "rtfd", "scriv", "app", "bundle"]
+
+    private static func isClutter(_ name: String) -> Bool {
+        DotfileScan.isDotfile(URL(fileURLWithPath: name)) || name == "__MACOSX" || name.hasPrefix("~$")
+    }
+
+    private static func pathExtension(_ name: String) -> String {
+        (name as NSString).pathExtension.lowercased()
+    }
+
+    private struct Walk {
+        let maxZipBytes: Int
+        var out = Expansion()
+
+        mutating func pass(_ name: String, _ reason: ImportPassedOver.Reason, _ topLevel: URL) {
+            out.passedOver.append(ImportPassedOver(name: name, reason: reason, topLevel: topLevel))
+        }
+
+        mutating func visit(_ url: URL, topLevel: URL) {
+            let name = url.lastPathComponent
+            if ImportSource.isClutter(name) { return }
+            let keys: Set<URLResourceKey> = [
+                .isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .contentModificationDateKey,
+            ]
+            guard let values = try? url.resourceValues(forKeys: keys) else {
+                return pass(name, .damaged, topLevel)
+            }
+            if values.isSymbolicLink == true { return }
+            if values.isDirectory == true { return folder(url, values, topLevel: topLevel) }
+            // A pipe or a socket would block the read for ever.
+            guard values.isRegularFile == true else { return pass(name, .unknownType, topLevel) }
+            let ext = ImportSource.pathExtension(name)
+            guard ext == "zip" || accepts(name, topLevel) else { return }
+            guard let data = try? Data(contentsOf: url) else {  // adr-0018-ok: a file being imported, not this project's manuscript
+                return pass(name, .damaged, topLevel)
+            }
+            if ext == "zip" { return zip(data, name: name, topLevel: topLevel) }
+            out.files.append(ImportFile(
+                name: name, modified: values.contentModificationDate, data: data, topLevel: topLevel))
+        }
+
+        /// Whether a reader takes a file of this name; says why when not.
+        private mutating func accepts(_ name: String, _ topLevel: URL) -> Bool {
+            let ext = ImportSource.pathExtension(name)
+            if ext == "gdoc" { pass(name, .googleDocLink, topLevel); return false }
+            if !ImportSource.readableExtensions.contains(ext) {
+                pass(name, .unknownType, topLevel); return false
+            }
+            return true
+        }
+
+        private mutating func folder(_ url: URL, _ values: URLResourceValues, topLevel: URL) {
+            let name = url.lastPathComponent
+            if ImportSource.packageExtensions.contains(ImportSource.pathExtension(name)) {
+                return package(name, modified: values.contentModificationDate, topLevel: topLevel)
+            }
+            let marker = url.appendingPathComponent(ProjectManifest.fileName)
+            if FileManager.default.fileExists(atPath: marker.path) {
+                return pass(name, .maughamProject, topLevel)
+            }
+            guard let children = try? FileManager.default.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: nil, options: []) else {
+                return pass(name, .damaged, topLevel)
+            }
+            for child in children.sorted(by: {
+                $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+            }) {
+                visit(child, topLevel: topLevel)
+            }
+        }
+
+        private mutating func package(_ name: String, modified: Date?, topLevel: URL) {
+            guard ImportSource.pathExtension(name) == "pages" else {
+                return pass(name, .unknownType, topLevel)
+            }
+            out.files.append(ImportFile(name: name, modified: modified, data: Data(), topLevel: topLevel))
+        }
+
+        private mutating func zip(_ data: Data, name zipName: String, topLevel: URL) {
+            let entries: [ZipArchive.ListedEntry]
+            do {
+                entries = try ZipArchive.list(data, maxTotalBytes: maxZipBytes)
+            } catch ZipArchive.ReadError.tooLargeUnpacked {
+                return pass(zipName, .zipTooLarge, topLevel)
+            } catch {
+                return pass(zipName, .damaged, topLevel)
+            }
+            // Folders inside the zip that are Maugham projects, as component lists.
+            let projects: [[String]] = entries.compactMap {
+                let parts = $0.path.split(separator: "/").map(String.init)
+                return parts.last == ProjectManifest.fileName ? Array(parts.dropLast()) : nil
+            }
+            var said: Set<[String]> = []
+            for entry in entries {
+                let parts = entry.path.split(separator: "/").map(String.init)
+                let name = parts.last ?? entry.path
+                // Before the clutter rule, which would swallow a `..` as a dotfile.
+                if case .failure(.unsafeName) = entry.result {
+                    pass(name, .unsafeName, topLevel)
+                    continue
+                }
+                if parts.contains(where: ImportSource.isClutter) || entry.isSymlink { continue }
+                if let root = projects.first(where: { parts.starts(with: $0) }) {
+                    if said.insert(root).inserted {
+                        pass(root.last ?? zipName, .maughamProject, topLevel)
+                    }
+                    continue
+                }
+                if let i = parts.dropLast().firstIndex(where: {
+                    ImportSource.packageExtensions.contains(ImportSource.pathExtension($0))
+                }) {
+                    if said.insert(Array(parts[...i])).inserted {
+                        package(parts[i], modified: entry.modified, topLevel: topLevel)
+                    }
+                    continue
+                }
+                if ImportSource.pathExtension(name) == "zip" {
+                    pass(name, .zipInsideZip, topLevel)
+                    continue
+                }
+                guard accepts(name, topLevel) else { continue }
+                switch entry.result {
+                case .success(let bytes):
+                    out.files.append(ImportFile(
+                        name: name, modified: entry.modified, data: bytes, topLevel: topLevel))
+                case .failure(.unsupported("encrypted")):
+                    pass(name, .passwordProtected, topLevel)
+                case .failure:
+                    pass(name, .damaged, topLevel)
+                }
+            }
+        }
+    }
+}
