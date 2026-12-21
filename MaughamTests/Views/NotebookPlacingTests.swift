@@ -215,4 +215,42 @@ final class NotebookPlacingTests: XCTestCase {
         XCTAssertEqual(NotebookPlacing.returnPiece(piece.id, in: book.store.manifest.structure)?.id, piece.id)
         XCTAssertNil(NotebookPlacing.returnPiece("gone", in: book.store.manifest.structure))
     }
+
+    // MARK: - Beside the manuscript (Task 7)
+
+    /// Insert Checked Pages at Cursor says the Insert menu's reason first,
+    /// then a notebook with nothing checked.
+    func test_theBesideInsertsRefusal() {
+        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: InsertMenuGate.inReadThrough, checked: 2, duplicate: nil),
+                       InsertMenuGate.inReadThrough)
+        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: nil, checked: 0, duplicate: nil),
+                       NotebookPlacing.nothingChecked)
+        XCTAssertEqual(NotebookPagesBeside.insertRefusal(gate: nil, checked: 2, duplicate: "Two pages."),
+                       "Two pages.")
+        XCTAssertNil(NotebookPagesBeside.insertRefusal(gate: nil, checked: 1, duplicate: nil))
+        XCTAssertEqual(NotebookPagesBeside.checkedLine(checked: 2, of: 3), "2 of 3 pages checked")
+    }
+
+    /// **Show Pages finds a piece's linked notebooks from the cache**, in its
+    /// links' order, never another research item; the post names the
+    /// notebook the window pulls up.
+    func test_showPagesFindsThePiecesLinkedNotebooks() async throws {
+        let book = try await book(.novel)
+        _ = await NotebookPlacing.placeAsNewPiece(notebookId: book.notebook.id, store: book.store,
+                                                  admits: { _ in true })
+        let reading = NotebookReading()
+        reading.reload(research: book.store.manifest.research, projectURL: book.url,
+                       transcription: { ScribeIngest.body(of: $0, store: book.store)?.text })
+        let placed = try XCTUnwrap(TreeWalk.leaves(in: book.store.manifest.structure)
+            .first { $0.linkedResearchIds != nil })
+        XCTAssertEqual(reading.linkedNotebooks(of: placed).map(\.id), [book.notebook.id])
+        var other = placed
+        other.linkedResearchIds = ["res-not-a-notebook", book.notebook.id]
+        XCTAssertEqual(reading.linkedNotebooks(of: other).map(\.id), [book.notebook.id])
+        other.linkedResearchIds = nil
+        XCTAssertEqual(reading.linkedNotebooks(of: other), [])
+
+        XCTAssertEqual(ProjectWindow.pullUpResearch(in: [MaughamEvent.pullUpResearchKey: "nb"]), "nb")
+        XCTAssertNil(ProjectWindow.pullUpResearch(in: [MaughamEvent.pullUpKey: "history"]))
+    }
 }

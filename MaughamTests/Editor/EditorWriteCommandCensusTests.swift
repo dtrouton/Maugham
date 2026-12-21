@@ -19,6 +19,7 @@ final class EditorWriteCommandCensusTests: XCTestCase {
         ".maughamInsertTable", ".maughamConvertTable", ".maughamInsertFootnote",
         ".maughamInsertFigure", ".maughamInsertExistingFigure", ".maughamInsertCitation",
         ".maughamInsertCrossReference", ".maughamFigureTableCommand",
+        ".maughamInsertCheckedPages",
     ]
 
     /// Observers that write nothing, and why each may answer under a cover.

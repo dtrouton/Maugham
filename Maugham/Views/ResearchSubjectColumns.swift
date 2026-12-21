@@ -428,6 +428,9 @@ struct ResearchSubjectInspector: View {
     /// asked once by the mount: the second editor is locked under the
     /// centre's line.
     var researchRefusal: ResearchTextRefusal? = nil
+    /// Why an insert at the editor's cursor is refused (`EditorControl.insertRefusal`):
+    /// a notebook beside draws Insert Checked Pages at Cursor with it.
+    var insertRefusal: String? = InsertMenuGate.openAPiece
     /// Beside a preview, the panel folds to a Details row, open on this
     /// binding (the window's); nil keeps a local one, shut at first.
     var details: Binding<Bool>? = nil
@@ -529,9 +532,17 @@ struct ResearchSubjectInspector: View {
             } else {
                 ResearchPreview(projectURL: store.url, item: item)
             }
-        case .preview(let item), .notebook(let item):
-            // A notebook beside reads as its preview until the page view
-            // (plan 3, Task 7) takes this arm.
+        case .notebook(let item):
+            // Beside the manuscript: its pages, and Insert Checked Pages at
+            // Cursor (handwritten pages plan 3, D8).
+            if let documentStore {
+                NotebookPagesBeside(store: store, documentStore: documentStore, notebook: item,
+                                    insertRefusal: insertRefusal, window: window)
+                    .id(item.id)
+            } else {
+                ResearchPreview(projectURL: store.url, item: item)
+            }
+        case .preview(let item):
             ResearchPreview(projectURL: store.url, item: item)
         case .missing:
             // Unreachable — the caller found this item in the same manifest the

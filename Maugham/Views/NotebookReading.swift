@@ -202,6 +202,12 @@ final class NotebookReading {
         if marks != noteLines { noteLines = marks }
     }
 
+    /// **The notebooks linked to `piece`** (a piece row's Show Pages), in its
+    /// links' order, from the cache: no tree walk per row (tripwire 4).
+    func linkedNotebooks(of piece: StructureItem) -> [ResearchItem] {
+        (piece.linkedResearchIds ?? []).compactMap { id in notebooks.first { $0.id == id } }
+    }
+
     /// **A tree row's line**: a notebook's, or its `Transcription` note's mark.
     /// Any other row reads neither, so it is not redrawn as they move.
     func line(for item: ResearchItem) -> String? {

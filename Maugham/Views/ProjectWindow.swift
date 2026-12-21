@@ -685,6 +685,7 @@ struct ProjectWindow: View {
             membrane: Self.editorMembrane(facts),
             posture: facts.posture,
             mayInsertReportElement: mayInsertReportElement(facts),
+            insertRefusal: insertRefusal(facts),
             mayComment: CommentMenuGate.offersComment(posture: facts.posture,
                                                   isReadingTranslation: facts.isReadingTranslation,
                                                   route: facts.route),
@@ -867,6 +868,19 @@ struct ProjectWindow: View {
     /// its inputs from the same drawing door the membrane asks.
     private func mayInsertReportElement(_ facts: ReadThroughModifier.Facts) -> Bool {
         InsertMenuGate.isEnabled(
+            posture: facts.posture,
+            format: facts.item?.path.map { DocumentFormat.ofManuscript(path: $0) },
+            readThrough: facts.openIsOn,
+            shareIsReadOnly: facts.shareIsReadOnly,
+            isReadingTranslation: facts.isReadingTranslation,
+            gridHoldsTheKeys: figureGridPresence.holdsTheKeys,
+            route: facts.route)
+    }
+
+    /// Why the Insert items are refused (`InsertMenuGate.refusal`), from the
+    /// same inputs as `mayInsertReportElement`.
+    private func insertRefusal(_ facts: ReadThroughModifier.Facts) -> String? {
+        InsertMenuGate.refusal(
             posture: facts.posture,
             format: facts.item?.path.map { DocumentFormat.ofManuscript(path: $0) },
             readThrough: facts.openIsOn,
@@ -1187,6 +1201,13 @@ struct ProjectWindow: View {
                 // ⌘⌥G, ⌘⌥Y, ⌘⌥V and ⌃⌘H: a Book statement, or the faces'
                 // piece's History, pulled up beside the centre.
                 .onKeyWindowCommand(.maughamPullUp, window: window) { note in
+                    // A research item by id: a piece row's Show Pages.
+                    if let research = ProjectWindow.pullUpResearch(in: note.userInfo) {
+                        ProjectWindow.pullUp(.research(research), subject: $subject,
+                                             showInspector: $showInspector, position: $position,
+                                             memory: pulledUpMemory)
+                        return
+                    }
                     guard let request = ProjectWindow.pullUpRequest(in: note.userInfo) else { return }
                     ProjectWindow.pullUp(
                         request, subject: $subject, showInspector: $showInspector,
@@ -3044,6 +3065,11 @@ struct ProjectWindow: View {
     /// What a `.maughamPullUp` post asks for (`MaughamEvent.postPullUp`).
     static func pullUpRequest(in userInfo: [AnyHashable: Any]?) -> PullUpRequest? {
         (userInfo?[MaughamEvent.pullUpKey] as? String).flatMap(PullUpRequest.init(rawValue:))
+    }
+
+    /// The research item a `.maughamPullUp` post names (Show Pages), or nil.
+    static func pullUpResearch(in userInfo: [AnyHashable: Any]?) -> String? {
+        userInfo?[MaughamEvent.pullUpResearchKey] as? String
     }
 
     /// The piece a `.maughamPullUp` post names (a tree row's History), or nil.

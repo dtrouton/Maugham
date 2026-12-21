@@ -576,6 +576,24 @@ extension EditorCoordinator {
         openCompletion(source: source, trigger: opened)
     }
 
+    /// **Insert Checked Pages at Cursor** (handwritten pages plan 3, D8): a
+    /// notebook's checked pages, as composed, on paragraphs of their own at
+    /// the caret (after the selection), placed as Insert ▸ Table places its
+    /// block (`ReportInsert.blockEdit`): one Route A step, so one ⌘Z takes it
+    /// back, and the membrane refuses it where the text may not change.
+    @discardableResult
+    func insertCheckedPages(_ text: String) -> Bool {
+        guard answersInsertCommands, let textView, !text.isEmpty else { return false }
+        let at = NSMaxRange(textView.selectedRange())
+        let blocks = tableBlockRange(containing: at).map { [$0] } ?? []
+        let edit = ReportInsert.blockEdit(
+            in: textView.string, at: at, tableBlocks: blocks, block: text,
+            selectionInBlock: NSRange(location: (text as NSString).length, length: 0))
+        return applyCommandEdit(edit, actionName: Self.insertCheckedPagesActionName)
+    }
+
+    static let insertCheckedPagesActionName = "Insert Checked Pages"
+
     /// Insert ▸ Footnote (⌘⇧N, R-3a-6): `[^n]` at the caret (after the
     /// selection) and its `[^n]: ` definition after the paragraph, the caret
     /// waiting there.

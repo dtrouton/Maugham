@@ -65,6 +65,32 @@ enum InsertMenuGate {
         return posture.allows(.writeText) && !shareIsReadOnly
             && !readThrough && !isReadingTranslation
     }
+
+    /// **Why the Insert items are refused, in the writer's words**, or nil
+    /// where `isEnabled` is true (`InsertMenuGateTests` pins the two agree):
+    /// a control outside the menu (a notebook's Insert Checked Pages at
+    /// Cursor, handwritten pages plan 3) draws itself disabled with it.
+    static func refusal(posture: Posture?, format: DocumentFormat?,
+                        readThrough: Bool, shareIsReadOnly: Bool,
+                        isReadingTranslation: Bool, gridHoldsTheKeys: Bool,
+                        route: CentreRoute?) -> String? {
+        if gridHoldsTheKeys { return foldTheGrid }
+        guard ProjectWindow.manuscriptIsVisible(route: route), let posture, let format else { return openAPiece }
+        if format.isScreenplay { return screenplay }
+        if shareIsReadOnly { return sharedToRead }
+        if !posture.allows(.writeText) { return mayNotWrite }
+        if readThrough { return inReadThrough }
+        if isReadingTranslation { return readingTranslation }
+        return nil
+    }
+
+    static let foldTheGrid = "Fold the table first: its grid has the keys."
+    static let openAPiece = "Open a piece in the centre to insert at its cursor."
+    static let screenplay = "A screenplay takes no inserted prose."
+    static let sharedToRead = "This book is shared with you to read."
+    static let mayNotWrite = "This piece\u{2019}s text isn\u{2019}t yours to change here."
+    static let inReadThrough = "This piece is in read-through. Resume it to change its text."
+    static let readingTranslation = "You\u{2019}re reading a translation. Go back to the source to insert."
 }
 
 /// **Whether Edit ▸ Comment… is enabled** (shell p5 Task 7) — the window's
@@ -96,6 +122,10 @@ struct EditorControlMirrorModifier: ViewModifier {
     /// to the menu bar beside the membrane it shadows — the window publishes it
     /// here because this modifier already carries the window's editor posture.
     let mayInsertReportElement: Bool
+    /// Why it is not, in the writer's words (`InsertMenuGate.refusal`),
+    /// mirrored into `EditorControl.insertRefusal` for the controls outside
+    /// the menu that insert.
+    var insertRefusal: String? = InsertMenuGate.openAPiece
     /// Edit ▸ Comment…'s enabled state (`CommentMenuGate`), published beside it.
     var mayComment = false
     let effectiveTypography: TypographySettings
@@ -116,6 +146,7 @@ struct EditorControlMirrorModifier: ViewModifier {
                 editorControl.shareIsReadOnly = membrane.shareIsReadOnly
             }
             .onChange(of: posture) { _, posture in editorControl.posture = posture }
+            .onChange(of: insertRefusal) { _, refusal in editorControl.insertRefusal = refusal }
             .onChange(of: readThroughPieces) { _, pieces in editorControl.readThroughDocIds = pieces }
             .onChange(of: readThroughLackingCheckpoint) { _, pieces in
                 editorControl.readThroughLackingCheckpoint = pieces
@@ -138,6 +169,7 @@ struct EditorControlMirrorModifier: ViewModifier {
                 editorControl.lockEditing = membrane.lockEditing
                 editorControl.shareIsReadOnly = membrane.shareIsReadOnly
                 editorControl.posture = posture
+                editorControl.insertRefusal = insertRefusal
                 editorControl.readThroughDocIds = readThroughPieces
                 editorControl.readThroughLackingCheckpoint = readThroughLackingCheckpoint
                 editorControl.theme = userPreferences.theme

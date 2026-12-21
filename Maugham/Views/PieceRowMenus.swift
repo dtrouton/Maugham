@@ -65,6 +65,8 @@ enum PieceRowMenus {
     /// piece (another project's). Reading a History needs no write, so no
     /// posture enters; Rewind inside it asks its own.
     static let historyTitle = "History"
+    /// A piece row's verb for the notebooks linked to it (handwritten pages plan 3).
+    static let showPagesTitle = "Show Pages"
 
     static func offersHistory(for item: StructureItem) -> Bool {
         item.type == .document && item.pieceKind != .reference
@@ -161,6 +163,19 @@ struct PieceRowMenuButtons: View {
         if PieceRowMenus.offersHistory(for: item) {
             Button(PieceRowMenus.historyTitle) {
                 MaughamEvent.postPullUpHistory(ofPiece: item.id)
+            }
+        }
+        // Show Pages (handwritten pages plan 3, D8): a notebook linked to
+        // this piece pulled up beside; several, a submenu naming each. It
+        // reads; nothing is changed, so nothing refuses it.
+        let notebooks = state.notebookReading.linkedNotebooks(of: item)
+        if notebooks.count == 1, let notebook = notebooks.first {
+            Button(PieceRowMenus.showPagesTitle) { MaughamEvent.postPullUpResearch(notebook.id) }
+        } else if notebooks.count > 1 {
+            Menu(PieceRowMenus.showPagesTitle) {
+                ForEach(notebooks) { notebook in
+                    Button(notebook.title) { MaughamEvent.postPullUpResearch(notebook.id) }
+                }
             }
         }
     }

@@ -80,6 +80,11 @@ enum MaughamEvent {
     /// Payload key for `.maughamPullUp`: the piece a History is of, on a tree
     /// row's History (`postPullUpHistory(ofPiece:)`). Absent on the keys'.
     static let pullUpPieceKey = "pull_up_piece"
+    /// Payload key for `.maughamPullUp`: a research item pulled up by id (a
+    /// piece row's Show Pages, handwritten pages plan 3). Absent on the keys'.
+    static let pullUpResearchKey = "pull_up_research"
+    /// Payload key for `.maughamInsertCheckedPages`: the text to insert.
+    static let checkedPagesKey = "checked_pages"
 
     /// Payload key for `.maughamChooseCentreView`: `CentreViewSwitch.token`.
     static let centreViewKey = "centre_view"
@@ -337,6 +342,18 @@ enum MaughamEvent {
         post(.maughamPullUp, to: .keyWindow,
              payload: [pullUpKey: PullUpRequest.historyOfTheFaces.rawValue,
                        pullUpPieceKey: docId])
+    }
+
+    /// Ask the key window to pull up research item `id` beside what is open
+    /// (a piece row's Show Pages: the notebook linked to it).
+    static func postPullUpResearch(_ id: String) {
+        post(.maughamPullUp, to: .keyWindow, payload: [pullUpResearchKey: id])
+    }
+
+    /// Ask the key window's manuscript editor to insert a notebook's checked
+    /// pages at its caret (`.maughamInsertCheckedPages`).
+    static func postInsertCheckedPages(_ text: String) {
+        post(.maughamInsertCheckedPages, to: .keyWindow, payload: [checkedPagesKey: text])
     }
 
     /// Ask the key window to pull up again what was pulled up before (⌘[,

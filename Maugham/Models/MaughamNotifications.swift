@@ -201,6 +201,12 @@ extension Notification.Name {
     /// manuscript editor writes `@` at the caret through Route A and opens the
     /// cross-reference picker with every target. Scope: .keyWindow.
     public static let maughamInsertCrossReference = Notification.Name("maugham.insert.crossreference")
+    /// Posted by a notebook's pages beside the manuscript, Insert Checked
+    /// Pages at Cursor (handwritten pages plan 3, D8): the manuscript editor
+    /// writes the payload's text (`MaughamEvent.checkedPagesKey`) as its own
+    /// paragraphs at the caret through Route A, one undo step. Gated as the
+    /// Insert items are. Scope: .keyWindow.
+    public static let maughamInsertCheckedPages = Notification.Name("maugham.insert.checkedpages")
     /// Posted by Insert ▸ Convert to Table Figure (⌘⌥⇧T, report plan 7b Task
     /// 5): the manuscript editor turns the caret's pipe table into a table
     /// figure (`convertTableToFigure`); outside a table it does nothing.

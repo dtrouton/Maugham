@@ -468,6 +468,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// Cross-Reference… (⌘⇧X, Task 4), gated the same way.
     private var insertCitationObserver: NSObjectProtocol?
     private var insertCrossReferenceObserver: NSObjectProtocol?
+    private var insertCheckedPagesObserver: NSObjectProtocol?
     /// Insert ▸ Convert to Table Figure (⌘⌥⇧T, report plan 7b Task 5), gated
     /// the same way.
     private var convertTableObserver: NSObjectProtocol?
@@ -1138,6 +1139,13 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         ) { [weak self] _ in
             self?.insertCrossReference()
         }
+        insertCheckedPagesObserver = MaughamEvent.observe(
+            .maughamInsertCheckedPages,
+            context: { [weak self] in self?.insertCommandContext() }
+        ) { [weak self] note in
+            guard let text = note.userInfo?[MaughamEvent.checkedPagesKey] as? String else { return }
+            self?.insertCheckedPages(text)
+        }
         convertTableObserver = MaughamEvent.observe(
             .maughamConvertTable,
             context: { [weak self] in self?.insertCommandContext() }
@@ -1208,6 +1216,9 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
             NotificationCenter.default.removeObserver(token)
         }
         if let token = insertCrossReferenceObserver {
+            NotificationCenter.default.removeObserver(token)
+        }
+        if let token = insertCheckedPagesObserver {
             NotificationCenter.default.removeObserver(token)
         }
         if let token = convertTableObserver {
@@ -1385,7 +1396,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
                       insertTableObserver, insertFootnoteObserver, insertFigureObserver,
                       insertExistingFigureObserver,
                       insertCitationObserver, insertCrossReferenceObserver, convertTableObserver,
-                      figureTableCommandObserver, commentObserver] {
+                      figureTableCommandObserver, commentObserver, insertCheckedPagesObserver] {
             if let token { NotificationCenter.default.removeObserver(token) }
         }
         navigateObserver = nil; findMatchObserver = nil; paragraphNavigateObserver = nil
@@ -1395,7 +1406,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         insertExistingFigureObserver = nil
         existingFigurePicker?.close()
         insertCitationObserver = nil; insertCrossReferenceObserver = nil; convertTableObserver = nil
-        figureTableCommandObserver = nil; commentObserver = nil
+        figureTableCommandObserver = nil; commentObserver = nil; insertCheckedPagesObserver = nil
         if let token = storageEditObserver { NotificationCenter.default.removeObserver(token) }
         storageEditObserver = nil
         // Clear the native undo stack before the text-view reference is

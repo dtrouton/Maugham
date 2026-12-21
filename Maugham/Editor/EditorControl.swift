@@ -37,6 +37,12 @@ final class EditorControl {
     /// anyway.
     var posture: Posture? = nil
 
+    /// **Why an insert at the editor's cursor is refused**, or nil
+    /// (`InsertMenuGate.refusal`), mirrored by `EditorControlMirrorModifier`.
+    /// Read by a notebook's pages beside the manuscript (Insert Checked Pages
+    /// at Cursor); the coordinator never reads it.
+    var insertRefusal: String? = InsertMenuGate.openAPiece
+
     /// **The pieces in read-through on this Mac** (`ReadThroughStore`),
     /// mirrored one way by `EditorControlMirrorModifier`. The editor asks it
     /// about the document its buffer holds (`ReadThrough.isOn(documentId, …)`),

@@ -544,6 +544,62 @@ final class InsertCommandTests: XCTestCase {
         XCTAssertTrue(undo.canUndo, "the typing survives the footnote's undo")
     }
 
+    /// **Insert Checked Pages at Cursor** (handwritten pages plan 3, D8): a
+    /// notebook's checked pages land as paragraphs of their own at the caret,
+    /// one Route A step that one ⌘Z takes back whole. Disable experiment:
+    /// drop the observer's `insertCommandContext()` (context nil) and the
+    /// post reaches nothing:
+    /// `XCTAssertEqual failed: ("Before. After.") is not equal to ("Before.\n\nPage one.\n\nPage three.\n\nAfter.")`.
+    func test_insertCheckedPagesIsOneUndoStepOnParagraphsOfItsOwn() throws {
+        let m = try mount("")
+        try type("Before. After.", into: m)
+        m.textView.setSelectedRange(NSRange(location: ("Before." as NSString).length, length: 0))
+        let undo = try XCTUnwrap(m.textView.undoManager)
+
+        try asOneEvent(m) { MaughamEvent.postInsertCheckedPages("Page one.\n\nPage three.") }
+
+        XCTAssertEqual(m.textView.string, "Before.\n\nPage one.\n\nPage three.\n\nAfter.")
+        XCTAssertEqual(m.box.text, m.textView.string)
+        XCTAssertEqual(undo.undoActionName, EditorCoordinator.insertCheckedPagesActionName)
+        undo.undo()
+        XCTAssertEqual(m.textView.string, "Before. After.")
+        XCTAssertTrue(undo.canUndo, "the typing survives the insert's undo")
+    }
+
+    /// **The refusal the inspector draws is the menu's own rule, said**:
+    /// `InsertMenuGate.refusal` is nil exactly where `isEnabled` is true, over
+    /// every input. Disable experiment: drop the `readThrough` line from
+    /// `refusal` and the two disagree:
+    /// `XCTAssertEqual failed: ("true") is not equal to ("false") - posture: Optional(…author…),
+    /// … readThrough: true …`, and `("nil") is not equal to
+    /// ("Optional("This piece is in read-through. Resume it to change its text.")")`.
+    func test_theInsertRefusalAgreesWithTheMenuEverywhere() {
+        let bare = CentreRoute.editor(altitude: nil, cover: nil)
+        let postures: [Posture?] = [Posture(.unrestricted), .settling, nil]
+        let formats: [DocumentFormat?] = [.markdown, .fountain, nil]
+        let routes: [CentreRoute?] = [bare, .research(id: "r1"), nil]
+        for posture in postures { for format in formats { for route in routes {
+            for flags in 0..<16 {
+                let readThrough = flags & 1 != 0, share = flags & 2 != 0
+                let translation = flags & 4 != 0, grid = flags & 8 != 0
+                let enabled = InsertMenuGate.isEnabled(
+                    posture: posture, format: format, readThrough: readThrough, shareIsReadOnly: share,
+                    isReadingTranslation: translation, gridHoldsTheKeys: grid, route: route)
+                let refusal = InsertMenuGate.refusal(
+                    posture: posture, format: format, readThrough: readThrough, shareIsReadOnly: share,
+                    isReadingTranslation: translation, gridHoldsTheKeys: grid, route: route)
+                XCTAssertEqual(refusal == nil, enabled,
+                               "posture: \(String(describing: posture)), format: \(String(describing: format)), "
+                               + "route: \(String(describing: route)), readThrough: \(readThrough), share: \(share), "
+                               + "translation: \(translation), grid: \(grid)")
+            }
+        } } }
+        XCTAssertEqual(InsertMenuGate.refusal(posture: Posture(.unrestricted), format: .markdown,
+                                              readThrough: true, shareIsReadOnly: false,
+                                              isReadingTranslation: false, gridHoldsTheKeys: false,
+                                              route: bare), InsertMenuGate.inReadThrough)
+    }
+
     /// The writer's real flow: type, insert a footnote, type the note. Each is
     /// its own ⌘Z step — the note's typing must not coalesce into the typing
     /// before the insert (whose range the insert has moved).
@@ -650,6 +706,7 @@ final class InsertCommandTests: XCTestCase {
 
         MaughamEvent.post(.maughamInsertTable, to: .keyWindow)
         MaughamEvent.post(.maughamInsertFootnote, to: .keyWindow)
+        MaughamEvent.postInsertCheckedPages("Page one.")
 
         XCTAssertEqual(m.textView.string, text, "the membrane let an insert through",
                        file: file, line: line)
@@ -677,6 +734,7 @@ final class InsertCommandTests: XCTestCase {
 
         MaughamEvent.post(.maughamInsertTable, to: .keyWindow)
         MaughamEvent.post(.maughamInsertFootnote, to: .keyWindow)
+        MaughamEvent.postInsertCheckedPages("Page one.")
         XCTAssertEqual(note.textView.string, "Research note.",
                        "an Insert command wrote into a research note")
         XCTAssertNil(note.coordinator.tableFigureTask, "Insert Table began a figure for a research note")

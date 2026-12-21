@@ -641,6 +641,7 @@ struct PulledUpView: View {
             window: window, presence: figureGridPresence,
             editsNotes: true,
             researchRefusal: documentStore.researchTextRefusal(itemId: id, in: store),
+            insertRefusal: editorControl.insertRefusal,
             details: researchDetails)
     }
 
