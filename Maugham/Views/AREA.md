@@ -136,7 +136,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `Maugham/Views/Resolve/ResolvePane.swift`, `ResolveListDecisions.swift`, `ResolveFilterBar.swift`, `ResolveSettledSection.swift` — the list (⌘1), decisions, chips, Settled section.
 - `Maugham/Views/Resolve/ResolveEditionItems.swift` — an edition's list: changes, glossary, design, compile; rows, verbs, head.
 - `Maugham/Views/Resolve/ResolvePieceInLanguage.swift`, `PieceInLanguageCaretSection.swift` — a piece read in a language: head, caret paragraph.
-- `Maugham/Views/Brief/`: `BriefScope`, `BriefLine`, `BriefDecisions`, `ClauseMarks`, `BriefReader` (model); `BriefPane`, `BriefPieceView`, `GoingForView`, `BriefDecidedSection`, `BriefPartView`, `BriefBookView`, `BriefEditionView`, `FiledUnder`, `BriefDetails` (views).
+- `Maugham/Views/Brief/BriefScope.swift`, `BriefLine.swift`, `BriefDecisions.swift`, `ClauseMarks.swift`, `BriefReader.swift` (model); `BriefPane.swift`, `BriefPieceView.swift`, `GoingForView.swift`, `BriefDecidedSection.swift`, `BriefPartView.swift`, `BriefBookView.swift`, `BriefEditionView.swift`, `FiledUnder.swift`, `BriefDetails.swift` (views).
 
 ### Statements, the letter and the ledger
 - `StatementPane.swift` — the Intent / Visual Language / What I've Learned / First Reader panes and an edition brief; `effectiveScope`, `proposalSlot`.
@@ -163,7 +163,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `EditionCastSheet.swift`, `EditionCastVerbs.swift`, `EditionWiring.swift` (Add/Remove Edition, ⌘⌥K), `PublishImprint.swift`.
 - `Maugham/Views/Publish/CompileSheet.swift`, `Maugham/Views/Publish/CompileRunner.swift` — Compile… and the window's runner.
 - `Maugham/Views/Publish/DesignGateView.swift` / `Maugham/Views/Publish/DesignGateVerbs.swift` — the design gate and its four verbs. **→ Compiler**
-- `Maugham/Views/Publish/`: `TranslationRoundReport`, `…ReportView`, `…ReportHost`, `TranslationRoundActions`, `DepartureRow`, `RoundRuleSheet` — the round report.
+- `Maugham/Views/Publish/TranslationRoundReport.swift`, `Maugham/Views/Publish/TranslationRoundReportView.swift`, `Maugham/Views/Publish/TranslationRoundReportHost.swift`, `Maugham/Views/Publish/TranslationRoundActions.swift`, `Maugham/Views/Publish/DepartureRow.swift`, `Maugham/Views/Publish/RoundRuleSheet.swift` — the round report.
 - `Maugham/Views/Publish/PublishProblemsView.swift` — Show Problems' list (`PublishProblems`), each row reveals its paragraph.
 - `Maugham/Views/Publish/ExportsListView.swift` — the tree's Exports footer.
 - `Maugham/Views/Publish/PiecePublishSettings.swift` — per-piece publish overrides from row menus.
@@ -199,7 +199,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `Maugham/Views/statistics/ProjectStatisticsView.swift`, `Maugham/Views/statistics/ProjectTotalSection.swift`, `Maugham/Views/statistics/WordsByChapterSection.swift`, `Maugham/Views/statistics/RecentSessionsSection.swift`, `Maugham/Views/statistics/DailyHeatmapSection.swift` — the other sections.
 - `WelcomeView.swift`, `WelcomeCarousel.swift`, `NewProjectSheet.swift` — launch window, first-run tour, new project.
 - `HelpWindow.swift`, `GuideMarkdownView.swift`, `SyntaxHelpSheet.swift`, `KeyboardCheatsheetView.swift`, `HelpClaudeDesktopSheet.swift`, `AcknowledgementsWindow.swift` — help surfaces.
-- `SettingsView.swift`, `SettingsTabs/*SettingsTab.swift` — app Settings.
+- `SettingsView.swift`, `Maugham/Views/SettingsTabs/GeneralSettingsTab.swift`, `Maugham/Views/SettingsTabs/EditorSettingsTab.swift`, `Maugham/Views/SettingsTabs/ThemeSettingsTab.swift`, `Maugham/Views/SettingsTabs/TypographySettingsTab.swift`, `Maugham/Views/SettingsTabs/VoiceSettingsTab.swift`, `Maugham/Views/SettingsTabs/BackupSettingsTab.swift`, `Maugham/Views/SettingsTabs/AboutSettingsTab.swift` — app Settings.
 
 ### `Maugham/Models/` files routed here
 - `RightColumnPosition.swift`, `PulledUp.swift` — the right column's three positions; the pulled-up thing.
