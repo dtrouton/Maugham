@@ -126,11 +126,11 @@ Photographs already in your research can become one. Select two or more photogra
 
 #### Transcribing a notebook
 
-Right-click a notebook and choose **Transcribe**. Claude reads the pages one at a time, in order, and writes what it reads into one note in the notebook, **Transcription**, which you can then edit like any research note. Each page's text sits under a line naming the page — `[[Page 1]]`, `[[Page 2]]` — so you can see where each page begins; leave those lines in place (renaming a page renames its line). Maugham finds the note by its title, **Transcription**, so renaming the note starts a new one. A word Claude could not make out is written `[illegible]`, never guessed.
+Right-click a notebook and choose **Transcribe**. Claude reads the pages one at a time, in order, and writes what it reads into one note in the notebook, **Transcription**, which you can then edit like any research note. Each page's text sits under a line naming the page — `[[Page 1]]`, `[[Page 2]]` — so you can see where each page begins; leave those lines in place (renaming a page renames its line). A line of a page's own text that looks like one of them (`[[Page 2]]` typed on page 1) is written `\[[Page 2]]` in the note, so it stays that page's text. Maugham finds the note by its title, **Transcription**, so renaming the note starts a new one. A word Claude could not make out is written `[illegible]`, never guessed.
 
 While it works the notebook's row says how far it has got — *Reading page 3 of 6*, then *Checking page 3 of 6* as it reads its own work against the photograph — and **Stop Reading** takes the place of **Transcribe**. Stopping keeps every page already written. At rest the row says what is done — *4 of 6 pages read*, or *Page 5 couldn't be read*. If only some pages were read, the verb is **Transcribe Remaining Pages**; once every page is read it isn't offered. When a reading ends with something you should know — a page that couldn't be read, and why; a page that is blank; edits of yours it kept — a note says so at the top of the window; when everything went well it says nothing.
 
-To read one page again, right-click it and choose **Read Again**. If you have edited that page's text, Maugham asks first — *Page 2's text has been edited. Read it again and replace your edits?* — and changes nothing unless you choose **Replace**; anything you change after that is still kept. **Transcribe** never writes over a page you edited, or text Maugham did not record writing (a conversation's, say): it keeps it and tells you so, and **Read Again** is how to replace it. Two pages with the same name can't be told apart in the note, so Maugham won't read the notebook until you rename one.
+To read one page again, right-click it and choose **Read Again**. If you have edited that page's text, Maugham asks first — *Page 2's text has been edited. Read it again and replace your edits?* — and changes nothing unless you choose **Replace**; anything you change after that is still kept. **Transcribe** never writes over a page you edited, or text Maugham did not record writing (a conversation's, say): it keeps it and tells you so, and **Read Again** is how to replace it. Two pages with the same name can't be told apart in the note, so Maugham won't read the notebook until you rename one; nor will it read a page whose name has `[[` or `]]` in it until you rename that page.
 
 **Crossed-out writing** (Project Settings, under *Handwritten pages*) decides what happens to writing you crossed out: **Leave out** (the usual) or **Keep struck through**.
 
@@ -151,10 +151,12 @@ Words Claude wasn't sure of are underlined. **Next Doubt** (⌘') selects the ne
 Only checked pages reach the manuscript. **Place…**, above the page's text, names the pages it will place and the ones it leaves out, then offers:
 
 - **New Chapter** (or **New Story**, **New Piece**, **New Section**, whatever your project calls one): a new piece holding the checked pages, in page order, without their `[[Page N]]` lines, opened in the centre. It takes the notebook's name, or the usual new-piece name if the notebook still has its date. It's linked to the notebook. A screenplay has one document, so it isn't offered there; where you can't start a piece, it says why.
-- **At the Cursor**: goes back to the chapter you had open, with the notebook beside it.
+- **At the Cursor**: goes back to the chapter you had open, with the notebook beside it. It isn't offered when that was a screenplay.
 - **Copy Text**: the checked pages on the clipboard.
 
-With a notebook beside a chapter (⌘3), its pages show with their photographs, and **Insert Checked Pages at Cursor** puts the checked pages into the chapter at the cursor, as their own paragraphs; ⌘Z takes them out in one step. It's available where the Insert menu is, and otherwise says why. A chapter linked to a notebook has **Show Pages** in its right-click menu, which pulls the notebook up beside it.
+If a page stops being checked between opening **Place…** and choosing, it is left out, and **Place…** says which.
+
+With a notebook beside a chapter (⌘3), its pages show with their photographs, and **Insert Checked Pages at Cursor** puts the checked pages into the chapter at its cursor, as their own paragraphs, even while the find field has the keys; ⌘Z takes them out in one step. It's available where the Insert menu is, and otherwise says why; afterwards it names any pages it left out. A chapter linked to a notebook has **Show Pages** in its right-click menu, which opens that chapter in the centre and pulls the notebook up beside it.
 
 ### Trash & undo
 

@@ -129,3 +129,31 @@ Decisions forced:
 ## Smoke (Denver)
 
 Transcribe a four-page notebook → open the desk → Next Doubt zooms the photograph → fix a word → Confirm Page ×3 → Place… → New chapter: says one page is unchecked, places three, the chapter opens with the text and no `[[Page N]]` lines → ⌘Q, relaunch, text intact. Then pull the notebook up beside a chapter → Insert Checked Pages at Cursor → ⌘Z removes it in one step.
+
+## Review wave (2026-12-21)
+
+The whole-branch review's findings, each verified against the code first, fixed with a test that fails without the fix (disable experiments quoted in each test's doc comment).
+
+**F1 — a marker-shaped line could split a page.** Typing `[[X]]` on its own line, or pasting `[[Page 2]]` on page 1, made the note read a new section; every later keystroke added another. The fix is a round trip in Core: `TranscriptionSections.replacingSection` writes a line of a page's own text that would parse as a marker with the Markdown escape (`\[[Page 2]]`, after any leading spaces), and `Section.text` takes one backslash off such a line, so the text reads back byte for byte and the escape is ordinary Markdown on disk. A line that already starts with `\` before a marker shape gains one more, so the escape is lossless. The desk also refuses to schedule a body that does not read back as typed (`NotebookDeskModel.readsBack`: the same section count, this page's text exact) and says so in the strip. A page title that cannot be a marker (`TranscriptionSections.canBeMarker`: `[[`, `]]` or a line break) is refused like a duplicate: Scribe's `admit` (`Refusal.unmarkablePageTitle`), the tree's verbs (`NotebookReading.titleRefusal`), the desk's text, Place… and the beside insert, each with "Rename it".
+
+**F2 — Insert Checked Pages could be silently inert.** The editor observed it with `insertCommandContext()`, whose "no other field has the focus" rule belongs to a menu key; a button beside the manuscript pressed while ⌘F's field held the keys did nothing. It now asks `manuscriptCommandContext()` (`EditorWriteCommandCensusTests.buttonWriters`, with a planted offender), and the post carries a receipt (`MaughamEvent.InsertReceipt`; the observer runs synchronously on the main queue) that the beside view turns into "Nothing was inserted: …".
+
+**F3 — the pages beside went stale.** `NotebookPagesBeside` now re-reads on the note's reload count, on the tree's cached record and line for the notebook (`reading`, the in-process path the desk's writes take), on `.maughamNotebookRecordChanged`, and before composing an insert; after an insert it names the pages left out in Place…'s sentence.
+
+**F4.**
+- The kept check's restamp joins the door's flush: `DocumentStore.followNoteFlush(_:_:)` runs registered work after `researchNoteDoor.settle` in `flushPendingSave`, which close, quit and every structural verb already run; the desk's timer stays for the ordinary case.
+- A restamp that cannot write says "…’s text was saved, but its check couldn’t be kept, so it reads Changed since checked. Confirm it again."
+- Confirm's saved-text refusal re-reads the note when nothing is pending, so the writer sees what they are confirming.
+- The beside view's environment is `Environment.readOnly()`: no schedule, no `wasRead`, no record write, no flush follower.
+- A re-read that finds the page being typed on changed outside no longer marks the bytes read (`knownPageText`), so the door's save keeps the other text in Versions and says so once. A version was kept already (every `.direct` write ends the writer's run); only the notice was lost. A change to another page merges silently, as before.
+- Place… names the pages a press left out because their check went between opening and pressing (`leftOutSincePlaceOpened`).
+- Copy Text is disabled with no words (`offersCopy`).
+- At the Cursor and Show Pages are one act, `NotebookPlacing.openBeside` (open the piece, then pull the notebook up), so Show Pages opens its piece in the centre first.
+- At the Cursor is not offered when the last piece is a screenplay (`InsertMenuGate.takesInsertedProse`, by capability).
+- `addPieceHolding` has one named caller (`TripwireGrepTests.addPieceHoldingCallers`, with a planted offender).
+- `NotebookReview.occurrences` is the one matcher for a doubt's words, used by `standing` and the desk's underline (whole Characters, so canonical equivalents agree).
+- `PhotographNSView.take` holds a region asked for before the decode and zooms on arrival against the picture's shape.
+
+**Two windows on one project: verified, not built.** Every open is `openWindow(id: "project", value: url)`, which SwiftUI dedupes by URL value, but `ProjectSessionRegistry` keys by standardized path and is written to hand "a second window on a project" the same session (`Book` and `Book/` are one project to it, two to URL equality), and `ProjectWindow` documents "Two windows on ONE project both move". So two windows share one `DocumentStore` and one note-door pending slot, and two desks on one notebook could each compose from their own read. Smallest fix, if it is ever reached: before composing in `typed()`, compare the door's pending text for the note with the desk's last scheduled body and merge (re-read) first when they differ; that needs a door accessor for the pending text.
+
+**Dropped on merit:** merging records across Macs (single-writer threat model).

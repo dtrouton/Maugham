@@ -192,11 +192,11 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `ResearchTableSidecar.swift` — what a Research table's CSV cannot hold, at `.maugham/research-tables/<item id>.json`: the parked figure it copies, its name, caption, header and total rows, and formats and widths by position; tolerant.
 - `ResearchNoteRecord.swift` — a Research note's current writer, at `.maugham/research-notes/<item id>.json`.
 - `NotebookRecord.swift` — each notebook page's read, Scribe's hash, doubts, cross-outs and check (`.maugham/notebooks/`).
-- `TranscriptionSections.swift` — a transcription note's `[[page]]` sections, replaced byte-exactly.
-- `NotebookReview.swift` — a page's check, a doubt's standing, placed text.
+- `TranscriptionSections.swift` — a transcription note's `[[page]]` sections, replaced byte-exactly, page lines escaped.
+- `NotebookReview.swift` — a page's check, a doubt's standing and places, placed text.
 - `ResearchRoots.swift` — the research-root predicate, shared.
 - `ResearchItemFiles.swift` — the removal the note record and table sidecar share: `remove(forItems:in:)`, `sweepOrphans`; a Trashed item keeps both.
-- `ResearchVersionStore.swift` — every save of a Research table or note keeps the prior bytes and sidecar, write-once per device (tripwire 17), at `.maugham/research-versions/<item id>/`; lists every device's, prunes (sparing the version just made and, for a restore, the one restored) and sweeps only its own; `ResearchWriter`.
+- `ResearchVersionStore.swift` — every save of a Research table or note keeps the prior bytes and sidecar, write-once per device (tripwire 17), at `.maugham/research-versions/<item id>/`; lists every device's, prunes (sparing the newest and a restore's source) and sweeps only its own; `ResearchWriter`.
 - `FigureOp.swift` — a figure op's content on the shared envelope (`Op.figure`): the figure kind, cell, structure, settings, image and research-pin changes, and which fields each figure op kind needs.
 - `FigureRecord.swift` — one figure in the manifest's `figures` registry: its id, name, kind, path and the piece it belongs to, which `DocumentClass.resolve` reads into the figure's class.
 - `FigureDeriver.swift` — folds a figure's op stream onto its table in merged order: per-cell last writer, delete beats edit, concurrent inserts survive, the first create sets the kind, parked folds nothing until resumed; an accept carrying a cell folds as that cell set (`FigureOpPayload.foldKind`).

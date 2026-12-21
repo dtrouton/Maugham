@@ -293,11 +293,11 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **`reveal` only ever OPENS, and asks `ResearchHomes`, never existence or a path prefix**.
 - **Arrival is visible** (`consumingTreeScrollRequests`, both triggers): `TripwireGrepTests.test_everyBinderTreeHostConsumesTheScrollRequest`.
 - **Research is the book's or a piece's: every tree surface and the gate ask `ResearchHomes`**; a fold row tags `TreeRowTag.inFold`.
-- **New Group at a piece's root has no store API** (`ResearchScope` routes notes, tables, assets, links; *New Table* is `ResearchTree`'s, not offered on a view-only share).
-- **Make Notebook / Not a Notebook come from the selection alone** (`ResearchNotebookVerb.of`); `performNotebookVerb` asks read-through.
-- **Transcribe / Stop Reading / Read Again are `NotebookReading.offer`, pure**; `performNotebookReading` and Replace ask read-through; Read Again over unrecorded text asks (`TreeAlert.confirmReadAgain`). Lines and records are cached (tripwire 4).
-- **The desk saves through the note door's debounce** (`scheduleNoteSave`); writes behind it settle its typing first. Confirm stamps the SAVED section (`settle()` first); desk edits keep a check. Photographs zoom (tripwire 25).
-- **Only checked pages are placed** (`NotebookReview.compose`): a new piece by `addPieceHolding` after `StartAPieceDoor.admits`, the cursor by `.maughamInsertCheckedPages` (`InsertMenuGate.refusal`).
+- **New Group at a piece's root has no store API** (`ResearchScope` routes notes, tables, assets, links; *New Table* is `ResearchTree`'s, not on a view-only share).
+- **Make Notebook / Not a Notebook come from the selection** (`ResearchNotebookVerb.of`); `performNotebookVerb` asks read-through.
+- **Transcribe / Stop Reading / Read Again are `NotebookReading.offer`, pure**; `performNotebookReading` and Replace ask read-through; Read Again over unrecorded text asks (`TreeAlert.confirmReadAgain`); cached (tripwire 4).
+- **The desk saves through the note door's debounce** (`scheduleNoteSave`) what reads back as typed; writes behind settle typing first. Confirm stamps the SAVED section; desk edits keep a check, restamped at flush. Photographs zoom (tripwire 25).
+- **Only checked pages are placed** (`NotebookReview.compose`): a new piece by `addPieceHolding` (censused) after `StartAPieceDoor.admits`, the cursor by `.maughamInsertCheckedPages` (`InsertMenuGate.refusal`; receipt).
 - **A drop is classified by LOOKUP, never by an id's shape**, at every target (`TreeDropIntentTests.test_theGridCanTellALookupApartFromAGuessAtTheIdsShape`, `TripwireGrepTests.test_everyDropTargetInTheTreeReachesTheClassifier`).
 - **External drops route through `TreeDropIntent.classifyExternal`** to Add File's and paste's verbs.
 - **A drop target's hover asks its drop's own rules at `DropIntent.Position.of`** (`dropAnswers`, `TreeCanvasRowDrop.verdict`); its dashed look is no standing mark's (`TreeDropFeedbackTests`).
