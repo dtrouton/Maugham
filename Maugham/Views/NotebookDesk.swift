@@ -623,6 +623,8 @@ struct NotebookDeskVerbs {
     let reading: NotebookReading
     let offer: (ResearchItem) -> NotebookReadingOffer?
     let perform: (NotebookReadingOffer.Verb) -> Void
+    /// Place…'s window navigations (Task 6); nil draws Place… without them.
+    var placing: NotebookPlacingVerbs? = nil
 }
 
 /// **The desk** (handwritten pages plan 3, D1, Task 3): the centre for a
@@ -647,6 +649,8 @@ struct NotebookDesk: View {
     @State private var model = NotebookDeskModel()
     /// The page Confirm Page asks about, over its open doubts.
     @State private var confirmAsk: NotebookDeskModel.Page?
+    /// What Place… places, while its sheet is up.
+    @State private var placeComposition: NotebookReview.Composition?
     @Environment(UserPreferences.self) private var userPreferences
 
     /// The notebook's `Transcription` note, as Scribe finds it.
@@ -708,6 +712,13 @@ struct NotebookDesk: View {
                 Task { await model.confirm() }
             }
             Button("Cancel", role: .cancel) { confirmAsk = nil }
+        }
+        .sheet(isPresented: Binding(get: { placeComposition != nil },
+                                    set: { if !$0 { placeComposition = nil } })) {
+            if let placeComposition {
+                NotebookPlaceSheet(store: store, notebookId: notebook.id, composition: placeComposition,
+                                   placing: verbs?.placing, onDone: { self.placeComposition = nil })
+            }
         }
         // The desk going away lands what is pending now, not at the timer,
         // and stamps the checked pages typed on (D3).
@@ -782,6 +793,11 @@ struct NotebookDesk: View {
                         .help(refusal ?? "This page\u{2019}s text says what its photograph says (\u{2318}\u{21A9})")
                         .accessibilityHint(refusal ?? "")
                 }
+                // Place… reads the notebook and writes no research; what it
+                // writes (a new piece) asks its own door.
+                Button(NotebookPlacing.placeTitle) { openPlace() }
+                    .disabled(duplicate != nil || model.loadFailure != nil)
+                    .help(duplicate ?? "Put the checked pages into the manuscript")
             }
             if let duplicate {
                 Text(duplicate).font(.callout).foregroundStyle(.secondary)
@@ -866,6 +882,15 @@ struct NotebookDesk: View {
         if model.loadFailure != nil { return "The transcription can\u{2019}t be read." }
         if !hasSection, let page = model.selectedPage { return NotebookDeskModel.nothingToConfirm(page.title) }
         return nil
+    }
+
+    /// Place…: the desk's typing lands, then the checked pages as saved.
+    private func openPlace() {
+        Task { @MainActor in
+            await model.settle()
+            placeComposition = await NotebookPlacing.composition(of: notebook.id, store: store)
+            if placeComposition == nil { model.verbFailure = NotebookPlacing.unreadable }
+        }
     }
 
     /// Confirm Page, asked first over open doubts (D5).

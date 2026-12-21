@@ -118,9 +118,15 @@ struct CentreColumn: View {
     /// kept as the Book's is.
     @State private var editionStatusRemembered: String?
     @State private var openNotesUnreadable: Set<String> = []
+    /// The last piece open in this centre (handwritten pages plan 3, D8):
+    /// where a notebook's Place… → At the Cursor goes back to.
+    @State private var lastPiece: String?
 
     var body: some View {
         editorPane(store: store, documentStore: documentStore)
+            .onChange(of: subject.open, initial: true) { _, open in
+                if case .item(let id) = open { lastPiece = id }
+            }
     }
 
     /// **The canvas is ONE branch here, and every other branch is written so as
@@ -212,9 +218,17 @@ struct CentreColumn: View {
         let perform: (NotebookReadingOffer.Verb) -> Void = { verb in
             BinderTreeVerbs(store: store, state: treeState, subject: $subject).performNotebookReading(verb)
         }
+        let placing = NotebookPlacingVerbs(
+            returnPiece: NotebookPlacing.returnPiece(lastPiece, in: store.manifest.structure),
+            open: { piece in navigate(to: .item(piece), store: store) },
+            atTheCursor: { piece, notebook in
+                navigate(to: .item(piece), store: store)
+                ProjectWindow.pullUp(.research(notebook), subject: $subject, showInspector: $showInspector,
+                                     position: $position, memory: nil)
+            })
         let desk = item.isNotebook
             ? NotebookDeskVerbs(reading: reading, offer: { reading.offer(for: $0, mayChange: mayChange) },
-                                perform: perform)
+                                perform: perform, placing: placing)
             : nil
         let offer = reading.offer(for: item, mayChange: mayChange)
         let line = reading.line(for: item)

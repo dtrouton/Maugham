@@ -128,8 +128,10 @@ extension ProjectStore {
     /// Add a loose piece to a Collection. Creates `pieces/<NN>-<slug>/`
     /// containing `<slug>.<format.fileExtension>` (the main doc) plus an empty
     /// `research/` subfolder. Returns the manifest StructureItem for the new piece.
+    /// `bytes` and `linkedResearchIds` as `addStructureItem`'s.
     public func addLoosePiece(
-        title: String, format: DocumentFormat
+        title: String, format: DocumentFormat,
+        holding bytes: Data = Data(), linkedResearchIds: [String]? = nil
     ) async throws -> StructureItem {
         guard manifest.type.holdsPieces else {
             throw ProjectStoreError.fileSystemError(
@@ -172,7 +174,7 @@ extension ProjectStore {
 
         try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: researchURL, withIntermediateDirectories: true)
-        try Data().write(to: docURL, options: .withoutOverwriting)  // empty file; a link already there (even a dangling one) refuses rather than being followed
+        try bytes.write(to: docURL, options: .withoutOverwriting)  // a link already there (even a dangling one) refuses rather than being followed
 
         let relativePath = "pieces/\(folderName)/\(docName)"
         let id = Self.newId(prefix: "doc")
@@ -182,6 +184,7 @@ extension ProjectStore {
             type: .document,
             path: relativePath,
             pieceKind: .loose,
+            linkedResearchIds: linkedResearchIds,
             startedBy: Self.thisMacAsAStarter)
 
         manifest.structure.append(item)

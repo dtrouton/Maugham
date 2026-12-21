@@ -1,0 +1,218 @@
+import XCTest
+@testable import Maugham
+@testable import MaughamCore
+
+/// Handwritten pages plan 3, Task 6 (D7, D8): a notebook's checked pages
+/// placed as a new piece, by Duplicate's route. Store-level: nothing here
+/// presses a mounted control (tripwire 33).
+@MainActor
+final class NotebookPlacingTests: XCTestCase {
+
+    private var identities: LocalIdentities!
+    private var root: URL!
+    private var keepAlive: [DocumentStore] = []
+
+    override func setUp() async throws {
+        root = TestTemp.root.appendingPathComponent("placing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        identities = LocalIdentities.softwareForTesting()
+        Document.localIdentitiesForTesting = identities
+        Document.deviceStateForTesting = OpLogDeviceState(
+            fileURL: root.appendingPathComponent("op-log-state.json"))
+    }
+
+    override func tearDown() async throws {
+        Document.localIdentitiesForTesting = nil
+        Document.deviceStateForTesting = nil
+        keepAlive = []
+    }
+
+    private struct Book {
+        let url: URL
+        let store: ProjectStore
+        let ds: DocumentStore
+        let notebook: ResearchItem
+    }
+
+    private static func words(_ n: Int) -> String { "The words of page \(n)." }
+
+    /// A project of `kind` with a three-page notebook titled `title`, every
+    /// page transcribed, pages 1 and 3 checked and page 2 not.
+    private func book(_ kind: ProjectType, notebookTitle title: String? = "Lisbon") async throws -> Book {
+        let url: URL
+        switch kind {
+        case .novel: url = try await ProjectFactory.createNovelProject(named: "Book", in: root)
+        case .collection: url = try await ProjectFactory.createCollectionProject(named: "Book", in: root)
+        case .screenplay: url = try await ProjectFactory.createScreenplayProject(named: "Book", in: root)
+        case .shortStory, .unknown: url = try await ProjectFactory.createShortStoryProject(named: "Book", in: root)
+        }
+        let store = try await ProjectStore.load(from: url)
+        let ds = try await DocumentStore.open(url: url)
+        store.documentStore = ds
+        ds.projectStore = store
+        keepAlive.append(ds)
+        let scans = try await store.addResearchItem(parentId: nil, title: "Scans", kind: nil)
+        for i in 1...3 {
+            let source = root.appendingPathComponent("IMG_000\(i).jpg")
+            try Data("page \(i)".utf8).write(to: source)
+            _ = try await store.addResearchAsset(parentId: scans.id, fromURL: source)
+        }
+        var notebook = try await store.makeNotebook(ids: [scans.id])
+        if let title {
+            _ = try await store.updateResearchItem(id: notebook.id, title: title)
+        }
+        let pages = try XCTUnwrap(notebook.children)
+        let note = try await store.addResearchTextNote(parentId: notebook.id, title: ScribeIngest.noteTitle)
+        let body = (1...3).map { "[[\(pages[$0 - 1].title)]]\n\n\(Self.words($0))\n" }.joined(separator: "\n")
+        guard case .saved = await ds.saveResearchNote(itemId: note.id, text: body, by: .assistant,
+                                                      mustLand: true, from: store) else {
+            throw XCTSkip("premise: the note was written")
+        }
+        var record = NotebookRecord()
+        for n in 1...3 {
+            let hash = TranscriptionSections.contentHash(ofText: Self.words(n))
+            record.pages[pages[n - 1].id] = NotebookRecord.Page(
+                state: .read, scribeHash: hash, confirmedHash: n == 2 ? nil : hash)
+        }
+        try NotebookRecord.write(record, forNotebook: notebook.id, in: url)
+        notebook = try XCTUnwrap(TreeWalk.find(id: notebook.id, in: store.manifest.research))
+        return Book(url: url, store: store, ds: ds, notebook: notebook)
+    }
+
+    private func newPieces(_ book: Book, before: [StructureItem]) -> [StructureItem] {
+        let old = Set(TreeWalk.collectIds(in: before))
+        return TreeWalk.leaves(in: book.store.manifest.structure).filter { !old.contains($0.id) }
+    }
+
+    /// **The words are in the op log, as the author's, and survive a
+    /// relaunch**: the piece's `.md` is overwritten behind Maugham, a fresh
+    /// store opens the project, and the piece loads through the promotion
+    /// door with the placed words, because the op log, not the `.md`, holds
+    /// them (ADR 0012). Disable experiment: drop `await mintOpenings(of:
+    /// item)` from `addPieceHolding` and no opening is minted at creation:
+    /// `XCTAssertTrue failed - the author's own op log holds the opening`, and
+    /// `XCTAssertEqual failed: ("Written behind Maugham.") is not equal to
+    /// ("The words of page 1.\n\nThe words of page 3.")`.
+    func test_aNewChapterHoldsTheCheckedPagesInTheOpLogAsTheAuthors() async throws {
+        let book = try await book(.novel)
+        let before = book.store.manifest.structure
+        let outcome = await NotebookPlacing.placeAsNewPiece(
+            notebookId: book.notebook.id, store: book.store, admits: { _ in true })
+        guard case .placed(let piece) = outcome else { return XCTFail("placed: \(outcome)") }
+        XCTAssertEqual(newPieces(book, before: before).map(\.id), [piece.id])
+        XCTAssertEqual(piece.title, "Lisbon", "the notebook's own title")
+        XCTAssertEqual(piece.startedBy, identities.author.deviceId, "started by this Mac")
+        let stored = try XCTUnwrap(TreeWalk.find(id: piece.id, in: book.store.manifest.structure))
+        XCTAssertEqual(stored.linkedResearchIds, [book.notebook.id], "linked to its notebook")
+
+        let author = try OpLogStore.opLogFileURL(forDocId: piece.id, deviceSlug: identities.author.slug,
+                                                 in: book.url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: author.path),
+                      "the author's own op log holds the opening")
+        XCTAssertEqual(OpLogStore.opLogFileURLs(forDocId: piece.id, in: book.url).map(\.lastPathComponent),
+                       [author.lastPathComponent], "no other actor's file")
+
+        let path = try XCTUnwrap(piece.path)
+        try Data("Written behind Maugham.\n".utf8).write(to: book.url.appendingPathComponent(path))
+        let relaunched = try await ProjectStore.load(from: book.url)
+        let ds = try await DocumentStore.open(url: book.url)
+        relaunched.documentStore = ds
+        ds.projectStore = relaunched
+        keepAlive.append(ds)
+        let doc = try await DocumentStore.loadManuscript(
+            path: path, url: book.url.appendingPathComponent(path), actor: .author, session: "relaunch", presenter: nil, through: ds)
+        XCTAssertEqual(doc.displayText.trimmingCharacters(in: .whitespacesAndNewlines),
+                       "\(Self.words(1))\n\n\(Self.words(3))",
+                       "the checked pages, in page order; page 2 is not checked")
+        await doc.close()
+    }
+
+    /// **The start-a-piece door refuses: nothing is made** — no row, no
+    /// file, no op log. Disable experiment: drop the `guard await
+    /// admits(store)` line from `placeAsNewPiece` and the piece is made:
+    /// `XCTAssertEqual failed: ("placed(MaughamCore.StructureItem(id: "doc-1fb73acd",
+    /// title: "Lisbon", …))") is not equal to ("refusedAndTold")`, and
+    /// `("["01-chapter-1.md", "02-lisbon.md"]") is not equal to ("["01-chapter-1.md"]")`.
+    func test_aRefusedDoorMakesNothing() async throws {
+        let book = try await book(.novel)
+        let before = book.store.manifest.structure
+        let files = try FileManager.default.contentsOfDirectory(
+            atPath: book.url.appendingPathComponent("manuscript").path).sorted()
+        let outcome = await NotebookPlacing.placeAsNewPiece(
+            notebookId: book.notebook.id, store: book.store, admits: { _ in false })
+        XCTAssertEqual(outcome, .refusedAndTold)
+        XCTAssertEqual(book.store.manifest.structure, before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(
+            atPath: book.url.appendingPathComponent("manuscript").path).sorted(), files)
+
+        // The production door, over a store with no door behind it, fails closed.
+        let doorless = try await ProjectStore.load(from: book.url)
+        let refused = await NotebookPlacing.placeAsNewPiece(notebookId: book.notebook.id, store: doorless)
+        XCTAssertEqual(refused, .refusedAndTold)
+        XCTAssertEqual(doorless.manifest.structure, before)
+    }
+
+    /// A Collection's is a new prose piece; a filed notebook's own title
+    /// gives the project's name for a new piece.
+    func test_aCollectionsPieceAndTheFilingsTitle() async throws {
+        let book = try await book(.collection, notebookTitle: "Notebook, 20 December 2026")
+        let outcome = await NotebookPlacing.placeAsNewPiece(
+            notebookId: book.notebook.id, store: book.store, admits: { _ in true })
+        guard case .placed(let piece) = outcome else { return XCTFail("placed: \(outcome)") }
+        XCTAssertEqual(piece.title, NotebookPlacing.untitledPiece)
+        XCTAssertEqual(piece.pieceKind, .loose)
+        XCTAssertEqual(piece.linkedResearchIds, [book.notebook.id])
+        XCTAssertFalse(OpLogStore.opLogFileURLs(forDocId: piece.id, in: book.url).isEmpty)
+    }
+
+    /// A screenplay has one document: no destination, and nothing made.
+    func test_aScreenplayTakesNoNewPiece() async throws {
+        let book = try await book(.screenplay)
+        XCTAssertNil(NotebookPlacing.newPieceTitle(book.store.manifest))
+        let before = book.store.manifest.structure
+        let outcome = await NotebookPlacing.placeAsNewPiece(
+            notebookId: book.notebook.id, store: book.store, admits: { _ in true })
+        XCTAssertEqual(outcome, .failed(NotebookPlacing.oneDocument))
+        XCTAssertEqual(book.store.manifest.structure, before)
+    }
+
+    /// Nothing checked: nothing placed, and said.
+    func test_nothingCheckedPlacesNothing() async throws {
+        let book = try await book(.novel)
+        var record = NotebookRecord.load(forNotebook: book.notebook.id, in: book.url)
+        for id in record.pages.keys { record.pages[id]?.confirmedHash = nil }
+        try NotebookRecord.write(record, forNotebook: book.notebook.id, in: book.url)
+        let before = book.store.manifest.structure
+        let outcome = await NotebookPlacing.placeAsNewPiece(
+            notebookId: book.notebook.id, store: book.store, admits: { _ in true })
+        XCTAssertEqual(outcome, .failed(NotebookPlacing.nothingChecked))
+        XCTAssertEqual(book.store.manifest.structure, before)
+    }
+
+    func test_theDestinationsTitlesAndTheSummary() async throws {
+        let novel = try await book(.novel)
+        XCTAssertEqual(NotebookPlacing.newPieceTitle(novel.store.manifest), "New Chapter")
+        XCTAssertEqual(NotebookPlacing.pieceTitle(notebookTitle: "Notebook, 1 May 2026",
+                                                  manifest: novel.store.manifest), "New Chapter")
+        XCTAssertEqual(NotebookPlacing.pieceTitle(notebookTitle: "  ", manifest: novel.store.manifest),
+                       "New Chapter")
+        let composed = await NotebookPlacing.composition(of: novel.notebook.id, store: novel.store)
+        let composition = try XCTUnwrap(composed)
+        XCTAssertEqual(NotebookPlacing.summary(composition),
+                       "Places Page 1 and Page 3. Page 2 isn\u{2019}t checked, so it is left out.")
+    }
+
+    /// At the Cursor goes back to the piece with the notebook beside it.
+    func test_atTheCursorReturnsToThePieceWithTheNotebookBeside() async throws {
+        let book = try await book(.novel)
+        let piece = try XCTUnwrap(book.store.manifest.structure.first)
+        let atTheDesk = WindowSubject(open: .research(book.notebook.id), faces: .research(book.notebook.id))
+        let next = NotebookPlacing.atTheCursor(piece: piece.id, notebook: book.notebook.id, current: atTheDesk,
+                                               structure: book.store.manifest.structure,
+                                               projectType: book.store.manifest.type)
+        XCTAssertEqual(next.open, .item(piece.id))
+        XCTAssertEqual(next.beside, .research(book.notebook.id))
+        XCTAssertEqual(NotebookPlacing.returnPiece(piece.id, in: book.store.manifest.structure)?.id, piece.id)
+        XCTAssertNil(NotebookPlacing.returnPiece("gone", in: book.store.manifest.structure))
+    }
+}

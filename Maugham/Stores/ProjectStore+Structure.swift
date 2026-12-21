@@ -8,10 +8,16 @@ extension ProjectStore {
 
     /// Add a new document or group beneath a parent (or at root if `parentId` is nil).
     /// Creates the file/folder on disk and saves the manifest atomically.
+    ///
+    /// `bytes` is a new document's first text (`addPieceHolding`), written
+    /// before the manifest names it, as Duplicate's copy is; empty for every
+    /// other creation. `linkedResearchIds` rides the same manifest save.
     public func addStructureItem(
         parentId: String?,
         title: String,
-        kind: StructureItemKind
+        kind: StructureItemKind,
+        holding bytes: Data = Data(),
+        linkedResearchIds: [String]? = nil
     ) async throws -> StructureItem {
         // 1. Resolve parent path for the new item
         let parentPath: String
@@ -50,7 +56,7 @@ extension ProjectStore {
         do {
             switch kind {
             case .document:
-                try Data().write(to: newURL, options: .withoutOverwriting) // a link already there (even a dangling one) refuses rather than being followed
+                try bytes.write(to: newURL, options: .withoutOverwriting) // a link already there (even a dangling one) refuses rather than being followed
             case .group:
                 try fm.createDirectory(at: newURL, withIntermediateDirectories: false)
             }
@@ -67,6 +73,7 @@ extension ProjectStore {
             type: kind.itemType,
             path: relativePath,
             children: kind.itemType == .group ? [] : nil,
+            linkedResearchIds: kind.itemType == .document ? linkedResearchIds : nil,
             startedBy: kind.itemType == .document ? Self.thisMacAsAStarter : nil)
 
         // 6. Mutate manifest: append to parent's children or to root structure
@@ -1014,6 +1021,43 @@ extension ProjectStore {
         await mintOpenings(of: copy)
         return copy
     }
+
+    /// **A new piece holding `text`** (handwritten pages plan 3, D7: a
+    /// notebook's checked pages placed as a new chapter or story), made by
+    /// Duplicate's route: the bytes are written first, the row records this
+    /// Mac as its starter, the manifest is saved, then `mintOpenings` loads it
+    /// once through `Document.load`, whose bootstrap puts the words in the op
+    /// log as the author's on this Mac. No manuscript writer is added
+    /// (tripwire 52): the load is the one door, as for a copy.
+    ///
+    /// A binder book's piece goes at the end of the manuscript; a Collection's
+    /// is a new prose piece. A project with one document (a screenplay) takes
+    /// none. Linked to `researchId` in the same manifest save. Asks no
+    /// posture: the caller asks `.startAPiece` first (`StartAPieceDoor`).
+    ///
+    /// The mint is best-effort, as a copy's is: if the load refuses, the
+    /// words are in the `.md`, the row names this Mac as starter, and the
+    /// piece's first open here mints them exactly as `mintOpenings` would.
+    public func addPieceHolding(_ text: String, title: String,
+                                linkedTo researchId: String?) async throws -> StructureItem {
+        let bytes = Data(text.utf8)
+        let links = researchId.map { [$0] }
+        let item: StructureItem
+        if manifest.type.holdsPieces {
+            item = try await addLoosePiece(title: title, format: .markdown,
+                                           holding: bytes, linkedResearchIds: links)
+        } else if !manifest.type.primaryFormat.isScreenplay {
+            item = try await addStructureItem(parentId: nil, title: title,
+                                              kind: .document(manifest.type.primaryFormat),
+                                              holding: bytes, linkedResearchIds: links)
+        } else {
+            throw ProjectStoreError.fileSystemError(Self.oneDocumentTakesNoNewPiece)
+        }
+        await mintOpenings(of: item)
+        return item
+    }
+
+    static let oneDocumentTakesNoNewPiece = "This project has one document, so it takes no new piece."
 
     /// **A creation that yields a piece WITH content mints its opening here,
     /// on the starter's Mac** (controller Ruling L (a), P3c plan 2 Task 4 fix
