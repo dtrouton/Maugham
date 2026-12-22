@@ -434,7 +434,7 @@ struct MarkdownInline {
                 if struck || literal(i - 1) == "~" || literal(i + 1) == "~" { escape(shown: false) }
             case "\\":
                 if needsEscapingBackslash(i, guards) { escape(shown: false) }
-            case "[" where last == "[",
+            case "[" where last == "[" || unit.link != nil, // bare in a link's words it would open the link itself
                  "(" where last == "]",
                  "!" where last == "<" && literal(i + 1) == "-" && literal(i + 2) == "-":
                 escape(shown: true)

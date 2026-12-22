@@ -244,6 +244,11 @@ final class ImportMarkdownWriterTests: XCTestCase {
         let bracketed = write(para(.body, run("a [b]", link: "https://example.com")))
         XCTAssertEqual(bracketed.text, "a [b]")
         XCTAssertEqual(bracketed.losses.count(.links), 1)
+        // An opening bracket alone would take the address for itself.
+        let half = write(para(.body, run("to [", .strikethrough, link: "https://example.com"), run(" pier")))
+        XCTAssertEqual(half.text, "[~~to \\[~~](https://example.com) pier")
+        XCTAssertEqual(publishReads(half).map(\.string), ["<link([Maugham.ProjectAST.Inline.strikethrough([Maugham.ProjectAST.Inline.text(\"to [\")])], address: Maugham.WebAddress(url: \"https://example.com\"))> pier"])
+        XCTAssertEqual(half.losses.count(.typedMarks), 1)
         let inTable = write(para(.table(rows: [[[run("map", link: "https://example.com")]]])))
         XCTAssertEqual(links(inTable.text), ["map→https://example.com"])
     }
