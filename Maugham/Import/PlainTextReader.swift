@@ -112,7 +112,7 @@ enum PlainTextReader {
     /// text. A byte order mark or validity says UTF-8 or UTF-16; past those, a
     /// file whose lines end in CR alone is an old Mac's and any other Windows'.
     static func decode(_ data: Data, losses: inout ImportLosses) throws -> String {
-        guard var (text, replaced) = string(data) else { throw ImportRefusal.notText }
+        guard case (var text, let replaced)? = string(data) else { throw ImportRefusal.notText }
         // Old files are padded, and DOS ended them with a control-Z.
         while text.unicodeScalars.last == "\0" || text.unicodeScalars.last == "\u{1A}" { text.unicodeScalars.removeLast() }
         text = text.replacingOccurrences(of: "\r\n", with: "\n")
