@@ -73,6 +73,7 @@ struct WrittenChange: Sendable, Equatable {
         let new = text.prefix(range.lowerBound) + with + text.dropFirst(range.upperBound)
         return new.contains("\n\n") || new.allSatisfy(\.isWhitespace)
     }
+    fileprivate var start: Int { if case .replace(let range, _, _) = effect { range.lowerBound } else { 0 } }
     fileprivate var end: Int { if case .replace(let range, _, _) = effect { range.upperBound } else { 0 } }
 
     func overlaps(_ other: WrittenChange) -> Bool {
@@ -272,6 +273,32 @@ struct TextPlacer {
             }
             placed = next
         }
+        /// Changes that stand apart in pairs may still not all together: each
+        /// paragraph's are made one after another, forwards and backwards, and
+        /// where that is not the text that accepts them all, they are one.
+        func joinedWhereTheyDiffer() {
+            let offered = placed.filter { !isAlone($0) }.flatMap { $0 }
+            let ids = offered.flatMap { [$0.change] + $0.joined }
+            let paragraphs = Dictionary(grouping: offered, by: \.paragraph).filter { $0.value.count > 1 }
+            guard !paragraphs.isEmpty else { return }
+            // Not charged: one writing and a splice or two for each change, which
+            // is within what placing them was already measured at.
+            var ignored = ImportLosses()
+            let all = make(Set(ids), &ignored).map(\.text)
+            for (paragraph, mine) in paragraphs.sorted(by: { ($0.key ?? -1) < ($1.key ?? -1) }) {
+                guard let n = paragraph.map({ $0 - base }), all.indices.contains(n) else { continue }
+                let inOrder = mine.sorted { $0.start < $1.start }
+                if Self.made(inOrder, after: old, base, of: old)?[n] == all[n],
+                   Self.made(inOrder.reversed(), after: old, base, of: old)?[n] == all[n] { continue }
+                let together = mine.flatMap { [$0.change] + $0.joined }
+                guard effects.spend(length), let found = effect(of: together) else { isPlaced = false; return }
+                func isJoined(_ group: [WrittenChange]) -> Bool { !isAlone(group) && group.contains { $0.paragraph == paragraph } }
+                let at = placed.firstIndex(where: isJoined) ?? placed.endIndex
+                placed.removeAll(where: isJoined)
+                if found.isEmpty { undone += together.count } else { placed.insert(found, at: at) }
+            }
+        }
+        if isPlaced { joinedWhereTheyDiffer() }
         if isPlaced {
             out.changes += placed.joined()
             if undone > 0 { out.losses.add(.changes, count: undone) }

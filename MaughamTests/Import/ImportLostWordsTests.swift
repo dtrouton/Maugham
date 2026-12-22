@@ -93,6 +93,17 @@ final class ImportLostWordsTests: XCTestCase {
         XCTAssertEqual(words(told, .missing), 2)
     }
 
+    /// Counted, never timed: the file is answered for once, however many
+    /// braces too many it has, and only a few of them are borne.
+    func test_rtfBracesTooManyAreAnsweredForOnceAndOnlyAFewBorne() {
+        for body in [String(repeating: "}", count: 1_000_000), String(repeating: "}\\par ", count: 150_000) + "}"] {
+            let data = Data((#"{\rtf1 one\par"# + body).utf8)
+            let source = RTFSource(data)
+            XCTAssertLessThanOrEqual(source.lookedAhead, 3 * data.count)
+            XCTAssertLessThan(source.cleaned.count, 200)
+        }
+    }
+
     func test_rtfListLabelsWithNoListTableAreKept() throws {
         let document = try rtf(#"{\listtext\tab a.\tab}one\par{\listtext\tab b.\tab}two\par{\pntext\f0 3.\tab}{\*\pn\pnlvlbody}three\par}"#)
         XCTAssertEqual(texts(document), ["one", "two", "three"])
@@ -149,6 +160,21 @@ final class ImportLostWordsTests: XCTestCase {
         XCTAssertEqual(texts(try W(W.p(W.r("Before.")) + cap).read()), ["Before.", "T"])
     }
 
+    func test_dropCapsInARowAreNotGatheredIntoOne() throws {
+        let cap = "<w:framePr w:dropCap=\"drop\"/>"
+        let document = try W(W.p(W.r("A"), cap) + W.p(W.r("B"), cap) + W.p(W.r("C"), cap) + W.p(W.r("at."))).read()
+        XCTAssertEqual(texts(document), ["A", "B", "Cat."])
+    }
+
+    func test_wordsGoneOnceAreCountedOnce() throws {
+        let inner = W.ins(W.r("twice "), by: "Cy")
+        let struck = "<w:del w:id=\"1\" w:author=\"Ben\">\(inner)</w:del>"
+        let document = try W(W.p(W.r("A ") + W.ins(struck) + W.r("day."))).read()
+        XCTAssertEqual(texts(document), ["A day."])
+        XCTAssertEqual(words(document, .changes), 1)
+        XCTAssertEqual(document.changes, [])
+    }
+
     func test_privateUseCharactersTypedIntoWordAreCounted() throws {
         let document = try W(W.p(W.r("a \u{F0B7}b\u{E000} c"))).read()
         XCTAssertEqual(texts(document), ["a b c"])
@@ -203,5 +229,47 @@ final class ImportLostWordsTests: XCTestCase {
         XCTAssertEqual(over.changes, [])
         XCTAssertEqual(over.losses.count(.changes), most + 1)
         XCTAssertEqual(MarkdownWriter.changeWork(paragraph(most + 1)), 0)
+    }
+
+    // MARK: - Changes all together
+
+    /// Two that stand apart as a pair, or in one order, may not once every one
+    /// of a paragraph's is made: each pair of these came out right.
+    func test_allAParagraphsChangesMadeInEitherOrderGiveTheChangedText() {
+        let italic = EmphasisTraits.italic
+        let runs = [
+            ImportedRun(text: "a ", traits: [.bold, .italic], revision: .inserted(change: "a")),
+            ImportedRun(text: ". . "),
+            ImportedRun(text: "s a ", traits: italic, revision: .deleted(change: "b")),
+            ImportedRun(text: ". . "),
+            ImportedRun(text: ". bell a ", traits: italic, revision: .inserted(change: "c")),
+        ]
+        var source = ImportedDocument(paragraphs: [ImportedParagraph(runs: runs)])
+        source.changes = ["a", "b", "c"].map { ImportedChange(id: $0, author: "A", date: nil) }
+        func text(accepting made: Set<String>) -> [String] {
+            MarkdownWriter.write(ImportedDocument(paragraphs: [ImportedParagraph(runs: runs.compactMap { run in
+                var run = run
+                switch run.revision {
+                case .inserted(let id): if made.contains(id) { run.revision = nil }
+                case .deleted(let id): if made.contains(id) { return nil }
+                case nil: break
+                }
+                return run
+            })])).paragraphs
+        }
+        let written = MarkdownWriter.write(source)
+        for order in [written.changes, written.changes.reversed()] {
+            var now = written.paragraphs[0]
+            var made: Set<String> = []
+            for change in order {
+                guard case .replace(let range, let with, let isWhole) = change.effect,
+                      case .applied(let next) = SuggestionSplice.attempt(
+                          suggestion: with, span: isWhole ? nil : written.anchor(range, in: 0), to: now)
+                else { return XCTFail("\(change) is refused in \(now)") }
+                now = next
+                made.formUnion([change.change] + change.joined)
+                XCTAssertEqual([now], text(accepting: made), "after \(change.change)")
+            }
+        }
     }
 }
