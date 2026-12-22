@@ -396,11 +396,22 @@ public final class Document {
     /// section asks it in `body`). Its inputs are the mirror (cleared with
     /// `restoreStandingMemo`, below), and the page's order and `liveHomes`
     /// (the memo's key: a join or split typed and not yet saved changes
-    /// them). Ignored by observation: it is filled from inside a `body`.
+    /// them), and `watch`, the words an answer turns on where an accept split
+    /// or emptied its paragraph (never the page's: a copy of `paragraphs`
+    /// held here would be copied whole by the next keystroke). Ignored by
+    /// observation: it is filled from inside a `body`.
     @ObservationIgnored internal var revertRefusalsMemo:
-        (sequence: [String], homes: ParagraphHomes, answer: [String: SuggestionSplice.Reshaped])?
+        (sequence: [String], homes: ParagraphHomes, watch: RevertWatch?,
+         refused: [String: SuggestionSplice.Reshaped], bringsBack: Set<String>)?
 
-    /// Test-observable: how many times `revertRefusals` walked the log
+    /// The log's half of those answers, kept until the log changes: a Return
+    /// changes the page's order and re-reads the page alone.
+    @ObservationIgnored internal var revertLog: RevertLog?
+
+    /// Test-observable: the lines and paragraphs those answers read.
+    @ObservationIgnored internal var revertWorkForTesting = 0
+
+    /// Test-observable: how many times `revertRefusals` walked the page
     /// rather than answering from its memo.
     @ObservationIgnored internal var revertRefusalsWalksForTesting = 0
 
@@ -414,6 +425,7 @@ public final class Document {
         restoreStandingMemo.removeAll()
         maughamNotesMemo = nil
         revertRefusalsMemo = nil
+        revertLog = nil
     }
 
     /// The ONE mirror-append (RULING-36: the timeline is the writer's own,
@@ -876,7 +888,8 @@ public final class Document {
     /// Census: `TripwireGrepTests.test_joinAndSplitRecordsAreBuiltInOneFunction`.
     internal nonisolated static func recordedLine(
         _ op: Op, removed: [Op.Removal], created: [String], restored: [String] = [],
-        splits pending: [String: String], guessed pendingGuesses: Set<String> = [], arrangedFrom base: [String]
+        splits pending: [String: String], guessed pendingGuesses: Set<String> = [], arrangedFrom base: [String],
+        homes: ParagraphHomes, lastOrder: (String) -> [String]?
     ) -> Op {
         let made = Set(created)
         let page = op.sequence.map(Set.init)
@@ -896,10 +909,36 @@ public final class Document {
         // The order the line rearranged (D5), on every line that carries
         // one. A line bringing back a paragraph its base lacks is compared by
         // the fold against the base with the return in it (review I1), so
-        // the base is written as it stood. Census:
+        // the base is written as it stood, except beside a paragraph new
+        // since (`returnsBesideANewOne`). Census:
         // `test_arrangedFromIsWrittenInOneFunction`.
+        let arranges = op.sequence.map { order in
+            Document.returnsBesideANewOne(
+                Set(op.restored ?? []).union(restored), on: order, base: base, homes: homes, lastOrder: lastOrder)
+        } ?? true
         return op.markedStepTwo(removed: removed, created: created, restored: restored, splits: splits,
-                                guessed: guessed, arrangedFrom: op.sequence == nil ? [] : base)
+                                guessed: guessed, arrangedFrom: arranges ? [] : base)
+    }
+
+    /// **Whether `order` brings a paragraph back beside one it has not stood
+    /// with**: one of `restored`, not in `base`, next to a paragraph the last
+    /// order that held it (`lastOrder`) did not hold. The fold would put it
+    /// back in its old place, and the new one, hung on what stood there
+    /// without it, on the wrong side of it at the next open. Such a line says
+    /// no base, so its order arranges, over a move another device made and
+    /// this one has not seen. Any other return keeps its base, and that move.
+    /// `lastOrder` is asked only of a paragraph that returns.
+    internal nonisolated static func returnsBesideANewOne(
+        _ restored: Set<String>, on order: [String], base: [String], homes: ParagraphHomes,
+        lastOrder: (String) -> [String]?
+    ) -> Bool {
+        guard !restored.isEmpty else { return false }
+        let returning = Set(restored.map(homes.original)).subtracting(base.map(homes.original))
+        return order.indices.contains { i in
+            guard returning.contains(homes.original(of: order[i])), let last = lastOrder(order[i]) else { return false }
+            let stoodWith = Set(last.map(homes.original))
+            return [i - 1, i + 1].contains { order.indices.contains($0) && !stoodWith.contains(homes.original(of: order[$0])) }
+        }
     }
 
     /// **What a line carries when the writer takes out one of two paragraphs
@@ -1380,9 +1419,14 @@ public final class Document {
         /// refused by them.
         case restoreLostWords, restoreLostWordsText, redoRestoreLostWordsText
         /// A suggestion's revert (accept's ⌘Z, a Revert's ⇧⌘Z) whose paragraph
-        /// was joined, split or guessed away since the accept (#173 R3): said
-        /// in Core's words, `SuggestionSplice.revertRefusedSentence`.
-        case revertJoined, revertSplit, revertGuessed
+        /// was joined, split or guessed away since the accept (#173 R3), or
+        /// whose own paragraphs were changed: said in Core's words,
+        /// `SuggestionSplice.revertRefusedSentence`; or left the text
+        /// (`revertGoneSentence`).
+        case revertJoined, revertSplit, revertGuessed, revertChanged, revertGone
+        /// A suggestion's undo or redo over a paragraph that has changed
+        /// since (another device's words among them): nothing is written.
+        case suggestionMoved
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -1455,8 +1499,12 @@ public final class Document {
                 "Couldn't undo Restore in \(count) paragraphs — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore in \(count) paragraphs — this Mac can't change this text right now."
-            case .revertJoined, .revertSplit, .revertGuessed:
+            case .revertJoined, .revertSplit, .revertGuessed, .revertChanged:
                 SuggestionSplice.revertRefusedSentence(reshaped, count: count)
+            case .revertGone:
+                SuggestionSplice.revertGoneSentence(count: count)
+            case .suggestionMoved:
+                "\(count) suggestions were left as they were — their paragraphs have changed since."
             }
         }
 
@@ -1465,6 +1513,7 @@ public final class Document {
             switch self {
             case .revertSplit: .split
             case .revertGuessed: .guessed
+            case .revertChanged: .changed
             default: .joined
             }
         }
@@ -1535,8 +1584,12 @@ public final class Document {
                 "Couldn't undo Restore — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore — this Mac can't change this text right now."
-            case .revertJoined, .revertSplit, .revertGuessed:
+            case .revertJoined, .revertSplit, .revertGuessed, .revertChanged:
                 SuggestionSplice.revertRefusedSentence(reshaped)
+            case .revertGone:
+                SuggestionSplice.revertGoneSentence()
+            case .suggestionMoved:
+                "The suggestion was left as it was — its paragraph has changed since."
             }
         }
     }
@@ -2853,7 +2906,7 @@ public final class Document {
     /// sweep, so a sweep flagged by another restore inside that await is
     /// cleared unrun — an open note left over a removed paragraph, no words
     /// lost.
-    private var nothingUnwritten: Bool {
+    internal var nothingUnwritten: Bool {
         pending.isEmpty() && !_orderingChangedSinceLoad && !aReturnIsUnwritten
     }
 
@@ -3023,7 +3076,8 @@ public final class Document {
                     leavingOut: order ?? sequence, changes: carried, opId: opId, joins: joinMarks,
                     guesses: guessMarks.removed),
                 created: mints(in: carried),
-                restored: restored, splits: splitMarks, guessed: guessMarks.guessed, arrangedFrom: arrangedFrom)
+                restored: restored, splits: splitMarks, guessed: guessMarks.guessed, arrangedFrom: arrangedFrom,
+                homes: liveHomes, lastOrder: { self.logForReverts().lastOrder(holding: $0, homes: self.liveHomes) })
             try await opStore.append(line)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil

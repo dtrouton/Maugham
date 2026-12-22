@@ -495,6 +495,130 @@ final class PhoneToldAcceptTests: XCTestCase {
         XCTAssertNil(restore.orderRule)
     }
 
+    // MARK: - An accept that split or emptied its paragraph
+
+    /// "One." / "Two." / "Three.", a suggestion of `next` on "Two." accepted
+    /// on the Mac, and the Mac's next burst: the pieces paragraphs of their
+    /// own, or the emptied one gone.
+    private func reshapedByAccept(_ next: String, burst: Op) -> [Op] {
+        [mac("01B000000000000000000000A1", .bootstrap, at: 1,
+             [("pppp", nil, "One."), ("qqqq", nil, "Two."), ("rrrr", nil, "Three.")],
+             seq: ["pppp", "qqqq", "rrrr"], created: ["pppp", "qqqq", "rrrr"]),
+         Op(opId: suggestionId, docId: docId, at: Date(timeIntervalSince1970: 2),
+            device: book.root.author.deviceId, session: "s", kind: .claudeSuggestion,
+            changes: [.init(paragraphId: "qqqq", prior: "Two.", next: next)],
+            provenance: .init(sessionId: "s", annotationBody: "b")),
+         Op(opId: "01B000000000000000000000A3", docId: docId, at: Date(timeIntervalSince1970: 3),
+            device: book.root.author.deviceId, session: "s", kind: .claudeAccept,
+            changes: [.init(paragraphId: "qqqq", prior: "Two.", next: next)],
+            provenance: .init(sessionId: "s", sourceAnnotationId: suggestionId), orderRule: Op.currentOrderRule),
+         burst]
+    }
+
+    private func splitBurst(second: String = "Two C.") -> Op {
+        mac("01B000000000000000000000A4", .typingBurst, at: 4,
+            [("qqqq", "Two B.\n\nTwo C.", "Two B."), ("ssss", nil, second)],
+            seq: ["pppp", "qqqq", "ssss", "rrrr"], created: ["ssss"])
+    }
+
+    private var emptiedBurst: Op {
+        Op(opId: "01B000000000000000000000A4", docId: docId, at: Date(timeIntervalSince1970: 4),
+           device: book.root.author.deviceId, session: "s", kind: .typingBurst, changes: [],
+           sequence: ["pppp", "rrrr"],
+           removed: [Op.Removal(paragraphId: "qqqq", witness: "01B000000000000000000000A3")],
+           orderRule: Op.currentOrderRule)
+    }
+
+    private func reopenAndRevert(asksFirst: Bool = false) async throws -> Op {
+        let read = try await book.phoneRead(as: book.denverPhone)
+        let annotation = try XCTUnwrap(
+            AnnotationLoading.read(read, docId: docId).annotations.first { $0.id == suggestionId })
+        XCTAssertEqual(annotation.status, .accepted, "premise")
+        XCTAssertEqual(AnnotationWriter.acceptedTextDrifted(annotationId: suggestionId, in: read), asksFirst, "the drift confirm")
+        return try await writer().revert(annotation, verifyingAgainst: read)
+    }
+
+    func test_reopenAndRevertPutsBackWhatStoodBeforeASplitOrEmptyingAccept() async throws {
+        for (next, burst) in [("Two B.\n\nTwo C.", splitBurst()), ("", emptiedBurst)] {
+            book.remove()
+            book = try PhoneNarrowedBook()
+            try book.writeRegister()
+            try book.writeFile(by: book.root.author, ops: reshapedByAccept(next, burst: burst))
+            _ = try await reopenAndRevert()
+            let ops = try await macOps()
+            XCTAssertEqual(page(ops), ["One.", "Two.", "Three."], "the Mac's page, suggested \(next)")
+            let notes = try await macNotes()
+            XCTAssertEqual(notes, [], "nothing lost, so nothing told")
+            let after = try await book.phoneRead(as: book.denverPhone)
+            XCTAssertEqual(
+                AnnotationLoading.read(after, docId: docId).annotations.first { $0.id == suggestionId }?.status, .open)
+        }
+    }
+
+    func test_reopenAndRevertOfAChangedPieceIsRefusedAndTold() async throws {
+        try book.writeFile(by: book.root.author,
+                           ops: reshapedByAccept("Two B.\n\nTwo C.", burst: splitBurst(second: "Two C more.")))
+        let before = try await macOps().count
+        do {
+            _ = try await reopenAndRevert()
+            XCTFail("refused")
+        } catch let error as AnnotationWriter.WriteError {
+            XCTAssertEqual(error.localizedDescription,
+                           "This change can't be reverted because the paragraphs it made have been changed since.")
+        }
+        let after = try await macOps().count
+        XCTAssertEqual(after, before, "nothing appended")
+    }
+
+    /// The writer retyped the emptied paragraph in its place on the Mac: the
+    /// phone reopens the note and writes no words, as the Mac does.
+    func test_reopenAndRevertOverWordsPutBackByHandWritesNone() async throws {
+        let burst = Op(
+            opId: "01B000000000000000000000A4", docId: docId, at: Date(timeIntervalSince1970: 4),
+            device: book.root.author.deviceId, session: "s", kind: .typingBurst,
+            changes: [.init(paragraphId: "ssss", prior: nil, next: "Two.")], sequence: ["pppp", "ssss", "rrrr"],
+            removed: [Op.Removal(paragraphId: "qqqq", witness: "01B000000000000000000000A3")],
+            orderRule: Op.currentOrderRule, created: ["ssss"])
+        try book.writeFile(by: book.root.author, ops: reshapedByAccept("", burst: burst))
+        let line = try await reopenAndRevert(asksFirst: true)
+        XCTAssertTrue(line.changes.isEmpty && line.sequence == nil)
+        let ops = try await macOps()
+        XCTAssertEqual(page(ops), ["One.", "Two.", "Three."])
+    }
+
+    /// A new paragraph typed on the Mac where the emptied one stood: the
+    /// Mac reads the phone's Revert in the order the phone gave it.
+    func test_reopenAndRevertBesideANewParagraphKeepsItsPlace() async throws {
+        let burst = Op(
+            opId: "01B000000000000000000000A4", docId: docId, at: Date(timeIntervalSince1970: 4),
+            device: book.root.author.deviceId, session: "s", kind: .typingBurst,
+            changes: [.init(paragraphId: "ssss", prior: nil, next: "Mine.")], sequence: ["pppp", "ssss", "rrrr"],
+            removed: [Op.Removal(paragraphId: "qqqq", witness: "01B000000000000000000000A3")],
+            orderRule: Op.currentOrderRule, created: ["ssss"], arrangedFrom: ["pppp", "qqqq", "rrrr"])
+        try book.writeFile(by: book.root.author, ops: reshapedByAccept("", burst: burst))
+        let line = try await reopenAndRevert()
+        XCTAssertEqual(line.sequence, ["pppp", "qqqq", "ssss", "rrrr"])
+        let ops = try await macOps()
+        XCTAssertEqual(page(ops), ["One.", "Two.", "Mine.", "Three."])
+    }
+
+    /// A book below 11 takes no marked line, and this revert is one: refused.
+    func test_inABookAtTenTheReshapedRevertIsRefused() async throws {
+        for (next, burst, sentence) in [
+            ("Two B.\n\nTwo C.", splitBurst(), SuggestionSplice.revertRefusedSentence(.split)),
+            ("", emptiedBurst, SuggestionSplice.revertGoneSentence()),
+        ] {
+            try book.writeFile(by: book.root.author, ops: reshapedByAccept(next, burst: burst))
+            try book.setSchemaVersion(10)
+            do {
+                _ = try await reopenAndRevert()
+                XCTFail("refused")
+            } catch let error as AnnotationWriter.WriteError {
+                XCTAssertEqual(error.localizedDescription, sentence)
+            }
+        }
+    }
+
     // MARK: - A log with no step-2 line (Review Focus 3)
 
     /// The lines of a book only older builds have written: no order rule

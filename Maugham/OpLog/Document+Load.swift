@@ -770,6 +770,8 @@ extension Document {
         // `taken` where the file's order rearranges it, else the order the
         // log derives (review I2).
         var arrangedBase = derivedSequenceBeforeRecovery
+        // Asked only where the recovery brings a paragraph back.
+        lazy var logAtRecovery = RevertLog(ops: ops)
         // A closure, not a nested `func`: the writability census reads each
         // `func` as its own writer (`ReadOnlyRecoveryTests`).
         let stepTwo: (Op, [String: String]) -> Op = { op, held in
@@ -780,7 +782,8 @@ extension Document {
             }
             guard let order = op.sequence else {
                 return Document.recordedLine(op, removed: [], created: created, splits: pendingSplits,
-                                             guessed: pendingGuesses.guessed, arrangedFrom: [])
+                                             guessed: pendingGuesses.guessed, arrangedFrom: [],
+                                             homes: derivedBeforeRecovery.homes, lastOrder: { _ in nil })
             }
             // Through the one removal door (final review F1, C1): a copy id
             // in the pending order or changes means its original, so a root
@@ -796,7 +799,10 @@ extension Document {
                 exact: Set(derivedBeforeRecovery.unmatchedCopies.map(\.paragraphId)), joins: pendingJoins,
                 guesses: pendingGuesses.removed)
             return Document.recordedLine(op, removed: removed, created: created, splits: pendingSplits,
-                                         guessed: pendingGuesses.guessed, arrangedFrom: arrangedBase)
+                                         guessed: pendingGuesses.guessed, arrangedFrom: arrangedBase,
+                                         homes: derivedBeforeRecovery.homes, lastOrder: {
+                logAtRecovery.lastOrder(holding: $0, homes: derivedBeforeRecovery.homes)
+            })
         }
 
         // Issue 2b — basis-aware staleness. The pending file's `sequence` was

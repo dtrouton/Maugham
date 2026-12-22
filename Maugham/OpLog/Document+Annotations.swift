@@ -26,18 +26,22 @@ public enum AnnotationAcceptError: Error, Equatable {
     case paragraphChangedDuringThePress
 }
 
-/// Thrown by `Document.revertAcceptedAnnotation` when the accepted paragraph
-/// was joined into another, split, or guessed away since the accept
-/// (`SuggestionSplice.RevertTarget.reshaped`, #173 R3): the paragraph holding
-/// its words holds other words too, so nothing is written. The pane says it
-/// (`ResolveNoteVerbs.revert`), a ⌘Z or ⇧⌘Z declines with it
-/// (`refusingLoudly`); never swallowed.
+/// Thrown by `Document.revertAcceptedAnnotation` when it writes nothing over
+/// an accepted suggestion: the pane says it (`ResolveNoteVerbs.revert`), a ⌘Z
+/// or ⇧⌘Z declines with it (`refusingLoudly`); never swallowed.
 public enum AnnotationRevertError: Error, Equatable, LocalizedError {
+    /// The accepted paragraph was joined into another, split, or guessed
+    /// away since the accept, or the paragraphs the accept made were changed
+    /// (`SuggestionSplice.RevertTarget.reshaped`, #173 R3): the writer's own
+    /// words would leave the page with the revert.
     case paragraphReshaped(SuggestionSplice.Reshaped)
+    /// The accepted paragraph has left the text (`RevertTarget.gone`).
+    case paragraphGone
 
     public var errorDescription: String? {
         switch self {
         case .paragraphReshaped(let why): return SuggestionSplice.revertRefusedSentence(why)
+        case .paragraphGone: return SuggestionSplice.revertGoneSentence()
         }
     }
 
@@ -47,6 +51,8 @@ public enum AnnotationRevertError: Error, Equatable, LocalizedError {
         case .paragraphReshaped(.joined): return .revertJoined
         case .paragraphReshaped(.split): return .revertSplit
         case .paragraphReshaped(.guessed): return .revertGuessed
+        case .paragraphReshaped(.changed): return .revertChanged
+        case .paragraphGone: return .revertGone
         }
     }
 }
@@ -760,7 +766,7 @@ extension Document {
                         d2._lastUndoWorkTask = Task.detached { [weak d2] in
                             guard let d2 else { return }
                             await d2.refusingLoudly {
-                                try await d2.acceptAnnotation(
+                                try await d2.reaccept(
                                     id: id, userResponse: userResponse, undoManager: um,
                                     mayWrite: mayWrite)
                             }
@@ -769,6 +775,11 @@ extension Document {
                     doc._lastUndoWorkTask = Task.detached { [weak doc] in
                         guard let doc else { return }
                         await doc.refusingLoudly {
+                            // ⌘Z has no confirm to show, so where the pane's
+                            // Revert would ask, it writes nothing and says so.
+                            if doc.acceptedTextDrifted(annotationId: id) {
+                                throw AnnotationAcceptError.suggestionChangedSinceApplied
+                            }
                             try await doc.revertAcceptedAnnotation(
                                 id: id, undoManager: nil, mayWrite: mayWrite)
                         }
@@ -846,9 +857,38 @@ extension Document {
         announceAnnotationsChanged()
     }
 
+    /// **Accept again, from ⌘Z of a Revert or ⇧⌘Z of an accept**. A
+    /// whole-paragraph suggestion replaces what stands, so it is written only
+    /// over the words its last accept replaced: over newer ones it is
+    /// refused, and `refusingLoudly` says so.
+    private func reaccept(
+        id: String, userResponse: String?, undoManager: UndoManager?, mayWrite: (@MainActor () -> Bool)?
+    ) async throws {
+        // Still accepted: the ⌘Z this would do again was refused, so its
+        // words are on the page, or were changed there and are the writer's.
+        if annotations(filter: AnnotationFilter(statuses: nil)).first(where: { $0.id == id })?.status == .accepted {
+            try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
+            guard let accept = SuggestionSplice.newestAppliedAccept(annotationId: id, in: _opLogMirror) else { return }
+            switch SuggestionSplice.revertTarget(
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: liveHomes, ops: _opLogMirror) {
+            case .paragraphs: return
+            case .paragraph where !acceptedTextDrifted(annotationId: id): return
+            case .paragraph, .gone, .reshaped: throw AnnotationAcceptError.suggestionChangedSinceApplied
+            }
+        }
+        if let creation = _opLogMirror.first(where: { $0.opId == id }),
+           SuggestionSplice.spanAnchor(from: creation.provenance) == nil,
+           let change = SuggestionSplice.newestAppliedAccept(annotationId: id, in: _opLogMirror)?.changes.first,
+           let now = paragraphs[change.paragraphId],
+           !SuggestionSplice.readsAs(now, change.prior ?? ""), !SuggestionSplice.readsAs(now, change.next) {
+            throw AnnotationAcceptError.suggestionChangedSinceApplied
+        }
+        try await acceptAnnotation(id: id, userResponse: userResponse, undoManager: undoManager, mayWrite: mayWrite)
+    }
+
     /// True iff the paragraph's live text has DRIFTED since this annotation's
-    /// accept — i.e. it no longer matches the latest changes-carrying
-    /// `claudeAccept` op's `next` (whitespace-exact, same as the data). The
+    /// accept — i.e. it no longer reads as the latest changes-carrying
+    /// `claudeAccept` op's `next` (`SuggestionSplice.readsAs`). The
     /// Annotations pane gates its Revert button behind a confirm when true:
     /// `revertAcceptedAnnotation` restores the PRE-accept text over whatever
     /// the paragraph now holds, so a drifted revert clobbers the intervening
@@ -864,25 +904,61 @@ extension Document {
             paragraphs: paragraphs, homes: liveHomes)
     }
 
+    /// Whether a Revert would reopen the note and write no words
+    /// (`SuggestionSplice.revertLeavesTheWords`): what its confirm says.
+    public func revertLeavesTheWords(annotationId: String) -> Bool {
+        SuggestionSplice.revertLeavesTheWords(
+            annotationId: annotationId, ops: _opLogMirror, sequence: sequence,
+            paragraphs: paragraphs, homes: liveHomes)
+    }
+
     /// **Which accepted suggestions' Revert would be refused**, and why: each
     /// note's newest applied accept whose target is reshaped
     /// (`SuggestionSplice.revertTarget`). One walk of the log, for a list of
     /// rows, and none while nothing it reads has changed (tripwire 4; review
-    /// M5a: `revertRefusalsMemo`, cleared with every mirror write, keyed on
-    /// the page's order and `liveHomes`); the press asks the same answer.
-    public func revertRefusals() -> [String: SuggestionSplice.Reshaped] {
+    /// M5a: `revertRefusalsMemo`, keyed on the page's order, `liveHomes` and
+    /// the few words an answer turns on, `RevertWatch`; `revertLog` is the
+    /// log's half, kept until the log changes); the press asks the same
+    /// answer.
+    public func revertRefusals() -> [String: SuggestionSplice.Reshaped] { revertStandings().refused }
+
+    /// **Which accepted suggestions' Revert is offered though their paragraph
+    /// is off the page**: it brings the paragraph back, or the writer has put
+    /// the words back by hand and the note alone reopens.
+    /// `revertRefusals`' walk and memo.
+    public func revertsBringingBack() -> Set<String> { revertStandings().bringsBack }
+
+    /// `revertLog`, made where the log has changed since.
+    internal func logForReverts() -> RevertLog {
+        let log = revertLog ?? RevertLog(ops: _opLogMirror)
+        revertLog = log
+        return log
+    }
+
+    private func revertStandings() -> (refused: [String: SuggestionSplice.Reshaped], bringsBack: Set<String>) {
         let homes = liveHomes
-        if let memo = revertRefusalsMemo, memo.sequence == sequence, memo.homes == homes { return memo.answer }
+        if let memo = revertRefusalsMemo, memo.sequence == sequence, memo.homes == homes,
+           revertRefusalsMemo?.watch?.holds(over: paragraphs, read: &revertWorkForTesting) ?? true {
+            return (memo.refused, memo.bringsBack)
+        }
         revertRefusalsWalksForTesting += 1
+        let before = revertLog?.work ?? 0
+        let log = logForReverts()
+        let page = RevertPage(log: log, sequence: sequence, paragraphs: paragraphs, homes: homes)
+        defer { revertWorkForTesting += page.work + log.work - before }
         var refused: [String: SuggestionSplice.Reshaped] = [:]
-        for (id, accept) in SuggestionSplice.newestAppliedAccepts(in: _opLogMirror) {
-            if case .reshaped(let why) = SuggestionSplice.revertTarget(
-                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes) {
-                refused[id] = why
+        var bringsBack: Set<String> = []
+        for (id, accept) in log.accepts {
+            switch page.target(of: accept) {
+            case .reshaped(let why): refused[id] = why
+            case .paragraphs(let rewrite) where rewrite.returns: bringsBack.insert(id)
+            case .paragraph(let at, _) where homes.home(of: at) != homes.home(of: accept.changes[0].paragraphId):
+                bringsBack.insert(id)
+            case .paragraphs, .paragraph, .gone: break
             }
         }
-        revertRefusalsMemo = (sequence, homes, refused)
-        return refused
+        revertRefusalsMemo = (sequence, homes, page.watch(), refused, bringsBack)
+        return (refused, bringsBack)
     }
 
     /// Inverse of an accepted suggestion — the ⌘Z path. Appends a
@@ -891,8 +967,13 @@ extension Document {
     /// (AnnotationDeriver). Append-only: the accept op is never touched.
     ///
     /// Loud no-op (log, no throw) when the annotation isn't currently
-    /// `.accepted` or its paragraph no longer exists — an undo action can
-    /// outlive the state it captured (e.g. a rewind in between); never crash.
+    /// `.accepted` — an undo action can outlive the state it captured (e.g. a
+    /// rewind in between); never crash. A paragraph that no longer exists is
+    /// refused and told (`AnnotationRevertError.paragraphGone`).
+    ///
+    /// Where the accept split its paragraph or emptied it, the one line also
+    /// takes the suggestion's other paragraphs out, or brings the emptied one
+    /// back (`SuggestionSplice.RevertRewrite`).
     ///
     /// `undoManager` semantics mirror `acceptAnnotation`'s: a DIRECT revert
     /// (Annotations-pane "Revert" button) passes the window's manager and gets
@@ -915,8 +996,13 @@ extension Document {
         //
         // Before every guard below, and refused if a merge the save waited
         // for changed the paragraph, exactly as in accept (review C1).
+        // **Everything unwritten, not the buffer alone** (review C1): a
+        // paragraph just deleted or moved is in no pending entry, and a
+        // Revert that carries the page's order would write it into the log
+        // with no removal, so the deletion would never be written and the
+        // paragraph would come back at the next open.
         let seen = paragraphs
-        if !pending.isEmpty() { try await flushBurstNow() }
+        if !nothingUnwritten { try await flushBurstNow() }
         try requireDispositionPermitted(.claudeAcceptRevert)
         guard let creation = _opLogMirror.first(where: { $0.opId == id }),
               AnnotationKind.fromOpKind(creation.kind) == .suggestedChange else {
@@ -951,27 +1037,34 @@ extension Document {
         // Where the revert writes: Core's one answer, the phone's too
         // (#173 R3). The paragraph holding the accept's words, home-resolved;
         // refused and told where it was joined, split or guessed away since
-        // (it holds other words too); a silent no-op where it was deleted
-        // (M5-AN-030: the row draws Revert disabled, RULING-35).
+        // (it holds other words too) and where it was deleted (M5-AN-030:
+        // the row draws Revert disabled, RULING-35).
         let pid: String
         let currentText: String
+        var rewrite: SuggestionSplice.RevertRewrite?
         switch SuggestionSplice.revertTarget(
-            of: acceptOp, sequence: sequence, paragraphs: paragraphs, homes: liveHomes) {
+            of: acceptOp, sequence: sequence, paragraphs: paragraphs, homes: liveHomes, ops: _opLogMirror) {
         case .gone:
-            documentLog.error("revertAcceptedAnnotation: paragraph \(acceptChange.paragraphId, privacy: .public) no longer exists — ignoring")
-            return
+            throw AnnotationRevertError.paragraphGone
         case .reshaped(let why):
             throw AnnotationRevertError.paragraphReshaped(why)
         case .paragraph(let id, let text):
             pid = id
             currentText = text
+        case .paragraphs(let whole):
+            pid = whole.paragraphId
+            currentText = whole.prior
+            rewrite = whole
+            // An edit made while the save was ending is in no line yet, and
+            // this one carries the page's order.
+            guard nothingUnwritten else { throw AnnotationAcceptError.paragraphChangedDuringThePress }
         }
         let restored = acceptChange.prior ?? ""
         // The live text already reads as the text Revert would restore (the
         // writer typed the original back, then chose "Revert anyway"): there
         // is nothing to write, so the revert is status-only — no line ever
         // records a before-text equal to its after-text (R-B).
-        if currentText == restored {
+        if rewrite == nil, currentText == restored {
             try await revertStatusOnly(id: id, undoManager: undoManager, mayWrite: mayWrite)
             return
         }
@@ -979,11 +1072,16 @@ extension Document {
         // asked here too (#79) — the pane's Revert press, and accept's ⌘Z.
         // The status-only arms above move no words and do not ask it.
         try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAcceptRevert)
-        try Self.refuseIfChangedDuringThePress(seen: seen[pid], now: currentText)
+        // A paragraph the revert brings back was not on the screen to change;
+        // a piece changed meanwhile no longer reads as the accept wrote it,
+        // and was refused above.
+        if rewrite?.returns != true {
+            try Self.refuseIfChangedDuringThePress(seen: seen[pid], now: currentText)
+        }
         let change = Op.ParagraphChange(
             paragraphId: pid, prior: currentText, next: restored)
 
-        let op = Op(
+        let words = Op(
             opId: ULID.generate(),
             docId: docId, at: Date(),
             device: device, session: session,
@@ -992,8 +1090,18 @@ extension Document {
             sequence: nil,
             provenance: Op.Provenance(
                 sessionId: session,
-                sourceAnnotationId: id)
-        ).markedStepTwo(created: mints(in: [change]))
+                sourceAnnotationId: id))
+        let op: Op
+        if let rewrite {
+            guard let line = rewrite.line(
+                words, base: arrangedFrom, homes: liveHomes, unmatchedCopies: Set(unmatchedCopyWords.keys),
+                witness: { removalWitnesses[$0] ?? latestChange[$0] }) else {
+                throw AnnotationRevertError.paragraphReshaped(.changed)
+            }
+            op = line
+        } else {
+            op = words.markedStepTwo(created: mints(in: [change]))
+        }
         try await opStore.append(op)
         appendToMirror(op)
         _hasAnyAnnotationOps = true
@@ -1012,6 +1120,17 @@ extension Document {
         }
 
         paragraphs[pid] = restored
+        if let rewrite {
+            for gone in rewrite.takenOut {
+                paragraphs[gone] = nil
+                pending.forget(paragraphId: gone)
+            }
+            sequence = rewrite.order
+            // A note on a paragraph taken out is archived at the next pause,
+            // as for any paragraph that leaves (RULING-32).
+            if let reason = SweepReason.userTyped(removed: Document.removedForTheSweep(
+                Set(rewrite.takenOut), standing: rewrite.order, aliases: aliases)) { flagSweep(reason) }
+        }
         // The op above is its one line, as in accept. The flush above emptied
         // the buffer for it; this still drops anything that reached the
         // buffer during the append's await, which the assignment above has
@@ -1036,7 +1155,7 @@ extension Document {
                 doc._lastUndoWorkTask = Task.detached { [weak doc] in
                     guard let doc else { return }
                     await doc.refusingLoudly {
-                        try await doc.acceptAnnotation(
+                        try await doc.reaccept(
                             id: id, userResponse: originalUserResponse,
                             undoManager: um, mayWrite: mayWrite)
                     }
@@ -1051,6 +1170,11 @@ extension Document {
         invalidateAnnotationsCache()
         invalidateTasksCache()
         announceAnnotationsChanged()
+        // As for any paragraph that comes back (RULING-32's reopen).
+        if rewrite?.returns == true {
+            reopenTasksOwedToReturns()
+            await reopenNotesOwedToReturns()
+        }
     }
 
     /// Revert's arm for a suggestion no accept ever spliced (the writer typed
@@ -1874,6 +1998,10 @@ extension Document {
             declineUndo(refusal.undoDecline)
         } catch let refusal as AnnotationRevertError {
             declineUndo(refusal.undoDecline)
+        } catch is AnnotationAcceptError {
+            // A suggestion's undo or redo whose paragraph changed since: the
+            // Edit menu named the act, so it is said too.
+            declineUndo(.suggestionMoved)
         } catch {
             documentLog.error("note undo/redo failed: \(error.localizedDescription, privacy: .public)")
         }

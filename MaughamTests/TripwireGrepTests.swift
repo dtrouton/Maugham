@@ -11094,6 +11094,10 @@ final class TripwireGrepTests: XCTestCase {
         // line carries a change on its paragraph and no order rule, and read
         // as a change, a comment arriving with a fault silenced the net.
         "UnexplainedLoss.swift",
+        // A Revert's reading of its accept: which ids had text before it, and
+        // the newest order that named an emptied paragraph. It asks which
+        // lines the fold read; it decides none.
+        "SuggestionSplice+Revert.swift",
         // Asks, so the live order vouch (`Document.noteVouchedOrder`) stands
         // a self-witnessed removal in with a line that moves the prose, as
         // the cold fold does (#173 V1): a note's line carries a change on its
@@ -15439,7 +15443,9 @@ extension TripwireGrepTests {
     /// writers once built their removals by hand (the load's crash recovery,
     /// the accept), named a re-minted copy's ORIGINAL out of the text, and
     /// lost a chapter (C1, C2). Keyed by file, the value the lines it holds.
-    static let removalBuildAllowed: [String: Int] = ["Document.swift": 3]
+    /// `SuggestionSplice+Revert.swift` is a Revert's own line, built once for
+    /// both apps (tripwire 19): the phone holds no `Document` to ask the door.
+    static let removalBuildAllowed: [String: Int] = ["Document.swift": 3, "SuggestionSplice+Revert.swift": 1]
 
     func test_manuscriptRemovalsAreBuiltThroughOneDoor() throws {
         let hits = try grepSwift(
@@ -15739,6 +15745,9 @@ extension TripwireGrepTests {
     /// puts an order back absolutely).
     static let arrangedFromAllowed: [String: Int] = [
         "Document.swift": 4, "Document+Load.swift": 2, "PendingBuffer.swift": 3, "Op.swift": 6,
+        // A Revert that rewrites the paragraphs its accept made: one Core
+        // line for both apps, handed the page's order (`RevertRewrite.line`).
+        "SuggestionSplice+Revert.swift": 1,
     ]
 
     func test_arrangedFromIsWrittenInOneFunction() throws {

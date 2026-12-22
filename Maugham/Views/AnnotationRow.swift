@@ -29,12 +29,15 @@ enum AnnotationRowPolicy {
     /// Revert makes sense only for an accepted suggestion whose anchor
     /// paragraph still exists — an enabled Revert that silently does nothing
     /// was the M5-AN-030 defect — and was not joined, split or guessed away
-    /// since the accept (`refused`, `Document.revertRefusals`; #173 R3).
+    /// since the accept (`refused`, `Document.revertRefusals`; #173 R3). One
+    /// whose accept emptied its paragraph brings it back, so it is offered
+    /// with the paragraph gone (`bringingBack`, `Document.revertsBringingBack`).
     static func revertEnabled(_ ann: Annotation, livePids: Set<String>,
-                              refused: [String: SuggestionSplice.Reshaped] = [:]) -> Bool {
+                              refused: [String: SuggestionSplice.Reshaped] = [:],
+                              bringingBack: Set<String> = []) -> Bool {
         guard ann.status == .accepted, ann.kind == .suggestedChange,
               let pid = ann.paragraphId else { return true }
-        return livePids.contains(pid) && refused[ann.id] == nil
+        return (livePids.contains(pid) || bringingBack.contains(ann.id)) && refused[ann.id] == nil
     }
 
     /// What a disabled Revert says: Core's refusal where the paragraph was

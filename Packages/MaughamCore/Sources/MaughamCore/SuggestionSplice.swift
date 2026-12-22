@@ -146,6 +146,10 @@ public enum SuggestionSplice {
         /// A removal the word matcher marked a guess took it out, naming a
         /// likely successor (plan 2a Task 3).
         case guessed
+        /// A Revert's reason only (`revertTarget`): the accept split its
+        /// paragraph, and the paragraphs it made no longer stand together as
+        /// it wrote them.
+        case changed
     }
 
     /// What both apps say for `.reshaped`. Archive, as for
@@ -158,6 +162,9 @@ public enum SuggestionSplice {
             return "This paragraph was split since the suggestion was made, so it wasn’t applied. Make the change by hand, then archive the note."
         case .guessed:
             return "Maugham guessed where this paragraph went, so the suggestion wasn’t applied. Make the change by hand, then archive the note."
+        case .changed:
+            // No Accept answers it (`reshaped`).
+            return changedSinceAppliedSentence
         }
     }
 
@@ -648,9 +655,13 @@ public enum SuggestionSplice {
         /// or the re-minted copy that folds onto it) and its live words: the
         /// revert's `prior`.
         case paragraph(id: String, text: String)
+        /// The accept split its paragraph and the pieces still read as it
+        /// wrote them, or it emptied the paragraph, which has since left the
+        /// page: the original comes back whole (`RevertRewrite`).
+        case paragraphs(RevertRewrite)
         /// The paragraph has left the text: nothing to write into. The Mac's
-        /// row draws Revert disabled (RULING-35), and its press is a silent
-        /// no-op (M5-AN-030).
+        /// row draws Revert disabled (RULING-35), and a press that reaches it
+        /// is refused with `revertGoneSentence` (M5-AN-030).
         case gone
         /// Joined into another, split, or taken out by a guess since the
         /// accept: the paragraph holding its words holds other words too, so
@@ -670,15 +681,21 @@ public enum SuggestionSplice {
     /// since leaves nothing to duplicate, review I2), or it absorbed another
     /// paragraph (`ParagraphHomes.absorbedAnother`: those words would leave
     /// with the revert, review I1). An accept that carries no change has
-    /// nowhere to write: `.gone`.
+    /// nowhere to write: `.gone`. An accept that split or emptied its
+    /// paragraph is read with what became of it (`RevertPage.target(of:)`).
+    /// `ops` is the log the page is derived from.
     public static func revertTarget(
-        of accept: Op, sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
+        of accept: Op, sequence: [String], paragraphs: [String: String], homes: ParagraphHomes, ops: [Op]
     ) -> RevertTarget {
-        guard let pid = accept.changes.first?.paragraphId else { return .gone }
-        let wanted = homes.home(of: pid)
-        guard let id = sequence.contains(pid) ? pid : sequence.first(where: { homes.home(of: $0) == wanted }) else {
-            return .gone
-        }
+        RevertPage(log: RevertLog(ops: ops), sequence: sequence, paragraphs: paragraphs, homes: homes).target(of: accept)
+    }
+
+    /// `revertTarget` read off the accepted paragraph `pid` alone, `id` being
+    /// the paragraph on the page at its home.
+    static func plainRevertTarget(
+        of accept: Op, into pid: String, standing id: String?, paragraphs: [String: String], homes: ParagraphHomes
+    ) -> RevertTarget {
+        guard let id else { return .gone }
         if let why = reshaped(anchoredOn: pid, noteCreatedBy: accept.opId, writingInto: id, homes: homes),
            why != .split || homes.splitHalfStands(pid, after: accept.opId) {
             return .reshaped(why)
@@ -688,16 +705,17 @@ public enum SuggestionSplice {
     }
 
     /// `revertTarget` over a derived state.
-    public static func revertTarget(of accept: Op, in state: Deriver.DerivedState) -> RevertTarget {
-        revertTarget(of: accept, sequence: state.sequence, paragraphs: state.paragraphs, homes: state.homes)
+    public static func revertTarget(of accept: Op, in state: Deriver.DerivedState, ops: [Op]) -> RevertTarget {
+        revertTarget(of: accept, sequence: state.sequence, paragraphs: state.paragraphs, homes: state.homes, ops: ops)
     }
 
     /// **Whether a Revert asks "changed since?" first**, on both apps: the
     /// note's newest applied accept (`newestAppliedAccept`) has a writable
-    /// target (`revertTarget`) whose words are no longer the accept's `next`.
-    /// False where there is no such accept, or the target is gone or
-    /// reshaped: the revert itself refuses those, so there is nothing to
-    /// confirm.
+    /// target (`revertTarget`) whose words no longer read as the accept's
+    /// `next` (`readsAs`). False where there is no such accept, where the
+    /// target is gone or reshaped (the revert itself refuses those), and
+    /// where the revert rewrites the accept's own paragraphs, which it does
+    /// only while they read as it wrote them: nothing to confirm.
     public static func acceptedTextDrifted(
         annotationId: String, ops: [Op], sequence: [String], paragraphs: [String: String],
         homes: ParagraphHomes
@@ -705,8 +723,19 @@ public enum SuggestionSplice {
         guard let accept = newestAppliedAccept(annotationId: annotationId, in: ops),
               let change = accept.changes.first,
               case .paragraph(_, let text) = revertTarget(
-                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes) else { return false }
-        return text != change.next
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes, ops: ops) else { return false }
+        return !readsAs(text, change.next)
+    }
+
+    /// **Whether a Revert would reopen the note and write no words**: its
+    /// target already reads as before the accept. The confirm says so.
+    public static func revertLeavesTheWords(
+        annotationId: String, ops: [Op], sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
+    ) -> Bool {
+        guard let accept = newestAppliedAccept(annotationId: annotationId, in: ops),
+              case .paragraph(_, let text) = revertTarget(
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes, ops: ops) else { return false }
+        return text == accept.changes.first?.prior ?? ""
     }
 
     /// `acceptedTextDrifted` over a derived state.
@@ -727,6 +756,8 @@ public enum SuggestionSplice {
                 return "These \(count) changes can't be reverted because their paragraphs have been split since."
             case .guessed:
                 return "These \(count) changes can't be reverted because Maugham guessed where their paragraphs went."
+            case .changed:
+                return "These \(count) changes can't be reverted because the paragraphs they made have been changed since."
             }
         }
         switch why {
@@ -736,6 +767,16 @@ public enum SuggestionSplice {
             return "This change can't be reverted because its paragraph has been split since."
         case .guessed:
             return "This change can't be reverted because Maugham guessed where its paragraph went."
+        case .changed:
+            return "This change can't be reverted because the paragraphs it made have been changed since."
         }
+    }
+
+    /// **What both apps say for a Revert with nothing to write into**
+    /// (`RevertTarget.gone`), for one change or `count` of them.
+    public static func revertGoneSentence(count: Int = 1) -> String {
+        count > 1
+            ? "The paragraphs these \(count) changes applied to no longer exist in the manuscript, so they can't be reverted."
+            : "The paragraph this change applied to no longer exists in the manuscript, so it can't be reverted."
     }
 }

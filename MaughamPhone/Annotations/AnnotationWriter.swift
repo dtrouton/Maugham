@@ -471,6 +471,11 @@ struct AnnotationWriter: Sendable {
     /// `prior` — never the accepted id read raw, never another paragraph's
     /// words. The caller is responsible for the drift confirm
     /// (`acceptedTextDrifted`, the Mac's question).
+    ///
+    /// The caller marks the line: a revert whose `prior` is not the words
+    /// that stand (the phone had not seen them) then raises a note holding
+    /// them (plan 4, Task 4), and it ends one only where its `prior` is the
+    /// chosen words (R9).
     private func makeAcceptRevert(
         for annotation: Annotation, acceptOp: Op, into id: String, currentParagraph: String
     ) throws -> Op {
@@ -478,7 +483,7 @@ struct AnnotationWriter: Sendable {
             throw WriteError.malformedAcceptRevert(annotationId: annotation.id)
         }
         let restored = change.prior ?? ""
-        let op = Op(
+        return Op(
             opId: ULID.generate(),
             docId: docId, at: now(),
             device: deviceId, session: session,
@@ -492,10 +497,6 @@ struct AnnotationWriter: Sendable {
                 appVersion: appVersion,
                 osVersion: osVersion)
         )
-        // Marked, a revert whose `prior` is not the words that stand (the
-        // phone had not seen them) raises a note holding them (plan 4, Task
-        // 4), and it ends one only where its `prior` is the chosen words (R9).
-        return marked(op)
     }
 
     // MARK: - Build + coordinated append
@@ -563,9 +564,30 @@ struct AnnotationWriter: Sendable {
         }
         switch SuggestionSplice.revertPlan(annotationId: annotation.id, in: ops) {
         case .restore(let accept):
-            switch SuggestionSplice.revertTarget(of: accept, in: Deriver.deriveWithSequenceFallback(ops: ops)) {
+            let state = Deriver.deriveWithSequenceFallback(ops: ops)
+            switch SuggestionSplice.revertTarget(of: accept, in: state, ops: ops) {
+            case .paragraph(_, let text) where text == accept.changes.first?.prior ?? "":
+                // It reads as before the accept already: the note reopens
+                // and no words are written, as on the Mac.
+                return marked(makeLifecycleOp(
+                    for: annotation, kind: .claudeAcceptRevert, changes: [], userResponse: nil))
             case .paragraph(let id, let text):
-                return try makeAcceptRevert(for: annotation, acceptOp: accept, into: id, currentParagraph: text)
+                return marked(try makeAcceptRevert(for: annotation, acceptOp: accept, into: id, currentParagraph: text))
+            case .paragraphs(let rewrite):
+                // The accept split its paragraph or emptied it: Core's one
+                // line takes the pieces out or brings the paragraph back. It
+                // carries those records, so only a book that holds the rule
+                // takes it; in an older one the revert is refused, as before.
+                guard bookHoldsTheToldRule(), let line = rewrite.line(
+                    try makeAcceptRevert(for: annotation, acceptOp: accept, into: rewrite.paragraphId,
+                                         currentParagraph: rewrite.prior),
+                    base: state.sequence, homes: state.homes,
+                    unmatchedCopies: Set(state.unmatchedCopies.map(\.paragraphId)),
+                    witness: { state.latestChange[$0] }) else {
+                    if rewrite.returns { throw WriteError.revertParagraphGone(annotationId: annotation.id) }
+                    throw WriteError.revertParagraphReshaped(annotationId: annotation.id, why: .split)
+                }
+                return line
             case .reshaped(let why):
                 throw WriteError.revertParagraphReshaped(annotationId: annotation.id, why: why)
             case .gone:
@@ -732,7 +754,7 @@ extension AnnotationWriter.WriteError: LocalizedError {
         case .revertParagraphReshaped(_, let why):
             return SuggestionSplice.revertRefusedSentence(why)
         case .revertParagraphGone:
-            return "The paragraph this change applied to no longer exists in the manuscript, so it can't be reverted."
+            return SuggestionSplice.revertGoneSentence()
         }
     }
 }
