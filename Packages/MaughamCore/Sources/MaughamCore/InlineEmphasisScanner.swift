@@ -106,19 +106,14 @@ public enum InlineEmphasisScanner {
         struct Delim {
             let location: Int
             let original: Int
-            var remaining: Int
-            /// What it used as a closer, from its left. A run closes before it
-            /// opens, so its opening marks are taken to the right of these.
-            var closed = 0
             let canOpen: Bool
             let canClose: Bool
             let kind: UInt16
         }
-        var delims: [Delim] = delimRuns.map { r in
+        let delims: [Delim] = delimRuns.map { r in
             let leftFlanking = !isSpace(r.location + r.length) // non-space after
             let rightFlanking = !isSpace(r.location - 1)       // non-space before
             return Delim(location: r.location, original: r.length,
-                         remaining: r.length,
                          canOpen: leftFlanking, canClose: rightFlanking,
                          kind: r.kind)
         }
@@ -126,65 +121,125 @@ public enum InlineEmphasisScanner {
         // 3. Delimiter-stack matching. Closers only match openers of the SAME
         //    kind. Asterisk pairing consumes 1 or 2 (italic/bold); tilde pairing
         //    always consumes exactly 2 and requires >= 2 on both sides
-        //    (strikethrough). Emit nested spans (content may cover inner markers
-        //    — excluded at flatten time) and collect every consumed delimiter.
+        //    (strikethrough).
+        struct Pair { let opener: Int; let closer: Int; let use: Int }
+
+        /// CommonMark's rule of three: `**` inside `*a**b*` pairs with neither
+        /// side, so it is text.
+        func isBarred(_ opener: Delim, _ closer: Delim) -> Bool {
+            (opener.canClose || closer.canOpen)
+                && (opener.original + closer.original) % 3 == 0 && opener.original % 3 != 0
+        }
+
+        /// The stars and tildes that pair, each closer's innermost pair first.
+        /// `asCommonMark` pairs the stars alone, by its rules.
+        func pairs(asCommonMark: Bool) -> [Pair] {
+            var out: [Pair] = []
+            var remaining = delims.map(\.original)
+            var canOpen = delims.map(\.canOpen)
+            for closer in delims.indices where delims[closer].canClose {
+                let kind = delims[closer].kind
+                if asCommonMark, kind != star { continue }
+                var opener = closer - 1
+                while opener >= 0, remaining[closer] > 0 {
+                    let least = min(remaining[opener], remaining[closer])
+                    guard delims[opener].kind == kind, canOpen[opener], least >= (kind == tilde ? 2 : 1),
+                          !asCommonMark || !isBarred(delims[opener], delims[closer]) else {
+                        opener -= 1; continue
+                    }
+                    let use = min(least, 2)
+                    out.append(Pair(opener: opener, closer: closer, use: use))
+                    remaining[opener] -= use
+                    remaining[closer] -= use
+                    if asCommonMark {
+                        for between in (opener + 1)..<closer where delims[between].kind == star { canOpen[between] = false }
+                    }
+                }
+            }
+            return out
+        }
+
+        /// Bold and italic between each run and the next.
+        func looks(_ pairs: [Pair]) -> [EmphasisTraits] {
+            var bold = [Int](repeating: 0, count: delims.count), italic = bold
+            for pair in pairs where delims[pair.opener].kind == star {
+                if pair.use == 2 { bold[pair.opener] += 1; bold[pair.closer] -= 1 }
+                else { italic[pair.opener] += 1; italic[pair.closer] -= 1 }
+            }
+            var (bolds, italics) = (0, 0)
+            return delims.indices.map { run in
+                bolds += bold[run]
+                italics += italic[run]
+                var look: EmphasisTraits = []
+                if bolds > 0 { look.insert(.bold) }
+                if italics > 0 { look.insert(.italic) }
+                return look
+            }
+        }
+
+        // The pairing above has no rule of three, and manuscripts are read by
+        // it. Where one run of stars both closes and opens, which stars are
+        // marks is CommonMark's to say: `*a***b**` hides every one, `*a**b*`
+        // keeps its two. But only over a stretch whose words look the same
+        // either way; any other is left just as it was.
+        var paired = pairs(asCommonMark: false)
+        /// Runs whose opening marks are placed as if they had closed nothing:
+        /// each mark hidden twice leaves another in sight.
+        var overlapping = Set(delims.indices.filter { delims[$0].kind == tilde })
+        let starPairs = paired.filter { delims[$0.opener].kind == star }
+        let joining = Set(starPairs.map(\.opener)).intersection(starPairs.map(\.closer))
+        if !joining.isEmpty {
+            // The first and last run of each stretch that pairs hold together.
+            var stretches: [ClosedRange<Int>] = []
+            for pair in starPairs.sorted(by: { $0.opener < $1.opener }) {
+                if let last = stretches.last, pair.opener <= last.upperBound {
+                    stretches[stretches.count - 1] = last.lowerBound...max(last.upperBound, pair.closer)
+                } else {
+                    stretches.append(pair.opener...pair.closer)
+                }
+            }
+            var stretch = [Int?](repeating: nil, count: delims.count)
+            for (n, runs) in stretches.enumerated() { for run in runs { stretch[run] = n } }
+
+            let asCommonMark = pairs(asCommonMark: true)
+            var reread = Set(joining.compactMap { stretch[$0] })
+            for pair in asCommonMark where stretch[pair.opener] != stretch[pair.closer] {
+                for run in [pair.opener, pair.closer] { if let n = stretch[run] { reread.remove(n) } }
+            }
+            let (ours, theirs) = (looks(paired), looks(asCommonMark))
+            for n in reread where stretches[n].dropLast().contains(where: { ours[$0] != theirs[$0] }) { reread.remove(n) }
+
+            func isReread(_ run: Int) -> Bool { stretch[run].map(reread.contains) ?? false }
+            paired.removeAll { delims[$0.opener].kind == star && isReread($0.opener) }
+            paired += asCommonMark.filter { isReread($0.opener) }
+            overlapping.formUnion(joining.filter { !isReread($0) })
+        }
+
+        // Emit nested spans (content may cover inner markers — excluded at
+        // flatten time) and collect every consumed delimiter.
         struct Emph { let range: NSRange; let trait: EmphasisTraits }
         var emphases: [Emph] = []
         var markerRanges: [NSRange] = []
+        var closed = [Int](repeating: 0, count: delims.count)
+        var opened = closed
+        for pair in paired {
+            let opener = delims[pair.opener], closer = delims[pair.closer]
+            // A run closes with its LEFTMOST marks and opens with its RIGHTMOST.
+            let openerEnd = opener.location + opener.original
+            let taken = opened[pair.opener] + (overlapping.contains(pair.opener) ? closed[pair.opener] : 0)
+            markerRanges.append(NSRange(location: openerEnd - taken - pair.use, length: pair.use))
+            markerRanges.append(NSRange(location: closer.location + closed[pair.closer], length: pair.use))
+            opened[pair.opener] += pair.use
+            closed[pair.closer] += pair.use
 
-        var closerIdx = 0
-        while closerIdx < delims.count {
-            guard delims[closerIdx].canClose, delims[closerIdx].remaining > 0 else {
-                closerIdx += 1; continue
+            // Content spans from the opener run's far-right edge to the closer
+            // run's far-left edge (full-run edges — inner markers get excluded
+            // when we flatten).
+            if closer.location > openerEnd {
+                emphases.append(Emph(
+                    range: NSRange(location: openerEnd, length: closer.location - openerEnd),
+                    trait: opener.kind == tilde ? .strikethrough : pair.use == 2 ? .bold : .italic))
             }
-            let closerKind = delims[closerIdx].kind
-            var openerIdx = closerIdx - 1
-            var matchedThisCloser = false
-            while openerIdx >= 0 {
-                let kindMatch = delims[openerIdx].kind == closerKind
-                // Tilde needs >= 2 remaining on both sides; asterisk needs >= 1.
-                let tildeOK = closerKind != tilde
-                    || (delims[openerIdx].remaining >= 2 && delims[closerIdx].remaining >= 2)
-                if delims[openerIdx].canOpen, delims[openerIdx].remaining > 0,
-                   kindMatch, tildeOK {
-                    let use: Int
-                    let trait: EmphasisTraits
-                    if closerKind == tilde {
-                        use = 2
-                        trait = .strikethrough
-                    } else {
-                        use = (delims[openerIdx].remaining >= 2
-                               && delims[closerIdx].remaining >= 2) ? 2 : 1
-                        trait = use == 2 ? .bold : .italic
-                    }
-                    // Opener consumes its RIGHTMOST `use`; closer its LEFTMOST.
-                    let openMarkerLoc = delims[openerIdx].location
-                        + delims[openerIdx].closed + delims[openerIdx].remaining - use
-                    markerRanges.append(NSRange(location: openMarkerLoc, length: use))
-                    let closeMarkerLoc = delims[closerIdx].location + delims[closerIdx].closed
-                    markerRanges.append(NSRange(location: closeMarkerLoc, length: use))
-
-                    // Content spans from the opener run's far-right edge to the
-                    // closer run's far-left edge (full-run edges — inner markers
-                    // get excluded when we flatten).
-                    let contentStart = delims[openerIdx].location + delims[openerIdx].original
-                    let contentEnd = delims[closerIdx].location
-                    if contentEnd > contentStart {
-                        emphases.append(Emph(
-                            range: NSRange(location: contentStart,
-                                           length: contentEnd - contentStart),
-                            trait: trait))
-                    }
-                    delims[openerIdx].remaining -= use
-                    delims[closerIdx].remaining -= use
-                    delims[closerIdx].closed += use
-                    matchedThisCloser = true
-                    if delims[closerIdx].remaining == 0 { break }
-                } else {
-                    openerIdx -= 1
-                }
-            }
-            if !matchedThisCloser { closerIdx += 1 }
         }
 
         // 4. Flatten: accumulate cumulative traits per index, drop marker

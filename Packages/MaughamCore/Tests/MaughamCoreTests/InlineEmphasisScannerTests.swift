@@ -210,35 +210,66 @@ final class InlineEmphasisScannerTests: XCTestCase {
                                    .init(range: NSRange(location: 5, length: 1), traits: .bold)])
     }
 
-    /// The star neither side uses is the one between them.
-    func test_aRunThatClosesAndOpens_leavesItsMiddleStarLiteral() {
+    /// Three of the four are used, and one star shows between the two words.
+    func test_aRunThatClosesAndOpens_leavesOneOfFour() {
         let scan = InlineEmphasisScanner.scan("*a****b**" as NSString)
         XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 1),
-                                      NSRange(location: 2, length: 1),
-                                      NSRange(location: 4, length: 2),
+                                      NSRange(location: 2, length: 3),
                                       NSRange(location: 7, length: 2)])
     }
 
-    func test_strikethroughThatClosesAndOpens_isAllMarker() {
+    /// Neither side can use both stars of `**`, so they are the writer's.
+    func test_starsInsideEmphasis_areText() {
+        for (text, last) in [("*what the f**k was that*", 23), ("*a**a*", 5)] {
+            let scan = InlineEmphasisScanner.scan(text as NSString)
+            XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 1), NSRange(location: last, length: 1)], text)
+            XCTAssertEqual(scan.runs, [.init(range: NSRange(location: 1, length: last - 1), traits: .italic)], text)
+        }
+        let bold = InlineEmphasisScanner.scan("**a****b**" as NSString)
+        XCTAssertEqual(bold.markers, [NSRange(location: 0, length: 2), NSRange(location: 8, length: 2)])
+        XCTAssertEqual(bold.runs, [.init(range: NSRange(location: 2, length: 6), traits: .bold)])
+    }
+
+    /// Where CommonMark would make other words bold or italic, the stretch is
+    /// read as it always was: here, both words italic and a star between.
+    func test_aRunThatClosesAndOpens_neverChangesHowWordsLook() {
+        let scan = InlineEmphasisScanner.scan("*a**a**" as NSString)
+        XCTAssertEqual(scan.runs, [.init(range: NSRange(location: 1, length: 1), traits: .italic),
+                                   .init(range: NSRange(location: 4, length: 1), traits: .italic)])
+        XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 1), NSRange(location: 2, length: 1),
+                                      NSRange(location: 5, length: 1)])
+    }
+
+    /// One stretch is judged without the others.
+    func test_oneStretchIsReadWhateverIsBesideIt() {
+        let scan = InlineEmphasisScanner.scan("*f**k* a*b**c" as NSString)
+        XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 1), NSRange(location: 5, length: 1),
+                                      NSRange(location: 8, length: 1), NSRange(location: 10, length: 1)])
+    }
+
+    /// Four tildes between two struck words close and open with the same two,
+    /// and the others show.
+    func test_strikethroughThatClosesAndOpens_leavesTwoTildes() {
         let scan = InlineEmphasisScanner.scan("~~a~~~~b~~" as NSString, options: [.strikethrough])
         XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 2),
-                                      NSRange(location: 3, length: 4),
+                                      NSRange(location: 3, length: 2),
                                       NSRange(location: 8, length: 2)])
     }
 
-    /// Every string of stars, letters and spaces up to nine long: the marks
-    /// hidden are exactly the marks used, one opening for one closing, and what
-    /// is not a star is never hidden.
-    func test_markersAreStars_andPairUp() {
+    /// CommonMark pairs this stretch's first star with the last one, outside it,
+    /// so the stretch is left as it was.
+    func test_aStretchCommonMarkPairsWithWhatIsOutsideIt_isLeftAlone() {
+        XCTAssertEqual(markers("***a****aa** a*"), ["***", "***", "*"])
+    }
+
+    /// Every string of stars, letters and spaces up to nine long: what is not a
+    /// star is never hidden.
+    func test_onlyStarsAreHidden() {
         let alphabet: [Character] = ["*", "a", " "]
         var strings = [""]
         for _ in 1...9 {
             strings = strings.flatMap { s in alphabet.map { s + String($0) } }
-            for s in strings {
-                let hidden = markers(s).joined()
-                XCTAssertTrue(hidden.allSatisfy { $0 == "*" }, s)
-                XCTAssertEqual(hidden.count % 2, 0, "\(s) hides an odd number of stars")
-            }
+            for s in strings { XCTAssertTrue(markers(s).joined().allSatisfy { $0 == "*" }, s) }
         }
     }
 }
