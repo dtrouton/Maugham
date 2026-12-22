@@ -273,12 +273,15 @@ struct Walk {
 
     private mutating func add(_ draft: Draft) {
         var draft = draft
-        if let cap = drafts.last, cap.isDropCap, !draft.isDropCap, !draft.isTable, !draft.paragraph.isBlank {
+        // One that is a picture or a rule and no letter stays before the text.
+        if let cap = drafts.last, cap.isDropCap, !draft.isDropCap, !draft.isTable, !draft.paragraph.isBlank,
+           !cap.paragraph.isBlank || cap.after.isEmpty {
             drafts.removeLast()
             var runs = cap.paragraph.runs
             for run in draft.paragraph.runs { Self.join(run, to: &runs) }
             draft.paragraph.runs = runs
             draft.paragraph.startsPart = cap.paragraph.startsPart
+            draft.after = cap.after + draft.after
             breakBefore = breakBefore ?? cap.breakBefore
         }
         if !draft.isEmpty {

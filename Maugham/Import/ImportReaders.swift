@@ -25,6 +25,14 @@ enum ImportReaders {
         return document
     }
 
+    /// The words of a file that stays as it is, for whoever reads it outside an
+    /// import, and what of it is not among them. Bounded as an import is.
+    static func words(of name: String, _ data: Data) throws -> (text: String, lost: [String]) {
+        let document = try read(ImportFile(name: name, modified: nil, data: data, topLevel: URL(fileURLWithPath: name)))
+        let written = MarkdownWriter.write(document)
+        return (written.text, (document.losses.all + written.losses.all).filter { $0.weight == .words }.map { $0.sentence() })
+    }
+
     private static func document(_ file: ImportFile) throws -> ImportedDocument {
         let ext = (file.name as NSString).pathExtension.lowercased()
         // Said from the name: a `.pages` folder has no bytes, and a Final Draft

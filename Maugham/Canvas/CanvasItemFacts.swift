@@ -133,6 +133,9 @@ enum CanvasItemKind: String, Equatable, Hashable, Sendable, CaseIterable {
     case link
     /// A Research table (`AssetKind.table`, report plan 6b): a CSV or TSV.
     case table
+    /// A document the writer does not work on: an import's kept original, or a
+    /// file that is not text.
+    case file
     /// A research GROUP. It resolves rather than reading as deleted — it is in
     /// the project, and "no longer in the project" said over a folder the
     /// writer can see in the binder is a lie the canvas has no business telling.
@@ -161,6 +164,7 @@ enum CanvasItemKind: String, Equatable, Hashable, Sendable, CaseIterable {
         case .audio:        return "waveform"
         case .link:         return "link"
         case .table:        return "tablecells"
+        case .file:         return "doc"
         case .group:        return "folder"
         }
     }
@@ -322,6 +326,7 @@ struct CanvasItemIndex: Equatable, Sendable {
         case .audio:    return .audio
         case .link:     return .link
         case .table:    return .table
+        case .document where item.path != nil && !item.isTheWritersText: return .file
         // `.document` and a nil kind alike. Nil is the legacy manifest's
         // spelling and `AssetKind`'s own forward-tolerance degrades an unknown
         // kind to `.document` (ADR 0015), so both land on the same noun the

@@ -110,7 +110,7 @@ final class ImportRecordTests: XCTestCase {
         let report = await land(try illustrated())
         XCTAssertEqual(report.rows.map(\.isMade), [true])
         let store = try await ProjectStore.load(from: project)
-        XCTAssertEqual(ImportRecord.takeUnfinished(in: store, run: UUID())?.hasSuffix(" The original, “One.docx”, is not in Research."), true)
+        XCTAssertEqual(ImportRecord.takeUnfinished(in: store, run: UUID()), "“One” was imported when Maugham quit, but the original, “One.docx”, is not in Research.")
     }
 
     func test_aPieceThatFailedLeavesNoRecord() async throws {
@@ -155,8 +155,7 @@ final class ImportRecordTests: XCTestCase {
         XCTAssertEqual(report.rows.map(\.isMade), [false, true, false])
         XCTAssertEqual(report.rows[2].outcome, .notMade)
         let said = try await told(project)
-        XCTAssertTrue(said.hasPrefix("“Two” was being imported when Maugham quit."), "its original was not filed: \(said)")
-        XCTAssertTrue(said.hasSuffix(" “One” and “Three” were not imported."), said)
+        XCTAssertEqual(said, "“Two” was imported when Maugham quit, but the original, “Two.txt”, is not in Research. “One” and “Three” were not imported.")
     }
 
     /// Quitting stopped its notes, and then it could be neither kept nor taken
@@ -184,7 +183,25 @@ final class ImportRecordTests: XCTestCase {
         XCTAssertEqual(report.rows.map(\.isStillThere), [true], "premise: \(report)")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ops.path)
         let said = try await told(project)
-        XCTAssertEqual(said, "The import stopped when Maugham quit. “One” was not imported.")
+        XCTAssertEqual(said, "The import stopped when Maugham quit. “One” could not be imported whole. What there is of it is still in the project.",
+                       "to import it again would make a second")
+    }
+
+    /// The second piece of a file whose original is filed already is linked to it.
+    func test_aWholePieceIsNotToldAsCutOff() async throws {
+        var plan = ImportPlan(into: target)
+        plan.add(try ImportedFile(reading: ImportFile(name: "Both.txt", modified: nil, data: Data("Chapter 1\n\nOne.\n\nChapter 2\n\nTwo.".utf8),
+                                                      topLevel: URL(fileURLWithPath: "/x/Both.txt"))))
+        XCTAssertEqual(plan.rows.count, 2, "premise")
+        var quitting = false
+        sessions.isQuitting = { quitting }
+        let second = plan.rows[1].title
+        let report = await land(plan) { if $0.title == second { quitting = true } }
+        XCTAssertEqual(report.rows.map(\.isMade), [true, true])
+        let said = try await told(project)
+        XCTAssertEqual(said, "")
+        let store = try await ProjectStore.load(from: project)
+        XCTAssertEqual(ProjectStore.collectDocuments(in: store.manifest.structure).suffix(2).map { $0.linkedResearchIds?.count }, [1, 1])
     }
 
     /// With nothing left out of the last piece, only the rest is told.
@@ -292,6 +309,13 @@ final class ImportRecordTests: XCTestCase {
                        "“Tide” was being imported when Maugham quit. Its text, pictures or comments may be missing.")
         XCTAssertEqual(record(nil, keeps: false).sentence(in: manifest()), "“Tide” was being imported when Maugham quit. It may be missing or incomplete.")
         XCTAssertNil(record("x").sentence(in: manifest()), "taken out since")
+        var whole = record("p")
+        whole.making?.isWhole = true
+        XCTAssertEqual(whole.sentence(in: manifest()), "“Tide 2” was imported when Maugham quit, but the original, “The Tide (1).docx”, is not in Research.")
+        XCTAssertNil(whole.sentence(in: manifest([("o", 5)])), "nothing is missing")
+        XCTAssertEqual(ImportRecord(notImported: ["Bell"], stillThere: ["Net", "Pier"]).sentence(in: manifest()),
+                       "The import stopped when Maugham quit. “Bell” was not imported. “Net” and “Pier” could not be imported whole. "
+                       + "What there is of them is still in the project.")
     }
 
     // MARK: - Who is told
@@ -305,16 +329,69 @@ final class ImportRecordTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "it is still there for that Mac")
     }
 
-    func test_theProjectsWindowSaysIt() async throws {
+    private struct Host: View {
+        let store: ProjectStore
+        @State private var window: NSWindow?
+        var body: some View {
+            Text("Harbour").frame(width: 300, height: 200)
+                .background(WindowAccessor(window: $window))
+                .modifier(UnfinishedImportModifier(store: store, window: window))
+        }
+    }
+
+    private func wait(_ what: String, line: UInt = #line, _ condition: () -> Bool) async {
+        for _ in 0..<1_000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(condition(), "never came: \(what)", line: line)
+    }
+
+    /// Something else is up when the project opens, and the alert is once taken
+    /// away unread: what it says is not lost.
+    func test_theProjectsWindowSaysItOnceTheWayIsClearAndUntilItIsAnswered() async throws {
         let store = try await ProjectStore.load(from: project)
         record(nil).write(in: project)
-        let window = TestWindow.mount(Text("Harbour").modifier(UnfinishedImportModifier(store: store)), size: CGSize(width: 300, height: 200))
+        let window = TestWindow.make(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200))
+        let other = TestWindow.make(contentRect: CGRect(x: 0, y: 0, width: 100, height: 80), present: .unshown)
+        window.beginSheet(other, completionHandler: { _ in })
+        window.contentView = NSHostingView(rootView: Host(store: store))
         defer { TestWindow.conceal(window) }
-        for _ in 0..<1_000 where window.attachedSheet == nil { try? await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertNotNil(window.attachedSheet, "the alert is up")
-        XCTAssertFalse(isThere(), "and will not come up again")
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertTrue(window.attachedSheet === other, "premise")
+        XCTAssertTrue(isThere(), "nobody has seen it yet")
+        window.endSheet(other)
+        await wait("the alert") { window.attachedSheet.map { $0 !== other } ?? false }
+        XCTAssertTrue(isThere(), "nor answered it")
+        let first = window.attachedSheet
+        if let first { window.endSheet(first) }
+        await wait("the alert again") { window.attachedSheet.map { $0 !== first } ?? false }
+        let second = window.attachedSheet
+        try await Task.sleep(for: .milliseconds(2_500))
+        XCTAssertTrue(window.attachedSheet === second, "it stays up to be read")
+        ImportRecord.dismiss(try XCTUnwrap(ImportRecord.unfinished(in: store)).records, in: project)
+        XCTAssertFalse(isThere())
         if let sheet = window.attachedSheet { window.endSheet(sheet) }
         let source = try SourceTree.sourceOfType("ProjectWindow", under: ["Maugham"])
-        XCTAssertTrue(source.contains(".modifier(UnfinishedImportModifier(store: store))"))
+        XCTAssertTrue(source.contains(".modifier(UnfinishedImportModifier(store: store, window: window))"))
+    }
+
+    /// A project whose folder can't be written is told of once each time it opens.
+    func test_whatIsAnsweredIsNotAskedAgainWhereTheRecordCannotGo() async throws {
+        let store = try await ProjectStore.load(from: project)
+        record(nil).write(in: project)
+        let folder = file.deletingLastPathComponent().path
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder) }
+        ImportRecord.dismiss(try XCTUnwrap(ImportRecord.unfinished(in: store)).records, in: project)
+        XCTAssertTrue(isThere(), "premise")
+        XCTAssertNil(ImportRecord.unfinished(in: store))
+    }
+}
+
+private extension ImportRecord {
+    /// Told, and answered.
+    @MainActor
+    static func takeUnfinished(in store: ProjectStore, run: UUID = thisRun) -> String? {
+        guard let unfinished = unfinished(in: store, run: run) else { return nil }
+        dismiss(unfinished.records, in: store.url)
+        return unfinished.sentence
     }
 }

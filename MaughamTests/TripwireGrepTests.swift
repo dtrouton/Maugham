@@ -17197,7 +17197,7 @@ extension TripwireGrepTests {
         "ProjectStore+CollectionPieces.swift": 4,  // a new piece's empty manuscript file, its link files, the manifest
         "ProjectStore+FigureResearch.swift": 4,    // a figure's held bytes (×2), a figure table's CSV and its sidecar
         "ProjectStore+Research.swift": 2,          // a staged table's bytes, a table's sidecar
-        "ImportLanding.swift": 4,                  // a picture's or an original's temporary file, outside the project; the record of what is still to do (×3)
+        "ImportLanding.swift": 5,                  // a picture's or an original's temporary file, outside the project; the record of what is still to do (×4)
         "ProjectStore.swift": 3,                   // the manifest and its shadow (the no-door writer's own line is the marked one)
         "ProjectStore+StatementAdoption.swift": 1, // an adopted statement's file
         "ProjectStore+Structure.swift": 2,         // a new manuscript file's empty create, a staged manuscript's bytes

@@ -166,6 +166,55 @@ final class KeptOriginalTests: XCTestCase {
         XCTAssertNil(live["note"], "control")
     }
 
+    /// A Word or RTF file's words are read as an import reads them, never its codes.
+    func test_readDocumentGivesTheWordsOfAFormattedFile() async throws {
+        let rtf = Data(#"{\rtf1\ansi The \b tide\b0 .\par Rain.}"#.utf8)
+        let word = try WordFixture(WordFixture.p(WordFixture.r("The pier."))).data()
+        for (name, bytes, words) in [("Tide.rtf", rtf, "The **tide**.\n\nRain."), ("Pier.docx", word, "The pier.")] {
+            let item = try await keep(name, bytes)
+            let kept = try await call(ReadDocumentTool.self, ["document_id": item.id])
+            XCTAssertEqual(kept["text"] as? String, words)
+            XCTAssertTrue((kept["note"] as? String ?? "").contains("kept as it was"), "\(kept)")
+            store.mutateResearchItem(id: item.id) { $0.role = nil }
+            let own = try await call(ReadDocumentTool.self, ["document_id": item.id])
+            XCTAssertEqual(own["text"] as? String, words)
+            XCTAssertEqual(own["note"] as? String, "The words of a file Maugham does not change, read as an import reads them.")
+        }
+        let deep = try await keep("Deep.rtf", Data((#"{\rtf1 "# + String(repeating: "{", count: 5_000) + "a").utf8))
+        let said = await refusal(ReadDocumentTool.self, ["document_id": deep.id])
+        XCTAssertTrue(said.contains("not text this tool can read"), "bounded as an import is: \(said)")
+    }
+
+    /// What it could not carry across is said beside the words it gives.
+    func test_readDocumentSaysWhatAFormattedFileLost() async throws {
+        let item = try await keep("Tide.rtf", Data(#"{\rtf1\ansi The tide.{\footnote A note of five words.}}"#.utf8))
+        store.mutateResearchItem(id: item.id) { $0.role = nil }
+        let read = try await call(ReadDocumentTool.self, ["document_id": item.id])
+        XCTAssertTrue((read["note"] as? String ?? "").contains("left out"), "\(read)")
+    }
+
+    func test_aPinnedRTFGivesACheckItsWords() async throws {
+        let item = try await keep("Tide.rtf", #"{\rtf1\ansi The tide.}"#)
+        let pin = PinnedReference(id: item.id, kind: .research(itemId: item.id), title: item.title)
+        func body() -> CompilerOrchestrator.Environment.PinnedBody? {
+            CompilerOrchestrator.Environment.pinnedBody(for: pin, store: store, projectRoot: root)
+        }
+        XCTAssertEqual(body(), .keptOriginal)
+        store.mutateResearchItem(id: item.id) { $0.role = nil }
+        XCTAssertEqual(body(), .text("The tide."))
+        try Data("no".utf8).write(to: url(item))
+        XCTAssertEqual(body(), .unreadable)
+    }
+
+    /// `list_canvas` says "item" and the id, and `list_research` what that is.
+    func test_theCanvasShowsItAsAFileAndNotANote() async throws {
+        let original = try await keep("Tide.md", "The tide."), live = try await note("Notes", "Rain.")
+        let index = CanvasItemIndex.over(research: store.manifest.research)
+        XCTAssertNotEqual(index.entry(of: original.id)?.kind, .researchNote)
+        XCTAssertEqual(index.entry(of: original.id)?.kind.glyph, "doc", "as its row in the binder")
+        XCTAssertEqual(index.entry(of: live.id)?.kind, .researchNote)
+    }
+
     func test_aCheckIsToldOfItAndNotGivenItsWords() async throws {
         let original = try await keep("Tide.md", "The old words.")
         let live = try await note("Notes", "The new words.")

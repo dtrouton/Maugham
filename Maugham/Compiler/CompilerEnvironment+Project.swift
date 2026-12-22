@@ -561,8 +561,6 @@ extension CompilerOrchestrator.Environment {
         else { return nil }
         if item.isKeptOriginal { return .keptOriginal }
         switch item.kind {
-        case .document where item.path != nil && !item.isTheWritersText:
-            return .unreadable
         case .document:
             // Manifest-supplied path — a corrupted or hostile manifest must
             // not be able to read a file outside the project root, exactly as
@@ -579,6 +577,12 @@ extension CompilerOrchestrator.Environment {
             if let size = (try? abs.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
                size > inlineReadCeilingBytes {
                 return .longNote
+            }
+            // A file of another format has its words, never its codes.
+            if !item.isTheWritersText {
+                guard let data = try? Data(contentsOf: abs), // adr-0018-ok: a research file for the briefing, not manuscript
+                      let words = try? ImportReaders.words(of: abs.lastPathComponent, data) else { return .unreadable }
+                return .text(words.text)
             }
             guard let text = try? String(contentsOf: abs, encoding: .utf8) // adr-0018-ok: research-note body for the briefing, not manuscript
             else { return nil }
