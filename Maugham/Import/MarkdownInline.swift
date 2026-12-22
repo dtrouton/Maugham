@@ -340,7 +340,7 @@ struct MarkdownInline {
         out.ranges.reserveCapacity(units.count)
         var last: Unicode.Scalar?
         func put(_ s: String, _ unit: Int = -1) {
-            out.text.unicodeScalars.append(contentsOf: s.unicodeScalars)
+            out.text += s // in place; through `unicodeScalars` each one would copy the whole text
             out.origin.append(contentsOf: repeatElement(unit, count: s.utf16.count))
             last = s.unicodeScalars.last ?? last
         }

@@ -45,8 +45,19 @@ struct WordStyles {
         /// Nil: nothing in its ancestry says.
         var role: ImportedParagraph.Role?
         var look = WordLook(nil)
-        var numbering: (id: String?, level: Int?) = (nil, nil)
+        var numbering: (id: Int?, level: Int?) = (nil, nil)
         var startsPage: Bool?
+
+        init(role: ImportedParagraph.Role? = nil) { self.role = role }
+
+        init(_ node: ImportXML.Node, id: String, over base: Style) {
+            let paragraph = node.child("w:pPr"), list = paragraph?.child("w:numPr")
+            look = WordLook(node.child("w:rPr")).over(base.look)
+            role = WordStyles.role(named: node.value("w:name") ?? "") ?? WordStyles.role(named: id)
+                ?? WordStyles.role(outline: paragraph) ?? base.role
+            numbering = (list?.value("w:numId").flatMap { Int($0) } ?? base.numbering.id, list?.number("w:ilvl") ?? base.numbering.level)
+            startsPage = paragraph?.child("w:pageBreakBefore")?.isOn ?? base.startsPage
+        }
     }
 
     private var styles: [String: Style] = [:]
@@ -59,22 +70,28 @@ struct WordStyles {
         let nodes = root?.children.filter { $0.name == "w:style" } ?? []
         let byID = Dictionary(nodes.compactMap { node in node["w:styleId"].map { ($0, node) } }) { first, _ in first }
         defaults = WordLook(root?.child("w:docDefaults")?.child("w:rPrDefault")?.child("w:rPr"))
-        for (id, node) in byID {
-            var style = Style()
-            var next: ImportXML.Node? = node
+        // Each style is read once and each ancestor followed once, however long
+        // the chain. A ring is gone round twice, so each style in it has the rest.
+        for id in byID.keys {
+            var path: [String] = []
             var seen: Set<String> = []
-            while let here = next, let hereID = here["w:styleId"], seen.insert(hereID).inserted, seen.count < 50 {
-                let paragraph = here.child("w:pPr")
-                style.look = style.look.over(WordLook(here.child("w:rPr")))
-                style.role = style.role ?? Self.role(named: here.value("w:name") ?? "") ?? Self.role(named: hereID)
-                    ?? Self.role(outline: paragraph)
-                let list = paragraph?.child("w:numPr")
-                style.numbering = (style.numbering.id ?? list?.value("w:numId"), style.numbering.level ?? list?.number("w:ilvl"))
-                style.startsPage = style.startsPage ?? paragraph?.child("w:pageBreakBefore")?.isOn
-                next = here.value("w:basedOn").flatMap { byID[$0] }
+            var next: String? = id
+            while let here = next, styles[here] == nil, byID[here] != nil, seen.insert(here).inserted {
+                path.append(here)
+                next = byID[here]?.value("w:basedOn")
             }
-            styles[id] = style
-            if node["w:type"] == "paragraph", ["1", "true", "on"].contains(node["w:default"]) { defaultParagraph = style }
+            if let next, seen.contains(next) { path += path }
+            var base = next.flatMap { styles[$0] } ?? Style()
+            for here in path.reversed() {
+                guard let node = byID[here] else { continue }
+                base = Style(node, id: here, over: base)
+                styles[here] = base
+            }
+        }
+        for (id, node) in byID {
+            if node["w:type"] == "paragraph", ["1", "true", "on"].contains(node["w:default"]) {
+                defaultParagraph = styles[id] ?? Style()
+            }
         }
     }
 
@@ -152,33 +169,36 @@ struct WordNumbering {
         var isEmpty: Bool { format == "none" && !hasWords }
     }
 
-    private struct List { let abstract: String; let starts: [Int: Int]; let levels: [Int: Level] }
+    private struct List { let abstract: Int; let starts: [Int: Int]; let levels: [Int: Level] }
 
-    private var abstracts: [String: [Int: Level]] = [:]
-    private var lists: [String: List] = [:]
+    private var abstracts: [Int: [Int: Level]] = [:]
+    private var lists: [Int: List] = [:]
     /// Lists of one abstract definition count on together.
-    private var counters: [String: [Int: Int]] = [:]
-    private var restarted: Set<String> = []
+    private var counters: [Int: [Int: Int]] = [:]
+    /// By list, the levels started again already.
+    private var restarted: [Int: Set<Int>] = [:]
 
     init(_ root: ImportXML.Node?) {
         func levels(_ node: ImportXML.Node) -> [Int: Level] {
-            Dictionary(node.children.filter { $0.name == "w:lvl" }.map { level in
-                (Int(level["w:ilvl"] ?? "") ?? 0, Level(
+            Dictionary(node.children.filter { $0.name == "w:lvl" }.compactMap { level in
+                // Word has nine.
+                guard let index = Int(level["w:ilvl"] ?? "0"), (0..<9).contains(index) else { return nil }
+                return (index, Level(
                     format: level.value("w:numFmt") ?? "decimal", start: level.number("w:start") ?? 1,
                     text: level.value("w:lvlText") ?? "", style: level.value("w:pStyle"),
                     isTight: level.value("w:suff") == "nothing"))
             }) { first, _ in first }
         }
-        var styled: [String: String] = [:]
-        var borrowed: [String: String] = [:]
+        var styled: [String: Int] = [:]
+        var borrowed: [Int: String] = [:]
         for node in root?.children ?? [] where node.name == "w:abstractNum" {
-            guard let id = node["w:abstractNumId"] else { continue }
+            guard let id = node["w:abstractNumId"].flatMap({ Int($0) }) else { continue }
             abstracts[id] = levels(node)
             if let style = node.value("w:styleLink") { styled[style] = id }
             if let style = node.value("w:numStyleLink") { borrowed[id] = style }
         }
         for node in root?.children ?? [] where node.name == "w:num" {
-            guard let id = node["w:numId"], let named = node.value("w:abstractNumId") else { continue }
+            guard let id = node["w:numId"].flatMap({ Int($0) }), let named = node.value("w:abstractNumId").flatMap({ Int($0) }) else { continue }
             let abstract = borrowed[named].flatMap { styled[$0] } ?? named
             var starts: [Int: Int] = [:]
             var own: [Int: Level] = [:]
@@ -192,7 +212,7 @@ struct WordNumbering {
     }
 
     /// Nil when the list is not in the file, or is Word's "no list".
-    func level(_ list: String?, _ level: Int?, style: String?) -> (index: Int, Level)? {
+    func level(_ list: Int?, _ level: Int?, style: String?) -> (index: Int, Level)? {
         guard let list, let found = lists[list], let abstract = abstracts[found.abstract] else { return nil }
         let index = level ?? abstract.first { style != nil && $0.value.style == style }?.key ?? 0
         guard let answer = found.levels[index] ?? abstract[index] else { return nil }
@@ -200,11 +220,11 @@ struct WordNumbering {
     }
 
     /// Counts one more paragraph and gives its number.
-    mutating func next(_ list: String, _ index: Int) -> Int {
+    mutating func next(_ list: Int, _ index: Int) -> Int {
         guard let found = lists[list] else { return 1 }
         let level = found.levels[index] ?? abstracts[found.abstract]?[index] ?? Level()
         var counter = counters[found.abstract] ?? [:]
-        if let start = found.starts[index], restarted.insert("\(list) \(index)").inserted {
+        if let start = found.starts[index], restarted[list, default: []].insert(index).inserted {
             counter[index] = start
         } else {
             counter[index] = counter[index].map { $0 + 1 } ?? level.start
@@ -214,7 +234,7 @@ struct WordNumbering {
     }
 
     /// What is shown before the paragraph just counted.
-    func label(_ list: String, _ index: Int) -> String {
+    func label(_ list: Int, _ index: Int) -> String {
         guard let found = lists[list] else { return "" }
         func level(_ n: Int) -> Level { found.levels[n] ?? abstracts[found.abstract]?[n] ?? Level() }
         var out = level(index).text

@@ -75,7 +75,7 @@ struct WordFixture {
         Data(try ZipArchive.encode(parts.map { .init(path: $0.path, data: $0.data, compress: true) }))
     }
 
-    func read() throws -> ImportedDocument { try WordReader.read(data()) }
+    func read(_ limits: WordPackage.Limits = .init()) throws -> ImportedDocument { try WordReader.read(data(), limits: limits) }
 
     // MARK: - Word's own shapes
 

@@ -35,12 +35,58 @@ struct Walk {
         var isEmpty: Bool { paragraph.isBlank && after.isEmpty }
     }
 
-    private struct Field {
-        var code = ""
-        /// Past its code, in the text it shows.
-        var isShowing = false
-        var link: String?
-        var isLink = false
+    /// The fields the text being read is inside. Kept so that asking costs the
+    /// same however many are open, since a broken file may end none of them.
+    private struct Fields {
+        private struct Field {
+            var code = ""
+            /// Past its code, in the text it shows.
+            var isShowing = false
+            var isLink = false
+        }
+
+        private var open: [Field] = []
+        /// Begun in an earlier paragraph and showing still: only their ends matter.
+        private var earlier = 0
+        private var inCode = 0
+        /// Where each link in `open` leads.
+        private(set) var links: [String?] = []
+
+        var isHidden: Bool { inCode > 0 }
+
+        mutating func begin() {
+            open.append(Field())
+            inCode += 1
+        }
+
+        mutating func add(code: String) {
+            if !open.isEmpty { open[open.count - 1].code += code }
+        }
+
+        /// The code, now that it is complete.
+        mutating func separate() -> String? {
+            guard let last = open.last, !last.isShowing else { return nil }
+            open[open.count - 1].isShowing = true
+            inCode -= 1
+            return last.code
+        }
+
+        mutating func follow(_ link: String?) {
+            open[open.count - 1].isLink = true
+            links.append(link)
+        }
+
+        mutating func end() {
+            guard let last = open.popLast() else { earlier = max(0, earlier - 1); return }
+            if !last.isShowing { inCode -= 1 }
+            if last.isLink { links.removeLast() }
+        }
+
+        /// A code, and a link, end with their paragraph whether they say so or not.
+        mutating func endParagraph() {
+            earlier += open.count - inCode
+            (open, inCode, links) = ([], 0, [])
+        }
     }
 
     let package: WordPackage
@@ -63,10 +109,13 @@ struct Walk {
     /// Inside a cell or a note, where paragraphs only divide the text.
     private var isFlat = false
     private var breakBefore: ImportedPart.Mark?
-    private var fields: [Field] = []
+    private var fields = Fields()
     private var isInOddLook = false
 
     private var ranges: [String] = []
+    /// The threads of `ranges`, one array that every run under them shares.
+    private var openThreads: [String] = []
+    private var areOpenPlaced = false
     private var placed: Set<String> = []
     /// Comments on no words, waiting for the next one.
     private var waiting: [String] = []
@@ -74,11 +123,10 @@ struct Walk {
     private var change: (id: String, author: String)?
     private var pictures: [String: String] = [:]
     private var noted: Set<String> = []
-    /// The charts' and diagrams' parts whose words are counted already.
-    private var counted: Set<String> = []
     /// The lettered lists told of already.
-    private var lettered: Set<String> = []
+    private var lettered: [Int: Set<Int>] = [:]
     private let dates = ISO8601DateFormatter()
+    private var lastDate: (written: String?, date: Date?) = (nil, nil)
 
     init(package: WordPackage, links: [String: WordPackage.Link], styles: WordStyles, numbering: WordNumbering,
          comments: WordComments, ended: Set<String>) {
@@ -93,7 +141,7 @@ struct Walk {
     // MARK: - Blocks
 
     mutating func blocks(_ nodes: [Node], _ tracked: Tracked? = nil) {
-        for node in nodes { block(node, tracked) }
+        for node in nodes where !package.budget.isSpent { block(node, tracked) }
     }
 
     private mutating func block(_ node: Node, _ tracked: Tracked?) {
@@ -113,11 +161,17 @@ struct Walk {
 
     private mutating func tracked(by node: Node, in outer: Tracked?) -> Tracked {
         let own = Tracked(isInsertion: node.name == "w:ins" || node.name == "w:moveTo",
-                          author: node["w:author"] ?? "", date: WordComments.date(node["w:date"], dates))
+                          author: node["w:author"] ?? "", date: date(node["w:date"]))
         guard let outer, outer.isInsertion != own.isInsertion else { return own }
         // Inserted, and then deleted by somebody else: never in the original.
         document.losses.add(.changes)
         return outer.isInsertion ? outer : own
+    }
+
+    /// Every mark of one change has the same date, which is slow to read.
+    private mutating func date(_ written: String?) -> Date? {
+        if written != lastDate.written { lastDate = (written, WordComments.date(written, dates)) }
+        return lastDate.date
     }
 
     /// The properties before a tracked change to them.
@@ -139,7 +193,7 @@ struct Walk {
     }
 
     /// The list the paragraph being read is in.
-    private struct Place { let list: String; let index: Int; let level: WordNumbering.Level }
+    private struct Place { let list: Int; let index: Int; let level: WordNumbering.Level }
 
     private mutating func begin(_ node: Node) {
         let now = node.child("w:pPr")
@@ -149,7 +203,7 @@ struct Walk {
 
         let list = properties?.child("w:numPr")
         let styleID = properties?.value("w:pStyle")
-        let listID = list?.value("w:numId") ?? style.numbering.id
+        let listID = list?.value("w:numId").flatMap { Int($0) } ?? style.numbering.id
         let level = numbering.level(listID, list?.number("w:ilvl") ?? style.numbering.level, style: styleID)
         if role == .body, let level, !level.1.isEmpty, !level.1.hasWords {
             role = .listItem(level: min(level.index, 8), number: level.1.isBullet ? nil : 1)
@@ -170,7 +224,7 @@ struct Walk {
         }
         close(end)
         if now?.child("w:sectPr") != nil, !isFlat { breakBefore = .sectionBreak }
-        fields = fields.filter(\.isShowing).map { Field(code: $0.code, isShowing: true) }
+        fields.endParagraph()
     }
 
     /// An empty paragraph with a line above or below it.
@@ -182,18 +236,19 @@ struct Walk {
 
     /// Counts the paragraph in its list. An item with nothing in it is a blank;
     /// words the numbering makes ("Chapter 1") are there with nothing typed.
-    private mutating func count(_ list: String, _ index: Int, _ level: WordNumbering.Level) {
+    private mutating func count(_ list: Int, _ index: Int, _ level: WordNumbering.Level) {
         let isBlank = ImportedParagraph(runs: runs).isBlank && after.isEmpty
         guard level.hasWords || !isBlank else { return }
         let number = numbering.next(list, index)
         if level.hasWords {
             var label = numbering.label(list, index)
+            package.budget.spend(label.utf8.count / 16)
             if isBlank { label = label.trimmingCharacters(in: .whitespaces) }
             runs.insert(ImportedRun(text: label), at: 0)
         } else if case .listItem(let depth, .some) = role {
             role = .listItem(level: depth, number: number)
             // Its letters or numerals are written as numbers.
-            if level.format != "decimal", lettered.insert("\(list) \(index)").inserted { document.losses.add(.formatting) }
+            if level.format != "decimal", lettered[list, default: []].insert(index).inserted { document.losses.add(.formatting) }
         } else if !level.isBullet, !level.isEmpty {
             document.losses.add(.formatting) // a numbered heading's number
         }
@@ -213,6 +268,7 @@ struct Walk {
             draft.breakBefore = breakBefore
             breakBefore = nil
         }
+        package.budget.spend(3) // an empty paragraph is a short element and a long value
         drafts.append(draft)
     }
 
@@ -220,6 +276,7 @@ struct Walk {
     private mutating func pageBreak() {
         guard !isFlat else { return }
         if !ImportedParagraph(runs: runs).isBlank || !after.isEmpty { close(nil) }
+        runs = [] // blank, and not to be looked through again at the next one
         breakBefore = .pageBreak
     }
 
@@ -267,6 +324,7 @@ struct Walk {
         guard let address else { return }
         pen.isInLink = true
         pen.link = Self.safe(address)
+        package.budget.spend(address.utf8.count / 16)
         if pen.link == nil { document.losses.add(.links) }
     }
 
@@ -311,9 +369,10 @@ struct Walk {
             }
         }
         var pen = outer
-        if let field = fields.last(where: \.isLink), !pen.isInLink {
+        if let link = fields.links.last, !pen.isInLink {
             pen.isInLink = true
-            pen.link = field.link
+            pen.link = link
+            package.budget.spend((link?.utf8.count ?? 0) / 16)
         }
         pen.traits = look.traits
         pen.underlined = look.underlined && !pen.isInLink
@@ -357,7 +416,7 @@ struct Walk {
         case "w:endnoteReference": note("e", node, pen)
         case "w:commentReference": reference(node)
         case "w:fldChar": field(node)
-        case "w:instrText", "w:delInstrText": if !fields.isEmpty { fields[fields.count - 1].code += node.text }
+        case "w:instrText", "w:delInstrText": fields.add(code: node.text)
         case "w:drawing", "w:pict", "w:object": graphic(node, pen)
         case "w:rt": document.losses.add(.formatting, words: WordText.words(in: node))
         case "mc:AlternateContent": for child in WordText.branch(node) { content(child, pen) }
@@ -376,17 +435,13 @@ struct Walk {
 
     private mutating func field(_ node: Node) {
         switch node["w:fldCharType"] {
-        case "begin": fields.append(Field())
+        case "begin": fields.begin()
         case "separate":
-            guard var field = fields.popLast() else { return }
-            field.isShowing = true
-            if let address = Self.address(inCode: field.code) {
-                field.isLink = true
-                field.link = Self.safe(address)
-                if field.link == nil { document.losses.add(.links) }
-            }
-            fields.append(field)
-        case "end": _ = fields.popLast()
+            guard let code = fields.separate(), let address = Self.address(inCode: code) else { return }
+            let link = Self.safe(address)
+            if link == nil { document.losses.add(.links) }
+            fields.follow(link)
+        case "end": fields.end()
         default: break
         }
     }
@@ -401,7 +456,7 @@ struct Walk {
     }
 
     private mutating func note(_ mark: String, _ node: Node, _ pen: Pen) {
-        guard let id = node["w:id"], !pen.isHidden, !fields.contains(where: { !$0.isShowing }) else { return }
+        guard let id = node["w:id"], !pen.isHidden, !fields.isHidden else { return }
         noted.insert(mark + id)
         let revision = pen.tracked.map { self.revision($0) }
         if revision == nil { change = nil }
@@ -412,7 +467,7 @@ struct Walk {
 
     private mutating func write(_ text: String, _ pen: Pen) {
         guard !text.isEmpty else { return }
-        if pen.isHidden || fields.contains(where: { !$0.isShowing }) {
+        if pen.isHidden || fields.isHidden {
             let words = WordText.words(text)
             if words > 0 { document.losses.add(.hiddenText, words: words) }
             return
@@ -422,13 +477,15 @@ struct Walk {
         var run = ImportedRun(text: text, traits: pen.traits, underlined: pen.underlined, link: pen.link,
                               comments: openThreads, revision: revision)
         if text.contains(where: { !$0.isWhitespace }) {
-            placed.formUnion(run.comments)
+            if !areOpenPlaced { placed.formUnion(openThreads) }
+            areOpenPlaced = true
             if !waiting.isEmpty {
                 let start = text.firstIndex { !$0.isWhitespace } ?? text.startIndex
                 let end = text[start...].firstIndex(where: \.isWhitespace) ?? text.endIndex
                 var word = run
                 word.text = String(text[..<end])
-                word.comments += waiting.filter { !word.comments.contains($0) }
+                word.comments += waiting.filter { !openThreads.contains($0) }
+                checkTogether(word.comments.count)
                 waiting = []
                 Self.join(word, to: &runs)
                 run.text = String(text[end...])
@@ -440,15 +497,16 @@ struct Walk {
     /// Adds `run`, as part of the last one when they look the same.
     private static func join(_ run: ImportedRun, to runs: inout [ImportedRun]) {
         guard !run.text.isEmpty || run.footnote != nil else { return }
-        if var last = runs.last, last.footnote == nil, run.footnote == nil {
-            let text = last.text
-            last.text = run.text
-            if last == run {
-                runs[runs.count - 1].text = text + run.text
-                return
-            }
+        if let last = runs.last, looksAlike(last, run) {
+            runs[runs.count - 1].text += run.text
+        } else {
+            runs.append(run)
         }
-        runs.append(run)
+    }
+
+    private static func looksAlike(_ a: ImportedRun, _ b: ImportedRun) -> Bool {
+        a.footnote == nil && b.footnote == nil && a.traits == b.traits && a.underlined == b.underlined
+            && a.revision == b.revision && a.link == b.link && a.comments == b.comments
     }
 
     /// One change goes on for as long as one person's marks touch: a deletion
@@ -467,25 +525,43 @@ struct Walk {
 
     // MARK: - Comments
 
-    private var openThreads: [String] {
-        var seen: Set<String> = []
-        return ranges.compactMap { comments.open[$0] }.filter { seen.insert($0).inserted }
+    /// More comments on one word than any book has make a little text cost much.
+    private func checkTogether(_ count: Int) {
+        if count > package.limits.commentsTogether { package.budget.spend(.max) }
     }
 
     private mutating func range(_ node: Node) {
         guard let id = node["w:id"], comments.open[id] != nil else { return }
-        if node.name == "w:commentRangeEnd" { ranges.removeAll { $0 == id } } else if ended.contains(id) { ranges.append(id) }
+        if node.name == "w:commentRangeEnd" {
+            ranges.removeAll { $0 == id }
+        } else if ended.contains(id), !ranges.contains(id) {
+            ranges.append(id)
+        } else {
+            return
+        }
+        checkTogether(ranges.count)
+        guard !package.budget.isSpent else { return }
+        var seen: Set<String> = []
+        openThreads = ranges.compactMap { comments.open[$0] }.filter { seen.insert($0).inserted }
+        areOpenPlaced = false
     }
 
     /// A comment whose range held no words goes on the word before it, or the
     /// next one where the paragraph has none yet.
     private mutating func reference(_ node: Node) {
         guard let thread = node["w:id"].flatMap({ comments.open[$0] }), placed.insert(thread).inserted else { return }
-        if !Self.mark(thread, onTheLastWordOf: &runs) { waiting.append(thread) }
+        if !mark(thread, onTheLastWordOf: &runs) {
+            waiting.append(thread)
+            checkTogether(waiting.count)
+        }
     }
 
-    private static func mark(_ comment: String, onTheLastWordOf runs: inout [ImportedRun]) -> Bool {
-        guard let n = runs.lastIndex(where: { $0.isShown(accepting: []) && $0.text.contains { !$0.isWhitespace } }) else { return false }
+    private func mark(_ comment: String, onTheLastWordOf runs: inout [ImportedRun]) -> Bool {
+        guard let n = runs.lastIndex(where: { $0.isShown(accepting: []) && $0.text.contains { !$0.isWhitespace } }) else {
+            package.budget.spend(runs.count)
+            return false
+        }
+        package.budget.spend(runs.count - n)
         let text = runs[n].text
         guard let last = text.lastIndex(where: { !$0.isWhitespace }) else { return false }
         let end = text.index(after: last)
@@ -497,6 +573,7 @@ struct Walk {
         }
         var word = pieces[1]
         word.comments.append(comment)
+        checkTogether(word.comments.count)
         runs.replaceSubrange(n...n, with: [pieces[0], word, pieces[2]].filter { !$0.text.isEmpty })
         return true
     }
@@ -505,14 +582,19 @@ struct Walk {
 
     /// The rows of a table or the cells of a row, out of whatever holds them.
     private static func unwrapped(_ nodes: [Node]) -> [Node] {
-        nodes.flatMap { node -> [Node] in
-            switch node.name {
-            case "w:sdt": return unwrapped(node.child("w:sdtContent")?.children ?? [])
-            case "w:customXml", "w:ins", "w:del", "w:moveTo", "w:moveFrom": return unwrapped(node.children)
-            case "mc:AlternateContent": return unwrapped(WordText.branch(node))
-            default: return [node]
+        var out: [Node] = []
+        func unwrap(_ nodes: [Node]) {
+            for node in nodes {
+                switch node.name {
+                case "w:sdt": unwrap(node.child("w:sdtContent")?.children ?? [])
+                case "w:customXml", "w:ins", "w:del", "w:moveTo", "w:moveFrom": unwrap(node.children)
+                case "mc:AlternateContent": unwrap(WordText.branch(node))
+                default: out.append(node)
+                }
             }
         }
+        unwrap(nodes)
+        return out
     }
 
     private static func holdsATable(_ table: Node) -> Bool {
@@ -526,6 +608,7 @@ struct Walk {
 
     private mutating func table(_ node: Node, _ tracked: Tracked?) {
         change = nil
+        var width = 0
         let rows = Self.unwrapped(node.children)
         let only = rows.filter { $0.name == "w:tr" }
         let isBox = only.count == 1 && Self.unwrapped(only[0].children).filter { $0.name == "w:tc" }.count == 1
@@ -560,7 +643,10 @@ struct Walk {
                 isMerged = isMerged || span > 1 || runsOn
             }
             cells.append(line)
+            width = max(width, line.count)
         }
+        // Every row is written as wide as the widest.
+        package.budget.spend(width * cells.count)
         if isWrittenOut || isMerged { document.losses.add(.tables) }
         if !isWrittenOut, !cells.isEmpty { add(Draft(paragraph: ImportedParagraph(role: .table(rows: cells)), after: others)) }
         change = nil
@@ -568,14 +654,14 @@ struct Walk {
 
     /// What stands between rows or cells: a comment's ends, or words out of place.
     private mutating func stray(_ node: Node, _ tracked: Tracked?) {
-        if node.name.hasPrefix("w:commentRange") || WordText.words(in: node) > 0 { block(node, tracked) }
+        block(node, tracked)
     }
 
     /// The text of a cell or a note as one stretch, a break between its
     /// paragraphs, and the pictures in it.
     private mutating func flat(_ nodes: [Node], _ tracked: Tracked? = nil) -> (runs: [ImportedRun], others: [ImportedParagraph]) {
         let outside = (drafts, runs, after, role, style, place, isFlat, fields)
-        (drafts, runs, after, isFlat, fields) = ([], [], [], true, [])
+        (drafts, runs, after, isFlat, fields) = ([], [], [], true, Fields())
         blocks(nodes, tracked)
         let inside = drafts
         (drafts, runs, after, role, style, place, isFlat, fields) = outside
@@ -623,17 +709,25 @@ struct Walk {
         var parts: Set<String> = []
         var boxes = 0
         var isRule = false
-        WordText.visit(node) { inner in
+        /// Whether there are words in it; each element is met once, however
+        /// deep the boxes in boxes go.
+        func look(in inner: Node) -> Bool {
+            var hasWords = false
             switch inner.name {
             case "a:blip": found.append(inner["r:embed"])
             case "v:imagedata": found.append(inner["r:id"])
-            case "w:txbxContent": boxes += WordText.words(in: inner) > 0 ? 1 : 0
+            case "w:t", "w:delText", "a:t", "m:t": hasWords = inner.text.contains { !$0.isWhitespace }
             default:
                 if ["t", "true", "1"].contains(inner["o:hr"]) { isRule = true }
-                parts.formUnion(["r:id", "r:dm"].compactMap { inner[$0] })
+                for name in ["r:id", "r:dm"] { if let id = inner[name] { parts.insert(id) } }
             }
-            return true
+            for child in inner.name == "mc:AlternateContent" ? WordText.branch(inner) : inner.children where look(in: child) {
+                hasWords = true
+            }
+            if hasWords, inner.name == "w:txbxContent" { boxes += 1 }
+            return hasWords
         }
+        _ = look(in: node)
         var words = WordText.words(in: node)
         if boxes > 0 {
             document.losses.add(.textBoxes, count: boxes, words: words)
@@ -663,8 +757,7 @@ struct Walk {
 
     /// A chart's or a diagram's words, which are in a part of its own.
     private mutating func words(inPart id: String) -> Int {
-        guard let link = links[id], !link.isExternal, counted.insert(link.target).inserted,
-              let part = try? package.part(WordPackage.name(link.target, from: package.documentPath)) else { return 0 }
+        guard let link = links[id], !link.isExternal, let part = try? package.part(link.target) else { return 0 }
         var words = 0
         WordText.visit(part) { node in
             if node.name == "a:t" || node.name == "c:v" { words += WordText.words(node.text) }
@@ -676,12 +769,11 @@ struct Walk {
     /// The id of a picture that is in the file, in a format the Mac shows.
     private mutating func picture(_ id: String?) -> String? {
         guard let link = id.flatMap({ links[$0] }), !link.isExternal else { return nil }
-        let name = WordPackage.name(link.target, from: package.documentPath)
-        if let known = pictures[name] { return known }
-        guard let data = package.data(name), let kind = Self.format(data) else { return nil }
+        if let known = pictures[link.target] { return known }
+        guard let data = package.data(link.target), let kind = Self.format(data) else { return nil }
         let picture = "image\(document.images.count + 1)"
         document.images.append(ImportedImage(id: picture, data: data, fileExtension: kind))
-        pictures[name] = picture
+        pictures[link.target] = picture
         return picture
     }
 
@@ -702,12 +794,11 @@ struct Walk {
     // MARK: - The whole
 
     mutating func finished() -> ImportedDocument {
-        for comment in waiting {
-            for n in drafts.indices.reversed() where Self.mark(comment, onTheLastWordOf: &drafts[n].paragraph.runs) {
-                waiting.removeAll { $0 == comment }
-                break
-            }
+        // Nothing came after these: the last word there is.
+        let last = waiting.isEmpty ? nil : drafts.lastIndex { draft in
+            draft.paragraph.runs.contains { $0.isShown(accepting: []) && $0.text.contains { !$0.isWhitespace } }
         }
+        if let last { waiting = waiting.filter { !mark($0, onTheLastWordOf: &drafts[last].paragraph.runs) } }
         placed.subtract(waiting)
         for comment in comments.threads {
             if comment.isResolved {
@@ -728,7 +819,39 @@ struct Walk {
             }
         })
         document.changes.removeAll { !used.contains($0.id) }
+        spendOnMarks()
         return document
+    }
+
+    /// `MarkdownWriter` goes through a paragraph, or the whole of a list, again
+    /// for each comment and each change in it: here, one unit for 16 bytes.
+    private func spendOnMarks() {
+        var bytes = 0
+        var marks: Set<String> = []
+        func settle() {
+            package.budget.spend(bytes / 16 * marks.count)
+            (bytes, marks) = (0, [])
+        }
+        func count(_ runs: [ImportedRun]) {
+            for run in runs {
+                bytes += run.text.utf8.count
+                switch run.revision {
+                case .inserted(let id), .deleted(let id): marks.insert(id)
+                case nil: break
+                }
+                // `c1` is a change and `1` a comment.
+                if !run.comments.isEmpty { marks.formUnion(run.comments) }
+            }
+        }
+        for paragraph in document.paragraphs {
+            var isItem = false
+            if case .listItem = paragraph.role { isItem = true }
+            if !isItem { settle() }
+            count(paragraph.allRuns)
+            if !isItem { settle() }
+        }
+        settle()
+        for note in document.footnotes.values { count(note); settle() }
     }
 
     /// Makes one paragraph of those an inserted or deleted paragraph end lies

@@ -9,15 +9,15 @@ import MaughamCore
 /// place for is a loss, with its words counted.
 enum WordReader {
 
-    static func read(_ data: Data) throws -> ImportedDocument {
-        let package = try WordPackage(data)
+    static func read(_ data: Data, limits: WordPackage.Limits = .init()) throws -> ImportedDocument {
+        let package = try WordPackage(data, limits: limits)
         guard let root = try package.part(package.documentPath), root.name == "w:document",
               let body = root.child("w:body") else { throw ImportRefusal.notWord }
         let links = try package.links(of: package.documentPath)
         /// The part of one type, which the document names or which is where Word puts it.
         func part(_ type: String) throws -> (path: String, root: ImportXML.Node)? {
             let named = links.values.first { $0.type == type && !$0.isExternal }
-            let path = WordPackage.name(named?.target ?? "\(type).xml", from: package.documentPath)
+            let path = named?.target ?? package.name("\(type).xml", from: package.documentPath)
             return try package.part(path).map { (path, $0) }
         }
 
@@ -33,10 +33,13 @@ enum WordReader {
             walk.notes(notes.root.children.filter { $0.name == "w:\(kind)" }, mark)
         }
         for link in links.values.sorted(by: { $0.target < $1.target }) where ["header", "footer"].contains(link.type) && !link.isExternal {
-            let words = try package.part(WordPackage.name(link.target, from: package.documentPath)).map { WordText.words(in: $0) } ?? 0
+            let words = try package.part(link.target).map { WordText.words(in: $0) } ?? 0
             if words > 0 { walk.document.losses.add(.headersAndFooters, words: words) }
         }
-        return walk.finished()
+        let document = walk.finished()
+        // The walk stops where the budget does; what it has by then is not the file.
+        guard !package.budget.isSpent else { throw ImportRefusal.tooLarge }
+        return document
     }
 
     private static func endedRanges(in body: ImportXML.Node) -> Set<String> {
@@ -113,25 +116,44 @@ struct WordComments {
             if ["1", "true"].contains(entry["w15:done"]) { resolved.insert(id) }
         }
         let dates = ISO8601DateFormatter()
+        var tops: [String: String] = [:]
         var places: [String: Int] = [:]
-        var seenIDs: Set<String> = []
+        var read: Set<String> = []
         for node in nodes {
-            guard let id = node["w:id"], seenIDs.insert(id).inserted else { continue }
-            var top = id
-            var seen: Set<String> = [id]
-            while let next = parent[top], seen.insert(next).inserted { top = next }
+            guard let id = node["w:id"], read.insert(id).inserted else { continue }
+            let top = Self.top(of: id, parent, &tops)
             let author = node["w:author"] ?? ""
             let date = Self.date(node["w:date"], dates)
             let text = node.children.map(WordText.shown).joined().trimmingCharacters(in: .whitespacesAndNewlines)
-            if top != id, let place = places[top] {
+            let place: Int
+            if top != id, let known = places[top] {
+                place = known
                 threads[place].replies.append(.init(author: author, date: date, text: text))
             } else {
-                top = id
-                places[id] = threads.count
-                threads.append(ImportedComment(id: id, author: author, date: date, text: text, isResolved: resolved.contains(id)))
+                place = threads.count
+                places[id] = place
+                // An id of our own, since every run under the comment holds it.
+                threads.append(ImportedComment(id: String(place), author: author, date: date, text: text,
+                                               isResolved: resolved.contains(id)))
             }
-            if !threads[places[top] ?? 0].isResolved { open[id] = top }
+            if !threads[place].isResolved { open[id] = threads[place].id }
         }
+    }
+
+    /// The comment at the head of the answers `id` is in. Each link is followed
+    /// once, however long the chain, and a ring ends where it closes.
+    private static func top(of id: String, _ parent: [String: String], _ tops: inout [String: String]) -> String {
+        var path = [id]
+        var seen: Set<String> = [id]
+        var top = tops[id]
+        while top == nil {
+            let here = path[path.count - 1]
+            guard let next = parent[here], seen.insert(next).inserted else { top = here; break }
+            top = tops[next]
+            path.append(next)
+        }
+        for step in path { tops[step] = top }
+        return top ?? id
     }
 
     static func date(_ written: String?, _ formatter: ISO8601DateFormatter) -> Date? {

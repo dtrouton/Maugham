@@ -15,25 +15,48 @@ enum ImportXML {
         /// `prefix:local`, with the prefix `parse` was given for the element's
         /// namespace, whatever the file calls it; `local` alone for any other.
         let name: String
-        var attributes: [String: String] = [:]
+        /// Pairs, not a dictionary, which costs twice the memory.
+        fileprivate(set) var attributes: [(name: String, value: String)] = []
         var children: [Node] = []
         /// The characters directly inside it.
         var text = ""
         /// Whether `xml:space` asks for the spaces at its ends to be kept.
         var preservesSpace = false
 
-        subscript(_ attribute: String) -> String? { attributes[attribute] }
+        subscript(_ attribute: String) -> String? { attributes.first { $0.name == attribute }?.value }
 
         func child(_ name: String) -> Node? { children.first { $0.name == name } }
     }
 
     static let maxDepth = 128
 
+    /// What one file may cost, shared by everything read from it. An element is
+    /// three units, each of its attributes one, four bytes of
+    /// text one, and 64 bytes of a part one:
+    /// a tree takes far more memory than the bytes it is written in, so those
+    /// alone are no limit. Whoever reads the tree spends more where a little of
+    /// the file makes a lot of the document.
+    final class Budget {
+        private(set) var left: Int
+
+        init(units: Int) { left = units }
+
+        var isSpent: Bool { left < 0 }
+
+        /// False once more is spent than there was.
+        @discardableResult
+        func spend(_ units: Int) -> Bool {
+            if left >= 0 { left -= min(max(units, 0), left + 1) }
+            return !isSpent
+        }
+    }
+
     /// `prefixes` gives the prefix to use for each namespace. Throws an
     /// `ImportRefusal`: a tree is whole or there is none.
-    static func parse(_ data: Data, prefixes: [String: String]) throws -> Node {
+    static func parse(_ data: Data, prefixes: [String: String], budget: Budget) throws -> Node {
+        guard budget.spend(data.count / 64) else { throw ImportRefusal.tooLarge }
         guard isPlain(data) else { throw ImportRefusal.damaged }
-        let builder = Builder(prefixes: prefixes)
+        let builder = Builder(prefixes: prefixes, budget: budget)
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldReportNamespacePrefixes = true
@@ -65,6 +88,7 @@ enum ImportXML {
 
     private final class Builder: NSObject, XMLParserDelegate {
         let prefixes: [String: String]
+        let budget: Budget
         var open: [Node] = []
         var root: Node?
         var refusal: ImportRefusal?
@@ -72,7 +96,10 @@ enum ImportXML {
         private var mappings: [String: [String]] = [:]
         private var attributeNames: [String: String] = [:]
 
-        init(prefixes: [String: String]) { self.prefixes = prefixes }
+        init(prefixes: [String: String], budget: Budget) {
+            self.prefixes = prefixes
+            self.budget = budget
+        }
 
         private func refuse(_ reason: ImportRefusal, _ parser: XMLParser) {
             refusal = refusal ?? reason
@@ -104,8 +131,9 @@ enum ImportXML {
                     qualifiedName: String?, attributes: [String: String]) {
             guard refusal == nil else { return }
             guard open.count < ImportXML.maxDepth else { return refuse(.tooDeep, parser) }
+            guard budget.spend(3 + attributes.count) else { return refuse(.tooLarge, parser) }
             var node = Node(name: namespaceURI.flatMap { prefixes[$0] }.map { "\($0):\(local)" } ?? local)
-            for (name, value) in attributes { node.attributes[attributeName(name)] = value }
+            node.attributes = attributes.map { (attributeName($0.key), $0.value) }
             node.preservesSpace = node["xml:space"].map { $0 == "preserve" } ?? open.last?.preservesSpace ?? false
             open.append(node)
         }
@@ -116,11 +144,13 @@ enum ImportXML {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if !open.isEmpty { open[open.count - 1].text += string }
+            guard refusal == nil, !open.isEmpty else { return }
+            guard budget.spend(string.utf8.count / 4) else { return refuse(.tooLarge, parser) }
+            open[open.count - 1].text += string
         }
 
         func parser(_ parser: XMLParser, foundCDATA block: Data) {
-            if !open.isEmpty { open[open.count - 1].text += String(decoding: block, as: UTF8.self) }
+            self.parser(parser, foundCharacters: String(decoding: block, as: UTF8.self))
         }
     }
 }

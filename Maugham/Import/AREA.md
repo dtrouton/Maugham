@@ -25,6 +25,7 @@ Every file in `Maugham/Import/` appears once.
 
 - **Nothing is written to disk before the writer presses Import**, and a name from a file never becomes a path.
 - **No word is lost untold.** Whatever does not come across as it was is an `ImportLoss`.
+- **What a file costs to read is bounded** (`ImportXML.Budget`); spend on whatever it can repeat by reference.
 - **A reader records; it does not decide.** Scene breaks, part starts and titles stay as facts, so splitting loses nothing.
 - **What text would read as is asked of Maugham's own parsers, never spelled again here.** `MarkdownInline` writes, reads back, and guards what nobody marked. New grammar goes in the awkward list in `ImportMarkdownWriterTests`.
 - **No invisible character is ever added to a manuscript.** It can stop a PDF compile.

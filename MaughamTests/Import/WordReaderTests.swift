@@ -726,6 +726,162 @@ final class WordReaderTests: XCTestCase {
         XCTAssertEqual(written(try fixture.read()), ["*Round.*"])
     }
 
+    // MARK: - Files made to cost more than they hold
+
+    private func refusal(_ fixture: WordFixture, _ change: (inout WordPackage.Limits) -> Void) throws -> ImportRefusal? {
+        var limits = WordPackage.Limits()
+        change(&limits)
+        do { _ = try fixture.read(limits); return nil }
+        catch { return error as? ImportRefusal }
+    }
+
+    func test_aPartPastTheByteLimitIsRefused() throws {
+        let fixture = W(W.p(W.r(String(repeating: "wave ", count: 1_000))))
+        XCTAssertNil(try refusal(fixture) { $0.partBytes = 8_000 })
+        XCTAssertEqual(try refusal(fixture) { $0.partBytes = 4_000 }, .tooLarge)
+    }
+
+    /// Few bytes, and a tree of many times that.
+    func test_elementsAndTheirAttributesAreCountedAcrossEveryPart() throws {
+        let empty = String(repeating: "<w:p/>", count: 400)
+        XCTAssertNil(try refusal(W(empty)) { $0.units = 3_000 })
+        XCTAssertEqual(try refusal(W(empty)) { $0.units = 1_000 }, .tooLarge)
+        XCTAssertEqual(try refusal(W(empty)) { $0.units = 2_000 }, .tooLarge, "the paragraphs made of them")
+        let text = W(W.p(W.r(String(repeating: "wave ", count: 8_000))))
+        XCTAssertNil(try refusal(text) { $0.units = 12_000 })
+        XCTAssertEqual(try refusal(text) { $0.units = 5_000 }, .tooLarge)
+
+        let attributes = (0..<400).map { "w:a\($0)=\"\"" }.joined(separator: " ")
+        XCTAssertNil(try refusal(W("<w:p \(attributes)/>")) { $0.units = 600 })
+        XCTAssertEqual(try refusal(W("<w:p \(attributes)/>")) { $0.units = 300 }, .tooLarge)
+
+        var both = W(empty)
+        both.media["word/header1.xml"] = Data(W.part("w:hdr", empty).utf8)
+        XCTAssertNil(try refusal(both) { $0.units = 3_000 }, "nothing names the header")
+        both.links = [.init(id: "h", type: "header", target: "header1.xml")]
+        XCTAssertEqual(try refusal(both) { $0.units = 3_000 }, .tooLarge)
+        XCTAssertNil(try refusal(both) { $0.units = 4_500 })
+    }
+
+    /// However many relationships lead to a part, and however they spell it.
+    func test_onePartIsReadOnceHoweverItIsNamed() throws {
+        var fixture = W(W.p(W.r("Text.") + ["c1", "c2", "c3"].map {
+            W.raw("<w:drawing><a:graphic><a:graphicData><c:chart r:id=\"\($0)\"/></a:graphicData></a:graphic></w:drawing>")
+        }.joined() + W.raw(W.picture("p1")) + W.raw(W.picture("p2"))))
+        fixture.media = [
+            "word/header1.xml": Data(W.part("w:hdr", W.p(W.r("Three plain words"))).utf8),
+            "word/charts/chart1.xml": Data(W.part("c:chartSpace", "<a:t>Boats by year</a:t>").utf8),
+            "word/media/image1.png": W.png,
+        ]
+        let headers = ["header1.xml", "HEADER1.xml", "./header1.xml", "/word/header1.xml", "../word/%68eader1.xml"]
+        fixture.links = headers.enumerated().map { .init(id: "h\($0.offset)", type: "header", target: $0.element) } + [
+            .init(id: "c1", type: "chart", target: "charts/chart1.xml"), .init(id: "c2", type: "chart", target: "Charts/chart1.xml"),
+            .init(id: "c3", type: "chart", target: "charts/./chart%31.xml"),
+            .init(id: "p1", type: "image", target: "media/image1.png"), .init(id: "p2", type: "image", target: "MEDIA/image1.png"),
+        ]
+        let document = try fixture.read()
+        XCTAssertEqual(document.losses.all, [
+            ImportLoss(kind: .drawings, count: 3, words: 3), ImportLoss(kind: .headersAndFooters, count: 1, words: 3),
+        ])
+        XCTAssertEqual(document.images.count, 1)
+        XCTAssertEqual(document.paragraphs.filter { $0.role == .image(id: "image1") }.count, 2)
+    }
+
+    /// A name in the zip may itself hold a percent sign.
+    func test_anEntrysOwnSpellingIsTriedFirst() throws {
+        var fixture = W(W.p(W.raw(W.picture("p"))))
+        fixture.media = ["word/media/a%20b.png": W.png]
+        fixture.links = [.init(id: "p", type: "image", target: "media/a%20b.png")]
+        XCTAssertEqual(try fixture.read().images.count, 1)
+    }
+
+    func test_aPartWithTooManyRelationshipsIsRefused() throws {
+        var fixture = W(W.p(W.r("Text.")))
+        fixture.links = (0..<20).map { .init(id: "l\($0)", type: "hyperlink", target: "https://example.org/\($0)", external: true) }
+        XCTAssertNil(try refusal(fixture) { $0.links = 20 })
+        XCTAssertEqual(try refusal(fixture) { $0.links = 19 }, .tooLarge)
+    }
+
+    /// One wide row makes every other row as wide.
+    func test_aTablesEmptyCellsAreCounted() throws {
+        let wide = "<w:tr>" + String(repeating: "<w:tc><w:tcPr><w:gridSpan w:val=\"63\"/></w:tcPr></w:tc>", count: 10) + "</w:tr>"
+        let rows = String(repeating: "<w:tr><w:tc>\(W.p(W.r("a")))</w:tc><w:tc/></w:tr>", count: 20)
+        let fixture = W("<w:tbl>\(wide)\(rows)</w:tbl>")
+        XCTAssertNil(try refusal(fixture) { $0.units = 20_000 })
+        XCTAssertEqual(try refusal(fixture) { $0.units = 5_000 }, .tooLarge)
+    }
+
+    /// Long words the file holds once and shows at every paragraph or link.
+    func test_textRepeatedByReferenceIsCounted() throws {
+        let long = String(repeating: "wave ", count: 2_000)
+        var numbered = W(String(repeating: W.p("", "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>"), count: 100))
+        numbered.numbering = Self.numbering.replacingOccurrences(of: "Chapter", with: long)
+        var linked = W(W.p(String(repeating: "<w:hyperlink r:id=\"l\">\(W.r("a"))</w:hyperlink>\(W.r("b"))", count: 100)))
+        linked.links = [.init(id: "l", type: "hyperlink", target: "https://example.org/" + long.replacingOccurrences(of: " ", with: ""), external: true)]
+        for fixture in [numbered, linked] {
+            XCTAssertNil(try refusal(fixture) { $0.units = 100_000 })
+            XCTAssertEqual(try refusal(fixture) { $0.units = 3_000 }, .tooLarge)
+        }
+    }
+
+    func test_tooManyCommentsOnTheSameWordsAreRefused() throws {
+        func fixture(_ body: String) -> WordFixture {
+            var fixture = W(W.p(body))
+            fixture.comments = (0..<6).map { comment($0, "Hm.", para: "0000000\($0)") }.joined()
+            return fixture
+        }
+        let ids = Array(0..<6)
+        let over = ids.map(start).joined() + W.r("word") + ids.map(end).joined()
+        let after = W.r("word") + ids.map(reference).joined(), before = ids.map(reference).joined() + W.r("word")
+        for body in [over, after, before] {
+            XCTAssertNil(try refusal(fixture(body)) { $0.commentsTogether = 6 }, body)
+            XCTAssertEqual(try refusal(fixture(body)) { $0.commentsTogether = 5 }, .tooLarge, body)
+        }
+        let apart = ids.map { W.r("word\($0) ") + reference($0) }.joined()
+        let again = String(repeating: start(0), count: 9) + W.r("word") + end(0)
+        for body in [apart, again] { XCTAssertNil(try refusal(fixture(body)) { $0.commentsTogether = 5 }, body) }
+    }
+
+    /// The writer writes a paragraph, or a list, again for each change in it.
+    func test_aLongStretchWithManyChangesIsCounted() throws {
+        let changed = W.r(String(repeating: "wave ", count: 40)) + W.ins(W.r("new "))
+        var list = W(String(repeating: W.p(changed, "<w:numPr><w:numId w:val=\"2\"/></w:numPr>"), count: 40))
+        list.numbering = Self.numbering
+        for fixture in [W(W.p(String(repeating: changed, count: 40))), list] {
+            XCTAssertNil(try refusal(fixture) { $0.units = 40_000 })
+            XCTAssertEqual(try refusal(fixture) { $0.units = 10_000 }, .tooLarge)
+        }
+        let apart = W(String(repeating: W.p(changed), count: 40))
+        XCTAssertNil(try refusal(apart) { $0.units = 10_000 })
+    }
+
+    /// Each looks back for a word past the same inserted runs.
+    func test_lookingBackForACommentsWordIsCounted() throws {
+        let inserted = W.ins((0..<200).map { W.r("a", $0 % 2 == 0 ? "<w:b/>" : "") }.joined())
+        var fixture = W(W.p(W.r("word") + inserted + (0..<9).map(reference).joined()))
+        fixture.comments = (0..<9).map { comment($0, "Hm.", para: "0000000\($0)") }.joined()
+        XCTAssertNil(try refusal(fixture) { $0.units = 6_000 })
+        XCTAssertEqual(try refusal(fixture) { $0.units = 4_000 }, .tooLarge)
+    }
+
+    /// Text under many comments costs its length once for each of them.
+    func test_longTextUnderManyCommentsIsCounted() throws {
+        var fixture = W(W.p((0..<6).map(start).joined() + W.r(String(repeating: "wave ", count: 20_000)) + (0..<6).map(end).joined()))
+        fixture.comments = (0..<6).map { comment($0, "Hm.", para: "0000000\($0)") }.joined()
+        XCTAssertNil(try refusal(fixture) { $0.units = 80_000 })
+        XCTAssertEqual(try refusal(fixture) { $0.units = 40_000 }, .tooLarge)
+    }
+
+    /// Each answers the other; both are still read, once.
+    func test_commentsThatAnswerEachOtherInARingAreBothKept() throws {
+        var fixture = W(W.p(W.r("a") + reference(0) + W.r(" b") + reference(1)))
+        fixture.comments = comment(0, "One.", para: "0000000A") + comment(1, "Two.", para: "0000000B")
+        fixture.commentsExtended = "<w15:commentEx w15:paraId=\"0000000A\" w15:paraIdParent=\"0000000B\"/>"
+            + "<w15:commentEx w15:paraId=\"0000000B\" w15:paraIdParent=\"0000000A\"/>"
+        let comments = try fixture.read().comments
+        XCTAssertEqual(comments.map(\.text) + comments.flatMap { $0.replies.map(\.text) }, ["First.\nOne.", "First.\nTwo."])
+    }
+
     // MARK: - No word lost untold
 
     /// Every word of the file is one of its own kind (`w17`), so each is found
