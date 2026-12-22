@@ -28,6 +28,9 @@ Every file in `Maugham/Import/` appears once.
 - `ImportedFile.swift` — a file read, cut and written, ready for the plan. The long work, off the main actor.
 - `ImportTarget.swift` — an open project as the plan sees it; what a kind holds.
 - `ImportPlan.swift` — the value the sheet edits: rows, target, every choice.
+- `ImportText.swift` — a written text as words and what else it holds.
+- `ImportPieces.swift` — a project's pieces as values, read from history.
+- `ImportDuplicates.swift` — copies and drafts; the rule is its doc comment.
 
 ## Rules
 

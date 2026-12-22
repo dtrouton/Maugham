@@ -1,0 +1,315 @@
+import XCTest
+import MaughamCore
+@testable import Maugham
+
+/// Copies and drafts among the rows of a plan.
+@MainActor
+final class ImportDuplicatesTests: XCTestCase {
+
+    // MARK: - Building
+
+    private func words(_ n: Int, seed: Int) -> [String] {
+        var state = UInt64(seed) &* 0x9E37_79B9_7F4A_7C15 &+ 1
+        let stock = ["tide", "bell", "net", "pier", "gull", "rope", "salt", "lamp", "keel", "oar", "weed", "shore", "cold",
+                     "mended", "waited", "rang", "drifted", "slept", "the", "a", "and", "under", "past", "no"]
+        return (0..<n).map { _ in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return stock[Int((state >> 33) % UInt64(stock.count))]
+        }
+    }
+
+    private func story(_ seed: Int, _ n: Int = 200) -> String { words(n, seed: seed).joined(separator: " ") + "." }
+
+    private func file(_ name: String, _ date: Double?) -> ImportFile {
+        ImportFile(name: name, modified: date.map(Date.init(timeIntervalSince1970:)), data: Data(), topLevel: URL(fileURLWithPath: "/x/\(name)"))
+    }
+
+    private func text(_ name: String, _ body: String, at date: Double? = nil) throws -> ImportedFile {
+        try ImportedFile(reading: ImportFile(
+            name: name, modified: date.map(Date.init(timeIntervalSince1970:)), data: Data(body.utf8),
+            topLevel: URL(fileURLWithPath: "/x/\(name)")))
+    }
+
+    private func doc(_ name: String, _ paragraphs: [ImportedParagraph], at date: Double? = nil,
+                     _ change: (inout ImportedDocument) -> Void = { _ in }) -> ImportedFile {
+        var document = ImportedDocument(paragraphs: paragraphs)
+        change(&document)
+        return ImportedFile(file(name, date), document)
+    }
+
+    private func para(_ text: String, _ traits: EmphasisTraits = []) -> ImportedParagraph {
+        ImportedParagraph(runs: [ImportedRun(text: text, traits: traits)])
+    }
+
+    private func plan(_ files: [ImportedFile], into project: ImportProject? = nil) -> ImportPlan {
+        var plan = ImportPlan(into: project)
+        for file in files { plan.add(file) }
+        return plan
+    }
+
+    private func compare(_ plan: ImportPlan, _ pieces: [String: ImportPieces] = [:]) throws -> ImportDuplicates {
+        var comparer = ImportComparer()
+        return try XCTUnwrap(comparer.compare(plan, pieces: pieces))
+    }
+
+    private func relation(_ found: ImportDuplicates, _ plan: ImportPlan, _ n: Int) -> ImportDuplicates.Relation? {
+        found[plan.rows[n].id].relation
+    }
+
+    private let harbour = ImportProject(id: "p", name: "Harbour", type: .collection, titles: [], refusal: nil)
+
+    private func piece(_ id: String, _ title: String, _ text: String, _ format: DocumentFormat = .markdown) -> ImportPieces.Piece {
+        ImportPieces.Piece(id: id, title: title, text: text, format: format)
+    }
+
+    // MARK: - Copies
+
+    func test_theNewestOfTwoAlikeIsKept() throws {
+        let body = story(1)
+        let plan = plan([try text("a.txt", body, at: 10), try text("b.txt", body.replacingOccurrences(of: " ", with: "  "), at: 20)])
+        let found = try compare(plan)
+        XCTAssertEqual(relation(found, plan, 0), .copy(of: .row(plan.rows[1].id)))
+        XCTAssertEqual(relation(found, plan, 1), .original)
+        XCTAssertEqual(found.leftOut, [plan.rows[0].id])
+        XCTAssertEqual(found[plan.rows[1].id].group, plan.rows[0].id)
+    }
+
+    func test_datedBeatsUndatedAndWithoutDatesTheFirstIsKept() throws {
+        let dated = plan([try text("a.txt", story(1)), try text("b.txt", story(1), at: 5)])
+        XCTAssertEqual(try compare(dated).leftOut, [dated.rows[0].id])
+        let neither = plan([try text("a.txt", story(1)), try text("b.txt", story(1))])
+        XCTAssertEqual(try compare(neither).leftOut, [neither.rows[1].id])
+    }
+
+    func test_quoteStyleAndFormAreNotADifference() throws {
+        let said = "\u{201C}It\u{2019}s late,\u{201D} she said. " + story(2)
+        let typed = "\"It's late,\" she said. " + story(2)
+        let plan = plan([doc("a.docx", [para(said)]), try text("b.txt", typed), try text("c.md", typed)])
+        XCTAssertEqual(try compare(plan).leftOut.count, 2)
+    }
+
+    /// What Markdown escapes and a script leaves as typed are the same words.
+    func test_escapedMarksAndScriptRowsReadAsTyped() throws {
+        let line = "# 4 *stars* [[here]] a_b \\ " + story(3, 40)
+        var plan = plan([doc("a.docx", [para(line)]), doc("b.docx", [para(line)])])
+        plan.setForm(.script, for: [plan.rows[1].id])
+        XCTAssertEqual(plan.rows[1].form, .script)
+        let found = try compare(plan)
+        XCTAssertEqual(found.leftOut.count, 1, "\(plan.rows.map(\.written.text))")
+    }
+
+    func test_oneWordsDifferenceIsADraftAndNotACopy() throws {
+        var other = words(200, seed: 4)
+        other[100] = "harbour"
+        for changed in [other.joined(separator: " ") + ".", story(4).replacingOccurrences(of: ".", with: "!"), "T" + story(4).dropFirst()] {
+            let plan = plan([try text("a.txt", story(4)), try text("b.txt", changed)])
+            let found = try compare(plan)
+            XCTAssertEqual(found.leftOut, [])
+            guard case .draft = relation(found, plan, 0) else { return XCTFail("\(String(describing: relation(found, plan, 0)))") }
+        }
+    }
+
+    // MARK: - Nothing lost
+
+    /// A plain-text save of a story has its words and not its italics.
+    func test_theOneThatHoldsMoreIsKeptThoughOlder() throws {
+        let plan = plan([doc("a.docx", [para(story(5)), para("The bell rang.", .italic)], at: 1),
+                         try text("b.txt", "\(story(5))\n\nThe bell rang.", at: 99)])
+        let found = try compare(plan)
+        XCTAssertEqual(relation(found, plan, 1), .copy(of: .row(plan.rows[0].id)))
+        XCTAssertEqual(found.leftOut, [plan.rows[1].id])
+    }
+
+    func test_whereEachHoldsSomethingNeitherIsACopy() throws {
+        let commented = doc("a.docx", [ImportedParagraph(runs: [ImportedRun(text: story(6), comments: ["1"])])]) {
+            $0.comments = [ImportedComment(id: "1", author: "Ada Quill", date: nil, text: "Cut?")]
+        }
+        let plan = plan([commented, doc("b.docx", [para(story(6), .italic)])])
+        let found = try compare(plan)
+        XCTAssertEqual(found.leftOut, [])
+        XCTAssertEqual(relation(found, plan, 0), .sameWords(as: .row(plan.rows[1].id), onlyHere: [.comments], onlyThere: [.emphasis]))
+    }
+
+    func test_picturesAndWhatAFileHoldsBesidesCount() throws {
+        func pictured(_ name: String, _ byte: UInt8, at date: Double) -> ImportedFile {
+            doc(name, [para(story(7)), ImportedParagraph(role: .image(id: "i"))], at: date) {
+                $0.images = [ImportedImage(id: "i", data: Data([byte]), fileExtension: "png")]
+            }
+        }
+        let two = plan([pictured("a.docx", 1, at: 1), pictured("b.docx", 2, at: 2)])
+        XCTAssertEqual(try compare(two).leftOut, [])
+        let boxed = plan([doc("a.docx", [para(story(7))], at: 1) { $0.losses.add(.textBoxes) }, doc("b.docx", [para(story(7))], at: 2)])
+        XCTAssertEqual(try compare(boxed).leftOut, [boxed.rows[1].id])
+    }
+
+    /// Word, RTF, Markdown and plain text of one story: one is kept, and it is
+    /// one that has the italics.
+    func test_oneStoryInFourFormsIsOneStory() throws {
+        let first = story(26), second = "The bell rang # twice [[so]] they said."
+        let rtf = "{\\rtf1\\ansi " + first + "\\par\n\\par\n{\\i " + second + "}\\par}"
+        let plan = plan([try text("a.txt", "\(first)\n\n\(second)", at: 9), try text("b.md", "\(first)\n\n*\(second)*", at: 1),
+                         try text("c.rtf", rtf, at: 2),
+                         doc("d.docx", [para(first), para(second, .italic)], at: 3)])
+        let found = try compare(plan)
+        XCTAssertEqual(found.leftOut, Set([0, 1, 2].map { plan.rows[$0].id }), "\(plan.rows.map(\.written.text))")
+    }
+
+    // MARK: - Drafts
+
+    func test_anExcerptSaysItIsInTheWholeAndTheWholeIsNotInIt() throws {
+        let whole = words(600, seed: 8)
+        let plan = plan([try text("whole.txt", whole.joined(separator: " ")),
+                         try text("part.txt", whole[100..<180].joined(separator: " "))])
+        let found = try compare(plan)
+        XCTAssertEqual(found.leftOut, [])
+        guard case .draft(_, let here, let there) = relation(found, plan, 1) else { return XCTFail() }
+        XCTAssertGreaterThan(here, 0.95)
+        XCTAssertLessThan(there, 0.2)
+        guard case .draft(_, let mine, _) = relation(found, plan, 0) else { return XCTFail() }
+        XCTAssertLessThan(mine, 0.2)
+    }
+
+    func test_aSharedTitlePageAndShortTextsAreNotDrafts() throws {
+        let page = story(100, 40)
+        let shared = plan([try text("a.txt", "\(page)\n\n\(story(9, 400))"), try text("b.txt", "\(page)\n\n\(story(10, 400))")])
+        XCTAssertNil(relation(try compare(shared), shared, 0))
+        let short = plan([try text("a.txt", "The bell rang under the pier all night."), try text("b.txt", "The bell rang under the pier all day.")])
+        XCTAssertNil(relation(try compare(short), short, 0))
+    }
+
+    func test_keepNewestKeepsTheNewestOfTheWholeOnes() throws {
+        var changed = words(200, seed: 11)
+        changed[50] = "harbour"
+        let plan = plan([try text("a.txt", story(11), at: 1), try text("b.txt", changed.joined(separator: " "), at: 2),
+                         try text("c.txt", story(11), at: 0)])
+        let found = try compare(plan)
+        let group = try XCTUnwrap(found[plan.rows[0].id].group)
+        let choice = try XCTUnwrap(found.keepNewest(group, in: plan))
+        XCTAssertEqual(choice.keep, plan.rows[1].id)
+        XCTAssertEqual(Set(choice.leaveOut), [plan.rows[0].id, plan.rows[2].id])
+    }
+
+    // MARK: - Pieces and projects
+
+    func test_aRowThatEqualsAPieceStartsAsLeftOut() throws {
+        let plan = plan([doc("The Bell.docx", [ImportedParagraph(role: .title, runs: [ImportedRun(text: "The Bell")]),
+                                               para(story(12), .italic)]) { $0.losses.add(.headersAndFooters) }], into: harbour)
+        let written = plan.rows[0].written.text
+        let found = try compare(plan, ["p": ImportPieces(pieces: [piece("d1", "The Bell", written)])])
+        XCTAssertEqual(relation(found, plan, 0), .copy(of: .piece(project: "p", id: "d1")))
+        XCTAssertEqual(found.title(of: .piece(project: "p", id: "d1"), in: plan), "The Bell")
+    }
+
+    func test_aRowWithMoreThanThePieceStaysTicked() throws {
+        let plan = plan([doc("a.docx", [para(story(13), .italic)])], into: harbour)
+        let found = try compare(plan, ["p": ImportPieces(pieces: [piece("d1", "a", story(13))])])
+        XCTAssertEqual(found.leftOut, [])
+        XCTAssertEqual(relation(found, plan, 0), .sameWords(as: .piece(project: "p", id: "d1"), onlyHere: [.emphasis], onlyThere: [.title]))
+    }
+
+    func test_rowsForDifferentProjectsAreNotCompared() throws {
+        var plan = plan([try text("a.txt", story(14)), try text("b.txt", story(14))])
+        plan.send(plan.rows[1].id, to: harbour)
+        let found = try compare(plan, ["p": ImportPieces()])
+        XCTAssertEqual(found.leftOut, [])
+        XCTAssertNil(relation(found, plan, 1))
+    }
+
+    func test_theWritersOwnTicksSurvive() throws {
+        var plan = plan([try text("a.txt", story(15), at: 1), try text("b.txt", story(15), at: 2)])
+        plan.setDestination(.manuscript, for: [plan.rows[0].id])
+        plan.leaveOutByDefault(try compare(plan).leftOut)
+        XCTAssertEqual(plan.rows.map(\.destination), [.manuscript, .manuscript])
+        XCTAssertTrue(plan.rows[0].isLeftOutByDefault)
+    }
+
+    func test_aRenamedRowKeepsItsGroup() throws {
+        var plan = plan([try text("a.txt", story(16)), try text("b.txt", story(16))])
+        let before = try compare(plan)
+        plan.rename(plan.rows[0].id, "Another name")
+        let after = try compare(plan)
+        XCTAssertEqual(after.answers, before.answers)
+        XCTAssertEqual(after.title(of: .row(plan.rows[0].id), in: plan), "Another name")
+    }
+
+    // MARK: - Reading a project
+
+    func test_aProjectsPiecesAreReadFromTheirHistoryAndAnUnreadableOneIsSaid() async throws {
+        let url = try await ProjectFactory.createCollectionProject(named: "Harbour", in: TestTemp.root)
+        let store = try await ProjectStore.load(from: url)
+        _ = try await store.addPieceHolding(story(17), title: "Kept", linkedTo: nil)
+        let lost = try await store.addPieceHolding(story(18), title: "Lost", linkedTo: nil)
+
+        let ops = url.appendingPathComponent(".maugham/ops")
+        let files = try FileManager.default.contentsOfDirectory(atPath: ops.path).filter { $0.hasPrefix(lost.id) }
+        XCTAssertFalse(files.isEmpty)
+        for name in files {
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: ops.appendingPathComponent(name).path)
+        }
+        store.derivedCache.invalidateAll()
+        defer {
+            for name in files {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: ops.appendingPathComponent(name).path)
+            }
+        }
+
+        let read = await ImportPieces.read(store)
+        XCTAssertEqual(read.pieces.map(\.title), ["Kept"])
+        XCTAssertEqual(read.unread, ["Lost"])
+
+        let plan = plan([try text("a.txt", story(18))], into: harbour)
+        let found = try compare(plan, ["p": read])
+        XCTAssertEqual(found.unreadPieces, ["p": ["Lost"]])
+        XCTAssertFalse(found[plan.rows[0].id].isComparedWithAllPieces)
+        // Nor is a project nothing was read of one with nothing like it.
+        XCTAssertFalse(try compare(plan)[plan.rows[0].id].isComparedWithAllPieces)
+    }
+
+    // MARK: - What it costs
+
+    func test_onlyTheTextsASplitWroteAreReadAgain() throws {
+        var plan = plan([try text("a.txt", "\(story(19))\n\n\(story(20))"), try text("b.txt", story(21)), try text("c.txt", story(22))])
+        var comparer = ImportComparer()
+        _ = comparer.compare(plan, pieces: [:])
+        XCTAssertEqual(comparer.textsRead, 3)
+        let text = plan.rows[0].written.text
+        plan.split(plan.rows[0].id, at: text.utf16.count - 1)
+        _ = comparer.compare(plan, pieces: [:])
+        XCTAssertEqual(comparer.textsRead, 5)
+        plan.rename(plan.rows[0].id, "x")
+        _ = comparer.compare(plan, pieces: [:])
+        XCTAssertEqual(comparer.textsRead, 5)
+    }
+
+    func test_whatIsTooLargeSaysItWasNotCompared() throws {
+        let plan = plan([try text("a.txt", story(23)), try text("b.txt", story(23))])
+        var comparer = ImportComparer()
+        comparer.limits.text = 50
+        let found = try XCTUnwrap(comparer.compare(plan, pieces: [:]))
+        XCTAssertEqual(found.leftOut, [])
+        XCTAssertFalse(found[plan.rows[0].id].isCompared)
+        comparer = ImportComparer()
+        comparer.limits.allWords = 10
+        var changed = words(200, seed: 23)
+        changed[3] = "harbour"
+        let drafts = self.plan([try text("a.txt", story(23)), try text("b.txt", changed.joined(separator: " "))])
+        XCTAssertFalse(try XCTUnwrap(comparer.compare(drafts, pieces: [:]))[drafts.rows[0].id].isCompared)
+    }
+
+    func test_manyAlikeAndOneWordOverAndOverDoNotBlowUp() throws {
+        let many = try text("a.txt", story(24, 60))
+        let plan = plan(Array(repeating: many, count: 1_500) + [try text("z.txt", Array(repeating: "tide", count: 200_000).joined(separator: " "))])
+        XCTAssertEqual(try compare(plan).leftOut.count, 1_499)
+    }
+
+    func test_aCancelledTaskStops() async throws {
+        let plan = plan([try text("a.txt", story(25))])
+        let task = Task { () -> ImportDuplicates? in
+            withUnsafeCurrentTask { $0?.cancel() }
+            var comparer = ImportComparer()
+            return comparer.compare(plan, pieces: [:])
+        }
+        let found = await task.value
+        XCTAssertNil(found)
+    }
+}
