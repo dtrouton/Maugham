@@ -66,7 +66,8 @@ should treat these as intentional.
 | Lyrics `~` | Core already parses. This milestone: publish emits them (italic, own block — convention), Mac/phone styling made deliberate (italic), doc'd. |
 | Scene numbers `#1A#` | Reopened: production drafts need them. Core parses + strips into `FountainLine` metadata; Mac/phone display subtly (faded, like syntax markers); publish right-aligns them on the slugline. |
 | Dot-less scene stems (`INT ROOM - DAY`, `INT/EXT`, `I/E`, `EXT/INT` …) | Spec-valid stems accepted with dot OR space; blank-line gate keeps false positives low. |
-| Two-space "held" blank line in dialogue | A line of exactly two spaces continues the dialogue block per spec. |
+| Two-space "held" blank line in dialogue | A line of nothing but spaces continues the dialogue block per spec, and publishes as one blank line. |
+| Line breaks in dialogue and action (added 2026-12-22) | Each typed line publishes as a line, in PDF, EPUB and Word: the spec "takes every carriage return as intent" and allows manual line breaks in dialogue. Before, publish joined them with a space. No break opens or closes a block, and a line that was only a note leaves none. Prose keeps Markdown's rule. |
 | Emphasis escaping `\*` `\_` in Fountain | Same escapes decision as prose, applied in the shared scanner. |
 | A backslash that holds a line's own mark (added 2026-12-22) | `\.38 calibre`: before a mark that would say what the line is, at its start, or after a typed `#9#`, `^` or `<` that would end a heading, a name or a transition. The mark is text and the backslash does not print. Not in Fountain 1.1, where nothing holds a `.` in a speech. It changes no line's type. Any other backslash prints. |
 

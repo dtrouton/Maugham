@@ -39,6 +39,7 @@ enum TranslatedFountainStructure {
     static func preserving(source: String, translated: String) -> String {
         let tokenizer = FountainTokenizer()
         let sourceLines = tokenizer.parse(source).lines
+        let translated = holdingBlanks(as: sourceLines, in: translated, tokenizer)
         let translatedLines = tokenizer.parse(translated).lines
         guard !sourceLines.isEmpty,
               sourceLines.count == translatedLines.count else { return translated }
@@ -78,6 +79,24 @@ enum TranslatedFountainStructure {
             return translated
         }
         return pieces.joined()
+    }
+
+    /// The translated text with each blank line held where the source's is. A
+    /// translator that dropped the spaces typed no end to the speech, and an
+    /// empty line there would make action of all that follows.
+    private static func holdingBlanks(
+        as source: [FountainLine], in translated: String, _ tokenizer: FountainTokenizer
+    ) -> String {
+        guard source.contains(where: \.isHeldBlank) else { return translated }
+        let lines = tokenizer.parse(translated).lines
+        let ns = translated as NSString
+        guard lines.count == source.count,
+              lines.reduce(0, { $0 + $1.range.length }) == ns.length else { return translated }
+        return zip(source, lines).map { src, dst in
+            let raw = ns.substring(with: dst.range)
+            let isEmpty = src.isHeldBlank && dst.content.isEmpty && !dst.isHeldBlank
+            return (isEmpty ? "  " : "") + raw
+        }.joined()
     }
 
     /// Per-entry display text for a fountain piece: the translation with the

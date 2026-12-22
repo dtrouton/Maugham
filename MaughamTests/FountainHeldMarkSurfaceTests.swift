@@ -24,12 +24,13 @@ final class FountainHeldMarkSurfaceTests: XCTestCase {
 
     func test_publishPrintsTheMarkAndNotTheBackslash() {
         let want: [ProjectAST.FountainNode] = [
-            .sceneHeading("INT. PIER #9#", sceneNumber: nil), .action([.text(".38 calibre. @home")]),
-            .character("MARA ^"), .dialogue([.text(".38 calibre? [[so]] she said *No*")]), .transition("a <"),
+            .sceneHeading("INT. PIER #9#", sceneNumber: nil), .action([.text(".38 calibre."), .lineBreak, .text("@home")]),
+            .character("MARA ^"),
+            .dialogue([.text(".38 calibre?"), .lineBreak, .text("[[so]] she said"), .lineBreak, .text("*No*")]), .transition("a <"),
         ]
         XCTAssertEqual(nodes(script), want)
         // Speech with no name over it, and the start of a line that is not one.
-        XCTAssertEqual(nodes("Rain.\n\\~50 gulls"), [.action([.text("Rain. ~50 gulls")])])
+        XCTAssertEqual(nodes("Rain.\n\\~50 gulls"), [.action([.text("Rain."), .lineBreak, .text("~50 gulls")])])
         XCTAssertEqual(nodes("!\\.38 a \\.38"), [.action([.text("\\.38 a \\.38")])])
         XCTAssertEqual(nodes("![[a note]] So."), [.action([.text("So.")])])
     }
@@ -39,7 +40,7 @@ final class FountainHeldMarkSurfaceTests: XCTestCase {
         let ast = ProjectAST(sections: [section])
         let tex = LaTeXBodyEmitter.emit(ast)
         XCTAssertFalse(tex.contains("textbackslash"), tex)
-        XCTAssertTrue(tex.contains("\\action{.38 calibre. @home}"), tex)
+        XCTAssertTrue(tex.contains("\\action{.38 calibre.\\newline @home}"), tex)
         let page = XHTMLBodyEmitter.emit(ast)
         XCTAssertFalse(page.contains("\\"), page)
         XCTAssertTrue(page.contains("<p class=\"scene-heading\">INT. PIER #9#</p>"), page)

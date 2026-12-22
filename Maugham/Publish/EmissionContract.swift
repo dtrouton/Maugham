@@ -50,6 +50,8 @@ public enum EmissionContract {
         .init(label: "Scene heading with number",
               source: "INT. HOUSE - DAY #4A#"),
         .init(label: "Dual dialogue", source: "ALICE\nHello.\n\nBOB ^\nHi."),
+        .init(label: "Lines and held blanks (`\\mbox{}` is a gap the writer typed; a speech over 36 lines comes as several `\\dialogue`)",
+              source: "ALICE\nOne line.\nThe next.\n  \nAfter a gap.\n\nShe waits.\nShe goes."),
         .init(label: "Lyric", source: "~The moon is out"),
         .init(label: "Centered", source: "> THE END <"),
         .init(label: "Page break (===)", source: "==="),

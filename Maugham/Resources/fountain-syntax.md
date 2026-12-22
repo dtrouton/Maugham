@@ -61,6 +61,8 @@ Anything that isn't one of the elements below is action, and runs the full width
 Two friends sit across from each other.
 ```
 
+Each new line you type inside a paragraph of action is a new line when the script is published. A "blank" line with two spaces on it leaves a blank line there without ending the paragraph.
+
 ### Scene heading
 
 A line after a blank line that starts with `INT`, `EXT`, `EST`, `INT/EXT`, `EXT/INT` or `I/E` (any capitalization), followed by a period or a space, is a scene heading. It shows in bold.
@@ -142,7 +144,9 @@ You ever wonder if we made the right call?
 What if we'd just driven north that night?
 ```
 
-To leave a gap inside a speech without ending it, put exactly two spaces on the "blank" line. A truly empty line ends the dialogue.
+**Each new line you type is a new line when the script is published.** A speech runs on only where a line reaches the edge of its column, so let long lines wrap by themselves and press Return only where you want a break.
+
+To leave a gap inside a speech without ending it, put two spaces on the "blank" line. It publishes as one blank line, and two such lines as two. A truly empty line ends the dialogue.
 
 ### Parenthetical
 

@@ -267,7 +267,7 @@ struct FountainSemanticRenderer: View {
     /// calling it per row is fine (tripwire 4 forbids *parsing* in the body, not
     /// this constant-time descriptor lookup).
     @ViewBuilder
-    private func row(for line: FountainLine) -> some View {
+    func row(for line: FountainLine) -> some View {
         let style = FountainStyler.style(for: line)
 
         styledText(line, style: style)
@@ -292,7 +292,8 @@ struct FountainSemanticRenderer: View {
     private func styledText(_ line: FountainLine, style: FountainLineStyle) -> Text {
         guard !line.inlineSpans.isEmpty, line.element != .note else {
             // Fast path — no spans or a .note element (styled at element level).
-            let content = style.uppercased ? line.content.uppercased() : line.content
+            // A held blank is a line high, as published; an empty text is less.
+            let content = line.isHeldBlank ? " " : style.uppercased ? line.content.uppercased() : line.content
             var t = Text(content).font(font(for: style.role))
             if style.weight == .bold { t = t.bold() }
             if style.italic { t = t.italic() }

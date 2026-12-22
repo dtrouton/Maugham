@@ -12,6 +12,10 @@ _Not released. Version and date to be decided._
 - **Comments become notes and tracked changes become suggestions.**
 - **The originals are kept** in Research, each piece linked to its own.
 
+## Changed: published scripts keep your lines
+
+- **A new line inside a speech or inside action, or a blank one held with two spaces, now publishes as you typed it**, in PDF, EPUB and Word. Before, the lines were run together. This changes scripts you already have, and their page counts may grow slightly.
+
 ## Fixes
 
 - Maugham no longer crashes on a paragraph that begins with an unusual space (such as a non-breaking space) before `>`, or on a line of thousands of `>`.

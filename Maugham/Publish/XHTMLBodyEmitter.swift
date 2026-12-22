@@ -570,6 +570,12 @@ public enum XHTMLBodyEmitter {
         }.joined()
     }
 
+    /// The lines of a speech or of action. A page shows nothing for the last
+    /// `<br/>` of a paragraph, so a gap that ends one takes another.
+    private static func scriptLines(_ xs: [ProjectAST.Inline], _ scope: Scope) -> String {
+        emitInline(xs, scope) + (xs.last == .lineBreak ? "<br/>" : "")
+    }
+
     private static func emit(fountain: ProjectAST.FountainNode, anchor: Anchor?,
                              scope: Scope, into out: inout [String]) {
         switch fountain {
@@ -584,11 +590,11 @@ public enum XHTMLBodyEmitter {
             } ?? ""
             out.append("<p class=\"scene-heading\"\(idAttribute(anchor))>\(linked)\(numbered)</p>")
         case .action(let xs):
-            out.append("<p class=\"action\"\(idAttribute(anchor))>\(emitInline(xs, scope))</p>")
+            out.append("<p class=\"action\"\(idAttribute(anchor))>\(scriptLines(xs, scope))</p>")
         case .character(let s):
             out.append("<p class=\"character\"\(idAttribute(anchor))>\(XHTMLEscape.escape(s))</p>")
         case .dialogue(let xs):
-            out.append("<p class=\"dialogue\"\(idAttribute(anchor))>\(emitInline(xs, scope))</p>")
+            out.append("<p class=\"dialogue\"\(idAttribute(anchor))>\(scriptLines(xs, scope))</p>")
         case .parenthetical(let xs):
             out.append("<p class=\"parenthetical\"\(idAttribute(anchor))>\(emitInline(xs, scope))</p>")
         case .transition(let s):
