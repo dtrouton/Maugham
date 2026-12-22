@@ -80,6 +80,8 @@ enum ImportLanding {
     struct Doors {
         var admits: @MainActor (ProjectStore) async -> Bool = { await StartAPieceDoor.admits(store: $0) }
         var trash: @MainActor (URL) async throws -> Void = { _ = try await NSWorkspace.shared.recycle([$0]) }
+        /// The name the writer signs notes with.
+        var ownName: @MainActor () -> String = { UserPreferences().collaboratorDisplayName }
     }
 
     /// Lands `plan`. A new project is made in `folder`.
@@ -102,6 +104,49 @@ enum ImportLanding {
         // Its own task: a store's save that met a cancelled one would stop short.
         let work = Task { await landing.run() }
         return await withTaskCancellationHandler { await work.value } onCancel: { isCancelled.withLock { $0 = true } }
+    }
+
+    /// Adds `notes` to the document they were written with, and answers what
+    /// could not be, in sentences. One that is refused costs no other, and no
+    /// text changes. Told to the project's windows once, at the end.
+    static func add(_ notes: ImportNotes, of written: WrittenText, to document: Document, names: ImportNames) async -> [String] {
+        let ids = document.sequence
+        /// Whether each paragraph asked about is in the document as it was written.
+        var known: [Int: Bool] = [:]
+        func isThere(_ n: Int) -> Bool {
+            if let answer = known[n] { return answer }
+            let answer = ids.count == written.paragraphs.count && document.paragraph(id: ids[n]) == written.paragraphs[n]
+            known[n] = answer
+            return answer
+        }
+        var problems: [String] = []
+        var unplaced = 0, refused = 0, added = 0
+        for note in notes.notes {
+            await Task.yield()
+            let author = AnnotationAuthor(sourceKind: .human, displayName: names.name(for: note.author))
+            do {
+                if let n = note.paragraph, isThere(n) {
+                    _ = try await document.addAnnotation(
+                        kind: note.replacement == nil ? .comment : .suggestedChange, paragraphId: ids[n], body: note.body,
+                        suggestedText: note.replacement, span: note.span, author: author, announcing: false)
+                } else {
+                    if note.replacement != nil { unplaced += 1 }
+                    _ = try await document.addAnnotation(
+                        kind: .craftNote, paragraphId: nil, body: note.unplacedBody(in: written), author: author, announcing: false)
+                }
+                added += 1
+            } catch {
+                refused += 1
+                if refused <= 5 {
+                    let what = "\(note.isChange ? "A change" : "A comment") by \(author.displayName) could not be added"
+                    problems.append("\(what): “\(ImportNotes.opening(note.replacement ?? note.body, 200))”")
+                }
+            }
+        }
+        if refused > 5 { problems.append("\(refused - 5) more comments and changes could not be added. The file has them.") }
+        if unplaced > 0 { problems.append(ImportNotes.unplaced(unplaced)) }
+        if added > 0 { document.announceAnnotationsChanged() }
+        return problems
     }
 
     /// A name typed for a project, as the name of its folder: the one name here
@@ -132,6 +177,8 @@ private final class Landing {
     private var report: Report
     private var going: [Row] = []
     private var gone = 0
+    /// By `ImportProject.id`, asked once each.
+    private var names: [String: ImportNames] = [:]
 
     init(plan: ImportPlan, folder: URL, sessions: ProjectSessionRegistry, earlier: Report?, doors: ImportLanding.Doors, now: Date,
          progress: @escaping @MainActor (ImportLanding.Progress) -> Void, isCancelled: @escaping @MainActor () -> Bool) {
@@ -324,6 +371,23 @@ private final class Landing {
         await Task.detached { [plan] in plan.written(row.id) { paths[$0] } }.value
     }
 
+    private func notes(of row: Row, in written: WrittenText) async -> ImportNotes {
+        await Task.detached { [document = plan.files[row.file].document] in
+            ImportNotes(written, of: document, in: row.paragraphs)
+        }.value
+    }
+
+    private func names(in store: ProjectStore) async -> ImportNames {
+        let url = store.url, key = ProjectSessionRegistry.key(for: url)
+        if let known = names[key] { return known }
+        let admitted = await Task.detached {
+            try? TrustResolution.verifiedRegistry(projectURL: url).people.flatMap { [$0.label, $0.ownName] }
+        }.value
+        let names = ImportNames(own: doors.ownName(), cast: store.manifest, admitted: admitted)
+        self.names[key] = names
+        return names
+    }
+
     private func piece(_ row: Row, in session: ProjectSession, as made: StructureItem?) async throws -> Made {
         let store = session.projectStore
         var written = await written(row)
@@ -336,9 +400,11 @@ private final class Landing {
             }
             written = await self.written(row, paths)
             return written.text
-        }, whileOpen: { _ in
-            // The one place a piece's comments and changes can be added: its
-            // `written`, and its document open with every paragraph in it.
+        }, whileOpen: { document in
+            let notes = await self.notes(of: row, in: written)
+            problems += notes.problems
+            guard !notes.notes.isEmpty else { return }
+            problems += await ImportLanding.add(notes, of: written, to: document, names: await self.names(in: store))
         })
 
         let figures = Set((store.manifest.figures ?? []).map(\.id))
@@ -382,8 +448,15 @@ private final class Landing {
             saved.append(folder.appendingPathComponent(name)) // local-path: minted by ImagePasteHandler a line above
             return name
         }
-        // The one place a note's text can be added to before it is saved.
-        let text = await written(row, paths).text
+        let written = await written(row, paths)
+        let notes = await notes(of: row, in: written)
+        problems += notes.problems
+        var text = written.text
+        if !notes.notes.isEmpty {
+            let names = await names(in: store)
+            let list = await Task.detached { notes.listed(names) }.value
+            text += (text.isEmpty ? "" : "\n\n") + list
+        }
         let outcome = await session.documentStore.saveResearchNote(itemId: created.id, text: text, by: .writer, mustLand: true, from: store)
         guard case .saved = outcome else {
             for url in saved { try? FileManager.default.removeItem(at: url) } // the copies this call made

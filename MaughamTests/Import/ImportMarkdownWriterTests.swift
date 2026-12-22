@@ -509,8 +509,8 @@ final class ImportMarkdownWriterTests: XCTestCase {
             para(.body, run("All new.", [], .inserted(change: "p"))), para(.body, run("All gone.", [], .deleted(change: "g"))))
         XCTAssertEqual(written.paragraphs, ["The old man", "All gone."])
         XCTAssertEqual(written.changes, [
-            WrittenChange(change: "d", paragraph: 0, effect: .replace(range: 4..<11, with: "man", isWhole: false)),
-            WrittenChange(change: "i", paragraph: 0, effect: .replace(range: 8..<11, with: "man of the sea", isWhole: false)),
+            // Apart, either would take away the "man" the other is found by.
+            WrittenChange(change: "d", joined: ["i"], paragraph: 0, effect: .replace(range: 4..<11, with: "man of the sea", isWhole: false)),
             WrittenChange(change: "p", paragraph: 0, effect: .addAfter("All new.")),
             WrittenChange(change: "g", paragraph: 1, effect: .removeParagraph),
         ])
@@ -562,13 +562,14 @@ final class ImportMarkdownWriterTests: XCTestCase {
         XCTAssertEqual(told.losses.all, [ImportLoss(kind: .changes, count: 80, words: 80)], "the inserted words are nowhere else")
     }
 
-    /// Each change writes the whole paragraph again, however easily it is placed.
+    /// Each change writes the whole paragraph again, however easily it is placed,
+    /// and so does each two side by side.
     func test_everyChangeCostsTheLengthOfItsParagraph() {
         let document = ImportedDocument(paragraphs: [ImportedParagraph(role: .body, runs: (100..<140).flatMap { n in
             [run("kept\(n) "), run("lost\(n) ", [], .deleted(change: "\(n)"))]
         })])
-        let written = MarkdownWriter.write(document, options: .init(changeCharacters: 100_000))
-        XCTAssertEqual(written.changes.count, 40)
+        let written = MarkdownWriter.write(document, options: .init(changeCharacters: 200_000))
+        XCTAssertEqual(written.changes.map(\.joined.count), Array(repeating: 0, count: 38) + [1], "the last two have only the one word between them")
         let told = MarkdownWriter.write(document, options: .init(changeCharacters: 20_000))
         XCTAssertEqual(told.changes, [])
         XCTAssertEqual(told.paragraphs, written.paragraphs)
@@ -634,7 +635,9 @@ final class ImportMarkdownWriterTests: XCTestCase {
             [run(String(repeating: "wave ", count: 30)), run("new ", [], .inserted(change: "\(n)"))]
         })])
         let written = MarkdownWriter.write(document)
-        XCTAssertEqual(written.changes.filter { !isWhole($0) }.count, 10)
+        // One made would send the next to the wrong "wave", so they are made together.
+        XCTAssertEqual(written.changes.map { [$0.change] + $0.joined }, [(0..<10).map(String.init)])
+        XCTAssertEqual(written.changes.map(isWhole), [true])
         let told = MarkdownWriter.write(document, options: .init(changeCharacters: 200_000))
         XCTAssertEqual(told.changes, [])
         XCTAssertEqual(told.losses.all, [ImportLoss(kind: .changes, count: 10, words: 10)])

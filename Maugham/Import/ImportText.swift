@@ -55,8 +55,18 @@ struct ImportText: Sendable, Equatable {
         words = builder.lines.joined(separator: "\n")
     }
 
+    /// A stretch of Markdown as it is shown, without its marks.
+    static func shown(_ text: String) -> String {
+        var builder = Builder()
+        builder.evens = false
+        builder.markdown([.paragraph(lines: text.components(separatedBy: "\n"))], quoted: false)
+        return builder.lines.joined(separator: "\n")
+    }
+
     private struct Builder {
         var out = ImportText()
+        /// Whether spacing and quote style are evened out.
+        var evens = true
         var lines: [String] = []
 
         /// Marks are told by the line they are on.
@@ -140,7 +150,7 @@ struct ImportText: Sendable, Equatable {
         }
 
         private mutating func append(_ line: some StringProtocol) {
-            let evened = ImportText.evened(line)
+            let evened = evens ? ImportText.evened(line) : line.trimmingCharacters(in: .whitespaces)
             if !evened.isEmpty { lines.append(evened) }
         }
 
@@ -224,25 +234,14 @@ struct ImportText: Sendable, Equatable {
             add(.leftBehind, "picture " + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         }
 
-        func words(_ paragraph: Int?, _ range: Range<Int>?) -> String {
-            guard let paragraph, let range else { return "" }
-            return Self.evened(String(row.written.paragraphs[paragraph].dropFirst(range.lowerBound).prefix(range.count)))
-        }
-        let comments = Dictionary(document.comments.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for written in row.written.comments {
-            guard let comment = comments[written.comment] else { continue }
-            let said = ([comment.author, comment.text] + comment.replies.flatMap { [$0.author, $0.text] }).map(Self.evened)
-            add(.comments, (said + [words(written.paragraph, written.range)]).joined(separator: "\u{1}"))
-        }
-        for change in row.written.changes {
-            switch change.effect {
-            case .replace(let range, let with, _): add(.changes, words(change.paragraph, range) + "\u{1}" + Self.evened(with))
-            case .removeParagraph:
-                add(.changes, "remove " + (change.paragraph.map { Self.evened(row.written.paragraphs[$0]) } ?? ""))
-            case .addAfter(let text): add(.changes, "add " + Self.evened(text))
-            }
-        }
+        let notes = ImportNotes(row.written, of: document, in: row.paragraphs)
+        for note in notes.notes { add(note.author, note.body, note.span?.quote, note.replacement) }
+        // What no note holds: a piece would not have it either.
+        if notes.leftOut > 0 { add(.leftBehind, "notes past the most \(row.textVersion)") }
         let losses = plan.losses(of: row.id)
+        for comment in document.comments where comment.isResolved && losses.count(.resolvedComments) > 0 {
+            add(.leftBehind, "resolved " + Self.evened(([comment.text] + comment.replies.map(\.text)).joined(separator: "\u{1}")))
+        }
         for loss in losses.all {
             switch loss.kind {
             case .textBoxes, .drawings, .headersAndFooters, .hiddenText, .comments, .changes, .resolvedComments,
@@ -261,5 +260,16 @@ struct ImportText: Sendable, Equatable {
     init(piece: ImportPieces.Piece) {
         self.init(piece.text, format: piece.format)
         add(.title, Self.evened(piece.title))
+        for note in piece.notes { add(note.author, note.body, note.words, note.replacement) }
+    }
+
+    /// A note, the same from a file and from the history of the piece it is on.
+    private mutating func add(_ author: String, _ body: String, _ words: String?, _ replacement: String?) {
+        let isChange = replacement != nil || body.hasPrefix(ImportNotes.changeLead)
+        let what = [ImportNames.cleaned(author), body, words ?? "", replacement.map { "+" + $0 } ?? ""]
+        // A picture has its path only once it is in a project.
+        add(isChange ? .changes : .comments, what.map {
+            Self.evened($0.replacingOccurrences(of: #"!\[([^\]\n]*)\]\([^)\n]*\)"#, with: "![$1]", options: .regularExpression))
+        }.joined(separator: "\u{1}"))
     }
 }

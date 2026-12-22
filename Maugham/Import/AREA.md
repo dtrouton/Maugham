@@ -19,7 +19,7 @@ Every file in `Maugham/Import/` appears once.
 - `PhraseMatcher.swift` — many phrases, one pass.
 - `CompoundFile.swift` — old Office's container; a `.doc`'s text outside its body.
 - `PlainTextReader.swift` — encodings and wrapped lines; Markdown and Fountain passed through.
-- `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes for both.
+- `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes for both, and joins changes that can't be accepted apart.
 - `MarkdownWriter.swift` — a range of paragraphs as Markdown.
 - `MarkdownInline.swift` — one block's breaks, links, emphasis, and guards on typed text.
 - `ScriptTextWriter.swift` — the same range as a Fountain script, line by line.
@@ -29,7 +29,9 @@ Every file in `Maugham/Import/` appears once.
 - `ImportTarget.swift` — an open project as the plan sees it; what a kind holds.
 - `ImportPlan.swift` — the value the sheet edits: rows, target, every choice.
 - `ImportText.swift` — a written text as words and what else it holds.
-- `ImportPieces.swift` — a project's pieces as values, read from history.
+- `ImportNotes.swift` — the notes comments and changes become; the list at the end of a research note; its limits.
+- `ImportNames.swift` — what a person a file names is called.
+- `ImportPieces.swift` — a project's pieces and every note they were given, read from history.
 - `ImportDuplicates.swift` — copies and drafts; the rule is its doc comment.
 - `ImportLanding.swift` — makes the pieces, notes, pictures and originals; the only file here that writes. What fails first and what it costs: its doc comment.
 
@@ -44,6 +46,8 @@ Every file in `Maugham/Import/` appears once.
 - **An edit writes again only the texts it changes** (`textVersion`); typing a title writes none.
 - **No invisible character is ever added to a manuscript.** It can stop a PDF compile.
 - **A written paragraph is a manuscript paragraph**, exactly as `ParagraphParser` cuts the text. Notes anchor inside one.
+- **A suggestion never adds, takes out, joins or splits a paragraph**: Revert can't undo it. Such a change is a comment with its words.
+- **A name in a file is only typing.** Every note is signed through `ImportNames`.
 
 ## Recipes
 

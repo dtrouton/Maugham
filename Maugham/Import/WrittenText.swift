@@ -58,8 +58,27 @@ struct WrittenChange: Sendable, Equatable {
         case addAfter(String)
     }
     let change: String
+    /// Others it makes at once. Two whose words overlap can't be offered apart:
+    /// either would take away the words the other is found by. A deletion and
+    /// the insertion beside it, which is how Word replaces a word, always do.
+    var joined: [String] = []
     let paragraph: Int?
     let effect: Effect
+
+    /// Whether it adds, takes out, joins or splits paragraphs. `text` is the
+    /// written paragraph it is on.
+    func changesParagraphs(_ text: String?) -> Bool {
+        guard case .replace(let range, let with, _) = effect, let text else { return true }
+        guard with.contains("\n") || with.allSatisfy(\.isWhitespace) else { return false }
+        let new = text.prefix(range.lowerBound) + with + text.dropFirst(range.upperBound)
+        return new.contains("\n\n") || new.allSatisfy(\.isWhitespace)
+    }
+    fileprivate var end: Int { if case .replace(let range, _, _) = effect { range.upperBound } else { 0 } }
+
+    func overlaps(_ other: WrittenChange) -> Bool {
+        guard paragraph == other.paragraph, case .replace(let mine, _, _) = effect, case .replace(let its, _, _) = other.effect else { return false }
+        return mine.lowerBound <= its.upperBound && its.lowerBound <= mine.upperBound
+    }
 }
 
 /// Puts written paragraphs together, and says where each comment and change of
@@ -196,23 +215,126 @@ struct TextPlacer {
         let length = max(blocks.reduce(0) { $0 + $1.text.utf16.count }, Self.length(of: runs))
         let allowed = min(options.changeCharacters, changesLeft) - length * changes.count
         var effects = ChangeEffects(old: blocks.map(\.text), work: allowed)
-        var placed: [WrittenChange] = []
-        for change in changes {
+        var placed: [[WrittenChange]] = []
+        /// What `changes` do together, or nil where there is no work left.
+        func effect(of changes: [String]) -> [WrittenChange]? {
             var ignored = ImportLosses()
-            guard allowed >= 0, let found = effects.to(make([change], &ignored).map(\.text)) else {
-                // What was inserted is written nowhere; what was deleted still is.
-                out.losses.add(.changes, count: changes.count, words: Self.insertedWords(in: runs))
-                placed = []
-                break
-            }
-            placed += found.map {
-                WrittenChange(change: change, paragraph: base + $0.paragraph < 0 ? nil : base + $0.paragraph,
-                              effect: $0.effect)
+            return effects.to(make(Set(changes), &ignored).map(\.text))?.map {
+                WrittenChange(change: changes[0], joined: Array(changes.dropFirst()),
+                              paragraph: base + $0.paragraph < 0 ? nil : base + $0.paragraph, effect: $0.effect)
             }
         }
-        out.changes += placed
+        var isPlaced = allowed >= 0
+        for change in changes where isPlaced {
+            if let found = effect(of: [change]) { placed.append(found) } else { isPlaced = false }
+        }
+        let old = blocks.map(\.text)
+        /// Whether two next to each other come out right in either order: a mark
+        /// or a space between them may be written otherwise with both made.
+        var sound: Set<[String]> = []
+        func standApart(_ a: [WrittenChange], _ b: [WrittenChange]) -> Bool? {
+            let all = (a + b).map { [$0.change] + $0.joined }
+            let ids = [all[0], all[a.count]]
+            guard !sound.contains(ids[0] + [""] + ids[1]) else { return true }
+            if a.count == 1, b.count == 1, effects.standApart(a[0], b[0], in: (a[0].paragraph ?? -1) - base) {
+                return effects.spend(length / 8) ? true : nil
+            }
+            guard effects.spend(3 * length) else { return nil }
+            var ignored = ImportLosses()
+            let both = make(Set(ids.joined()), &ignored).map(\.text)
+            guard Self.made(b, after: Self.made(a, after: old, base, of: old), base, of: old) == both,
+                  Self.made(a, after: Self.made(b, after: old, base, of: old), base, of: old) == both else { return false }
+            sound.insert(ids[0] + [""] + ids[1])
+            return true
+        }
+        /// By its first change. One such is no suggestion, so none is joined to it.
+        var alone: [String: Bool] = [:]
+        func isAlone(_ group: [WrittenChange]) -> Bool {
+            guard let first = group.first else { return true }
+            let key = ([first.change] + first.joined).joined(separator: " ")
+            if let known = alone[key] { return known }
+            let answer = group.contains { change in
+                change.changesParagraphs(change.paragraph.flatMap { old.indices.contains($0 - base) ? old[$0 - base] : nil })
+            }
+            alone[key] = answer
+            return answer
+        }
+        /// Those that undo each other, as where a word is taken out beside itself.
+        var undone = 0
+        while isPlaced, let together = Self.together(placed, except: isAlone, unless: standApart, or: &isPlaced) {
+            var next: [[WrittenChange]] = []
+            for group in together where isPlaced {
+                guard group.count > 1 else { next.append(placed[group[0]]); continue }
+                let all = group.flatMap { [placed[$0][0].change] + placed[$0][0].joined }
+                guard effects.spend(length), let found = effect(of: all) else { isPlaced = false; break }
+                if found.isEmpty { undone += all.count } else { next.append(found) }
+            }
+            placed = next
+        }
+        if isPlaced {
+            out.changes += placed.joined()
+            if undone > 0 { out.losses.add(.changes, count: undone) }
+        } else {
+            // What was inserted is written nowhere; what was deleted still is.
+            out.losses.add(.changes, count: changes.count, words: Self.insertedWords(in: runs))
+        }
         // Told at once, they took nothing.
         if allowed >= 0 { changesLeft -= length * changes.count + allowed - max(effects.left, 0) }
+    }
+
+    /// `changes` made one after another in `texts`, as the app makes them.
+    private static func made(_ changes: [WrittenChange], after texts: [String]?, _ base: Int, of old: [String]) -> [String]? {
+        guard var texts else { return nil }
+        for change in changes {
+            guard case .replace(let range, let with, let isWhole) = change.effect, let n = change.paragraph.map({ $0 - base }),
+                  case .applied(let next) = SuggestionSplice.attempt(
+                      suggestion: with, span: isWhole ? nil : SpanAnchorResolver.capture(in: old[n], range: range), to: texts[n])
+            else { return nil }
+            texts[n] = next
+        }
+        return texts
+    }
+
+    /// Which of `placed` go together because two of them overlap or do not
+    /// `standApart`, in order; nil when none do.
+    private static func together(
+        _ placed: [[WrittenChange]], except isAlone: ([WrittenChange]) -> Bool,
+        unless standApart: ([WrittenChange], [WrittenChange]) -> Bool?, or isPlaced: inout Bool
+    ) -> [[Int]]? {
+        var head = Array(placed.indices)
+        func find(_ n: Int) -> Int {
+            var n = n
+            while head[n] != n { head[n] = head[head[n]]; n = head[n] }
+            return n
+        }
+        var each: [(group: Int, change: WrittenChange, start: Int)] = []
+        for (n, changes) in placed.enumerated() where !isAlone(changes) {
+            for change in changes {
+                if case .replace(let range, _, _) = change.effect { each.append((n, change, range.lowerBound)) }
+            }
+        }
+        each.sort { ($0.change.paragraph ?? -1, $0.start, $0.group) < ($1.change.paragraph ?? -1, $1.start, $1.group) }
+        // The one reaching furthest so far is the one the next can overlap.
+        var furthest: (group: Int, change: WrittenChange)?
+        var any = false
+        for (group, change, _) in each {
+            if let last = furthest, last.change.paragraph == change.paragraph, find(last.group) != find(group) {
+                var goes = last.change.overlaps(change)
+                if !goes {
+                    guard let apart = standApart(placed[last.group], placed[group]) else { isPlaced = false; return nil }
+                    goes = !apart
+                }
+                if goes {
+                    any = true
+                    let a = find(last.group), b = find(group)
+                    head[max(a, b)] = min(a, b)
+                }
+            }
+            if let last = furthest, last.change.paragraph == change.paragraph, change.end <= last.change.end { continue }
+            furthest = (group, change)
+        }
+        guard any else { return nil }
+        return Dictionary(grouping: placed.indices, by: find).values.map { $0.sorted() }.sorted { $0[0] < $1[0] }
     }
 
     /// Where each character of a text starts, in UTF-16.
@@ -251,7 +373,7 @@ private struct ChangeEffects {
         left = work
     }
 
-    private mutating func spend(_ characters: Int) -> Bool {
+    mutating func spend(_ characters: Int) -> Bool {
         left -= characters
         return left >= 0
     }
@@ -279,6 +401,32 @@ private struct ChangeEffects {
         if after.isEmpty { return before.map { ($0, .removeParagraph) } }
         guard let first = replacing(head, by: after.joined(separator: "\n\n")) else { return nil }
         return [(head, first)] + before.dropFirst().map { ($0, .removeParagraph) }
+    }
+
+    /// Whether two changes of paragraph `n` plainly have nothing to do with each
+    /// other, which spares writing it with both: no marks or line ends in it or
+    /// them, some small letter between them, and each one's words nowhere else,
+    /// the other made or not. False says nothing.
+    func standApart(_ one: WrittenChange, _ other: WrittenChange, in n: Int) -> Bool {
+        guard let original = originals[n], original.isPlain, !original.hasMarks,
+              case .replace(let r1, let w1, false) = one.effect, case .replace(let r2, let w2, false) = other.effect else { return false }
+        let (a, b) = r1.lowerBound < r2.lowerBound ? ((range: r1, with: w1), (range: r2, with: w2)) : ((range: r2, with: w2), (range: r1, with: w1))
+        let text = original.characters
+        guard a.range.upperBound <= b.range.lowerBound,
+              text[a.range.upperBound..<b.range.lowerBound].contains(where: \.isLowercase),
+              !Original.hasMarks(a.with), !Original.hasMarks(b.with),
+              original.places(of: a.range) == 1, original.places(of: b.range) == 1 else { return false }
+        /// Whether making `made` gives the words of `range` a second place.
+        func repeats(_ range: Range<Int>, with made: (range: Range<Int>, with: String)) -> Bool {
+            let near = String(text[max(made.range.lowerBound - range.count - 1, 0)..<made.range.lowerBound]) + made.with
+                + String(text[made.range.upperBound..<min(made.range.upperBound + range.count + 1, text.count)])
+            return SpanText.normalize(near).contains(SpanText.normalize(String(text[range])))
+        }
+        guard !repeats(a.range, with: b), !repeats(b.range, with: a) else { return false }
+        // Nor may either be long enough to be taken for the whole paragraph.
+        let sides = [a.range.lowerBound, text.count - b.range.upperBound].filter { $0 > 0 }
+            + [b.range.lowerBound - a.range.lowerBound, b.range.upperBound - a.range.upperBound].map { $0 - max(a.range.count, b.range.count) }
+        return max(a.with.count, b.with.count) + 2 < sides.min() ?? 0
     }
 
     /// The smallest replacement of whole words, or more where they could not be
@@ -347,6 +495,8 @@ private struct ChangeEffects {
         let characters: [Character]
         /// Whether what is told from `matched` is what the splice would do.
         let isPlain: Bool
+        /// Anything a writer may write otherwise for what stands beside it.
+        let hasMarks: Bool
         /// The text as quotes are matched, a number for each different character.
         private let matched: [Int32]
         /// Where in `matched` each character starts, and the end.
@@ -356,6 +506,7 @@ private struct ChangeEffects {
         init(_ text: String) {
             self.text = text
             characters = Array(text)
+            hasMarks = Self.hasMarks(text)
             let (normal, sources) = SpanText.normalizeWithMap(text)
             isPlain = normal == Array(SpanText.normalize(text)) && !text.unicodeScalars.contains {
                 CharacterSet.whitespacesAndNewlines.contains($0) != $0.properties.isWhitespace
@@ -375,6 +526,17 @@ private struct ChangeEffects {
             self.starts = starts + [sources.count]
             firstWord = characters.firstIndex { !$0.isWhitespace } ?? characters.count
             lastWord = characters.lastIndex { !$0.isWhitespace } ?? 0
+        }
+
+        static func hasMarks(_ text: String) -> Bool {
+            var wasSpace = false
+            for scalar in text.unicodeScalars {
+                let isSpace = scalar.properties.isWhitespace
+                if isSpace, wasSpace || scalar != " " { return true }
+                if "*_`~[]\\<>#@=|".unicodeScalars.contains(scalar) { return true }
+                wasSpace = isSpace
+            }
+            return false
         }
 
         /// How often the words of `range` are in the text; nil when so much of it

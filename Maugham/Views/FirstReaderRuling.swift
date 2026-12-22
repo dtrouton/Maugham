@@ -107,8 +107,12 @@ enum FirstReaderRuling {
     /// can be here at all: `QueryRuling` also offers over that kind, but only a
     /// LANGUAGE-TAGGED one, and the guard above has already refused anything
     /// carrying a tag. The two offers part on `language`, never on kind.
+    ///
+    /// **Only what an agent signed**: a person of her name, whose comment came
+    /// in with an imported file, is not her.
     static func offersARuling(_ annotation: Annotation, manifest: ProjectManifest) -> Bool {
         guard annotation.status == .open,
+              annotation.author?.sourceKind != .human,
               annotation.reviewPassId == nil,
               annotation.language == nil,
               let name = readerName(in: manifest)

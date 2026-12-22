@@ -124,6 +124,18 @@ final class FirstReaderRulingTests: XCTestCase {
             FirstReaderRuling.offersARuling(stamped, manifest: h.store.manifest))
     }
 
+    /// A person of her name is not her: a comment that came in with an imported
+    /// file is signed with whatever name the file gives.
+    func test_aPersonsNoteInHerNameIsOfferedNothing() async throws {
+        let h = try await makeHarness(prefix: "FRR-Person")
+        let id = try await h.doc.addAnnotation(
+            kind: .comment, paragraphId: h.pid, body: "Flat.",
+            author: AnnotationAuthor(sourceKind: .human, displayName: Self.readerName))
+
+        XCTAssertFalse(FirstReaderRuling.offersARuling(
+            try XCTUnwrap(annotation(h, id)), manifest: h.store.manifest))
+    }
+
     /// Another byline is another reader. The coach's notes, a human
     /// collaborator's, an unsigned one: none of them is an instruction to her.
     func test_someoneElsesNoteIsOfferedNothing() async throws {

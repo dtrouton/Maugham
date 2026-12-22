@@ -391,7 +391,8 @@ final class ScriptTextWriterTests: XCTestCase {
             ImportedParagraph(runs: [run("The tide takes "), run("oar \(n) ", [], .inserted(change: "\(n)")), run("out.")], followsOn: n > 0)
         }
         let document = ImportedDocument(paragraphs: lines)
-        XCTAssertEqual(ScriptTextWriter.write(document).changes.count, 30)
+        // Made together, since the lines are alike and one would move the next.
+        XCTAssertEqual(ScriptTextWriter.write(document).changes.map { [$0.change] + $0.joined }, [(0..<30).map(String.init)])
         // One block, so each change costs the whole of it.
         XCTAssertGreaterThan(ScriptTextWriter.changeWork(document), 30 * 600)
         let told = ScriptTextWriter.write(document, options: .init(changeCharacters: 10_000))

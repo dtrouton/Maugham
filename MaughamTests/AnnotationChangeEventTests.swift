@@ -323,8 +323,8 @@ final class AnnotationChangeEventTests: XCTestCase {
     /// such caller is the same shape: the deletion sweep (a burst of paragraph
     /// deletions orphaning a dozen notes), the compiler's mint (M4 P1 — one
     /// finished round writing a whole report's worth of questions and reports
-    /// at once), the translator's query mint, and the pipeline's declined-note
-    /// mint. **Count the array at the foot of this test, not this sentence.**
+    /// at once), the translator's query mint, the pipeline's declined-note
+    /// mint, and an import's landing. **Count the array at the foot of this test, not this sentence.**
     ///
     /// The census would otherwise be satisfied by a funnel that CAN be silenced
     /// from anywhere: `if announcing { announce… }` still contains the literal
@@ -393,6 +393,14 @@ final class AnnotationChangeEventTests: XCTestCase {
                       + "never pays it back, so a leg's refusals land with no "
                       + "count outside this document hearing about it")
 
+        // The fifth, same two halves: an imported piece's comments and changes
+        // arrive with it, in one landing.
+        let landing = try Self.source(of: "Import/ImportLanding.swift")
+        XCTAssertTrue(landing.contains("announcing: false)"),
+                      "premise: an import's notes are the fifth batching caller")
+        XCTAssertTrue(landing.contains("document.announceAnnotationsChanged()"),
+                      "an import suppresses the per-note announce and never pays it back")
+
         // Whole-tree: nobody else silences the funnels. A new batching caller
         // is welcome — it just has to arrive here, next to the reason.
         let tree = try Self.swiftSources(under: "Maugham")
@@ -404,8 +412,9 @@ final class AnnotationChangeEventTests: XCTestCase {
                        ["Compiler/CompilerEnvironment+Project.swift",
                         "Compiler/TranslationPipelineEnvironment+Project.swift",
                         "Compiler/TranslatorEnvironment+Project.swift",
+                        "Import/ImportLanding.swift",
                         "OpLog/Document+Annotations.swift"],
-                       "a production site outside the sweep and the three mints "
+                       "a production site outside the sweep, the three mints and the import "
                        + "suppresses the annotation announce: \(suppressors)")
     }
 

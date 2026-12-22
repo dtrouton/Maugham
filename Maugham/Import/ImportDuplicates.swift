@@ -12,7 +12,8 @@ import MaughamCore
 /// two that hold the same, a piece already there, else the newest by its file's
 /// date, a dated file before one with none, else the first in the list. Where
 /// each holds something the other does not, neither is a copy. Against a piece,
-/// what only a file can hold does not count, as the piece would not have it.
+/// what only a file can hold does not count, as the piece would not have it; its
+/// comments and changes are the notes it was ever given, open or dealt with.
 ///
 /// **A draft** has different words: a third or more of the runs of four words of
 /// either text are found in the other. Both shares are answered, so an excerpt

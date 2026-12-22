@@ -18,10 +18,12 @@ enum MarkdownWriter {
         var tableCharacters = 8_000_000
         /// What placing the changes of one paragraph, list or table may take, in
         /// characters gone through: all of its own for each change in it, and
-        /// more for one whose words are there many times over. Past it the
+        /// more for one whose words are there many times over, or two side by
+        /// side that marks or repeated words might make depend on each other
+        /// (three times its own, and once more to join them). Past it the
         /// original is written and the changes are told. Measured 2026-12-22,
-        /// release build: this much takes about a second. Sixty changes reach
-        /// it in a paragraph of 100,000 characters.
+        /// release build: this much takes about a second. Sixty changes in
+        /// plain words reach it in a paragraph of 100,000 characters.
         var changeCharacters = 6_000_000
         /// The same for all the changes of the document: under ten seconds, on
         /// the same day. A thousand paragraphs of twenty changes take 25 million.
