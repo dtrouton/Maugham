@@ -108,7 +108,7 @@ struct ImportedParagraph: Sendable, Equatable {
         }
 
         /// Blanks around one of these are layout, never a scene break.
-        fileprivate var standsApart: Bool {
+        var standsApart: Bool {
             switch self {
             case .title, .heading, .sceneBreak, .possibleSceneBreak, .table, .image: return true
             case .body, .listItem, .quote, .verbatim: return false
@@ -212,6 +212,17 @@ struct ImportLoss: Sendable, Equatable {
         // Found by a reader.
         case textBoxes, drawings, headersAndFooters, formatting, resolvedComments, tables
         case cutOff, joinedLines
+        /// Text the original marks as not to be shown.
+        case hiddenText
+        /// Comments on text that was itself left out.
+        case comments
+        /// Tracked changes that cannot be offered as suggestions: a change of
+        /// look, a table's row, two paragraphs of different kinds made one.
+        case changes
+        /// Characters of a picture font with no counterpart in ordinary text.
+        case symbols
+        /// Whole parts kept in another format, or in another file.
+        case embedded
         // Found by `MarkdownWriter`.
         /// Underlined stretches written as italic.
         case underline
@@ -260,5 +271,20 @@ struct ImportLosses: Sendable, Equatable {
 
     func count(_ kind: ImportLoss.Kind) -> Int {
         all.first { $0.kind == kind }?.count ?? 0
+    }
+}
+
+/// Why a file has no document, in words the writer reads.
+enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
+    case notWord, damaged, passwordProtected, tooLarge, tooDeep
+
+    var message: String {
+        switch self {
+        case .notWord: return "This is not a Word document, whatever its name says."
+        case .damaged: return "This file is damaged and could not be read."
+        case .passwordProtected: return "It is protected by a password. Save a copy without one and import that."
+        case .tooLarge: return "It is too large to read."
+        case .tooDeep: return "Its contents are nested deeper than any document’s, so it was not read."
+        }
     }
 }

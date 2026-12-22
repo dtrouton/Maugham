@@ -162,13 +162,13 @@ The file is binary but mostly ASCII. It is a series of blocks, each headed by by
 ## How it is built
 
 - **`Maugham/Import/`**, Mac only, with its own `AREA.md`. The phone never imports, so nothing goes in MaughamCore (tripwire 19 applies to what both touch).
-- **Readers** turn bytes into one value type, `ImportedDocument`: parts, paragraphs with a role and styled runs, images, comments, tracked changes, and a list of losses. Pure, no stores. One per format: Word (`ZipArchive` + `XMLDocument`), FDX (`XMLDocument`), FDR, plain text and Markdown, Fountain, and one over `NSAttributedString` for `.doc` and `.rtf`.
+- **Readers** turn bytes into one value type, `ImportedDocument`: parts, paragraphs with a role and styled runs, images, comments, tracked changes, and a list of losses. Pure, no stores. One per format: Word (`ZipArchive` + `ImportXML`), FDX (`ImportXML`), FDR, plain text and Markdown, Fountain, and one over `NSAttributedString` for `.doc` and `.rtf`.
 - The `NSAttributedString` reader **always names the document type**. It never lets the system detect one.
 - **Writers** turn an `ImportedDocument` into Markdown or Fountain. Pure.
 - **`ImportPlan`**, pure: the rows, their destinations, splits, duplicates and defaults. The sheet edits this value and nothing else, so every rule above is testable without a window.
 - **Landing** uses the routes that exist. Manuscript pieces go through the *piece holding text* route (`addPieceHolding`, widened to take a format), whose one door is `Document.load`, so the words enter the op log as the author's on this Mac and tripwire 52's writers are unchanged. It asks `.startAPiece` first, as New Piece does. Comments go through `Document.addAnnotation` once the piece is loaded. Research goes through `createResearchNote` and `createResearchAsset`; the note-filing census gains its caller deliberately.
 - **Duplicates** use `ShingleMatcher` over the text with quotes, case and spacing evened out. Overlap alone cannot tell a copy from an excerpt, so a pair is judged on the share of each text found in the other.
-- **Untrusted input.** Zips are read through `ZipArchive`, which already refuses unsafe names and oversized entries. Entry names are never used as paths; every file name is minted from the title. External references in XML are not followed. Nested zips are not opened.
+- **Untrusted input.** Zips are read through `ZipArchive`, which already refuses unsafe names and oversized entries. Entry names are never used as paths; every file name is minted from the title. XML is read by `ImportXML`, over `XMLParser`: `XMLDocument` drops a text node that is only spaces, which glues two words together, and ends the process on deep nesting. It refuses a file with a DTD or nested past its cap, and follows no external reference. Nested zips are not opened.
 - **Failure.** A new project is built whole or not at all: if landing fails part way, it goes to the Trash and the sheet stays open. In an existing project, pieces already made stay and the summary names what was not. Retrying offers only the rest.
 
 ## Tests

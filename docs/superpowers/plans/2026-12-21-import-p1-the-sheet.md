@@ -82,16 +82,17 @@ Contract:
 
 ### Task 3: Read Word files — opus
 
-**Files:** create `Maugham/Import/WordReader.swift`; tests `WordReaderTests`, with a fixture builder over `ZipArchive.encode`.
+**Files:** create `Maugham/Import/WordReader.swift` and the files beside it, `ImportXML.swift`; tests `WordReaderTests`, with a fixture builder over `ZipArchive.encode`.
 
 Contract:
-- Reads `document.xml`, `styles.xml`, `numbering.xml`, `footnotes.xml`, `comments.xml` and `commentsExtended.xml`, and relationships, through `XMLDocument` with external entities never loaded. A missing optional part is not an error.
+- Reads `document.xml`, `styles.xml`, `numbering.xml`, `footnotes.xml`, `comments.xml` and `commentsExtended.xml`, and relationships, through `ImportXML` (`XMLParser`, depth capped, any DTD refused, external entities never loaded), because `XMLDocument` loses a run that is only a space and crashes on deep nesting. A missing optional part is not an error.
 - Headings and Title are found by style **id and name and outline level**, since names are localised. Emphasis inherits through a paragraph's and a run's style, and `w:val="0"` turns it off.
 - Lists follow `numPr` to bullet or number. Tables become the pipe form where they can and are told where they can't (merged cells, tables in tables).
 - Tracked changes: the text is the **original** (deletions in, insertions out), with each change recorded. Moves count as both.
 - Comments: author, date, text, replies, resolved.
 - Text in text boxes, headers, footers and drawings is counted as a loss, never dropped without a word. Field codes give their shown text only.
 - Google Docs' own habits are fixtures: a blank paragraph between every two; a section break then a Title for each tab; no styles at all.
+- Parts start at a Title after a page or section break; in a file with none, at each heading of the shallowest level that comes at least twice, so a level that comes once never splits a file. Any other page or section break is a possible scene break. Text before the first part is a part of its own.
 - A `.docx` that is a zip but no Word file, or whose XML won't parse, is a refusal with a reason.
 
 - [ ] Red tests · [ ] Implement · [ ] Disable experiments (`val="0"`, insertion left out) · [ ] `test.sh` · [ ] Commit
