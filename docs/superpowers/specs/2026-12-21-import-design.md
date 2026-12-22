@@ -136,6 +136,7 @@ A note made this way is written by the writer's own Mac, so its author is a **na
 | General | Action |
 | Title page | Fountain title page fields. Unfilled template text is dropped |
 | Scene numbers, dual dialogue, notes (`.fdx`) | `#4A#`, `^`, and notes in To resolve |
+| A type of the writer's own (`.fdx`) | The built-in type it paginates as; with none, action, and told |
 | Revision colours, page locks, cast lists | Left out and told |
 
 **The guard:** after writing the Fountain, the importer reads it back with `FountainTokenizer` and compares every line's type with the source. A line that differs gets a forcing mark; one that still differs is told. This matters because comic scripts use scene headings such as "Page 1", which Fountain does not recognise unforced.
@@ -197,4 +198,4 @@ Mac only. No schema change expected; plan 1 confirms it.
 
 1. **No Scrivener import** for now.
 2. **Exact copies start as Leave out; different drafts all stay ticked.**
-3. **`.fdx` is built from synthetic files**, as no real one is to hand. Plan 2 says so in the help, and asks for a file that fails.
+3. **`.fdx` is built without a script of the writer's own**, as none is to hand. Plan 2 says in the help that it is new, and asks for a file that fails. *(Corrected 2026-12-22: this said synthetic files alone. The tests' files are synthetic, but the reader was also checked locally on 64 public files: some written by Final Draft, some by other apps, some made by hand as samples.)*

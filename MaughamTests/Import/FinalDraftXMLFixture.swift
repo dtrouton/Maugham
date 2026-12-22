@@ -48,7 +48,8 @@ struct FinalDraftXMLFixture {
     }
     static func notes(_ notes: String...) -> String { "  <ScriptNotes>\(notes.joined(separator: "\n"))</ScriptNotes>\n" }
 
-    static func settings(_ type: String, style: String = "", alignment: String = "Left") -> String {
-        "  <ElementSettings Type=\"\(type)\"><FontSpec Style=\"\(style)\"/><ParagraphSpec Alignment=\"\(alignment)\"/></ElementSettings>\n"
+    static func settings(_ type: String, style: String = "", alignment: String = "Left", paginateAs: String? = nil) -> String {
+        "  <ElementSettings Type=\"\(type)\"><FontSpec Style=\"\(style)\"/><ParagraphSpec Alignment=\"\(alignment)\"/>"
+            + (paginateAs.map { "<Behavior PaginateAs=\"\($0)\" ReturnKey=\"Action\"/>" } ?? "") + "</ElementSettings>\n"
     }
 }

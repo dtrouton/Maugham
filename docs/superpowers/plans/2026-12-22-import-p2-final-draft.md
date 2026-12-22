@@ -16,7 +16,7 @@
 - `ImportXML.parse(_:prefixes:budget:)` refuses a DTD, deep nesting and a spent budget. `.fdx` has no namespaces of its own.
 - `RTFSource`/`PlainTextReader` hold the Mac Roman decoding; `CompoundFile` is the pattern for a bounded binary walk.
 - What a line reads as is `FountainTokenizer().parse(_:).lines`, each with `element` and `isForced`.
-- Nine `.fdr` files are to hand as private copies, and no `.fdx`.
+- Nine `.fdr` files are to hand as private copies, and no `.fdx`. Task 3 found 64 `.fdx` files that others have made public, and checked its reader on them.
 
 ## Decisions
 
@@ -63,12 +63,12 @@ Contract:
 
 ### Task 3: Final Draft XML — opus
 
-**Files:** create `FinalDraftXML.swift`; tests `FinalDraftXMLTests`, over synthetic files.
+**Files:** create `FinalDraftXML.swift`; tests `FinalDraftXMLTests`, over files the tests build.
 
 Contract:
-- `<Content>` paragraphs by `Type`, `<Text>` runs with `Style` (bold, italic, underline, strikeout; all-caps written as capitals, since that is how it prints), scene numbers, `<DualDialogue>`, `<ScriptNote>` as comments signed by their writer's name if there is one, `<TitlePage>`. An unknown `Type` is action, and told.
+- `<Content>` paragraphs by `Type`, `<Text>` runs with `Style` (bold, italic, underline, strikeout; all-caps written as capitals, since that is how it prints), scene numbers, `<DualDialogue>`, `<ScriptNote>` as comments signed by their writer's name if there is one, `<TitlePage>`. A type of the writer's own is the built-in type its settings say it paginates as, in one step. Any other unknown `Type` is action, or centred if its settings centre it, and told; so are Final Draft's own New Act, End of Act and Cast List, whose settings speak of the page and not of what they are.
 - Revision colours, page locks, cast lists, alternates and omitted scenes: left out and told, with words where words go.
-- What is known of the format from public descriptions is cited in the reader's doc comment, and what is assumed is said there. No real file proves it (spec, "Decided" 3).
+- What is known of the format from public descriptions is cited in the reader's doc comment, and what is assumed is said there. It was checked locally on 64 public files: some written by Final Draft, some by other apps, some made by hand as samples. None is in the repository. No script of the writer's own proves it (spec, "Decided" 3).
 - `ImportXML`'s limits hold.
 
 - [ ] Red tests · [ ] Implement · [ ] Disable experiments · [ ] `test.sh` · [ ] Commit

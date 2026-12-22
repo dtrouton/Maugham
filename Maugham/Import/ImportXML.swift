@@ -38,6 +38,9 @@ enum ImportXML {
     /// the file makes a lot of the document.
     final class Budget {
         private(set) var left: Int
+        /// How often a reader went on to spend when there was none: what it did for
+        /// nothing, which a test can count.
+        private(set) var refused = 0
 
         init(units: Int) { left = units }
 
@@ -46,7 +49,7 @@ enum ImportXML {
         /// False once more is spent than there was.
         @discardableResult
         func spend(_ units: Int) -> Bool {
-            if left >= 0 { left -= min(max(units, 0), left + 1) }
+            if left >= 0 { left -= min(max(units, 0), left + 1) } else { refused += 1 }
             return !isSpent
         }
     }

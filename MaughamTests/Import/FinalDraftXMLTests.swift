@@ -66,6 +66,49 @@ final class FinalDraftXMLTests: XCTestCase {
         XCTAssertEqual(document.losses.all, [ImportLoss(kind: .lineTypes, count: 4)])
     }
 
+    func test_aTypeOfTheWritersOwnIsTheOneItPaginatesAs() throws {
+        let document = try read(
+            F.line("Slug", "INT. MILL", "Number=\"3\"") + F.line("Voice", "ODA") + F.line("Song", "Turn, wheel") + F.line("Card", "One year on")
+                + F.line("Aside", "Rain."),
+            rest: F.settings("Slug", paginateAs: "Scene Heading") + F.settings("Voice", style: "Bold", paginateAs: "Character")
+                + F.settings("Song", paginateAs: "Dialogue") + F.settings("Card", alignment: "Center", paginateAs: "Action")
+                + F.settings("Aside", paginateAs: " general "))
+        XCTAssertEqual(lines(document), [.sceneHeading(number: "3"), .character(isDual: false), .dialogue, .centred, .action])
+        XCTAssertEqual(document.paragraphs[1].runs, [ImportedRun(text: "ODA", traits: .bold)])
+        XCTAssertEqual(document.losses.all, [])
+        // Its speakers count as any do.
+        let speech = F.line("Voice", "ODA") + F.line("Song", "Pull!")
+        let dual = try read("<DualDialogue>\(speech + speech)</DualDialogue>",
+                            rest: F.settings("Voice", paginateAs: "Character") + F.settings("Song", paginateAs: "Dialogue"))
+        XCTAssertEqual(lines(dual), [.character(isDual: false), .dialogue, .character(isDual: true), .dialogue])
+    }
+
+    /// One step, to a type a script has: never to itself, nor by way of another.
+    func test_aTypeThatPaginatesAsNoneBuiltInIsActionAndTold() throws {
+        for (rest, name) in [(F.settings("Song", paginateAs: "Song"), "itself"), (F.settings("Song", paginateAs: "Hymn"), "unknown"),
+                             (F.settings("Song", paginateAs: "Hymn") + F.settings("Hymn", paginateAs: "Song"), "a loop"),
+                             (F.settings("Song", paginateAs: "Hymn") + F.settings("Hymn", paginateAs: "Dialogue"), "a chain"),
+                             (F.settings("Song", paginateAs: "Outline"), "outline"), (F.settings("Song", paginateAs: ""), "nothing")] {
+            let document = try read(F.line("Song", "Turn, wheel"), rest: rest)
+            XCTAssertEqual(lines(document), [.action], name)
+            XCTAssertEqual(document.losses.all, [ImportLoss(kind: .lineTypes, count: 1)], name)
+        }
+    }
+
+    /// Final Draft's own say how they sit on a page, not what they are: it sets
+    /// the end of an act as a speaker.
+    func test_finalDraftsOwnTypesAreNotWhatTheyPaginateAs() throws {
+        let document = try read(
+            F.line("New Act", "ACT ONE") + F.line("Cast List", "ODA, FENN") + F.line("End of Act", "END OF ACT ONE") + F.line("Sequence", "The mill")
+                + F.line("Dialogue", "Hm.") + F.line("Shot", "THE WHEEL") + F.line("Lyrics", "Turn, wheel"),
+            rest: F.settings("New Act", alignment: "Center", paginateAs: "Scene Heading") + F.settings("Cast List", paginateAs: "Action")
+                + F.settings("End of Act", alignment: "Center", paginateAs: "Character") + F.settings("Sequence", paginateAs: "Scene Heading")
+                + F.settings("Dialogue", paginateAs: "Action") + F.settings("Shot", paginateAs: "Scene Heading")
+                + F.settings("Lyrics", paginateAs: "Dialogue"))
+        XCTAssertEqual(lines(document), [.centred, .action, .centred, .action, .dialogue, .shot, .lyric])
+        XCTAssertEqual(document.losses.all, [ImportLoss(kind: .lineTypes, count: 4)])
+    }
+
     func test_blankLinesAndSpacesAndBreaksStay() throws {
         let document = try read(
             F.paragraph("Action", F.text("Oda ") + F.text("turns", "RevisionID=\"0\"") + F.text(" ") + F.text(" away."))
@@ -343,6 +386,65 @@ final class FinalDraftXMLTests: XCTestCase {
         let page = texts(try FinalDraftXML.read(long.data))[0].components(separatedBy: "\n    Draft")
         XCTAssertEqual(page.count, 1_001)
         XCTAssertEqual(page.firstIndex { $0.contains("Notes:") }, 199)
+    }
+
+    /// What a file costs once it is parsed, given `units` for that, and how often
+    /// the reader went on after there were none.
+    private func walk(_ file: F, units: Int = 1 << 40) throws -> (refusal: ImportRefusal?, spent: Int, forNothing: Int) {
+        let all = 1 << 40, parse = ImportXML.Budget(units: all)
+        _ = try ImportXML.parse(file.data, prefixes: [:], budget: parse)
+        let given = all - parse.left + units, budget = ImportXML.Budget(units: given)
+        var refusal: ImportRefusal?
+        do { _ = try FinalDraftXML.read(file.data, budget: budget) } catch { refusal = error as? ImportRefusal }
+        return (refusal, units - budget.left, budget.refused)
+    }
+
+    func test_oneLineOfTheTitlePageStopsWithTheBudget() throws {
+        let notes = String(repeating: F.note("a"), count: 5_000)
+        let read = try walk(F("", titlePage: "<Paragraph>\(notes)\(F.text("The Mill"))</Paragraph>"))
+        XCTAssertEqual(read.refusal, .tooLarge)
+        XCTAssertLessThan(read.forNothing, 10)
+    }
+
+    /// Finding the last word reads and copies the text it is in.
+    func test_aNoteIsChargedForTheTextItsWordIsFoundIn() throws {
+        let long = String(repeating: "a", count: 100_000), notes = String(repeating: F.note("b"), count: 200)
+        let ranged = "<ScriptNotes>\(String(repeating: F.note("b", "Range=\"100000,100000\""), count: 200))</ScriptNotes>"
+        for (name, file) in [("a word", F(F.paragraph("Action", F.text(long) + notes))),
+                             ("spaces", F(F.paragraph("Action", F.text("a" + String(repeating: " ", count: 100_000)) + notes))),
+                             ("at a place", F(F.line("Action", long), rest: ranged)),
+                             ("at the end", F("", titlePage: F.centred(long) + String(repeating: "<Paragraph>\(F.note("b"))\(F.text("Address"))</Paragraph>", count: 200)))] {
+            XCTAssertEqual(try walk(file, units: 1_000_000).refusal, .tooLarge, name)
+            // Each reads 25,000 units of text.
+            XCTAssertGreaterThan(try walk(file).spent, 200 * 25_000, name)
+        }
+    }
+
+    func test_notesLeftByTheTitlePageAreCounted() throws {
+        func form(_ count: Int) -> String { String(repeating: "<Paragraph>\(F.note("a"))\(F.text("Address"))</Paragraph>", count: count) }
+        XCTAssertNil(try walk(F("<Paragraph/>", titlePage: form(250))).refusal)
+        XCTAssertEqual(try walk(F("<Paragraph/>", titlePage: form(251))).refusal, .tooLarge)
+        let read = try walk(F("", titlePage: F.centred("The Mill") + form(5_000)))
+        XCTAssertEqual(read.refusal, .tooLarge)
+        XCTAssertLessThan(read.forNothing, 10)
+    }
+
+    /// Each title is held against all that its look says.
+    func test_aTitleInATitleIsPaidFor() throws {
+        let inside = String(repeating: "<SceneProperties Title=\"b\"><AttributedTitle>", count: 60) + F.text(String(repeating: "a", count: 40_000))
+            + String(repeating: "</AttributedTitle></SceneProperties>", count: 60)
+        XCTAssertEqual(try walk(F(F.line("Scene Heading", "INT. MILL", inside: inside)), units: 100_000).refusal, .tooLarge)
+    }
+
+    func test_aScriptWithHundredsOfNotesIsRead() throws {
+        let line = String(repeating: "Rain falls on the mill. ", count: 10)
+        let lines = (0..<600).map { _ in F.paragraph("Action", F.text(line) + F.note("inside") + F.text(line)) }.joined()
+        let ranged = (0..<600).map { F.note("placed", "Range=\"\($0 * 481 + 5),\($0 * 481 + 300)\"") }.joined()
+        let file = F(lines, rest: "<ScriptNotes>\(ranged)</ScriptNotes><UnanchoredScriptNotes>\(String(repeating: F.note("loose"), count: 600))</UnanchoredScriptNotes>")
+        let read = try walk(file)
+        XCTAssertNil(read.refusal)
+        XCTAssertLessThan(read.spent, 1_800 * 150)
+        XCTAssertEqual(try FinalDraftXML.read(file.data).comments.count, 1_800)
     }
 
     func test_onlySoManyNotesAreOnOneWord() {

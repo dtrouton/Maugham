@@ -6,9 +6,11 @@ import MaughamCore
 /// `ImportRefusal`.
 ///
 /// Final Draft publishes no description of the format. This rests on what
-/// others have worked out, and on the shape of some fifty files people have
-/// made public, by Final Draft 8 to 13, Fade In and others (looked at
-/// 2026-12-22; none is here, and no code is taken from any of these):
+/// others have worked out, and on 64 files people have made public: some
+/// written by Final Draft 8 to 13, some by Fade In and other apps, some made by
+/// hand as samples. It reads them all, and loses no word untold but those of a
+/// title page nobody filled in (2026-12-22). None is here, no code is taken from
+/// any of these, and no script of the writer's own has been tried:
 /// - `github.com/sfingali/open-fdx-toolkit`, `FDX_SPEC.md`: the elements, the
 ///   line types, `Style` as names joined by `+`, `DualDialogue` inside a
 ///   paragraph, `ScriptNote`, `Summary`.
@@ -26,10 +28,14 @@ import MaughamCore
 ///   spelling marks after one fall on words only so.
 /// - The name of whoever wrote a note is `WriterName` from version 6 on, and
 ///   `Author`, often empty, before.
+/// - `PaginateAs` says how a line type sits on a page. For Final Draft's own that
+///   is not what it is: "End of Act" paginates as a speaker.
 /// - The `Cast` is the voices the app reads aloud with, unless it names an
 ///   actor who is not among its `Actors`.
 ///
 /// Assumed, for want of a file that shows it:
+/// - A type of the writer's own is the one it paginates as. The few met are all
+///   action.
 /// - A character of two UTF-16 units counts as two in a `Range`.
 /// - An omitted scene is an `OmittedScene` inside the heading that reads
 ///   "OMITTED", and adds nothing to a `Range`; nor does a picture.
@@ -50,7 +56,11 @@ enum FinalDraftXML {
 
     static func read(_ data: Data, limits: Limits = .init()) throws -> ImportedDocument {
         guard data.count <= limits.bytes else { throw ImportRefusal.tooLarge }
-        let budget = ImportXML.Budget(units: limits.units)
+        return try read(data, limits: limits, budget: ImportXML.Budget(units: limits.units))
+    }
+
+    /// `budget` stands for `limits.units`, for whoever asks what was spent.
+    static func read(_ data: Data, limits: Limits = .init(), budget: ImportXML.Budget) throws -> ImportedDocument {
         let root = try ImportXML.parse(data, prefixes: [:], budget: budget)
         guard root.name == "FinalDraft" else { throw ImportRefusal.notFinalDraft }
         let content = root.children.filter { $0.name == "Content" }
@@ -58,8 +68,8 @@ enum FinalDraftXML {
 
         var walk = Walk(root, limits: limits, budget: budget)
         if let page = root.child("TitlePage") { walk.titlePage(page) }
-        for part in content { walk.blocks(part) }
-        for part in root.children { walk.aside(part) }
+        for part in content where !budget.isSpent { walk.blocks(part) }
+        for part in root.children where !budget.isSpent { walk.aside(part) }
         let document = walk.finished()
         guard !budget.isSpent else { throw ImportRefusal.tooLarge }
         return document
@@ -76,13 +86,13 @@ enum FinalDraftXML {
     ]
 
     /// All the words in it, a line for each paragraph.
-    static func shown(_ node: Node) -> String {
+    private static func shown(_ node: Node, _ budget: ImportXML.Budget) -> String {
         var out = ""
-        gather(node, &out)
+        gather(node, &out, budget)
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func gather(_ node: Node, _ out: inout String) {
+    private static func gather(_ node: Node, _ out: inout String, _ budget: ImportXML.Budget) {
         guard !settings.contains(node.name) else { return }
         var title = ""
         if node.name == "SceneProperties" || node.name == "ListItem" {
@@ -91,17 +101,16 @@ enum FinalDraftXML {
         }
         // Between elements there is only the file's own indenting.
         if node.name == "Text" || WordText.words(node.text) > 0 { out += node.text }
-        for child in node.children {
+        for child in node.children where !budget.isSpent {
             let start = out.utf8.count
-            gather(child, &out)
-            // A title with a look is there twice.
-            if child.name == "AttributedTitle",
-               out[out.utf8.index(out.startIndex, offsetBy: start)...].trimmingCharacters(in: .whitespacesAndNewlines) == title { title = "" }
+            gather(child, &out, budget)
+            guard child.name == "AttributedTitle", !title.isEmpty else { continue }
+            // A title with a look is there twice. One in another is read again.
+            budget.spend((out.utf8.count - start) / 4)
+            if out[out.utf8.index(out.startIndex, offsetBy: start)...].trimmingCharacters(in: .whitespacesAndNewlines) == title { title = "" }
         }
         if node.name != "Text" { out += "\n" + title + "\n" }
     }
-
-    static func words(in node: Node) -> Int { WordText.words(shown(node)) }
 
     /// How a stretch of text looks.
     fileprivate struct Look {
@@ -137,6 +146,7 @@ enum FinalDraftXML {
         /// Of each line type, by its name in small letters.
         private var looks: [String: Look] = [:]
         private var alignments: [String: String] = [:]
+        private var bases: [String: String] = [:]
         private let voices: Set<String>
 
         private var document = ImportedDocument()
@@ -177,12 +187,14 @@ enum FinalDraftXML {
             self.budget = budget
             voices = Set(root.child("Actors")?.children.compactMap { $0["Name"] } ?? [])
             for settings in root.children where settings.name == "ElementSettings" {
-                guard let type = settings["Type"]?.lowercased() else { continue }
+                guard let written = settings["Type"] else { continue }
+                let type = Self.typeName(written)
                 looks[type] = settings.child("FontSpec")?["Style"].map(Look.init)
                 alignments[type] = settings.child("ParagraphSpec")?["Alignment"]?.lowercased()
+                if !Self.ownTypes.contains(type) { bases[type] = Self.typeName(settings.child("Behavior")?["PaginateAs"]) }
             }
             for list in root.children where ["ScriptNotes", "UnanchoredScriptNotes"].contains(list.name) {
-                for note in list.children {
+                for note in list.children where !budget.isSpent {
                     guard note.name == "ScriptNote" else { lose(note, as: .missing); continue }
                     guard let id = comment(note), let places = note["Range"]?.split(separator: ","), places.count == 2,
                           let lower = Int(places[0].trimmingCharacters(in: .whitespaces)),
@@ -196,6 +208,58 @@ enum FinalDraftXML {
         }
 
         // MARK: Lines
+
+        /// Types Final Draft has that Fountain does not.
+        private static let ownTypes: Set<String> = [
+            "new act", "end of act", "cast list", "sequence", "summary", "note", "outline 1", "outline 2", "outline 3", "outline 4", "outline body",
+        ]
+
+        private static func typeName(_ written: String?) -> String { written?.trimmingCharacters(in: .whitespaces).lowercased() ?? "" }
+
+        /// The line a type that Fountain has too is; nil for any other.
+        private static func line(_ type: String, isCentred: Bool) -> ScriptLine? {
+            switch type {
+            case "scene heading": return .sceneHeading(number: nil)
+            case "character": return .character(isDual: false)
+            case "parenthetical": return .parenthetical
+            case "dialogue": return .dialogue
+            case "transition": return .transition
+            case "shot": return .shot
+            case "lyrics", "lyric": return .lyric
+            case "action", "general": return isCentred ? .centred : .action
+            default: return nil
+            }
+        }
+
+        /// What a paragraph's type and attributes make of it. Asked once, since a
+        /// dual dialogue in it ends it and it goes on.
+        private struct Kind {
+            var line: ScriptLine
+            let look: Look?
+            /// Neither a type Fountain has nor one that paginates as it.
+            var isUnknown = false
+            /// Has a number, and is no heading.
+            var isNumbered = false
+            var isPlainer = false
+        }
+
+        private func kind(_ node: Node) -> Kind {
+            let type = Self.typeName(node["Type"])
+            let own = node["Alignment"]?.lowercased(), usual = alignments[type]
+            let isCentred = (own ?? usual) == "center"
+            // One step, so no chain and no loop.
+            let known = Self.line(type.isEmpty ? "action" : type, isCentred: isCentred)
+                ?? bases[type].flatMap { Self.line($0, isCentred: isCentred) }
+            var kind = Kind(line: known ?? (isCentred ? .centred : .action), look: looks[type], isUnknown: known == nil)
+            if case .sceneHeading = kind.line {
+                kind.line = .sceneHeading(number: [node["Number"], node.child("SceneProperties")?["Number"]].compactMap { $0 }.first { !$0.isEmpty })
+            } else {
+                kind.isNumbered = node["Number"]?.isEmpty == false
+            }
+            kind.isPlainer = node["StartsNewPage"]?.lowercased() == "yes"
+            if kind.line != .centred, let own, own != usual, own == "center" || (own == "right" && kind.line != .transition) { kind.isPlainer = true }
+            return kind
+        }
 
         mutating func blocks(_ node: Node) {
             loose(node)
@@ -220,18 +284,17 @@ enum FinalDraftXML {
         private mutating func paragraph(_ node: Node) {
             budget.spend(3) // what a paragraph takes, which its bytes may not
             loose(node)
-            let type = node["Type"]?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
-            let look = looks[type]
+            let kind = kind(node)
             let losses = document.losses.count(.missing)
             begin()
             for child in node.children where !budget.isSpent {
                 if child.name == "DualDialogue" {
                     hasMore = true
-                    end(node, type)
+                    end(kind)
                     dual(child)
                     hasMore = true
                 } else {
-                    self.child(child, look)
+                    self.child(child, kind.look)
                 }
             }
             if document.losses.count(.missing) > losses { hasMore = true }
@@ -239,7 +302,7 @@ enum FinalDraftXML {
                 chosen.insert(node.children.filter { $0.name == "Text" }.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines))
             }
             if speakers == nil { reach(at) }
-            end(node, type)
+            end(kind)
             if speakers == nil { at += 1 }
         }
 
@@ -262,43 +325,28 @@ enum FinalDraftXML {
             }
         }
 
-        /// The paragraph as what `type` makes it, unless all there was in it is
+        /// The paragraph as what `kind` makes it, unless all there was in it is
         /// told or written elsewhere.
-        private mutating func end(_ node: Node, _ type: String) {
+        private mutating func end(_ kind: Kind) {
             // So that no later note is put on a word already written.
             defer { begin() }
             let isBlank = !runs.contains { $0.text.contains { !$0.isWhitespace } }
             guard !(isBlank && hasMore) else { return }
-            if node["StartsNewPage"]?.lowercased() == "yes" { isPlainer = true }
-
-            let own = node["Alignment"]?.lowercased(), usual = alignments[type]
-            let isCentred = (own ?? usual) == "center"
-            let line: ScriptLine
-            switch type {
-            case "scene heading":
-                line = .sceneHeading(number: [node["Number"], node.child("SceneProperties")?["Number"]].compactMap { $0 }.first { !$0.isEmpty })
-            case "character":
+            var line = kind.line
+            if case .character = line {
                 speakers? += 1
                 line = .character(isDual: speakers == 2)
-            case "parenthetical": line = .parenthetical
-            case "dialogue": line = .dialogue
-            case "transition": line = .transition
-            case "shot": line = .shot
-            case "lyrics", "lyric": line = .lyric
-            case "action", "general", "": line = isCentred ? .centred : .action
-            default:
-                line = isCentred ? .centred : .action
-                if !isBlank { document.losses.add(.lineTypes) }
             }
-            if type != "scene heading", node["Number"]?.isEmpty == false { document.losses.add(.sceneNumbers) }
-            if line != .centred, let own, own != usual, own == "center" || (own == "right" && line != .transition) { isPlainer = true }
+            if kind.isUnknown, !isBlank { document.losses.add(.lineTypes) }
+            if kind.isNumbered { document.losses.add(.sceneNumbers) }
+            if kind.isPlainer { isPlainer = true }
             document.paragraphs.append(ImportedParagraph(role: .script(line), runs: runs))
         }
 
         // MARK: Text
 
         private mutating func write(_ node: Node, _ usual: Look?) {
-            for child in node.children { lose(child, as: .missing) }
+            for child in node.children where !budget.isSpent { lose(child, as: .missing) }
             for mark in ["RevisionID", "TagNumber"] where !["", "0"].contains(node[mark] ?? "") { hasMarks = true }
             let look = node["Style"].map(Look.init) ?? usual ?? Look("")
             if look.isOdd || isColoured(node["Color"], "0") || isColoured(node["Background"], "F") { isPlainer = true }
@@ -387,9 +435,9 @@ enum FinalDraftXML {
         private mutating func reach(_ place: Int) {
             guard place >= stop, !budget.isSpent else { return }
             // One that held no words.
-            for note in open where note.upper <= place && !placed.contains(note.id) { refer(note.id) }
+            for note in open where !budget.isSpent && note.upper <= place && !placed.contains(note.id) { refer(note.id) }
             open.removeAll { $0.upper <= place }
-            while next < ranges.count, ranges[next].lower <= place {
+            while !budget.isSpent, next < ranges.count, ranges[next].lower <= place {
                 if ranges[next].upper <= place { refer(ranges[next].id) } else { open.append(ranges[next]) }
                 next += 1
             }
@@ -403,7 +451,8 @@ enum FinalDraftXML {
         /// A note on no words goes on the word before it, or on the next one
         /// where the paragraph has none yet.
         private mutating func refer(_ id: String) {
-            if mark(id, onTheLastWordOf: &runs) {
+            guard !budget.isSpent else { return }
+            if Self.mark(id, onTheLastWordOf: &runs, limits, budget) {
                 placed.insert(id)
             } else {
                 waiting.append(id)
@@ -411,10 +460,16 @@ enum FinalDraftXML {
             }
         }
 
-        private func mark(_ id: String, onTheLastWordOf runs: inout [ImportedRun]) -> Bool {
-            let found = runs.lastIndex { $0.text.contains { !$0.isWhitespace } }
-            budget.spend(runs.count - (found ?? 0))
-            guard let n = found, let last = runs[n].text.lastIndex(where: { !$0.isWhitespace }) else { return false }
+        /// False if there is no word, or nothing left to look for one with: it is
+        /// charged for the text it reads and copies. Not the walk's own, or `runs`
+        /// would be copied whole for each note.
+        private static func mark(_ id: String, onTheLastWordOf runs: inout [ImportedRun], _ limits: Limits, _ budget: ImportXML.Budget) -> Bool {
+            var n = runs.count
+            repeat {
+                n -= 1
+                guard n >= 0, budget.spend(1 + runs[n].text.utf8.count / 4) else { return false }
+            } while runs[n].text.allSatisfy(\.isWhitespace)
+            guard let last = runs[n].text.lastIndex(where: { !$0.isWhitespace }) else { return false }
             let text = runs[n].text, end = text.index(after: last)
             let start = text[..<end].lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
             var pieces = [text[..<start], text[start..<end], text[end...]].map { piece in
@@ -423,12 +478,15 @@ enum FinalDraftXML {
                 return run
             }
             pieces[1].comments.append(id)
-            check(pieces[1].comments.count)
+            if pieces[1].comments.count > limits.commentsTogether { budget.spend(.max) }
             runs.replaceSubrange(n...n, with: pieces.filter { !$0.text.isEmpty })
             return true
         }
 
         // MARK: What is left out
+
+        private func shown(_ node: Node) -> String { FinalDraftXML.shown(node, budget) }
+        private func words(in node: Node) -> Int { WordText.words(shown(node)) }
 
         private mutating func lose(_ node: Node, as kind: ImportLoss.Kind) {
             let words = words(in: node)
@@ -447,9 +505,9 @@ enum FinalDraftXML {
             case "Content", "TitlePage", "ScriptNotes", "UnanchoredScriptNotes": break
             case "HeaderAndFooter", "Watermark", "Watermarking": furniture(node)
             case "ListItems", "DisplayBoards", "Outlines", "Characters":
-                for child in node.children { lose(child, as: .planning) }
+                for child in node.children where !budget.isSpent { lose(child, as: .planning) }
             case "AltCollection":
-                for alternate in node.children where !chosen.contains(shown(alternate)) { lose(alternate, as: .alternates) }
+                for alternate in node.children where !budget.isSpent && !chosen.contains(shown(alternate)) { lose(alternate, as: .alternates) }
             case "LockedPages", "DeletedText": if !node.children.isEmpty { hasMarks = true }
             case "TagData":
                 mark(words: node.child("TagDefinitions")?.children.compactMap { $0["Label"] } ?? [])
@@ -477,7 +535,7 @@ enum FinalDraftXML {
         mutating func titlePage(_ node: Node) {
             isTitlePage = true
             var page = TitlePage()
-            for part in node.children {
+            for part in node.children where !budget.isSpent {
                 switch part.name {
                 case "Content":
                     loose(part)
@@ -485,7 +543,8 @@ enum FinalDraftXML {
                         guard child.name == "Paragraph" else { self.child(child, nil); continue }
                         loose(child)
                         begin()
-                        for inner in child.children { self.child(inner, looks[child["Type"]?.lowercased() ?? ""]) }
+                        let look = looks[Self.typeName(child["Type"])]
+                        for inner in child.children where !budget.isSpent { self.child(inner, look) }
                         budget.spend(10 * page.add(runs, child))
                     }
                 case "HeaderAndFooter": furniture(part)
@@ -497,6 +556,7 @@ enum FinalDraftXML {
             let (written, left) = page.written()
             // On a line of the form that nobody filled in.
             waiting += left
+            check(waiting.count)
             if page.hadLooks { isPlainer = true }
             if !written.isEmpty { document.paragraphs.append(ImportedParagraph(runs: written)) }
         }
@@ -507,7 +567,9 @@ enum FinalDraftXML {
             reach(at)
             // Nothing came after these: the last word there is.
             if !waiting.isEmpty, let last = document.paragraphs.lastIndex(where: { !$0.isBlank }) {
-                for id in waiting where mark(id, onTheLastWordOf: &document.paragraphs[last].runs) { placed.insert(id) }
+                for id in waiting where !budget.isSpent {
+                    if Self.mark(id, onTheLastWordOf: &document.paragraphs[last].runs, limits, budget) { placed.insert(id) }
+                }
             }
             // A note on no place in the script is on where it starts.
             let left = document.comments.filter { !placed.contains($0.id) }
