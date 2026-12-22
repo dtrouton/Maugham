@@ -29,7 +29,11 @@ public enum ProjectASTBuilder {
         }
     }
 
-    public protocol Source {
+    /// `Sendable`, so that nothing which reads the store as it is asked can be
+    /// one: the compilers ask on their own threads, and Swift refuses a
+    /// main-actor conformance to a `Sendable` protocol. What a source knows of a
+    /// project it takes before the publish begins (`ProjectStoreASTSource`).
+    public protocol Source: Sendable {
         /// THROWS when a piece's history is unreadable (RULING-54): a compile
         /// must fail loudly — through `PublishOrchestrator`'s DurableProgress
         /// catch — rather than emit a book silently missing the chapters an

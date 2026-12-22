@@ -110,7 +110,8 @@ final class TableFigureCoverageGateTests: XCTestCase {
         let snapshot: PublishFigures
         if let figures { snapshot = figures } else { snapshot = await book.store.publishFigures() }
         return try TranslationCoverage.check(
-            projectStore: book.store, language: "es", excludedSectionIDs: excluding, figures: snapshot)
+            ProjectStoreASTSource(projectStore: book.store, figures: snapshot),
+            language: "es", excludedSectionIDs: excluding)
     }
 
     // MARK: - The gate
@@ -162,7 +163,7 @@ final class TableFigureCoverageGateTests: XCTestCase {
 
         let snapshot = await book.store.publishFigures()
         guard case .passed(let warnings) = try TranslationCoverage.gateEveryTongue(
-            projectStore: book.store, figures: snapshot, tags: ["es"],
+            of: ProjectStoreASTSource(projectStore: book.store, figures: snapshot), tags: ["es"],
             excludedSectionIDs: [], allowStale: true) else { return XCTFail("blocked under allow_stale") }
         XCTAssertEqual(warnings.map(\.message),
                        ["[es] Table cash: A2 stale" + TranslationCoverage.sourceTextFallbackSuffix])
@@ -248,7 +249,7 @@ final class TableFigureCoverageGateTests: XCTestCase {
         let book = try await openBook()
         _ = try await book.store.translatorRole(for: "fr")
         let snapshot = await book.store.publishFigures()
-        let fr = try TranslationCoverage.check(projectStore: book.store, language: "fr", figures: snapshot)
+        let fr = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: book.store, figures: snapshot), language: "fr")
         XCTAssertNotNil(fr.zeroLayerError)
 
         let data = try await TranslationStatusTool.handle(

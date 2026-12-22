@@ -389,8 +389,8 @@ public struct Republisher {
         progress: DurableProgress
     ) async throws -> Outcome {
         // Task 9 F1: the snapshot freezes config/templates only — `astSource`
-        // still reads the LIVE ProjectStore for manuscript/translation content
-        // (see `pieceRef(for:)` in ProjectStoreASTSource), so a translated
+        // is the book as this republish began, and not as its compile did, so
+        // a translated
         // edition (`prior.language != nil`) can drift stale between the
         // gated `compile` and a later `republish`. Re-run the same coverage
         // check here and hand the report to `TranslationCoverage.applyGate`
@@ -400,9 +400,8 @@ public struct Republisher {
         // `fountainDriftWarnings` as a result).
         var gateWarnings: [TectonicLogParser.Diagnostic] = []
         if let source = astSource as? ProjectStoreASTSource {
-            switch try await TranslationCoverage.gateEveryTongue(
-                projectStore: source.projectStore, figures: source.figures,
-                tags: set.translatedTags,
+            switch try TranslationCoverage.gateEveryTongue(
+                of: source, tags: set.translatedTags,
                 excludedSectionIDs: excludedSectionIDs, allowStale: allowStale
             ) {
             case .blocked(let errors, let logExcerpt):
@@ -425,7 +424,7 @@ public struct Republisher {
         // catch converts it into the terminal `.failed` every republish throw
         // takes, with nothing durable moved. Production's source is
         // `ProjectStoreASTSource`, which always can.
-        let plan = try await BodyPlan.make(
+        let plan = try BodyPlan.make(
             set: set, resolved: base, source: astSource,
             publishDir: stage.appendingPathComponent(
                 ".maugham/publish", isDirectory: true),

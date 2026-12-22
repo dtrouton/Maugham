@@ -571,7 +571,7 @@ public struct PublishOrchestrator {
         // So it registers-then-fails like every other refusal past the door.
         let plan: BodyPlan
         do {
-            plan = try await BodyPlan.make(
+            plan = try BodyPlan.make(
                 set: set, resolved: versioned, source: astSource,
                 publishDir: publishDir,
                 wrap: { IncludeFilteredASTSource(
@@ -597,8 +597,8 @@ public struct PublishOrchestrator {
         // a bilingual book is titled in its source language and each body
         // retitles only inside its own half. The snapshot freezes it for
         // `Republisher` (which reads snap.config); it does NOT freeze
-        // manuscript/translation content — `astSource` still reads the live
-        // ProjectStore on republish, so a translated edition is re-gated
+        // manuscript/translation content — a republish prints the book as it is
+        // now, so a translated edition is re-gated
         // separately in `Republisher.republish` (Task 9 F1), not here.
         // The post-compile version bump below saves `loaded` — the config as it
         // came off disk — never `effective` and never the imprint-resolved
@@ -805,9 +805,8 @@ public struct PublishOrchestrator {
         // compile that every other tongue passed.
         var gateWarnings: [TectonicLogParser.Diagnostic] = []
         if let source = astSource as? ProjectStoreASTSource {
-            switch try await TranslationCoverage.gateEveryTongue(
-                projectStore: source.projectStore, figures: source.figures,
-                tags: set.translatedTags,
+            switch try TranslationCoverage.gateEveryTongue(
+                of: source, tags: set.translatedTags,
                 excludedSectionIDs: excludedSectionIDs, allowStale: allowStale
             ) {
             case .blocked(let errors, let excerpt):

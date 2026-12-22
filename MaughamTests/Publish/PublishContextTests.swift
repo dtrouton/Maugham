@@ -187,7 +187,7 @@ final class PublishContextTests: XCTestCase {
 
     /// The narrowing reads its base once for both of its views (M4).
     func test_filteredASTSource_readsItsBaseOnce() throws {
-        final class Counter { var reads = 0 }
+        final class Counter: @unchecked Sendable { var reads = 0 }
         struct Counting: ProjectASTBuilder.Source {
             let counter: Counter
             func orderedPieces() throws -> [ProjectASTBuilder.PieceRef] {

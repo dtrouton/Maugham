@@ -25,22 +25,7 @@ public protocol LanguageRebindableSource: ProjectASTBuilder.Source {
 /// `LanguageSuffixedFile.resolvingStyleFiles` — happen here, exactly once per
 /// body, so a second body cannot silently inherit the first one's metadata or
 /// its per-piece style files.
-///
-/// **Not `Sendable`, deliberately.** `ProjectASTBuilder.Source` is a
-/// non-`Sendable` existential whose production conformer is main-actor
-/// isolated; the codebase's own spelling for storing one is
-/// `PublishOrchestrator.astSource` — a plain stored property on a struct that
-/// makes no `Sendable` claim. `@unchecked Sendable` here would be that claim
-/// made falsely, so the plan follows the orchestrator instead.
-///
-/// **`@MainActor` on `make`, for the same reason.**
-/// `ProjectStoreASTSource`'s conformance to `ProjectASTBuilder.Source` is
-/// itself `@MainActor` (SE-0470 isolated conformances — see that type's own
-/// note), so the `LanguageRebindableSource` conformance refining it is too,
-/// and the `as?` that reaches `rebound(toLanguage:)` has to run on the main
-/// actor. The orchestrator's existing `astSource as? ProjectStoreASTSource`
-/// gate already runs there, so this costs the callers nothing new.
-public struct BodyPlan {
+public struct BodyPlan: Sendable {
 
     /// A source that cannot answer for more than one language, asked to.
     /// Shaped after `LanguageSet.Invalid`: a `LocalizedError` whose sentence
@@ -50,7 +35,7 @@ public struct BodyPlan {
         public var errorDescription: String? { message }
     }
 
-    public struct Body {
+    public struct Body: Sendable {
         /// The language this body renders; `nil` is the source body.
         public let tag: String?
         /// `tag ?? sourceTag` — how this body is spelled in a wrapper, a
@@ -104,7 +89,6 @@ public struct BodyPlan {
     ///     Applied to EVERY body, the single given one included.
     /// - Throws: `NotRebindable` when `set.bodies.count > 1` and `source` is
     ///   not a `LanguageRebindableSource`.
-    @MainActor
     public static func make(
         set: LanguageSet,
         resolved: PublishConfig,

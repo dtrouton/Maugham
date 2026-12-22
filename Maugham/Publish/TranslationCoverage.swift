@@ -13,7 +13,6 @@ import MaughamCore
 /// it refuses an un-`allow_stale` edition with gaps, and under `allow_stale`
 /// demotes the gaps to warnings that itemize every paragraph that fell back to
 /// source text.
-@MainActor
 enum TranslationCoverage {
 
     struct Report {
@@ -61,17 +60,15 @@ enum TranslationCoverage {
         }
     }
 
-    /// - Parameter figures: the compile's figure snapshot (the source's
-    ///   `PublishFigures`, the one its bodies print from), so the cells the
-    ///   gate counts are laid against the very table the bodies draw. `.none`
-    ///   (a book with no figures, a test) gates paragraphs only.
+    /// - Parameter book: the compile's own source, so what is judged is what
+    ///   its bodies print: the same reading of each piece, and the cells of the
+    ///   very tables they draw (its figure snapshot; `.none` gates paragraphs
+    ///   only).
     static func check(
-        projectStore: ProjectStore,
+        _ book: ProjectStoreASTSource,
         language: String,
-        excludedSectionIDs: Set<String> = [],
-        figures: PublishFigures = .none
+        excludedSectionIDs: Set<String> = []
     ) throws -> Report {
-        let docs = ProjectStore.collectDocuments(in: projectStore.manifest.structure)
         var gaps: [Report.PieceGap] = []
         var driftWarnings: [String] = []
         var anyRecords = false
@@ -80,27 +77,20 @@ enum TranslationCoverage {
         // uses (R7: only figures used in the edition's pieces count).
         var included: [FigureUse.Piece] = []
 
-        // ONE trust resolution for the whole gate (whole-branch review, I1).
-        // `TranslationStore.loadMerged` resolves its own when handed none, and
-        // that is a verified read of the registry folder plus a reconcile — a
-        // sixty-chapter book would pay sixty of them here alone. It THROWS on a
-        // registry record that is present and unreadable, which refuses the
-        // edition exactly as D0 already refuses one over an unreadable actor
-        // file: a coverage figure derived under a registry this Mac cannot read
-        // is a figure nobody can act on.
-        let trust = try TrustResolution.resolve(
-            projectURL: projectStore.url, identities: .current)
+        // The publish's one trust resolution (`ProjectStoreASTSource.trust`). It
+        // THROWS on a registry record that is present and unreadable: a coverage
+        // figure derived under a registry this Mac cannot read is a figure
+        // nobody can act on.
+        let trust = try book.trust()
 
-        for item in docs {
-            if item.pieceKind == .reference { continue }
+        for item in book.publishablePieces() {
             // F1: an excluded piece isn't in this edition, so its untranslated
             // paragraphs must neither raise gaps NOR count toward the zero-layer
             // guard's denominator — an all-excluded-but-translated book passes.
             if excludedSectionIDs.contains(item.id) { continue }
             guard let path = item.path else { continue }
 
-            let (sequence, paragraphs) = try sourceSplit(
-                projectStore: projectStore, docId: item.id, path: path)
+            let (sequence, paragraphs) = try book.sourceText(of: item)
             included.append(FigureUse.Piece(path: path, sequence: sequence, paragraphs: paragraphs))
             // **The gate refuses the edition rather than deriving over a
             // partial read** (P2a D0): an unreadable actor file would make
@@ -108,7 +98,7 @@ enum TranslationCoverage {
             // `allow_stale` the compile would fall back to source text and
             // publish a half-translated book with a warning nobody can act on.
             let records = try TranslationStore.loadMerged(
-                forDocId: item.id, language: language, in: projectStore.url,
+                forDocId: item.id, language: language, in: book.projectURL,
                 trust: trust)
             if !records.isEmpty { anyRecords = true }
 
@@ -150,9 +140,9 @@ enum TranslationCoverage {
         // (`FigureUse.coverage`). An unreadable translation file refuses the
         // edition, as a piece's does (P2a D0).
         var figureGaps: [Report.FigureGap] = []
-        for use in FigureUse.tables(in: included, figures: figures).readable {
+        for use in FigureUse.tables(in: included, figures: book.figures).readable {
             let (records, derived) = try FigureUse.coverage(
-                of: use, language: language, projectURL: projectStore.url, trust: trust)
+                of: use, language: language, projectURL: book.projectURL, trust: trust)
             if !records.isEmpty { anyRecords = true }
             if !derived.entries.isEmpty { anyTranslatable = true }
             let address = { (key: CellKey) in
@@ -191,7 +181,7 @@ enum TranslationCoverage {
     /// drifted apart, and `Republisher` silently dropped
     /// `fountainDriftWarnings` because it never read that field). Neither
     /// caller may reimplement any part of this switch.
-    nonisolated static func applyGate(
+    static func applyGate(
         report: Report, language: String, allowStale: Bool
     ) -> GateResult {
         // Zero-layer guard: no records anywhere for the language → refuse
@@ -274,12 +264,10 @@ enum TranslationCoverage {
     ///
     /// An empty `tags` (a source-only compile) does no work and passes.
     ///
-    /// `figures` is the compile's own snapshot (its `ProjectStoreASTSource`'s),
-    /// so the table cells gated are the ones its bodies print.
-    @MainActor
+    /// `book` is the compile's own source, so the words and the table cells
+    /// gated are the ones its bodies print.
     static func gateEveryTongue(
-        projectStore: ProjectStore,
-        figures: PublishFigures,
+        of book: ProjectStoreASTSource,
         tags: [String],
         excludedSectionIDs: Set<String>,
         allowStale: Bool
@@ -289,8 +277,7 @@ enum TranslationCoverage {
         var warnings: [TectonicLogParser.Diagnostic] = []
         for tag in tags {
             let report = try check(
-                projectStore: projectStore, language: tag,
-                excludedSectionIDs: excludedSectionIDs, figures: figures)
+                book, language: tag, excludedSectionIDs: excludedSectionIDs)
             switch applyGate(report: report, language: tag, allowStale: allowStale) {
             case .blocked(let errors, let logExcerpt):
                 blocked += errors.map { tagged($0, tag) }
@@ -311,7 +298,7 @@ enum TranslationCoverage {
     /// remedy sentences, which read the same whichever language raised them,
     /// and the `logExcerpt` is diagnostic vocabulary that already names its
     /// language.
-    nonisolated private static func tagged(
+    private static func tagged(
         _ diagnostic: TectonicLogParser.Diagnostic, _ tag: String
     ) -> TectonicLogParser.Diagnostic {
         TectonicLogParser.Diagnostic(
@@ -326,13 +313,13 @@ enum TranslationCoverage {
     /// source-text fallback apart from a LaTeX warning in one undifferentiated
     /// `warnings` array. Two spellings of it would mean a design sample that
     /// quietly stopped saying the book's own text had stood in.
-    nonisolated static let sourceTextFallbackSuffix =
+    static let sourceTextFallbackSuffix =
         " — compiled with source-text fallback"
 
     /// Whether a diagnostic is one of `applyGate`'s source-text-fallback
     /// warnings — one per PIECE (or table figure) that fell back, tagged with
     /// its tongue.
-    nonisolated static func isSourceTextFallback(
+    static func isSourceTextFallback(
         _ diagnostic: TectonicLogParser.Diagnostic
     ) -> Bool {
         diagnostic.level == .warning
@@ -342,7 +329,7 @@ enum TranslationCoverage {
     /// `"<title>: N stale (¶a, ¶b), M missing (¶c)"`. Empty lists drop their
     /// parenthetical. Shared by the orchestrator's fail (error) and allow_stale
     /// (warning) paths so the two surfaces itemize identically.
-    nonisolated static func describe(_ gap: Report.PieceGap) -> String {
+    static func describe(_ gap: Report.PieceGap) -> String {
         func idList(_ ids: [String]) -> String {
             ids.isEmpty ? "" : " (" + ids.map { "¶\($0)" }.joined(separator: ", ") + ")"
         }
@@ -353,24 +340,11 @@ enum TranslationCoverage {
     /// `"Table cash: A2 stale; B3, C1 untranslated"` — the cells by A1
     /// address, an empty list dropping its clause. Both the blocking error and
     /// the allow_stale warning.
-    nonisolated static func describe(_ gap: Report.FigureGap) -> String {
+    static func describe(_ gap: Report.FigureGap) -> String {
         var clauses: [String] = []
         if !gap.stale.isEmpty { clauses.append(gap.stale.joined(separator: ", ") + " stale") }
         if !gap.missing.isEmpty { clauses.append(gap.missing.joined(separator: ", ") + " untranslated") }
         return "Table \(gap.name): " + clauses.joined(separator: "; ")
-    }
-
-    /// The SAME `(sequence, paragraphs)` split `ProjectStoreASTSource` uses: an
-    /// OPEN doc reads its live `Document`; a closed doc reads
-    /// `derivedCache.state`. Never the raw `.md` (tripwire 20).
-    private static func sourceSplit(
-        projectStore: ProjectStore, docId: String, path: String
-    ) throws -> (sequence: [String], paragraphs: [String: String]) {
-        if let ds = projectStore.documentStore, let doc = ds.document(for: path) {
-            return (doc.sequence, doc.paragraphs)
-        }
-        let state = try projectStore.derivedCache.state(forDocId: docId, in: projectStore.url)
-        return (state.sequence, state.paragraphs)
     }
 
     /// Tokenize source vs substituted display text (anchors stripped, matching

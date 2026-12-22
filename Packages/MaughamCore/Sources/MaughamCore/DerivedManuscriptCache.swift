@@ -24,9 +24,10 @@ import Foundation
 /// take the live `Document` when the doc is open and only fall through to this
 /// cache for closed docs.
 ///
-/// Not thread-safe by design: instantiate one per project and touch it only
-/// from the main actor (every adopter is `@MainActor`). Kept Foundation-only
-/// so it lives in MaughamCore alongside the primitives it composes.
+/// One per project, and the main actor's: a reader on another thread takes
+/// `held`, a copy. Kept Foundation-only so it lives in MaughamCore alongside the
+/// primitives it composes.
+@MainActor
 public final class DerivedManuscriptCache {
 
     /// Op-log file-set fingerprint. Two tokens compare equal iff the doc's
@@ -40,7 +41,7 @@ public final class DerivedManuscriptCache {
         let entries: [Entry]
     }
 
-    private struct Line {
+    fileprivate struct Line: Sendable {
         let token: Token
         let state: Deriver.DerivedState
     }
@@ -53,6 +54,22 @@ public final class DerivedManuscriptCache {
     public private(set) var deriveCount: Int = 0
 
     public init() {}
+
+    /// What is held now, to read off the main actor. Copying it costs nothing
+    /// (one reference), and a later change here is not seen there.
+    public struct Held: Sendable {
+        fileprivate let lines: [String: Line]
+
+        /// What was derived of `docId`, where its op log hasn't changed since;
+        /// nil where there is nothing to go by.
+        public func state(forDocId docId: String, in projectURL: URL) -> Deriver.DerivedState? {
+            guard let line = lines[docId],
+                  line.token == DerivedManuscriptCache.token(forDocId: docId, in: projectURL) else { return nil }
+            return line.state
+        }
+    }
+
+    public var held: Held { Held(lines: lines) }
 
     /// Derived `paragraphs` + `sequence` for a CLOSED doc — cached when the
     /// op-log file set is unchanged since the last derive, else derived fresh
@@ -106,7 +123,7 @@ public final class DerivedManuscriptCache {
     /// directory listing plus a stat per file. Public so a reader that keeps
     /// its own product of a closed doc's text (the editor's reference index)
     /// can ask "has this doc changed?" before paying for its text again.
-    public static func token(forDocId docId: String, in projectURL: URL) -> Token {
+    public nonisolated static func token(forDocId docId: String, in projectURL: URL) -> Token {
         token(of: OpLogStore.opLogFileURLs(forDocId: docId, in: projectURL))
     }
 
