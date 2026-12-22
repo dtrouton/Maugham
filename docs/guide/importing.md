@@ -39,15 +39,15 @@ A wide gap in a file may be a scene break. It is shown as a dashed line, and wri
 
 ### Copies and drafts
 
-- **The same text twice.** The newest is kept and the others start unticked. Where each holds something the other doesn't, such as italics or comments, both stay ticked and the window says what differs.
-- **Drafts of one text.** All of them stay ticked, because which one you want is your call. The window says how much they share. **Compare** shows two side by side; **Keep Newest** keeps the newest and unticks the ones that are like it.
-- **Already in the book.** When you import into a project, its pieces are compared too, so importing the same files twice is noticed.
+- **The same text twice.** The newest is kept, or the one that has more in it, and the others start unticked. Where each holds something the other doesn't, such as italics, comments or a wide gap, both stay ticked and the window says what differs.
+- **Drafts of one text.** All of them stay ticked, because which one you want is your call. The window says how much they share. **Compare** shows two side by side; **Keep Newest** keeps the newest and unticks the ones that are like it. If the newest is already in the book, it unticks them all.
+- **Already in the book.** When you import into a project, its pieces are compared too, so the same story imported twice is noticed. Notes in Research are not compared: a text sent to Research twice is there twice.
 
 ### What comes across
 
 Paragraphs, headings, scene breaks, bold, italics and strikethrough, lists, tables, footnotes, links and pictures. Your quotes and dashes stay as you typed them. Underlining becomes italics. Where something you typed would be taken for formatting, a small mark is added, and you can see it.
 
-**Not carried:** fonts, colours, sizes and page layout; page headers and footers, text boxes and drawings; comments marked as resolved; hidden text. Each row says what it will lose, with the number of words where words are lost, **before anything is written**.
+**Not carried:** fonts, colours, sizes and page layout; page headers and footers, text boxes and drawings; comments marked as resolved; hidden text. Each row says what it will lose, with the number of words where words are lost, **before anything is written**. Where a file arrives as several rows, what belongs to none of them is said under the file's name.
 
 ### Comments and tracked changes
 
@@ -59,4 +59,8 @@ A comment in a Word or Google Docs file becomes a note on the same words, waitin
 
 ### Stopping, and trying again
 
-While it runs you can press **Stop**: the piece being added is finished, and everything added stays. The summary says what was imported, what could not be and why, and what is left; **Import the Rest** or **Try Again** adds only what is missing. A new project is made whole or not at all: if one part of it fails, it goes to the Trash and you are still in the window. Quitting also stops between two pieces.
+While it runs you can press **Stop**: the piece being added is finished, and everything added stays. The summary says what was imported, what could not be and why, and what is left; **Import the Rest** or **Try Again** adds only what is missing. Quitting also stops between two pieces.
+
+A new project is made whole or not at all: if one part of it fails, it goes to the Trash. If nothing else was imported, you are back in the window with your choices as they were. If pieces also went into a book you have open, those stay, and **Try Again** makes only the new project. If its folder name is already taken, Import says so before anything is written.
+
+**Cancel** imports nothing. If you have changed anything in the window, it asks first.
