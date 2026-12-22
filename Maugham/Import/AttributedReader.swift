@@ -8,8 +8,9 @@ import MaughamCore
 /// two types, unlike HTML.
 enum AttributedReader {
 
-    static func rtf(_ data: Data) throws -> ImportedDocument {
-        let source = RTFSource(data)
+    static func rtf(_ data: Data, maxDepth: Int = RTFSource.maxDepth) throws -> ImportedDocument {
+        let source = RTFSource(data, maxDepth: maxDepth)
+        if source.isTooDeep { throw ImportRefusal.tooDeep }
         let text = try attributed(source.cleaned, .rtf)
         var document = document(from: text)
         if source.isCutOff { document.losses.add(.cutOff) }
@@ -25,16 +26,52 @@ enum AttributedReader {
         if data.range(of: Data("EncryptedPackage".utf8.flatMap { [$0, 0] })) != nil {
             throw ImportRefusal.passwordProtected
         }
-        let file = CompoundFile(data)
-        if let file {
+        guard let file = CompoundFile(data) else { throw ImportRefusal.damaged }
+        guard file.has("WordDocument") else {
             // A spreadsheet or a slide show is kept the same way.
-            guard file.has("WordDocument") else { throw ImportRefusal.notWord }
-            if DocBinary.isEncrypted(file) { throw ImportRefusal.passwordProtected }
+            let isAnothers = ["Workbook", "Book", "PowerPoint Document"].contains(where: file.has)
+            throw isAnothers ? ImportRefusal.notWord : .damaged
         }
-        let text = try attributed(data, .docFormat)
-        var document = document(from: text)
-        if let file { count(DocBinary.asides(in: file), shown: text.string, into: &document.losses) }
+        if DocBinary.isEncrypted(file) { throw ImportRefusal.passwordProtected }
+        let prepared = DocBinary.prepared(data, file)
+        let text = linked(try attributed(prepared.data, .docFormat), prepared)
+        var document = document(from: text.text)
+        document.losses.add(.links, count: prepared.unmarked + prepared.links.count - text.linked)
+        // Those that came through as attachments are counted or carried already.
+        document.losses.add(.images, count: prepared.pictures - document.images.count - document.losses.count(.images))
+        if let asides = DocBinary.asides(in: file) {
+            count(asides, shown: text.text.string, into: &document.losses)
+        } else {
+            document.losses.add(.unchecked)
+        }
         return document
+    }
+
+    /// Takes out the marks put round each link's result and links what was
+    /// between them. Also answers how many links that reached.
+    private static func linked(
+        _ text: NSAttributedString, _ prepared: DocBinary.Prepared
+    ) -> (text: NSAttributedString, linked: Int) {
+        guard let marks = prepared.marks, !prepared.links.isEmpty else { return (text, 0) }
+        let string = text.string as NSString
+        let out = NSMutableAttributedString()
+        var copied = 0, linked = 0, next = 0
+        var open: [(address: String, from: Int)] = []
+        for i in 0..<string.length {
+            let unit = string.character(at: i)
+            guard unit == marks.open || unit == marks.close else { continue }
+            out.append(text.attributedSubstring(from: NSRange(location: copied, length: i - copied)))
+            copied = i + 1
+            if unit == marks.open, next < prepared.links.count {
+                open.append((prepared.links[next], out.length))
+                next += 1
+            } else if unit == marks.close, let link = open.popLast(), out.length > link.from {
+                out.addAttribute(.link, value: link.address, range: NSRange(location: link.from, length: out.length - link.from))
+                linked += 1
+            }
+        }
+        out.append(text.attributedSubstring(from: NSRange(location: copied, length: string.length - copied)))
+        return (out, linked)
     }
 
     private static func attributed(_ data: Data, _ type: NSAttributedString.DocumentType) throws -> NSAttributedString {
@@ -47,19 +84,24 @@ enum AttributedReader {
 
     /// Text kept outside the body. One whose words are all in what was read is
     /// not lost; the same text box is often written twice.
-    private static func count(
+    /// Answers the steps the search took, which grow with the body and the
+    /// lines added together.
+    @discardableResult
+    static func count(
         _ asides: [(kind: ImportLoss.Kind, text: String)], shown: String, into losses: inout ImportLosses
-    ) {
-        func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
-        let body = " " + words(shown).joined(separator: " ") + " "
+    ) -> Int {
+        func words(_ text: String) -> [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
+        let lines = asides.map { $0.text.split(separator: "\n").map { words(String($0)) }.filter { !$0.isEmpty } }
+        let search = PhraseMatcher(lines.flatMap { $0 }).found(in: words(shown))
+        var isShown = search.found.makeIterator()
         var boxes: Set<String> = []
-        for aside in asides {
-            let lines = aside.text.split(separator: "\n").map { words(String($0)) }.filter { !$0.isEmpty }
-            let lost = lines.filter { !body.contains(" " + $0.joined(separator: " ") + " ") }
+        for (aside, lines) in zip(asides, lines) {
+            let lost = lines.filter { _ in isShown.next() != true }
             if lost.isEmpty { continue }
             if aside.kind == .textBoxes, !boxes.insert(aside.text).inserted { continue }
             losses.add(aside.kind, words: lost.reduce(0) { $0 + $1.count })
         }
+        return search.steps
     }
 
     // MARK: - Mapping
@@ -76,22 +118,29 @@ enum AttributedReader {
         var pictures: [ImportedParagraph] = []
     }
 
-    private static func document(from text: NSAttributedString) -> ImportedDocument {
-        var mapper = Mapper(text: text)
+    static func document(from text: NSAttributedString, maxCells: Int = 100_000) -> ImportedDocument {
+        var mapper = Mapper(text: text, cellsLeft: maxCells)
         return mapper.run()
     }
 
     private struct Mapper {
         let text: NSAttributedString
+        /// Once: each asking may copy the whole text.
+        private let string: NSString
+        /// What tables may still be padded to, across the document.
+        private var cellsLeft: Int
         var document = ImportedDocument()
         private var numbers: [ObjectIdentifier: Int] = [:]
         private var looks: Set<String> = []
         private var isInOddLook = false
 
-        init(text: NSAttributedString) { self.text = text }
+        init(text: NSAttributedString, cellsLeft: Int) {
+            self.text = text
+            self.string = text.string as NSString
+            self.cellsLeft = cellsLeft
+        }
 
         mutating func run() -> ImportedDocument {
-            let string = text.string as NSString
             var lines: [Line] = []
             var start = 0
             var startsPage = false
@@ -125,7 +174,7 @@ enum AttributedReader {
             }
             var runs: [ImportedRun] = []
             text.enumerateAttributes(in: range) { attributes, piece, _ in
-                append((text.string as NSString).substring(with: piece), attributes, to: &runs, pictures: &out.pictures)
+                append(string.substring(with: piece), attributes, to: &runs, pictures: &out.pictures)
             }
             var level: Int?
             var number: Int?
@@ -141,8 +190,9 @@ enum AttributedReader {
                 if ["decimal", "alpha", "roman", "octal", "hexadecimal"].contains(where: format.contains) {
                     let id = ObjectIdentifier(list)
                     if numbers[id] == nil, !format.contains("decimal") { document.losses.add(.formatting) }
-                    number = numbers[id] ?? list.startingItemNumber
-                    numbers[id] = (number ?? 0) + 1
+                    let next = numbers[id] ?? Self.counted(list.startingItemNumber)
+                    number = next
+                    numbers[id] = Self.counted(next + 1)
                 } else {
                     number = nil
                 }
@@ -158,8 +208,11 @@ enum AttributedReader {
             let length = mark.count + 2
             if ["\u{2022}", "\u{25E6}", "\u{25AA}", "\u{2023}", "\u{2043}"].contains(String(mark)) { return (length, nil) }
             guard mark.hasSuffix("."), let number = Int(mark.dropLast()) else { return nil }
-            return (length, number)
+            return (length, counted(number))
         }
+
+        /// A list number a manuscript can hold and that can be counted on from.
+        private static func counted(_ number: Int) -> Int { min(max(number, 0), 999_999) }
 
         private mutating func append(
             _ piece: String, _ attributes: [NSAttributedString.Key: Any], to runs: inout [ImportedRun],
@@ -198,15 +251,16 @@ enum AttributedReader {
                 if isOdd, !isInOddLook { document.losses.add(.formatting) }
                 isInOddLook = isOdd
             }
-            if var last = runs.last {
-                let text = last.text
-                last.text = run.text
-                if last == run {
-                    runs[runs.count - 1].text = text + run.text
-                    return
-                }
+            // In place: a copy of the text for each piece would grow with their square.
+            if let n = runs.indices.last, Self.isSameLook(runs[n], run) {
+                runs[n].text += run.text
+            } else {
+                runs.append(run)
             }
-            runs.append(run)
+        }
+
+        private static func isSameLook(_ a: ImportedRun, _ b: ImportedRun) -> Bool {
+            a.traits == b.traits && a.underlined == b.underlined && a.link == b.link
         }
 
         /// A colour or a raised line: what Maugham does not keep.
@@ -226,6 +280,17 @@ enum AttributedReader {
             return ImportedImage(id: "picture\(document.images.count + 1)", data: data, fileExtension: ext)
         }
 
+        /// Whether the grid its cells span, padded out, is within what is left.
+        private mutating func fits(_ cells: [Cell]) -> Bool {
+            let rows = cells.map(\.row), columns = cells.map(\.column)
+            guard let top = rows.max(), let right = columns.max(), rows.allSatisfy({ $0 >= 0 }),
+                  columns.allSatisfy({ $0 >= 0 }), top < cellsLeft, right < cellsLeft else { return false }
+            let (size, overflow) = (top + 1).multipliedReportingOverflow(by: right + 1)
+            guard !overflow, size <= cellsLeft else { return false }
+            cellsLeft -= size
+            return true
+        }
+
         /// Lines into paragraphs, a table's cells back into their table.
         private mutating func assembled(_ lines: [Line]) -> [ImportedParagraph] {
             var out: [ImportedParagraph] = []
@@ -240,7 +305,7 @@ enum AttributedReader {
                 var end = i + 1
                 while end < lines.count, lines[end].cell?.table == cell.table { end += 1 }
                 let inside = lines[i..<end]
-                if inside.allSatisfy({ $0.cell?.isSimple == true }) {
+                if inside.allSatisfy({ $0.cell?.isSimple == true }), fits(inside.compactMap(\.cell)) {
                     var rows: [[[ImportedRun]]] = []
                     for line in inside {
                         guard let at = line.cell else { continue }
@@ -253,7 +318,8 @@ enum AttributedReader {
                     }
                     out.append(ImportedParagraph(role: .table(rows: rows)))
                 } else {
-                    // Merged cells or a table in a table: its words, cell by cell.
+                    // Merged cells, a table in a table, or one far wider or longer
+                    // than what is in it: its words, cell by cell.
                     out += inside.map(\.paragraph)
                     document.losses.add(.tables)
                 }

@@ -6,6 +6,9 @@ struct RTFSource {
     /// The file without its binary data and filler, its open groups closed.
     private(set) var cleaned = Data()
     private(set) var isCutOff = false
+    /// Nested past the limit, by its groups or by a table's depth. Nothing
+    /// else is filled in: the system never finishes some such files.
+    private(set) var isTooDeep = false
     /// Text kept outside the body, one entry for each group.
     private(set) var asides: [(kind: ImportLoss.Kind, text: String)] = []
     private(set) var pictures = 0
@@ -15,10 +18,9 @@ struct RTFSource {
 
     private struct Group {
         var isIgnored = false
-        var aside: ImportLoss.Kind?
-        /// Whether its own words open the aside and close it.
-        var opensAside = false
-        var text = ""
+        /// Where in `asides` its text goes. One buffer for each, so nothing
+        /// is copied up through the groups.
+        var aside: Int?
         var isObject = false
         var isShape = false
         /// A shape with a picture or words in it is not an empty drawing.
@@ -42,7 +44,9 @@ struct RTFSource {
     private static let walked: Set<String> = ["shppict", "shpinst", "do"]
     private static let spaces: Set<String> = ["par", "line", "tab", "cell", "row", "sect", "page", "nestcell"]
 
-    init(_ data: Data) {
+    static let maxDepth = 1000
+
+    init(_ data: Data, maxDepth: Int = RTFSource.maxDepth) {
         var bytes = [UInt8](data)
         while bytes.last == 0x00 || bytes.last == 0xFF { bytes.removeLast() }
 
@@ -54,29 +58,31 @@ struct RTFSource {
         var i = 0
 
         func write(_ text: String) {
-            guard let top = groups.indices.last, groups[top].aside != nil, !groups[top].isIgnored else { return }
-            groups[top].text += text
+            guard let group = groups.last, let aside = group.aside, !group.isIgnored else { return }
+            asides[aside].text += text
         }
         func byte(_ value: UInt8) {
             if skip > 0 { skip -= 1; return }
             write(String(bytes: [value], encoding: encoding) ?? "?")
         }
         func close() {
-            guard var group = groups.popLast() else { return }
+            guard let group = groups.popLast() else { return }
             if group.isShape, !group.isFilled { drawings += 1 }
-            if group.opensAside, let kind = group.aside {
-                asides.append((kind, group.text))
-                group.text = ""
-            }
-            guard let top = groups.indices.last else { return }
-            groups[top].text += group.text
-            if group.isFilled { groups[top].isFilled = true }
+            if group.isFilled, let top = groups.indices.last { groups[top].isFilled = true }
+        }
+        func open(_ kind: ImportLoss.Kind) -> Int {
+            asides.append((kind, ""))
+            return asides.count - 1
         }
 
         scan: while i < bytes.count {
             let c = bytes[i]
             switch c {
             case UInt8(ascii: "{"):
+                if groups.count >= maxDepth {
+                    isTooDeep = true
+                    return
+                }
                 var group = Group()
                 if let parent = groups.last {
                     group.isIgnored = parent.isIgnored
@@ -129,7 +135,9 @@ struct RTFSource {
                 let digits = end
                 if end < bytes.count, bytes[end] == UInt8(ascii: "-") { end += 1 }
                 while end < bytes.count, (0x30...0x39).contains(bytes[end]) { end += 1 }
-                let number = Int(String(decoding: bytes[digits..<end], as: UTF8.self))
+                // One too long for an `Int` is past every limit, not absent.
+                let number = bytes[digits..<end].contains { (0x30...0x39).contains($0) }
+                    ? Int(String(decoding: bytes[digits..<end], as: UTF8.self)) ?? Int.max : nil
                 // Cut in the middle of a word or its number.
                 if end == bytes.count, !groups.isEmpty { break scan }
                 if end < bytes.count, bytes[end] == 0x20 { end += 1 }
@@ -145,7 +153,12 @@ struct RTFSource {
                 switch word {
                 case "mac": encoding = .macOSRoman
                 case "ansicpg" where number == 10000: encoding = .macOSRoman
-                case "uc": if let top = groups.indices.last { groups[top].unicodeSkip = max(0, number ?? 1) }
+                case "uc": if let top = groups.indices.last { groups[top].unicodeSkip = min(max(number ?? 1, 0), 32) }
+                case "itap":
+                    if let number, number > maxDepth {
+                        isTooDeep = true
+                        return
+                    }
                 case "u":
                     if let number, let scalar = Unicode.Scalar(number < 0 ? number + 65536 : number) {
                         write(String(scalar))
@@ -166,13 +179,10 @@ struct RTFSource {
                 groups[top].isFirst = false
                 guard isFirst, !groups[top].isIgnored else { continue }
                 if let kind = Self.asideWords[word] {
-                    groups[top].aside = kind
-                    groups[top].opensAside = true
-                    groups[top].text = ""
+                    groups[top].aside = open(kind)
                     if kind == .textBoxes { groups[top].isFilled = true }
                 } else if word == "result", groups[top].isObject {
-                    groups[top].aside = .embedded
-                    groups[top].opensAside = true
+                    groups[top].aside = open(.embedded)
                 } else if word == "object" {
                     groups[top].isObject = true
                 } else if word == "shp" || word == "do" {

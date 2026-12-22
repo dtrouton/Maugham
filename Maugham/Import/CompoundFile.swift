@@ -11,6 +11,7 @@ struct CompoundFile {
     private var mini: [UInt8] = []
     private var entries: [String: (start: Int, size: Int)] = [:]
     private let miniCutoff: Int
+    private var rootStart = 0
 
     init?(_ data: Data) {
         bytes = [UInt8](data)
@@ -23,15 +24,21 @@ struct CompoundFile {
         // Which sectors hold the allocation table: 109 in the header, the rest chained.
         var tableSectors = (0..<109).map { Self.number(bytes, 0x4C + 4 * $0, 4) }
         var next = Self.number(bytes, 0x44, 4)
-        var hops = 0
-        while next < 0xFFFF_FFFA {
-            guard hops <= bytes.count / sectorSize, let sector = sector(next) else { return nil }
-            hops += 1
+        // Each sector once, and no more of them than the file holds: a list
+        // that repeats one would build a table far larger than the file.
+        var seen: Set<Int> = []
+        // The count of sectors is an outer bound, so the walk ends whatever the
+        // test below it does.
+        for _ in 0..<(bytes.count / sectorSize) where next < 0xFFFF_FFFA {
+            guard seen.insert(next).inserted, let sector = sector(next) else { return nil }
             tableSectors += (0..<(sectorSize / 4 - 1)).map { Self.number(sector, 4 * $0, 4) }
             next = Self.number(sector, sectorSize - 4, 4)
         }
-        for index in tableSectors.prefix(Self.number(bytes, 0x2C, 4)) where index < 0xFFFF_FFFA {
-            guard let sector = sector(index) else { return nil }
+        let count = Self.number(bytes, 0x2C, 4)
+        guard count <= bytes.count / sectorSize - 1 else { return nil }
+        var listed: Set<Int> = []
+        for index in tableSectors.prefix(count) where index < 0xFFFF_FFFA {
+            guard listed.insert(index).inserted, let sector = sector(index) else { return nil }
             table += (0..<(sectorSize / 4)).map { Self.number(sector, 4 * $0, 4) }
         }
 
@@ -44,7 +51,10 @@ struct CompoundFile {
             let entry = (start: Self.number(directory, at + 116, 4), size: Self.number(directory, at + 120, 4))
             if directory[at + 66] == 5 { root = entry } else { entries[String(decoding: units, as: UTF16.self)] = entry }
         }
-        if let root, root.size > 0 { mini = chain(root.start) ?? [] }
+        if let root, root.size > 0 {
+            mini = chain(root.start) ?? []
+            rootStart = root.start
+        }
         if let smallSectors = chain(Self.number(bytes, 0x3C, 4)) {
             miniTable = stride(from: 0, to: smallSectors.count - 3, by: 4).map { Self.number(smallSectors, $0, 4) }
         }
@@ -60,12 +70,43 @@ struct CompoundFile {
         }
         var out: [UInt8] = []
         var at = entry.start
+        var seen: Set<Int> = []
         while out.count < entry.size {
-            guard at >= 0, at < miniTable.count, (at + 1) * 64 <= mini.count else { return nil }
+            guard seen.insert(at).inserted, at >= 0, at < miniTable.count, (at + 1) * 64 <= mini.count else { return nil }
             out += mini[(at * 64)..<((at + 1) * 64)]
             at = miniTable[at]
         }
         return Array(out.prefix(entry.size))
+    }
+
+    /// Where a stream's bytes are in the file: the start of each block of it,
+    /// and the blocks' size. Only for a stream `stream(_:)` gives.
+    func blocks(of name: String) -> (starts: [Int], size: Int)? {
+        guard let entry = entries[name], let all = stream(name) else { return nil }
+        let isSmall = entry.size < miniCutoff
+        let size = isSmall ? 64 : sectorSize
+        var rootSectors: [Int] = []
+        var at = rootStart
+        while isSmall, at >= 0, at < table.count, rootSectors.count < table.count {
+            rootSectors.append(at)
+            at = table[at]
+        }
+        var starts: [Int] = []
+        at = entry.start
+        while starts.count * size < all.count {
+            guard at >= 0 else { return nil }
+            if isSmall {
+                let sector = at * 64 / sectorSize
+                guard at < miniTable.count, sector < rootSectors.count else { return nil }
+                starts.append((rootSectors[sector] + 1) * sectorSize + at * 64 % sectorSize)
+                at = miniTable[at]
+            } else {
+                guard at < table.count else { return nil }
+                starts.append((at + 1) * sectorSize)
+                at = table[at]
+            }
+        }
+        return (starts, size)
     }
 
     private func sector(_ index: Int) -> [UInt8]? {
@@ -99,67 +140,217 @@ enum DocBinary {
         return CompoundFile.number(main, 0x0A, 2) & 0x0100 != 0
     }
 
-    /// Footnotes, headers, comments and text boxes. Empty for a file older than
-    /// Word 97, whose tables are laid out otherwise.
-    static func asides(in file: CompoundFile) -> [(kind: ImportLoss.Kind, text: String)] {
-        guard let main = file.stream("WordDocument"), main.count >= 426,
-              CompoundFile.number(main, 0, 2) == 0xA5EC, CompoundFile.number(main, 2, 2) >= 0xC1 else { return [] }
-        let tableName = CompoundFile.number(main, 0x0A, 2) & 0x0200 != 0 ? "1Table" : "0Table"
-        guard let table = file.stream(tableName) else { return [] }
+    /// A file made ready for `NSAttributedString`, which gives a field's code
+    /// as text. Each code is written over **in the file's own characters**, by
+    /// the piece table, so words typed elsewhere cannot be taken for it. A
+    /// link's result is set between two characters the file holds nowhere else.
+    struct Prepared {
+        var data: Data
+        /// Where each marked link goes, in the order the marks come.
+        var links: [String] = []
+        /// The two characters round a link's result.
+        var marks: (open: UInt16, close: UInt16)?
+        /// Links that could not be marked.
+        var unmarked = 0
+        /// Places a picture or a drawn object is anchored in the body.
+        var pictures = 0
+    }
 
-        // The piece table: where each stretch of the text is in the main stream.
-        var at = CompoundFile.number(main, 0x1A2, 4)
-        let end = min(table.count, at + CompoundFile.number(main, 0x1A6, 4))
-        while at + 3 <= end, table[at] == 1 { at += 3 + CompoundFile.number(table, at + 1, 2) }
-        guard at + 5 <= end, table[at] == 2 else { return [] }
-        let count = (CompoundFile.number(table, at + 1, 4) - 4) / 12
-        let positions = at + 5
-        guard count > 0, positions + 12 * count + 4 <= table.count else { return [] }
-        var text: [UInt16] = []
-        for n in 0..<count {
-            let length = CompoundFile.number(table, positions + 4 * (n + 1), 4) - CompoundFile.number(table, positions + 4 * n, 4)
-            let place = CompoundFile.number(table, positions + 4 * (count + 1) + 8 * n + 2, 4)
-            let isNarrow = place & 0x4000_0000 != 0
-            let offset = isNarrow ? (place & 0x3FFF_FFFF) / 2 : place
-            let width = isNarrow ? 1 : 2
-            guard length >= 0, offset + length * width <= main.count else { return [] }
-            if isNarrow {
-                let narrow = String(bytes: main[offset..<(offset + length)], encoding: .windowsCP1252)
-                    ?? String(decoding: main[offset..<(offset + length)], as: UTF8.self)
-                text += Array(narrow.utf16)
-            } else {
-                text += (0..<length).map { UInt16(CompoundFile.number(main, offset + 2 * $0, 2)) }
+    private struct Field {
+        let begin: Int
+        var separator: Int?
+        var end = 0
+    }
+
+    static func prepared(_ data: Data, _ file: CompoundFile) -> Prepared {
+        var out = Prepared(data: data)
+        guard let main = word97(file), let text = characters(main, file),
+              let blocks = file.blocks(of: "WordDocument") else { return out }
+        let body = text.units.prefix(CompoundFile.number(main, 76, 4))
+
+        // Only a field that ends is one: an unclosed mark hides no words.
+        var open: [Field] = []
+        var fields: [Field] = []
+        for (at, unit) in body.enumerated() {
+            switch unit {
+            case 0x13: open.append(Field(begin: at))
+            case 0x14: if !open.isEmpty { open[open.count - 1].separator = at }
+            case 0x15:
+                if var field = open.popLast() {
+                    field.end = at
+                    fields.append(field)
+                }
+            default: break
             }
         }
+        // How many codes each character is inside, by their two ends.
+        var edges = Array(repeating: 0, count: body.count + 1)
+        for field in fields {
+            edges[field.begin + 1] += 1
+            edges[field.separator ?? field.end] -= 1
+        }
+        var depth = 0
+        let isCode = body.indices.map { at -> Bool in
+            depth += edges[at]
+            return depth > 0
+        }
+        // No sample at hand has a picture in an old Word file: this counts the
+        // characters `[MS-DOC]` anchors one with.
+        out.pictures = body.indices.filter { (body[$0] == 0x01 || body[$0] == 0x08) && !isCode[$0] }.count
+        if fields.isEmpty { return out }
 
+        var bytes = [UInt8](data)
+        func write(_ value: UInt8, streamOffset: Int) {
+            let block = streamOffset / blocks.size
+            guard block < blocks.starts.count else { return }
+            let at = blocks.starts[block] + streamOffset % blocks.size
+            if at < bytes.count { bytes[at] = value }
+        }
+        func write(_ unit: UInt16, at position: Int) {
+            guard let place = text.place(of: position) else { return }
+            write(UInt8(unit & 0xFF), streamOffset: place.offset)
+            if place.width == 2 { write(UInt8(unit >> 8), streamOffset: place.offset + 1) }
+        }
+
+        let used = Set(text.units)
+        let free = ([0xA4, 0xA6, 0xAC, 0xB1, 0xB5, 0xD7, 0xF7] as [UInt16]).filter { !used.contains($0) }
+        var links: [(at: Int, end: Int, address: String)] = []
+        var codeLeft = body.count
+        for field in fields {
+            guard let separator = field.separator, !isCode[field.begin] else { continue }
+            // Nested codes are read once between them, not once each.
+            let length = separator - field.begin - 1
+            guard length <= codeLeft else { continue }
+            codeLeft -= length
+            let code = body[(field.begin + 1)..<separator].filter { $0 >= 0x20 }
+            guard let address = Walk.address(inCode: String(decoding: code, as: UTF16.self)) else { continue }
+            links.append((separator, field.end, address))
+        }
+        if free.count >= 2 {
+            out.marks = (free[0], free[1])
+            for link in links.sorted(by: { $0.at < $1.at }) {
+                write(free[0], at: link.at)
+                write(free[1], at: link.end)
+                out.links.append(link.address)
+            }
+        } else {
+            out.unmarked = links.count
+        }
+        // A field's end mark is dropped when read, and so is a code made of them.
+        for at in body.indices where isCode[at] && body[at] != 0x0D { write(UInt16(0x15), at: at) }
+        // Without its table of fields, the reader takes the marks as they stand.
+        for i in 0..<4 { write(UInt8(0), streamOffset: 0x11E + i) }
+        out.data = Data(bytes)
+        return out
+    }
+
+    /// Footnotes, headers, comments and text boxes; nil when they cannot be
+    /// looked for: a file older than Word 97, whose tables are laid out
+    /// otherwise, or tables that do not hold together.
+    static func asides(in file: CompoundFile) -> [(kind: ImportLoss.Kind, text: String)]? {
+        guard let main = word97(file) else { return nil }
         // The stretches follow the body in this order; offset 88 is macros.
         let stories: [(Int, ImportLoss.Kind?)] = [
             (80, .footnotes), (84, .headersAndFooters), (88, nil), (92, .comments), (96, .footnotes),
             (100, .textBoxes), (104, .textBoxes),
         ]
+        let lengths = stories.map { CompoundFile.number(main, $0.0, 4) }
+        if zip(stories, lengths).allSatisfy({ $0.0.1 == nil || $0.1 == 0 }) { return [] }
+        guard let text = characters(main, file)?.units else { return nil }
         var start = CompoundFile.number(main, 76, 4)
         var out: [(kind: ImportLoss.Kind, text: String)] = []
-        for (field, kind) in stories {
-            let length = CompoundFile.number(main, field, 4)
+        for ((_, kind), length) in zip(stories, lengths) {
             defer { start += length }
-            guard let kind, length > 0, start + length <= text.count else { continue }
+            guard let kind, length > 0 else { continue }
+            guard start + length <= text.count else { return nil }
             let shown = Self.shown(text[start..<(start + length)])
             if shown.contains(where: { !$0.isWhitespace }) { out.append((kind, shown)) }
         }
         return out
     }
 
+    private static func word97(_ file: CompoundFile) -> [UInt8]? {
+        guard let main = file.stream("WordDocument"), main.count >= 426,
+              CompoundFile.number(main, 0, 2) == 0xA5EC, CompoundFile.number(main, 2, 2) >= 0xC1 else { return nil }
+        return main
+    }
+
+    /// All the file's characters and where each stretch of them is.
+    private struct Characters {
+        var units: [UInt16] = []
+        private var pieces: [(start: Int, offset: Int, width: Int)] = []
+
+        mutating func add(_ piece: [UInt16], offset: Int, width: Int) {
+            pieces.append((units.count, offset, width))
+            units += piece
+        }
+
+        /// Where the character at `position` is in the main stream.
+        func place(of position: Int) -> (offset: Int, width: Int)? {
+            var low = 0, high = pieces.count
+            while low < high {
+                let middle = (low + high) / 2
+                if pieces[middle].start <= position { low = middle + 1 } else { high = middle }
+            }
+            guard low > 0, position < units.count else { return nil }
+            let piece = pieces[low - 1]
+            return (piece.offset + (position - piece.start) * piece.width, piece.width)
+        }
+    }
+
+    /// All the file's characters, by its piece table. Nil when the pieces add
+    /// up to more than the stream could hold, which only repeats can.
+    private static func characters(_ main: [UInt8], _ file: CompoundFile) -> Characters? {
+        let tableName = CompoundFile.number(main, 0x0A, 2) & 0x0200 != 0 ? "1Table" : "0Table"
+        guard let table = file.stream(tableName) else { return nil }
+        var at = CompoundFile.number(main, 0x1A2, 4)
+        let end = min(table.count, at + CompoundFile.number(main, 0x1A6, 4))
+        while at + 3 <= end, table[at] == 1 { at += 3 + CompoundFile.number(table, at + 1, 2) }
+        guard at + 5 <= end, table[at] == 2 else { return nil }
+        let count = (CompoundFile.number(table, at + 1, 4) - 4) / 12
+        let positions = at + 5
+        guard count > 0, positions + 12 * count + 4 <= table.count else { return nil }
+        var text = Characters()
+        for n in 0..<count {
+            let length = CompoundFile.number(table, positions + 4 * (n + 1), 4) - CompoundFile.number(table, positions + 4 * n, 4)
+            let place = CompoundFile.number(table, positions + 4 * (count + 1) + 8 * n + 2, 4)
+            let isNarrow = place & 0x4000_0000 != 0
+            let offset = isNarrow ? (place & 0x3FFF_FFFF) / 2 : place
+            let width = isNarrow ? 1 : 2
+            guard length >= 0, offset + length * width <= main.count, text.units.count + length <= main.count else { return nil }
+            if isNarrow {
+                // One unit a byte, so a position stays a position.
+                let narrow = main[offset..<(offset + length)].map { byte -> UInt16 in
+                    byte < 0x80 || byte >= 0xA0 ? UInt16(byte)
+                        : String(bytes: [byte], encoding: .windowsCP1252)?.utf16.first ?? UInt16(byte)
+                }
+                text.add(narrow, offset: offset, width: width)
+            } else {
+                text.add((0..<length).map { UInt16(CompoundFile.number(main, offset + 2 * $0, 2)) }, offset: offset, width: width)
+            }
+        }
+        return text
+    }
+
     /// Without field codes (between 0x13 and 0x14) and Word's control marks.
     private static func shown(_ units: ArraySlice<UInt16>) -> String {
         var out: [UInt16] = []
         var fields: [Bool] = []
+        /// How many of them are still in their code: asked once for each character.
+        var inCode = 0
         for unit in units {
             switch unit {
-            case 0x13: fields.append(true)
-            case 0x14: if !fields.isEmpty { fields[fields.count - 1] = false }
-            case 0x15: _ = fields.popLast()
+            case 0x13:
+                fields.append(true)
+                inCode += 1
+            case 0x14:
+                if fields.last == true {
+                    fields[fields.count - 1] = false
+                    inCode -= 1
+                }
+            case 0x15: if fields.popLast() == true { inCode -= 1 }
             default:
-                if fields.contains(true) { continue }
+                if inCode > 0 { continue }
                 out.append(unit == 0x0D || unit == 0x0B || unit == 0x07 ? 0x0A : unit < 0x20 ? 0x20 : unit)
             }
         }

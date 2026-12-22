@@ -241,6 +241,9 @@ struct ImportLoss: Sendable, Equatable {
         /// Footnote marks with no note, or in text not yet accepted.
         case footnotes
         case images
+        /// Told as: "Maugham couldn’t check this file for footnotes, comments or
+        /// headers." An old Word file whose own tables could not be read.
+        case unchecked
         /// List items below the first level, which publish as one level.
         case nestedLists
         /// Numbered lists that do not start at 1, which publish from 1.

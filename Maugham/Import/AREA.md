@@ -1,6 +1,6 @@
 # Import — area guide
 
-Files from elsewhere: dropped, read into one value, written as Markdown. Mac only, so nothing here belongs in MaughamCore. Rules and reasons: `docs/superpowers/specs/2026-12-21-import-design.md`.
+Outside files: dropped, read into one value, written as Markdown. Mac only, so nothing here belongs in MaughamCore. Rules and reasons: `docs/superpowers/specs/2026-12-21-import-design.md`.
 
 ## Map
 
@@ -11,11 +11,12 @@ Every file in `Maugham/Import/` appears once.
 - `ImportXML.swift` — an XML part as values, safe on a small stack.
 - `WordReader.swift` — a Word file to a document; its words and its comments.
 - `WordPackage.swift` — the zip's parts and what each refers to, by name only.
-- `WordStyles.swift` — what styles and list numbering say.
-- `WordWalk.swift` — the walk through the body.
-- `ImportReaders.swift` — the one place a file is matched to a reader.
+- `WordStyles.swift` — what styles and numbering say.
+- `WordWalk.swift` — walks the body.
+- `ImportReaders.swift` — matches a file to its reader.
 - `AttributedReader.swift` — RTF and `.doc`, the document type always named.
 - `RTFSource.swift` — a cut-off RTF closed; what the system drops, counted.
+- `PhraseMatcher.swift` — many phrases, one pass.
 - `CompoundFile.swift` — old Office's container; a `.doc`'s text outside its body.
 - `PlainTextReader.swift` — encodings and wrapped lines; Markdown and Fountain passed through.
 - `MarkdownWriter.swift` — a range of paragraphs as Markdown (`WrittenText`), placing comments and tracked changes.

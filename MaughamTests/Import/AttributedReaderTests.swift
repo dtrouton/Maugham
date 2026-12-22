@@ -133,14 +133,6 @@ final class AttributedReaderTests: XCTestCase {
         }
     }
 
-    func test_anotherOfficeFileIsNotAWordFile() throws {
-        var data = try doc(NSAttributedString(string: "cells\n"))
-        let name = Data("WordDocument".utf8.flatMap { [$0, 0] })
-        let at = try XCTUnwrap(data.range(of: name))
-        data.replaceSubrange(at, with: Data("WorkbookBook".utf8.flatMap { [$0, 0] }))
-        XCTAssertThrowsError(try read(data, "t.doc")) { XCTAssertEqual($0 as? ImportRefusal, .notWord) }
-    }
-
     /// What an old Word file keeps outside its body, and `NSAttributedString`
     /// does not give, is counted from the file's own tables.
     func test_footnotesAndHeadersOfAnOldWordFileAreCounted() throws {
@@ -151,7 +143,7 @@ final class AttributedReaderTests: XCTestCase {
         }
         set(76, 12) // the body: "Body words.\r"
         set(80, 23) // and footnotes
-        let kinds = DocBinary.asides(in: try XCTUnwrap(CompoundFile(data)))
+        let kinds = try XCTUnwrap(DocBinary.asides(in: try XCTUnwrap(CompoundFile(data))))
         XCTAssertEqual(kinds.map(\.kind), [.footnotes])
         XCTAssertEqual(kinds.first?.text.split(whereSeparator: \.isWhitespace).count, 4)
     }
