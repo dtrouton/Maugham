@@ -7,17 +7,18 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `ImportSource.swift` — files, folders and zips as a flat list in memory; what was passed over, and why.
 - `ImportedDocument.swift` — the value between readers and writers; losses and their sentences; `settlingBlanks`, the one rule for a possible scene break.
 - `ImportXML.swift` — an XML part as values.
-- `WordReader.swift` — a Word file to a document.
+- `WordReader.swift` — a Word file.
 - `WordPackage.swift` — the zip's parts, by name only.
 - `WordStyles.swift` — what styles and numbering say.
 - `WordWalk.swift` — walks the body.
+- `FinalDraftXML.swift` — an `.fdx`.
 - `ImportReaders.swift` — matches a file to its reader; limits one paragraph.
 - `AttributedReader.swift` — RTF and `.doc`.
-- `RTFSource.swift` — closes a cut-off RTF; strikes inserted and hidden text.
-- `PhraseMatcher.swift` — many phrases, one pass.
-- `CompoundFile.swift` — old Office's container; a `.doc`'s marks and asides.
+- `RTFSource.swift` — closes a cut-off RTF; strikes hidden text.
+- `PhraseMatcher.swift` — many phrases at once.
+- `CompoundFile.swift` — old Office's container; a `.doc`'s marks.
 - `PlainTextReader.swift` — encodings and wrapped lines.
-- `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes.
+- `WrittenText.swift` — what a writer answers; `TextPlacer` places comments and changes.
 - `MarkdownWriter.swift` — a range of paragraphs as Markdown.
 - `MarkdownInline.swift` — one block's marks, and guards on typed text.
 - `ScriptTextWriter.swift` — the same as a Fountain script.

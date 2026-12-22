@@ -307,6 +307,15 @@ struct ImportLoss: Sendable, Equatable {
         case shots
         /// Scene numbers Fountain cannot hold; all of them, in prose.
         case sceneNumbers
+        // Found by `FinalDraftXML`.
+        /// Scenes taken out of the script and kept beside it.
+        case omittedScenes
+        /// Other wordings of a line, which the script does not show.
+        case alternates
+        /// Summaries, scene titles, beats, characters' traits.
+        case planning
+        /// Marks for a shoot: revisions, locked pages, breakdown tags, actors.
+        case production
     }
     let kind: Kind
     var count: Int
@@ -330,9 +339,10 @@ struct ImportLoss: Sendable, Equatable {
         // The writer was done with them.
         case .resolvedComments: return .shown
         case .textBoxes, .drawings, .headersAndFooters, .tables, .hiddenText, .comments, .changes, .symbols, .embedded,
-             .typedMarks, .links, .footnotes, .images, .lineTypes, .shots, .sceneNumbers:
+             .typedMarks, .links, .footnotes, .images, .lineTypes, .shots, .sceneNumbers,
+             .omittedScenes, .alternates, .planning:
             return words > 0 ? .words : .shown
-        case .formatting, .joinedLines, .underline, .typedLists, .emphasis, .lineBreaks, .nestedLists, .listNumbers:
+        case .formatting, .joinedLines, .underline, .typedLists, .emphasis, .lineBreaks, .nestedLists, .listNumbers, .production:
             return words > 0 ? .words : .quiet
         }
     }
@@ -384,6 +394,10 @@ struct ImportLoss: Sendable, Equatable {
                 + (count == 1 ? "it reads." : "they read.")
         case .shots: return counted("shot is a scene heading", "shots are scene headings") + " now."
         case .sceneNumbers: return counted("scene number", "scene numbers") + " left out."
+        case .omittedScenes: return counted("omitted scene", "omitted scenes") + " left out\(lost)."
+        case .alternates: return counted("alternate line", "alternate lines") + " left out\(lost)."
+        case .planning: return "Notes for planning are left out, such as scene summaries and beats\(lost)."
+        case .production: return "Marks for production are left out, such as revision colours, locked pages and tags\(lost)."
         }
     }
 }
@@ -415,10 +429,12 @@ struct ImportLosses: Sendable, Equatable {
 enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
     case notWord, damaged, passwordProtected, tooLarge, tooDeep
     case notText, pagesDocument, finalDraft
+    case notFinalDraft
 
     var message: String {
         switch self {
         case .notWord: return "This is not a Word document, whatever its name says."
+        case .notFinalDraft: return "This is not a Final Draft script, whatever its name says."
         case .damaged: return "This file is damaged and could not be read."
         case .passwordProtected: return "It is protected by a password. Save a copy without one and import that."
         case .tooLarge: return "It is too large to read."
