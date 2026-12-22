@@ -40,7 +40,7 @@ A wide gap in a file may be a scene break. It is shown as a dashed line, and wri
 ### Copies and drafts
 
 - **The same text twice.** The newest is kept and the others start unticked. Where each holds something the other doesn't, such as italics or comments, both stay ticked and the window says what differs.
-- **Drafts of one text.** All of them stay ticked, because which one you want is your call. The window says how much they share. **Compare** shows two side by side; **Keep Newest** unticks the others.
+- **Drafts of one text.** All of them stay ticked, because which one you want is your call. The window says how much they share. **Compare** shows two side by side; **Keep Newest** keeps the newest and unticks the ones that are like it.
 - **Already in the book.** When you import into a project, its pieces are compared too, so importing the same files twice is noticed.
 
 ### What comes across
