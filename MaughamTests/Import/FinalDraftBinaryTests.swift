@@ -219,15 +219,17 @@ final class FinalDraftBinaryTests: XCTestCase {
     // MARK: - Beside the script
 
     private let form = "\r\r(Name of Project)\rby\r(Name of First Writer)\r\r\r(Based on, If Any)\r\r\rRevisions by\r(Names of Subsequent Writers,\r"
-        + "in Order of Work Performed)\r\r\rCurrent Revisions by\r(Current Writer, date)\r\r\rName\rAddress\rPhone"
+        + "in Order of Work Performed)\r\r\rCurrent Revisions by\r(Current Writer, date)\r\r"
+    private let formsFoot = "Name\rAddress\rPhone"
 
     func test_aTitlePageIsFountains() throws {
         var fixture = scene
-        fixture.titlePage = form
+        (fixture.titlePage, fixture.titleFoot) = (form, formsFoot)
         XCTAssertEqual(try read(fixture), try read(scene))
 
         let lines = [("(Name of Project)", "The Net:\rA Tide"), ("(Name of First Writer)", "Ada Quill"), ("(Based on, If Any)", "Based on “Tides”"),
-                     ("(Current Writer, date)", "Bo Finch, May"), ("Name\rAddress\rPhone", "Ada Quill\r1 Pier Road\rTel: 5")]
+                     ("(Current Writer, date)", "Bo Finch, May")]
+        fixture.titleFoot = "Ada Quill\r1 Pier Road\rTel: 5"
         fixture.titlePage = lines.reduce(form) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
         let document = try read(fixture)
         XCTAssertEqual(document.losses.all, [])
@@ -237,20 +239,56 @@ final class FinalDraftBinaryTests: XCTestCase {
         let script = FountainTokenizer().parse(written.text)
         XCTAssertEqual(script.titlePage?.map { [$0.key, $0.value] }, [
             ["Title", "The Net:\nA Tide"], ["Credit", "by"], ["Author", "Ada Quill"], ["Source", "Based on “Tides”"],
-            ["Notes", "Current Revisions by\nBo Finch, May"], ["Contact", "Ada Quill\n1 Pier Road\nTel: 5"],
+            ["Contact", "Ada Quill\n1 Pier Road\nTel: 5"], ["Notes", "Current Revisions by\nBo Finch, May"],
         ])
         XCTAssertEqual(script.lines.first { $0.element != .titlePage && !$0.content.isEmpty }?.content, "INT. BOATHOUSE - DAY")
         XCTAssertEqual(written.losses.all, [ImportLoss(kind: .shots, count: 1)])
     }
 
-    func test_everyLineTypedOnATitlePageIsInIt() {
-        for (text, want) in [
-            ("The Net", "Title: The Net"), ("The Net\rby\r(Name of First Writer)", "Title: The Net"), ("", nil), ("(Name of Project)\rby", nil),
-            ("The Net\r\rWritten by\rAda\rBo\r\rDraft two\r\r2 May", "Title: The Net\nCredit: Written by\nAuthor:\n    Ada\n    Bo\nNotes: Draft two\nContact: 2 May"),
-            ("The Net\r\rAddress\rPhone 5", "Title: The Net\nContact: Phone 5"),
-        ] as [(String, String?)] {
-            XCTAssertEqual(FinalDraftTitlePage.fields(text), want)
+    /// Its fields as they are written, and whether the writer is asked to look.
+    private func titlePage(_ text: String, foot: String? = nil) throws -> (page: String?, isTold: Bool) {
+        var fixture = scene
+        (fixture.titlePage, fixture.titleFoot) = (text, foot)
+        let document = try read(fixture)
+        let isThere = document.paragraphs.count > scene.lines.count
+        XCTAssertEqual(document.losses.all, document.losses.count(.titlePage) == 0 ? [] : [ImportLoss(kind: .titlePage, count: 1)])
+        return (isThere ? document.paragraphs[0].plainText : nil, document.losses.count(.titlePage) > 0)
+    }
+
+    func test_everyLineTypedOnATitlePageIsInIt() throws {
+        for (text, foot, want) in [
+            ("The Net", nil, "Title: The Net"), ("The Net\rby\r(Name of First Writer)", nil, "Title: The Net"), ("(Name of Project)\rby", nil, nil),
+            ("The Net\r\rWritten by\rAda\rBo\r\rDraft two", "2 May", "Title: The Net\nCredit: Written by\nAuthor:\n    Ada\n    Bo\nDraft date: Draft two\nContact: 2 May"),
+            ("The Net", "Address\rPhone 5", "Title: The Net\nContact: Phone 5"),
+            ("Phone\rby\rAda", "Name\rPhone", "Title: Phone\nCredit: by\nAuthor: Ada"),
+            ("The Net\rby\rAda\r\rRevisions by\r\rCurrent Revisions by\rBo", nil, "Title: The Net\nCredit: by\nAuthor: Ada\nNotes:\n    Current Revisions by\n    Bo"),
+            ("The Net\rRevisions by\rBo", nil, "Title: The Net\nNotes:\n    Revisions by\n    Bo"),
+            // The space between them is as wide as the writer made it.
+            ("The Net\r\rWritten by\r\rAda Quill\r\r", "1 Pier Road\rHarbour", "Title: The Net\nCredit: Written by\nAuthor: Ada Quill\nContact:\n    1 Pier Road\n    Harbour"),
+            ("The Net\r\r\rby\r\r\rAda Quill", nil, "Title: The Net\nCredit: by\nAuthor: Ada Quill"),
+            ("Stand By\rby\rAda Quill", nil, "Title: Stand By\nCredit: by\nAuthor: Ada Quill"),
+        ] as [(String, String?, String?)] {
+            let read = try titlePage(text, foot: foot)
+            XCTAssertEqual(read.page, want)
+            XCTAssertFalse(read.isTold, text)
         }
+    }
+
+    /// Nothing says what these are, so the writer is asked to look.
+    func test_aLineSortedOnlyByWhereItStoodIsTold() throws {
+        for (text, foot, want) in [
+            ("The Net\r\rWritten by\r\rAda Quill\r\r\r1 Pier Road\rHarbour", nil,
+             "Title: The Net\nCredit: Written by\nAuthor: Ada Quill\nContact:\n    1 Pier Road\n    Harbour"),
+            ("The Net\rby\rAda\r\r\rTides, a novel", nil, "Title: The Net\nCredit: by\nAuthor: Ada\nSource: Tides, a novel"),
+            ("The Net\rby\rAda\r\rBo", nil, "Title: The Net\nCredit: by\nAuthor:\n    Ada\n    Bo"),
+            ("The Net\r\rA play", nil, "Title: The Net\nNotes: A play"),
+        ] as [(String, String?, String?)] {
+            let read = try titlePage(text, foot: foot)
+            XCTAssertEqual(read.page, want)
+            XCTAssertTrue(read.isTold, text)
+        }
+        XCTAssertEqual(ImportLoss(kind: .titlePage, count: 1).sentence(), "The lines of the title page are sorted by where they stood. Check how it reads.")
+        XCTAssertEqual(ImportLoss(kind: .titlePage, count: 1).weight, .shown)
     }
 
     func test_theWordsOfAHeaderAreTold() throws {
@@ -271,7 +309,7 @@ final class FinalDraftBinaryTests: XCTestCase {
         for layout in [F.Layout.records, .single] {
             var fixture = scene
             fixture.layout = layout
-            fixture.titlePage = form
+            (fixture.titlePage, fixture.titleFoot) = (form, formsFoot)
             fixture.headers = ["[].", "[]. "]
             let whole = fixture.data()
             for cut in [30, 150] {
@@ -286,7 +324,7 @@ final class FinalDraftBinaryTests: XCTestCase {
         }
         // A title page cut in its words is not taken for one: what is left of the form would look typed.
         var fixture = scene
-        fixture.titlePage = form
+        (fixture.titlePage, fixture.titleFoot) = (form, formsFoot)
         let document = try FinalDraftBinary.read(fixture.data().dropLast(400))
         XCTAssertEqual(document.paragraphs.count, 8)
         XCTAssertEqual(document.losses.all.map(\.kind), [.missing, .damagedEnd])

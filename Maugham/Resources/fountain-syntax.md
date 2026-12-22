@@ -295,7 +295,7 @@ MARA
 \.38 calibre. That's what they found.
 ```
 
-That works at the start of a line, before `.`, `@`, `!`, `>`, `~`, `=`, `#`, `[[` and `/*`. The other end has three of its own: a number between `#` marks closing a scene heading, a `^` closing a character name and a `<` closing a transition. There the backslash goes last:
+That works at the start of a line, before `.`, `@`, `!`, `>`, `~`, `[[` and `/*`, and before `#` and `=` where they would count as marks: `# `, `= ` and `===`. The other end has three of its own: a number between `#` marks closing a scene heading, a `^` closing a character name and a `<` closing a transition. There the backslash goes last:
 
 ```
 INT. PLATFORM #9#\

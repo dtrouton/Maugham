@@ -504,7 +504,7 @@ public struct FountainTokenizer: Sendable {
     /// already read, so no line is of another type for it.
     ///
     /// Before anything else a backslash is a character like any other.
-    static func holdsItsStart(_ line: String) -> Bool {
+    public static func holdsItsStart(_ line: String) -> Bool {
         guard line.first == "\\" else { return false }
         let rest = String(line.dropFirst())
         if rest.hasPrefix("[[") || rest.hasPrefix("/*") { return true }

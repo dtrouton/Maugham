@@ -5,7 +5,7 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 ## Map
 
 - `ImportSource.swift` — files, folders and zips as a flat list in memory; what was passed over, and why.
-- `ImportedDocument.swift` — the value between readers and writers; losses and their sentences; `settlingBlanks`, the one rule for a possible scene break.
+- `ImportedDocument.swift` — the value between readers and writers; losses and their sentences; `settlingBlanks`, the rule for possible scene breaks.
 - `ImportXML.swift` — an XML part as values.
 - `WordReader.swift` — a Word file.
 - `WordPackage.swift` — the zip's parts, by name only.
@@ -18,6 +18,7 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `PhraseMatcher.swift` — many phrases, one pass.
 - `CompoundFile.swift` — old Office's container; a `.doc`'s marks and asides.
 - `FinalDraftBinary.swift` — an old `.fdr`; refuses what does not add up.
+- `FinalDraftTitlePage.swift` — sorts either's title page.
 - `PlainTextReader.swift` — encodings and wrapped lines.
 - `WrittenText.swift` — what a writer answers; `TextPlacer` places comments and changes.
 - `MarkdownWriter.swift` — a range of paragraphs as Markdown.
@@ -25,14 +26,14 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `ScriptTextWriter.swift` — the same as a Fountain script.
 - `ScriptLineGuard.swift` — the mark a line of a known type needs, by reading it back.
 - `ImportParts.swift` — where an unmarked file splits; chapter labels; titles.
-- `ScriptShape.swift` — whether text is laid out as a script.
+- `ScriptShape.swift` — whether text looks like a script.
 - `ImportedFile.swift` — a file read, cut and written.
 - `ImportTarget.swift` — an open project as the plan sees it; what a kind holds.
 - `ImportPlan.swift` — the value the sheet edits: rows, target, every choice.
 - `ImportText.swift` — a written text as words.
 - `ImportNotes.swift` — the notes comments and changes become; its limits.
 - `ImportNames.swift` — what a person a file names is called.
-- `ImportPieces.swift` — a project's pieces and every note they were given.
+- `ImportPieces.swift` — a project's pieces and all their notes.
 - `ImportDuplicates.swift` — copies and drafts, and the rule.
 - `ImportLanding.swift` — makes pieces, notes, pictures and originals; what a failure costs.
 - `ImportRecord.swift` — what is still to do, on disk.

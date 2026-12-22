@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MaughamCore
 @testable import Maugham
@@ -664,6 +665,74 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(kept.compactMap(\.path).map { ($0 as NSString).pathExtension }, ["docx", "txt", "fountain"])
         let links = try pieces(url(project)).suffix(4).map { $0.linkedResearchIds ?? [] }
         XCTAssertEqual(links, [[kept[0].id], [kept[1].id], [kept[1].id], [kept[2].id]])
+    }
+
+    /// Undo is of what the writer did: what they typed, and what they deleted.
+    func test_undoStraightAfterAnImportIntoAnOpenProjectLeavesWhatWasImported() async throws {
+        let project = try await made(.kind(.collection))
+        _ = await land(try plan([("The Bell.txt", "Old words."), ("The Oar.txt", "Oars.")], into: project))
+        let lease = try await sessions.acquire(url(project), as: .reader) { try await ProjectSession.open(url: self.url(project)) }
+        let store = lease.session.projectStore
+        let old = try pieces(url(project))
+
+        func editor(_ piece: StructureItem) async throws -> (harness: EditorIntegrationHarness, document: Document) {
+            let path = try XCTUnwrap(piece.path)
+            let document = try await Document.load(
+                url: url(project).appendingPathComponent(path), device: identities.author.deviceId, session: "s", presenter: nil)
+            // Its folder is removed with it, so it is given one of its own.
+            let own = folder.appendingPathComponent("editor-\(piece.id)")
+            return (EditorIntegrationHarness(mode: ProseMode(), initialText: document.displayText, projectURL: own, docPath: path,
+                                             boundText: Binding(get: { document.displayText }, set: { document.setFullText($0) })), document)
+        }
+        let bell = try await editor(old[0])
+        await bell.harness.typeString(" New.")
+        XCTAssertEqual(bell.document.displayText, "Old words. New.", "premise")
+        try await store.deleteStructureItem(id: old[1].id)
+
+        let report = await land(try plan([("The Net.txt", "One.\n\nTwo.")], into: project))
+        XCTAssertEqual(report.rows.map(\.isMade), [true])
+        while let undo = bell.harness.textView.undoManager, undo.canUndo { undo.undo() }
+        XCTAssertEqual(bell.document.displayText, "Old words.")
+        _ = try await store.restoreLastDeletion()
+        XCTAssertNil(store.lastDeletion)
+        XCTAssertEqual(try pieces(url(project)).map(\.title).sorted(), ["The Bell", "The Net", "The Oar"])
+        let net = try XCTUnwrap(pieces(url(project)).first { $0.title == "The Net" })
+        XCTAssertEqual(try derived(net, url(project)), "One.\n\nTwo.")
+        XCTAssertEqual(store.manifest.structure, try manifest(url(project)).structure)
+
+        // The new piece opened: nothing of it can be undone but what is typed now.
+        let new = try await editor(net)
+        XCTAssertEqual(new.harness.textView.undoManager?.canUndo, false)
+        await new.harness.typeString("!")
+        XCTAssertEqual(new.document.displayText, "One.\n\nTwo.!", "premise")
+        while let undo = new.harness.textView.undoManager, undo.canUndo { undo.undo() }
+        XCTAssertEqual(new.document.displayText, "One.\n\nTwo.")
+        await bell.document.close()
+        await new.document.close()
+        await sessions.release(lease)
+        XCTAssertEqual(try derived(net, url(project)), "One.\n\nTwo.")
+    }
+
+    /// A script's notes are listed under it, on the words they were about.
+    func test_aScriptWithNotesGoesToResearchWithThem() async throws {
+        typealias X = FinalDraftXMLFixture
+        let file = X(X.line("Scene Heading", "INT. BOATHOUSE - DAY") + X.line("Character", "MARA") + X.paragraph("Dialogue", X.text("It’s late.") + X.note("Too soon?"))
+            + X.line("Action", "Rain."), rest: "<UnanchoredScriptNotes>\(X.note("Check the tide."))</UnanchoredScriptNotes>")
+        let project = try await made(.kind(.collection))
+        var plan = ImportPlan(into: project)
+        plan.add(try ImportedFile(reading: ImportFile(name: "Net.fdx", modified: nil, data: file.data, topLevel: URL(fileURLWithPath: "/x/Net.fdx"))))
+        plan.keepsOriginals = false
+        plan.setDestination(.research, for: plan.rows.map(\.id))
+        let report = await land(plan)
+        XCTAssertEqual(report.rows.first?.problems, [])
+        let made = try id(report, 0)
+        let item = try XCTUnwrap(TreeWalk.find(id: made, in: manifest(url(project)).research))
+        let text = try String(contentsOf: url(project).appendingPathComponent(XCTUnwrap(item.path)), encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "\n\n"), [
+            "INT. BOATHOUSE - DAY", "MARA", "It’s late.", "Rain.", "---", "## Comments in the file",
+            "**Unnamed (in the file):** Check the tide.", "> late.", "**Unnamed (in the file):** Too soon?",
+        ])
+        XCTAssertEqual(try pieces(url(project)).count, 0)
     }
 
     /// One script makes a Screenplay, whose scenes are there when it is opened again.

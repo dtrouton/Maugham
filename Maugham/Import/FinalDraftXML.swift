@@ -534,7 +534,7 @@ enum FinalDraftXML {
 
         mutating func titlePage(_ node: Node) {
             isTitlePage = true
-            var page = TitlePage()
+            var page = FinalDraftTitlePage()
             for part in node.children where !budget.isSpent {
                 switch part.name {
                 case "Content":
@@ -545,7 +545,9 @@ enum FinalDraftXML {
                         begin()
                         let look = looks[Self.typeName(child["Type"])]
                         for inner in child.children where !budget.isSpent { self.child(inner, look) }
-                        budget.spend(10 * page.add(runs, child))
+                        let alignment = child["Alignment"]?.lowercased()
+                        budget.spend(10 * page.add(runs, isAside: alignment != nil && alignment != "center",
+                                                   named: [child["Type"], child["ScriptCraftField"], child["StorytellerField"]].compactMap(\.self)))
                     }
                 case "HeaderAndFooter": furniture(part)
                 default: lose(part, as: .missing)
@@ -558,6 +560,7 @@ enum FinalDraftXML {
             waiting += left
             check(waiting.count)
             if page.hadLooks { isPlainer = true }
+            if page.isGuessed { document.losses.add(.titlePage) }
             if !written.isEmpty { document.paragraphs.append(ImportedParagraph(runs: written)) }
         }
 
@@ -583,144 +586,5 @@ enum FinalDraftXML {
             if isPlainer { document.losses.add(.formatting) }
             return document
         }
-    }
-}
-
-// MARK: - The title page
-
-/// Final Draft's title page is lines set on a page, and says of none what it is:
-/// the title is above the "by", whoever wrote it is under that, and what is not
-/// centred is at the foot. It starts as a form to fill in; what is left of the
-/// form is not the writer's.
-private struct TitlePage {
-    private struct Line {
-        let runs: [ImportedRun]
-        let text: String
-        /// Set at a side.
-        let isAside: Bool
-        /// Blank lines over it.
-        let gap: Int
-        /// The field another app says it is.
-        let field: String?
-    }
-
-    private static let keys = ["Title", "Credit", "Author", "Source", "Draft date", "Contact", "Copyright", "Notes"]
-    private static let form: Set<String> = [
-        "script title", "name of first writer", "based on, if any", "based on,", "address", "phone number", "email address",
-    ]
-
-    /// Lines past this many are notes: no title page has them, and judging one is slow.
-    private static let mostJudged = 200
-    private static let formsBy: Set<String> = ["by", "written by"]
-
-    private var lines: [Line] = []
-    private var gap = 0
-    /// Notes on lines of the form.
-    private var left: [String] = []
-    private(set) var hadLooks = false
-
-    /// Answers how many lines that was.
-    mutating func add(_ runs: [ImportedRun], _ node: ImportXML.Node) -> Int {
-        var own: [[ImportedRun]] = [[]]
-        let hasLooks = runs.contains { !$0.traits.isEmpty || $0.underlined }
-        for var run in runs {
-            (run.traits, run.underlined) = ([], false)
-            for (n, text) in run.text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
-                if n > 0 { own.append([]) }
-                var piece = run
-                piece.text = String(text)
-                if !text.isEmpty { own[own.count - 1].append(piece) }
-            }
-        }
-        let alignment = node["Alignment"]?.lowercased()
-        let named = [node["Type"], node["ScriptCraftField"], node["StorytellerField"]].compactMap { $0?.lowercased() }
-        for runs in own {
-            let text = runs.map(\.text).joined().trimmingCharacters(in: .whitespaces)
-            guard !text.isEmpty else { gap += 1; continue }
-            if Self.form.contains(text.lowercased()) {
-                left += runs.flatMap(\.comments)
-            } else {
-                lines.append(Line(runs: runs, text: text, isAside: alignment != nil && alignment != "center", gap: gap,
-                                  field: Self.keys.first { named.contains($0.lowercased()) }))
-                if hasLooks { hadLooks = true }
-            }
-            gap = 0
-        }
-        return own.count
-    }
-
-    /// The page as Fountain's fields, one to a line, and one of several lines
-    /// with each of them indented under it. And the notes that have no line.
-    mutating func written() -> (runs: [ImportedRun], left: [String]) {
-        var fields: [String: [Line]] = [:]
-        // A page's first line is its title, whatever it says, unless only the
-        // form's own is left.
-        let credit = lines.indices.prefix(Self.mostJudged).first {
-            lines[$0].field == nil && (Self.formsBy.contains(lines[$0].text.lowercased()) || ($0 > 0 && Self.isCredit(lines[$0].text)))
-        }
-        let namesNobody = credit.map { Self.endsInBy(lines[$0].text) } ?? false
-        var isAtFoot = false, isPast = false
-        for (n, line) in lines.enumerated() {
-            let isUnder = credit.map { n > $0 } ?? (n > 0)
-            let key: String
-            if let field = line.field {
-                key = field
-            } else if n == credit {
-                key = "Credit"
-            } else if !isUnder {
-                key = line.isAside ? "Notes" : "Title"
-            } else if line.isAside, n < Self.mostJudged {
-                isAtFoot = true
-                key = isPast ? "Notes" : Self.footField(line.text)
-            } else if isAtFoot || credit == nil || n >= Self.mostJudged {
-                // Another page, or a line about the title.
-                isPast = isAtFoot
-                key = "Notes"
-            } else if namesNobody, fields["Source"] == nil, !Self.isSource(line.text), fields["Author"] == nil || line.gap < 2 {
-                key = "Author"
-            } else {
-                key = "Source"
-            }
-            fields[key, default: []].append(line)
-        }
-        // The form's own, with nobody after it.
-        if fields["Author"] == nil, let line = fields["Credit"]?.first, Self.formsBy.contains(line.text.lowercased()) {
-            left += line.runs.flatMap(\.comments)
-            fields["Credit"] = nil
-        }
-        var out: [ImportedRun] = []
-        for key in Self.keys {
-            guard let lines = fields[key] else { continue }
-            let start = (out.isEmpty ? "" : "\n") + key + ":"
-            for (n, line) in lines.enumerated() {
-                out.append(ImportedRun(text: (n == 0 ? start : "") + (lines.count == 1 ? " " : "\n    ")))
-                out += line.runs
-            }
-        }
-        return (out, left)
-    }
-
-    private static func endsInBy(_ text: String) -> Bool {
-        let words = text.lowercased().trimmingCharacters(in: .init(charactersIn: ": ")).split(separator: " ")
-        return words.last == "by" && words.count <= 6
-    }
-
-    private static func isCredit(_ text: String) -> Bool {
-        endsInBy(text) || ["by ", "written by ", "screenplay by ", "teleplay by ", "story by "].contains(where: text.lowercased().hasPrefix)
-    }
-
-    private static func isSource(_ text: String) -> Bool {
-        ["based on", "inspired by", "adapted from", "from the"].contains(where: text.lowercased().hasPrefix)
-    }
-
-    private static func footField(_ text: String) -> String {
-        let text = text.lowercased()
-        if ["copyright", "©", "(c)"].contains(where: text.hasPrefix) { return "Copyright" }
-        if text.count > 200 { return "Notes" }
-        if text.contains(/\b(draft|revised|revisions?)\b/) || text.wholeMatch(of: /\d{1,4}[-.\/]\d{1,2}[-.\/]\d{1,4}/) != nil
-            || text.wholeMatch(of: /(\d{1,2}\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2},?\s+)?\d{4}/) != nil {
-            return "Draft date"
-        }
-        return "Contact"
     }
 }

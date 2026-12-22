@@ -62,7 +62,10 @@ enum ImportReaders {
     }
 
     private static func isFinalDraftXML(_ data: Data) -> Bool {
-        let head = String(decoding: data.prefix(4_096), as: UTF8.self).drop { $0 == "\u{FEFF}" || $0.isWhitespace }
+        // Without the bytes a UTF-16 file has besides, whichever way round it is.
+        var start = data.prefix(8_192)
+        if start.starts(with: [0xFF, 0xFE]) || start.starts(with: [0xFE, 0xFF]) { start = start.dropFirst(2) }
+        let head = String(decoding: start.lazy.filter { $0 != 0 }, as: UTF8.self).drop { $0 == "\u{FEFF}" || $0.isWhitespace }
         // Text that only speaks of one starts with something else.
         return head.hasPrefix("<FinalDraft") || (head.hasPrefix("<?xml") && head.contains("<FinalDraft"))
     }

@@ -275,7 +275,7 @@ struct ImportText: Sendable, Equatable {
                 for n in 0..<loss.count { add(.leftBehind, "\(loss.kind) \(n)") }
             // How it was converted, not something the file holds besides.
             case .formatting, .cutOff, .damagedEnd, .joinedLines, .underline, .typedMarks, .typedLists, .emphasis, .lineBreaks,
-                 .links, .footnotes, .nestedLists, .listNumbers, .lineTypes, .shots, .scriptAsProse:
+                 .links, .footnotes, .nestedLists, .listNumbers, .lineTypes, .shots, .scriptAsProse, .titlePage:
                 break
             }
         }

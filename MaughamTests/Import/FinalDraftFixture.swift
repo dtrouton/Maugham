@@ -37,7 +37,9 @@ struct FinalDraftFixture {
 
     var lines: [Line]
     var layout = Layout.records
+    /// Its lines are centred, and those of `titleFoot` under them at the left.
     var titlePage: String?
+    var titleFoot: String?
     var headers = ["[]."]
     /// The types in the order their styles are numbered.
     var order = Kind.allCases
@@ -58,7 +60,7 @@ struct FinalDraftFixture {
         case .records:
             let app = [0, 0, 0, 17] + Array("Final Draft, Inc.".utf8) + [0, 0, 0, 0]
             return Data([0xFD, 0xFD, 0xFD, 0xFD, 0, 0, 0, 9] + Self.record(app) + Self.record(main + asides)
-                + (titlePage.map { Self.record(Self.story(plain($0), ends: true)) } ?? []))
+                + (titlePage.map { Self.record(Self.story(plain($0, foot: titleFoot, centred: true), ends: true)) } ?? []))
         }
     }
 
@@ -100,11 +102,13 @@ struct FinalDraftFixture {
                Self.paragraphStyles(Array(0...8) + custom.map(\.id))]
     }
 
-    private func plain(_ string: String) -> [Block] {
-        let text = Self.macRoman(string)
+    private func plain(_ string: String, foot: String? = nil, centred: Bool = false) -> [Block] {
+        let above = Self.macRoman(string)
+        let text = above + (foot.map { [0x0D] + Self.macRoman($0) } ?? [])
+        let runs = [(0, centred ? 1 : 0)] + (foot == nil ? [] : [(above.count + 1, 0)])
         return [Self.facts(platform)] + textBlocks(text)
-            + [Self.runs(4, [(0, 0)], end: text.count), Self.runs(5, [(0, 0)], end: text.count),
-               Self.characterStyles([(0, [])]), Self.paragraphStyles([0])]
+            + [Self.runs(4, [(0, 0)], end: text.count), Self.runs(5, runs, end: text.count),
+               Self.characterStyles([(0, [])]), Self.paragraphStyles([0, 0], centred: 1)]
     }
 
     private static func macRoman(_ text: String) -> [UInt8] { [UInt8](text.data(using: .macOSRoman)!) }
@@ -137,11 +141,12 @@ struct FinalDraftFixture {
     }
 
     /// `basedOn` is the style each says it is made from; `tabs` how many it has.
-    static func paragraphStyles(_ ids: [Int], basedOn: [Int: Int] = [:], tabs: Int = 0) -> Block {
+    /// `centred` is the place of the one that is.
+    static func paragraphStyles(_ ids: [Int], basedOn: [Int: Int] = [:], tabs: Int = 0, centred: Int? = nil) -> Block {
         let short: Set = [0, 1, 2, 18, 29, 31, 33, 34, 35]
-        return Block(tag: 7, count: ids.count, data: packed(ids.flatMap { id in
+        return Block(tag: 7, count: ids.count, data: packed(ids.enumerated().flatMap { place, id in
             (0..<37).flatMap { field -> [(Int, Int)] in
-                let value = field == 2 ? id : field == 3 ? 108 : field == 29 ? tabs : field == 34 ? basedOn[id] ?? 0 : 0
+                let value = field == 0 ? (place == centred ? 1 : 0) : field == 2 ? id : field == 3 ? 108 : field == 29 ? tabs : field == 34 ? basedOn[id] ?? 0 : 0
                 return [(short.contains(field) ? 1 : 2, value)] + (field == 29 ? (0..<(4 * tabs)).map { (2, 36 * $0) } : [])
             }
         }))
