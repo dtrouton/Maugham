@@ -433,7 +433,7 @@ final class ImportScriptLineTests: XCTestCase {
                 case .text(let text): return text
                 case .emphasis(let inner), .strong(let inner), .underline(let inner): return text(inner)
                 case .lineBreak: return ""
-                case .strikethrough, .code, .wikiLink, .footnoteRef, .citation, .crossRef: XCTFail("\(node)"); return ""
+                case .strikethrough, .code, .wikiLink, .link, .footnoteRef, .citation, .crossRef: XCTFail("\(node)"); return ""
                 }
             }.joined()
         }
