@@ -60,6 +60,30 @@ final class ImportReadersTests: XCTestCase {
         XCTAssertEqual(refusal("locked.docx", data), .passwordProtected)
     }
 
+    /// The writer's memory grows with one paragraph, cell or footnote, and not
+    /// with how many of them there are.
+    func test_oneEnormousParagraphIsRefusedWhateverTheFormat() throws {
+        typealias W = WordFixture
+        func refusal(_ name: String, _ data: Data) -> ImportRefusal? {
+            do { _ = try ImportReaders.read(Self.file(name, data), longestParagraph: 40); return nil }
+            catch { return error as? ImportRefusal }
+        }
+        let fits = String(repeating: "wave ", count: 7) + "wave.", past = fits + "."
+        func note(_ text: String) throws -> Data {
+            var fixture = W(W.p(W.r("a") + W.raw("<w:footnoteReference w:id=\"1\"/>")))
+            fixture.footnotes = "<w:footnote w:id=\"1\">\(W.p(W.r(text)))</w:footnote>"
+            return try fixture.data()
+        }
+        for (text, answer) in [(fits, nil), (past, ImportRefusal.tooLarge)] {
+            XCTAssertEqual(refusal("a.txt", Data("Dusk.\n\n\(text)\n\nDawn.".utf8)), answer)
+            XCTAssertEqual(refusal("a.docx", try W(W.p(W.r("Dusk.")) + W.p(W.r(text))).data()), answer)
+            XCTAssertEqual(refusal("a.docx", try W(W.table([[W.p(W.r("a")), W.p(W.r(text))]])).data()), answer, "a cell")
+            XCTAssertEqual(refusal("a.docx", try note(text)), answer, "a footnote")
+        }
+        XCTAssertNil(refusal("a.txt", Data(String(repeating: fits + "\n\n", count: 9).utf8)))
+        XCTAssertNil(refusal("a.docx", try W(W.table([[W.p(W.r(fits)), W.p(W.r(fits))], [W.p(W.r(fits)), W.p(W.r(fits))]])).data()))
+    }
+
     func test_markdownAndFountainPassThrough() throws {
         let markdown = "# A *head*\r\n\r\nLine one  \r\nline two\r\n\r\n- a\r\n- b\r\n"
         let document = try read("n.md", markdown)

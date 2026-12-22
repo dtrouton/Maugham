@@ -217,8 +217,8 @@ struct ImportLoss: Sendable, Equatable {
         /// Comments on text that was itself left out.
         case comments
         /// Tracked changes that cannot be offered as suggestions: a change of
-        /// look, a table's row, two paragraphs of different kinds made one, or more in
-        /// one paragraph than `MarkdownWriter` can place.
+        /// look, a table's row, two paragraphs of different kinds made one, or more
+        /// than `MarkdownWriter` can place.
         case changes
         /// Characters of a picture font with no counterpart in ordinary text.
         case symbols

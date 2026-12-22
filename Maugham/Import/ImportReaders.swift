@@ -5,7 +5,27 @@ import MaughamCore
 /// extension. Answers a document or throws an `ImportRefusal`.
 enum ImportReaders {
 
-    static func read(_ file: ImportFile) throws -> ImportedDocument {
+    /// The most characters written in one piece: a paragraph, a table's cell or
+    /// a footnote. Measured 2026-12-22, release build: `MarkdownWriter` peaks at
+    /// 0.8 GB for one of this length, and at under 0.1 GB for as much text in a
+    /// table's many cells or a list's many items. A novel of 600,000 words with
+    /// no paragraph in it is shorter.
+    static let longestParagraph = 4_000_000
+
+    static func read(_ file: ImportFile, longestParagraph: Int = longestParagraph) throws -> ImportedDocument {
+        let document = try document(file)
+        func isTooLong(_ runs: [ImportedRun]) -> Bool {
+            runs.reduce(0) { $0 + $1.text.unicodeScalars.count } > longestParagraph
+        }
+        for paragraph in document.paragraphs {
+            if isTooLong(paragraph.runs) { throw ImportRefusal.tooLarge }
+            if case .table(let rows) = paragraph.role, rows.joined().contains(where: isTooLong) { throw ImportRefusal.tooLarge }
+        }
+        if document.footnotes.values.contains(where: isTooLong) { throw ImportRefusal.tooLarge }
+        return document
+    }
+
+    private static func document(_ file: ImportFile) throws -> ImportedDocument {
         let ext = (file.name as NSString).pathExtension.lowercased()
         // Said from the name: a `.pages` folder has no bytes, and a Final Draft
         // file would otherwise pass for text or for noise.

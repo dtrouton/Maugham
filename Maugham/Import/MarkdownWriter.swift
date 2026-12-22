@@ -23,6 +23,16 @@ enum MarkdownWriter {
         /// release build: this much takes about a second. Sixty changes reach
         /// it in a paragraph of 100,000 characters.
         var changeCharacters = 6_000_000
+        /// The same for all the changes of the document: under ten seconds, on
+        /// the same day. A thousand paragraphs of twenty changes take 25 million.
+        /// A call that writes only some of its paragraphs has the share of this
+        /// that their own changes are of all of them, so writing a file in parts
+        /// takes no more than writing it whole, and a part comes out the same
+        /// whenever it is written.
+        var documentChangeCharacters = 40_000_000
+        /// `changeWork` of the whole document, for a caller that writes many
+        /// parts of one; nil works it out for each.
+        var documentChangeWork: Int?
     }
 
     /// About how long a table is once written, where each cell is as wide as
@@ -51,6 +61,64 @@ enum MarkdownWriter {
         return job.run()
     }
 
+    /// The paragraphs written together: a list's items, and otherwise one.
+    /// Two lists stay two when the kind changes or the numbers start again.
+    private static func groups(_ paragraphs: [ImportedParagraph], _ range: Range<Int>) -> [Range<Int>] {
+        var out: [Range<Int>] = []
+        var top: (isNumbered: Bool, last: Int)?
+        for i in range {
+            guard case .listItem(let level, let own) = paragraphs[i].role else {
+                top = nil
+                out.append(i..<(i + 1))
+                continue
+            }
+            let number = own.map(Self.number)
+            let joins: Bool
+            if let top {
+                joins = level > 0 || (top.isNumbered == (number != nil) && (number ?? 0) == (number == nil ? 0 : top.last &+ 1))
+            } else {
+                joins = false
+            }
+            if joins, let last = out.last {
+                out[out.count - 1] = last.lowerBound..<(i + 1)
+                if level == 0 { top?.last = number ?? 0 }
+            } else {
+                out.append(i..<(i + 1))
+                top = (number != nil, number ?? 0)
+            }
+        }
+        return out
+    }
+
+    /// What placing the changes of `range` takes at the least, in characters
+    /// gone through; none for a paragraph with too many to place.
+    static func changeWork(
+        _ document: ImportedDocument, paragraphs range: Range<Int>? = nil, options: Options = Options()
+    ) -> Int {
+        let groups = groups(document.paragraphs, range ?? document.paragraphs.indices)
+            .map { $0.flatMap { document.paragraphs[$0].allRuns } }
+        return (groups + document.footnotes.values).reduce(0) { sum, runs in
+            let changes = changes(in: runs).count
+            let work = changes == 0 ? 0 : length(of: runs) * changes
+            return work > options.changeCharacters ? sum : sum + work
+        }
+    }
+
+    private static func length(of runs: [ImportedRun]) -> Int {
+        runs.reduce(0) { $0 + $1.text.utf16.count + ($1.link?.utf16.count ?? 0) + 1 }
+    }
+
+    /// The changes in `runs`, each once, in reading order.
+    private static func changes(in runs: [ImportedRun]) -> [String] {
+        var seen: Set<String> = []
+        return runs.compactMap { run in
+            switch run.revision {
+            case .inserted(let id), .deleted(let id): return seen.insert(id).inserted ? id : nil
+            case nil: return nil
+            }
+        }
+    }
+
     /// One written paragraph and where each comment's words are in it, in UTF-16.
     private struct Block {
         var text: String
@@ -66,6 +134,7 @@ enum MarkdownWriter {
         var labels: [String: Int] = [:]
         /// The tables too large to write as tables, by paragraph.
         var tooLarge: Set<Int> = []
+        var changesLeft = 0
         var out = WrittenText()
         var offset = 0
 
@@ -82,8 +151,14 @@ enum MarkdownWriter {
                 let size = MarkdownWriter.size(ofTable: rows)
                 if size > left { tooLarge.insert(i) } else { left -= size }
             }
+            changesLeft = options.documentChangeCharacters
+            if range != document.paragraphs.indices {
+                let own = MarkdownWriter.changeWork(document, paragraphs: range, options: options)
+                let all = max(options.documentChangeWork ?? MarkdownWriter.changeWork(document, options: options), own, 1)
+                changesLeft = Int(Double(changesLeft) * Double(own) / Double(all))
+            }
             let frozen = self // the closures below read this while `self` is written to
-            for group in groups() {
+            for group in MarkdownWriter.groups(document.paragraphs, range) {
                 if case .possibleSceneBreak = document.paragraphs[group.lowerBound].role {
                     let isInside = !out.paragraphs.isEmpty && group.upperBound < range.upperBound
                     guard isInside else { continue }
@@ -99,35 +174,6 @@ enum MarkdownWriter {
             for note in notes {
                 place(document.footnotes[note] ?? []) { accepting, losses in
                     [frozen.note(note, accepting: accepting, losses: &losses)]
-                }
-            }
-            return out
-        }
-
-        /// The paragraphs written together: a list's items, and otherwise one.
-        /// Two lists stay two when the kind changes or the numbers start again.
-        private func groups() -> [Range<Int>] {
-            var out: [Range<Int>] = []
-            var top: (isNumbered: Bool, last: Int)?
-            for i in range {
-                guard case .listItem(let level, let own) = document.paragraphs[i].role else {
-                    top = nil
-                    out.append(i..<(i + 1))
-                    continue
-                }
-                let number = own.map(MarkdownWriter.number)
-                let joins: Bool
-                if let top {
-                    joins = level > 0 || (top.isNumbered == (number != nil) && (number ?? 0) == (number == nil ? 0 : top.last &+ 1))
-                } else {
-                    joins = false
-                }
-                if joins, let last = out.last {
-                    out[out.count - 1] = last.lowerBound..<(i + 1)
-                    if level == 0 { top?.last = number ?? 0 }
-                } else {
-                    out.append(i..<(i + 1))
-                    top = (number != nil, number ?? 0)
                 }
             }
             return out
@@ -152,41 +198,37 @@ enum MarkdownWriter {
             let base = out.paragraphs.count
             append(blocks)
 
-            for comment in Self.unique(runs.flatMap(\.comments)) {
-                var found = false
-                for (n, block) in blocks.enumerated() {
-                    guard let words = block.comments[comment] else { continue }
-                    found = true
-                    out.comments.append(WrittenComment(
-                        comment: comment, paragraph: base + n, range: Self.characters(words, in: block.text)))
-                }
-                if !found {
+            var comments: [String: [(block: Int, words: Range<Int>)]] = [:]
+            for (n, block) in blocks.enumerated() where !block.comments.isEmpty {
+                let starts = Self.characterStarts(block.text)
+                for (comment, words) in block.comments { comments[comment, default: []].append((n, Self.characters(words, starts))) }
+            }
+            var seen: Set<String> = []
+            for (n, run) in runs.enumerated() where n == 0 || run.comments != runs[n - 1].comments {
+                for comment in run.comments where seen.insert(comment).inserted {
                     let near = blocks.isEmpty ? base - 1 : base
-                    out.comments.append(WrittenComment(comment: comment, paragraph: near < 0 ? nil : near, range: nil))
+                    out.comments += comments[comment]?.map { WrittenComment(comment: comment, paragraph: base + $0.block, range: $0.words) }
+                        ?? [WrittenComment(comment: comment, paragraph: near < 0 ? nil : near, range: nil)]
                 }
             }
 
-            let changes = Self.unique(runs.compactMap { run -> String? in
-                switch run.revision {
-                case .inserted(let id), .deleted(let id): return id
-                case nil: return nil
-                }
-            })
+            let changes = MarkdownWriter.changes(in: runs)
             guard !changes.isEmpty else { return }
-            let length = max(blocks.reduce(0) { $0 + $1.text.utf16.count }, runs.reduce(0) { $0 + $1.text.utf16.count + 1 })
-            var effects = ChangeEffects(old: blocks.map(\.text), work: options.changeCharacters - length * changes.count)
+            let length = max(blocks.reduce(0) { $0 + $1.text.utf16.count }, MarkdownWriter.length(of: runs))
+            let allowed = min(options.changeCharacters, changesLeft) - length * changes.count
+            var effects = ChangeEffects(old: blocks.map(\.text), work: allowed)
             var placed: [WrittenChange] = []
             for change in changes {
                 var ignored = ImportLosses()
-                guard length * changes.count <= options.changeCharacters,
-                      let found = effects.to(make([change], &ignored).map(\.text)) else {
+                guard allowed >= 0, let found = effects.to(make([change], &ignored).map(\.text)) else {
                     // What was inserted is written nowhere; what was deleted still is.
                     var inserted: [String: String] = [:]
                     for run in runs { if case .inserted(let id) = run.revision { inserted[id, default: ""] += run.text } }
                     out.losses.add(.changes, count: changes.count, words: inserted.values.reduce(0) {
                         $0 + $1.split(whereSeparator: \.isWhitespace).count
                     })
-                    return
+                    placed = []
+                    break
                 }
                 placed += found.map {
                     WrittenChange(change: change, paragraph: base + $0.paragraph < 0 ? nil : base + $0.paragraph,
@@ -194,22 +236,31 @@ enum MarkdownWriter {
                 }
             }
             out.changes += placed
+            // Told at once, they took nothing.
+            if allowed >= 0 { changesLeft -= length * changes.count + allowed - max(effects.left, 0) }
         }
 
-        private static func unique(_ ids: [String]) -> [String] {
-            var seen: Set<String> = []
-            return ids.filter { seen.insert($0).inserted }
+        /// Where each character of a text starts, in UTF-16.
+        private static func characterStarts(_ text: String) -> [Int] {
+            var at = 0
+            return text.map { character in
+                defer { at += character.utf16.count }
+                return at
+            }
         }
 
         /// A UTF-16 range as the whole characters it touches, counted.
-        private static func characters(_ range: Range<Int>, in text: String) -> Range<Int> {
-            var at = 0, lower = 0, upper = 0
-            for (n, character) in text.enumerated() {
-                if at <= range.lowerBound { lower = n }
-                if at < range.upperBound { upper = n + 1 }
-                at += character.utf16.count
+        private static func characters(_ range: Range<Int>, _ starts: [Int]) -> Range<Int> {
+            /// How many start before `offset`.
+            func count(before offset: Int) -> Int {
+                var lo = 0, hi = starts.count
+                while lo < hi {
+                    let middle = (lo + hi) / 2
+                    if starts[middle] < offset { lo = middle + 1 } else { hi = middle }
+                }
+                return lo
             }
-            return lower..<upper
+            return max(count(before: range.lowerBound + 1) - 1, 0)..<count(before: range.upperBound)
         }
 
         // MARK: Blocks
@@ -283,6 +334,7 @@ enum MarkdownWriter {
             var block = Block(text: "")
             var next: [Int: Int] = [:]
             var outermost: Int?
+            var length = 0
             for i in group {
                 guard case .listItem(let itemLevel, let number) = document.paragraphs[i].role else { continue }
                 let level = max(0, itemLevel - (outermost ?? itemLevel))
@@ -297,10 +349,11 @@ enum MarkdownWriter {
                     next[level] = MarkdownWriter.number(counted &+ 1)
                 }
                 next = next.filter { $0.key <= level }
-                if !block.text.isEmpty { block.text += "\n" }
-                let at = block.text.utf16.count
+                if length > 0 { block.text += "\n"; length += 1 }
+                let at = length
                 block.starts.append((at, i))
                 block.text += item.text
+                length += item.text.utf16.count
                 for (comment, words) in item.comments {
                     let from = block.comments[comment]?.lowerBound ?? at + words.lowerBound
                     block.comments[comment] = from..<(at + words.upperBound)
@@ -330,9 +383,11 @@ enum MarkdownWriter {
             for (r, row) in cells.enumerated() {
                 for (c, cell) in row.enumerated() where !cell.comments.isEmpty {
                     let at = starts[r][c]
-                    let units = Array(cell.text.utf16)
                     // `formatted` writes each `|` in a cell as `\|`.
-                    func moved(_ i: Int) -> Int { at + i + units[..<i].filter { $0 == UInt16(UInt8(ascii: "|")) }.count }
+                    let moves = cell.text.utf16.reduce(into: [at]) { moves, unit in
+                        moves.append(moves[moves.count - 1] + (unit == UInt16(UInt8(ascii: "|")) ? 2 : 1))
+                    }
+                    func moved(_ i: Int) -> Int { moves[i] }
                     for (comment, words) in cell.comments {
                         let from = block.comments[comment]?.lowerBound ?? moved(words.lowerBound)
                         block.comments[comment] = from..<moved(words.upperBound)
@@ -432,7 +487,7 @@ struct WrittenChange: Sendable, Equatable {
 private struct ChangeEffects {
     let old: [String]
     /// In characters gone through. Nothing more is worked out once it is spent.
-    private var left: Int
+    private(set) var left: Int
     private var originals: [Int: Original] = [:]
 
     init(old: [String], work: Int) {

@@ -575,6 +575,48 @@ final class ImportMarkdownWriterTests: XCTestCase {
         XCTAssertEqual(told.losses.all, [ImportLoss(kind: .changes, count: 40, words: 0)], "every deleted word is still in the text")
     }
 
+    /// Six lists, each starting at 1 again, with a change in each of their items.
+    private var restartingLists: ImportedDocument {
+        ImportedDocument(paragraphs: (300..<318).map { n in
+            para(.listItem(level: 0, number: n % 3 + 1), run("kept\(n) "), run("lost\(n)", [], .deleted(change: "\(n)")))
+        })
+    }
+
+    /// The lists are written apart, so what each takes is little; together it is not.
+    func test_theChangesOfAWholeDocumentHaveALimitToo() {
+        let written = MarkdownWriter.write(restartingLists)
+        XCTAssertEqual(written.paragraphs.count, 6)
+        XCTAssertEqual(written.changes.map(\.change), (300..<318).map(String.init))
+        let told = MarkdownWriter.write(restartingLists, options: .init(documentChangeCharacters: 900))
+        XCTAssertEqual(told.paragraphs, written.paragraphs, "the original")
+        let placed = told.changes.count
+        XCTAssertGreaterThan(placed, 0)
+        XCTAssertEqual(told.changes, Array(written.changes.prefix(placed)), "the first are still placed")
+        XCTAssertEqual(told.losses.count(.changes), 18 - placed)
+        XCTAssertLessThan(placed, 18)
+    }
+
+    /// Or a file cut into many pieces would have the whole limit for each.
+    func test_aPartOfADocumentHasItsShareOfTheLimit() {
+        let document = restartingLists
+        let halves = [0..<9, 9..<18]
+        func placed(_ limit: Int, work: Int? = nil) -> [Int] {
+            halves.map {
+                MarkdownWriter.write(document, paragraphs: $0, options: .init(
+                    documentChangeCharacters: limit, documentChangeWork: work)).changes.count
+            }
+        }
+        XCTAssertEqual(placed(40_000_000), [9, 9])
+        let whole = MarkdownWriter.write(document, options: .init(documentChangeCharacters: 1_600)).changes.count
+        XCTAssertLessThan(whole, 18)
+        XCTAssertLessThanOrEqual(placed(1_600).reduce(0, +), whole)
+        XCTAssertFalse(placed(1_600).contains(0))
+        XCTAssertEqual(placed(1_600, work: MarkdownWriter.changeWork(document)), placed(1_600))
+        // A part that is all of the work has all of the limit.
+        let one = ImportedDocument(paragraphs: document.paragraphs + [para(.body, run("Calm."))])
+        XCTAssertEqual(MarkdownWriter.write(one, paragraphs: 0..<18, options: .init(documentChangeCharacters: 1_600)).changes.count, whole)
+    }
+
     /// A zero-width space is a space to the splice's trimming and to nothing else.
     func test_aChangeAfterSpacesOnlyTheSpliceTrimsIsStillWhatItSays() {
         let opening = "It rained all day. " + String(repeating: "\u{200B}", count: 30) + " "

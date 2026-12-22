@@ -86,6 +86,8 @@ struct MarkdownInline {
     /// made `\n`, non-breaking spaces made ordinary, and underline made italic.
     init(_ runs: [ImportedRun], accepting: Set<String>, labels: [String: Int], losses: inout ImportLosses) {
         units = []
+        // A comment is on the original's words; what a change makes needs none.
+        let isOriginal = accepting.isEmpty
         var underlining = false
         for run in runs {
             guard run.isShown(accepting: accepting) else {
@@ -100,7 +102,7 @@ struct MarkdownInline {
             }
             if let note = run.footnote {
                 guard let label = labels[note] else { losses.add(.footnotes); continue }
-                units.append(Unit(scalar: nil, label: label, comments: run.comments))
+                units.append(Unit(scalar: nil, label: label, comments: isOriginal ? run.comments : []))
             }
             var link: Int?
             if let address = run.link.map(Self.encoded), !address.isEmpty {
@@ -118,7 +120,7 @@ struct MarkdownInline {
                 if scalar == "\n", afterReturn { continue }
                 let kept: Unicode.Scalar = Self.isBreak(scalar) ? "\n"
                     : scalar == "\u{A0}" || scalar == "\u{202F}" ? " " : scalar
-                units.append(Unit(scalar: kept, traits: traits, link: link, comments: run.comments))
+                units.append(Unit(scalar: kept, traits: traits, link: link, comments: isOriginal ? run.comments : []))
             }
         }
     }
@@ -213,12 +215,24 @@ struct MarkdownInline {
         losses.add(.typedMarks, count: out.shown)
 
         var rendered = Rendered(text: out.text)
-        for (i, unit) in line.units.enumerated() where !unit.isSpace {
-            for comment in unit.comments {
-                let old = rendered.comments[comment] ?? out.ranges[i]
-                rendered.comments[comment] = old.lowerBound..<out.ranges[i].upperBound
+        // Letters under the same comments are one stretch, however many they are.
+        var under: (comments: [String], range: Range<Int>)?
+        func close() {
+            guard let under else { return }
+            for comment in under.comments {
+                let old = rendered.comments[comment] ?? under.range
+                rendered.comments[comment] = old.lowerBound..<under.range.upperBound
             }
         }
+        for (i, unit) in line.units.enumerated() where !unit.isSpace {
+            if let same = under, same.comments == unit.comments {
+                under?.range = same.range.lowerBound..<out.ranges[i].upperBound
+            } else {
+                close()
+                under = (unit.comments, out.ranges[i])
+            }
+        }
+        close()
         return rendered
     }
 
@@ -293,30 +307,37 @@ struct MarkdownInline {
             i = end
         }
 
-        var stretches: [Range<Int>] = []
-        for k in units.indices {
-            if let last = stretches.last, units[last.lowerBound].traits == units[k].traits,
-               units[last.lowerBound].link == units[k].link {
-                stretches[stretches.count - 1] = last.lowerBound..<(k + 1)
-            } else {
-                stretches.append(k..<(k + 1))
+        var stretches: [Stretch] = []
+        func add(_ next: Stretch) {
+            var next = next
+            while let last = stretches.last, last.clashes(with: next) {
+                stretches.removeLast()
+                if last.range.count >= next.range.count { next.traits = last.traits }
+                next.range = last.range.lowerBound..<next.range.upperBound
+                losses.add(.emphasis)
             }
+            stretches.append(next)
         }
-        while let n = stretches.indices.dropLast().first(where: { clash(stretches[$0], stretches[$0 + 1]) }) {
-            let a = stretches[n], b = stretches[n + 1]
-            let kept = units[a.count >= b.count ? a.lowerBound : b.lowerBound].traits
-            for k in a.lowerBound..<b.upperBound { units[k].traits = kept }
-            stretches.replaceSubrange(n...(n + 1), with: [a.lowerBound..<b.upperBound])
-            losses.add(.emphasis)
+        var from = 0
+        for k in units.indices where k + 1 == units.count
+            || units[k + 1].traits != units[k].traits || units[k + 1].link != units[k].link {
+            add(Stretch(range: from..<(k + 1), traits: units[k].traits, link: units[k].link))
+            from = k + 1
         }
+        for stretch in stretches { for k in stretch.range { units[k].traits = stretch.traits } }
     }
 
-    /// Strikethrough's marks are written outside the asterisks, so two marks of
-    /// one kind meet only when both stretches are struck, or neither is.
-    private func clash(_ a: Range<Int>, _ b: Range<Int>) -> Bool {
-        let one = units[a.lowerBound], two = units[b.lowerBound]
-        return one.link == two.link && !one.traits.isEmpty && !two.traits.isEmpty && one.traits != two.traits
-            && one.traits.contains(.strikethrough) == two.traits.contains(.strikethrough)
+    private struct Stretch {
+        var range: Range<Int>
+        var traits: EmphasisTraits
+        let link: Int?
+
+        /// Strikethrough's marks are written outside the asterisks, so two marks
+        /// of one kind meet only when both stretches are struck, or neither is.
+        func clashes(with next: Stretch) -> Bool {
+            link == next.link && !traits.isEmpty && !next.traits.isEmpty && traits != next.traits
+                && traits.contains(.strikethrough) == next.traits.contains(.strikethrough)
+        }
     }
 
     // MARK: - Emitting

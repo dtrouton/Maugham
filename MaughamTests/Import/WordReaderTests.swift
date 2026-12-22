@@ -825,8 +825,7 @@ final class WordReaderTests: XCTestCase {
     /// One wide row makes every other row as wide.
     func test_aTablesEmptyCellsAreCounted() throws {
         let wide = "<w:tr>" + String(repeating: "<w:tc><w:tcPr><w:gridSpan w:val=\"63\"/></w:tcPr></w:tc>", count: 10) + "</w:tr>"
-        let rows = String(repeating: "<w:tr><w:tc>\(W.p(W.r("a")))</w:tc><w:tc/></w:tr>", count: 20)
-        let fixture = W("<w:tbl>\(wide)\(rows)</w:tbl>")
+        let fixture = W("<w:tbl>" + String(repeating: wide, count: 20) + "</w:tbl>")
         XCTAssertNil(try refusal(fixture) { $0.units = 20_000 })
         XCTAssertEqual(try refusal(fixture) { $0.units = 5_000 }, .tooLarge)
     }
@@ -839,8 +838,8 @@ final class WordReaderTests: XCTestCase {
         var linked = W(W.p(String(repeating: "<w:hyperlink r:id=\"l\">\(W.r("a"))</w:hyperlink>\(W.r("b"))", count: 100)))
         linked.links = [.init(id: "l", type: "hyperlink", target: "https://example.org/" + long.replacingOccurrences(of: " ", with: ""), external: true)]
         for fixture in [numbered, linked] {
-            XCTAssertNil(try refusal(fixture) { $0.units = 100_000 })
-            XCTAssertEqual(try refusal(fixture) { $0.units = 3_000 }, .tooLarge)
+            XCTAssertNil(try refusal(fixture) { $0.units = 400_000 })
+            XCTAssertEqual(try refusal(fixture) { $0.units = 20_000 }, .tooLarge)
         }
     }
 
@@ -862,20 +861,22 @@ final class WordReaderTests: XCTestCase {
         for body in [apart, again] { XCTAssertNil(try refusal(fixture(body)) { $0.commentsTogether = 5 }, body) }
     }
 
-    /// The writer writes a paragraph, or a list, again for each change in it.
-    func test_aLongStretchWithManyChangesIsCounted() throws {
-        let changed = W.r(String(repeating: "wave ", count: 40)) + W.ins(W.r("new "))
-        var list = W(String(repeating: W.p(changed, "<w:numPr><w:numId w:val=\"2\"/></w:numPr>"), count: 40))
-        list.numbering = Self.numbering
-        for fixture in [W(W.p(String(repeating: changed, count: 40))), list] {
-            XCTAssertNil(try refusal(fixture) { $0.units = 40_000 })
-            XCTAssertEqual(try refusal(fixture) { $0.units = 10_000 }, .tooLarge)
-        }
-        // More than the writer places it only counts, which costs nothing.
-        let past = W(W.p(String(repeating: W.r("wave ") + W.ins(W.r("new ")), count: 1_000)))
-        XCTAssertNil(try refusal(past) { $0.units = 60_000 })
-        let apart = W(String(repeating: W.p(changed), count: 40))
-        XCTAssertNil(try refusal(apart) { $0.units = 10_000 })
+    /// The writer has limits of its own for these, and says what it left out.
+    func test_whatTheWriterDoesWithChangesAndCommentsIsNotCounted() throws {
+        let changed = W(W.p(String(repeating: W.r("wave ") + W.ins(W.r("new ")), count: 1_000)))
+        XCTAssertNil(try refusal(changed) { $0.units = 60_000 })
+        var commented = W(W.p((0..<6).map(start).joined() + W.r(String(repeating: "wave ", count: 20_000)) + (0..<6).map(end).joined()))
+        commented.comments = (0..<6).map { comment($0, "Hm.", para: "0000000\($0)") }.joined()
+        XCTAssertNil(try refusal(commented) { $0.units = 40_000 })
+    }
+
+    /// Where one starts or ends, all that are open are listed again.
+    func test_commentsOpenTogetherAreCountedWhereverOneStartsOrEnds() throws {
+        let ids = 0..<100
+        var fixture = W(W.p(ids.map(start).joined() + W.r("word") + ids.map(end).joined()))
+        fixture.comments = ids.map { comment($0, "Hm.", para: "000000\($0 + 100)") }.joined()
+        XCTAssertNil(try refusal(fixture) { $0.units = 30_000 })
+        XCTAssertEqual(try refusal(fixture) { $0.units = 9_000 }, .tooLarge)
     }
 
     /// Each looks back for a word past the same inserted runs.
@@ -885,14 +886,6 @@ final class WordReaderTests: XCTestCase {
         fixture.comments = (0..<9).map { comment($0, "Hm.", para: "0000000\($0)") }.joined()
         XCTAssertNil(try refusal(fixture) { $0.units = 6_000 })
         XCTAssertEqual(try refusal(fixture) { $0.units = 4_000 }, .tooLarge)
-    }
-
-    /// Text under many comments costs its length once for each of them.
-    func test_longTextUnderManyCommentsIsCounted() throws {
-        var fixture = W(W.p((0..<6).map(start).joined() + W.r(String(repeating: "wave ", count: 20_000)) + (0..<6).map(end).joined()))
-        fixture.comments = (0..<6).map { comment($0, "Hm.", para: "0000000\($0)") }.joined()
-        XCTAssertNil(try refusal(fixture) { $0.units = 80_000 })
-        XCTAssertEqual(try refusal(fixture) { $0.units = 40_000 }, .tooLarge)
     }
 
     /// Each answers the other; both are still read, once.

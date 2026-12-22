@@ -24,7 +24,7 @@ struct WordPackage {
         var units = 16_000_000
         /// In one part's relationships: a link or a picture each.
         var links = 50_000
-        /// On one word. Each run and each letter under them pays for them all.
+        /// On one word. Each start or end of one is paid for by all that are open.
         var commentsTogether = 250
     }
 

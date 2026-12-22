@@ -13,7 +13,7 @@ Every file in `Maugham/Import/` appears once.
 - `WordPackage.swift` — the zip's parts and what each refers to, by name only.
 - `WordStyles.swift` — what styles and numbering say.
 - `WordWalk.swift` — walks the body.
-- `ImportReaders.swift` — matches a file to its reader.
+- `ImportReaders.swift` — matches a file to its reader; limits one paragraph.
 - `AttributedReader.swift` — RTF and `.doc`, the document type always named.
 - `RTFSource.swift` — a cut-off RTF closed; what the system drops, counted.
 - `PhraseMatcher.swift` — many phrases, one pass.

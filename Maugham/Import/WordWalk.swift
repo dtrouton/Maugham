@@ -242,7 +242,7 @@ struct Walk {
         let number = numbering.next(list, index)
         if level.hasWords {
             var label = numbering.label(list, index)
-            package.budget.spend(label.utf8.count / 16)
+            package.budget.spend(label.utf8.count / 4)
             if isBlank { label = label.trimmingCharacters(in: .whitespaces) }
             runs.insert(ImportedRun(text: label), at: 0)
         } else if case .listItem(let depth, .some) = role {
@@ -324,7 +324,7 @@ struct Walk {
         guard let address else { return }
         pen.isInLink = true
         pen.link = Self.safe(address)
-        package.budget.spend(address.utf8.count / 16)
+        package.budget.spend(address.utf8.count / 4)
         if pen.link == nil { document.losses.add(.links) }
     }
 
@@ -372,7 +372,7 @@ struct Walk {
         if let link = fields.links.last, !pen.isInLink {
             pen.isInLink = true
             pen.link = link
-            package.budget.spend((link?.utf8.count ?? 0) / 16)
+            package.budget.spend((link?.utf8.count ?? 0) / 4)
         }
         pen.traits = look.traits
         pen.underlined = look.underlined && !pen.isInLink
@@ -540,6 +540,7 @@ struct Walk {
             return
         }
         checkTogether(ranges.count)
+        package.budget.spend(ranges.count) // listed again for the runs that follow
         guard !package.budget.isSpent else { return }
         var seen: Set<String> = []
         openThreads = ranges.compactMap { comments.open[$0] }.filter { seen.insert($0).inserted }
@@ -608,7 +609,6 @@ struct Walk {
 
     private mutating func table(_ node: Node, _ tracked: Tracked?) {
         change = nil
-        var width = 0
         let rows = Self.unwrapped(node.children)
         let only = rows.filter { $0.name == "w:tr" }
         let isBox = only.count == 1 && Self.unwrapped(only[0].children).filter { $0.name == "w:tc" }.count == 1
@@ -642,11 +642,9 @@ struct Walk {
                 let runsOn = properties?.child("w:vMerge").map { $0["w:val"] != "restart" } ?? false
                 isMerged = isMerged || span > 1 || runsOn
             }
+            package.budget.spend(line.count)
             cells.append(line)
-            width = max(width, line.count)
         }
-        // Every row is written as wide as the widest.
-        package.budget.spend(width * cells.count)
         if isWrittenOut || isMerged { document.losses.add(.tables) }
         if !isWrittenOut, !cells.isEmpty { add(Draft(paragraph: ImportedParagraph(role: .table(rows: cells)), after: others)) }
         change = nil
@@ -819,48 +817,7 @@ struct Walk {
             }
         })
         document.changes.removeAll { !used.contains($0.id) }
-        spendOnMarks()
         return document
-    }
-
-    /// `MarkdownWriter` goes through a paragraph, or the whole of a list, again
-    /// for each comment and each change in it: here, one unit for 16 characters.
-    /// Changes past what it places it only counts.
-    private func spendOnMarks() {
-        let written = MarkdownWriter.Options()
-        var characters = 0
-        var comments: Set<String> = [], changes: Set<String> = []
-        func settle() {
-            let isPlaced = characters * changes.count <= written.changeCharacters
-            package.budget.spend(characters / 16 * (comments.count + (isPlaced ? changes.count : 0)))
-            (characters, comments, changes) = (0, [], [])
-        }
-        func count(_ runs: [ImportedRun]) {
-            for run in runs {
-                switch run.revision {
-                case .inserted(let id), .deleted(let id): changes.insert(id)
-                case nil: break
-                }
-                if !run.comments.isEmpty { comments.formUnion(run.comments) }
-            }
-        }
-        for paragraph in document.paragraphs {
-            var isItem = false
-            if case .listItem = paragraph.role { isItem = true }
-            if !isItem { settle() }
-            if case .table(let rows) = paragraph.role {
-                characters += min(MarkdownWriter.size(ofTable: rows), written.tableCharacters)
-            }
-            characters += paragraph.runs.reduce(0) { $0 + $1.text.utf16.count + 1 }
-            count(paragraph.allRuns)
-            if !isItem { settle() }
-        }
-        settle()
-        for note in document.footnotes.values {
-            characters += note.reduce(0) { $0 + $1.text.utf16.count + 1 }
-            count(note)
-            settle()
-        }
     }
 
     /// Makes one paragraph of those an inserted or deleted paragraph end lies
