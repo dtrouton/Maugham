@@ -45,6 +45,9 @@ public enum LaTeXBodyEmitter {
                             figureFiles: [String: [Int: String]] = [:],
                             isFirstBody: Bool = true) -> String {
         var lines: [String] = prologue
+        // Only a body with a link: every other body keeps its bytes.
+        if ElementCensus.take(from: ast).kinds.contains(.link) { lines += webLinkCommands }
+        let addresses = StoredAddresses()
         if let resolution {
             lines += captionNames(resolution)
             if ast.sections.contains(where: { $0.nodes.contains(where: isTable) }) {
@@ -66,7 +69,7 @@ public enum LaTeXBodyEmitter {
             let scope = Scope(section: section, resolution: resolution,
                               figureFiles: figureFiles[section.pieceID] ?? [:],
                               labelTag: crossLinkTags.isEmpty ? nil : anchorTag,
-                              listsItsElements: isFirstBody)
+                              listsItsElements: isFirstBody, addresses: addresses)
             emit(section: section, isFirst: index == 0, config: config,
                  anchorTag: anchorTag, crossLinkTags: crossLinkTags, scope: scope, into: &lines)
         }
@@ -140,14 +143,17 @@ public enum LaTeXBodyEmitter {
         /// `\footnotetext`s owed by a construct that cannot hold a
         /// `\footnote` (a caption, a table cell, a heading, a note's own text).
         var pending: [String] = []
+        let addresses: StoredAddresses
 
         init(section: ProjectAST.Section, resolution: PublishResolution?,
-             figureFiles: [Int: String], labelTag: String?, listsItsElements: Bool) {
+             figureFiles: [Int: String], labelTag: String?, listsItsElements: Bool,
+             addresses: StoredAddresses) {
             self.section = section
             self.resolution = resolution
             self.figureFiles = figureFiles
             self.labelTag = labelTag
             self.listsItsElements = listsItsElements
+            self.addresses = addresses
         }
 
         var pieceID: String { section.pieceID }
@@ -316,6 +322,68 @@ public enum LaTeXBodyEmitter {
         "\\providecommand{\\MaughamCrossLink}[2]"
         + "{\\ifdefined\\hyperlink\\hyperlink{#1}{#2}\\else#2\\fi}"
 
+    /// `\MaughamWebLink{address}{words}`, a link out of the book, for every
+    /// template: the starter defines none of its own, so an existing project
+    /// has what a new one has. With hyperref it is a real link, and a quiet
+    /// one: `pdfborder` is cleared for this link alone, because hyperref boxes
+    /// links in colour unless told not to (the first starters loaded it bare),
+    /// while a template's own `colorlinks` still colours it. Without hyperref
+    /// it is its words. Any other look is the template's own definition.
+    ///
+    /// **An address never stands in an argument a template may work on**: a
+    /// design that sets its headings in capitals would set the address in
+    /// capitals too, and one that letterspaces them would take it apart. There
+    /// (`emitInline`'s `deferred`) the address waits under a number on a line
+    /// before the construct, `\MaughamWebAddress{n}{address}`, and the link is
+    /// `{\MaughamStoredWebLink{n}{words}}`, which hands both to
+    /// `\MaughamWebLink` when it is typeset; a digit has no capital. The braces
+    /// are for soul, which reads its argument piece by piece and takes a group
+    /// whole. `\protected`, so nothing that expands its argument
+    /// (`\MakeUppercase`, a running head) opens one early; global, because the
+    /// last page's running head is set after `MaughamBody`'s group has closed.
+    static let webLinkCommands = [
+        "\\ifdefined\\MaughamWebLink\\else\\protected\\gdef\\MaughamWebLink#1#2"
+            + "{\\ifdefined\\href\\begingroup\\hypersetup{pdfborder={0 0 0}}\\href{#1}{#2}\\endgroup\\else#2\\fi}\\fi",
+        "\\gdef\\MaughamWebAddress#1#2{\\expandafter\\gdef\\csname MaughamWebAddress#1\\endcsname{#2}}",
+        "\\protected\\gdef\\MaughamStoredWebLink#1#2{\\expandafter\\expandafter\\expandafter\\MaughamWebLink"
+            + "\\expandafter\\expandafter\\expandafter{\\csname MaughamWebAddress#1\\endcsname}{#2}}",
+    ]
+
+    /// The addresses stored for the node being emitted, numbered through the
+    /// body: a running head may read one pages later.
+    private final class StoredAddresses {
+        private var count = 0
+        private var owed: [String] = []
+
+        func store(_ address: WebAddress) -> Int {
+            count += 1
+            // `%`: the line may stand in a paragraph, where its end is a space.
+            owed.append("\\MaughamWebAddress{\(count)}{\(LaTeXBodyEmitter.address(address))}%")
+            return count
+        }
+
+        /// The owed lines, emptied, ahead of what was emitted from `start` on.
+        func flush(into out: inout [String], at start: Int) {
+            out.insert(contentsOf: owed, at: start)
+            owed = []
+        }
+    }
+
+    /// A `WebAddress` inside a TeX argument. It is ASCII with no brace, quote
+    /// or backslash, so these are the only characters TeX would act on; each
+    /// spelling here reads as the character itself both to `\href` and when a
+    /// template prints the address. `LaTeXEscape` is for text: its
+    /// `\textasciitilde{}` and `\$` reach the PDF as macro names.
+    static func address(_ address: WebAddress) -> String {
+        address.url.map { c -> String in
+            switch c {
+            case "%", "#", "&", "_": return "\\\(c)"
+            case "~", "$": return "\\string\(c)"
+            default: return String(c)
+            }
+        }.joined()
+    }
+
     /// Everything one anchored node needs: the name of its own target and the
     /// names of the same paragraph's targets in the compile's other bodies.
     private struct Anchor {
@@ -430,7 +498,9 @@ public enum LaTeXBodyEmitter {
                 }
             }
             if let anchor { out.append("\\hypertarget{\(anchor.name)}{}") }
+            let start = out.count
             emit(node: node, index: index, anchor: anchor, scope: scope, into: &out)
+            scope.addresses.flush(into: &out, at: start)
         }
     }
 
@@ -460,7 +530,7 @@ public enum LaTeXBodyEmitter {
                 // No resolution: the label prints as the literal `{#kind:name}`
                 // it was written as.
                 let inlines = headingInlines + InterimReportLiteral.labelSuffix(label)
-                out.append("\\\(cmd)*{\(emitInline(inlines, scope))}")
+                out.append("\\\(cmd)*{\(emitInline(inlines, scope, deferred: true))}")
                 out.append("\\addcontentsline{toc}{\(cmd)}{\(plainText(inlines, scope))}")
                 return
             }
@@ -673,7 +743,8 @@ public enum LaTeXBodyEmitter {
     /// - Parameter deferred: the run sits where `\footnote` is lost or breaks
     ///   the compile (a caption, a table cell, a heading, a note's own text):
     ///   a footnote there is `\footnotemark[n]`, and its `\footnotetext[n]`
-    ///   waits in `scope.pending` for the construct to close.
+    ///   waits in `scope.pending` for the construct to close. A web link's
+    ///   address waits before it (`webLinkCommands`).
     private static func emitInline(_ inlines: [ProjectAST.Inline], _ scope: Scope,
                                    deferred: Bool = false) -> String {
         inlines.map { inline -> String in
@@ -686,6 +757,11 @@ public enum LaTeXBodyEmitter {
             case .code(let s):      return "\\texttt{\(LaTeXEscape.escape(s))}"
             case .wikiLink(let target, let display):
                 return "\\wikilink{\(LaTeXEscape.escape(target))}{\(LaTeXEscape.escape(display))}"
+            case .link(let xs, let address):
+                let words = emitInline(xs, scope, deferred: deferred)
+                return deferred
+                    ? "{\\MaughamStoredWebLink{\(scope.addresses.store(address))}{\(words)}}"
+                    : "\\MaughamWebLink{\(Self.address(address))}{\(words)}"
             // `\newline`, not `\\`: a following `[` or `*` in the text would
             // be captured as `\\`'s optional/star argument. Trailing space
             // stops the control word absorbing a following letter.
@@ -743,6 +819,7 @@ public enum LaTeXBodyEmitter {
             case .underline(let xs):        return plainText(xs, scope)
             case .code(let s):              return LaTeXEscape.escape(s)
             case .wikiLink(_, let display): return LaTeXEscape.escape(display)
+            case .link(let xs, _):          return plainText(xs, scope)
             case .lineBreak:                return " "
             case .footnoteRef(let label):
                 let numbered = scope.resolution?.footnoteNumbers[scope.pieceID]?[label] != nil

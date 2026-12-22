@@ -235,6 +235,21 @@ final class ManuscriptBlocksTests: XCTestCase {
                        [.figure(caption: "Revenue [2026]", path: "a.png", label: nil)])
     }
 
+    /// A caption may hold a whole web link; the last brackets are the path.
+    func test_figure_captionMayHoldAWebLink() {
+        for caption in ["From [the bank](https://e.com/a_(b))", "[Bank](mailto:a@e.com) [2026]",
+                        "[a](https://a.com \"t\") and [b](HTTP://b.com)"] {
+            XCTAssertEqual(blocks("![\(caption)](a.png){#fig:x}"),
+                           [.figure(caption: caption, path: "a.png", label: label(.fig, "x"))], caption)
+        }
+        // Any other brackets are as they were: no figure, or the first image.
+        for line in ["![a [b](c.md) d](a.png)", "![a](https://e.com/a.png) ![b](https://e.com/b.png)"] {
+            XCTAssertEqual(blocks(line), [.other(.paragraph(lines: [line]))], line)
+        }
+        XCTAssertEqual(blocks("![a [b](https://e.com/b.png)"),
+                       [.figure(caption: "a [b", path: "https://e.com/b.png", label: nil)])
+    }
+
     func test_figure_onlyAsAOneLineParagraph() {
         XCTAssertEqual(blocks("![x](a.png)\nmore"),
                        [.other(.paragraph(lines: ["![x](a.png)", "more"]))])

@@ -81,3 +81,24 @@ Shipped highlights (full detail in the ledger):
 - A future ledger row change (e.g. deciding to support reference links) should
   update the design doc's table AND get its own ADR addendum or a new ADR —
   this file is a pointer, not itself the place new decisions get made.
+
+## Addendum 2026-12-22: web links publish
+
+The writer asked for links that work in the published book. The ledger's row
+"Link publishing … links degrade visibly (acceptable)" is reversed for the
+inline form; reference links, autolinks (`<https://…>`) and typed addresses
+stay OUT and print as typed.
+
+- **What links:** `[words](address)` in prose, where the address is `http`,
+  `https` or `mailto`. The allow-list is one initialiser, `WebAddress.init?`,
+  and an emitter can only be handed a `WebAddress`. Everything else in that
+  shape prints exactly as typed. Fountain has no link and is unchanged.
+- **What prints:** the words, in the style of the text around them, and
+  nothing else: no address, colour, underline or box unless the book's design
+  asks for one. *Cost:* a reader of a paper copy, or of a screen one that has
+  not been designed, cannot see that the words are a link.
+- **A figure caption may hold one**, so `ManuscriptBlocks.imageRegex` admits a
+  whole web link inside the caption. Such a line used to be plain text.
+- **A link never holds a link.** A footnote mark or a cross-reference among the
+  words breaks the link around it; a link inside a link leaves the outer one as
+  typed.

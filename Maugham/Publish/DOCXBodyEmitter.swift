@@ -77,6 +77,7 @@ struct DOCXBody {
 /// | figure | an inline drawing fitted to the 6-inch column, `Caption` below ("Figure " + `SEQ Figure`) |
 /// | footnote | `w:footnoteReference` → `footnotes.xml`, id from `footnoteNumbers`; a repeat prints Word's ordinal |
 /// | citation | the resolution's text |
+/// | web link | a `HYPERLINK` field round its words, in the text's own formatting (no `Hyperlink` style) |
 /// | cross-reference | `REF <label bookmark> \h`, result `Target.text` (a numbered section: the word, then the number as the result) |
 /// | References | `Heading1` in the body's word, entries in `Bibliography` |
 ///
@@ -703,6 +704,12 @@ enum DOCXBodyEmitter {
                     var r = run; r.style = "CodeChar"; return textRun(s, r)
                 case .wikiLink(_, let display):
                     return textRun(display, run)
+                case .link(let xs, let address):
+                    // A field, not a `w:hyperlink`: that needs a relationship
+                    // in the part it stands in, and footnotes.xml has none.
+                    // A `WebAddress` holds no quote or backslash, the two
+                    // characters a field argument reads as its own.
+                    return field("HYPERLINK \"\(address.url)\"", result: runs(xs, run), run)
                 case .lineBreak:
                     return "<w:r><w:br/></w:r>"
                 case .footnoteRef(let label):

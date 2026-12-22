@@ -76,6 +76,17 @@ final class MarkdownTokenizerTests: XCTestCase {
         XCTAssertTrue(kinds.contains(.syntaxPunctuation))
     }
 
+    /// The whole of an address with brackets in it is muted, and its last `)`.
+    func test_link_withBracketsInItsAddress_isOneLink() {
+        let text = "[Heat](https://e.org/Heat_(film)) after (all)"
+        let tokens = tokenizer.tokenize(text)
+        XCTAssertTrue(tokens.contains { $0.kind == .link(href: "https://e.org/Heat_(film)") })
+        let muted = tokens.filter { $0.kind == .syntaxPunctuation }.map { NSMaxRange($0.range) }.max()
+        XCTAssertEqual(muted, ("[Heat](https://e.org/Heat_(film))" as NSString).length)
+        // Unbalanced, it still ends at the first `)`, as it always did.
+        XCTAssertTrue(tokenizer.tokenize("[a](b(c) d").contains { $0.kind == .link(href: "b(c") })
+    }
+
     /// Audit A5: `![alt](url)` image syntax was mis-tokenizing its
     /// `[alt](url)` tail as a link.
     func test_imageSyntax_producesNoLinkToken() {

@@ -134,10 +134,12 @@ enum FigureIngest {
     }
 
     /// `caption` as a figure line can hold it: on one line, any `](` opened
-    /// to `] (` so the line still reads as one figure.
+    /// to `] (` so the line still reads as one figure. A caption whose only
+    /// `](` are web links' already does, and keeps its links.
     static func keptCaption(_ caption: String) -> String {
-        caption.components(separatedBy: .newlines).joined(separator: " ")
-            .replacingOccurrences(of: "](", with: "] (")
+        let line = caption.components(separatedBy: .newlines).joined(separator: " ")
+        if case .figure(line, _, _)? = ManuscriptBlocks.parse("![\(line)](x)").first?.block { return line }
+        return line.replacingOccurrences(of: "](", with: "] (")
     }
 
     /// Where `Caption` sits in a `figureLine`.

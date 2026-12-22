@@ -274,7 +274,7 @@ final class ReportElementsASTTests: XCTestCase {
         func walk(_ xs: [ProjectAST.Inline]) -> [ProjectAST.Inline] {
             xs.flatMap { inline -> [ProjectAST.Inline] in
                 switch inline {
-                case .emphasis(let i), .strong(let i), .strikethrough(let i), .underline(let i):
+                case .emphasis(let i), .strong(let i), .strikethrough(let i), .underline(let i), .link(let i, _):
                     return [inline] + walk(i)
                 case .text, .code, .wikiLink, .lineBreak, .footnoteRef, .citation, .crossRef:
                     return [inline]

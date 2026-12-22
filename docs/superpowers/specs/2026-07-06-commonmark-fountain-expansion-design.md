@@ -44,6 +44,7 @@ should treat these as intentional.
 | Citations (`[@key]`) | Manuscripts, editor + publish | IN per [ADR 0033](../../adr/0033-report-elements-in-manuscripts.md). |
 | Cross-references (`@fig:`, `@tbl:`, `@sec:`) | Manuscripts, editor + publish | IN per [ADR 0033](../../adr/0033-report-elements-in-manuscripts.md). |
 | Section labels (`# Heading {#sec:label}`) | Manuscripts, editor + publish | IN per [ADR 0033](../../adr/0033-report-elements-in-manuscripts.md). |
+| Inline web links (`[words](https://…)`, a title read and not printed) | Prose publish | IN per [ADR 0022's addendum](../../adr/0022-commonmark-fountain-ledger.md#addendum-2026-12-22-web-links-publish). `http`, `https` and `mailto` only. |
 
 ### CommonMark — OUT (confirmed intentional)
 
@@ -53,7 +54,7 @@ should treat these as intentional.
 | Setext headings | `---` is the scene-break idiom; precedence conflict is permanent. Document. |
 | Indented (4-space) code blocks | Footgun for writers who indent. Document. |
 | Code blocks in manuscripts + publish | Not writer content (philosophy). Fence guard above is a degradation fix, not support. (Tables moved IN: [ADR 0033](../../adr/0033-report-elements-in-manuscripts.md).) |
-| Link publishing, reference links, autolinks, link titles, inline images in manuscripts | Research owns images; links degrade visibly (acceptable). Editor keeps its existing inline-link styling. |
+| Reference links, autolinks, inline images in manuscripts | Research owns images; these links degrade visibly (acceptable). (Link publishing moved IN: [ADR 0022's addendum](../../adr/0022-commonmark-fountain-ledger.md#addendum-2026-12-22-web-links-publish).) |
 | Entities, multi-backtick code spans | Edge machinery, no writer payoff. |
 | Punctuation-flanking + rule-of-3 emphasis | Whitespace flanking is correct for prose; unbalanced-runs-degrade-to-literal is a safe failure mode. Documented divergence from reference parsers. |
 

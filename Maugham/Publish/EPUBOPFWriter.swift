@@ -144,6 +144,11 @@ public enum EPUBOPFWriter {
     /// It declares `xmlns:epub` (report foundations plan 2): a footnote's
     /// `epub:type="noteref"` and `epub:type="footnote"` are not well-formed
     /// XML without it, and a document that never uses the prefix is unharmed.
+    ///
+    /// A file with a web link says, ahead of the book's stylesheet, that the
+    /// link looks like the text around it: reading systems colour and
+    /// underline one otherwise, and an existing project's `styles.css` has
+    /// never heard of it. The book's own `a.web-link` rule comes later and wins.
     public static func sectionXHTML(for section: EPUBPackage.Section) -> String {
         """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -151,7 +156,7 @@ public enum EPUBOPFWriter {
         <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="\(XHTMLEscape.attribute(section.language))" lang="\(XHTMLEscape.attribute(section.language))">
         <head>
           <meta charset="utf-8"/>
-          <title>\(XHTMLEscape.escape(section.title))</title>
+          <title>\(XHTMLEscape.escape(section.title))</title>\(quietLinks(in: section.xhtmlBody))
           <link rel="stylesheet" type="text/css" href="styles.css"/>
         </head>
         <body>
@@ -159,5 +164,10 @@ public enum EPUBOPFWriter {
         </body>
         </html>
         """
+    }
+
+    private static func quietLinks(in body: String) -> String {
+        guard XHTMLBodyEmitter.hasWebLink(body) else { return "" }
+        return "\n  <style type=\"text/css\">a.web-link { color: inherit; text-decoration: none; }</style>"
     }
 }

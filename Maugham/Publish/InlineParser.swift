@@ -4,8 +4,8 @@ import MaughamCore
 /// Parses a single block of PROSE text into a tree of `ProjectAST.Inline` runs.
 /// A thin adapter over the shared `InlineEmphasisScanner` (via
 /// `EmphasisRunConverter`): it pre-extracts the grammar features the scanner
-/// doesn't own — inline code, wiki links, and hard line breaks — as protected
-/// spans, then lets the scanner resolve all asterisk emphasis and GFM
+/// doesn't own — inline code, wiki links, hard line breaks, report markers and
+/// web links — then lets the scanner resolve all asterisk emphasis and GFM
 /// strikethrough. Underscore carries no emphasis in prose (spec ledger: prose
 /// publish aligns to the editor's asterisk-only rule).
 public enum InlineParser {
@@ -13,9 +13,18 @@ public enum InlineParser {
     public static func parse(_ text: String) -> [ProjectAST.Inline] {
         let ns = text as NSString
         let own = protectedSpans(ns)
+        var markers = reportMarkers(text, outside: own)
+        let links = WebLinkScanner.scan(ns, solid: own.map(\.range), markers: markers.map(\.range))
+        if !links.isEmpty {
+            // `@fig:x` in an address is part of the address.
+            markers.removeAll { marker in
+                links.contains { NSIntersectionRange($0.tail, marker.range).length > 0 }
+            }
+        }
         return EmphasisRunConverter.inlines(for: text,
                                             options: [.strikethrough],
-                                            protected: own + reportMarkers(text, outside: own))
+                                            protected: own + markers,
+                                            links: links)
     }
 
     /// The report markers (`[^n]`, `[@key]`, `@fig:x`) as protected spans,

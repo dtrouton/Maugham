@@ -32,6 +32,10 @@ public enum EmissionContract {
         .init(label: "Anchor-only paragraph", source: "<!-- ¶ab12 -->"),
         .init(label: "Bold italic", source: "Both ***kinds*** now."),
         .init(label: "Strikethrough", source: "Cut ~~this clause~~ entirely."),
+        .init(label: "Web link", source: "See [the *site*](https://example.com/a_b#c)."),
+        .init(label: "Web link in a heading", source: "## On [the *site*](https://example.com/a_b#c)"),
+        .init(label: "Brackets around anything else print as typed",
+              source: "See [the notes](../notes.md)."),
         .init(label: "Escaped asterisk", source: #"A literal \*star\* here."#),
         .init(label: "Underscore is literal in prose", source: "snake_case stays flat."),
         .init(label: "List", source: "- one\n- two"),
@@ -206,6 +210,7 @@ public enum EmissionContract {
         out += maughamBodyContract + "\n\n"
         out += anchorContract + "\n\n"
         out += crossLinkContract + "\n\n"
+        out += webLinkContract + "\n\n"
         out += recoveryNote + "\n\n"
         out += epubIterationNote + "\n"
         return out
@@ -735,7 +740,7 @@ public enum EmissionContract {
     ### The prologue is one contract
 
     Every body opens with the same three lines — anchored or not, \
-    single-language or not:
+    single-language or not (a body with a web link adds its own, below):
 
     ```latex
     \\providecommand{\\st}[1]{#1}
@@ -759,6 +764,61 @@ public enum EmissionContract {
     `\\MaughamCrossLink` definition of its own. Only a preamble without \
     hyperref sets the slugline un-linked. A template that defines the command \
     still wins over both.
+    """
+
+    static let webLinkContract = """
+    ## Web links — `\\MaughamWebLink`
+
+    `[words](address)` in prose is a link when the address is `http`, `https` \
+    or `mailto`; with any other address it prints as it was typed. The \
+    address is never printed. The contents and the lists of figures and \
+    tables get the words alone. Links between pieces and editions are \
+    `\\MaughamCrossLink`, never this.
+
+    **LaTeX** — `\\MaughamWebLink{address}{words}`. The first argument is \
+    escaped for `\\href` and also prints as itself.
+
+    **In a heading, a caption, a table or a footnote the address stands \
+    before it**, on a line of its own under a number, and the link names the \
+    number:
+
+    ```latex
+    \\MaughamWebAddress{1}{https://example.com/a\\_b}%
+    \\subsection*{See {\\MaughamStoredWebLink{1}{the site}}}
+    ```
+
+    `\\MaughamStoredWebLink` gives `\\MaughamWebLink` the stored address and \
+    the words when it is typeset, so there is one command to design. The \
+    address is therefore safe from whatever the template does to the \
+    argument: `\\MakeUppercase` on a heading, a caption or a running head \
+    changes the words and not the address. Inside soul's `\\so`, `\\st` and \
+    `\\ul` a link works but its own words are left as they are, not \
+    spaced, struck or underlined. Leave both commands alone; do not redefine \
+    them.
+
+    A body with a web link adds these lines to its prologue, and no other \
+    body does:
+
+    ```latex
+    \(LaTeXBodyEmitter.webLinkCommands.joined(separator: "\n"))
+    ```
+
+    So the default is quiet: the words in the style around them, no box, and \
+    no color unless the preamble sets hyperref's `colorlinks`. Without \
+    hyperref the words print and link nowhere. For any other look, define \
+    the command in the preamble, where it wins. Define it robust, with \
+    `\\DeclareRobustCommand` and not `\\newcommand`:
+
+    ```latex
+    \\DeclareRobustCommand{\\MaughamWebLink}[2]{\\href{#1}{\\underline{#2}}}
+    ```
+
+    **XHTML** — `<a class="web-link" href="…">words</a>`. A section file with \
+    one says `a.web-link { color: inherit; text-decoration: none; }` before \
+    it reads `styles.css`, so an `a.web-link` rule there wins, and a rule for \
+    `a` alone does not reach these links.
+
+    **Word** — a `HYPERLINK` field round the words, in their own formatting.
     """
 
     static let recoveryNote = """

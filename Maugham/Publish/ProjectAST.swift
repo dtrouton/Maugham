@@ -126,6 +126,10 @@ public struct ProjectAST: Equatable, Sendable {
         case underline([Inline])              // _underline_ (fountain)
         case code(String)                     // `inline code` — never nests
         case wikiLink(target: String, display: String)
+        /// `[words](https://…)` (prose only). The words carry the emphasis
+        /// around the link as well as their own, and never hold a link, a
+        /// footnote mark or a cross-reference: no format nests links.
+        case link([Inline], address: WebAddress)
         case lineBreak                        // explicit "  \n" hard break
         // Report markers (prose only; Fountain never produces them).
         case footnoteRef(label: String)       // `[^label]` → `Section.footnotes[label]`

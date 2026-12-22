@@ -135,12 +135,13 @@ public struct MarkdownTokenizer: Sendable {
                                                into: &tokens, claims: &claims)
         }
 
-        // Link: (?<!\!)\[([^\]\n]+)\]\(([^\)\n]+)\)
+        // Link: [label](address), the address with balanced `(…)` in it
+        // (`…/Heat_(film)`) or, failing that, up to the first `)`.
         // Negative lookbehind excludes `![alt](url)` image syntax — its
         // `[alt](url)` tail is not a link and must not be link-styled.
         addMatches(
             in: nsText, fullRange: fullRange,
-            pattern: #"(?<!\!)\[([^\]\n]+)\]\(([^\)\n]+)\)"#,
+            pattern: #"(?<!\!)\[([^\]\n]+)\]\(((?:[^()\n]|\([^()\n]*\))+|[^\)\n]+)\)"#,
             into: &tokens, claims: &claims,
             // A match whose opening `[` already belongs to another token
             // (`[@a](x)`, `[^1](x)`) is not a link at all: drop all of it, so
