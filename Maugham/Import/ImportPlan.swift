@@ -228,9 +228,17 @@ struct ImportPlan: Sendable {
     /// chosen for the row but its title is chosen for both.
     @discardableResult
     mutating func split(_ id: Row.ID, at offset: Int) -> Row.ID? {
-        guard let i = index(id), let first = rows[i].written.starts.first?.paragraph,
-              let start = rows[i].written.sourceParagraph(at: offset), start > first else { return nil }
-        let below = newID()
+        guard let row = row(id), let start = row.written.sourceParagraph(at: offset) else { return nil }
+        return split(file: row.file, before: start)
+    }
+
+    /// The same, by the paragraph of the file: for a split asked of a text that
+    /// another edit may have cut since.
+    @discardableResult
+    mutating func split(file: Int, before start: Int) -> Row.ID? {
+        guard let i = rows.firstIndex(where: { $0.file == file && $0.paragraphs.contains(start) }),
+              let first = rows[i].written.starts.first?.paragraph, start > first else { return nil }
+        let id = rows[i].id, below = newID()
         var row = rows[i]
         row.id = below
         row.paragraphs = start..<rows[i].paragraphs.upperBound
@@ -250,6 +258,23 @@ struct ImportPlan: Sendable {
         rows[i - 1].paragraphs = rows[i - 1].paragraphs.lowerBound..<rows[i].paragraphs.upperBound
         rows.remove(at: i)
         reshape([rows[i - 1].id])
+    }
+
+    /// Puts the files of each group together, where the first of them stands. A
+    /// file cut into several rows moves for none, so its parts keep their order.
+    mutating func gather(_ groups: [[Row.ID]]) {
+        var rowsOf: [Int: Int] = [:]
+        for row in rows { rowsOf[row.file, default: 0] += 1 }
+        for group in groups {
+            let ids = Set(group)
+            guard let first = rows.firstIndex(where: { ids.contains($0.id) }) else { continue }
+            let file = rows[first].file
+            let moving = rows.filter { ids.contains($0.id) && $0.file != file && rowsOf[$0.file] == 1 }
+            guard !moving.isEmpty else { continue }
+            let gone = Set(moving.map(\.id))
+            rows.removeAll { gone.contains($0.id) }
+            rows.insert(contentsOf: moving, at: rows.lastIndex { $0.file == file }! + 1)
+        }
     }
 
     // MARK: - Settling

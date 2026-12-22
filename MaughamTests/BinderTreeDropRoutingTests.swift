@@ -985,12 +985,12 @@ final class BinderTreeDropRoutingTests: XCTestCase {
     func test_aFinderDropOnAChapterThePostureRefusesIsRefused() async throws {
         let store = try await novel(notes: [])
         let chapter = try XCTUnwrap(store.manifest.structure.first)
-        let file = try makeFile(named: "Notes.txt", contents: "x")
+        let file = try makeFile(named: "Notes.png", contents: "x")
         let before = store.manifest.research.count
         store.documentStore = nil
         let verbs = verbs(store)
         XCTAssertFalse(verbs.routeExternalDrop(providers: [provider(for: file)], position: .middle,
-                                               target: .pieceRow(chapter.id)))
+                                               target: .pieceRow(chapter.id), pasteboard: board([file])))
         XCTAssertEqual(verbs.externalFeedback(on: .pieceRow(chapter.id), position: .middle), .none)
         XCTAssertEqual(store.manifest.research.count, before, "nothing imported")
     }
@@ -1710,7 +1710,7 @@ final class BinderTreeDropRoutingTests: XCTestCase {
     func test_aFileDroppedOnANovelChapterIsImportedAndLinkedInOneAct() async throws {
         let store = try await novel(notes: [])
         let chapter = try XCTUnwrap(store.manifest.structure.first)
-        let file = try makeFile(named: "tides.md", contents: "# Tides")
+        let file = try makeFile(named: "tides.png", contents: "a picture")
 
         XCTAssertTrue(verbs(store).routeExternalDrop(
             providers: [provider(for: file)], position: .middle,
@@ -1720,7 +1720,7 @@ final class BinderTreeDropRoutingTests: XCTestCase {
             !store.linkedResearchIds(forDocumentId: chapter.id).isEmpty
         }
         let imported = try XCTUnwrap(research(named: "tides", in: store))
-        XCTAssertEqual(imported.path, "research/tides.md",
+        XCTAssertEqual(imported.path, "research/tides.png",
                        "a novel chapter has no research folder of its own, so "
                        + "the file lands in shared research")
         XCTAssertEqual(store.linkedResearchIds(forDocumentId: chapter.id),
@@ -1733,7 +1733,7 @@ final class BinderTreeDropRoutingTests: XCTestCase {
     func test_aFileDroppedOnACollectionPieceLandsInThatPiecesFolder() async throws {
         let store = try await collection(pieces: ["One"], notes: [])
         let piece = try XCTUnwrap(store.manifest.structure.first)
-        let file = try makeFile(named: "map.md", contents: "# Map")
+        let file = try makeFile(named: "map.png", contents: "a picture")
 
         XCTAssertTrue(verbs(store).routeExternalDrop(
             providers: [provider(for: file)], position: .middle,
@@ -1749,6 +1749,66 @@ final class BinderTreeDropRoutingTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: store.url.appendingPathComponent(imported.path ?? "").path),
             "and the file is where the manifest says it is")
+    }
+
+    // MARK: - A document on the manuscript opens the import sheet (import plan 1)
+
+    /// A drag pasteboard of the test's own, holding files.
+    private func board(_ urls: [URL]) -> NSPasteboard {
+        let board = NSPasteboard(name: NSPasteboard.Name("manuscript-drop-\(UUID().uuidString)"))
+        board.clearContents()
+        board.writeObjects(urls.map { $0 as NSURL })
+        return board
+    }
+
+    /// Disable experiment (the split in `routeManuscriptDrop` taken out, so all
+    /// of it is attached): nothing was waiting for the sheet.
+    func test_aMixedDropOnAChapterOpensTheSheetWithTheTextsAndAttachesTheRest() async throws {
+        let store = try await novel(notes: [])
+        let chapter = try XCTUnwrap(store.manifest.structure.first)
+        let story = try makeFile(named: "tides.docx", contents: "x"), picture = try makeFile(named: "map.png", contents: "x")
+        let verbs = verbs(store)
+        XCTAssertTrue(verbs.routeExternalDrop(providers: [provider(for: story), provider(for: picture)], position: .middle,
+                                              target: .pieceRow(chapter.id), pasteboard: board([story, picture])))
+        await settle(store) { !store.linkedResearchIds(forDocumentId: chapter.id).isEmpty }
+        XCTAssertEqual(verbs.state.pendingImport.map(\.lastPathComponent), ["tides.docx"])
+        XCTAssertNotNil(research(named: "map", in: store))
+        XCTAssertNil(research(named: "tides", in: store), "a text for the sheet is not attached too")
+    }
+
+    /// A row that takes no files, and a binder with none: the texts still go to
+    /// the sheet, and a picture alone springs back.
+    func test_aRowThatTakesNoFilesStillGivesTheSheetItsTexts() async throws {
+        let store = try await novel(notes: [])
+        store.documentStore = nil
+        let chapter = try XCTUnwrap(store.manifest.structure.first)
+        let story = try makeFile(named: "tides.txt", contents: "x"), picture = try makeFile(named: "map.png", contents: "x")
+        for (target, isEmpty) in [(TreeDropIntent.Target.pieceRow(chapter.id), false), (.pieceRow(""), true)] {
+            let verbs = verbs(store)
+            verbs.state.pendingImport = []
+            func drop(_ url: URL) -> Bool {
+                isEmpty ? verbs.routeEmptyManuscriptDrop([provider(for: url)], pasteboard: board([url]))
+                    : verbs.routeExternalDrop(providers: [provider(for: url)], position: .middle, target: target, pasteboard: board([url]))
+            }
+            XCTAssertFalse(drop(picture))
+            XCTAssertTrue(drop(story))
+            await settle(store) { !verbs.state.pendingImport.isEmpty }
+            XCTAssertEqual(verbs.state.pendingImport.map(\.lastPathComponent), ["tides.txt"])
+            XCTAssertEqual(verbs.dropAnswers(on: target, pasteboard: board([story])).look(at: nil), .beside)
+            XCTAssertEqual(verbs.dropAnswers(on: target, pasteboard: board([picture])).look(at: nil), .none)
+        }
+        XCTAssertTrue(store.manifest.research.isEmpty)
+    }
+
+    /// Research keeps today's meaning, for a document too.
+    func test_aDocumentOnResearchOrInAFoldIsAttachedAsEver() async throws {
+        let store = try await novel(notes: [])
+        let story = try makeFile(named: "tides.md", contents: "x")
+        let verbs = verbs(store)
+        XCTAssertTrue(verbs.routeExternalDrop(providers: [provider(for: story)], position: .middle, target: .sharedSection, pasteboard: board([story])))
+        await settle(store) { self.research(named: "tides", in: store) != nil }
+        XCTAssertNotNil(research(named: "tides", in: store))
+        XCTAssertEqual(verbs.state.pendingImport, [])
     }
 
     /// **The fold's external drop carries the fold's own document**, which is

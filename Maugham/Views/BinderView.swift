@@ -109,7 +109,9 @@ struct BinderView: View {
             // its head, and a centred full-height overlay's buttons sat over
             // one of them.
             .overlay(alignment: .bottom) {
-                if store.manifest.structure.isEmpty { emptyState }
+                if store.manifest.structure.isEmpty {
+                    emptyState.onDrop(of: [.fileURL], isTargeted: nil) { treeVerbs.routeEmptyManuscriptDrop($0) }
+                }
             }
             .binderTreeSections(store: store, state: treeState,
                                 subject: $subject)

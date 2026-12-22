@@ -5,6 +5,7 @@ struct WelcomeView: View {
     let recents: [URL]
     let onNewProject: () -> Void
     let onOpenProject: () -> Void
+    let onImport: () -> Void
     let onOpenRecent: (URL) -> Void
     let onForgetRecent: (URL) -> Void
 
@@ -41,6 +42,13 @@ struct WelcomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .controlSize(.large)
+
+            Button(action: onImport) {
+                Label("Import…", systemImage: "square.and.arrow.down")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .controlSize(.large)
+            .help("Bring in work from Word, Google Docs or text files.")
 
             Spacer()
         }
@@ -91,6 +99,7 @@ struct WelcomeView: View {
         ],
         onNewProject: {},
         onOpenProject: {},
+        onImport: {},
         onOpenRecent: { _ in },
         onForgetRecent: { _ in }
     )

@@ -1498,6 +1498,9 @@ final class BinderTreeSectionsState {
     /// (shell p5 Task 7): `BinderView` takes it into its own rename, as its
     /// root verbs always did.
     var pendingBinderRenameId: String?
+    /// **Documents dropped on the manuscript**, for the import sheet
+    /// (`ImportSheetModifier`, on the window, takes them).
+    var pendingImport: [URL] = []
     var showingAddLinkSheet: Bool = false
     /// Which group the Add Link sheet's result belongs in; `nil` is the shared
     /// root.

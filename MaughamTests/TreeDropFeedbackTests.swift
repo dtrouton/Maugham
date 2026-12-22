@@ -194,7 +194,7 @@ final class TreeDropFeedbackTests: XCTestCase {
                                     subject: .constant(.book))
         let files = NSPasteboard(name: NSPasteboard.Name("tree-drop-\(UUID().uuidString)"))
         files.clearContents()
-        files.writeObjects([temp.url as NSURL])
+        files.writeObjects([temp.url.appendingPathComponent("map.png") as NSURL])
         XCTAssertEqual(verbs.dropAnswers(on: .pieceRow(f.chapter), pasteboard: files).look(at: nil),
                        .into, "a novel chapter imports and links, wherever it lands")
         XCTAssertEqual(verbs.dropAnswers(on: .sharedSection, pasteboard: files).look(at: nil), .into)

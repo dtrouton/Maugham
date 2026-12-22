@@ -1,39 +1,47 @@
 # Import — area guide
 
-Outside files: dropped, read into one value, planned in rows, written as Markdown or Fountain. Mac only, so nothing here belongs in MaughamCore. Rules and reasons: `docs/superpowers/specs/2026-12-21-import-design.md`.
+Outside files: read, planned in rows on a sheet, written as Markdown or Fountain. Mac only, never MaughamCore. Reasons: `docs/superpowers/specs/2026-12-21-import-design.md`.
 
 ## Map
 
 Every file in `Maugham/Import/` appears once.
 
-- `ImportSource.swift` — files, folders and zips as a flat list of files in memory, and what was passed over with its reason.
-- `ImportedDocument.swift` — the value every reader fills in and every writer reads: paragraphs, runs, losses and the rest; `settlingBlanks`, the one rule for a possible scene break.
-- `ImportXML.swift` — an XML part as values, safe on a small stack.
-- `WordReader.swift` — a Word file to a document; its words and its comments.
-- `WordPackage.swift` — the zip's parts and what each refers to, by name only.
+- `ImportSource.swift` — files, folders and zips as a flat list in memory; what was passed over, and why.
+- `ImportedDocument.swift` — the value every reader fills in and every writer reads; losses and their sentences; `settlingBlanks`, the one rule for a possible scene break.
+- `ImportXML.swift` — an XML part as values.
+- `WordReader.swift` — a Word file to a document.
+- `WordPackage.swift` — the zip's parts, by name only.
 - `WordStyles.swift` — what styles and numbering say.
 - `WordWalk.swift` — walks the body.
 - `ImportReaders.swift` — matches a file to its reader; limits one paragraph.
-- `AttributedReader.swift` — RTF and `.doc`, the document type always named.
-- `RTFSource.swift` — a cut-off RTF closed; what the system drops, counted.
+- `AttributedReader.swift` — RTF and `.doc`.
+- `RTFSource.swift` — closes a cut-off RTF; counts what the system drops.
 - `PhraseMatcher.swift` — many phrases, one pass.
 - `CompoundFile.swift` — old Office's container; a `.doc`'s text outside its body.
-- `PlainTextReader.swift` — encodings and wrapped lines; Markdown and Fountain passed through.
-- `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes for both, and joins changes that can't be accepted apart.
+- `PlainTextReader.swift` — encodings and wrapped lines.
+- `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes.
 - `MarkdownWriter.swift` — a range of paragraphs as Markdown.
-- `MarkdownInline.swift` — one block's breaks, links, emphasis, and guards on typed text.
-- `ScriptTextWriter.swift` — the same range as a Fountain script, line by line.
-- `ImportParts.swift` — where a file splits when its reader marked nothing; chapter labels; titles.
+- `MarkdownInline.swift` — one block's marks, and guards on typed text.
+- `ScriptTextWriter.swift` — the same as a Fountain script.
+- `ImportParts.swift` — where an unmarked file splits; chapter labels; titles.
 - `ScriptShape.swift` — whether text is laid out as a script.
-- `ImportedFile.swift` — a file read, cut and written, ready for the plan. The long work, off the main actor.
+- `ImportedFile.swift` — a file read, cut and written, off the main actor.
 - `ImportTarget.swift` — an open project as the plan sees it; what a kind holds.
 - `ImportPlan.swift` — the value the sheet edits: rows, target, every choice.
-- `ImportText.swift` — a written text as words and what else it holds.
-- `ImportNotes.swift` — the notes comments and changes become; the list at the end of a research note; its limits.
+- `ImportText.swift` — a written text as words.
+- `ImportNotes.swift` — the notes comments and changes become; its limits.
 - `ImportNames.swift` — what a person a file names is called.
-- `ImportPieces.swift` — a project's pieces and every note they were given, read from history.
+- `ImportPieces.swift` — a project's pieces and every note they were given.
 - `ImportDuplicates.swift` — copies and drafts; the rule is its doc comment.
-- `ImportLanding.swift` — makes the pieces, notes, pictures and originals; the only file here that writes. What fails first and what it costs: its doc comment.
+- `ImportLanding.swift` — makes the pieces, notes, pictures and originals; the only file here that writes. What a failure costs: its doc comment.
+- `ImportDesk.swift` — the app's one sheet, the window it is on, every door to it; which dropped files are texts.
+- `ImportSheetModel.swift` — all the sheet does, with no view.
+- `ImportShown.swift` — the list and headline as finished words.
+- `ImportWords.swift` — the sentences put together from numbers.
+- `ImportSheet.swift` — draws it: place, list, one text, foot.
+- `ImportPreview.swift` — the text to be written, with the paragraph pointed at; Compare.
+- `ImportSummary.swift` — progress, and what was made.
+- `ImportSheetModifier.swift` — the sheet on each window.
 
 ## Rules
 
@@ -43,7 +51,8 @@ Every file in `Maugham/Import/` appears once.
 - **A reader records; it does not decide.** Scene breaks, part starts and titles stay as facts, so splitting loses nothing.
 - **What text would read as is asked of Maugham's own parsers, never spelled again here.** `MarkdownInline` writes, reads back, and guards what nobody marked. New grammar goes in the awkward list in `ImportMarkdownWriterTests`.
 - **The plan keeps a choice apart from a default** (`chosenForm`, `form`). Defaults are worked out again in `settle`; a choice is never overwritten.
-- **An edit writes again only the texts it changes** (`textVersion`); typing a title writes none.
+- **An edit writes again only the texts it changes** (`textVersion`); typing a title writes none. The sheet makes edits one at a time off the main actor, and typing at once (`ImportSheetModel`).
+- **One sheet for the whole app.** A new door asks `ImportDesk`. A row draws only what `ImportShown` worked out.
 - **No invisible character is ever added to a manuscript.** It can stop a PDF compile.
 - **A written paragraph is a manuscript paragraph**, exactly as `ParagraphParser` cuts the text. Notes anchor inside one.
 - **A suggestion never adds, takes out, joins or splits a paragraph**: Revert can't undo it. Such a change is a comment with its words.
@@ -51,7 +60,7 @@ Every file in `Maugham/Import/` appears once.
 
 ## Recipes
 
-- **A new loss:** a case in `ImportLoss.Kind`, added where it happens, with the words it cost when there are any.
+- **A new loss:** a case in `ImportLoss.Kind`, its weight and sentence, added where it happens with the words it cost.
 
 ## Pointers
 

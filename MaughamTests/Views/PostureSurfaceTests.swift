@@ -2154,6 +2154,11 @@ final class PostureSurfaceTests: XCTestCase {
         let said = await notices { admitted = await StartAPieceDoor.admits(store: h.store) }
         XCTAssertFalse(admitted, "the receiver refuses a post that arrives anyway")
         XCTAssertEqual(said, [StartAPieceDoor.refusal], "and says so")
+        // Disable experiment (`admits` asked by the landing): told twice.
+        admitted = true
+        let saidByImport = await notices { admitted = await ImportLanding.Doors().admits(h.store) }
+        XCTAssertFalse(admitted)
+        XCTAssertEqual(saidByImport, [], "the import sheet says it, so the window does not")
 
         try await become(.bookAuthor, h)
         XCTAssertEqual(StartAPieceDoor.drawn(store: h.store), true, "promotion: enabled again")

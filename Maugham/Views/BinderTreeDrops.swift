@@ -126,11 +126,18 @@ extension BinderTreeVerbs {
     /// TARGET: whether the providers then yield anything importable is only
     /// knowable asynchronously, and the panes this replaces answered the same
     /// way. A refusal is loud in the log and bounces the drag.
+    ///
+    /// **On a manuscript row a document is a text to import** (import plan 1):
+    /// it opens the import sheet, and the row takes what else was dropped with
+    /// it. A row that takes no files gives the sheet all of them, and
+    /// `pasteboard` is asked first, so a picture alone still springs back.
     func routeExternalDrop(
         providers: [NSItemProvider], position: DropIntent.Position,
-        target: TreeDropIntent.Target
+        target: TreeDropIntent.Target, pasteboard: NSPasteboard = NSPasteboard(name: .drag)
     ) -> Bool {
-        switch externalIntent(on: target, position: position) {
+        let intent = externalIntent(on: target, position: position)
+        if case .pieceRow = target { return routeManuscriptDrop(providers, intent, on: target, pasteboard) }
+        switch intent {
         case .refuse(let reason):
             return refuseDrop(site(of: target), payload: nil, reason: reason)
         case .importFiles(let destination):
@@ -146,6 +153,37 @@ extension BinderTreeVerbs {
             }
             return true
         }
+    }
+
+    private func routeManuscriptDrop(
+        _ providers: [NSItemProvider], _ intent: TreeDropIntent.ExternalIntent,
+        on target: TreeDropIntent.Target, _ pasteboard: NSPasteboard
+    ) -> Bool {
+        if case .refuse(let reason) = intent, !ImportDrop.hasDocuments(on: pasteboard) {
+            return refuseDrop(site(of: target), payload: nil, reason: reason)
+        }
+        perform {
+            let urls = await DropClassification.fileURLs(from: providers)
+            guard case .importFiles(let destination) = intent else {
+                state.pendingImport += urls
+                return
+            }
+            let (documents, others) = await ImportDrop.split(urls)
+            state.pendingImport += documents
+            guard !others.isEmpty else { return }
+            // As below: its fold opens on what it was given.
+            if case .sharedAndLink(let documentId) = destination {
+                state.expandedPieceFolds.insert(documentId)
+            }
+            try await importFiles(others, to: destination)
+        }
+        return true
+    }
+
+    /// A drop on a manuscript with nothing in it yet: documents only, as there
+    /// is no row to attach a file to.
+    func routeEmptyManuscriptDrop(_ providers: [NSItemProvider], pasteboard: NSPasteboard = NSPasteboard(name: .drag)) -> Bool {
+        routeExternalDrop(providers: providers, position: .middle, target: .pieceRow(""), pasteboard: pasteboard)
     }
 
     /// Imports `urls` where the classifier said, through the store verb that
@@ -203,6 +241,8 @@ extension BinderTreeVerbs {
         let types = (pasteboard.types ?? []).map(\.rawValue)
         switch ProviderDropRoute.route(typeIdentifiers: types) {
         case .external:
+            // A document becomes a piece of its own at the end, not part of the row.
+            if case .pieceRow = target, ImportDrop.hasDocuments(on: pasteboard) { return TreeDropAnswers(same: .beside) }
             return TreeDropAnswers { externalFeedback(on: target, position: $0) }
         case .refuse:
             return .none

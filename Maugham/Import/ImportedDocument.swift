@@ -266,8 +266,8 @@ struct ImportLoss: Sendable, Equatable {
         /// script, notes written as text at its end.
         case footnotes
         case images
-        /// Told as: "Maugham couldn’t check this file for footnotes, comments or
-        /// headers." An old Word file whose own tables could not be read.
+        /// An old Word file whose own tables could not be read, so nobody can
+        /// say what else it held.
         case unchecked
         /// List items below the first level, which publish as one level.
         case nestedLists
@@ -278,6 +278,73 @@ struct ImportLoss: Sendable, Equatable {
     var count: Int
     /// The words lost with it; 0 when no word was.
     var words = 0
+
+    /// How much it matters, the most first.
+    enum Weight: Int, Comparable {
+        /// Words are lost, or may be.
+        case words
+        /// Something else is left out, or changed in a way that shows.
+        case shown
+        /// A look, or how a list is numbered.
+        case quiet
+        static func < (a: Weight, b: Weight) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    var weight: Weight {
+        switch kind {
+        case .cutOff, .unchecked: return .words
+        // The writer was done with them.
+        case .resolvedComments: return .shown
+        case .textBoxes, .drawings, .headersAndFooters, .tables, .hiddenText, .comments, .changes, .symbols, .embedded,
+             .typedMarks, .links, .footnotes, .images:
+            return words > 0 ? .words : .shown
+        case .formatting, .joinedLines, .underline, .typedLists, .emphasis, .lineBreaks, .nestedLists, .listNumbers:
+            return words > 0 ? .words : .quiet
+        }
+    }
+
+    /// As the writer reads it. `inScript` where the text is written as one,
+    /// which has its footnotes at the end. Counts only what is counted alike by
+    /// every reader: a `.doc` has all its comments as one.
+    func sentence(inScript: Bool = false) -> String {
+        let lost = words == 0 ? "" : words == 1 ? " (1 word)" : " (\(words.formatted()) words)"
+        func counted(_ one: String, _ many: String) -> String { count == 1 ? "1 \(one)" : "\(count.formatted()) \(many)" }
+        switch kind {
+        case .textBoxes: return counted("text box", "text boxes") + " left out\(lost)."
+        case .drawings: return counted("drawing", "drawings") + " left out\(lost)."
+        case .headersAndFooters: return "Page headers and footers left out\(lost)."
+        case .formatting:
+            return "Some of its look is not kept, such as fonts, colours or lettered lists."
+                + (words == 0 ? "" : " Small words set above others are left out\(lost).")
+        case .resolvedComments: return counted("comment", "comments") + " marked as resolved left out\(lost)."
+        case .tables: return counted("table is", "tables are") + " made simpler. Check how " + (count == 1 ? "it reads." : "they read.")
+        case .cutOff: return "This file was cut off. Its last line may not be whole."
+        case .joinedLines: return "Lines cut at a fixed width are joined into paragraphs."
+        case .hiddenText: return "Text the file hides is left out\(lost)."
+        case .comments: return "Some comments are left out\(lost)."
+        case .changes:
+            return counted("tracked change is", "tracked changes are") + " left out. The text stays as it was before "
+                + (count == 1 ? "it" : "them") + "." + (words == 0 ? "" : " Words not added: \(words.formatted()).")
+        case .symbols: return counted("symbol", "symbols") + " could not be turned into text."
+        case .embedded: return counted("part", "parts") + " kept in another file or format left out."
+        case .underline: return "Underlined words are in italics."
+        case .typedMarks:
+            return "In \(counted("place", "places")) a small mark is added, so that what was typed is not taken for formatting. "
+                + "You can see it in the text."
+        case .typedLists: return counted("line that looks", "lines that look") + " like a list stay\(count == 1 ? "s" : "") as typed."
+        case .emphasis: return "Bold and italics that touch are made one, in \(counted("place", "places"))."
+        case .lineBreaks: return counted("line break", "line breaks") + " inside a heading, a table or a link "
+            + (count == 1 ? "is a space now." : "are spaces now.")
+        case .links: return counted("link is", "links are") + " kept as words only."
+        case .footnotes:
+            if inScript { return "Footnotes are at the end of the text." + (words == 0 ? "" : " Some are left out\(lost).") }
+            return words == 0 ? counted("footnote mark", "footnote marks") + " with no note left out." : "Some footnotes are left out\(lost)."
+        case .images: return counted("picture", "pictures") + " left out."
+        case .unchecked: return "Maugham couldn’t check this file for footnotes, comments or headers."
+        case .nestedLists: return "Lists inside lists are published as one level."
+        case .listNumbers: return "A numbered list that does not start at 1 is published from 1."
+        }
+    }
 }
 
 /// Losses by kind, in the order first met.

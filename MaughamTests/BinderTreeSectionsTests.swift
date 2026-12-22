@@ -678,7 +678,8 @@ final class BinderTreeSectionsTests: XCTestCase {
 
         XCTAssertFalse(
             verbs.routeExternalDrop(providers: [], position: .middle,
-                                    target: .pieceRow(script.id)),
+                                    target: .pieceRow(script.id),
+                                    pasteboard: NSPasteboard(name: NSPasteboard.Name("nothing-\(UUID().uuidString)"))),
             "a screenplay keeps all its research shared, so its script row has "
             + "no scope a dropped file could be asking for — and the bounce is "
             + "what tells the writer, rather than a file appearing elsewhere")

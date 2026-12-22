@@ -103,7 +103,9 @@ struct CollectionPiecesPane: View {
                          hostIsRenaming: renamingItemId != nil)
             // At the column's foot, `BinderView`'s reason (shell p1 Task 3).
             .overlay(alignment: .bottom) {
-                if store.manifest.structure.isEmpty { emptyState }
+                if store.manifest.structure.isEmpty {
+                    emptyState.onDrop(of: [.fileURL], isTargeted: nil) { treeVerbs.routeEmptyManuscriptDrop($0) }
+                }
             }
             .binderTreeSections(store: store, state: treeState,
                                 subject: $subject)
@@ -452,14 +454,19 @@ enum StartAPieceDoor {
     /// reaching the receiver is refused in words, never silently.
     @MainActor
     static func admits(store: ProjectStore) async -> Bool {
+        if await mayStart(store: store) { return true }
+        // No door behind the store: refused, with no window to tell.
+        if store.documentStore != nil { MaughamEvent.postNotice(refusal, projectURL: store.url) }
+        return false
+    }
+
+    /// The same settled answer, told to nobody: for a caller that says the
+    /// refusal itself (`ImportLanding`, whose sheet does).
+    @MainActor
+    static func mayStart(store: ProjectStore) async -> Bool {
         // No door behind the store: nothing is started (fails closed).
         guard let documentStore = store.documentStore else { return false }
-        let posture = await documentStore.settledPosture(
-            forDocId: DocumentClass.projectStreamDocId)
-        guard TreeStructureVerbs.mayStartAPiece(posture) else {
-            MaughamEvent.postNotice(refusal, projectURL: store.url)
-            return false
-        }
-        return true
+        return TreeStructureVerbs.mayStartAPiece(
+            await documentStore.settledPosture(forDocId: DocumentClass.projectStreamDocId))
     }
 }

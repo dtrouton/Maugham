@@ -172,7 +172,8 @@ struct NewProjectSheet: View {
             && parentURL != nil
     }
 
-    private static func defaultParentURL() -> URL? {
+    /// Documents: where a new project goes unless the writer says otherwise.
+    static func defaultParentURL() -> URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
     }
 

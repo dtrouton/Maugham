@@ -111,6 +111,13 @@ final class ProjectSessionRegistry {
         url.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
+    /// The projects with a window open, by title, not borrowed: what the import
+    /// sheet can send a text to.
+    var projectsInWindows: [ProjectStore] {
+        entries.values.filter { !$0.windows.isEmpty }.map(\.session.projectStore)
+            .sorted { $0.manifest.title.localizedStandardCompare($1.manifest.title) == .orderedAscending }
+    }
+
     /// The open session for `url` WITHOUT borrowing it, or nil — a figure
     /// window's lookup: it closes with its project and holds nothing open.
     func session(for url: URL) -> ProjectSession? {

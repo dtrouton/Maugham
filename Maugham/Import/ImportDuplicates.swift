@@ -68,12 +68,13 @@ struct ImportDuplicates: Sendable, Equatable {
         return pieceTitles[other]
     }
 
-    /// Keep Newest: which row of a group to keep and which to set to Leave out.
-    /// A copy is never the one kept, as another holds all it does.
-    func keepNewest(_ group: ImportPlan.Row.ID, in plan: ImportPlan) -> (keep: ImportPlan.Row.ID, leaveOut: [ImportPlan.Row.ID])? {
-        let members = plan.rows.indices.filter { answers[plan.rows[$0].id]?.group == group }
+    /// Keep Newest: which of some rows of a group to keep and which to set to
+    /// Leave out. A copy is not the one kept unless they are all copies, as
+    /// another holds all it does.
+    func keepNewest(of ids: [ImportPlan.Row.ID], in plan: ImportPlan) -> (keep: ImportPlan.Row.ID, leaveOut: [ImportPlan.Row.ID])? {
+        let members = plan.rows.indices.filter { ids.contains(plan.rows[$0].id) }
         let whole = members.filter { !leftOut.contains(plan.rows[$0].id) }
-        guard let newest = whole.min(by: { ImportComparer.ranks($0, before: $1, in: plan) }) else { return nil }
+        guard let newest = (whole.isEmpty ? members : whole).min(by: { ImportComparer.ranks($0, before: $1, in: plan) }) else { return nil }
         let keep = plan.rows[newest].id
         return (keep, members.map { plan.rows[$0].id }.filter { $0 != keep })
     }

@@ -48,6 +48,11 @@ extension Notification.Name {
     /// value) — or opens exactly one window if none is open yet. Harmless
     /// duplication at worst. OK.
     public static let maughamOpenProject = Notification.Name("maugham.openProject")
+    /// File ▸ Import… with a project window in front (import plan 1): that
+    /// window chooses files for the import sheet, with its project as where
+    /// they go. With none in front the menu asks `ImportDesk` for the welcome
+    /// window and nothing is posted. Scope: .keyWindow.
+    public static let maughamImport = Notification.Name("maugham.import")
     /// Scope: .keyWindow — ⌘R, Check Writing (`RunCommand.checkWriting`).
     /// The compiler's warm trigger: the key window asks its
     /// `CompilerOrchestrator` to check the piece its subject names. A command,

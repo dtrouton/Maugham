@@ -299,7 +299,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **The desk saves through the note door's debounce** (`scheduleNoteSave`) what reads back as typed; writes behind settle typing first. Confirm stamps the SAVED section; desk edits keep a check, restamped at flush. Photographs zoom (tripwire 25).
 - **Only checked pages are placed** (`NotebookReview.compose`): a new piece by `addPieceHolding` (censused) after `StartAPieceDoor.admits`, the cursor by `.maughamInsertCheckedPages` (`InsertMenuGate.refusal`; receipt).
 - **A drop is classified by LOOKUP, never by an id's shape**, at every target (`TreeDropIntentTests.test_theGridCanTellALookupApartFromAGuessAtTheIdsShape`, `TripwireGrepTests.test_everyDropTargetInTheTreeReachesTheClassifier`).
-- **External drops route through `TreeDropIntent.classifyExternal`** to Add File's and paste's verbs.
+- **External drops route through `TreeDropIntent.classifyExternal`** to Add File's verbs; texts dropped on the manuscript open the import sheet.
 - **A drop target's hover asks its drop's own rules at `DropIntent.Position.of`** (`dropAnswers`, `TreeCanvasRowDrop.verdict`); its dashed look is no standing mark's (`TreeDropFeedbackTests`).
 - **Every drop closure returns `Bool` to its `.dropDestination`**: `TripwireGrepTests.test_everyDropDestinationInTheResearchSurfacesDeclaresItsBool`.
 - **`TreeSectionDerivation` takes manifest values only** (`TreeSectionDerivationTests`).
@@ -418,7 +418,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - **`RulingsStratum.partition` returns plain `[Ruling]`**, so a row re-derives its index in the ORIGINAL array before `revoke(_:at:)`/`edit`.
 - **A proposal slot is read in a `.task` and on `.maughamStatementProposalsChanged`**; Adopt writes into the pane's live `Document` when one is bound.
 - **The statement host is not remounted on a scope change, so every `@State` on it outlives one**: clear per-scope state in `reconcile`/`leave()`.
-- **A picture dropped into a scope with no statement leaves the empty draft showing until the pane is next opened there**; never bind the pane to close that gap.
+- **A picture dropped into a scope with no statement leaves the empty draft showing until the pane reopens**; never bind the pane.
 - **Visual language takes pictures; intent does not** (`StatementImageIngestTests.test_intentTakesNoPicturesAtAll`). The drop target is a well BESIDE the editor, never over it.
 - **A finished ingest names its destination** (`ProjectStore.appendToStatement` on the returned `Statement`); it never reads view state.
 - **A ruling is written FIRST, then the annotation op** (`QueryRuling`, `FirstReaderRuling`, `QueueLedgerVerbs`).

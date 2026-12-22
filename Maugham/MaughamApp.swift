@@ -9,7 +9,7 @@ struct MaughamApp: App {
     @NSApplicationDelegateAdaptor(MaughamAppDelegate.self) private var appDelegate
     @State private var userPreferences = UserPreferences()
     @State private var backupCoordinator = BackupCoordinator()
-    @State private var recents = RecentsStore()
+    @State private var recents: RecentsStore
     @State private var mcpRouter: MCPRouter
     @State private var mcpRegistry: ProjectRegistry
     /// One `ProjectSession` per open project, borrowed by every window on it
@@ -18,6 +18,8 @@ struct MaughamApp: App {
     @State private var projectSessions: ProjectSessionRegistry
     @State private var mcpServer: MCPServer?
     @State private var onboarding = OnboardingModel()
+    /// The one import sheet, whichever window it is on.
+    @State private var importDesk: ImportDesk
 
     /// The socket this process binds — the variant's for a writer's launch,
     /// a per-process temp path for a test host. See `TestHost.mcpSocketPath`
@@ -33,6 +35,10 @@ struct MaughamApp: App {
         let router = MCPRouter()
         _mcpRouter = State(initialValue: router)
         _projectSessions = State(initialValue: sessions)
+        let recents = RecentsStore()
+        _recents = State(initialValue: recents)
+        let desk = ImportDesk(sessions: sessions, record: { recents.record($0) })
+        _importDesk = State(initialValue: desk)
 
         // Fail-fast guardrail: if the compile flag and bundle id drift apart
         // (e.g. CI config error), this fires immediately in Debug.
@@ -50,7 +56,7 @@ struct MaughamApp: App {
 
         // ⌘Q waits for every open project's stores to close, bounded
         // (`QuitCoordinator`, asked by the delegate before `willTerminate`).
-        MaughamAppDelegate.quit = QuitCoordinator(closers: { sessions.quitClosers() })
+        MaughamAppDelegate.quit = QuitCoordinator(closers: { desk.quitClosers { sessions.quitClosers() } })
         QuitRefusal.install(sessions: sessions, router: router)
 
         // On app termination, tell every window (the services' quit arms,
@@ -106,6 +112,7 @@ struct MaughamApp: App {
                 .environment(recents)
                 .environment(userPreferences)
                 .environment(onboarding)
+                .environment(importDesk)
                 .task {
                     // A prior quit staged an update but couldn't launch the
                     // swap helper (install location went unwritable, the swap
@@ -188,7 +195,7 @@ struct MaughamApp: App {
         .commands {
             UpdateMenuCommand()
             CommandGroup(replacing: .newItem) {
-                FileMenuItems(recents: recents)
+                FileMenuItems(recents: recents, importDesk: importDesk)
             }
             // Augment the existing View menu (which AppKit auto-creates when
             // NavigationSplitView is in use) rather than creating a second one
@@ -237,6 +244,7 @@ struct MaughamApp: App {
                     .environment(backupCoordinator)
                     .environment(recents)
                     .environment(projectSessions)
+                    .environment(importDesk)
             } else {
                 Text("No project URL").foregroundStyle(.secondary)
             }
@@ -666,6 +674,7 @@ enum BinderItemRequest: String {
 /// things; editions; backup and statistics; housekeeping.
 private struct FileMenuItems: View {
     @Bindable var recents: RecentsStore
+    let importDesk: ImportDesk
     @FocusedValue(\.projectURL) private var projectURL
     @FocusedValue(\.windowChrome) private var chrome
     @FocusedValue(\.mayStartAPiece) private var mayStartAPiece
@@ -689,6 +698,10 @@ private struct FileMenuItems: View {
         .keyboardShortcut("o", modifiers: .command)
         Menu("Open Recent") {
             OpenRecentSubmenu(recents: recents)
+        }
+        // Always enabled: with no project in front the welcome window has it.
+        Button("Import…") {
+            importDesk.pressed(projectInFront: projectURL != nil, .using(openWindow))
         }
         Divider()
         Button("Save") {
@@ -1341,6 +1354,7 @@ private struct WelcomeHost: View {
     @Environment(RecentsStore.self) private var recents
     @Environment(UserPreferences.self) private var prefs
     @Environment(OnboardingModel.self) private var onboarding
+    @Environment(ImportDesk.self) private var importDesk
     @State private var showingNewProject = false
     @State private var showingWelcome = false
     @State private var pendingSampleError: String?
@@ -1350,12 +1364,17 @@ private struct WelcomeHost: View {
             recents: recents.recents,
             onNewProject: { showingNewProject = true },
             onOpenProject: openViaPanel,
+            onImport: { importDesk.chooseOnWelcome(.using(openWindow)) },
             onOpenRecent: open,
             onForgetRecent: { recents.remove($0) }
         )
         .sheet(isPresented: $showingNewProject) {
             NewProjectSheet(onCreated: open)
         }
+        .modifier(ImportOnWelcomeModifier(desk: importDesk) {
+            showingNewProject = false
+            showingWelcome = false
+        })
         .sheet(isPresented: $showingWelcome) {
             WelcomeCarousel(
                 onSampleNovel:      { completeWelcome(); openSample(.novel) },

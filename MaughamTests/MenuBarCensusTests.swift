@@ -404,6 +404,7 @@ final class MenuBarCensusTests: XCTestCase {
         let unasked: [String: String] = [
             "New Project…": "opens with or without a project",
             "Open Project…": "opens with or without a project",
+            "Import…": "makes a new project where none is in front, on the welcome window (import p1)",
             "Dump Coordinator Leak Probe (dev)": "a dev build's instrument, about every window",
             // Help's two sheets: with no project window each opens its own
             // window (`HelpSheetRoute`, shell closing A5).

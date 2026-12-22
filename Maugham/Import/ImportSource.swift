@@ -40,6 +40,7 @@ struct ImportPassedOver: Sendable, Equatable {
 /// What the writer dropped, as a flat list of files (in memory) and a list of
 /// what was passed over. Folders are walked and zips listed; clutter and
 /// symlinks are skipped without a word. Synchronous: call it off the main actor.
+/// A cancelled task stops between two files, with what was found so far.
 enum ImportSource {
 
     struct Expansion: Sendable, Equatable {
@@ -68,6 +69,8 @@ enum ImportSource {
     /// Folders that are one document, or one app's own store: never walked.
     private static let packageExtensions: Set<String> = ["pages", "rtfd", "scriv", "app", "bundle"]
 
+    static func isPackage(_ name: String) -> Bool { packageExtensions.contains(pathExtension(name)) }
+
     private static func isClutter(_ name: String) -> Bool {
         DotfileScan.isDotfile(URL(fileURLWithPath: name)) || name == "__MACOSX" || name.hasPrefix("~$")
     }
@@ -85,6 +88,7 @@ enum ImportSource {
         }
 
         mutating func visit(_ url: URL, topLevel: URL) {
+            if Task.isCancelled { return }
             let name = url.lastPathComponent
             if ImportSource.isClutter(name) { return }
             let keys: Set<URLResourceKey> = [
@@ -160,6 +164,7 @@ enum ImportSource {
             }
             var said: Set<[String]> = []
             for entry in entries {
+                if Task.isCancelled { return }
                 let parts = entry.path.split(separator: "/").map(String.init)
                 let name = parts.last ?? entry.path
                 // Before the clutter rule, which would swallow a `..` as a dotfile.

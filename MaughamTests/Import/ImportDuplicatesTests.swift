@@ -183,8 +183,7 @@ final class ImportDuplicatesTests: XCTestCase {
         let plan = plan([try text("a.txt", story(11), at: 1), try text("b.txt", changed.joined(separator: " "), at: 2),
                          try text("c.txt", story(11), at: 0)])
         let found = try compare(plan)
-        let group = try XCTUnwrap(found[plan.rows[0].id].group)
-        let choice = try XCTUnwrap(found.keepNewest(group, in: plan))
+        let choice = try XCTUnwrap(found.keepNewest(of: plan.rows.map(\.id), in: plan))
         XCTAssertEqual(choice.keep, plan.rows[1].id)
         XCTAssertEqual(Set(choice.leaveOut), [plan.rows[0].id, plan.rows[2].id])
     }

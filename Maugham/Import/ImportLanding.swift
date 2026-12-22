@@ -72,13 +72,13 @@ enum ImportLanding {
         /// Rows gone through, of `total`.
         let done: Int
         let total: Int
-        /// The one being made; nil at the end.
+        /// The one being made; nil while the original files are kept, and at the end.
         let title: String?
     }
 
     /// What a test puts its own in place of.
     struct Doors {
-        var admits: @MainActor (ProjectStore) async -> Bool = { await StartAPieceDoor.admits(store: $0) }
+        var admits: @MainActor (ProjectStore) async -> Bool = { await StartAPieceDoor.mayStart(store: $0) }
         var trash: @MainActor (URL) async throws -> Void = { _ = try await NSWorkspace.shared.recycle([$0]) }
         /// The name the writer signs notes with.
         var ownName: @MainActor () -> String = { UserPreferences().collaboratorDisplayName }
@@ -91,9 +91,7 @@ enum ImportLanding {
     /// originals go into the group they were in.
     ///
     /// Cancelling, or Maugham quitting, stops between two rows, never inside
-    /// one. The caller shows
-    /// `StartAPieceDoor`'s refusal from the report; the door posts it to the
-    /// project's own window too.
+    /// one. A refusal is only in the report: the caller shows it.
     static func land(
         _ plan: ImportPlan, newProjectIn folder: URL, sessions: ProjectSessionRegistry, after earlier: Report? = nil,
         doors: Doors = Doors(), now: Date = Date(), progress: @escaping @MainActor (Progress) -> Void = { _ in }
@@ -177,6 +175,7 @@ private final class Landing {
     private var report: Report
     private var going: [Row] = []
     private var gone = 0
+    private var told: ImportLanding.Progress?
     /// By `ImportProject.id`, asked once each.
     private var names: [String: ImportNames] = [:]
 
@@ -242,8 +241,14 @@ private final class Landing {
             await keepOriginals(in: lease.session)
             await sessions.release(lease)
         }
-        progress(.init(done: gone, total: going.count, title: nil))
+        tell(nil)
         return report
+    }
+
+    private func tell(_ title: String?) {
+        let step = ImportLanding.Progress(done: gone, total: going.count, title: title)
+        if step != told { progress(step) }
+        told = step
     }
 
     private func refused(_ reason: String) -> Report {
@@ -295,8 +300,10 @@ private final class Landing {
         do {
             let session = try await borrow(url)
             lease = session
-            // Its first piece is in the file already, so it is opened first.
-            for row in (first.map { [$0] } ?? []) + rows.filter({ $0.id != first?.id }) where failure == nil && !isCancelled() {
+            // Its first piece is in the file already, so it is opened first. One
+            // is always landed, so cancelling never leaves a project with none.
+            let inOrder = (first.map { [$0] } ?? []) + rows.filter { $0.id != first?.id }
+            for (n, row) in inOrder.enumerated() where failure == nil && (n == 0 || !isCancelled()) {
                 let made = row.id == first?.id ? ProjectStore.collectDocuments(in: session.session.projectStore.manifest.structure).first : nil
                 if let reason = await land(row, in: session.session, as: made) { failure = "“\(row.title)”: \(reason)" }
             }
@@ -344,7 +351,7 @@ private final class Landing {
     /// Makes a row's piece or note, and answers why it could not be. `made` is
     /// the piece a new project was made with.
     private func land(_ row: Row, in session: ProjectSession, as made: StructureItem?) async -> String? {
-        progress(.init(done: gone, total: going.count, title: row.title))
+        tell(row.title)
         await Task.yield()
         defer { gone += 1 }
         do {
@@ -514,6 +521,7 @@ private final class Landing {
             if case .made(let id) = said.outcome { pieces[row.file, default: []].append(id) }
         }
         guard !pieces.isEmpty else { return }
+        tell(nil)
         var kept = report.originals[project] ?? .init()
         kept.problems = []
         for file in pieces.keys.sorted() {
