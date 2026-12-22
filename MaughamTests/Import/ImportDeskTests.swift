@@ -309,9 +309,12 @@ final class ImportDeskTests: XCTestCase {
         _ = try make("Stories v1.2/Early/net.docx")
         _ = try make("Pictures/.old/net.docx")
         _ = try make("Pictures/net.png")
-        let folders = [root.appendingPathComponent("Stories v1.2"), root.appendingPathComponent("Pictures")]
+        // A title may open with dots, as the sheet has it.
+        _ = try make("Late/...And Then.txt")
+        _ = try make("Later/...Dusk/net.docx")
+        let folders = ["Stories v1.2", "Late", "Later", "Pictures"].map { root.appendingPathComponent($0) }
         let (texts, rest) = await ImportDrop.split(documents + others + folders)
-        XCTAssertEqual(texts, documents + [folders[0]])
-        XCTAssertEqual(rest, others + [folders[1]])
+        XCTAssertEqual(texts.map(\.lastPathComponent), (documents + folders.prefix(3)).map(\.lastPathComponent))
+        XCTAssertEqual(rest, others + [folders[3]])
     }
 }

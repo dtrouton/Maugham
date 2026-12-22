@@ -76,13 +76,13 @@ enum ImportSource {
 
     /// What a system leaves beside real files, and what it hides: never a
     /// document, whose name may begin with dots ("...And Then.txt").
-    private static func isClutter(_ name: String) -> Bool {
+    static func isClutter(_ name: String) -> Bool {
         if name == "__MACOSX" || name == ".DS_Store" || name.hasPrefix("~$") || name.hasPrefix("._") { return true }
         return DotfileScan.isDotfile(URL(fileURLWithPath: name)) && !isDocumentExtension(pathExtension(name))
     }
 
     /// A folder hidden by one dot. More than one opens a title.
-    private static func isHiddenFolder(_ name: String) -> Bool {
+    static func isHiddenFolder(_ name: String) -> Bool {
         DotfileScan.isDotfile(URL(fileURLWithPath: name)) && !name.hasPrefix("..")
     }
 

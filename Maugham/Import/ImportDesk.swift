@@ -325,13 +325,15 @@ enum ImportDrop {
         else { return false }
         var seen = 0
         for case let file as URL in inside {
-            if DotfileScan.isDotfile(file) { inside.skipDescendants(); continue }
+            let name = file.lastPathComponent, ext = ImportSource.pathExtension(name)
+            let isFolder = (try? file.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            // As the sheet has it: a title may open with dots.
+            if isFolder ? ImportSource.isHiddenFolder(name) : ImportSource.isClutter(name) { inside.skipDescendants(); continue }
             seen += 1
             // Too many to go through here: the sheet does.
             if seen > 5_000 { return false }
-            let ext = ImportSource.pathExtension(file.lastPathComponent)
             if ImportSource.isDocumentExtension(ext) || ext == "gdoc" { return false }
-            if ext.isEmpty, (try? file.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true { return false }
+            if ext.isEmpty, !isFolder { return false }
         }
         return true
     }
