@@ -7,7 +7,7 @@ PDF (through bundled tectonic), EPUB and Word publishing: the publish config and
 Every source file in `Maugham/Publish/` appears once, by family.
 
 ### The flow: source → AST → body
-- `ProjectStoreASTSource.swift` — the book as a publish began, off the main actor: pieces in binder order, each read once, a language's translation substituted. Tripwire 20.
+- `ProjectStoreASTSource.swift` — the book as a publish began, off the main actor: pieces in binder order, each read once, translated. Tripwire 20.
 - `ProjectAST.swift` — the target-agnostic model of a compilable project (pieces, prose and Fountain nodes, inlines).
 - `ProjectASTBuilder.swift` — pieces → `ProjectAST`; maps `MarkdownBlock`s to AST nodes.
 - `PublishContext.swift` — what a source knows beyond its text (citations, profile, switches, project URL, piece paths); every filtering wrapper forwards it; the edition's filter (`IncludeFilteredASTSource`) is its own `resolutionScope`, a preview or sample narrowing (`FilteredASTSource`) answers its edition's and `isWholeBook` false, so a compile of the edition resolves the AST it built.
