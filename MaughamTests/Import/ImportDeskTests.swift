@@ -290,7 +290,7 @@ final class ImportDeskTests: XCTestCase {
     func test_thePanelLetsEverythingBeChosen() {
         let panel = ImportPanelConfiguration.forImport
         XCTAssertTrue(panel.canChooseFiles && panel.canChooseDirectories && panel.allowsMultipleSelection)
-        XCTAssertEqual(panel.allowedContentTypes, [], ".fdr and .fdx are choosable, to be told why they can't be read")
+        XCTAssertEqual(panel.allowedContentTypes, [], "any file is choosable, to be told why it can't be read")
     }
 
     func test_whichDroppedFilesAreTexts() async throws {
@@ -302,7 +302,7 @@ final class ImportDeskTests: XCTestCase {
             try Data("x".utf8).write(to: url)
             return url
         }
-        let documents = try ["a.docx", "a.doc", "a.rtf", "a.txt", "a.md", "a.fountain", "a.pages", "a.fdr", "a.fdx", "a.gdoc", "a.zip", "Old story"].map(make)
+        let documents = try ["a.docx", "a.doc", "a.rtf", "a.txt", "a.md", "a.fountain", "a.pages", "a.fdr", "a.fdx", "a.fdxt", "a.gdoc", "a.zip", "Old story"].map(make)
         let others = try ["a.png", "a.jpg", "a.pdf", "a.csv", "a.mp3", "a.bin"].map(make)
         // What the Finder leaves in every folder, before the rest and hidden.
         _ = try make("Stories v1.2/.DS_Store")

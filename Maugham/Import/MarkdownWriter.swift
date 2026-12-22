@@ -146,6 +146,7 @@ enum MarkdownWriter {
                     [self.note(note, accepting: accepting, losses: &losses)]
                 }
             }
+            if document.paragraphs[range].contains(where: { $0.scriptLine != nil }) { placer.out.losses.add(.scriptAsProse) }
             return placer.finished()
         }
 

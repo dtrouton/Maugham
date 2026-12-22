@@ -361,9 +361,11 @@ extension ImportedDocument {
     func title(of range: Range<Int>, fileName: String) -> FoundTitle? {
         guard let n = range.first(where: { paragraphs[$0].role != .possibleSceneBreak }) else { return nil }
         let paragraph = paragraphs[n]
-        if manuscriptFormat?.isScreenplay == true {
+        let isScript = manuscriptFormat?.isScreenplay == true
+        if isScript || (n == 0 && paragraph.role == .body && paragraphs[range].contains { $0.scriptLine != nil }) {
             guard n == 0, let page = FountainTokenizer().parse(paragraph.plainText).titlePage,
                   let field = page.first(where: { $0.key == "Title" }) else { return nil }
+            guard isScript else { return Self.found(field.value, at: nil) }
             // Fountain underlines with what is a plain character elsewhere.
             return Self.found(Self.unmarked(field.value).trimmingCharacters(in: .init(charactersIn: "_ ")), at: nil)
         }

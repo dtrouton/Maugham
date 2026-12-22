@@ -666,6 +666,35 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(links, [[kept[0].id], [kept[1].id], [kept[1].id], [kept[2].id]])
     }
 
+    /// One script makes a Screenplay, whose scenes are there when it is opened again.
+    func test_aFinalDraftScriptBecomesAScreenplay() async throws {
+        var old = FinalDraftFixture(
+            .init(.scene, "INT. BOATHOUSE - DAY"), .init(.character, "MARA"), .init(.dialogue, "It’s late."), .init(.scene, "THE FAR PIER"), .init(.action, "Rain."))
+        old.titlePage = "The Long Net\rby\rAda Quill"
+        typealias X = FinalDraftXMLFixture
+        let xml = X(X.line("Scene Heading", "INT. BOATHOUSE - DAY") + X.line("Character", "MARA") + X.line("Dialogue", "It’s late.")
+            + X.line("Scene Heading", "THE FAR PIER") + X.line("Action", "Rain."), titlePage: X.centred("The Long Net") + X.centred("by") + X.centred("Ada Quill"))
+        for (name, data) in [("old.fdr", old.data()), ("new.fdx", xml.data)] {
+            var plan = ImportPlan()
+            plan.add(try ImportedFile(reading: ImportFile(name: name, modified: nil, data: data, topLevel: URL(fileURLWithPath: "/x/\(name)"))))
+            XCTAssertEqual(plan.kind, .kind(.screenplay))
+            XCTAssertEqual(plan.name, "The Long Net")
+            plan.setName("Net \(name)")
+            let report = await land(plan)
+            let url = try XCTUnwrap(report.newProject, "\(report.rows.map(\.outcome))")
+            let store = try await ProjectStore.load(from: url)
+            XCTAssertEqual(store.manifest.type, .screenplay)
+            let piece = try XCTUnwrap(pieces(url).first)
+            XCTAssertEqual((try XCTUnwrap(piece.path) as NSString).pathExtension, DocumentFormat.fountain.fileExtension)
+            XCTAssertEqual(try derived(piece, url), "Title: The Long Net\nCredit: by\nAuthor: Ada Quill\n\nINT. BOATHOUSE - DAY\n\nMARA\nIt’s late.\n\n.THE FAR PIER\n\nRain.")
+            XCTAssertEqual(ScreenplayScriptSource.derive(store: store)?.lines.filter { $0.element == .sceneHeading }.map(\.content),
+                           ["INT. BOATHOUSE - DAY", "THE FAR PIER"])
+            let kept = try XCTUnwrap(store.manifest.research.first?.children?.first?.path)
+            XCTAssertEqual((kept as NSString).pathExtension, (name as NSString).pathExtension)
+            XCTAssertEqual(try Data(contentsOf: url.appendingPathComponent(kept)), data)
+        }
+    }
+
     /// So that Maugham dying costs the one piece it was at, and no other's.
     func test_eachFileIsKeptRightAfterItsPiece() async throws {
         let project = try await made(.kind(.collection))

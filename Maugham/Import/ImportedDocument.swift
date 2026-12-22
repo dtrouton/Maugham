@@ -309,6 +309,9 @@ struct ImportLoss: Sendable, Equatable {
         case shots
         /// Scene numbers Fountain cannot hold; all of them, in prose.
         case sceneNumbers
+        // Found by `MarkdownWriter`, over the same.
+        /// A script written as prose, which has no lines but paragraphs.
+        case scriptAsProse
         // Found by `FinalDraftXML`.
         /// Scenes taken out of the script and kept beside it.
         case omittedScenes
@@ -341,7 +344,7 @@ struct ImportLoss: Sendable, Equatable {
         // The writer was done with them.
         case .resolvedComments: return .shown
         case .textBoxes, .drawings, .headersAndFooters, .tables, .hiddenText, .comments, .changes, .symbols, .embedded,
-             .typedMarks, .links, .footnotes, .images, .lineTypes, .shots, .sceneNumbers,
+             .typedMarks, .links, .footnotes, .images, .lineTypes, .shots, .sceneNumbers, .scriptAsProse,
              .omittedScenes, .alternates, .planning:
             return words > 0 ? .words : .shown
         case .formatting, .joinedLines, .underline, .typedLists, .emphasis, .lineBreaks, .nestedLists, .listNumbers, .production:
@@ -397,6 +400,7 @@ struct ImportLoss: Sendable, Equatable {
                 + (count == 1 ? "it reads." : "they read.")
         case .shots: return counted("shot is a scene heading", "shots are scene headings") + " now."
         case .sceneNumbers: return counted("scene number", "scene numbers") + " left out."
+        case .scriptAsProse: return "This script is written as prose. Each line is a paragraph of its own, with names in capitals."
         case .omittedScenes: return counted("omitted scene", "omitted scenes") + " left out\(lost)."
         case .alternates: return counted("alternate line", "alternate lines") + " left out\(lost)."
         case .planning: return "Notes for planning are left out, such as scene summaries and beats\(lost)."
@@ -431,7 +435,7 @@ struct ImportLosses: Sendable, Equatable {
 /// Why a file has no document, in words the writer reads.
 enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
     case notWord, damaged, passwordProtected, tooLarge, tooDeep
-    case notText, pagesDocument, finalDraft, notFinalDraft, oldFinalDraft
+    case notText, pagesDocument, notFinalDraft, oldFinalDraft
 
     var message: String {
         switch self {
@@ -444,7 +448,6 @@ enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
         case .notText: return "Maugham can’t read this: it is neither text nor a document it knows."
         case .pagesDocument: return "Maugham can’t read Pages files. In Pages, choose File ▸ Export To ▸ Word, and import that."
         case .oldFinalDraft: return "Maugham can’t read this Final Draft file. Open it in Final Draft, save it as .fdx, and import that."
-        case .finalDraft: return "Maugham does not read Final Draft files yet."
         }
     }
 }

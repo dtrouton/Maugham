@@ -39,10 +39,30 @@ final class ImportReadersTests: XCTestCase {
         XCTAssertTrue(ImportRefusal.pagesDocument.message.contains("Export To ▸ Word"))
     }
 
-    func test_finalDraftIsNotReadYet() {
-        XCTAssertEqual(refusal("s.fdr", Data([3, 0, 0])), .finalDraft)
-        XCTAssertEqual(refusal("s.fdx", Data("<?xml version=\"1.0\"?><FinalDraft/>".utf8)), .finalDraft)
-        XCTAssertEqual(refusal("s", Data("<?xml version=\"1.0\"?>\n<FinalDraft Version=\"1\"/>".utf8)), .finalDraft)
+    func test_finalDraftIsReadByItsContentWhateverItsName() throws {
+        var older = FinalDraftFixture(.init(.scene, "INT. PIER"), .init(.dialogue, "Rain."))
+        let old = older.data()
+        older.layout = .single
+        let xml = FinalDraftXMLFixture(FinalDraftXMLFixture.line("Scene Heading", "INT. PIER") + FinalDraftXMLFixture.line("Dialogue", "Rain."))
+        let bare = String(xml.text.drop { $0 != "\n" })
+        XCTAssertTrue(bare.hasPrefix("\n<FinalDraft"), "premise: no declaration")
+        for data in [old, older.data(), xml.data, Data("\u{FEFF}\(xml.text)".utf8), Data(bare.utf8)] {
+            for name in ["s.fdr", "s.fdx", "s.fdxt", "s.FDR", "s", "s.txt", "s.docx", "s.doc", "s.rtf", "s.md"] {
+                XCTAssertEqual(try ImportReaders.read(Self.file(name, data)).paragraphs.map(\.scriptLine), [.sceneHeading(number: nil), .dialogue], name)
+            }
+        }
+        // And what only has its name is read by its bytes too.
+        XCTAssertEqual(try words("s.fdr", Data(rtf.utf8)), ["Plain words"])
+    }
+
+    func test_whatOnlySaysItIsFinalDraftIsToldWhy() throws {
+        XCTAssertEqual(refusal("s.fdr", Data([3, 0, 0])), .oldFinalDraft)
+        XCTAssertEqual(refusal("s.fdr", Data("INT. PIER".utf8)), .oldFinalDraft)
+        XCTAssertEqual(refusal("s.fdx", Data("INT. PIER".utf8)), .damaged)
+        XCTAssertEqual(refusal("s.fdxt", Data("<?xml version=\"1.0\"?><opml/>".utf8)), .notFinalDraft)
+        XCTAssertEqual(refusal("s", Data("<?xml version=\"1.0\"?><FinalDraft/>".utf8)), .damaged)
+        // Text about one is text.
+        XCTAssertEqual(try words("s.txt", Data("It starts with <?xml?> and then <FinalDraft>.".utf8)), ["It starts with <?xml?> and then <FinalDraft>."])
     }
 
     func test_bytesThatAreNoDocumentAndNoTextAreRefused() {

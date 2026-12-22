@@ -1,4 +1,5 @@
 import XCTest
+@testable import MaughamCore
 @testable import Maugham
 
 /// The readers over a folder of real files, run by hand. Skips when no folder
@@ -17,17 +18,23 @@ import XCTest
 ///
 /// **Words are counted from the raw file, by code here and not by the readers:**
 /// a Word file's XML through `/usr/bin/unzip` and this file's own parser
-/// delegate; an old Word file's own piece table; RTF by a small tokenizer; a
-/// text file decoded and split. A word is a run between spaces that has a letter
+/// delegate; an old Word file's own piece table; an old Final Draft file's own
+/// text blocks; RTF by a small tokenizer; a text file decoded and split. A word is a run between spaces that has a letter
 /// or a digit, compared by its letters and digits alone, so marks added by a
 /// writer are not words. Every word of the file must be in a written text or a
 /// title, or be one of the words a loss says it cost, and no word may be in the
 /// output that is not in the file.
 ///
-/// Two things are accounted for, not tolerated. A Word list's numbers are not in
+/// An old Final Draft file's lines are also held to the types its own style runs
+/// give them, as read and as Fountain reads what is written. Nothing here counts an
+/// `.fdx`; `FinalDraftXMLTests` does, over files it builds.
+///
+/// Four things are accounted for, not tolerated. A Word list's numbers are not in
 /// its text, so the writers add them: all-digit words beyond the file's are
 /// allowed up to the count of its numbered or bulleted paragraphs. And a file
-/// cut off and padded ends in one byte repeated, which is filler and no word.
+/// cut off and padded ends in one byte repeated, which is filler and no word. And
+/// what a Final Draft title page says before anybody fills it in may go untold,
+/// and one that is filled in gains Fountain's names for its fields.
 final class ImportCorpusTests: XCTestCase {
 
     private static let variable = "MAUGHAM_IMPORT_CORPUS"
@@ -72,6 +79,8 @@ final class ImportCorpusTests: XCTestCase {
                 continue
             }
             let wordsIn = Self.words(raw)
+            let old = OldFinalDraft(file.data)
+            if let old { try report.append("\(n) \(format): " + Self.lineTypes(of: read, against: old, n)) }
             var line = "\(n) \(format): in \(wordsIn.count)"
             for form in [ImportPlan.Form.prose, .script] {
                 var out: [String] = []
@@ -84,17 +93,22 @@ final class ImportCorpusTests: XCTestCase {
                     if piece.title != nil { out += Self.words(read.piece(part.paragraphs).title ?? "") }
                     told += written.losses.all.reduce(0) { $0 + $1.words }
                 }
-                let missing = Self.count(of: wordsIn, notIn: out)
+                var missing = Self.count(of: wordsIn, notIn: out)
+                let formWords = old.map { _ in missing - Self.extras(of: Self.extras(of: wordsIn, beyond: out), beyond: OldFinalDraft.form).count } ?? 0
+                let unfilled = min(formWords, max(missing - told, 0))
+                missing -= unfilled
+                // The title page's lines are given Fountain's names for them.
+                let fields = old == nil ? 0 : FountainTokenizer().parse(read.write(.init(paragraphs: 0..<1, form: .script)).text).titlePage?.count ?? 0
                 let added = Self.extras(of: out, beyond: wordsIn)
                 let numbers = min(added.filter { $0.allSatisfy(\.isNumber) }.count, listItems)
-                let extra = added.count - numbers
-                line += ", \(form == .prose ? "prose" : "script") out \(out.count) told \(told) missing \(missing) extra \(extra) list numbers \(numbers)"
-                XCTAssertEqual(wordsIn.count, out.count - numbers + told, "file \(n), form \(form): words in is not words out and told")
+                let extra = added.count - numbers - fields
+                line += ", \(form == .prose ? "prose" : "script") out \(out.count) told \(told) missing \(missing) extra \(extra) list numbers \(numbers) unfilled \(unfilled)"
+                XCTAssertEqual(wordsIn.count, out.count - numbers - fields + told + unfilled, "file \(n), form \(form): words in is not words out and told")
                 XCTAssertEqual(missing, told, "file \(n), form \(form): words missing that were not told")
                 XCTAssertEqual(extra, 0, "file \(n), form \(form): words in the output that the file does not have")
                 if form == .prose {
                     total.in += wordsIn.count
-                    total.out += out.count - numbers
+                    total.out += out.count - numbers - fields
                     total.told += told
                     total.counted += 1
                 }
@@ -104,12 +118,69 @@ final class ImportCorpusTests: XCTestCase {
 
         var comparer = ImportComparer()
         let duplicates = try XCTUnwrap(comparer.compare(plan, pieces: [:]))
-        var groups: [ImportPlan.Row.ID: Int] = [:]
-        for row in plan.rows { if let group = duplicates[row.id].group { groups[group, default: 0] += 1 } }
-        report.append("rows \(plan.rows.count), groups by size \(groups.values.sorted(by: >)), left out \(duplicates.leftOut.count)")
+        var groups: [ImportPlan.Row.ID: [String]] = [:]
+        for row in plan.rows { if let group = duplicates[row.id].group { groups[group, default: []].append(Self.format(plan.files[row.file].source)) } }
+        report.append("rows \(plan.rows.count), groups \(groups.values.map { $0.joined(separator: " ") }.sorted()), left out \(duplicates.leftOut.count)")
+        var alike = (copies: 0, sameWords: 0, drafts: 0)
+        for row in plan.rows {
+            switch duplicates[row.id].relation {
+            case .copy: alike.copies += 1
+            case .sameWords: alike.sameWords += 1
+            case .draft: alike.drafts += 1
+            case .original, nil: break
+            }
+        }
+        report.append("copies \(alike.copies), same words \(alike.sameWords), drafts \(alike.drafts)")
         report.append("total: counted \(total.counted), refused \(total.refused), words in \(total.in), "
             + "out \(total.out), told \(total.told), " + String(format: "slowest read %.3fs", slowest))
 
+        keep(report)
+    }
+
+    /// Every Final Draft script of the folder, by itself in a new project: written,
+    /// closed, opened again, and its scenes counted there.
+    @MainActor
+    func test_everyFinalDraftScriptOfTheCorpusLands() async throws {
+        let named = ProcessInfo.processInfo.environment[Self.variable] ?? ""
+        try XCTSkipIf(named.isEmpty, "Set TEST_RUNNER_\(Self.variable) to a folder of files to run this.")
+        let files = ImportSource.expand(named.split(separator: ":").map { URL(fileURLWithPath: String($0)) }).files
+            .filter { ["fdr", "fdx", "fdxt"].contains(ImportSource.pathExtension($0.name)) }
+        let root = TestTemp.root.appendingPathComponent("corpus-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        Document.localIdentitiesForTesting = LocalIdentities.softwareForTesting()
+        Document.deviceStateForTesting = OpLogDeviceState(fileURL: root.appendingPathComponent("op-log-state.json"))
+        defer {
+            Document.localIdentitiesForTesting = nil
+            Document.deviceStateForTesting = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        var report = ["scripts \(files.count)"]
+        for (n, file) in files.enumerated() {
+            guard let read = try? ImportedFile(reading: file) else { report.append("\(n): refused"); continue }
+            var plan = ImportPlan()
+            plan.add(read)
+            XCTAssertTrue(plan.kind == .kind(.screenplay), "script \(n): not a Screenplay")
+            plan.setName("Script \(n)")
+            let landed = await ImportLanding.land(plan, newProjectIn: root, sessions: ProjectSessionRegistry(), after: nil, now: Date()) { _ in }
+            guard let url = landed.newProject else { XCTFail("script \(n): did not land"); continue }
+            let store = try await ProjectStore.load(from: url)
+            let script = ScreenplayScriptSource.derive(store: store)
+            let shown = script?.lines.filter { $0.element == .sceneHeading }.count ?? 0
+            func count(_ isOne: (ScriptLine) -> Bool) -> Int {
+                read.document.paragraphs.filter { !$0.isBlank && $0.scriptLine.map(isOne) == true }.count
+            }
+            let scenes = count { if case .sceneHeading = $0 { true } else { false } }, shots = count { $0 == .shot }
+            XCTAssertEqual(shown, scenes + shots, "script \(n): scenes listed")
+            let kept = store.manifest.research.first?.children?.first?.path.flatMap { try? Data(contentsOf: url.appendingPathComponent($0)) }
+            XCTAssertTrue(kept == file.data, "script \(n): the original is not as it was")
+            let text = try? store.derivedCache.displayText(forDocId: XCTUnwrap(TreeWalk.leaves(in: store.manifest.structure).first).id, in: url)
+            XCTAssertTrue(text == plan.rows[0].written.text, "script \(n): not kept as written")
+            report.append("\(n): scenes \(scenes), shots \(shots), listed \(shown)")
+        }
+        keep(report)
+    }
+
+    private func keep(_ report: [String]) {
         let text = report.joined(separator: "\n")
         print(text)
         let attachment = XCTAttachment(string: text)
@@ -119,9 +190,32 @@ final class ImportCorpusTests: XCTestCase {
 
     // MARK: - Counting
 
+    /// How many paragraphs are not what the file's own table says, as read and as
+    /// Fountain reads them once written.
+    private static func lineTypes(of file: ImportedFile, against old: OldFinalDraft, _ n: Int) throws -> String {
+        let own = file.document.paragraphs.filter { $0.scriptLine != nil }
+        XCTAssertLessThanOrEqual(own.count, old.types.count, "file \(n): more lines than it has")
+        let others = zip(own, old.types).filter { !OldFinalDraft.name($0.scriptLine).contains($1) }.count
+        XCTAssertEqual(others, 0, "file \(n): lines of another type than the file gives them")
+        // Blank ones at the end are no lines.
+        XCTAssertLessThan(old.types.count - own.count, 10, "file \(n): lines left at its end")
+
+        let written = file.write(ImportedFile.Piece(paragraphs: file.document.paragraphs.indices, form: .script))
+        var elements: [ScreenplayElement: Int] = [:]
+        for line in FountainTokenizer().parse(written.text).lines where !line.content.isEmpty { elements[line.element, default: 0] += 1 }
+        func typed(_ types: Int...) -> Int { zip(own, old.types).filter { !$0.isBlank && types.contains($1) }.count }
+        let told = written.losses.count(.lineTypes)
+        var astray = 0
+        for (element, types) in [(ScreenplayElement.sceneHeading, [2, 8]), (.character, [4]), (.parenthetical, [5]), (.transition, [7])] {
+            astray += abs(elements[element, default: 0] - types.reduce(0) { $0 + typed($1) })
+        }
+        XCTAssertLessThanOrEqual(astray, 2 * told, "file \(n): lines Fountain reads as another type, untold")
+        return "paragraphs \(old.types.count), read \(own.count), of another type \(others); in Fountain \(astray) astray, told \(told)"
+    }
+
     private static func format(_ file: ImportFile) -> String {
         let ext = ImportSource.pathExtension(file.name)
-        return ["docx", "doc", "rtf", "txt", "text", "md", "markdown", "fountain"].contains(ext) ? ext : "other"
+        return ["docx", "doc", "rtf", "fdr", "txt", "text", "md", "markdown", "fountain"].contains(ext) ? ext : "other"
     }
 
     private static func words(_ text: String) -> [String] {
@@ -165,6 +259,7 @@ final class ImportCorpusTests: XCTestCase {
         if data.starts(with: [0x50, 0x4B]) { return try wordText(data) }
         if data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) { return OldWord(data).map { ($0.text, 0) } }
         if data.starts(with: Array("{\\rtf".utf8)) { return (rtfText(withoutFiller(data)), 0) }
+        if let old = OldFinalDraft(data) { return (old.texts.joined(separator: "\n"), 0) }
         return plainText(data).map { ($0, 0) }
     }
 
@@ -341,6 +436,99 @@ final class ImportCorpusTests: XCTestCase {
                 }
             }
             text = String(decoding: out, as: UTF16.self)
+        }
+    }
+
+    /// An old Final Draft file: every text in it, found by its blocks, and what
+    /// the script's own table says each of its paragraphs is.
+    private struct OldFinalDraft {
+        /// Each once, the script first; what is no script is the headers and the title page.
+        private(set) var texts: [String] = []
+        /// The number of a built-in line type for each paragraph of the script.
+        private(set) var types: [Int] = []
+
+        /// The form a title page starts as. What nobody filled in is not the writer's.
+        static let form = words("""
+            (Name of Project) by (Name of First Writer) (Based on, If Any) Revisions by (Names of Subsequent Writers, in Order of Work Performed)
+            Current Revisions by (Current Writer, date) Name Address Phone
+            """)
+
+        init?(_ data: Data) {
+            guard data.count > 64, data[4..<8].elementsEqual("FDpG".utf8) || data.starts(with: [0xFD, 0xFD, 0xFD, 0xFD]) else { return nil }
+            let bytes = [UInt8](data)
+            func hex(_ range: Range<Int>) -> Int? {
+                guard range.upperBound <= bytes.count, bytes[range].allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) else { return nil }
+                return Int(String(decoding: bytes[range], as: UTF8.self), radix: 16)
+            }
+            /// By tag, the text's blocks joined.
+            var stories: [[Int: [UInt8]]] = []
+            for start in bytes.indices where bytes[start...].starts(with: "FFFF00000006".utf8) {
+                var blocks: [Int: [UInt8]] = [:], at = start + 26
+                while let tag = hex(at..<(at + 4)), let length = hex((at + 4)..<(at + 12)), tag != 0xFFFE, at + 20 + length <= bytes.count {
+                    let own = bytes[(at + 20)..<(at + 20 + length)].dropLast()
+                    blocks[tag, default: []] += tag == 2 ? own[own.index(after: own.firstIndex(of: 0x2C) ?? own.startIndex)...] : own
+                    at += 20 + length
+                }
+                if blocks[2] != nil { stories.append(blocks) }
+            }
+            guard let script = stories.first, let text = script[2], let runs = script[5].map(Self.numbers), let table = script[7].map(Self.numbers) else { return nil }
+            for story in stories {
+                let own = String(data: Data(story[2] ?? []), encoding: .macOSRoman) ?? ""
+                if texts.dropFirst().contains(own) { continue }
+                texts.append(own)
+            }
+
+            /// Each style's own number, and the one it is made from.
+            var styles: [(id: Int, base: Int)] = []
+            var n = 0
+            while n + 37 <= table.count {
+                let tabs = 4 * table[n + 29]
+                guard n + 37 + tabs <= table.count else { return nil }
+                styles.append((table[n + 2], table[n + 34 + tabs]))
+                n += 37 + tabs
+            }
+            var offset = 0
+            for paragraph in text.split(separator: 0x0D, omittingEmptySubsequences: false) {
+                var style = 0
+                for n in stride(from: 0, to: runs.count - 1, by: 2) where runs[n] <= offset { style = runs[n + 1] }
+                guard styles.indices.contains(style) else { return nil }
+                var id = abs(styles[style].id)
+                for _ in styles where id > 8 { id = styles.first { $0.id == id }?.base ?? 0 }
+                types.append(id)
+                offset += paragraph.count + 1
+            }
+        }
+
+        /// A block's numbers, all of them.
+        private static func numbers(_ data: [UInt8]) -> [Int] {
+            var out: [Int] = [], at = 0
+            while at < data.count {
+                switch data[at] {
+                case 0x81, 0x82: out.append(out.last ?? 0); at += 1
+                case 0xC1, 0xC2:
+                    out += Array(repeating: out.last ?? 0, count: at + 1 < data.count ? Int(data[at + 1]) : 0)
+                    at += 2
+                default:
+                    let digits = data[(at + 1)...].prefix { $0 == 0x2D || (48...57).contains($0) || (65...70).contains($0) }
+                    out.append(Int(String(decoding: digits, as: UTF8.self), radix: 16) ?? 0)
+                    at += 1 + digits.count
+                }
+            }
+            return out
+        }
+
+        /// What a reader should have made of a line type.
+        static func name(_ line: ScriptLine?) -> [Int] {
+            switch line {
+            case .action: return [1, 3]
+            case .sceneHeading: return [2]
+            case .character: return [4]
+            case .parenthetical: return [5]
+            case .dialogue: return [6]
+            case .transition: return [7]
+            case .shot: return [8]
+            case .lyric, .centred, nil: return []
+            }
         }
     }
 

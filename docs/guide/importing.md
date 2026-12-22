@@ -5,10 +5,11 @@ Stories and scripts you already have can come in all at once: single files, whol
 ### What it reads
 
 - **Word** (`.docx` and the older `.doc`) and **RTF**.
+- **Final Draft**: `.fdx`, its templates (`.fdxt`), and the older `.fdr` ([more below](#final-draft-scripts)).
 - **Plain text** (`.txt`, `.text`, and old files with no extension), **Markdown** (`.md`, `.markdown`) and **Fountain** (`.fountain`).
 - **Folders and zips** holding any of these.
 
-It does not read **Pages** files (in Pages, choose File ▸ Export To ▸ Word), **Final Draft** files (`.fdr`, `.fdx`) yet, or **Scrivener** projects. A file protected by a password, a zip inside a zip and a `.gdoc` link are not opened either. Anything it can't read is listed in the window with the reason, and the rest go ahead.
+It does not read **Pages** files (in Pages, choose File ▸ Export To ▸ Word) or **Scrivener** projects. A file protected by a password, a zip inside a zip and a `.gdoc` link are not opened either. Anything it can't read is listed in the window with the reason, and the rest go ahead.
 
 ### From Google Drive
 
@@ -27,6 +28,22 @@ The top of the window says what Import will make. Under it, **Into** is a new pr
 Each row is one piece. Untick it to leave it out. With a row selected you can change its title, send it to **Manuscript**, **Research** or **Leave Out**, and say whether it is written as **Prose** or **Script**. A script keeps its lines as typed, for Fountain to read. Maugham suggests Script from the shape of the text; you decide. Script is offered only where the project can hold one. Select several rows to set them together, or right-click to send some to a different open project.
 
 The text on the right is the text as it will be written.
+
+### Final Draft scripts
+
+A Final Draft file says what each of its lines is, and Maugham keeps that: scene headings, action, names, directions, speeches and transitions arrive as what they were, written as Fountain. So do bold, italics and underlining, and a title page that somebody filled in. Final Draft's shots become scene headings, since Fountain has no line for a shot. A script always arrives as one piece; you can split it.
+
+From an `.fdx` you also get scene numbers, two people speaking at once, and script notes, which become notes in [To resolve](right-column.md).
+
+**Left out, and said in the window:** revision colours, locked pages and tags; alternate lines; omitted scenes; scene summaries, beats and other planning; headers and footers.
+
+**Left out, and not said:** Final Draft's own lists of names and places, which it offers as you type.
+
+**In a project that holds no scripts**, such as a Novel, a script is written as prose: each line is a paragraph of its own, with names in capitals over what they say. The window says so. To keep it a script, import it into a new Screenplay or a Collection.
+
+**Not read:** an old `.fdr` made on Windows, or one too damaged to be sure of. The window tells you; open the file in Final Draft, save it as `.fdx`, and import that.
+
+**Reading `.fdx` files is new.** It was checked on scripts other people have made public, not on any of yours. Look through the first ones you import. A file that fails, or comes in wrong, is worth reporting.
 
 ### Splitting and joining
 

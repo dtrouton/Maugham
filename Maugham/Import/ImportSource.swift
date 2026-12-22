@@ -57,12 +57,12 @@ enum ImportSource {
 
     /// The extensions a reader makes a document of.
     static let documentExtensions: Set<String> = Set(
-        ["docx", "doc", "rtf", "txt", "text", "markdown"] + DocumentFormat.allCases.map(\.fileExtension))
+        ["docx", "doc", "rtf", "fdr", "fdx", "fdxt", "txt", "text", "markdown"] + DocumentFormat.allCases.map(\.fileExtension))
 
     /// Those a reader answers for, with a document or with its own refusal.
     /// None at all passes too: old Mac files often have none, and the readers go
     /// by content first.
-    private static let readableExtensions = documentExtensions.union(["", "pages", "fdr", "fdx"])
+    private static let readableExtensions = documentExtensions.union(["", "pages"])
 
     /// Whether a name's ending is a kind of file and not a part of its title.
     static func isDocumentExtension(_ ext: String) -> Bool {

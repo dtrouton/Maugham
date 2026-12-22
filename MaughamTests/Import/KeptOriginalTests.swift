@@ -262,7 +262,7 @@ final class KeptOriginalTests: XCTestCase {
         func offers(_ name: String, _ type: FileAttributeType? = .typeRegular, _ permissions: Int? = 0o644) -> Bool {
             FilePreview.offersOpen(name: name, type: type, permissions: permissions)
         }
-        for name in ["a.docx", "a.DOC", "a.rtf", "a.txt", "a.text", "a.md", "a.markdown", "a.fountain", "a.pdf"] { XCTAssertTrue(offers(name), name) }
+        for name in ["a.docx", "a.DOC", "a.rtf", "a.txt", "a.text", "a.md", "a.markdown", "a.fountain", "a.fdr", "a.fdx", "a.fdxt", "a.pdf"] { XCTAssertTrue(offers(name), name) }
         for name in ["a", "a.", "a.app", "a.command", "a.sh", "a.docx.command", "a.pages", "a.webloc", "a.html", "a.zip", "a.terminal", ".docx"] {
             XCTAssertFalse(offers(name), name)
         }

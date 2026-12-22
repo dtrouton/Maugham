@@ -43,7 +43,7 @@ Each directory with an `AREA.md` asks you to read it before editing anything the
 - [`Maugham/MCP/AREA.md`](../Maugham/MCP/AREA.md) — the MCP server and its tool catalogue.
 - [`Maugham/Views/AREA.md`](../Maugham/Views/AREA.md) — the window subject, the tree, the right column, posture surfaces.
 - [`Maugham/Updates/AREA.md`](../Maugham/Updates/AREA.md) — the in-place updater.
-- [`Maugham/Import/AREA.md`](../Maugham/Import/AREA.md) — bringing outside files in: readers, the import window, landing.
+- [`Maugham/Import/AREA.md`](../Maugham/Import/AREA.md) — outside files and Final Draft: readers, import window, landing.
 - [`MaughamPhone/AREA.md`](../MaughamPhone/AREA.md) — the iPhone companion: storage seams, capture, reading, annotations, tripwires, releases.
 
 Recipes — add a block kind, a Statement.Kind or a ProjectType: the Core area guide's Recipes section.

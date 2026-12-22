@@ -56,7 +56,7 @@ final class ImportSourceTests: XCTestCase {
 
     func test_everyKnownKindPassesAndAnUnknownOneIsSaid() throws {
         let names = ["a.docx", "b.doc", "c.RTF", "d.txt", "e.text", "f.md", "g.markdown",
-                     "h.\(DocumentFormat.fountain.fileExtension)", "i.pages", "j.fdr", "k.fdx", "Untyped Notes"]
+                     "h.\(DocumentFormat.fountain.fileExtension)", "i.pages", "j.fdr", "k.fdx", "l.fdxt", "Untyped Notes"]
         for n in names { try put("box/\(n)") }
         try put("box/z.xlsx")
         try put("box/doc.gdoc")

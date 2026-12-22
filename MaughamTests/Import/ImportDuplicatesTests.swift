@@ -156,6 +156,30 @@ final class ImportDuplicatesTests: XCTestCase {
 
     // MARK: - Drafts
 
+    /// The same script as each of Final Draft's three files has it, two scenes on.
+    func test_aFinalDraftScriptInEachOfItsFormsIsOneText() throws {
+        let speeches = (0..<12).map { story($0 + 40, 14) }
+        typealias X = FinalDraftXMLFixture
+        var old = FinalDraftFixture(.init(.scene, "INT. PIER"))
+        var xml = X.line("Scene Heading", "INT. PIER"), rtf = "INT. PIER\\par\n"
+        for (n, speech) in speeches.enumerated() {
+            old.lines += [.init(.character, "Mara"), .init(.dialogue, speech)]
+            let later = n < 9 ? speech : story(n + 80, 14)
+            xml += X.line("Character", "MARA") + X.line("Dialogue", later)
+            rtf += "\\pard MARA\\par\n\\pard \(later)\\par\n"
+        }
+        func file(_ name: String, _ data: Data, _ date: Double) throws -> ImportedFile {
+            try ImportedFile(reading: ImportFile(name: name, modified: Date(timeIntervalSince1970: date), data: data, topLevel: URL(fileURLWithPath: "/x/\(name)")))
+        }
+        let plan = plan([try file("a.fdr", old.data(), 1), try file("b.fdx", X(xml).data, 2), try file("c.rtf", Data("{\\rtf1\\ansi \(rtf)}".utf8), 3),
+                         try file("d.fdr", old.data(), 4)])
+        let found = try compare(plan)
+        XCTAssertEqual(Set(plan.rows.map { found[$0.id].group }), [plan.rows[0].id], "one group")
+        XCTAssertEqual(found.leftOut.isSuperset(of: [plan.rows[0].id]), true, "the older of the two that are the same")
+        XCTAssertEqual(relation(found, plan, 0), .copy(of: .row(plan.rows[3].id)))
+        guard case .draft = relation(found, plan, 3) else { return XCTFail("\(String(describing: relation(found, plan, 3)))") }
+    }
+
     func test_anExcerptSaysItIsInTheWholeAndTheWholeIsNotInIt() throws {
         let whole = words(600, seed: 8)
         let plan = plan([try text("whole.txt", whole.joined(separator: " ")),

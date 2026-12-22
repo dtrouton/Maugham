@@ -48,7 +48,7 @@ struct WelcomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .controlSize(.large)
-            .help("Bring in work from Word, Google Docs or text files.")
+            .help("Bring in work from Word, Google Docs, Final Draft or text files.")
 
             Spacer()
         }

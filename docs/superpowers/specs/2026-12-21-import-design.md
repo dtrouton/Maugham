@@ -134,12 +134,14 @@ A note made this way is written by the writer's own Mac, so its author is a **na
 | Transition | As is, or forced with `>` |
 | Shot | A forced scene heading, and told |
 | General | Action |
-| Title page | Fountain title page fields. Unfilled template text is dropped |
+| Title page | Fountain title page fields. Unfilled template text is dropped. Its title is the piece's |
 | Scene numbers, dual dialogue, notes (`.fdx`) | `#4A#`, `^`, and notes in To resolve |
 | A type of the writer's own (`.fdx`) | The built-in type it paginates as; with none, action, and told |
 | Revision colours, page locks, cast lists | Left out and told |
 
 **The guard:** after writing the Fountain, the importer reads it back with `FountainTokenizer` and compares every line's type with the source. A line that differs gets a forcing mark; one that still differs is told. This matters because comic scripts use scene headings such as "Page 1", which Fountain does not recognise unforced.
+
+Where a script is written as prose (the project holds none, it goes to Research, or the writer asks), each line is a paragraph of its own, names are in capitals, and the row says so.
 
 A script typed in a word processor has no line types to carry. It is written as it stands and Fountain's own rules read it.
 

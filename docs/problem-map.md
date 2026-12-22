@@ -11,7 +11,7 @@
 - ✓ **Get typography right without thinking about it** — quotes curl, dashes join, ellipses form, unprompted. *(smart typography)*
 - ✓ **Know where the session stands without breaking flow** — words, position, progress visible at a glance, never announced. *(status footer, word/page targets)*
 - • **Stop retyping the names I've already invented** — characters, places, and sluglines complete from the writer's own material. *(unserved — screenplay intelligence / prose autocomplete are roadmap-only)*
-- • **Meet the industry's format when it's demanded** — Final Draft files, MORE/CONT'D, colored revision drafts. *(unserved — FDX and production polish are open)*
+- • **Meet the industry's format when it's demanded** — a Final Draft file to send, MORE/CONT'D, colored revision drafts. *(unserved — Final Draft export and production polish are open; Final Draft files do come in, by import)*
 
 ## Capturing away from the desk
 
@@ -19,7 +19,7 @@
 - ✓ **Talk when I can't type** — a voice memo on a walk becomes text by the time I'm home. *(phone voice capture → WhisperKit transcription on the Mac)*
 - ✓ **Get handwritten pages into the project** — notebook pages become text without retyping. *(phone Scan Pages → one inbox row → File as Notebook / Transcribe… → Scribe reads each page into the notebook's Transcription note → Place… puts the checked pages into a new chapter or at the cursor)*
 - ✓ **Know the transcription says what the page says** — a reading of the writer's own handwriting is checked against the page before it is trusted, because a confident fabrication in a reproduction channel wears the writer's voice (constitution, the reproduction corollary; a transcription pass once wrote a continuation of the story in place of the page). *(the desk: each page's photograph beside its text, Scribe's doubts underlined and zoomed to, crossed-out passages shown, Confirm Page against the photograph, Changed since checked when anything else edits it, and only checked pages placed in the manuscript)*
-- ✓ **Bring the work I already have** — years of stories and scripts in other programs come in together, with copies and drafts noticed and every loss said before anything is written. *(File ▸ Import…: Word, RTF, text, Markdown, Fountain, folders and zips; Final Draft and Scrivener are not read. Built on branch `claude/import-p1`, not released)*
+- ✓ **Bring the work I already have** — years of stories and scripts in other programs come in together, with copies and drafts noticed and every loss said before anything is written. *(File ▸ Import…: Word, RTF, Final Draft, text, Markdown, Fountain, folders and zips; Scrivener is not read. Built, not released)*
 - ✓ **File the capture where it actually belongs** — a capture lands as research, a palette note, or an image in the right card, not in a junk drawer. *(inbox promote, palette aiming with sense tags)*
 - ✓ **Read the draft wherever I am** — the manuscript on the phone, formatted properly, without edit anxiety. *(phone Read tab, deliberately read-only)*
 - ✓ **Deal with feedback from the sofa** — triage the AI's notes away from the desk. *(phone Annotations tab, accept/reject/archive)*

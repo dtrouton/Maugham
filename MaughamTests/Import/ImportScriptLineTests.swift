@@ -305,7 +305,26 @@ final class ImportScriptLineTests: XCTestCase {
         plan.add(file(short))
         XCTAssertEqual(plan.rows[0].form, .prose)
         XCTAssertEqual(plan.rows[0].written.paragraphs, ["Net", "Chapter 1", "MARA", "(low)", "Go.", "Now.", "Chapter 2", "\\# THE OAR", "Rain."])
-        XCTAssertEqual(plan.rows[0].written.losses.all, told(.sceneNumbers) + told(.typedMarks))
+        XCTAssertEqual(plan.rows[0].written.losses.all, told(.sceneNumbers) + told(.typedMarks) + told(.scriptAsProse))
+        XCTAssertEqual(plan.losses(of: plan.rows[0].id).count(.scriptAsProse), 1, "its row says so")
+        // As it is where the writer asks for prose, or sends it to Research.
+        plan.setTarget(nil)
+        XCTAssertEqual(plan.losses(of: plan.rows[0].id).count(.scriptAsProse), 0)
+        plan.setDestination(.research, for: [plan.rows[0].id])
+        XCTAssertEqual(plan.losses(of: plan.rows[0].id).count(.scriptAsProse), 1)
+        XCTAssertEqual(MarkdownWriter.write(ImportedDocument(paragraphs: [ImportedParagraph(runs: [run("Rain.")])])).losses.all, [])
+    }
+
+    /// The first line of a title page is no text of the script's.
+    func test_itsTitleIsTheOneOnItsTitlePage() {
+        func title(_ first: String) -> (String, String?) {
+            var plan = ImportPlan()
+            plan.add(file(ImportedDocument(paragraphs: [ImportedParagraph(runs: [run(first)]), line(scene, "INT. PIER"), line(.action, "Rain.")])))
+            return (plan.rows[0].title, plan.rows[0].written.paragraphs.first)
+        }
+        XCTAssertEqual(title("Title: The *Long* Net\nAuthor: Ada Quill").0, "The *Long* Net")
+        XCTAssertEqual(title("Title: The Net\nAuthor: Ada Quill").1, "Title: The Net\nAuthor: Ada Quill", "and it stays")
+        XCTAssertEqual(title("Author: Ada Quill").0, "Net", "the file's name, where the page has none")
     }
 
     /// What a line is, and what holds a typed mark, are not words.
@@ -324,6 +343,7 @@ final class ImportScriptLineTests: XCTestCase {
         XCTAssertEqual(said(.lineTypes, 2), "2 lines are a different kind of line now, such as a speech with no name above it. Check how they read.")
         XCTAssertEqual(said(.shots, 1), "1 shot is a scene heading now.")
         XCTAssertEqual(said(.sceneNumbers, 2), "2 scene numbers left out.")
+        XCTAssertEqual(said(.scriptAsProse, 1), "This script is written as prose. Each line is a paragraph of its own, with names in capitals.")
         XCTAssertEqual(said(.lineBreaks, 1), "1 line break inside a heading, a name or a direction is a space now.")
     }
 

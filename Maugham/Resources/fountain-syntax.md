@@ -327,7 +327,7 @@ These aren't recognized, or show as ordinary text:
 - **Cut material in the middle of a line** (`Some action /* cut */ more action`): only a `/*` at the start of a line works.
 - **MORE / CONT'D across page breaks**: Maugham doesn't add these at page breaks.
 - **Revision marks** (colored change marks for each draft).
-- **Final Draft (.fdx) import and export**: your screenplay stays a plain Fountain file. To get an .fdx, open the file in Highland or another Fountain app and convert it there.
+- **Final Draft (.fdx) export**: your screenplay stays a plain Fountain file. To get an .fdx, open the file in Highland or another Fountain app and convert it there. (File ▸ Import… brings Final Draft scripts in.)
 - **Upper-casing names that start with `@`**: `@sam` shows exactly as typed.
 - **A button for dual dialogue**: type `^` yourself. There's no menu command for it, and Tab doesn't cycle to it.
 

@@ -35,18 +35,20 @@ enum ImportReaders {
 
     private static func document(_ file: ImportFile) throws -> ImportedDocument {
         let ext = (file.name as NSString).pathExtension.lowercased()
-        // Said from the name: a `.pages` folder has no bytes, and a Final Draft
-        // file would otherwise pass for text or for noise.
+        // Said from the name: a `.pages` folder has no bytes.
         if ext == "pages" { throw ImportRefusal.pagesDocument }
-        if ext == "fdr" || ext == "fdx" { throw ImportRefusal.finalDraft }
 
         let data = file.data
         if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) { return try WordReader.read(data) }
         if data.starts(with: [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) { return try AttributedReader.doc(data) }
         if isRTF(data) { return try AttributedReader.rtf(data) }
+        if FinalDraftBinary.isOne(data) { return try FinalDraftBinary.read(data) }
+        if isFinalDraftXML(data) { return try FinalDraftXML.read(data) }
+        // The name says what it is and the bytes do not: that reader says why not.
         if ext == "docx" { return try WordReader.read(data) }
         if ext == "rtf" { throw ImportRefusal.damaged }
-        if isFinalDraftXML(data) { throw ImportRefusal.finalDraft }
+        if ext == "fdr" { return try FinalDraftBinary.read(data) }
+        if ext == "fdx" || ext == "fdxt" { return try FinalDraftXML.read(data) }
         if let format = DocumentFormat(fileExtension: ext == "markdown" ? "md" : ext) {
             return try PlainTextReader.passingThrough(data, format: format)
         }
@@ -60,7 +62,8 @@ enum ImportReaders {
     }
 
     private static func isFinalDraftXML(_ data: Data) -> Bool {
-        let head = String(decoding: data.prefix(512), as: UTF8.self)
-        return head.contains("<?xml") && head.contains("<FinalDraft")
+        let head = String(decoding: data.prefix(4_096), as: UTF8.self).drop { $0 == "\u{FEFF}" || $0.isWhitespace }
+        // Text that only speaks of one starts with something else.
+        return head.hasPrefix("<FinalDraft") || (head.hasPrefix("<?xml") && head.contains("<FinalDraft"))
     }
 }
