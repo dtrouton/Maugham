@@ -3,7 +3,7 @@ import XCTest
 @testable import MaughamCore
 @testable import Maugham
 
-/// What the writer is told of a piece that Maugham was adding when it went.
+/// What the writer is told of an import that Maugham was making when it went.
 @MainActor
 final class ImportRecordTests: XCTestCase {
 
@@ -27,10 +27,30 @@ final class ImportRecordTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func plain() throws -> ImportPlan {
-        var plan = ImportPlan(into: target)
-        plan.add(try ImportedFile(reading: ImportFile(name: "One.txt", modified: nil, data: Data("Words.".utf8), topLevel: URL(fileURLWithPath: "/x/One.txt"))))
+    private func plain(_ names: String..., into project: ImportProject? = nil, after first: ImportPlan? = nil) throws -> ImportPlan {
+        var plan = first ?? ImportPlan(into: project)
+        for name in names {
+            plan.add(try ImportedFile(reading: ImportFile(name: "\(name).txt", modified: nil, data: Data("Words of \(name).".utf8), topLevel: URL(fileURLWithPath: "/x/\(name).txt"))))
+        }
         return plan
+    }
+
+    /// `project` as it is on disk now, which is what a Maugham that died now left.
+    private func leave(_ url: URL, as name: String) {
+        let left = root.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: left.path) { try? FileManager.default.copyItem(at: url, to: left) }
+    }
+
+    /// What the next Maugham says of the project left as `name`; "" for nothing.
+    private func told(_ name: String) async throws -> String {
+        try await told(root.appendingPathComponent(name))
+    }
+
+    private func told(_ url: URL) async throws -> String {
+        let store = try await ProjectStore.load(from: url)
+        let said = ImportRecord.takeUnfinished(in: store, run: UUID())
+        XCTAssertNil(ImportRecord.takeUnfinished(in: store, run: UUID()), "once")
+        return said ?? ""
     }
 
     /// Some words and a picture.
@@ -50,11 +70,11 @@ final class ImportRecordTests: XCTestCase {
         ImportProject(id: ProjectSessionRegistry.key(for: project), name: "Harbour", type: .collection, titles: [], refusal: nil)
     }
 
-    private func land(_ plan: ImportPlan) async -> ImportLanding.Report {
+    private func land(_ plan: ImportPlan, _ progress: @escaping @MainActor (ImportLanding.Progress) -> Void = { _ in }) async -> ImportLanding.Report {
         var doors = ImportLanding.Doors()
         doors.admits = { _ in true }
         doors.ownName = { "Mara Lind" }
-        return await ImportLanding.land(plan, newProjectIn: root, sessions: sessions, doors: doors)
+        return await ImportLanding.land(plan, newProjectIn: root, sessions: sessions, doors: doors, progress: progress)
     }
 
     private var file: URL { ImportRecord.fileURL(in: project) }
@@ -98,18 +118,157 @@ final class ImportRecordTests: XCTestCase {
         try FileManager.default.createDirectory(at: ops, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: ops.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ops.path) }
-        let report = await land(try plain())
+        let report = await land(try plain("One", into: target))
         XCTAssertEqual(report.rows.map(\.isMade), [false])
         XCTAssertFalse(isThere(), "the summary has told of it")
     }
 
+    // MARK: - The rest of the import
+
+    /// Between two pieces, and in the middle of one.
+    func test_whatWasStillToComeIsToldToo() async throws {
+        ProjectStore.beforeFigureAppendForTesting = { [unowned self, project] _ in leave(project!, as: "Inside") }
+        let report = await land(try plain("Two", "Three", after: illustrated())) { [unowned self, project] step in
+            if step.title == "One" { leave(project!, as: "Before") }
+            if step.title == "Two" { leave(project!, as: "Between") }
+        }
+        XCTAssertEqual(report.rows.map(\.isMade), [true, true, true])
+        XCTAssertFalse(isThere())
+        let before = try await told("Before"), inside = try await told("Inside"), between = try await told("Between")
+        XCTAssertEqual(before, "The import stopped when Maugham quit. “One”, “Two” and “Three” were not imported.")
+        XCTAssertEqual(inside, "“One” was being imported when Maugham quit. Its pictures, comments or suggestions may be missing. "
+            + "The original, “One.docx”, is not in Research. “Two” and “Three” were not imported.")
+        XCTAssertEqual(between, "The import stopped when Maugham quit. “Two” and “Three” were not imported.")
+    }
+
+    /// Its summary is never seen, so what failed before is told with the rest.
+    func test_quittingBetweenTwoPiecesIsTold() async throws {
+        var quitting = false
+        sessions.isQuitting = { quitting }
+        let ops = project.appendingPathComponent(".maugham/ops")
+        try FileManager.default.createDirectory(at: ops, withIntermediateDirectories: true)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ops.path) }
+        let report = await land(try plain("One", "Two", "Three", into: target)) { step in
+            try? FileManager.default.setAttributes([.posixPermissions: step.title == "One" ? 0o555 : 0o755], ofItemAtPath: ops.path)
+            if step.title == "Two" { quitting = true }
+        }
+        XCTAssertEqual(report.rows.map(\.isMade), [false, true, false])
+        XCTAssertEqual(report.rows[2].outcome, .notMade)
+        let said = try await told(project)
+        XCTAssertTrue(said.hasPrefix("“Two” was being imported when Maugham quit."), "its original was not filed: \(said)")
+        XCTAssertTrue(said.hasSuffix(" “One” and “Three” were not imported."), said)
+    }
+
+    /// Quitting stopped its notes, and then it could be neither kept nor taken
+    /// back: it is told of once, and not in two ways.
+    func test_aPieceCutOffThatThenFailedIsToldAsNotImported() async throws {
+        let ops = project.appendingPathComponent(".maugham/ops")
+        try FileManager.default.createDirectory(at: ops, withIntermediateDirectories: true)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ops.path) }
+        try Data().write(to: project.appendingPathComponent(".trash"))
+        var plan = try illustrated()
+        var document = plan.files[0].document
+        document.paragraphs[0].runs[0].comments = ["1"]
+        document.comments = [ImportedComment(id: "1", author: "Mara", date: nil, text: "A bell?")]
+        plan = ImportPlan(into: target)
+        plan.add(ImportedFile(ImportFile(name: "One.docx", modified: nil, data: Data("x".utf8), topLevel: URL(fileURLWithPath: "/x/One.docx")), document))
+        var quitting = false
+        ProjectStore.beforeFigureAppendForTesting = { _ in quitting = true }
+        sessions.isQuitting = {
+            // Its history is begun, so this is the question before its note.
+            let isOpen = (try? FileManager.default.contentsOfDirectory(atPath: ops.path))?.contains { $0.hasPrefix("doc-") } == true
+            if quitting, isOpen { try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: ops.path) }
+            return quitting
+        }
+        let report = await land(plan)
+        XCTAssertEqual(report.rows.map(\.isStillThere), [true], "premise: \(report)")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ops.path)
+        let said = try await told(project)
+        XCTAssertEqual(said, "The import stopped when Maugham quit. “One” was not imported.")
+    }
+
+    /// With nothing left out of the last piece, only the rest is told.
+    func test_quittingAfterAWholePieceTellsOnlyTheRest() async throws {
+        var quitting = false
+        sessions.isQuitting = { quitting }
+        var plan = try plain("One", "Two", into: target)
+        plan.keepsOriginals = false
+        _ = await land(plan) { _ in quitting = true }
+        let said = try await told(project)
+        XCTAssertEqual(said, "The import stopped when Maugham quit. “Two” was not imported.")
+    }
+
+    /// The writer who presses Stop reads the summary.
+    func test_stoppingLeavesNoRecord() async throws {
+        var work: Task<ImportLanding.Report, Never>?
+        let plan = try plain("One", "Two", into: target)
+        work = Task { await self.land(plan) { _ in work?.cancel() } }
+        let report = await work!.value
+        XCTAssertEqual(report.rows.map(\.isMade), [true, false])
+        XCTAssertFalse(isThere())
+    }
+
+    func test_eachProjectAndANewOneTellTheirOwn() async throws {
+        var plan = try plain("One", "Two", "Three")
+        plan.setKind(.kind(.collection))
+        plan.setName("Tides")
+        plan.send(plan.rows[2].id, to: target)
+        let report = await land(plan) { [unowned self, project] step in
+            guard step.title == "Two" else { return }
+            leave(project!, as: "Open")
+            leave(root.appendingPathComponent("Tides"), as: "New")
+        }
+        XCTAssertEqual(report.rows.map(\.isMade), [true, true, true], "\(report)")
+        let open = try await told("Open"), new = try await told("New")
+        XCTAssertEqual(open, "The import stopped when Maugham quit. “Three” was not imported.")
+        XCTAssertEqual(new, "The import stopped when Maugham quit. “Two” was not imported.")
+        XCTAssertFalse(isThere())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ImportRecord.fileURL(in: root.appendingPathComponent("Tides")).path))
+    }
+
+    /// The project need not have been open in a window since the last one.
+    func test_aSecondImportTakesNoUntoldRecordsPlace() async throws {
+        ImportRecord(run: UUID(), notImported: ["Bell"]).write(in: project)
+        let report = await land(try plain("One", "Two", into: target)) { [unowned self, project] in if $0.title == "Two" { leave(project!, as: "Left") } }
+        XCTAssertEqual(report.rows.map(\.isMade), [true, true])
+        let both = try await told("Left"), first = try await told(project)
+        XCTAssertEqual(both, "The import stopped when Maugham quit. “Bell” was not imported.\n\nThe import stopped when Maugham quit. “Two” was not imported.")
+        XCTAssertEqual(first, "The import stopped when Maugham quit. “Bell” was not imported.")
+    }
+
+    /// A window that opens while pieces are added tells the old one alone.
+    func test_tellingAnOldImportKeepsTheRecordOfOneGoingOn() async throws {
+        ImportRecord(run: UUID(), notImported: ["Bell"]).write(in: project)
+        ImportRecord(notImported: ["Two"]).write(in: project)
+        let store = try await ProjectStore.load(from: project)
+        XCTAssertEqual(ImportRecord.takeUnfinished(in: store), "The import stopped when Maugham quit. “Bell” was not imported.")
+        XCTAssertNil(ImportRecord.takeUnfinished(in: store))
+        let later = try await told(project)
+        XCTAssertEqual(later, "The import stopped when Maugham quit. “Two” was not imported.")
+    }
+
     // MARK: - What is said
+
+    func test_manyTextsAreCounted() {
+        func said(_ count: Int) -> String? {
+            ImportRecord(notImported: ["One", "Two", "Three", "Four", "Five"].prefix(count).map { $0 }).sentence(in: manifest())
+        }
+        let lead = "The import stopped when Maugham quit. "
+        XCTAssertNil(said(0))
+        XCTAssertEqual(said(1), lead + "“One” was not imported.")
+        XCTAssertEqual(said(3), lead + "“One”, “Two” and “Three” were not imported.")
+        XCTAssertEqual(said(4), lead + "“One”, “Two” and 2 more were not imported.")
+        XCTAssertEqual(said(5), lead + "“One”, “Two” and 3 more were not imported.")
+        var both = record("x")
+        both.notImported = ["One"]
+        XCTAssertEqual(both.sentence(in: manifest()), lead + "“One” was not imported.", "the piece was taken out since")
+    }
 
     private let since = Date(timeIntervalSince1970: 1_797_811_200)
 
     private func record(_ id: String?, isNote: Bool = false, filed: String? = nil, keeps: Bool = true) -> ImportRecord {
-        ImportRecord(run: UUID(), title: "Tide", isNote: isNote, id: id,
-                     original: keeps ? .init(name: "The Tide (1).docx", since: since, filed: filed) : nil)
+        ImportRecord(run: UUID(), making: .init(title: "Tide", isNote: isNote, id: id,
+                                                original: keeps ? .init(name: "The Tide (1).docx", since: since, filed: filed) : nil))
     }
 
     private func manifest(_ originals: [(id: String, added: TimeInterval)] = []) -> ProjectManifest {

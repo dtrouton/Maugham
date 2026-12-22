@@ -65,7 +65,11 @@ struct ImportSummary: Equatable {
             originals = "The original files are in Research, under “Imported files”."
                 + (pieces == 0 ? "" : pieces == made.count ? " Each is linked to what was made from it." : " Each piece is linked to its own.")
         }
-        if report.leavesSomething { again = waiting.isEmpty || !failed.isEmpty ? "Try Again" : "Import the Rest" }
+        if report.leavesSomething {
+            // One still in the project is not made again, so it is not tried.
+            let isTried = report.rows.contains { if case .failed = $0.outcome { !$0.isStillThere } else { false } }
+            again = waiting.isEmpty || isTried ? "Try Again" : "Import the Rest"
+        }
     }
 }
 

@@ -555,6 +555,72 @@ final class ImportSheetModelTests: XCTestCase {
         XCTAssertEqual(model.message, "You stopped the import before anything was made.")
     }
 
+    /// Nothing was made, so the sheet stays, and a press is a new import: but
+    /// what is in the project already is not made a second time.
+    func test_whatIsStillInTheProjectIsNotMadeByTheNextPress() async throws {
+        let earlier = OSAllocatedUnfairLock(initialState: [ImportLanding.Report?]())
+        let said = "The disk is full. What there is of it is still in the project."
+        let model = await read([Self.file("One.txt", Self.story(1)), Self.file("Two.txt", Self.story(2))], {
+            $0.land = { plan, _, before, _ in
+                let press = earlier.withLock { $0.append(before); return $0.count }
+                var report = Self.all(plan) { $0.title == "One" ? .failed(said) : press == 3 ? .made(id: "b") : .failed("No.") }
+                if plan.rows[0].destination != .leaveOut { report.rows[0].isStillThere = true; report.rows[0].project = "/x/Harbour" }
+                return report
+            }
+        }, into: project("Harbour"))
+        var finished: [URL?] = []
+        model.onFinished = { finished.append($0) }
+        let one = model.plan.rows[0].id
+        model.startImport()
+        await wait("the first") { model.phase == .choosing }
+        await settled(model)
+        // Left out for one press, and taken again.
+        model.setTaken(false, for: [one])
+        await settled(model)
+        model.startImport()
+        await wait("the second") { model.phase == .choosing }
+        await settled(model)
+        model.setTaken(true, for: [one])
+        await settled(model)
+        model.startImport()
+        await wait("the third") { model.phase == .done }
+        let given = earlier.withLock { $0 }
+        XCTAssertNil(given[0])
+        for report in given.dropFirst() {
+            XCTAssertEqual(report?.rows.map(\.id), [one], "only what is there")
+            XCTAssertEqual(report?.rows.first?.outcome, .failed(said))
+        }
+        XCTAssertEqual(finished, [nil, nil, URL(fileURLWithPath: "/x/Harbour", isDirectory: true)], "the project is told of")
+        XCTAssertNil(model.summary?.again, "nothing is left to try")
+    }
+
+    /// Stop, pressed while the only piece was failing.
+    func test_stoppingDoesNotSayNothingWasMadeOfAPieceThatIsThere() async {
+        let model = await read([Self.file("One.txt", Self.story(1))], {
+            $0.land = { plan, _, _, _ in
+                while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+                return Self.all(plan) { _ in .failed("What there is of it is still in the project.") }
+            }
+        }, into: project("Harbour"))
+        model.startImport()
+        model.stop()
+        await wait("the end") { model.phase == .choosing }
+        XCTAssertEqual(model.message, "What there is of it is still in the project.")
+    }
+
+    func test_theRestIsOfferedAsTheRestWhereWhatFailedIsStillThere() async {
+        let model = await read([Self.file("One.txt", Self.story(1)), Self.file("Two.txt", Self.story(2)), Self.file("Three.txt", Self.story(3))], {
+            $0.land = { plan, _, _, _ in
+                var report = Self.all(plan) { $0.title == "One" ? .made(id: "a") : $0.title == "Two" ? .failed("No.") : .notMade }
+                for i in report.rows.indices where report.rows[i].title == "Two" { report.rows[i].isStillThere = true }
+                return report
+            }
+        }, into: project("Harbour"))
+        model.startImport()
+        await wait("the end") { model.phase == .done }
+        XCTAssertEqual(model.summary?.again, "Import the Rest")
+    }
+
     // MARK: - Words
 
     /// Words a file lost that are in none of its parts.

@@ -441,13 +441,17 @@ final class ImportSheetModel: Identifiable {
     /// Nothing is being edited, so what is landed is what is shown.
     var canImport: Bool { phase == .choosing && !isClosed && !plan.rows.isEmpty && whyNot == nil }
 
+    /// What a press that made nothing left in a project and could not take back:
+    /// the next does not make it a second time.
+    @ObservationIgnored private var left = ImportLanding.Report()
+
     /// By row, why the last press did not make it.
     @ObservationIgnored private var failures: [RowID: String] = [:]
 
     func startImport() {
         endTyping()
         guard canImport else { return }
-        land(after: nil)
+        land(after: left.rows.isEmpty ? nil : left)
     }
 
     /// Only what the last import did not make.
@@ -476,11 +480,12 @@ final class ImportSheetModel: Identifiable {
         compareTask?.cancel()
         landing = Task {
             let report = await doors.land(plan, folder, earlier) { self.progress = $0 }
-            finish(report, after: earlier)
+            finish(report)
         }
     }
 
-    private func finish(_ report: ImportLanding.Report, after earlier: ImportLanding.Report?) {
+    private func finish(_ report: ImportLanding.Report) {
+        let earlier = self.report
         endLanding()
         for case (let id, .failed(let why)) in report.rows.map({ ($0.id, $0.outcome) }) { failures[id] = why }
         if report.rows.contains(where: \.isMade) {
@@ -490,14 +495,16 @@ final class ImportSheetModel: Identifiable {
             refresh()
             summary = ImportSummary(report, plan, shown)
             let made = report.newProject.map { ProjectSessionRegistry.key(for: $0) } ?? plan.target?.id
-                ?? report.rows.lazy.compactMap(\.project).first
+                ?? report.rows.lazy.filter(\.isMade).compactMap(\.project).first
             if earlier == nil || earlier?.newProject != report.newProject, let made { onFinished(URL(fileURLWithPath: made, isDirectory: true)) }
             return
         }
         // Nothing was made: the sheet stays, with everything the writer set.
         phase = .choosing
+        let still = report.rows.filter(\.isStillThere)
+        left.rows = still + left.rows.filter { row in !still.contains { $0.id == row.id } }
         let reasons = Set(failures.values)
-        message = report.refusal ?? (isStopping ? "You stopped the import before anything was made."
+        message = report.refusal ?? (isStopping && reasons.isEmpty ? "You stopped the import before anything was made."
             : reasons.count == 1 ? reasons.first : "Nothing was imported. Each text in the list says why.")
         isStopping = false
         refresh()

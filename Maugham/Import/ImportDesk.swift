@@ -235,11 +235,13 @@ final class ImportDesk {
 
     /// The project opens, with the summary on it.
     private func finished(making url: URL?) {
+        if let url { record(url) }
+        // No window opens on the way out: the next open tells what is missing.
+        guard !sessions.isQuitting() else { return }
         guard let url else {
             if host == nil { moveToWelcome() }
             return
         }
-        record(url)
         let key = ProjectSessionRegistry.key(for: url)
         if case .window = host, hostProject == key, MaughamEvent.isLive(window) { return }
         host = .project(key)

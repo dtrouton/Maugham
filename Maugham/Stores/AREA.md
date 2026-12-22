@@ -113,7 +113,7 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 | `.maugham/diagnostics/`, `.maugham/derived/` | Compiler area (`DiagnosticsStore`, `DeclaredWorldStore`) | compiler output |
 | `.maugham/bible.<deviceSlug>.json` | `BibleStore` (Compiler) | the bible ledger and graduated keys, per device |
 | `.maugham/read-through.<deviceSlug>.json` | `ReadThroughStore` | per device: the pieces in read-through |
-| `.maugham/importing.<deviceSlug>.json` | `ImportRecord` (Import) | per device: the piece being imported, until whole |
+| `.maugham/importing.<deviceSlug>.json` | `ImportRecord` (Import) | per device: what an import has still to do |
 | `.maugham/unexplained.<deviceSlug>.json` | `UnexplainedLossStore` | per device: the safety net's record |
 | `.maugham/identity-fallbacks.<deviceSlug>.json` | `IdentityFallbackCounter` | per device: counts only |
 | `.maugham/render-ids/<docId>.<deviceSlug>.json` | `RenderIds` | per device, not yet read |

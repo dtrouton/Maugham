@@ -194,6 +194,37 @@ final class ImportDeskTests: XCTestCase {
         desk.close()
     }
 
+    /// An import that ends while Maugham quits opens no window over it.
+    func test_quittingOpensNoWindowForTheSummary() async throws {
+        for isMade in [true, false] {
+            opened = []
+            recorded = []
+            welcomes = 0
+            var quitting = false
+            let sessions = ProjectSessionRegistry()
+            sessions.isQuitting = { quitting }
+            let goOn = OSAllocatedUnfairLock(initialState: false)
+            let desk = desk(sessions) { [unowned self] plan in
+                while !goOn.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+                return isMade ? made(plan, new: "/x/Tides") : .init()
+            }
+            let id = UUID()
+            await desk.begin([URL(fileURLWithPath: "/x/Net.txt")], into: nil, on: .window(id), window: nil, opening)
+            await ready(desk.model)
+            desk.model?.startImport()
+            desk.hostClosed(.window(id))
+            let closers = desk.quitClosers { [] }
+            quitting = true
+            goOn.withLock { $0 = true }
+            for closer in closers { await closer() }
+            XCTAssertNotEqual(desk.model?.phase, .landing)
+            XCTAssertEqual(opened, [])
+            XCTAssertEqual(welcomes, 0)
+            XCTAssertEqual(recorded, isMade ? [URL(fileURLWithPath: "/x/Tides", isDirectory: true)] : [], "a new project is among the recent ones")
+            desk.close()
+        }
+    }
+
     // MARK: - Files that come at a bad moment
 
     /// Disable experiment (`join` reading into the sheet whatever it is doing):

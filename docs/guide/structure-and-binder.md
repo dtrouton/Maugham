@@ -114,4 +114,4 @@ Type `[[Chapter 2]]` in any document. Maugham draws it as a link; click it to go
 ### Find
 
 - **⌘F** — find within the current document (⌘G next, ⌘⇧G previous).
-- **⌘⌥F** — find across the whole project. The search takes over the binder, with results grouped by document, and case and whole-word toggles. Click a result to go there. **Escape** or ✕ closes it and the binder comes back.
+- **⌘⌥F** — find across the whole project, but for the originals of [imported files](importing.md#the-originals). The search takes over the binder, with results grouped by document, and case and whole-word toggles. Click a result to go there. **Escape** or ✕ closes it and the binder comes back.

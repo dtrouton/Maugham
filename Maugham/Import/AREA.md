@@ -32,7 +32,7 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `ImportPieces.swift` — a project's pieces and every note they were given.
 - `ImportDuplicates.swift` — copies and drafts; the rule is its doc comment.
 - `ImportLanding.swift` — makes the pieces, notes, pictures and originals. What a failure costs: its doc comment.
-- `ImportRecord.swift` — the piece being made, on disk until whole.
+- `ImportRecord.swift` — what is still to do, on disk.
 - `ImportDesk.swift` — the app's one sheet, the window it is on, every door to it; which dropped files are texts.
 - `ImportSheetModel.swift` — all the sheet does, with no view.
 - `ImportShown.swift` — the list and headline as finished words.

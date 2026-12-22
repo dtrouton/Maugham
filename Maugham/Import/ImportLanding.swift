@@ -30,7 +30,7 @@ enum ImportLanding {
             /// As it was made, where the project had that title already.
             var title: String
             var outcome: Outcome
-            /// The project it was made in, as `ImportProject.id`.
+            /// The project it was made in, or is still in, as `ImportProject.id`.
             var project: String?
             /// What of it could not be brought, in sentences.
             var problems: [String] = []
@@ -201,8 +201,9 @@ private final class Landing {
     private let began = Date()
     /// Maugham is quitting, and something of the piece being made was not added.
     private var isCutOff = false
-    /// Of the piece or note being made.
-    private var record: ImportRecord?
+    /// What is still to be done in each project, by `ImportProject.id`: on disk
+    /// from before its first row until its last.
+    private var records: [String: (record: ImportRecord, rows: Set<Row.ID>)] = [:]
 
     init(plan: ImportPlan, folder: URL, sessions: ProjectSessionRegistry, earlier: Report?, doors: ImportLanding.Doors, now: Date,
          progress: @escaping @MainActor (ImportLanding.Progress) -> Void, isCancelled: @escaping @MainActor () -> Bool) {
@@ -217,7 +218,11 @@ private final class Landing {
         report.newProject = earlier?.newProject
         report.originals = earlier?.originals ?? [:]
         report.rows = plan.rows.map { row in
-            if let made = earlier?.rows.first(where: { $0.id == row.id && ($0.isMade || $0.isStillThere) }) { return made }
+            // What is still there counts where the row would make it again: the
+            // sheet may have sent it elsewhere since.
+            let place = (row.project ?? plan.target)?.id ?? earlier?.newProject.map { ProjectSessionRegistry.key(for: $0) }
+            if let said = earlier?.rows.first(where: { $0.id == row.id }),
+               said.isMade || (said.isStillThere && row.destination == .manuscript && said.project == place) { return said }
             return Report.Row(id: row.id, title: row.title, outcome: row.destination == .leaveOut ? .leftOut : .notMade)
         }
         let waiting = Set(report.rows.filter { $0.outcome == .notMade }.map(\.id))
@@ -252,6 +257,7 @@ private final class Landing {
             do {
                 let lease = try await borrow(URL(fileURLWithPath: id, isDirectory: true))
                 leases.append((id, lease))
+                begin(going.filter { project(of: $0) == id }, in: lease.session.url)
                 refusal = await self.refusal(of: lease.session, for: going.filter { project(of: $0) == id })
             } catch ProjectSessionRegistry.AcquireError.quitting {
                 refusal = "Nothing was imported, because Maugham is quitting."
@@ -260,7 +266,10 @@ private final class Landing {
             }
         }
         if let refusal {
-            for each in leases { await sessions.release(each.lease) }
+            for each in leases {
+                end(in: each.lease.session.url)
+                await sessions.release(each.lease)
+            }
             return refused(refusal)
         }
 
@@ -271,6 +280,7 @@ private final class Landing {
                 _ = await land(row, in: lease.session, as: nil)
             }
             tellWhatHasGone(from: lease.session)
+            end(in: lease.session.url)
             await sessions.release(lease)
         }
         tell(nil)
@@ -327,6 +337,7 @@ private final class Landing {
             return fail(rows, "The new project could not be made. \(Self.reason(error))")
         }
 
+        begin(rows, in: url)
         var lease: ProjectSessionRegistry.Lease?
         var failure: String?
         do {
@@ -343,6 +354,7 @@ private final class Landing {
         } catch {
             failure = Self.reason(error)
         }
+        end(in: url)
         if let lease { await sessions.release(lease) }
         guard let failure else {
             report.newProject = url
@@ -382,22 +394,19 @@ private final class Landing {
 
     /// Makes a row's piece or note, and answers why it could not be. `made` is
     /// the piece a new project was made with.
-    ///
-    /// Its record is on disk until it is whole, its original included, or taken
-    /// back; one that Maugham's quitting cuts off keeps it for the next open.
     private func land(_ row: Row, in session: ProjectSession, as made: StructureItem?) async -> String? {
         tell(row.title)
         await Task.yield()
         let project = ProjectSessionRegistry.key(for: session.url), name = plan.files[row.file].source.name
-        record = ImportRecord(
-            title: made?.title ?? row.title, isNote: row.destination != .manuscript, id: made?.id,
-            original: plan.keepsOriginals ? .init(name: name, since: began, filed: report.originals[project]?.filed[row.file]) : nil)
-        record?.write(in: session.url)
         isCutOff = false
+        note(making: .init(
+            title: made?.title ?? row.title, isNote: row.destination != .manuscript, id: made?.id,
+            original: plan.keepsOriginals ? .init(name: name, since: began, filed: report.originals[project]?.filed[row.file]) : nil),
+             row.id, in: session.url)
         defer {
             gone += 1
-            record = nil
-            if !isCutOff { ImportRecord.remove(in: session.url) }
+            // What quitting cut off stays the one being made.
+            if !isCutOff { note(making: nil, in: session.url) }
         }
         do {
             let (id, title, problems) = row.destination == .manuscript
@@ -412,9 +421,11 @@ private final class Landing {
             return nil
         } catch {
             let reason = Self.reason(error)
+            isCutOff = false
             set(row) {
                 $0.outcome = .failed(reason)
                 $0.isStillThere = (error as? NewPieceNotLanded)?.isStillThere ?? false
+                if $0.isStillThere { $0.project = project }
             }
             return reason
         }
@@ -440,10 +451,47 @@ private final class Landing {
         report.originals[project] = kept
     }
 
+    // MARK: - What is told if Maugham goes
+
+    private func begin(_ rows: [Row], in url: URL) {
+        guard !rows.isEmpty else { return }
+        records[ProjectSessionRegistry.key(for: url)] = (ImportRecord(), Set(rows.map(\.id)))
+        note(making: nil, in: url)
+    }
+
+    /// Puts on disk what is being made, and what is not imported beside it.
+    private func note(making: ImportRecord.Making?, _ id: Row.ID? = nil, in url: URL) {
+        let project = ProjectSessionRegistry.key(for: url)
+        guard var entry = records[project] else { return }
+        entry.record.making = making
+        entry.record.notImported = notImported(of: entry.rows.subtracting([id].compactMap { $0 }))
+        records[project] = entry
+        entry.record.write(in: url)
+    }
+
+    private func notImported(of rows: Set<Row.ID>) -> [String] {
+        report.rows.filter { row in
+            guard rows.contains(row.id) else { return false }
+            switch row.outcome {
+            case .notMade, .failed: return true
+            case .made, .leftOut: return false
+            }
+        }.map(\.title)
+    }
+
+    /// The summary tells the rest, but for one Maugham's quitting leaves unseen.
+    private func end(in url: URL) {
+        guard let entry = records.removeValue(forKey: ProjectSessionRegistry.key(for: url)) else { return }
+        var record = entry.record
+        record.notImported = notImported(of: entry.rows)
+        if sessions.isQuitting(), record.making != nil || !record.notImported.isEmpty { record.write(in: url) } else { record.remove(in: url) }
+    }
+
     /// The piece or note is in the project now.
     private func isThere(_ id: String, in session: ProjectSession) {
-        record?.id = id
-        record?.write(in: session.url)
+        let project = ProjectSessionRegistry.key(for: session.url)
+        records[project]?.record.making?.id = id
+        records[project]?.record.write(in: session.url)
     }
 
     private typealias Made = (id: String, title: String, problems: [String])

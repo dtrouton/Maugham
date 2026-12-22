@@ -389,6 +389,18 @@ final class ImportLandingTests: XCTestCase {
         let again = await land(plan, after: report)
         XCTAssertEqual(again.rows, report.rows, "and what is said of it stands")
         XCTAssertEqual(try pieces(url(project)).map(\.title), ["One"])
+
+        // Sent elsewhere since, it is another.
+        let other = try await made(.kind(.collection), "Tides")
+        var elsewhere = plan
+        elsewhere.send(plan.rows[0].id, to: other)
+        let there = await land(elsewhere, after: report)
+        XCTAssertEqual(there.rows.map(\.isMade), [true])
+        var asNote = plan
+        asNote.setDestination(.research, for: plan.rows.map(\.id))
+        let note = await land(asNote, after: report)
+        XCTAssertEqual(note.rows.map(\.isMade), [true])
+        XCTAssertEqual(try pieces(url(project)).map(\.title), ["One"])
     }
 
     func test_aManifestThatCannotBeSavedLeavesNoPiece() async throws {

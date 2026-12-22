@@ -57,9 +57,11 @@ A comment in a Word or Google Docs file becomes a note on the same words, waitin
 
 **Keep the original files in Research** is ticked unless you untick it, and shows their total size. The files go into a group called **Imported files** with the date. Each imported piece is linked to its own original. Research notes are not linked, but their originals are in the same group. From a zip you get the file that was inside it.
 
+An original is there to look at, or to open in another app. Nothing in Maugham changes it, and ⌘⌥F doesn’t search it.
+
 ### Stopping, and trying again
 
-While it runs you can press **Stop**: the piece being added is finished, and everything added stays. The summary says what was imported, what could not be and why, and what is left; **Import the Rest** or **Try Again** adds only what is missing. Quitting also stops between two pieces.
+While it runs you can press **Stop**: the piece being added is finished, and everything added stays. The summary says what was imported, what could not be and why, and what is left; **Import the Rest** or **Try Again** adds only what is missing. Quitting also stops when the piece being added is done, though some of its comments and its original may be left out. When you next open the project on that Mac, a message says what is missing and what was not imported; import those files again.
 
 A new project is made whole or not at all: if one part of it fails, it goes to the Trash. If nothing else was imported, you are back in the window with your choices as they were. If pieces also went into a book you have open, those stay, and **Try Again** makes only the new project. If its folder name is already taken, Import says so before anything is written.
 

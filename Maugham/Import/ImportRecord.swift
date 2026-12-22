@@ -5,16 +5,27 @@ import SwiftUI
 
 private let importRecordLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.maugham.Maugham", category: "Import")
 
-/// The piece or note an import is making in a project, on disk until it is
-/// whole. One found at an open was cut off with Maugham, and the writer is told
-/// once (`takeUnfinished`).
+/// What an import has still to do in a project, on disk until it is done. One
+/// found at an open was cut off with Maugham, and the writer is told once
+/// (`takeUnfinished`).
 ///
 /// **Per device; no other device reads it** (tripwires 17, 24): the file is
-/// `.maugham/importing.<deviceSlug>.json`. A record that can't be written is
-/// logged and costs the import nothing.
+/// `.maugham/importing.<deviceSlug>.json`, a list, so that a second import never
+/// takes the place of one not told yet. A record that can't be written is logged
+/// and costs the import nothing.
 struct ImportRecord: Codable, Equatable {
-    /// Maugham as it runs now. Its own record is of a piece still being made.
+    /// Maugham as it runs now. Its own records are of imports still going on.
     static let thisRun = UUID()
+
+    /// The piece or note being made.
+    struct Making: Codable, Equatable {
+        let title: String
+        let isNote: Bool
+        /// Nil until it is in the project.
+        var id: String?
+        /// Nil where the writer keeps none.
+        let original: Original?
+    }
 
     struct Original: Codable, Equatable {
         /// The file's own name.
@@ -25,46 +36,69 @@ struct ImportRecord: Codable, Equatable {
         let filed: String?
     }
 
+    var id = UUID()
     var run = thisRun
-    let title: String
-    let isNote: Bool
-    /// Nil until it is in the project.
-    var id: String?
-    /// Nil where the writer keeps none.
-    let original: Original?
+    var making: Making?
+    /// The titles still to come, and those that failed: only the summary has
+    /// told of them, and nobody has seen it.
+    var notImported: [String] = []
+
+    // MARK: - The file
 
     static func fileURL(in project: URL, device: DeviceSlug = DeviceIdentity.author.slug) -> URL {
         project.appendingPathComponent(".maugham/importing.\(device.raw).json") // local-path: this device's own slug
     }
 
-    func write(in project: URL) {
+    /// Beside the other imports' records.
+    func write(in project: URL) { Self.save(Self.read(in: project).filter { $0.id != id } + [self], in: project) }
+
+    func remove(in project: URL) { Self.save(Self.read(in: project).filter { $0.id != id }, in: project) }
+
+    private static func save(_ records: [ImportRecord], in project: URL) {
+        let file = fileURL(in: project)
+        guard !records.isEmpty else {
+            try? FileManager.default.removeItem(at: file) // raw-delete: this device's own record
+            return
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        do { try encoder.encode(self).write(to: Self.fileURL(in: project), options: .atomic) } catch {
+        do { try encoder.encode(records).write(to: file, options: .atomic) } catch {
             importRecordLog.error("the import record was not written: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    static func remove(in project: URL) {
-        try? FileManager.default.removeItem(at: fileURL(in: project)) // raw-delete: this device's own record
-    }
-
-    private static func read(in project: URL) -> ImportRecord? {
-        guard let data = try? Data(contentsOf: fileURL(in: project)) else { return nil } // adr-0018-ok: this device's import record, not manuscript
+    private static func read(in project: URL) -> [ImportRecord] {
+        guard let data = try? Data(contentsOf: fileURL(in: project)) else { return [] } // adr-0018-ok: this device's import record, not manuscript
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(ImportRecord.self, from: data)
+        return (try? decoder.decode([ImportRecord].self, from: data)) ?? []
     }
 
-    /// What to say of a piece that was cut off in `store`'s project, once: the
-    /// record goes with the answer. Nil with none, or for one still being made.
+    // MARK: - What is said
+
+    /// What to say of every import that was cut off in `store`'s project, once:
+    /// the records go with the answer. Nil with none; one still going on stays.
     @MainActor
     static func takeUnfinished(in store: ProjectStore, run: UUID = thisRun) -> String? {
-        guard let record = read(in: store.url), record.run != run else { return nil }
-        remove(in: store.url)
-        return record.sentence(in: store.manifest)
+        let all = read(in: store.url), cutOff = all.filter { $0.run != run }
+        guard !cutOff.isEmpty else { return nil }
+        save(all.filter { $0.run == run }, in: store.url)
+        let said = cutOff.compactMap { $0.sentence(in: store.manifest) }
+        return said.isEmpty ? nil : said.joined(separator: "\n\n")
     }
 
+    func sentence(in manifest: ProjectManifest) -> String? {
+        let cut = making?.sentence(in: manifest)
+        guard !notImported.isEmpty else { return cut }
+        // Three by title; of more, two and how many.
+        let named = notImported.prefix(notImported.count > 3 ? 2 : 3).map { "“\($0)”" }
+        let others = notImported.count - named.count
+        let list = ImportWords.list(named + (others > 0 ? ["\(others.formatted()) more"] : []))
+        return "\(cut ?? "The import stopped when Maugham quit.") \(list) \(notImported.count == 1 ? "was" : "were") not imported."
+    }
+}
+
+private extension ImportRecord.Making {
     func sentence(in manifest: ProjectManifest) -> String? {
         var title = title
         if let id {
@@ -83,7 +117,7 @@ struct ImportRecord: Codable, Equatable {
         return said
     }
 
-    private func isThere(_ original: Original, in manifest: ProjectManifest) -> Bool {
+    func isThere(_ original: ImportRecord.Original, in manifest: ProjectManifest) -> Bool {
         if let filed = original.filed, TreeWalk.find(id: filed, in: manifest.research) != nil { return true }
         let title = ImportTitle.tidied(original.name)
         // Dates are kept to the second.
