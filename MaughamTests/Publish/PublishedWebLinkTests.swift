@@ -92,8 +92,13 @@ final class PublishedWebLinkTests: XCTestCase {
         for text in places {
             let expected = text.components(separatedBy: link).count - 1
             let (tex, html) = (try latex(text), try xhtml(text))
-            XCTAssertEqual(tex.components(separatedBy: "\\MaughamWebLink{https://e.com/x}{w}").count - 1,
-                           expected, "\(text)\n\(tex)")
+            // An argument holds a number; its address is on a line before it.
+            let inArgument = !text.hasPrefix("-") && !text.hasPrefix(">")
+            for n in 1...expected {
+                assertHolds(tex, inArgument ? "{\\MaughamStoredWebLink{\(n)}{w}}" : "\\MaughamWebLink{https://e.com/x}{w}", text)
+            }
+            let stored = tex.components(separatedBy: "\n").filter { $0.hasPrefix("\\MaughamWebAddress{") }
+            XCTAssertEqual(stored, inArgument ? (1...expected).map { "\\MaughamWebAddress{\($0)}{https://e.com/x}%" } : [], tex)
             XCTAssertEqual(html.components(separatedBy: "<a class=\"web-link\" href=\"https://e.com/x\">w</a>").count - 1,
                            expected, "\(text)\n\(html)")
             let word = try docx(text)
@@ -119,7 +124,8 @@ final class PublishedWebLinkTests: XCTestCase {
         XCTAssertTrue(tex.contains("\\addcontentsline{toc}{subsection}{On the site}"), tex)
         XCTAssertTrue(tex.contains("{On the site}.") || tex.contains("{Section"), tex)
         XCTAssertTrue(tex.contains(
-            "\\subsection*{On \\MaughamWebLink{https://example.com/a\\%20b}{the \\emph{site}}}"), tex)
+            "\\MaughamWebAddress{1}{https://example.com/a\\%20b}%\n\\hypertarget{lbl-sec-on}{}\n"
+            + "\\subsection*{On {\\MaughamStoredWebLink{1}{the \\emph{site}}}}"), tex)
     }
 
     // MARK: - addresses
@@ -217,10 +223,10 @@ final class PublishedWebLinkTests: XCTestCase {
     /// The body brings the macro only when it has a link, so every other body
     /// keeps its bytes, and the fallback needs nothing from the template.
     func test_theFallbackIsInABodyWithALink_andInNoOther() throws {
-        let fallback = "\\providecommand{\\MaughamWebLink}[2]"
+        let fallback = "\\ifdefined\\MaughamWebLink\\else\\protected\\gdef\\MaughamWebLink#1#2"
         XCTAssertTrue(try latex("[x](https://e.com)").contains(fallback))
         XCTAssertTrue(try latex("A[^1].\n\n[^1]: [x](https://e.com)").contains(fallback))
-        XCTAssertFalse(try latex("No link [here] (at all).").contains("MaughamWebLink"))
-        XCTAssertFalse(try latex("[x](../a.md)").contains("MaughamWebLink"))
+        XCTAssertFalse(try latex("No link [here] (at all).").contains("MaughamWeb"))
+        XCTAssertFalse(try latex("[x](../a.md)").contains("MaughamWeb"))
     }
 }

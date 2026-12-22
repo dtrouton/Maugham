@@ -92,9 +92,9 @@ final class WebLinkCompileTests: XCTestCase {
         return out
     }
 
-    private func compile() async throws -> PDFDocument {
+    private func compile(_ text: String = WebLinkCompileTests.text) async throws -> PDFDocument {
         let compiler = try PDFCompiler(
-            projectURL: project, astSource: Book(text: Self.text),
+            projectURL: project, astSource: Book(text: text),
             config: PublishConfig(metadata: .init(title: "Link Book", author: "Tester")),
             jobManager: CompileJobManager(), maughamVersion: "0.0.0-test")
         let result = try await compiler.compile(label: nil)
@@ -163,6 +163,77 @@ final class WebLinkCompileTests: XCTestCase {
         let pdf = try await compile()
         assertPrintsWordsAndNoAddress(pdf)
         XCTAssertTrue(links(in: pdf).isEmpty)
+    }
+
+    // MARK: - a design that works on its headings
+
+    /// A heading, a caption, a table and a note are all arguments, and a
+    /// design may set one in capitals, space its letters or move it to the
+    /// running head. The words follow; the address is still the address.
+    private static func argumentText(_ argumentHeading: String) -> String { """
+        \(argumentHeading) Intro [site](https://head.example/Path_a%20b/~x$1#c&d) end
+
+        Text[^1].
+
+        | [Cell](https://cell.example/Path_a) | b |
+        |---|---|
+        | c | d |
+        Table: Caption [there](https://caption.example/Path_a) end
+
+        [^1]: Said [Note](https://note.example/Path_a).
+        """ }
+    private static let argumentAddresses: Set<String> = [
+        "https://head.example/Path_a%20b/~x$1#c&d", "https://cell.example/Path_a",
+        "https://caption.example/Path_a", "https://note.example/Path_a",
+    ]
+
+    private func assertArgumentLinksSurvive(
+        _ design: String, explicit: Bool = true, mark: String = "#", heading: String, caption: String = "Captionthereend",
+        file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await TectonicProbe.requireReady()
+        try await rewritePreamble {
+            $0.replacingOccurrences(of: "\\usepackage{titlesec}",
+                                    with: "\\usepackage\(explicit ? "[explicit]" : ""){titlesec}\n\(design)")
+        }
+        let pdf = try await compile(Self.argumentText(mark))
+        XCTAssertEqual(Set(links(in: pdf).map(\.url)), Self.argumentAddresses, file: file, line: line)
+        let printed = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined()
+            .components(separatedBy: .whitespacesAndNewlines).joined()
+        for part in [heading, caption] {
+            XCTAssertTrue(printed.contains(part), "\(part) in \(printed)", file: file, line: line)
+        }
+        XCTAssertFalse(printed.lowercased().contains("example"), printed, file: file, line: line)
+    }
+
+    func test_aHeadingSetInCapitals_keepsItsAddress() async throws {
+        try await assertArgumentLinksSurvive(
+            #"\titleformat{\section}{\bfseries}{}{0pt}{\MakeUppercase}"#, explicit: false, heading: "INTROSITEEND")
+    }
+
+    func test_aHeadingSetInCapitals_byTitlesecsExplicitForm_keepsItsAddress() async throws {
+        try await assertArgumentLinksSurvive(
+            #"\titleformat{\section}{\bfseries}{}{0pt}{\MakeUppercase{#1}}"#, heading: "INTROSITEEND")
+    }
+
+    /// soul's commands read their argument letter by letter; the starter
+    /// loads soul. (A subsection: soul breaks the contents' own title.)
+    func test_aLetterspacedHeading_keepsItsAddress() async throws {
+        try await assertArgumentLinksSurvive(
+            #"\titleformat{\subsection}{\bfseries}{}{0pt}{\so{#1}}"#, mark: "##", heading: "Intrositeend")
+    }
+
+    /// The running head is set when its page ships, for the last page after
+    /// the body's group has closed. The book's own `\MaughamWebLink`, as the
+    /// guide first gave it, is handed the address here too.
+    func test_aRunningHeadAndACaptionInCapitals_andTheBooksOwnLink_keepTheAddress() async throws {
+        try await assertArgumentLinksSurvive(#"""
+            \titleformat{\section}{\bfseries}{}{0pt}{\MakeUppercase{#1}\markright{\MakeUppercase{#1}}}
+            \makeatletter
+            \def\ps@plain{\def\@oddhead{HEAD \expandafter\@secondoftwo\botmark}\let\@evenhead\@oddhead\def\@oddfoot{}\let\@evenfoot\@oddfoot}
+            \AtBeginDocument{\pagestyle{plain}\def\LT@makecaption#1#2#3{\LT@mcol\LT@cols c{\MakeUppercase{#3}}}}
+            \makeatother
+            \newcommand{\MaughamWebLink}[2]{\href{#1}{\underline{#2}}}
+            """#, heading: "HEADINTROSITEEND", caption: "CAPTIONTHEREEND")
     }
 
     // MARK: - EPUB

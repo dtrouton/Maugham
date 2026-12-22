@@ -238,7 +238,7 @@ final class ReportProjectCreationTests: XCTestCase {
         let golden: [String: String] = [
             "backmatter.tex": "f9e196a3871432d8e28dd1079a432d4474f6494c76b5089588df289892128e89",
             "config.json": "85dfc7c2b44b1457704bb965e0ebb682723ab7c1be132daaa3539f8caccb1c6a",
-            "EMISSION.md": "b7bd51296c967387e8fb24f39b4c0f550144088df5982467710005cf25945485",  // web links: the \MaughamWebLink section and two examples; no design file changed
+            "EMISSION.md": "dee839bae05b9dc4e183d4174ef8a72b414b6925d5aeeae66b2ddd2db2bc4c75",  // web links: the \MaughamWebLink section and three examples; no design file changed
             "frontmatter.tex": "0537b0bf87fd28119e7c55134f786e95ed0ea5a6bdf972210f5b62521312390b",
             "preamble.tex": "6d6e044b7729318a1c25b75f0793e70124c9c1521f6faf2b6f27f31bb75525cc",
             "prose.tex": "233eea1e200b03d427a0bfc236138790d4b46b2be3d26654559ee6013e4f239d",

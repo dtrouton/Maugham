@@ -33,6 +33,7 @@ public enum EmissionContract {
         .init(label: "Bold italic", source: "Both ***kinds*** now."),
         .init(label: "Strikethrough", source: "Cut ~~this clause~~ entirely."),
         .init(label: "Web link", source: "See [the *site*](https://example.com/a_b#c)."),
+        .init(label: "Web link in a heading", source: "## On [the *site*](https://example.com/a_b#c)"),
         .init(label: "Brackets around anything else print as typed",
               source: "See [the notes](../notes.md)."),
         .init(label: "Escaped asterisk", source: #"A literal \*star\* here."#),
@@ -739,7 +740,7 @@ public enum EmissionContract {
     ### The prologue is one contract
 
     Every body opens with the same three lines — anchored or not, \
-    single-language or not (a body with a web link adds a fourth, below):
+    single-language or not (a body with a web link adds its own, below):
 
     ```latex
     \\providecommand{\\st}[1]{#1}
@@ -775,25 +776,42 @@ public enum EmissionContract {
     `\\MaughamCrossLink`, never this.
 
     **LaTeX** — `\\MaughamWebLink{address}{words}`. The first argument is \
-    escaped for `\\href` and also prints as itself. A body with a web link \
-    adds one line to its prologue, and no other body does:
+    escaped for `\\href` and also prints as itself.
+
+    **In a heading, a caption, a table or a footnote the address stands \
+    before it**, on a line of its own under a number, and the link names the \
+    number:
 
     ```latex
-    \\providecommand{\\MaughamWebLink}[2]{\\ifdefined\\href\\begingroup\\hypersetup{pdfborder={0 0 0}}\\href{#1}{#2}\\endgroup\\else#2\\fi}
+    \\MaughamWebAddress{1}{https://example.com/a\\_b}%
+    \\subsection*{See {\\MaughamStoredWebLink{1}{the site}}}
+    ```
+
+    `\\MaughamStoredWebLink` gives `\\MaughamWebLink` the stored address and \
+    the words when it is typeset, so there is one command to design. The \
+    address is therefore safe from whatever the template does to the \
+    argument: `\\MakeUppercase` on a heading, a caption or a running head \
+    changes the words and not the address. Inside soul's `\\so`, `\\st` and \
+    `\\ul` a link works but its own words are left as they are, not \
+    spaced, struck or underlined. Leave both commands alone; do not redefine \
+    them.
+
+    A body with a web link adds these lines to its prologue, and no other \
+    body does:
+
+    ```latex
+    \(LaTeXBodyEmitter.webLinkCommands.joined(separator: "\n"))
     ```
 
     So the default is quiet: the words in the style around them, no box, and \
     no color unless the preamble sets hyperref's `colorlinks`. Without \
     hyperref the words print and link nowhere. For any other look, define \
-    the command in the preamble, where it wins:
+    the command in the preamble, where it wins. Define it robust, with \
+    `\\DeclareRobustCommand` and not `\\newcommand`:
 
     ```latex
-    \\newcommand{\\MaughamWebLink}[2]{\\href{#1}{\\underline{#2}}}
+    \\DeclareRobustCommand{\\MaughamWebLink}[2]{\\href{#1}{\\underline{#2}}}
     ```
-
-    A heading, a caption, a table cell and a footnote can all hold one, so a \
-    template that sets headings with `\\MakeUppercase` uppercases the address \
-    too, and breaks it: use small capitals, or a font feature.
 
     **XHTML** — `<a class="web-link" href="…">words</a>`. A section file with \
     one says `a.web-link { color: inherit; text-decoration: none; }` before \
