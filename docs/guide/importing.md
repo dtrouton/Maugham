@@ -1,0 +1,62 @@
+# Importing Your Work
+
+Stories and scripts you already have can come in all at once: single files, whole folders and zips, mixed. Maugham reads them, shows you what it found, and writes nothing until you press **Import**. It never changes anything already in a book.
+
+### What it reads
+
+- **Word** (`.docx` and the older `.doc`) and **RTF**.
+- **Plain text** (`.txt`, `.text`, and old files with no extension), **Markdown** (`.md`, `.markdown`) and **Fountain** (`.fountain`).
+- **Folders and zips** holding any of these.
+
+It does not read **Pages** files (in Pages, choose File ▸ Export To ▸ Word), **Final Draft** files (`.fdr`, `.fdx`) yet, or **Scrivener** projects. A file protected by a password, a zip inside a zip and a `.gdoc` link are not opened either. Anything it can't read is listed in the window with the reason, and the rest go ahead.
+
+### From Google Drive
+
+A `.gdoc` file on your Mac holds only a link, not your words. In Google Drive on the web, right-click the folder and choose **Download**. Drive gives you a zip with each Google Doc saved as a Word file. Give Maugham the zip as it is; there is no need to unzip it, and each file keeps the date you last changed it.
+
+### Opening the window
+
+- **File ▸ Import…**
+- **Import…** on the Welcome window.
+- **Drop documents on the manuscript in the binder**, with that project already chosen. Pictures and other files dropped on a chapter are attached to it as before, and a drop on Research still just adds the file.
+
+### Choosing where each text goes
+
+The top of the window says what Import will make. Under it, **Into** is a new project (you choose its kind, name and folder) or one you have open. Several files suggest a Collection, one file with several chapters a Novel, one script a Screenplay.
+
+Each row is one piece. Untick it to leave it out. With a row selected you can change its title, send it to **Manuscript**, **Research** or **Leave Out**, and say whether it is written as **Prose** or **Script**. A script keeps its lines as typed, for Fountain to read. Maugham suggests Script from the shape of the text; you decide. Script is offered only where the project can hold one. Select several rows to set them together, or right-click to send some to a different open project.
+
+The text on the right is the text as it will be written.
+
+### Splitting and joining
+
+A file with chapter headings, titles after page breaks, or lines that are only "Chapter 7" or "Part Two" arrives as several rows. To correct it:
+
+- **Split Here** (⇧⌘J) starts a new text at the paragraph you clicked.
+- **Join with Above** (⌘J) makes a row part of the one above again.
+
+A wide gap in a file may be a scene break. It is shown as a dashed line, and written only if you tick the box above the text.
+
+### Copies and drafts
+
+- **The same text twice.** The newest is kept and the others start unticked. Where each holds something the other doesn't, such as italics or comments, both stay ticked and the window says what differs.
+- **Drafts of one text.** All of them stay ticked, because which one you want is your call. The window says how much they share. **Compare** shows two side by side; **Keep Newest** unticks the others.
+- **Already in the book.** When you import into a project, its pieces are compared too, so importing the same files twice is noticed.
+
+### What comes across
+
+Paragraphs, headings, scene breaks, bold, italics and strikethrough, lists, tables, footnotes, links and pictures. Your quotes and dashes stay as you typed them. Underlining becomes italics. Where something you typed would be taken for formatting, a small mark is added, and you can see it.
+
+**Not carried:** fonts, colours, sizes and page layout; page headers and footers, text boxes and drawings; comments marked as resolved; hidden text. Each row says what it will lose, with the number of words where words are lost, **before anything is written**.
+
+### Comments and tracked changes
+
+A comment in a Word or Google Docs file becomes a note on the same words, waiting in [To resolve](right-column.md), under the commenter's name, with its replies. A change not yet accepted becomes a [suggestion](annotations-and-suggestions.md): the text keeps the original, and you accept or reject it. A change that adds, removes, splits or joins a paragraph becomes a comment with its words instead. A name in a file that could be mistaken for you, Claude or someone in the book is shown with "(in the file)". Text sent to Research lists its comments at the end of the note.
+
+### The originals
+
+**Keep the original files in Research** is ticked unless you untick it, and shows their total size. The files go into a group called **Imported files** with the date. Each imported piece is linked to its own original. Research notes are not linked, but their originals are in the same group. From a zip you get the file that was inside it.
+
+### Stopping, and trying again
+
+While it runs you can press **Stop**: the piece being added is finished, and everything added stays. The summary says what was imported, what could not be and why, and what is left; **Import the Rest** or **Try Again** adds only what is missing. A new project is made whole or not at all: if one part of it fails, it goes to the Trash and you are still in the window. Quitting also stops between two pieces.

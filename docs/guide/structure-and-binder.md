@@ -81,6 +81,9 @@ A chapter's row menu also has **Tags…**, **Link to Another Chapter…**, **Lin
 
 ### Dragging
 
+Documents dropped from the Finder on the manuscript open the [import window](importing.md). Other files dropped on a chapter are attached to it.
+
+
 Drag rows to reorder them, move chapters between Parts, link research to a chapter, bind a card, file a capture or send a figure. **While you drag, the binder shows what the drop would do**: a dashed ring around a row means *into it*; a line with a small hollow circle at its left end means *here, between rows*. Where nothing would land, nothing shows, and the drag springs back.
 
 Folders move on disk with the chapters. Filenames keep an `NN-` prefix so Finder's order matches the binder's. If gaps appear after deletes, **Tidy Filenames** (right-click a Part, or File ▸ Tidy All Filenames) renumbers them.

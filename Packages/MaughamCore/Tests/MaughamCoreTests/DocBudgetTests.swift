@@ -11,10 +11,10 @@ final class DocBudgetTests: XCTestCase {
 
     /// Repo-relative path → the most words it may hold.
     static let wordCeilings: [String: Int] = [
-        "CLAUDE.md": 3_105,  // hard cap 4,000 words
+        "CLAUDE.md": 3_125,  // hard cap 4,000 words
         "docs/tripwires.md": 8_001,  // +row 62 (2026-12-18)
         "docs/testing/TROUBLESHOOTING.md": 4_506,
-        "docs/INDEX.md": 466,
+        "docs/INDEX.md": 478,
         "Maugham/Canvas/AREA.md": 7_951,
         "Maugham/OpLog/AREA.md": 7_981,
         "Maugham/Views/AREA.md": 7_963,

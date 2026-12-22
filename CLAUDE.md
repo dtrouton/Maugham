@@ -165,6 +165,7 @@ Before editing a path, read the area guide its row names. If a path matches seve
 | `Maugham/Compiler/**` | `Maugham/Compiler/AREA.md` | The compiler reads and never writes; Maugham writes at ingest. A new `claude` service joins `AgentRoster`, the one teardown. |
 | `Maugham/MCP/**` | `Maugham/MCP/AREA.md` | One catalogue, `MCPToolCatalog.all`; MCP never writes manuscript text. |
 | `Maugham/Publish/**` | `Maugham/Publish/AREA.md`; the emission contract is `Maugham/Resources/PublishStarter/EMISSION.md` (generated) | Edit `EmissionContract.swift`, never `EMISSION.md`; keep `style_file` inside its `\begingroup`. |
+| `Maugham/Import/**` | `Maugham/Import/AREA.md` | No word is lost untold, and nothing is written before the writer presses Import. |
 | `Maugham/Updates/**` | `Maugham/Updates/AREA.md` | — |
 | `Maugham/Models/**` | `Maugham/Views/AREA.md` for WindowSubject, ClickRule, RightColumnPosition, PulledUp, BinderSubject, TreePane; `Maugham/Compiler/AREA.md` for AuthorReader, RoundEditor, ActivePassMemory, CompilerModelChoice | A run never resolves its reader from the other loop's memory (tripwire 34). |
 | `MaughamPhone/**` | `MaughamPhone/AREA.md` | AppKit never; WhisperKit is Mac-only. |

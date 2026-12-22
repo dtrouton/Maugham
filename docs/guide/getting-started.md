@@ -1,6 +1,6 @@
 # Getting Started
 
-When you launch Maugham, the Welcome window offers **New project…** and **Open project…**, with your recent projects beside them. Click **New project…**.
+When you launch Maugham, the Welcome window offers **New project…** and **Open project…**, with your recent projects beside them. To start from work you already have, **Import…** is there too: see [Importing Your Work](importing.md). Otherwise click **New project…**.
 
 You'll be asked to pick a project type:
 

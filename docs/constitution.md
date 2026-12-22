@@ -93,7 +93,7 @@ Some AI tasks claim to *reproduce* the writer's own words rather than propose ne
 
 So: AI-reproduced content is unverified manuscript-candidate text until the writer confirms it against the source. The reproduction and its source must be checkable side by side; reproduced text must never auto-place into the manuscript; and it must never silently shed its unconfirmed status.
 
-**Violated if:** transcribed, OCR'd, or imported text flows into the manuscript without a per-instance writer confirmation; the source (photo, scan, original) isn't available beside the reproduction for checking; reproduced text is presented as indistinguishable from words the writer confirmed.
+**Violated if:** text reproduced by a model flows into the manuscript without a per-instance writer confirmation; the source (photo, scan, original) isn't available beside the reproduction for checking; reproduced text is presented as indistinguishable from words the writer confirmed.
 
 **We'd know this was wrong if:** the identity core wouldn't move — reproduction must stay verifiable and never auto-authored; it is must-not #1 seen in a mirror. The *friction* is a position: if transcription grew reliable enough that side-by-side confirmation became pure ceremony, the mechanism could lighten — but never below "the writer can always see the source, and nothing reproduced enters the manuscript unbidden." Reliability rising does not make a hidden fabrication less catastrophic; it makes it rarer and therefore less expected, which cuts the other way.
 

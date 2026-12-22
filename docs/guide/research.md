@@ -15,7 +15,7 @@ A note linked to two chapters shows in both folds. One that no chapter holds is 
 - **New Table** — the same menus offer a blank table: three columns, a header row and three empty rows, named "Untitled Table". It opens in the table grid.
 - **New Group** — a folder. Groups nest.
 - **Add Web Link…** — paste a URL.
-- **Drag in from Finder** — images, PDFs, audio, text files.
+- **Drag in from Finder** — images, PDFs, audio, text files. A file dropped here is added as it is; to bring text in as pieces or notes, use [Import](importing.md).
 - **Paste an image** — ⌘V into a note. It is saved as `pasted-…png` beside your notes.
 
 "Palette" is the Palette section's own folder, so a top-level group can't take that name; a nested one can.
