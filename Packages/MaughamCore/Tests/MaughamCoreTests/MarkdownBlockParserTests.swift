@@ -160,27 +160,29 @@ final class MarkdownBlockParserTests: XCTestCase {
     /// nothing else). Without this the publish anchor map could place a ¶id on
     /// the wrong node and no other test would notice.
     func test_lineRangesTileEveryFixture() {
-        for src in Self.rangeCorpus {
-            let lineCount = src.components(separatedBy: "\n").count
-            let ranges = MarkdownBlockParser.parseWithLineRanges(src).map(\.lines)
-            var covered = Set<Int>()
-            var previousEnd = 0
-            for range in ranges {
-                XCTAssertFalse(range.isEmpty,
-                    "empty block range in \(src.debugDescription)")
-                XCTAssertGreaterThanOrEqual(range.lowerBound, previousEnd,
-                    "overlapping/unordered ranges \(ranges) in \(src.debugDescription)")
-                XCTAssertLessThanOrEqual(range.upperBound, lineCount,
-                    "range \(range) out of bounds (\(lineCount) lines) in \(src.debugDescription)")
-                previousEnd = range.upperBound
-                covered.formUnion(range)
-            }
-            let lines = src.components(separatedBy: "\n")
-            for (i, line) in lines.enumerated() where !covered.contains(i) {
-                XCTAssertTrue(
-                    line.trimmingCharacters(in: .whitespaces).isEmpty,
-                    "line \(i) (\(line.debugDescription)) is uncovered but not blank, in \(src.debugDescription)")
-            }
+        for src in Self.rangeCorpus { assertRangesTile(src) }
+    }
+
+    private func assertRangesTile(_ src: String, file: StaticString = #filePath, line: UInt = #line) {
+        let lines = src.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        let ranges = MarkdownBlockParser.parseWithLineRanges(src).map(\.lines)
+        var covered = Set<Int>()
+        var previousEnd = 0
+        for range in ranges {
+            XCTAssertFalse(range.isEmpty,
+                "empty block range in \(src.debugDescription)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(range.lowerBound, previousEnd,
+                "overlapping/unordered ranges \(ranges) in \(src.debugDescription)", file: file, line: line)
+            XCTAssertLessThanOrEqual(range.upperBound, lines.count,
+                "range \(range) out of bounds (\(lines.count) lines) in \(src.debugDescription)", file: file, line: line)
+            previousEnd = range.upperBound
+            covered.formUnion(range)
+        }
+        for (i, text) in lines.enumerated() where !covered.contains(i) {
+            XCTAssertTrue(
+                text.trimmingCharacters(in: .whitespaces).isEmpty,
+                "line \(i) (\(text.debugDescription)) is uncovered but not blank, in \(src.debugDescription)",
+                file: file, line: line)
         }
     }
 
@@ -191,5 +193,71 @@ final class MarkdownBlockParserTests: XCTestCase {
             "# H\n\nprose one\nprose two\n\n```\nfenced\n```\n\n> quote")
             .map(\.lines)
         XCTAssertEqual(ranges, [0..<1, 2..<4, 5..<8, 9..<10])
+    }
+
+    // MARK: - a parse always comes back
+
+    /// Every space the trim removes, the marker strip removes too: a `>` the
+    /// two disagreed about was parsed again, unchanged, until the stack ran out.
+    func test_aQuoteAfterAnySpaceTheTrimRemoves() {
+        let spaces = (UInt32(0)...0xFFFF).compactMap(Unicode.Scalar.init)
+            .filter(CharacterSet.whitespaces.contains)
+        for named in ["\u{A0}", "\u{2003}", "\u{200B}", "\u{3000}"] as [Unicode.Scalar] {
+            XCTAssertTrue(spaces.contains(named), "U+\(String(named.value, radix: 16)) is not trimmed")
+        }
+        for space in spaces {
+            let blocks = MarkdownBlockParser.parseWithLineRanges("before\n\(space)> hello\n \(space)>> deeper\nafter")
+            let name = "U+\(String(space.value, radix: 16))"
+            XCTAssertEqual(blocks.map(\.block), [
+                .paragraph(lines: ["before"]),
+                .blockquote(blocks: [.paragraph(lines: ["hello"]),
+                                     .blockquote(blocks: [.paragraph(lines: ["deeper"])])]),
+                .paragraph(lines: ["after"]),
+            ], name)
+            XCTAssertEqual(blocks.map(\.lines), [0..<1, 1..<3, 3..<4], name)
+        }
+    }
+
+    /// Quotes inside quotes stop at a depth; the marks past it are text, so a
+    /// pasted line of ten thousand `>` is neither a crash nor a loss.
+    func test_quotesPastTheDeepestAreText() {
+        let limit = MarkdownBlockParser.deepestQuote
+        for count in [1, limit, limit + 1, 10_000] {
+            let src = String(repeating: ">", count: count) + " far down\n\nafter"
+            let parsed = MarkdownBlockParser.parseWithLineRanges(src)
+            XCTAssertEqual(parsed.map(\.lines), [0..<1, 2..<3])
+            var inner = parsed.map(\.block)
+            var depth = 0
+            while case .blockquote(let blocks)? = inner.first { inner = blocks; depth += 1 }
+            XCTAssertEqual(depth, min(count, limit))
+            let left = String(repeating: ">", count: count - depth)
+            XCTAssertEqual(inner.first, .paragraph(lines: [left.isEmpty ? "far down" : left + " far down"]))
+        }
+    }
+
+    /// Markers and spaces in any order: the parse returns, and its ranges tile.
+    func test_anyMarkersAndSpacesParse() {
+        let pieces = [">", ">", ">", "#", "-", "*", "+", "1.", "|", "|---|", "```", "[^1]:", "![a](./b)", "x", "\u{301}",
+                      " ", " ", "\t", "\u{A0}", "\u{2003}", "\u{200B}", "\u{3000}", "\u{2028}", "\r", "\r\n", "\n", "\n", "\n\n"]
+        var rng = SplitMix(state: 20_261_221)
+        for _ in 0..<20_000 {
+            let src = (0..<Int.random(in: 1...14, using: &rng)).map { _ in pieces.randomElement(using: &rng)! }.joined()
+            assertRangesTile(src)
+            let ranges = ManuscriptBlocks.parse(src).map(\.lines)
+            for (one, next) in zip(ranges, ranges.dropFirst()) {
+                XCTAssertLessThanOrEqual(one.upperBound, next.lowerBound, src.debugDescription)
+            }
+        }
+    }
+
+    private struct SplitMix: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
     }
 }

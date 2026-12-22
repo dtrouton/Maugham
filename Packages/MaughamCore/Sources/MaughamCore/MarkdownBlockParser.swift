@@ -20,6 +20,11 @@ public enum MarkdownBlock: Equatable, Sendable {
 /// fence → blank → thematic break → heading → blockquote → table → list →
 /// solo image → paragraph.
 public enum MarkdownBlockParser {
+    /// How deep quotes nest. A `>` past it is text: each level is a call on the
+    /// stack, here and in every reader of the blocks, and one pasted line can
+    /// hold thousands.
+    static let deepestQuote = 32
+
     public static func parse(_ text: String) -> [MarkdownBlock] {
         parseWithLineRanges(text).map(\.block)
     }
@@ -38,6 +43,12 @@ public enum MarkdownBlockParser {
     /// on the first node that paragraph produced.
     public static func parseWithLineRanges(
         _ text: String
+    ) -> [(block: MarkdownBlock, lines: Range<Int>)] {
+        parse(text, insideQuotes: 0)
+    }
+
+    private static func parse(
+        _ text: String, insideQuotes depth: Int
     ) -> [(block: MarkdownBlock, lines: Range<Int>)] {
         // CRLF → LF once, here. `\r\n` is one line break either way, so the
         // returned line indices still index the caller's original string split
@@ -88,16 +99,14 @@ public enum MarkdownBlockParser {
             // Blockquote: consecutive `>`-prefixed lines, marker-stripped and
             // recursively parsed. No lazy continuation — a non-`>` line ends
             // the quote and is left for the outer loop to reprocess.
-            if trimmed.hasPrefix(">") {
-                var quoteLines: [String] = []
-                while i < lines.count {
-                    let t = lines[i].trimmingCharacters(in: .whitespaces)
-                    guard t.hasPrefix(">") else { break }
-                    quoteLines.append(stripQuoteMarker(lines[i]))
-                    i += 1
-                }
-                blocks.append((.blockquote(blocks: parse(quoteLines.joined(separator: "\n"))),
-                               blockStart..<i))
+            var quoteLines: [String] = []
+            while i < lines.count, let inner = quoted(lines[i], insideQuotes: depth) {
+                quoteLines.append(inner)
+                i += 1
+            }
+            if !quoteLines.isEmpty {
+                let inner = parse(quoteLines.joined(separator: "\n"), insideQuotes: depth + 1)
+                blocks.append((.blockquote(blocks: inner.map(\.block)), blockStart..<i))
                 continue
             }
 
@@ -174,7 +183,7 @@ public enum MarkdownBlockParser {
             while i < lines.count {
                 let t = lines[i].trimmingCharacters(in: .whitespaces)
                 if t.isEmpty || isThematicBreakLine(t) || parseHeading(t) != nil
-                    || t.hasPrefix(">") {
+                    || quoted(lines[i], insideQuotes: depth) != nil {
                     break
                 }
                 paraLines.append(lines[i])
@@ -242,13 +251,19 @@ public enum MarkdownBlockParser {
         return (ordered, String(line[idx...]))
     }
 
-    /// Strip leading whitespace, one `>`, and one optional following space.
-    private static func stripQuoteMarker(_ line: String) -> String {
-        let trimmedLeading = String(line.drop(while: { $0 == " " || $0 == "\t" }))
-        guard trimmedLeading.hasPrefix(">") else { return line }
-        var rest = String(trimmedLeading.dropFirst())
+    /// A quote line without its leading whitespace, one `>` and one optional
+    /// following space; nil when the line is no quote. The one answer to both
+    /// questions, so a line read as a quote has always lost a marker and the
+    /// recursion ends. Leading whitespace is what `trimmingCharacters` removes
+    /// everywhere else here (a no-break or zero-width space too).
+    private static func quoted(_ line: String, insideQuotes depth: Int) -> String? {
+        guard depth < deepestQuote else { return nil }
+        let start = line.unicodeScalars.drop(while: CharacterSet.whitespaces.contains)
+        var rest = Substring(start)
+        guard rest.hasPrefix(">") else { return nil }
+        rest.removeFirst()
         if rest.hasPrefix(" ") { rest.removeFirst() }
-        return rest
+        return String(rest)
     }
 
     /// A GFM-style delimiter row: pipe-separated cells each matching `:?-+:?`.

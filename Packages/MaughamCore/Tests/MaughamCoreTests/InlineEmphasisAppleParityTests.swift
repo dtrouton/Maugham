@@ -48,4 +48,13 @@ final class InlineEmphasisAppleParityTests: XCTestCase {
                            "scanner and Apple disagree on \(s)")
         }
     }
+
+    /// A run that closes one stretch and opens the next takes its closing marks
+    /// from its left and its opening ones from what is left, so no star is shown.
+    func testParityWhereOneRunClosesAndOpens() {
+        for s in ["*a***b**", "**a***b*", "*a****b***", "***a****b*", "x *one two***three** y"] {
+            XCTAssertEqual(scannerTraitsPerVisibleChar(s), appleTraitsPerVisibleChar(s),
+                           "scanner and Apple disagree on \(s)")
+        }
+    }
 }

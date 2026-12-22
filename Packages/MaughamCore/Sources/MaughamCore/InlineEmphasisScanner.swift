@@ -107,6 +107,9 @@ public enum InlineEmphasisScanner {
             let location: Int
             let original: Int
             var remaining: Int
+            /// What it used as a closer, from its left. A run closes before it
+            /// opens, so its opening marks are taken to the right of these.
+            var closed = 0
             let canOpen: Bool
             let canClose: Bool
             let kind: UInt16
@@ -155,12 +158,10 @@ public enum InlineEmphasisScanner {
                         trait = use == 2 ? .bold : .italic
                     }
                     // Opener consumes its RIGHTMOST `use`; closer its LEFTMOST.
-                    let openMarkerLoc =
-                        delims[openerIdx].location + delims[openerIdx].remaining - use
+                    let openMarkerLoc = delims[openerIdx].location
+                        + delims[openerIdx].closed + delims[openerIdx].remaining - use
                     markerRanges.append(NSRange(location: openMarkerLoc, length: use))
-                    let closerConsumed =
-                        delims[closerIdx].original - delims[closerIdx].remaining
-                    let closeMarkerLoc = delims[closerIdx].location + closerConsumed
+                    let closeMarkerLoc = delims[closerIdx].location + delims[closerIdx].closed
                     markerRanges.append(NSRange(location: closeMarkerLoc, length: use))
 
                     // Content spans from the opener run's far-right edge to the
@@ -176,6 +177,7 @@ public enum InlineEmphasisScanner {
                     }
                     delims[openerIdx].remaining -= use
                     delims[closerIdx].remaining -= use
+                    delims[closerIdx].closed += use
                     matchedThisCloser = true
                     if delims[closerIdx].remaining == 0 { break }
                 } else {

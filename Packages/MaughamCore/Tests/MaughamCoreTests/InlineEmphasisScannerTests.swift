@@ -198,4 +198,47 @@ final class InlineEmphasisScannerTests: XCTestCase {
                                               options: [.strikethrough])
         XCTAssertTrue(scan.runs.isEmpty)   // GFM requires ~~
     }
+
+    // MARK: - one run that closes and opens
+
+    func test_aRunThatClosesAndOpens_isAllMarker() {
+        let scan = InlineEmphasisScanner.scan("*a***b**" as NSString)
+        XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 1),
+                                      NSRange(location: 2, length: 3),
+                                      NSRange(location: 6, length: 2)])
+        XCTAssertEqual(scan.runs, [.init(range: NSRange(location: 1, length: 1), traits: .italic),
+                                   .init(range: NSRange(location: 5, length: 1), traits: .bold)])
+    }
+
+    /// The star neither side uses is the one between them.
+    func test_aRunThatClosesAndOpens_leavesItsMiddleStarLiteral() {
+        let scan = InlineEmphasisScanner.scan("*a****b**" as NSString)
+        XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 1),
+                                      NSRange(location: 2, length: 1),
+                                      NSRange(location: 4, length: 2),
+                                      NSRange(location: 7, length: 2)])
+    }
+
+    func test_strikethroughThatClosesAndOpens_isAllMarker() {
+        let scan = InlineEmphasisScanner.scan("~~a~~~~b~~" as NSString, options: [.strikethrough])
+        XCTAssertEqual(scan.markers, [NSRange(location: 0, length: 2),
+                                      NSRange(location: 3, length: 4),
+                                      NSRange(location: 8, length: 2)])
+    }
+
+    /// Every string of stars, letters and spaces up to nine long: the marks
+    /// hidden are exactly the marks used, one opening for one closing, and what
+    /// is not a star is never hidden.
+    func test_markersAreStars_andPairUp() {
+        let alphabet: [Character] = ["*", "a", " "]
+        var strings = [""]
+        for _ in 1...9 {
+            strings = strings.flatMap { s in alphabet.map { s + String($0) } }
+            for s in strings {
+                let hidden = markers(s).joined()
+                XCTAssertTrue(hidden.allSatisfy { $0 == "*" }, s)
+                XCTAssertEqual(hidden.count % 2, 0, "\(s) hides an odd number of stars")
+            }
+        }
+    }
 }

@@ -275,8 +275,9 @@ struct MarkdownInline {
 
     /// Emphasis with no space at its edges: the space between two stretches of
     /// one look takes that look, any other has none. A footnote's mark follows
-    /// the same rule. Where two looks touch and their marks would run together
-    /// (`*a***b**`), the shorter takes the longer's.
+    /// the same rule. Where two looks touch, one run of stars would both close
+    /// and open (`*a***b**`, and `*a**b***` is misread), so the shorter takes
+    /// the longer's.
     private mutating func settleEmphasis(_ losses: inout ImportLosses) {
         var i = 0
         while i < units.count {
@@ -509,9 +510,7 @@ struct MarkdownInline {
             // Only a line that starts with one of these can read as a block.
             guard let start = content.unicodeScalars.first(where: { !Self.isSpace($0) }),
                   "#>-+[<!".unicodeScalars.contains(start) || Character(start).isNumber else { return true }
-            // Always a quote, and never handed to the parser to say so: a `>`
-            // after a space it trims but does not strip (U+2003, U+200B) sends
-            // `MarkdownBlockParser` round for ever.
+            // Always a quote, whatever space is before it.
             if start == ">" { return false }
             guard MarkdownCheckboxScanner.match(content) == nil else { return false }
             if case .note = shape {

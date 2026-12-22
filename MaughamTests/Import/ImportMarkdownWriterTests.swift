@@ -271,8 +271,7 @@ final class ImportMarkdownWriterTests: XCTestCase {
         XCTAssertEqual(publishReads(heading).map(\.kind), ["h2"], heading.text)
     }
 
-    /// `MarkdownBlockParser` never returns from a `>` after a space it trims but
-    /// does not strip, so the writer must not hand it one, nor write one.
+    /// `MarkdownBlockParser` reads a `>` after any space it trims as a quote.
     func test_aTypedQuoteMarkAfterAWideSpaceIsHeld() {
         for space in ["\u{2003}", "\u{200B}", "\u{3000}"] {
             XCTAssertEqual(write("a\n\(space)> b").text, "a  \n\(space)\\> b")
