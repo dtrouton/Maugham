@@ -888,7 +888,8 @@ public final class Document {
     /// Census: `TripwireGrepTests.test_joinAndSplitRecordsAreBuiltInOneFunction`.
     internal nonisolated static func recordedLine(
         _ op: Op, removed: [Op.Removal], created: [String], restored: [String] = [],
-        splits pending: [String: String], guessed pendingGuesses: Set<String> = [], arrangedFrom base: [String]
+        splits pending: [String: String], guessed pendingGuesses: Set<String> = [], arrangedFrom base: [String],
+        homes: ParagraphHomes, lastOrder: (String) -> [String]?
     ) -> Op {
         let made = Set(created)
         let page = op.sequence.map(Set.init)
@@ -908,10 +909,36 @@ public final class Document {
         // The order the line rearranged (D5), on every line that carries
         // one. A line bringing back a paragraph its base lacks is compared by
         // the fold against the base with the return in it (review I1), so
-        // the base is written as it stood. Census:
+        // the base is written as it stood, except beside a paragraph new
+        // since (`returnsBesideANewOne`). Census:
         // `test_arrangedFromIsWrittenInOneFunction`.
+        let arranges = op.sequence.map { order in
+            Document.returnsBesideANewOne(
+                Set(op.restored ?? []).union(restored), on: order, base: base, homes: homes, lastOrder: lastOrder)
+        } ?? true
         return op.markedStepTwo(removed: removed, created: created, restored: restored, splits: splits,
-                                guessed: guessed, arrangedFrom: op.sequence == nil ? [] : base)
+                                guessed: guessed, arrangedFrom: arranges ? [] : base)
+    }
+
+    /// **Whether `order` brings a paragraph back beside one it has not stood
+    /// with**: one of `restored`, not in `base`, next to a paragraph the last
+    /// order that held it (`lastOrder`) did not hold. The fold would put it
+    /// back in its old place, and the new one, hung on what stood there
+    /// without it, on the wrong side of it at the next open. Such a line says
+    /// no base, so its order arranges, over a move another device made and
+    /// this one has not seen. Any other return keeps its base, and that move.
+    /// `lastOrder` is asked only of a paragraph that returns.
+    internal nonisolated static func returnsBesideANewOne(
+        _ restored: Set<String>, on order: [String], base: [String], homes: ParagraphHomes,
+        lastOrder: (String) -> [String]?
+    ) -> Bool {
+        guard !restored.isEmpty else { return false }
+        let returning = Set(restored.map(homes.original)).subtracting(base.map(homes.original))
+        return order.indices.contains { i in
+            guard returning.contains(homes.original(of: order[i])), let last = lastOrder(order[i]) else { return false }
+            let stoodWith = Set(last.map(homes.original))
+            return [i - 1, i + 1].contains { order.indices.contains($0) && !stoodWith.contains(homes.original(of: order[$0])) }
+        }
     }
 
     /// **What a line carries when the writer takes out one of two paragraphs
@@ -3049,7 +3076,8 @@ public final class Document {
                     leavingOut: order ?? sequence, changes: carried, opId: opId, joins: joinMarks,
                     guesses: guessMarks.removed),
                 created: mints(in: carried),
-                restored: restored, splits: splitMarks, guessed: guessMarks.guessed, arrangedFrom: arrangedFrom)
+                restored: restored, splits: splitMarks, guessed: guessMarks.guessed, arrangedFrom: arrangedFrom,
+                homes: liveHomes, lastOrder: { self.logForReverts().lastOrder(holding: $0, homes: self.liveHomes) })
             try await opStore.append(line)
             if let landed = burstAppendDidLandForTesting {
                 burstAppendDidLandForTesting = nil

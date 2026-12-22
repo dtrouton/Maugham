@@ -169,6 +169,14 @@ public final class RevertLog {
     private var ordersRead = 0
     private var orderAfter: [String] = []
 
+    /// **The newest order in the log that held `id`**, read through `homes`:
+    /// for a paragraph off the page, the one its removal recorded, else the
+    /// last a line gave. What a returning line is measured against
+    /// (`Document.recordedLine`).
+    public func lastOrder(holding id: String, homes: ParagraphHomes) -> [String]? {
+        newestOrder(naming: homes.names(of: homes.original(of: id)))?.order
+    }
+
     /// The newest order in the log that names one of `names`, a line's own
     /// or, where the line takes it out, the one it was arranged from.
     func newestOrder(naming names: Set<String>) -> (order: [String], at: Int)? {

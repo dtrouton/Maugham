@@ -78,7 +78,7 @@ Every file in `Maugham/OpLog/` appears once.
 - **A pipe table is one paragraph, so two devices' edits to it collide whole-table** (ADR 0033 §4). A table figure merges per cell.
 - **`Op.at` is display-only**: resolve by opId.
 - **An order only arranges**: a paragraph leaves only by a witnessed `removed` (RULING-68) or untrusted creation (RULING-67). This build marks every manuscript line (`Op.currentOrderRule`); witnesses come from `Document.removals`, the one door. Bursts carry `sequence` only after an ordering change.
-- **Joins, splits, guesses and an order's base are recorded on the line** (rule 5): `PendingBuffer` carries the door's `absorbed`/`split` and `Document.fallbackGuesses` to the burst; guesses are marked only in `removals` and `recordedLine`; order lines write `arranged_from`. Notes follow (`liveHomes`).
+- **Joins, splits, guesses and an order's base are on the line** (rule 5): `PendingBuffer` carries the door's `absorbed`/`split` and `Document.fallbackGuesses` to the burst; guesses marked only in `removals` and `recordedLine`; order lines write `arranged_from` (not `returnsBesideANewOne`'s). Notes follow (`liveHomes`).
 - **Of two edits to one paragraph one stands; the other is a Maugham note, not an `Annotation`** (RULING-70, the told rule): never add one to `annotations()`. `ToldNotSilentPropertyTests` checks RULING-69 and, by the door's acts, that each note keeps its paragraph everywhere, cold too, within its CPU budget, asserted alone (`test.sh only`).
 - **First bootstrap wins** the order; later ones' changes are kept, aliased onto originals in a step-2 log (`ReMintPlan`, ADR 0019; RULING-72: words only); an unmatched copy's removal is `exact`.
 

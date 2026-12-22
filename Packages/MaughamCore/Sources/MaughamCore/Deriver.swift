@@ -358,7 +358,7 @@ public struct ParagraphHomes: Equatable, Sendable {
     }
 
     /// The id `id` is an original's re-minted copy of; itself when it is none.
-    func original(of id: String) -> String { aliases[id] ?? id }
+    public func original(of id: String) -> String { aliases[id] ?? id }
 
     /// Every id that means `original`: its own and each re-minted copy's.
     func names(of original: String) -> Set<String> {

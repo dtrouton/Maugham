@@ -928,6 +928,13 @@ extension Document {
     /// `revertRefusals`' walk and memo.
     public func revertsBringingBack() -> Set<String> { revertStandings().bringsBack }
 
+    /// `revertLog`, made where the log has changed since.
+    internal func logForReverts() -> RevertLog {
+        let log = revertLog ?? RevertLog(ops: _opLogMirror)
+        revertLog = log
+        return log
+    }
+
     private func revertStandings() -> (refused: [String: SuggestionSplice.Reshaped], bringsBack: Set<String>) {
         let homes = liveHomes
         if let memo = revertRefusalsMemo, memo.sequence == sequence, memo.homes == homes,
@@ -935,9 +942,8 @@ extension Document {
             return (memo.refused, memo.bringsBack)
         }
         revertRefusalsWalksForTesting += 1
-        let log = revertLog ?? RevertLog(ops: _opLogMirror)
-        let before = revertLog == nil ? 0 : log.work
-        revertLog = log
+        let before = revertLog?.work ?? 0
+        let log = logForReverts()
         let page = RevertPage(log: log, sequence: sequence, paragraphs: paragraphs, homes: homes)
         defer { revertWorkForTesting += page.work + log.work - before }
         var refused: [String: SuggestionSplice.Reshaped] = [:]
