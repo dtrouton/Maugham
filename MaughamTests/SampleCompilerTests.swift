@@ -303,6 +303,22 @@ final class SampleCompilerTests: XCTestCase {
         XCTAssertFalse(error.isEmpty, "and it must say why")
     }
 
+    /// A chapter that can't be read is told in its error's own sentence.
+    func test_compile_tellsAnUnreadableChapterInItsOwnWords() async throws {
+        struct Unreadable: ProjectASTBuilder.Source {
+            static let error = OpLogStore.ReadError.unreadableFile(name: "p1.jsonl", underlying: "it is a folder")
+            func orderedPieces() throws -> [ProjectASTBuilder.PieceRef] { throw Self.error }
+        }
+        let projectURL = try await makeProject()
+        let outcome = try await SampleCompiler.compile(
+            proposal: try stage([], in: projectURL), selection: selection(["p1"]), projectURL: projectURL,
+            astSource: Unreadable(), language: nil, jobManager: CompileJobManager(),
+            maughamVersion: "0.0.0-test", tectonicVersion: "n/a")
+        guard case .failed(let errors, _) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(errors.map(\.message),
+                       ["the sample compile could not run: " + (try XCTUnwrap(Unreadable.error.errorDescription))])
+    }
+
     /// A project with no publish tree cannot be sampled — and that is a value on
     /// the result, not a thrown error the caller has to catch to keep the run
     /// alive (spec §6: a sample failure ends the design round clean).

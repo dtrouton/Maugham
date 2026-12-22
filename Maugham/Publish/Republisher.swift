@@ -210,7 +210,8 @@ public struct Republisher {
             throw error
         } catch {
             throw RepublishError.unreadableSnapshotConfig(
-                "This snapshot's config.json could not be read (\(error)), so "
+                "This snapshot's config.json could not be read ("
+                + PublishProblem.withoutClosingStop(error.refusalSentence) + "), so "
                 + "there is no record of which language the book itself is "
                 + "written in — and without that a republish cannot tell a "
                 + "translated edition from the source.")
@@ -359,7 +360,7 @@ public struct Republisher {
             // moved and no job exists yet for any of them.
             let diag = TectonicLogParser.Diagnostic(
                 level: .error, file: nil, line: nil,
-                message: String(describing: error),
+                message: error.refusalSentence,
                 contextLines: progress.reportLines)
             await jobManager.fail(
                 jobID: jobID, errors: [diag],

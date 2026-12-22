@@ -141,6 +141,72 @@ final class PublishReadsTheBookItWasHandedTests: XCTestCase {
         assertAsHanded(try words(again.outputPath), "republish")
     }
 
+    /// A chapter whose history file can't be read is refused in its own
+    /// sentence, whether it is closed or on the recovery pane's read-only
+    /// partial view, which holds only the part that could be read.
+    func test_aChapterThatCannotAllBeReadIsRefusedInItsOwnWords() async throws {
+        let path = try XCTUnwrap(ProjectStore.collectDocuments(in: store.manifest.structure).first { $0.id == openID }?.path)
+        let made = try publication(try await orchestrator(source()).compile(format: .epub, label: nil))
+        documents.unregister(path: path)
+        await open.close()
+        let blocked = try OpLogStore.opLogFileURL(forDocId: openID, deviceSlug: DeviceSlug.make(from: "bad"), in: url)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+
+        func assertRefused(_ standing: String, line: UInt = #line) async throws {
+            let handed = source()
+            let sentence: String
+            do {
+                _ = try handed.orderedPieces()
+                return XCTFail("\(standing): read as whole", line: line)
+            } catch let error as OpLogStore.ReadError {
+                sentence = try XCTUnwrap(error.errorDescription)
+            }
+            XCTAssertTrue(sentence.contains("Maugham won't open a shortened version over it."), sentence, line: line)
+            guard case .failed(let errors, _) = try await orchestrator(handed).compile(format: .epub, label: nil) else {
+                return XCTFail("\(standing): published", line: line)
+            }
+            XCTAssertEqual(errors.map(\.message), [sentence], standing, line: line)
+            guard case .failed(let again, _) = try await Republisher(
+                projectURL: url, astSource: handed, publicationStore: stores.publicationStore,
+                snapshotStore: stores.snapshotStore, jobManager: stores.jobManager,
+                maughamVersion: "0.0.0-test", tectonicVersion: "n/a").republish(snapshotID: made.snapshotID, format: .epub, label: nil)
+            else { return XCTFail("\(standing): republished", line: line) }
+            XCTAssertEqual(again.map(\.message), [sentence], standing, line: line)
+            do {
+                _ = try await PreviewCompiler(
+                    projectURL: url, astSource: handed, configStore: stores.configStore, jobManager: stores.jobManager,
+                    maughamVersion: "0.0.0-test", tectonicVersion: "n/a").preview(format: .epub, sectionIDs: nil, maxPages: nil)
+                XCTFail("\(standing): previewed", line: line)
+            } catch is OpLogStore.ReadError {}
+            var shown: [String] = []
+            for job in await stores.jobManager.all() {
+                if case .failed(let errors, _) = job.status { shown += errors.map(\.message) }
+            }
+            XCTAssertTrue(shown.contains("the preview could not be compiled: \(sentence)"), "\(shown)", line: line)
+            XCTAssertFalse(shown.contains { $0.contains("unreadableFile(") }, "\(shown)", line: line)
+        }
+        try await assertRefused("closed")
+
+        open = try await Document.load(
+            url: url.appendingPathComponent(path), device: "m", session: "s", presenter: nil, recovery: .readOnlyPartial)
+        XCTAssertTrue(open.displayText.contains("The tide came in."), "premise: the partial view has text")
+        documents.register(document: open, for: path)
+        try await assertRefused("the partial view")
+    }
+
+    func test_aRefusalSaysTheErrorsOwnSentence() {
+        enum Bare: Swift.Error { case noRoom }
+        XCTAssertEqual(PublishConfig.UnknownImprint(requested: "x", known: []).refusalSentence,
+                       "unknown imprint 'x'; this project defines no imprints")
+        XCTAssertThrowsError(try Data(contentsOf: tmp.appendingPathComponent("none"))) {
+            XCTAssertEqual($0.refusalSentence, $0.localizedDescription)
+        }
+        XCTAssertThrowsError(try JSONDecoder().decode([String: Int].self, from: Data("{\"a\": \"b\"}".utf8))) {
+            XCTAssertEqual($0.refusalSentence, $0.localizedDescription)
+        }
+        XCTAssertEqual(Bare.noRoom.refusalSentence, "noRoom", "never \"The operation couldn’t be completed\"")
+    }
+
     /// A chapter is read once, whoever asks and in whatever language: a piece
     /// written to between two of a publish's readings is one text in the book.
     func test_aClosedChapterIsReadOnceForTheWholePublish() async throws {
@@ -161,34 +227,36 @@ final class PublishReadsTheBookItWasHandedTests: XCTestCase {
         XCTAssertEqual(rebound, first)
     }
 
-    /// A main-actor conformance to a `Sendable` protocol does not compile. These
-    /// are the ways round that: a bare conformance of a main-actor type only
-    /// warns, and the attributes silence it.
+    /// `-Werror ConformanceIsolation` (project.yml) makes a source that reads
+    /// the store on the main actor a compile error however it is spelled: on
+    /// the type, on the one method, through a protocol that refines `Source`.
+    /// `@preconcurrency` and `@unchecked` silence the compiler, so they are
+    /// what is looked for here.
     private static func offenders(in code: String) -> [String] {
-        let lines = code.components(separatedBy: "\n")
-        return lines.indices.filter { index in
-            let line = lines[index]
-            guard line.contains(": "), line.contains("ProjectASTBuilder.Source") || line.contains("LanguageRebindableSource"),
-                  line.range(of: #"\b(struct|class|enum|actor|extension)\s+\w"#, options: .regularExpression) != nil else { return false }
-            return ([line] + lines[max(0, index - 2)..<index]).contains {
-                $0.contains("@MainActor") || $0.contains("@preconcurrency") || $0.contains("@unchecked")
-            }
-        }.map { lines[$0].trimmingCharacters(in: .whitespaces) }
+        code.components(separatedBy: "\n").filter { line in
+            line.range(of: #"@preconcurrency\b(?!\s+import\b)"#, options: .regularExpression) != nil
+                || (line.contains("@unchecked") && (line.contains("ProjectASTBuilder.Source") || line.contains("LanguageRebindableSource")))
+        }.map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     func test_noSourceReadsTheStoreAsItIsAsked() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let project = try String(contentsOf: root.appendingPathComponent("project.yml"), encoding: .utf8)
+        XCTAssertTrue(project.contains("\n    OTHER_SWIFT_FLAGS: $(inherited) -Werror ConformanceIsolation\n"),
+                      "the compiler's half of this test")
         var found: [String] = []
         for file in try SourceTree.swiftFiles(under: "Maugham") {
             found += Self.offenders(in: String(decoding: SourceTree.mask(try SourceTree.read(file)), as: UTF8.self))
         }
         // Its own lock guards the one thing it changes.
         XCTAssertEqual(found, ["final class ReadOnceSource: ProjectASTBuilder.Source, @unchecked Sendable {"])
-        for planted in ["@MainActor\nstruct Live: ProjectASTBuilder.Source {",
-                        "@MainActor struct Live: @preconcurrency LanguageRebindableSource {",
-                        "extension Live: @MainActor ProjectASTBuilder.Source {"] {
+        for planted in ["@MainActor struct Live: @preconcurrency LanguageRebindableSource {",
+                        "struct Live:\n    @preconcurrency ProjectASTBuilder.Source {",
+                        "extension Live: @preconcurrency Refined {",
+                        "    @preconcurrency @MainActor func orderedPieces() throws -> [ProjectASTBuilder.PieceRef] {"] {
             XCTAssertEqual(Self.offenders(in: planted).count, 1, planted)
         }
-        XCTAssertEqual(Self.offenders(in: "struct Plain: ProjectASTBuilder.Source {\n    @MainActor func other() {}"), [])
+        XCTAssertEqual(Self.offenders(in: "@preconcurrency import AVFoundation\nstruct Plain: ProjectASTBuilder.Source {"), [])
     }
 
     /// The gate judges the paragraphs the bodies print, so one typed since is

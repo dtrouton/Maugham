@@ -145,7 +145,7 @@ public struct PreviewCompiler {
                 jobID: jobID,
                 errors: [TectonicLogParser.Diagnostic(
                     level: .error, file: nil, line: nil,
-                    message: "the preview could not be compiled: \(error)",
+                    message: "the preview could not be compiled: \(error.refusalSentence)",
                     contextLines: [])],
                 logExcerpt: String(describing: error))
             throw error
