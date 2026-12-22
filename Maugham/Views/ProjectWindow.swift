@@ -782,8 +782,8 @@ struct ProjectWindow: View {
         // The import sheet on this window. Load-bearing line: without it File ▸
         // Import… and documents dropped on the binder open nothing here.
         .modifier(ImportSheetModifier(url: url, window: window, store: store, treeState: treeState))
-        // What an import had not finished when Maugham quit, told once.
-        .modifier(UnfinishedImportModifier(store: store))
+        // What an import had not finished when Maugham quit, told until OK is pressed.
+        .modifier(UnfinishedImportModifier(store: store, window: window))
         // ⌘\ on the canvas collapses both side columns (spec §8A.3). Load-bearing
         // line: deleting it leaves every decision test green, while ⌘\ on the
         // canvas moves nothing.

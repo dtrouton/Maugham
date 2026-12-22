@@ -28,12 +28,14 @@ public enum ReadDocumentTool: MCPTool {
         public let character_count: Int
         public let tags: [String]?
         public let links: [String]?
-        /// Says what an import's kept original is; otherwise absent.
+        /// Says what an import's kept original is, and a file read out of
+        /// another format than text; otherwise absent.
         public var note: String? = nil
     }
     public static let method = "read_document"
     public static let description = """
-        Return text + metadata for a manuscript or text-research document. \
+        Return text + metadata for a manuscript or text-research document; \
+        a Word or RTF file in Research gives its words, with a `note`. \
         For an image research item (kind=image), returns a downscaled JPEG \
         (default 2048 px longest edge, quality 85). Use `region` to crop \
         into a sub-area at higher effective resolution — useful for \
@@ -61,7 +63,7 @@ public enum ReadDocumentTool: MCPTool {
 
         // Research item path
         if let item = TreeWalk.find(id: params.document_id, in: store.manifest.research) {
-            return try emitResearchItem(item: item, projectURL: entry.url, params: params)
+            return try await emitResearchItem(item: item, projectURL: entry.url, params: params)
         }
 
         throw MCPError.invalidArgument("document not found: \(params.document_id)")
@@ -128,7 +130,7 @@ public enum ReadDocumentTool: MCPTool {
 
     private static func emitResearchItem(
         item: ResearchItem, projectURL: URL, params: Params
-    ) throws -> Data {
+    ) async throws -> Data {
         guard item.type == .asset else {
             throw MCPError.invalidArgument(
                 "Research item '\(item.title)' is a group, not a readable document")
@@ -149,7 +151,8 @@ public enum ReadDocumentTool: MCPTool {
                 throw MCPError.invalidArgument(
                     "Research item '\(item.title)' has an unsafe path: \(error.localizedDescription)")
             }
-            let text = try researchText(of: item, at: abs)
+            // Off the main actor: a long Word file takes a while to read.
+            let (text, note) = try await Task.detached { try researchText(of: item, at: abs) }.value
             let words = text.split { $0.isWhitespace || $0.isNewline }.count
             let chars = text.count
             let content = DocumentContent(
@@ -162,7 +165,7 @@ public enum ReadDocumentTool: MCPTool {
                 character_count: chars,
                 tags: item.tags,
                 links: item.links,
-                note: item.isKeptOriginal ? keptOriginalNote : nil)
+                note: note)
             return try MCPResponseBudget.enforce(
                 try JSONEncoder().encode(content),
                 hint: "This research document is too large to return in one MCP "
@@ -188,15 +191,21 @@ public enum ReadDocumentTool: MCPTool {
     static let keptOriginalNote = "The original of an imported file, kept as it was. "
         + "The writer works on the piece that was made from it, not on this."
 
-    /// A research file's words, or a refusal that says why there are none to
-    /// give: a Word file has words, and "" would say it has not. A kept
-    /// original's text file may be in an old encoding, as its import read it.
-    private static func researchText(of item: ResearchItem, at url: URL) throws -> String {
-        guard let data = try? Data(contentsOf: url) else { return "" } // adr-0018-ok: research-item document read, not manuscript
+    static let readAsImported = "The words of a file Maugham does not change, read as an import reads them."
+
+    /// A research file's words and what to say of them, or a refusal that says
+    /// why there are none to give: a Word file has words, and "" would say it has
+    /// not. A kept original's text file may be in an old encoding, as its import
+    /// read it.
+    nonisolated private static func researchText(of item: ResearchItem, at url: URL) throws -> (text: String, note: String?) {
+        let note = item.isKeptOriginal ? keptOriginalNote : nil
+        guard let data = try? Data(contentsOf: url) else { return ("", note) } // adr-0018-ok: research-item document read, not manuscript
         if item.kind == .table || item.hasATextExtension {
-            if let text = String(data: data, encoding: .utf8) { return text }
+            if let text = String(data: data, encoding: .utf8) { return (text, note) }
             var losses = ImportLosses()
-            if item.isKeptOriginal, let text = try? PlainTextReader.decode(data, losses: &losses) { return text }
+            if item.isKeptOriginal, let text = try? PlainTextReader.decode(data, losses: &losses) { return (text, note) }
+        } else if let words = try? ImportReaders.words(of: url.lastPathComponent, data) {
+            return (words.text, ([note ?? readAsImported] + words.lost).joined(separator: " "))
         }
         let file = url.lastPathComponent
         throw MCPError.invalidArgument(item.isKeptOriginal

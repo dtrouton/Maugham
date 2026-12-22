@@ -199,7 +199,8 @@ private final class Landing {
     /// Projects, as `ImportProject.id`, where an original could not be kept.
     private var keepsNoMore: Set<String> = []
     private let began = Date()
-    /// Maugham is quitting, and something of the piece being made was not added.
+    /// Maugham is quitting, and something was left out of the piece being made or
+    /// its original was.
     private var isCutOff = false
     /// What is still to be done in each project, by `ImportProject.id`: on disk
     /// from before its first row until its last.
@@ -417,7 +418,13 @@ private final class Landing {
                 $0.project = ProjectSessionRegistry.key(for: session.url)
                 $0.problems = problems
             }
-            if plan.keepsOriginals { await keepOriginal(row.file, for: [id], in: session) }
+            if plan.keepsOriginals {
+                if !isCutOff {
+                    records[project]?.record.making?.isWhole = true
+                    records[project]?.record.write(in: session.url)
+                }
+                await keepOriginal(row.file, for: [id], in: session)
+            }
             return nil
         } catch {
             let reason = Self.reason(error)
@@ -464,27 +471,31 @@ private final class Landing {
         let project = ProjectSessionRegistry.key(for: url)
         guard var entry = records[project] else { return }
         entry.record.making = making
-        entry.record.notImported = notImported(of: entry.rows.subtracting([id].compactMap { $0 }))
+        say(entry.rows.subtracting([id].compactMap { $0 }), in: &entry.record)
         records[project] = entry
         entry.record.write(in: url)
     }
 
-    private func notImported(of rows: Set<Row.ID>) -> [String] {
-        report.rows.filter { row in
+    /// What of `rows` is not imported. One still in the project is told apart: to
+    /// import it again would make a second.
+    private func say(_ rows: Set<Row.ID>, in record: inout ImportRecord) {
+        let missing = report.rows.filter { row in
             guard rows.contains(row.id) else { return false }
             switch row.outcome {
             case .notMade, .failed: return true
             case .made, .leftOut: return false
             }
-        }.map(\.title)
+        }
+        record.notImported = missing.filter { !$0.isStillThere }.map(\.title)
+        record.stillThere = missing.filter(\.isStillThere).map(\.title)
     }
 
     /// The summary tells the rest, but for one Maugham's quitting leaves unseen.
     private func end(in url: URL) {
         guard let entry = records.removeValue(forKey: ProjectSessionRegistry.key(for: url)) else { return }
         var record = entry.record
-        record.notImported = notImported(of: entry.rows)
-        if sessions.isQuitting(), record.making != nil || !record.notImported.isEmpty { record.write(in: url) } else { record.remove(in: url) }
+        say(entry.rows, in: &record)
+        if sessions.isQuitting(), !record.isEmpty { record.write(in: url) } else { record.remove(in: url) }
     }
 
     /// The piece or note is in the project now.
@@ -638,11 +649,11 @@ private final class Landing {
 
     /// Files the original of what was made, as `made`, in the project's one group
     /// for this import, once however many pieces it became, and links each piece
-    /// to it. What fails is told and undoes nothing. Not when Maugham is
-    /// quitting: the pieces come first.
+    /// to it. What fails is told and undoes nothing. None is filed when Maugham
+    /// is quitting: the pieces come first.
     private func keepOriginal(_ file: Int, for made: [String], in session: ProjectSession) async {
-        guard !sessions.isQuitting() else { isCutOff = true; return }
         let store = session.projectStore, project = ProjectSessionRegistry.key(for: session.url)
+        guard !sessions.isQuitting() || report.originals[project]?.filed[file] != nil else { isCutOff = true; return }
         let source = plan.files[file].source
         var kept = report.originals[project] ?? .init()
         defer { report.originals[project] = kept }

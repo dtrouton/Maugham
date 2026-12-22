@@ -160,6 +160,28 @@ final class ImportLostWordsTests: XCTestCase {
         XCTAssertEqual(texts(try W(W.p(W.r("Before.")) + cap).read()), ["Before.", "T"])
     }
 
+    /// What stands with the letter is kept beside its word.
+    func test_aDropCapsPictureAndRuleAreKept() throws {
+        let cap = "<w:framePr w:dropCap=\"drop\"/>"
+        let picture = W.raw(W.picture("one"))
+        func roles(_ body: String) throws -> [String] {
+            var fixture = W(body)
+            fixture.media = ["word/media/image1.png": W.png]
+            fixture.links = [.init(id: "one", type: "image", target: "media/image1.png")]
+            return try fixture.read().paragraphs.map { paragraph in
+                switch paragraph.role {
+                case .image: "picture"
+                case .sceneBreak: "rule"
+                default: paragraph.runs.map(\.text).joined()
+                }
+            }
+        }
+        XCTAssertEqual(try roles(W.p(W.r("T") + picture, cap) + W.p(W.r("he story."))), ["The story.", "picture"])
+        XCTAssertEqual(try roles(W.p(picture, cap) + W.p(W.r("The story."))), ["picture", "The story."], "the letter is the picture")
+        let rule = "<w:pBdr><w:top w:val=\"single\"/></w:pBdr>"
+        XCTAssertEqual(try roles(W.p("", cap + rule) + W.p(W.r("The story."))), ["rule", "The story."])
+    }
+
     func test_dropCapsInARowAreNotGatheredIntoOne() throws {
         let cap = "<w:framePr w:dropCap=\"drop\"/>"
         let document = try W(W.p(W.r("A"), cap) + W.p(W.r("B"), cap) + W.p(W.r("C"), cap) + W.p(W.r("at."))).read()

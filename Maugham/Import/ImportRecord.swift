@@ -6,8 +6,8 @@ import SwiftUI
 private let importRecordLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.maugham.Maugham", category: "Import")
 
 /// What an import has still to do in a project, on disk until it is done. One
-/// found at an open was cut off with Maugham, and the writer is told once
-/// (`takeUnfinished`).
+/// found at an open was cut off with Maugham, and the writer is told
+/// (`unfinished`) until they have answered.
 ///
 /// **Per device; no other device reads it** (tripwires 17, 24): the file is
 /// `.maugham/importing.<deviceSlug>.json`, a list, so that a second import never
@@ -25,6 +25,8 @@ struct ImportRecord: Codable, Equatable {
         var id: String?
         /// Nil where the writer keeps none.
         let original: Original?
+        /// All of it is in, so only its original can be missing.
+        var isWhole = false
     }
 
     struct Original: Codable, Equatable {
@@ -42,6 +44,10 @@ struct ImportRecord: Codable, Equatable {
     /// The titles still to come, and those that failed: only the summary has
     /// told of them, and nobody has seen it.
     var notImported: [String] = []
+    /// The titles of those that failed and could not be taken back.
+    var stillThere: [String] = []
+
+    var isEmpty: Bool { making == nil && notImported.isEmpty && stillThere.isEmpty }
 
     // MARK: - The file
 
@@ -76,25 +82,54 @@ struct ImportRecord: Codable, Equatable {
 
     // MARK: - What is said
 
-    /// What to say of every import that was cut off in `store`'s project, once:
-    /// the records go with the answer. Nil with none; one still going on stays.
+    /// Imports that were cut off, and what to say of them.
+    struct Unfinished: Equatable {
+        let records: Set<UUID>
+        let sentence: String
+    }
+
+    /// Those the writer has answered, by project. A file that can't be changed
+    /// would have them told again and again.
+    @MainActor private static var answered: [String: Set<UUID>] = [:]
+
+    /// Every import that was cut off in `store`'s project. Nil with none; one
+    /// still going on is not among them. Their records stay until `dismiss`.
     @MainActor
-    static func takeUnfinished(in store: ProjectStore, run: UUID = thisRun) -> String? {
-        let all = read(in: store.url), cutOff = all.filter { $0.run != run }
-        guard !cutOff.isEmpty else { return nil }
-        save(all.filter { $0.run == run }, in: store.url)
+    static func unfinished(in store: ProjectStore, run: UUID = thisRun) -> Unfinished? {
+        let answered = answered[store.url.path] ?? []
+        let cutOff = read(in: store.url).filter { $0.run != run && !answered.contains($0.id) }
         let said = cutOff.compactMap { $0.sentence(in: store.manifest) }
-        return said.isEmpty ? nil : said.joined(separator: "\n\n")
+        let records = Set(cutOff.map(\.id))
+        guard !said.isEmpty else {
+            if !cutOff.isEmpty { dismiss(records, in: store.url) }
+            return nil
+        }
+        return Unfinished(records: records, sentence: said.joined(separator: "\n\n"))
+    }
+
+    /// The writer has been told of `records`.
+    @MainActor
+    static func dismiss(_ records: Set<UUID>, in project: URL) {
+        answered[project.path, default: []].formUnion(records)
+        save(read(in: project).filter { !records.contains($0.id) }, in: project)
     }
 
     func sentence(in manifest: ProjectManifest) -> String? {
         let cut = making?.sentence(in: manifest)
-        guard !notImported.isEmpty else { return cut }
-        // Three by title; of more, two and how many.
-        let named = notImported.prefix(notImported.count > 3 ? 2 : 3).map { "“\($0)”" }
-        let others = notImported.count - named.count
-        let list = ImportWords.list(named + (others > 0 ? ["\(others.formatted()) more"] : []))
-        return "\(cut ?? "The import stopped when Maugham quit.") \(list) \(notImported.count == 1 ? "was" : "were") not imported."
+        var said: [String] = []
+        if !notImported.isEmpty { said.append("\(Self.list(notImported)) \(notImported.count == 1 ? "was" : "were") not imported.") }
+        if !stillThere.isEmpty {
+            said.append("\(Self.list(stillThere)) could not be imported whole. "
+                + "What there is of \(stillThere.count == 1 ? "it" : "them") is still in the project.")
+        }
+        guard !said.isEmpty else { return cut }
+        return ([cut ?? "The import stopped when Maugham quit."] + said).joined(separator: " ")
+    }
+
+    /// Three by title; of more, two and how many.
+    private static func list(_ titles: [String]) -> String {
+        let named = titles.prefix(titles.count > 3 ? 2 : 3).map { "“\($0)”" }, others = titles.count - named.count
+        return ImportWords.list(named + (others > 0 ? ["\(others.formatted()) more"] : []))
     }
 }
 
@@ -106,6 +141,10 @@ private extension ImportRecord.Making {
             // Taken out since, perhaps on another Mac: nothing of it can be missing.
             guard let now else { return nil }
             title = now
+        }
+        if isWhole {
+            guard let original, !isThere(original, in: manifest) else { return nil }
+            return "“\(title)” was imported when Maugham quit, but the original, “\(original.name)”, is not in Research."
         }
         var said = "“\(title)” was being imported when Maugham quit. "
         switch (id, isNote) {
@@ -127,18 +166,53 @@ private extension ImportRecord.Making {
     }
 }
 
-/// Tells of an import that was cut off, on the first window its project opens in.
+/// Tells of an import that was cut off, in one window of its project. It waits
+/// for a sheet or another alert to go, and stays to be told until the writer has
+/// pressed OK.
 struct UnfinishedImportModifier: ViewModifier {
     let store: ProjectStore?
-    @State private var said: String?
+    let window: NSWindow?
+    @State private var told: ImportRecord.Unfinished?
+
+    private struct Place: Equatable { let project: URL?, window: ObjectIdentifier? }
+
+    /// By project, which window tells it.
+    @MainActor private static var telling: [URL: ObjectIdentifier] = [:]
 
     func body(content: Content) -> some View {
         content
-            .task(id: store?.url) { if let store, let sentence = ImportRecord.takeUnfinished(in: store) { said = sentence } }
-            .alert("An Import Was Not Finished", isPresented: Binding(get: { said != nil }, set: { if !$0 { said = nil } })) {
-                Button("OK", role: .cancel) { said = nil }
-            } message: {
-                Text(said ?? "")
+            .task(id: Place(project: store?.url, window: window.map(ObjectIdentifier.init))) {
+                if let store, let window { await tell(of: store, on: window) }
             }
+            // Only OK answers it: a presentation that gave way has not been read.
+            .alert("An Import Was Not Finished", isPresented: Binding(get: { told != nil }, set: { _ in })) {
+                Button("OK", role: .cancel) {
+                    if let store, let told { ImportRecord.dismiss(told.records, in: store.url) }
+                    told = nil
+                }
+            } message: {
+                Text(told?.sentence ?? "")
+            }
+    }
+
+    private func tell(of store: ProjectStore, on window: NSWindow) async {
+        let me = ObjectIdentifier(window)
+        defer { if Self.telling[store.url] == me { Self.telling[store.url] = nil } }
+        var unseen = 0
+        while !Task.isCancelled, let unfinished = ImportRecord.unfinished(in: store) {
+            if Self.telling[store.url] == nil { Self.telling[store.url] = me }
+            if Self.telling[store.url] == me {
+                if window.attachedSheet != nil {
+                    unseen = 0
+                } else if told == nil {
+                    told = unfinished
+                } else {
+                    // Asked for and not there: something else came first.
+                    unseen += 1
+                    if unseen > 4 { (told, unseen) = (nil, 0) }
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 }

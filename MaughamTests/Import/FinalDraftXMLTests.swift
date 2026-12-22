@@ -303,6 +303,20 @@ final class FinalDraftXMLTests: XCTestCase {
                        ["Title: The Mill", "Credit: by", "Author: Oda", "Contact: 1 Mill Lane", "Notes:", "    The story", "    A wheel turns."])
     }
 
+    /// As it is written and as Fountain reads it back.
+    func test_aFieldOfSeveralLinesIsStillOneFieldWhenWritten() throws {
+        let written = fountain(try read(F.line("Scene Heading", "INT. MILL - DAY"), titlePage: [
+            F.centred("The Mill"), F.centred("Part One"), F.gap, F.centred("Written by"), F.gap, F.centred("Oda Quist"), F.centred("Ben Holt"),
+            F.gap, F.foot("1 Mill Lane"), F.foot("Tel: 555 0100"),
+        ].joined()))
+        let script = FountainTokenizer().parse(written)
+        XCTAssertEqual(script.titlePage?.map { [$0.key, $0.value] }, [
+            ["Title", "The Mill\nPart One"], ["Credit", "Written by"], ["Author", "Oda Quist\nBen Holt"], ["Contact", "1 Mill Lane\nTel: 555 0100"],
+        ])
+        XCTAssertEqual(script.lines.first { $0.element != .titlePage && !$0.content.isEmpty }?.element, .sceneHeading)
+        XCTAssertTrue(written.hasSuffix("\n\nINT. MILL - DAY"), "a blank line ends the title page")
+    }
+
     func test_whatNobodyFilledInIsDropped() throws {
         XCTAssertEqual(try page(F.centred("Script Title", "AllCaps"), F.gap, F.centred("Written by"), F.centred("Name of First Writer"),
                                 F.centred("Based on, If Any"), F.foot("Address"), F.foot("Phone Number")), [])
