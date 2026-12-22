@@ -3,9 +3,20 @@ import MaughamCore
 
 public actor PublicationSnapshotStore {
 
-    public enum Error: Swift.Error, Equatable {
+    public enum Error: Swift.Error, LocalizedError, Equatable {
         case invalidSnapshotID(String)
         case pathTraversal(relativePath: String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidSnapshotID:
+                return "Maugham can't republish this because it doesn't recognise the edition "
+                    + "it was asked for. Choose one you have already published, then try again."
+            case .pathTraversal:
+                return "Maugham won't republish this edition because the copy it kept of the "
+                    + "design names a file outside the project. Compile the book again instead."
+            }
+        }
     }
 
     nonisolated public let projectURL: URL

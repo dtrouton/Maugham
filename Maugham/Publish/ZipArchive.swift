@@ -20,9 +20,18 @@ enum ZipArchive {
         let compress: Bool
     }
 
-    enum WriteError: Error, Equatable {
+    enum WriteError: Error, LocalizedError, Equatable {
         /// A zip without ZIP64 holds at most 65 535 entries of under 4 GiB.
         case tooLarge
+
+        /// Only a Word export writes one.
+        var errorDescription: String? {
+            switch self {
+            case .tooLarge:
+                return "Maugham can't make this Word file because it would be too big. "
+                    + "Use fewer or smaller pictures, then try again."
+            }
+        }
     }
 
     enum ReadError: Error, Equatable {

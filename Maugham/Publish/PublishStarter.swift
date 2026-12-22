@@ -14,9 +14,19 @@ import MaughamCore
 /// factory writes the manifest before it installs.
 public enum PublishStarter {
 
-    public enum Error: Swift.Error {
+    public enum Error: Swift.Error, LocalizedError {
         case alreadyInitialized
         case starterResourceMissing(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .alreadyInitialized:
+                return "This project is already set up for publishing, so Maugham left its files as they are."
+            case .starterResourceMissing(let name):
+                return "Maugham can't set up publishing because one of its own files, "
+                    + "“\(name)”, is missing. Reinstall Maugham, then try again."
+            }
+        }
     }
 
     /// Files copied from the bundle, with their destination filename.
