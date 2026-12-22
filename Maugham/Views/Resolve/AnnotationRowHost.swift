@@ -26,6 +26,9 @@ struct AnnotationRowHost: View {
     /// Accepted notes whose Revert is refused (`Document.revertRefusals`),
     /// read once per list.
     var revertRefusals: [String: SuggestionSplice.Reshaped] = [:]
+    /// Accepted notes whose Revert brings back a paragraph the accept
+    /// emptied (`Document.revertsBringingBack`), read with them.
+    var revertsBringingBack: Set<String> = []
     /// The lessons ledger as the host last read it — read once per pass.
     let ledgerText: String?
     var isSelectable: Bool = false
@@ -100,7 +103,8 @@ struct AnnotationRowHost: View {
         let rowDocument = document
         AnnotationRow(
             annotation: ann,
-            revertIsEnabled: AnnotationRowPolicy.revertEnabled(ann, livePids: livePids, refused: revertRefusals),
+            revertIsEnabled: AnnotationRowPolicy.revertEnabled(ann, livePids: livePids, refused: revertRefusals,
+                                                               bringingBack: revertsBringingBack),
             revertDisabledHelp: AnnotationRowPolicy.revertDisabledHelp(ann, refused: revertRefusals),
             showingStet: wiring.stetFlourishIds.contains(ann.id),
             verbs: ResolveVerbGate.noteVerbs(

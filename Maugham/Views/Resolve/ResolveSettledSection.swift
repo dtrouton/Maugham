@@ -173,10 +173,12 @@ struct ResolveSettledSection: View {
         if !contents.resolved.isEmpty {
             let livePids = Set(document.sequence)
             let revertRefusals = document.revertRefusals()
+            let bringingBack = document.revertsBringingBack()
             ForEach(contents.resolved) { ann in
                 AnnotationRowHost(
                     annotation: ann, docId: document.docId, document: document,
-                    livePids: livePids, revertRefusals: revertRefusals, ledgerText: ledgerText, wiring: wiring)
+                    livePids: livePids, revertRefusals: revertRefusals, revertsBringingBack: bringingBack,
+                    ledgerText: ledgerText, wiring: wiring)
                 Divider()
             }
         }

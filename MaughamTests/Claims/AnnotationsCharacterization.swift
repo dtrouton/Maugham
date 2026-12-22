@@ -705,8 +705,9 @@ final class AnnotationsCharacterization: XCTestCase {
     }
 
     /// M5-AN-030 — revert loud-no-ops (logs, does not throw, appends nothing)
-    /// on a non-suggestion, on a suggestion that is not `.accepted`, and on an
-    /// accepted suggestion whose paragraph no longer exists.
+    /// on a non-suggestion and on a suggestion that is not `.accepted`; on an
+    /// accepted suggestion whose paragraph no longer exists it refuses, and
+    /// appends nothing.
     func test_revertLoudNoOpsRatherThanRefusing() async throws {
         let h = try await makeHarness("Alpha.")
         let cid = try await h.doc.addAnnotation(kind: .comment, paragraphId: h.pid, body: "c")
@@ -733,9 +734,13 @@ final class AnnotationsCharacterization: XCTestCase {
         XCTAssertFalse(h2.doc.sequence.contains(pid2), "the paragraph is gone")
         XCTAssertEqual(status(h2.doc, s2), .accepted, "…and the accepted row survives it")
         before = opCount(h2.doc)
-        try await h2.doc.revertAcceptedAnnotation(id: s2)
-        XCTAssertEqual(opCount(h2.doc), before,
-                       "Revert on that row does nothing and says nothing")
+        do {
+            try await h2.doc.revertAcceptedAnnotation(id: s2)
+            XCTFail("refused")
+        } catch let refusal as AnnotationRevertError {
+            XCTAssertEqual(refusal, .paragraphGone)
+        }
+        XCTAssertEqual(opCount(h2.doc), before, "Revert on that row writes nothing and is told")
     }
 
     /// M5-AN-031 — a revert restores the PRE-accept text over whatever the

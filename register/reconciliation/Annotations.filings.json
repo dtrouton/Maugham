@@ -832,20 +832,31 @@
   "violation_or_enhancement": "neither — born with the fix (#173 R3)"
  },
  {
+  "claim_id": "M5-AN-097",
+  "outcome": "COMPLIES",
+  "ruling": "RULING-20",
+  "clause_that_reaches_it": "We trust the writer to know what they want, and we do our best to honour it. Where their intent is unclear, we default SAFE.",
+  "why_in_scope": "A Revert asks for the paragraph as it was before the accept. Leaving half of the suggestion on the page, or bringing nothing back, did not honour it; where the writer has changed the suggestion's paragraphs, what they want is unclear, so nothing is written and they are told.",
+  "intent_expressed_when": "contemporaneous — the writer pressed Revert asking for their text back",
+  "call_path": "To resolve → Settled → Revert → ResolveNoteVerbs.revert → Document.revertAcceptedAnnotation → SuggestionSplice.revertTarget; ⌘Z → refusingLoudly; phone Reopen & Revert → AnnotationWriter.makeRevert",
+  "violation_or_enhancement": "neither — born with the fix"
+ },
+ {
   "_summary": {
-   "reached": 36,
-   "complies": 36,
+   "reached": 37,
+   "complies": 37,
    "violates": 0,
    "no_ruling": 48,
-   "total": 84,
-   "coverage": "43%",
+   "total": 85,
+   "coverage": "44%",
    "by_ruling": {
     "RULING-1": [
      "M5-AN-006"
     ],
     "RULING-20": [
      "M5-AN-094",
-     "M5-AN-095"
+     "M5-AN-095",
+     "M5-AN-097"
     ],
     "RULING-22": [
      "M5-AN-019",

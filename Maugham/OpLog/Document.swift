@@ -396,9 +396,11 @@ public final class Document {
     /// section asks it in `body`). Its inputs are the mirror (cleared with
     /// `restoreStandingMemo`, below), and the page's order and `liveHomes`
     /// (the memo's key: a join or split typed and not yet saved changes
-    /// them). Ignored by observation: it is filled from inside a `body`.
+    /// them), and `words`, the page's, held only where an accept split its
+    /// paragraph (its answer reads them). Ignored by observation: it is filled from inside a `body`.
     @ObservationIgnored internal var revertRefusalsMemo:
-        (sequence: [String], homes: ParagraphHomes, answer: [String: SuggestionSplice.Reshaped])?
+        (sequence: [String], homes: ParagraphHomes, words: [String: String]?,
+         refused: [String: SuggestionSplice.Reshaped], bringsBack: Set<String>)?
 
     /// Test-observable: how many times `revertRefusals` walked the log
     /// rather than answering from its memo.
@@ -1380,9 +1382,14 @@ public final class Document {
         /// refused by them.
         case restoreLostWords, restoreLostWordsText, redoRestoreLostWordsText
         /// A suggestion's revert (accept's ⌘Z, a Revert's ⇧⌘Z) whose paragraph
-        /// was joined, split or guessed away since the accept (#173 R3): said
-        /// in Core's words, `SuggestionSplice.revertRefusedSentence`.
-        case revertJoined, revertSplit, revertGuessed
+        /// was joined, split or guessed away since the accept (#173 R3), or
+        /// whose own paragraphs were changed: said in Core's words,
+        /// `SuggestionSplice.revertRefusedSentence`; or left the text
+        /// (`revertGoneSentence`).
+        case revertJoined, revertSplit, revertGuessed, revertChanged, revertGone
+        /// A suggestion's undo or redo over a paragraph that has changed
+        /// since (another device's words among them): nothing is written.
+        case suggestionMoved
 
         /// One sentence for however many notes of this verb declined. A batch
         /// that ALSO undid some notes says nothing about them: the queue has
@@ -1455,8 +1462,12 @@ public final class Document {
                 "Couldn't undo Restore in \(count) paragraphs — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore in \(count) paragraphs — this Mac can't change this text right now."
-            case .revertJoined, .revertSplit, .revertGuessed:
+            case .revertJoined, .revertSplit, .revertGuessed, .revertChanged:
                 SuggestionSplice.revertRefusedSentence(reshaped, count: count)
+            case .revertGone:
+                SuggestionSplice.revertGoneSentence(count: count)
+            case .suggestionMoved:
+                "\(count) suggestions were left as they were — their paragraphs have changed since."
             }
         }
 
@@ -1465,6 +1476,7 @@ public final class Document {
             switch self {
             case .revertSplit: .split
             case .revertGuessed: .guessed
+            case .revertChanged: .changed
             default: .joined
             }
         }
@@ -1535,8 +1547,12 @@ public final class Document {
                 "Couldn't undo Restore — this Mac can't change this text right now."
             case .redoRestoreLostWordsText:
                 "Couldn't redo Restore — this Mac can't change this text right now."
-            case .revertJoined, .revertSplit, .revertGuessed:
+            case .revertJoined, .revertSplit, .revertGuessed, .revertChanged:
                 SuggestionSplice.revertRefusedSentence(reshaped)
+            case .revertGone:
+                SuggestionSplice.revertGoneSentence()
+            case .suggestionMoved:
+                "The suggestion was left as it was — its paragraph has changed since."
             }
         }
     }

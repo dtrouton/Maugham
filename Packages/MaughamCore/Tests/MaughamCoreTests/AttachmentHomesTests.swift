@@ -553,7 +553,7 @@ final class AttachmentHomesTests: XCTestCase {
     }
 
     private func revertTarget(_ ops: [Op]) -> SuggestionSplice.RevertTarget {
-        SuggestionSplice.revertTarget(of: acceptRain(3), in: Deriver.deriveWithSequenceFallback(ops: ops))
+        SuggestionSplice.revertTarget(of: acceptRain(3), in: Deriver.deriveWithSequenceFallback(ops: ops), ops: ops)
     }
 
     private func drifted(_ ops: [Op]) -> Bool {
@@ -564,7 +564,7 @@ final class AttachmentHomesTests: XCTestCase {
     /// **One answer to where a Revert writes, for both apps**: the accepted
     /// paragraph where it stands; refused, with its reason, where it was
     /// joined into another, split, or guessed away since the accept; `.gone`
-    /// (M5-AN-030's silent no-op) where it was deleted.
+    /// (M5-AN-030: told) where it was deleted.
     func test_aRevertsTargetIsItsParagraph_refusedWhereReshapedSinceTheAccept_goneWhereDeleted() {
         XCTAssertEqual(revertTarget(accepted()), .paragraph(id: "qqqq", text: "Rain fell."), "plain")
 
@@ -586,7 +586,7 @@ final class AttachmentHomesTests: XCTestCase {
         XCTAssertEqual(revertTarget(accepted() + [guessed]), .reshaped(.guessed))
 
         let deleted = line(4, seq: ["pppp", "rrrr"], removed: [Op.Removal(paragraphId: "qqqq", witness: u(3))])
-        XCTAssertEqual(revertTarget(accepted() + [deleted]), .gone, "deleted: today's silent no-op")
+        XCTAssertEqual(revertTarget(accepted() + [deleted]), .gone, "deleted: nothing to write into")
 
         // A split BEFORE the accept is the paragraph the accept wrote into:
         // reverted as any other.
@@ -599,7 +599,7 @@ final class AttachmentHomesTests: XCTestCase {
                              changes: [Op.ParagraphChange(paragraphId: "qqqq", prior: "Rain.", next: "Rain fell.")],
                              provenance: Op.Provenance(sourceAnnotationId: u(2)))
         XCTAssertEqual(SuggestionSplice.revertTarget(
-            of: acceptAfter, in: Deriver.deriveWithSequenceFallback(ops: early + [acceptAfter])),
+            of: acceptAfter, in: Deriver.deriveWithSequenceFallback(ops: early + [acceptAfter]), ops: early + [acceptAfter]),
                        .paragraph(id: "qqqq", text: "Rain fell."), "a split older than the accept is no reshaping")
 
         XCTAssertEqual(SuggestionSplice.revertRefusedSentence(.joined),
@@ -642,7 +642,7 @@ final class AttachmentHomesTests: XCTestCase {
                                                           next: "Rain fell. Morning came.")],
                              provenance: Op.Provenance(sourceAnnotationId: u(3)))
         XCTAssertEqual(SuggestionSplice.revertTarget(
-            of: acceptAfter, in: Deriver.deriveWithSequenceFallback(ops: earlier + [acceptAfter])),
+            of: acceptAfter, in: Deriver.deriveWithSequenceFallback(ops: earlier + [acceptAfter]), ops: earlier + [acceptAfter]),
                        .paragraph(id: "qqqq", text: "Rain fell. Morning came."),
                        "absorbed before the accept: the accept's prior holds those words")
     }
