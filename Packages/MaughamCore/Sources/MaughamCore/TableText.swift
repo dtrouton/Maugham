@@ -191,6 +191,15 @@ public struct TableText: Equatable, Sendable {
         return NSRange(location: lo, length: hi - lo)
     }
 
+    /// Where each cell's text starts in `formatted()`'s own text, row by row
+    /// from the header, in one pass; `textRange` reads the whole block each time.
+    public static func cellStarts(inFormatted formatted: String) -> [[Int]] {
+        let ns = formatted as NSString
+        return lineRanges(in: ns).enumerated().filter { $0.offset != 1 }.map { _, line in
+            pipeLocations(in: line, ns).dropLast().map { $0 + 2 }
+        }
+    }
+
     // MARK: - Lines and pipes
 
     /// The `"\n"`-separated lines of `ns`, each without its newline.

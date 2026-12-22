@@ -249,6 +249,16 @@ final class TableTextTests: XCTestCase {
         }
     }
 
+    func test_cellStartsAreWhereEachCellsTextIs() {
+        let text = TableText(header: ["Ship", "", "né 👩‍🚀"], alignments: [.none, .center, .none],
+                             rows: [["a|b", "x", ""], ["", "\\|", "longer than the rest"]]).formatted()
+        let starts = TableText.cellStarts(inFormatted: text)
+        XCTAssertEqual(starts.map(\.count), [3, 3, 3])
+        for (r, row) in starts.enumerated() {
+            XCTAssertEqual(row, (0..<3).map { TableText.offset(ofCell: r, $0, in: text) }, "row \(r)")
+        }
+    }
+
     func test_textRangeOfACellIsItsTrimmedText() throws {
         let f = try XCTUnwrap(TableText(parsing: "| Name | b |\n|---|---|\n|  | x |")).formatted()
         let ns = f as NSString

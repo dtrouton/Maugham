@@ -66,7 +66,7 @@ struct WordStyles {
 
     /// A style's name is kept in English by a localised Word and its id is
     /// not; another program may keep neither. The outline level is always there.
-    init(_ root: ImportXML.Node?) {
+    init(_ root: ImportXML.Node?, budget: ImportXML.Budget) {
         let nodes = root?.children.filter { $0.name == "w:style" } ?? []
         let byID = Dictionary(nodes.compactMap { node in node["w:styleId"].map { ($0, node) } }) { first, _ in first }
         defaults = WordLook(root?.child("w:docDefaults")?.child("w:rPrDefault")?.child("w:rPr"))
@@ -76,7 +76,7 @@ struct WordStyles {
             var path: [String] = []
             var seen: Set<String> = []
             var next: String? = id
-            while let here = next, styles[here] == nil, byID[here] != nil, seen.insert(here).inserted {
+            while budget.spend(1), let here = next, styles[here] == nil, byID[here] != nil, seen.insert(here).inserted {
                 path.append(here)
                 next = byID[here]?.value("w:basedOn")
             }
@@ -227,7 +227,7 @@ struct WordNumbering {
         if let start = found.starts[index], restarted[list, default: []].insert(index).inserted {
             counter[index] = start
         } else {
-            counter[index] = counter[index].map { $0 + 1 } ?? level.start
+            counter[index] = counter[index].map { $0 &+ 1 } ?? level.start
         }
         counters[found.abstract] = counter.filter { $0.key <= index }
         return counter[index] ?? 1

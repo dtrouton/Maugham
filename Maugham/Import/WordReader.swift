@@ -22,9 +22,10 @@ enum WordReader {
         }
 
         var walk = Walk(package: package, links: links,
-                        styles: WordStyles(try part("styles")?.root),
+                        styles: WordStyles(try part("styles")?.root, budget: package.budget),
                         numbering: WordNumbering(try part("numbering")?.root),
-                        comments: WordComments(try part("comments")?.root, threads: try part("commentsExtended")?.root),
+                        comments: WordComments(try part("comments")?.root, threads: try part("commentsExtended")?.root,
+                                               budget: package.budget),
                         ended: endedRanges(in: body))
         walk.blocks(body.children)
         for (kind, mark) in [("footnote", "f"), ("endnote", "e")] {
@@ -101,7 +102,7 @@ struct WordComments {
     /// The thread each comment in the file is in; none for one that is resolved.
     private(set) var open: [String: String] = [:]
 
-    init(_ root: ImportXML.Node?, threads extended: ImportXML.Node?) {
+    init(_ root: ImportXML.Node?, threads extended: ImportXML.Node?, budget: ImportXML.Budget) {
         let nodes = root?.children.filter { $0.name == "w:comment" } ?? []
         // A comment is known to its thread by its last paragraph.
         var owner: [String: String] = [:]
@@ -121,7 +122,7 @@ struct WordComments {
         var read: Set<String> = []
         for node in nodes {
             guard let id = node["w:id"], read.insert(id).inserted else { continue }
-            let top = Self.top(of: id, parent, &tops)
+            let top = Self.top(of: id, parent, &tops, budget)
             let author = node["w:author"] ?? ""
             let date = Self.date(node["w:date"], dates)
             let text = node.children.map(WordText.shown).joined().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -142,11 +143,13 @@ struct WordComments {
 
     /// The comment at the head of the answers `id` is in. Each link is followed
     /// once, however long the chain, and a ring ends where it closes.
-    private static func top(of id: String, _ parent: [String: String], _ tops: inout [String: String]) -> String {
+    private static func top(
+        of id: String, _ parent: [String: String], _ tops: inout [String: String], _ budget: ImportXML.Budget
+    ) -> String {
         var path = [id]
         var seen: Set<String> = [id]
         var top = tops[id]
-        while top == nil {
+        while top == nil, budget.spend(1) {
             let here = path[path.count - 1]
             guard let next = parent[here], seen.insert(next).inserted else { top = here; break }
             top = tops[next]

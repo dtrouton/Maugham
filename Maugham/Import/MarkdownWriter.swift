@@ -13,7 +13,27 @@ enum MarkdownWriter {
         /// text and with no space or `)` in it. Nil leaves the image out, and
         /// says so.
         var imagePath: @Sendable (String) -> String? = { _ in nil }
+        /// What all the tables of one text may come to, by `size(ofTable:)`. One
+        /// that would go past it is written as paragraphs.
+        var tableCharacters = 8_000_000
     }
+
+    /// About how long a table is once written, where each cell is as wide as
+    /// the widest of its column and each row as long as the longest: one wide
+    /// row or one long cell is paid for by every row.
+    static func size(ofTable rows: [[[ImportedRun]]]) -> Int {
+        var widths: [Int] = []
+        for row in rows {
+            for (c, cell) in row.enumerated() {
+                if c == widths.count { widths.append(3) }
+                widths[c] = max(widths[c], cell.reduce(0) { $0 + $1.text.utf16.count + ($1.link?.utf16.count ?? 0) })
+            }
+        }
+        return widths.reduce(0) { $0 + $1 + 3 } * rows.count
+    }
+
+    /// A list's number as Markdown can write it, which is up to nine digits.
+    private static func number(_ number: Int) -> Int { min(max(number, 0), 999_999_999) }
 
     /// `range` of the document's paragraphs, or all of them. Footnotes are
     /// numbered from 1 in the order their marks come, with their notes at the end.
@@ -37,6 +57,8 @@ enum MarkdownWriter {
         let range: Range<Int>
         let options: Options
         var labels: [String: Int] = [:]
+        /// The tables too large to write as tables, by paragraph.
+        var tooLarge: Set<Int> = []
         var out = WrittenText()
         var offset = 0
 
@@ -46,6 +68,12 @@ enum MarkdownWriter {
             for note in shown.compactMap(\.footnote) where labels[note] == nil && document.footnotes[note] != nil {
                 notes.append(note)
                 labels[note] = notes.count
+            }
+            var left = options.tableCharacters
+            for i in range {
+                guard case .table(let rows) = document.paragraphs[i].role else { continue }
+                let size = MarkdownWriter.size(ofTable: rows)
+                if size > left { tooLarge.insert(i) } else { left -= size }
             }
             let frozen = self // the closures below read this while `self` is written to
             for group in groups() {
@@ -75,14 +103,15 @@ enum MarkdownWriter {
             var out: [Range<Int>] = []
             var top: (isNumbered: Bool, last: Int)?
             for i in range {
-                guard case .listItem(let level, let number) = document.paragraphs[i].role else {
+                guard case .listItem(let level, let own) = document.paragraphs[i].role else {
                     top = nil
                     out.append(i..<(i + 1))
                     continue
                 }
+                let number = own.map(MarkdownWriter.number)
                 let joins: Bool
                 if let top {
-                    joins = level > 0 || (top.isNumbered == (number != nil) && (number ?? 0) == (number == nil ? 0 : top.last + 1))
+                    joins = level > 0 || (top.isNumbered == (number != nil) && (number ?? 0) == (number == nil ? 0 : top.last &+ 1))
                 } else {
                     joins = false
                 }
@@ -176,19 +205,8 @@ enum MarkdownWriter {
             }
             switch paragraph.role {
             case .body, .quote:
-                let shape: MarkdownInline.Shape = paragraph.role == .quote ? .quote : .paragraph
-                return inline(paragraph.runs, accepting, &losses).pieces().flatMap { piece -> [Block] in
-                    switch piece {
-                    case .text(let text):
-                        return block(text.written(as: shape, losses: &losses))
-                    case .sceneBreak(let marks):
-                        let line = shape.first + "---"
-                        let all = 0..<line.utf16.count
-                        return [Block(text: line,
-                                      comments: Dictionary(marks.units.flatMap(\.comments).map { ($0, all) }) { a, _ in a },
-                                      starts: [(0, source)])]
-                    }
-                }
+                return prose(paragraph.runs, as: paragraph.role == .quote ? .quote : .paragraph,
+                             source: source, accepting: accepting, losses: &losses)
             case .title:
                 return block(inline(paragraph.runs, accepting, &losses).written(as: .heading(level: 1), losses: &losses))
             case .heading(let level):
@@ -201,7 +219,13 @@ enum MarkdownWriter {
             case .possibleSceneBreak:
                 return []
             case .table(let rows):
-                return table(rows, source: source, accepting: accepting, losses: &losses)
+                guard tooLarge.contains(source) else {
+                    return table(rows, source: source, accepting: accepting, losses: &losses)
+                }
+                losses.add(.tables)
+                return rows.joined().flatMap {
+                    prose($0, as: .paragraph, source: source, accepting: accepting, losses: &losses)
+                }
             case .image(let id):
                 return image(id, caption: paragraph.runs, source: source, accepting: accepting, losses: &losses)
             case .verbatim:
@@ -209,6 +233,25 @@ enum MarkdownWriter {
                     .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
                     .trimmingCharacters(in: .newlines)
                 return text.isEmpty ? [] : [Block(text: text, starts: [(0, source)])]
+            }
+        }
+
+        private func prose(
+            _ runs: [ImportedRun], as shape: MarkdownInline.Shape, source: Int, accepting: Set<String>, losses: inout ImportLosses
+        ) -> [Block] {
+            inline(runs, accepting, &losses).pieces().flatMap { piece -> [Block] in
+                switch piece {
+                case .text(let text):
+                    let written = text.written(as: shape, losses: &losses)
+                    return written.text.isEmpty
+                        ? [] : [Block(text: written.text, comments: written.comments, starts: [(0, source)])]
+                case .sceneBreak(let marks):
+                    let line = shape.first + "---"
+                    let all = 0..<line.utf16.count
+                    return [Block(text: line,
+                                  comments: Dictionary(marks.units.flatMap(\.comments).map { ($0, all) }) { a, _ in a },
+                                  starts: [(0, source)])]
+                }
             }
         }
 
@@ -222,7 +265,7 @@ enum MarkdownWriter {
             for i in group {
                 guard case .listItem(let itemLevel, let number) = document.paragraphs[i].role else { continue }
                 let level = max(0, itemLevel - (outermost ?? itemLevel))
-                let counted = next[level] ?? number ?? 0
+                let counted = next[level] ?? number.map(MarkdownWriter.number) ?? 0
                 let item = inline(document.paragraphs[i].runs, accepting, &losses).written(
                     as: .item(indent: 4 * level, marker: number == nil ? "-" : "\(counted)."), losses: &losses)
                 if item.text.isEmpty { continue }
@@ -230,7 +273,7 @@ enum MarkdownWriter {
                 if level > 0 { losses.add(.nestedLists) }
                 if number != nil {
                     if level == 0, next[0] == nil, counted != 1 { losses.add(.listNumbers) }
-                    next[level] = counted + 1
+                    next[level] = MarkdownWriter.number(counted &+ 1)
                 }
                 next = next.filter { $0.key <= level }
                 if !block.text.isEmpty { block.text += "\n" }
@@ -261,9 +304,11 @@ enum MarkdownWriter {
             var block = Block(text: TableText(
                 header: texts[0], alignments: Array(repeating: .none, count: columns), rows: Array(texts.dropFirst())
             ).formatted(), starts: [(0, source)])
+            guard cells.contains(where: { $0.contains { !$0.comments.isEmpty } }) else { return [block] }
+            let starts = TableText.cellStarts(inFormatted: block.text)
             for (r, row) in cells.enumerated() {
                 for (c, cell) in row.enumerated() where !cell.comments.isEmpty {
-                    let at = TableText.textRange(ofCell: r, c, in: block.text).location
+                    let at = starts[r][c]
                     let units = Array(cell.text.utf16)
                     // `formatted` writes each `|` in a cell as `\|`.
                     func moved(_ i: Int) -> Int { at + i + units[..<i].filter { $0 == UInt16(UInt8(ascii: "|")) }.count }

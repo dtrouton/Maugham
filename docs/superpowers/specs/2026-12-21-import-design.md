@@ -108,7 +108,7 @@ Import is one act. When it finishes, the project opens and a summary says what w
 | Underline | Italic, and told |
 | Line break inside a paragraph | A hard break |
 | Double spaces after a full stop, non-breaking spaces | Non-breaking spaces become ordinary ones; double spaces are kept |
-| Lists, tables, footnotes, links | The Markdown the manuscript already supports (ADR 0033) |
+| Lists, tables, footnotes, links | The Markdown the manuscript already supports (ADR 0033); a table that would be far larger written than its words is written as paragraphs, and told |
 | Images | In a research note, beside the text. In the manuscript, the existing whole-line image form |
 | Page headers and footers, text boxes, drawings | Left out and told |
 | Text that would read as Markdown (`*`, `_`, `#` at a line's start, `[[`) | Kept as text. `*`, `_`, `~`, `` ` `` and `\` are escaped, and the backslash is not shown. The app hides a backslash before those five only, so a `#` or `>` at a line's start, or a `[[`, takes a backslash that is shown. A typed list mark (`-`, `1.`) is held by a no-break space after it instead. The piece's report counts both |

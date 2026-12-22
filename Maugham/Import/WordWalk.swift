@@ -335,7 +335,7 @@ struct Walk {
 
     /// Where a `HYPERLINK` field goes, empty for a place in the file itself;
     /// nil for any other field.
-    private static func address(inCode code: String) -> String? {
+    static func address(inCode code: String) -> String? {
         var words: [String] = []
         for (n, part) in code.split(separator: "\"", omittingEmptySubsequences: false).enumerated() {
             words += n % 2 == 1 ? [String(part)] : part.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -834,7 +834,6 @@ struct Walk {
         }
         func count(_ runs: [ImportedRun]) {
             for run in runs {
-                bytes += run.text.utf8.count
                 switch run.revision {
                 case .inserted(let id), .deleted(let id): marks.insert(id)
                 case nil: break
@@ -847,11 +846,19 @@ struct Walk {
             var isItem = false
             if case .listItem = paragraph.role { isItem = true }
             if !isItem { settle() }
+            if case .table(let rows) = paragraph.role {
+                bytes += min(MarkdownWriter.size(ofTable: rows), MarkdownWriter.Options().tableCharacters)
+            }
+            bytes += paragraph.runs.reduce(0) { $0 + $1.text.utf8.count }
             count(paragraph.allRuns)
             if !isItem { settle() }
         }
         settle()
-        for note in document.footnotes.values { count(note); settle() }
+        for note in document.footnotes.values {
+            bytes += note.reduce(0) { $0 + $1.text.utf8.count }
+            count(note)
+            settle()
+        }
     }
 
     /// Makes one paragraph of those an inserted or deleted paragraph end lies

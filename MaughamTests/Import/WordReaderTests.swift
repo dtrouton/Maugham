@@ -235,6 +235,24 @@ final class WordReaderTests: XCTestCase {
         XCTAssertEqual(document.losses.all, [ImportLoss(kind: .formatting, count: 1)])
     }
 
+    func test_aNumberPastAnyListsIsBroughtWithinReach() throws {
+        for (start, first) in [("\(Int.max)", 1_000_000), ("\(Int.min)", 0), ("-3", 0), ("9\(Int.max)", 1)] {
+            for place in ["<w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/>", "<w:startOverride w:val=\"1\"/>"] {
+                var fixture = W(item("oar", 4) + item("rope", 4))
+                let changed = place.replacingOccurrences(of: "w:val=\"1\"", with: "w:val=\"\(start)\"")
+                fixture.numbering = Self.numbering.replacingOccurrences(of: place, with: changed)
+                XCTAssertNotEqual(fixture.numbering, Self.numbering)
+                if place.contains("%1.") { fixture.body = item("oar", 1) + item("rope", 1) }
+                XCTAssertEqual(roles(try fixture.read()), [
+                    .listItem(level: 0, number: first), .listItem(level: 0, number: first + 1),
+                ], start)
+            }
+        }
+        // Numbers that are names of a list, a level or an outline and no count.
+        let odd = W.p(W.r("a"), "<w:outlineLvl w:val=\"\(Int.max)\"/><w:numPr><w:ilvl w:val=\"\(Int.max)\"/><w:numId w:val=\"\(Int.max)\"/></w:numPr>")
+        XCTAssertEqual(roles(try W(odd).read()), [.body])
+    }
+
     /// Word types nothing: the words "Chapter I" are only in the numbering.
     func test_wordsMadeByNumberingAreWritten() throws {
         var fixture = W(W.styled("H1", "The Quay") + W.p("", "<w:pStyle w:val=\"H1\"/>") + W.p(W.r("Rain.")))
@@ -714,7 +732,7 @@ final class WordReaderTests: XCTestCase {
             let fits = (ImportXML.maxDepth - 3) / levels
             guard case .success = try read(open, close, fits) else { XCTFail("refused \(fits) of \(open)"); continue }
             for past in [fits + 1, 50_000] {
-                guard case .failure(let error) = try read(open, close, past) else { XCTFail("read \(past) of \(open)"); continue }
+                guard case .failure(let error) = try read(open, close, past) else { XCTFail("read \(past) of \(open)"); break }
                 XCTAssertEqual(error as? ImportRefusal, .tooDeep, open)
             }
         }
@@ -723,7 +741,9 @@ final class WordReaderTests: XCTestCase {
     func test_stylesThatGoRoundInARingAreReadOnce() throws {
         var fixture = W(W.styled("A", "Round."))
         fixture.styles = W.style("A", "A", basedOn: "B") + W.style("B", "B", basedOn: "A", "<w:rPr><w:i/></w:rPr>")
-        XCTAssertEqual(written(try fixture.read()), ["*Round.*"])
+        var few = WordPackage.Limits()
+        few.units = 2_000 // so that going round for ever would be refused
+        XCTAssertEqual(written(try fixture.read(few)), ["*Round.*"])
     }
 
     // MARK: - Files made to cost more than they hold
@@ -878,7 +898,9 @@ final class WordReaderTests: XCTestCase {
         fixture.comments = comment(0, "One.", para: "0000000A") + comment(1, "Two.", para: "0000000B")
         fixture.commentsExtended = "<w15:commentEx w15:paraId=\"0000000A\" w15:paraIdParent=\"0000000B\"/>"
             + "<w15:commentEx w15:paraId=\"0000000B\" w15:paraIdParent=\"0000000A\"/>"
-        let comments = try fixture.read().comments
+        var few = WordPackage.Limits()
+        few.units = 2_000 // so that going round for ever would be refused
+        let comments = try fixture.read(few).comments
         XCTAssertEqual(comments.map(\.text) + comments.flatMap { $0.replies.map(\.text) }, ["First.\nOne.", "First.\nTwo."])
     }
 

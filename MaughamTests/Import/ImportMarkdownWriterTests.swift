@@ -160,6 +160,46 @@ final class ImportMarkdownWriterTests: XCTestCase {
         XCTAssertEqual(written.losses.count(.typedMarks), 1)
     }
 
+    /// One wide row, or one long cell, would be paid for by every row.
+    func test_aTableThatWouldMultiplyIsWrittenAsParagraphs() {
+        func table(_ rows: [[[ImportedRun]]]) -> ImportedParagraph { para(.table(rows: rows)) }
+        let wide = table([(0..<100).map { [run("w\($0)")] }] + (0..<100).map { [[run("n\($0)", comments: $0 == 7 ? ["c"] : [])]] })
+        let long = table([[[run(String(repeating: "l", count: 600))], [run("a|b", .bold)]]] + (0..<100).map { [[run("n\($0)")], []] })
+        let small = table([[[run("a")], [run("b")]]])
+        for paragraph in [wide, long] {
+            let document = ImportedDocument(paragraphs: [para(.body, run("Before.")), paragraph, small])
+            let written = MarkdownWriter.write(document, options: .init(tableCharacters: 10_000))
+            guard case .table(let rows) = paragraph.role else { return XCTFail() }
+            let cells = rows.joined().filter { !$0.isEmpty }.map { $0.map(\.text).joined() }
+            XCTAssertEqual(publishReads(written).dropLast().map(\.string), ["Before."] + cells)
+            XCTAssertEqual(publishReads(written).last?.kind, "table", "one that fits is still a table")
+            XCTAssertEqual(written.losses.count(.tables), 1)
+            XCTAssertEqual(written.starts.map(\.paragraph), [0] + cells.map { _ in 1 } + [2])
+            let whole = MarkdownWriter.write(document)
+            XCTAssertEqual(publishReads(whole).map(\.kind), ["body", "table", "table"])
+            XCTAssertEqual(whole.losses.count(.tables), 0)
+        }
+        let written = MarkdownWriter.write(ImportedDocument(paragraphs: [wide]), options: .init(tableCharacters: 10_000))
+        XCTAssertEqual(written.comments, [WrittenComment(comment: "c", paragraph: 107, range: 0..<2)])
+    }
+
+    /// Many tables, each of which would fit.
+    func test_allTheTablesOfATextAreCountedTogether() {
+        let tables = (0..<5).map { n in para(.table(rows: [[[run("a\(n)")], [run("b\(n)")]]])) }
+        let written = MarkdownWriter.write(ImportedDocument(paragraphs: tables), options: .init(tableCharacters: 36))
+        XCTAssertEqual(written.losses.count(.tables), 2)
+        XCTAssertEqual(written.paragraphs.suffix(4), ["a3", "b3", "a4", "b4"])
+    }
+
+    func test_aNumberPastAnyListsIsBroughtWithinReach() {
+        func item(_ number: Int, _ level: Int = 0) -> ImportedParagraph { para(.listItem(level: level, number: number), run("oar")) }
+        let written = write(item(.max), item(.max), item(.min), item(-7), item(1), item(.max, 1), item(.max, 1))
+        XCTAssertEqual(written.paragraphs, [
+            "999999999. oar", "999999999. oar", "0. oar",
+            "0. oar\n1. oar\n    999999999. oar\n    999999999. oar",
+        ])
+    }
+
     func test_anImageTakesItsPathFromTheCaller() {
         let document = ImportedDocument(paragraphs: [
             para(.body, run("Before.")), para(.image(id: "i1"), run("A [tin](boat) *map*")),
