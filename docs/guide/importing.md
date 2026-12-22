@@ -51,7 +51,7 @@ Paragraphs, headings, scene breaks, bold, italics and strikethrough, lists, tabl
 
 ### Comments and tracked changes
 
-A comment in a Word or Google Docs file becomes a note on the same words, waiting in [To resolve](right-column.md), under the commenter's name, with its replies. A change not yet accepted becomes a [suggestion](annotations-and-suggestions.md): the text keeps the original, and you accept or reject it. A change that adds, removes, splits or joins a paragraph becomes a comment with its words instead. A name in a file that could be mistaken for you, Claude or someone in the book is shown with "(in the file)". Text sent to Research lists its comments at the end of the note.
+A comment in a Word or Google Docs file becomes a note on the same words, waiting in [To resolve](right-column.md), under the commenter's name, with its replies. A change not yet accepted becomes a [suggestion](annotations-and-suggestions.md): the text keeps the original, and you accept or reject it. A change that adds, removes, splits or joins a paragraph becomes a comment with its words instead. In an older `.doc` or an RTF file, changes and comments are left out, and the window says so. A name in a file that could be mistaken for you, Claude or someone in the book is shown with "(in the file)". Text sent to Research lists its comments at the end of the note.
 
 ### The originals
 
