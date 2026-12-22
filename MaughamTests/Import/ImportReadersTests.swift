@@ -46,7 +46,15 @@ final class ImportReadersTests: XCTestCase {
         let xml = FinalDraftXMLFixture(FinalDraftXMLFixture.line("Scene Heading", "INT. PIER") + FinalDraftXMLFixture.line("Dialogue", "Rain."))
         let bare = String(xml.text.drop { $0 != "\n" })
         XCTAssertTrue(bare.hasPrefix("\n<FinalDraft"), "premise: no declaration")
-        for data in [old, older.data(), xml.data, Data("\u{FEFF}\(xml.text)".utf8), Data(bare.utf8)] {
+        // Two bytes a letter, each way round, with a mark of which and without.
+        let text = xml.text.replacingOccurrences(of: "UTF-8", with: "UTF-16")
+        var wide: [Data] = []
+        for (mark, encoding) in [(Data([0xFF, 0xFE]), String.Encoding.utf16LittleEndian), (Data([0xFE, 0xFF]), .utf16BigEndian)] {
+            let plain = try XCTUnwrap(text.data(using: encoding)), undeclared = try XCTUnwrap(bare.data(using: encoding))
+            wide += [plain, mark + plain, mark + undeclared]
+        }
+        let narrow = [old, older.data(), xml.data, Data("\u{FEFF}\(xml.text)".utf8), Data(bare.utf8)]
+        for data in narrow + wide {
             for name in ["s.fdr", "s.fdx", "s.fdxt", "s.FDR", "s", "s.txt", "s.docx", "s.doc", "s.rtf", "s.md"] {
                 XCTAssertEqual(try ImportReaders.read(Self.file(name, data)).paragraphs.map(\.scriptLine), [.sceneHeading(number: nil), .dialogue], name)
             }

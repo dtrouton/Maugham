@@ -42,7 +42,7 @@ public enum ScreenplayLineMutator {
         case .parenthetical:    return mutateToParenthetical(line: line)
         case .transition:       return mutateToTransition(line: line, neighborhood: neighborhood)
         case .centered:
-            let new = ">\(line)<"
+            let new = ">\(isHeld(line) ? String(line.dropFirst()) : line)<"
             return Result(text: new, cursorOffset: (new as NSString).length)
         case .lyric:            return mutateToLyric(line: line)
         case .section:
@@ -63,7 +63,9 @@ public enum ScreenplayLineMutator {
 
     private static func mutateToAction(line: String) -> Result {
         let stripped = stripActionMarkers(line)
-        return Result(text: stripped, cursorOffset: (stripped as NSString).length)
+        // With no mark of its own, the line is held as text or is of another type.
+        let new = stripped != line && isMark(stripped) ? "\\" + stripped : stripped
+        return Result(text: new, cursorOffset: (new as NSString).length)
     }
 
     private static func mutateToSceneHeading(
@@ -74,7 +76,8 @@ public enum ScreenplayLineMutator {
         if neighborhood.prevIsBlank && hasSceneHeadingPrefix(stripped) {
             return Result(text: stripped, cursorOffset: (stripped as NSString).length)
         }
-        let new = "." + stripped
+        // Two full stops start no heading.
+        let new = (stripped.hasPrefix(".") && isMark(stripped) ? ".\\" : ".") + stripped
         return Result(text: new, cursorOffset: (new as NSString).length)
     }
 
@@ -84,6 +87,7 @@ public enum ScreenplayLineMutator {
     ) -> Result {
         let stripped = stripActionMarkers(line)
         if isAllUppercaseLetters(stripped)
+            && !isMark(stripped)
             && neighborhood.prevIsBlank
             && !neighborhood.nextIsBlank {
             return Result(text: stripped, cursorOffset: (stripped as NSString).length)
@@ -106,6 +110,7 @@ public enum ScreenplayLineMutator {
         let stripped = stripActionMarkers(line)
         if neighborhood.prevIsBlank
             && isAllUppercaseLetters(stripped)
+            && !isMark(stripped)
             && stripped.uppercased().hasSuffix("TO:") {
             return Result(text: stripped, cursorOffset: (stripped as NSString).length)
         }
@@ -121,45 +126,45 @@ public enum ScreenplayLineMutator {
 
     // MARK: - Helpers
 
+    /// Whether `text`, at the start of a line, says what the line is. A note or
+    /// a boneyard is not counted: it is one wherever it stands in a line.
+    private static func isMark(_ text: String) -> Bool {
+        // In two parts, or the source scans take the rest of this file for a comment.
+        !["[[", "/" + "*"].contains(where: text.hasPrefix) && FountainTokenizer.holdsItsStart("\\" + text)
+    }
+
+    /// `\.38 calibre`: the backslash holds the mark as text only at the start of
+    /// a line, and prints anywhere else.
+    private static func isHeld(_ line: String) -> Bool {
+        line.first == "\\" && isMark(String(line.dropFirst()))
+    }
+
+    /// `line` without its own mark or parentheses, and without the backslash
+    /// that holds a typed one, for whoever puts another in front.
     private static func stripActionMarkers(_ line: String) -> String {
-        // Strip leading forced markers: @, !, ., >, ~. Strip wrapping parens.
-        var result = line
+        let rest = isHeld(line) ? line : withoutMarker(line)
+        return isHeld(rest) ? String(rest.dropFirst()) : rest
+    }
 
-        if result.hasPrefix("(") && result.hasSuffix(")") && result.count >= 2 {
-            result = String(result.dropFirst().dropLast())
-            return result
+    /// One mark and no more: what is under it was typed.
+    private static func withoutMarker(_ line: String) -> String {
+        if line.hasPrefix("(") && line.hasSuffix(")") && line.count >= 2 {
+            return String(line.dropFirst().dropLast())
         }
-
-        if let first = result.first {
-            switch first {
-            case "@", "!", "~":
-                result = String(result.dropFirst())
-            case ".":
-                if !result.hasPrefix("..") {
-                    result = String(result.dropFirst())
-                }
-            case ">":
-                // > or "> " with a space.
-                result = String(result.dropFirst())
-                if result.hasPrefix(" ") {
-                    result = String(result.dropFirst())
-                }
-            default:
-                break
-            }
+        switch line.first {
+        case "@", "!", "~":
+            return String(line.dropFirst())
+        case "." where !line.hasPrefix(".."):
+            return String(line.dropFirst())
+        case ">":
+            // > or "> " with a space.
+            return String(line.dropFirst(line.hasPrefix("> ") ? 2 : 1))
+        case "=" where line.hasPrefix("= "):
+            return String(line.dropFirst(2))
+        default:
+            // One to six # and a space.
+            return parseSectionMarker(line) ?? line
         }
-
-        // Strip leading 1-6 # followed by space (section).
-        if let parsed = parseSectionMarker(result) {
-            result = parsed
-        }
-
-        // Strip leading "= " (synopsis).
-        if result.hasPrefix("= ") {
-            result = String(result.dropFirst(2))
-        }
-
-        return result
     }
 
     private static func parseSectionMarker(_ line: String) -> String? {

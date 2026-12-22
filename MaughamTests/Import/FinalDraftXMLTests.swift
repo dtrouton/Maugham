@@ -303,6 +303,15 @@ final class FinalDraftXMLTests: XCTestCase {
                        ["Title: The Mill", "Credit: by", "Author: Oda", "Contact: 1 Mill Lane", "Notes:", "    The story", "    A wheel turns."])
     }
 
+    func test_aLineOfTheTitlePageSortedOnlyByWhereItStoodIsTold() throws {
+        func told(_ lines: String...) throws -> Int { try read(F.line("Action", "Rain."), titlePage: lines.joined()).losses.count(.titlePage) }
+        XCTAssertEqual(try told(F.centred("The Mill"), F.centred("by"), F.centred("Oda"), F.gap, F.centred("Based on a true mill"), F.foot("1 Mill Lane")), 0)
+        XCTAssertEqual(try told(F.centred("The Mill"), F.centred("A play")), 1)
+        XCTAssertEqual(try told(F.centred("The Mill"), F.centred("by Oda"), F.centred("A true mill")), 1)
+        XCTAssertEqual(try told(F.foot("One"), F.centred("The Mill"), F.centred("by"), F.centred("Oda")), 1)
+        XCTAssertEqual(try told(F.centred("The Mill"), F.centred("by"), F.centred("Oda"), F.foot("1 Mill Lane"), F.centred("The story")), 1)
+    }
+
     /// As it is written and as Fountain reads it back.
     func test_aFieldOfSeveralLinesIsStillOneFieldWhenWritten() throws {
         let written = fountain(try read(F.line("Scene Heading", "INT. MILL - DAY"), titlePage: [

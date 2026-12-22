@@ -312,6 +312,9 @@ struct ImportLoss: Sendable, Equatable {
         // Found by `MarkdownWriter`, over the same.
         /// A script written as prose, which has no lines but paragraphs.
         case scriptAsProse
+        // Found by Final Draft's two readers.
+        /// A title page with lines sorted only by where they stood.
+        case titlePage
         // Found by `FinalDraftXML`.
         /// Scenes taken out of the script and kept beside it.
         case omittedScenes
@@ -345,7 +348,7 @@ struct ImportLoss: Sendable, Equatable {
         case .resolvedComments: return .shown
         case .textBoxes, .drawings, .headersAndFooters, .tables, .hiddenText, .comments, .changes, .symbols, .embedded,
              .typedMarks, .links, .footnotes, .images, .lineTypes, .shots, .sceneNumbers, .scriptAsProse,
-             .omittedScenes, .alternates, .planning:
+             .omittedScenes, .alternates, .planning, .titlePage:
             return words > 0 ? .words : .shown
         case .formatting, .joinedLines, .underline, .typedLists, .emphasis, .lineBreaks, .nestedLists, .listNumbers, .production:
             return words > 0 ? .words : .quiet
@@ -401,6 +404,7 @@ struct ImportLoss: Sendable, Equatable {
         case .shots: return counted("shot is a scene heading", "shots are scene headings") + " now."
         case .sceneNumbers: return counted("scene number", "scene numbers") + " left out."
         case .scriptAsProse: return "This script is written as prose. Each line is a paragraph of its own, with names in capitals."
+        case .titlePage: return "The lines of the title page are sorted by where they stood. Check how it reads."
         case .omittedScenes: return counted("omitted scene", "omitted scenes") + " left out\(lost)."
         case .alternates: return counted("alternate line", "alternate lines") + " left out\(lost)."
         case .planning: return "Notes for planning are left out, such as scene summaries and beats\(lost)."

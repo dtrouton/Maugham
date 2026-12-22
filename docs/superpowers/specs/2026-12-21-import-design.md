@@ -159,7 +159,7 @@ The file is binary but mostly ASCII. A text in it is a series of blocks: a 4-dig
 - **Tag `0005`, the paragraph runs.** Pairs of offset and style number. The last marks the end, two past the last character.
 - **Tag `0007`, the paragraph styles**, in number order. The first nine (0–8) are the built-in types: 1 General, 2 Scene Heading, 3 Action, 4 Character, 5 Parenthetical, 6 Dialogue, 7 Transition, 8 Shot. A later style begins with a negative number naming the built-in it is based on (`-4` is Character). **Style numbers differ between files**, so the number alone means nothing without this table.
 - **Tag `0004`, the character runs**, in the same pairs, over **tag `0006`, the character styles**: one number, then 77 for each style. The ninth is the line type, as in `0007`; the 40th to 71st are 32 looks, on when not 0: bold, italic, underline, then the 12th struck out, the 16th all capitals and the 30th Final Draft's spelling mark. In every surveyed file all capitals is on for the built-in Scene Heading, Character, Transition and Shot, as in the RTF exports, which fixes the place of the 32. **No surveyed file has bold, italic or underline**, so their order in the 32 rests on Paige's source.
-- **Paragraph styles** are 37 numbers each, and four more for each tab stop. The third is the line type.
+- **Paragraph styles** are 37 numbers each, and four more for each tab stop. The first is how the line is set: 0 left, 1 centred, 2 right, 3 full. The third is the line type. On every title page at hand the form's lines are centred and its address is at the left.
 - **Something set in the line** is a style whose 38th number is not 0, over two characters, `[]`. In headers it is the page number.
 - **Seven of the nine copies are cut off** at a multiple of 4,096 bytes and filled with `FF`. Their scripts are whole; a title page or a header may be gone, and the row says so.
 
@@ -191,7 +191,7 @@ The file is binary but mostly ASCII. A text in it is a series of blocks: a 4-dig
 
 ## Release
 
-Mac only. No schema change expected; plan 1 confirms it.
+Mac and phone together: the import is the Mac's, but a script's backslash before a typed mark is hidden on the phone only by a phone app that knows it. No schema change.
 
 ## Plans
 

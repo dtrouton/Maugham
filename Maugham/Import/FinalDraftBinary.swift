@@ -84,25 +84,15 @@ enum FinalDraftBinary {
         /// or a style that takes more than `deepestStyle` others to settle, as
         /// one in a circle does.
         static func table(_ story: Story, _ bytes: [UInt8], _ most: Int, _ steps: inout Int) throws -> [ScriptLine?]? {
-            guard let block = story.only(.paragraphStyles) else { return nil }
-            guard block.count <= most else { throw ImportRefusal.tooLarge }
-            var numbers = PackedNumbers(bytes, block.data)
+            guard let styles = try story.paragraphStyles(bytes, most) else { return nil }
             // A style's own number is above nought; one made from it has that
             // number below nought. One to eight are the built-in types.
-            var ids: [Int] = []
             var bases: [Int: Int] = [:]
-            for _ in 0..<block.count {
-                // Its place, 37 fields and four for each tab stop.
-                guard let head = numbers.next(30), (0...32).contains(head[29]), numbers.next(4 * head[29]) != nil,
-                      let tail = numbers.next(7) else { return nil }
-                ids.append(head[2])
-                if head[2] > 0 { bases[head[2]] = tail[4] }
-            }
-            guard numbers.isAtEnd else { return nil }
+            for style in styles where style.id > 0 { bases[style.id] = style.base }
 
             var types: [ScriptLine?] = []
-            for style in ids {
-                var id = abs(style), depth = 0
+            for style in styles {
+                var id = abs(style.id), depth = 0
                 while let base = bases[id], builtIn(id) == nil {
                     guard depth < deepestStyle else { return nil }
                     (id, depth, steps) = (base, depth + 1, steps + 1)
@@ -142,11 +132,13 @@ enum FinalDraftBinary {
             guard let text = story.text(bytes) else { document.losses.add(.missing); continue }
             // Runs that reach its end say the text is all there.
             if story.start == place, let runs = try story.runs(.characterRuns, bytes, textLength: text.count, most) {
-                var look = 0, unread = ImportLosses()
-                let words = try Words(text: text, runs: runs, looks: Look.table(story, bytes, most)).runs(0..<text.count, from: &look, &unread)
-                guard let page = FinalDraftTitlePage.fields(words.map(\.text).joined()) else { continue }
-                document.paragraphs.insert(ImportedParagraph(runs: [ImportedRun(text: page)]), at: 0)
-                if words.contains(where: { !$0.traits.isEmpty || $0.underlined }) { document.losses.add(.formatting) }
+                let words = Words(text: text, runs: runs, looks: try Look.table(story, bytes, most))
+                var page = try titlePage(story, words, bytes, most)
+                let written = page.written().runs
+                guard !written.isEmpty else { continue }
+                document.paragraphs.insert(ImportedParagraph(runs: [ImportedRun(text: written.map(\.text).joined())]), at: 0)
+                if page.hadLooks { document.losses.add(.formatting) }
+                if page.isGuessed { document.losses.add(.titlePage) }
             } else if seen.insert(text).inserted {
                 // A page number is a mark and its full stop.
                 let words = (String(bytes: text, encoding: .macOSRoman) ?? "").split(whereSeparator: \.isWhitespace)
@@ -155,6 +147,24 @@ enum FinalDraftBinary {
                 if !words.isEmpty { document.losses.add(kind, words: words.count) }
             }
         }
+    }
+
+    /// Its lines, each centred or at a side, or neither where that can't be read.
+    private static func titlePage(_ story: Story, _ words: Words, _ bytes: [UInt8], _ most: Int) throws -> FinalDraftTitlePage {
+        guard words.text.lazy.filter({ $0 == 0x0D }).count < most else { throw ImportRefusal.tooLarge }
+        let kinds = try story.runs(.paragraphRuns, bytes, textLength: words.text.count, most) ?? []
+        let styles = try story.paragraphStyles(bytes, most) ?? []
+        var page = FinalDraftTitlePage()
+        var unread = ImportLosses()
+        var run = 0, look = 0, start = 0
+        while start < words.text.count {
+            let end = words.text[start...].firstIndex(of: 0x0D) ?? words.text.count
+            while run + 1 < kinds.count, kinds[run + 1].offset <= start { run += 1 }
+            let style = kinds.indices.contains(run) && styles.indices.contains(kinds[run].style) ? styles[kinds[run].style] : nil
+            page.add(words.runs(start..<end, from: &look, &unread), isAside: style.map { $0.justification != Story.centred })
+            start = end + 1
+        }
+        return page
     }
 
     // MARK: - Words and their looks
@@ -365,6 +375,24 @@ extension FinalDraftBinary {
             return out
         }
 
+        /// Paige's number for it: nought is left, two right and three full.
+        static let centred = 1
+
+        /// In the order the runs number them. Nil for a table that does not add up.
+        func paragraphStyles(_ bytes: [UInt8], _ most: Int) throws -> [(justification: Int, id: Int, base: Int)]? {
+            guard let block = only(.paragraphStyles) else { return nil }
+            guard block.count <= most else { throw ImportRefusal.tooLarge }
+            var numbers = PackedNumbers(bytes, block.data)
+            var out: [(justification: Int, id: Int, base: Int)] = []
+            for _ in 0..<block.count {
+                // Its place, 37 fields and four for each tab stop.
+                guard let head = numbers.next(30), (0...32).contains(head[29]), numbers.next(4 * head[29]) != nil,
+                      let tail = numbers.next(7) else { return nil }
+                out.append((head[0], head[2], tail[4]))
+            }
+            return numbers.isAtEnd ? out : nil
+        }
+
         /// Where each style starts, without the mark after the last. Nil unless
         /// there are as many as the block says, rising from nought to the end
         /// of the text, which Paige marks up to two past its last character.
@@ -451,59 +479,5 @@ private struct PackedNumbers {
         case 0x41...0x46: return Int(byte) - 0x37
         default: return nil
         }
-    }
-}
-
-// MARK: - The title page
-
-/// Final Draft's title page is only lines and the space between them. It starts
-/// as a form to fill in; what is left of the form is not the writer's.
-enum FinalDraftTitlePage {
-
-    private static let unfilled: Set<String> = [
-        "(name of project)", "(name of first writer)", "(based on, if any)", "(names of subsequent writers,", "in order of work performed)",
-        "(current writer, date)",
-    ]
-    private static let revised: Set<String> = ["revisions by", "current revisions by"]
-    /// The form's last three lines, which are ordinary words anywhere else.
-    private static let address: Set<String> = ["name", "address", "phone"]
-
-    /// The page as Fountain's fields, or nil where nothing was filled in. Every
-    /// line typed is in one of them.
-    static func fields(_ text: String) -> String? {
-        var stretches: [[String]] = [[]]
-        for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-            let line = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !line.isEmpty { stretches[stretches.count - 1].append(line) } else if stretches[stretches.count - 1] != [] { stretches.append([]) }
-        }
-        stretches.removeAll(where: \.isEmpty)
-
-        var title: [String] = [], credit: [String] = [], author: [String] = [], source: [String] = [], notes: [String] = [], contact: [String] = []
-        for (n, stretch) in stretches.enumerated() {
-            let isLast = n > 0 && n == stretches.count - 1
-            let lines = stretch.filter { !unfilled.contains($0.lowercased()) && !(isLast && address.contains($0.lowercased())) }
-            guard let first = lines.first?.lowercased() else { continue }
-            if revised.contains(first) {
-                if lines.count > 1 { notes += lines }
-            } else if author.isEmpty, credit.isEmpty, let by = lines.firstIndex(where: { $0.lowercased() == "by" || $0.lowercased().hasSuffix(" by") }) {
-                if title.isEmpty { title = Array(lines[..<by]) } else { notes += lines[..<by] }
-                author = Array(lines[(by + 1)...])
-                credit = [lines[by]]
-            } else if n == 0 {
-                title = lines
-            } else if source.isEmpty, first.hasPrefix("based on") || first.hasPrefix("adapted from") || first.hasPrefix("from the") {
-                source = lines
-            } else if isLast {
-                contact = lines
-            } else {
-                notes += lines
-            }
-        }
-        // The form's own "by", with nobody after it.
-        if author.isEmpty, credit.map({ $0.lowercased() }) == ["by"] { credit = [] }
-        let out = [("Title", title), ("Credit", credit), ("Author", author), ("Source", source), ("Notes", notes), ("Contact", contact)]
-            .filter { !$0.1.isEmpty }
-            .map { key, lines in lines.count == 1 ? "\(key): \(lines[0])" : "\(key):\n" + lines.map { "    " + $0 }.joined(separator: "\n") }
-        return out.isEmpty ? nil : out.joined(separator: "\n")
     }
 }

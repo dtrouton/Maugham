@@ -16,6 +16,7 @@ _Not released. Version and date to be decided._
 
 - Maugham no longer crashes on a paragraph that begins with an unusual space (such as a non-breaking space) before `>`, or on a line of thousands of `>`.
 - A run of stars that both closes and opens emphasis, as in `*a***b**`, no longer shows a stray star.
+- In a script, a line that already starts with a backslash and a mark, such as `\.38 calibre`, now prints without the backslash, and a line typed `\[[words]]` now prints its words.
 
 ## Known issues
 

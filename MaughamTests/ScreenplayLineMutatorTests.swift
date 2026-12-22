@@ -1,4 +1,5 @@
 import XCTest
+import MaughamCore
 @testable import Maugham
 
 final class ScreenplayLineMutatorTests: XCTestCase {
@@ -205,5 +206,49 @@ final class ScreenplayLineMutatorTests: XCTestCase {
         let result = ScreenplayLineMutator.mutate(
             line: "()", to: .character, neighborhood: nonBlankAbove)
         XCTAssertEqual(result.text, "@")
+    }
+
+    // MARK: - A mark held as text
+
+    private let targets: [ScreenplayElement] = [
+        .action, .sceneHeading, .character, .parenthetical, .transition, .lyric, .section(level: 1), .synopsis, .centered,
+    ]
+
+    /// The line as a script reads it, under a blank line, or under a name.
+    private func read(_ text: String, as target: ScreenplayElement) -> FountainLine? {
+        let above = target == .parenthetical ? "MARA\n" : "Rain.\n\n"
+        return FountainTokenizer().parse(above + text + "\nMore.").lines.first { $0.range.location == (above as NSString).length }
+    }
+
+    /// Tab makes it each kind of line, and round to action again, and its
+    /// backslash never prints.
+    func test_aHeldMarkIsTextWhateverTheLineBecomes() throws {
+        for held in [".38 calibre", "@home", "!Stop", "~so", "# 9", "= so", ">out"] {
+            let line = "\\" + held
+            XCTAssertEqual(read(line, as: .action)?.content, held, "premise")
+            for target in targets {
+                let text = ScreenplayLineMutator.mutate(line: line, to: target, neighborhood: blankAbove).text
+                let now = try XCTUnwrap(read(text, as: target), text)
+                // Two full stops start no heading, so there the backslash stays.
+                let isDot = target == .sceneHeading && held.hasPrefix(".")
+                XCTAssertEqual(now.element, target, text)
+                XCTAssertEqual(now.content, target == .parenthetical ? "(\(held))" : isDot ? line : held, text)
+                guard target != .centered else { continue }
+                XCTAssertEqual(ScreenplayLineMutator.mutate(line: text, to: .action, neighborhood: blankAbove).text, line, text)
+                XCTAssertEqual(ScreenplayLineMutator.mutate(line: text, to: .lyric, neighborhood: blankAbove).text, "~" + held, text)
+            }
+        }
+        XCTAssertEqual(ScreenplayLineMutator.mutate(line: "\\.38 SPECIAL", to: .character,
+                                                    neighborhood: LineNeighborhood(prevIsBlank: true, nextIsBlank: false)).text, "@.38 SPECIAL")
+        XCTAssertEqual(ScreenplayLineMutator.mutate(line: "\\.CUT TO:", to: .transition, neighborhood: blankAbove).text, "> .CUT TO:")
+    }
+
+    /// Without its backslash its words would be a note, and gone from the script.
+    func test_aHeldNoteStaysHeld() {
+        for line in ["\\[[words]]", "\\/*words*/"] {
+            XCTAssertEqual(ScreenplayLineMutator.mutate(line: line, to: .character, neighborhood: blankAbove).text, "@" + line)
+            XCTAssertEqual(ScreenplayLineMutator.mutate(line: line, to: .action, neighborhood: blankAbove).text, line)
+        }
+        XCTAssertEqual(ScreenplayLineMutator.mutate(line: "@[[words]]", to: .action, neighborhood: blankAbove).text, "[[words]]")
     }
 }
