@@ -246,11 +246,14 @@ public enum FountainNodeMapper {
     /// removal) collapse to single spaces.
     static func stripInlineNotes(_ line: FountainLine) -> String {
         let content = line.content
-        guard content.contains("[[") else {
+        // Brackets that start a line are a note by themselves, unless a
+        // backslash holds them as text: `content` is without it.
+        let isHeld = !line.isForced && content.hasPrefix("[[")
+        var scanIndex = isHeld ? content.index(content.startIndex, offsetBy: 2) : content.startIndex
+        guard content[scanIndex...].contains("[[") else {
             return content.trimmingCharacters(in: .whitespaces)
         }
-        var result = ""
-        var scanIndex = content.startIndex
+        var result = String(content[..<scanIndex])
         while let open = content.range(of: "[[", range: scanIndex..<content.endIndex) {
             result += content[scanIndex..<open.lowerBound]
             if let close = content.range(of: "]]", range: open.upperBound..<content.endIndex) {

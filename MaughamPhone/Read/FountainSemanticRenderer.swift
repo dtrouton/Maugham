@@ -44,11 +44,14 @@ enum FountainAlignMapper {
 ///   .underline        → marker-INCLUDED run; underline on inner; fade 1 char each end
 ///   .note             → italic + ~40 % opacity over the WHOLE span (markers included)
 ///
+///   .escape           → a backslash that does not print; left out here, where
+///                       the Mac, which shows the source, fades it
+///
 /// `FountainInlineSpan.range` is DOCUMENT-relative (same coordinate space as
 /// `line.range`). It is converted to a `line.content`-relative range by
-/// subtracting `line.range.location` (length unchanged). Ranges that fall outside
-/// `line.content` (e.g. when content was trimmed/forced-marker-stripped relative
-/// to the raw source line) are skipped via the `Range(_:in:)` bounds check —
+/// subtracting `line.range.location` and `line.contentOffset` (length unchanged).
+/// Ranges that fall outside `line.content` (a scene number, or a backslash
+/// `content` is already without) are skipped via the `Range(_:in:)` bounds check —
 /// matching the Mac's `guard NSMaxRange(span.range) <= storage.length`.
 ///
 /// `.note` ELEMENT lines are skipped entirely — the whole line is already styled
@@ -77,14 +80,20 @@ enum FountainInlineEmphasisRenderer {
         }
 
         var attr = AttributedString(content)
-        let lineOrigin = line.range.location
+        let lineOrigin = line.range.location + line.contentOffset
+        var escapes: [NSRange] = []
 
         for span in line.inlineSpans {
             // Document-relative → line.content-relative.
             let local = NSRange(
                 location: span.range.location - lineOrigin,
                 length: span.range.length)
+            if span.kind == .escape { escapes.append(local) }
             apply(span.kind, over: local, content: content, to: &attr)
+        }
+        // From the last, so that the others stay where they are.
+        for escape in escapes.sorted(by: { $0.location > $1.location }) {
+            if let r = attrRange(escape, in: content, attr: attr) { attr.removeSubrange(r) }
         }
 
         return attr
@@ -123,6 +132,9 @@ enum FountainInlineEmphasisRenderer {
             if let r = attrRange(span, in: content, attr: attr) {
                 attr[r].foregroundColor = Color.primary.opacity(0.3)
             }
+
+        case .escape:
+            break // taken out once every span has been applied
 
         case .sceneNumber:
             // Fade the whole `#…#` marker like an emphasis marker; the number

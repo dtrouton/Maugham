@@ -67,6 +67,7 @@ should treat these as intentional.
 | Dot-less scene stems (`INT ROOM - DAY`, `INT/EXT`, `I/E`, `EXT/INT` …) | Spec-valid stems accepted with dot OR space; blank-line gate keeps false positives low. |
 | Two-space "held" blank line in dialogue | A line of exactly two spaces continues the dialogue block per spec. |
 | Emphasis escaping `\*` `\_` in Fountain | Same escapes decision as prose, applied in the shared scanner. |
+| A backslash that holds a line's own mark (added 2026-12-22) | `\.38 calibre`: before a mark that would say what the line is, at its start, or after a typed `#9#`, `^` or `<` that would end a heading, a name or a transition. The mark is text and the backslash does not print. Not in Fountain 1.1, where nothing holds a `.` in a speech. It changes no line's type. Any other backslash prints. |
 
 ### Fountain — OUT (confirmed intentional)
 

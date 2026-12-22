@@ -46,6 +46,9 @@ Shipped highlights (full detail in the ledger):
 
 - Strikethrough (`~~x~~`, prose only) and backslash escapes across every
   inline parser (editor, publish, Fountain).
+- A backslash that holds a script line's own mark as text, `\.38 calibre`
+  (added 2026-12-22, with the Final Draft import, which needs it for speech):
+  `FountainTokenizer.holdsItsStart` and `holdsItsEnd`.
 - Paragraph-scoped (not just line-scoped) emphasis in prose.
 - Publish now parses Fountain through the real `FountainTokenizer` (via
   `FountainNodeMapper`) instead of a duplicated hand-rolled classifier —

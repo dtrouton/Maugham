@@ -10,7 +10,8 @@ public struct FountainLine: Equatable, Sendable {
     public let element: ScreenplayElement
 
     /// Visible content of the line — the source text minus any forced marker
-    /// prefix (`@`, `!`, `.`, `>`, `~`, `#`, `=`) and minus the line's
+    /// prefix (`@`, `!`, `.`, `>`, `~`, `#`, `=`), minus a backslash that holds
+    /// such a mark as text (`FountainTokenizer.holdsItsStart`), and minus the line's
     /// trailing newline. For `.boneyard` and `.note` the content includes
     /// the bracketing markers (so the styler can render them dim alongside
     /// the body).
@@ -39,6 +40,11 @@ public struct FountainLine: Equatable, Sendable {
     /// (`FountainSemanticRenderer`) — so neither re-parses emphasis.
     public let inlineSpans: [FountainInlineSpan]
 
+    /// Where `content` begins, in UTF-16 from the start of `range`: what turns
+    /// a span's range into one of `content`. Counted only for a line with a
+    /// span that `content` may hold, which a scene number's is not; else 0.
+    public let contentOffset: Int
+
     /// Scene number lifted from a `.sceneHeading` line's trailing `#…#`
     /// bracket (e.g. `INT. HOUSE - DAY #12#` → "12"). Nil for every other
     /// element and for scene headings without an explicit number. Populated
@@ -53,6 +59,7 @@ public struct FountainLine: Equatable, Sendable {
         sourceCase: SourceCase,
         isDualSecond: Bool = false,
         inlineSpans: [FountainInlineSpan] = [],
+        contentOffset: Int = 0,
         sceneNumber: String? = nil
     ) {
         self.range = range
@@ -62,6 +69,7 @@ public struct FountainLine: Equatable, Sendable {
         self.sourceCase = sourceCase
         self.isDualSecond = isDualSecond
         self.inlineSpans = inlineSpans
+        self.contentOffset = contentOffset
         self.sceneNumber = sceneNumber
     }
 }

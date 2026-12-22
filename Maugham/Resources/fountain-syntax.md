@@ -276,7 +276,7 @@ Inside any line you can use:
 - `**bold**` with double asterisks.
 - `***bold italic***` with triple asterisks, and you can put bold inside italic (`*a **b** a*`).
 - `_underline_` with single underscores.
-- `\*` or `\_` (a backslash first) for a literal asterisk or underscore that doesn't start or end emphasis.
+- `\*` or `\_` (a backslash first) for a literal asterisk or underscore that doesn't start or end emphasis. In a scene heading, a character name or a transition you don't need it: those print exactly as typed.
 
 ```
 She glances at the *worn* photograph, then **slams** the drawer shut.
@@ -285,6 +285,23 @@ She almost said \*yes\* out loud.
 ```
 
 The marks show dimmed while the words between them take the style. Emphasis works in action, dialogue and parentheticals, and it never changes what kind of line something is. In a screenplay, emphasis has to open and close on the same line. Strikethrough (`~~`) isn't available in screenplays, because `~` marks a lyric.
+
+### Typing a mark as text
+
+When a line has to start with one of the marks above as itself, put a backslash before it. The line is then whatever it would be without the mark:
+
+```
+MARA
+\.38 calibre. That's what they found.
+```
+
+That works at the start of a line, before `.`, `@`, `!`, `>`, `~`, `=`, `#`, `[[` and `/*`. The other end has three of its own: a number between `#` marks closing a scene heading, a `^` closing a character name and a `<` closing a transition. There the backslash goes last:
+
+```
+INT. PLATFORM #9#\
+```
+
+Like the one in `\*`, this backslash shows dimmed while you write, and isn't shown on the phone or in published output. Anywhere else, a backslash is an ordinary character and prints.
 
 ### To-dos
 

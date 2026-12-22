@@ -115,6 +115,22 @@ final class ScreenplayModeStylingTests: XCTestCase {
         XCTAssertTrue(font?.fontDescriptor.symbolicTraits.contains(.italic) ?? false)
     }
 
+    /// Whether it holds a star or the mark at an end of the line; one that holds
+    /// nothing prints, and looks as the words do.
+    func test_aBackslashThatDoesNotPrintIsDimmed() {
+        let palette = Theme.light.resolved(systemAppearanceIsDark: false).palette
+        let text = "INT. PIER #9#\\\n\nOne \\*a\\* and \\b.\n\n\\.38 calibre, a \\.38"
+        let storage = style(text)
+        var dimmed: [Bool] = []
+        for (i, unit) in text.utf16.enumerated() where unit == 0x5C {
+            let color = storage.attributes(at: i, effectiveRange: nil)[.foregroundColor] as? NSColor
+            XCTAssertTrue(color == palette.syntaxPunctuation || color == palette.bodyText)
+            dimmed.append(color == palette.syntaxPunctuation)
+        }
+        XCTAssertEqual(dimmed, [true, true, true, false, true, false])
+        XCTAssertEqual(storage.string, text)
+    }
+
     func test_inlineNote_subRangeRendersDim() {
         // Inline note within an action line. The "[[ note ]]" range must
         // get a foreground color distinct from the body.

@@ -168,7 +168,7 @@ extension ReferenceToolsTests {
         try "EXT. PARK - NIGHT\n\nJames waits on a bench.\n".write(
             to: tmp.appendingPathComponent("manuscript/s2.fountain"),
             atomically: true, encoding: .utf8)
-        try "INT. CAR - DAY\n\nDriving in silence.\n".write(
+        try "INT. CAR #9#\\\n\nDriving in silence.\n".write(
             to: tmp.appendingPathComponent("manuscript/s3.fountain"),
             atomically: true, encoding: .utf8)
         let s1 = StructureItem(id: "doc-1", title: "Scene 1", type: .document,
@@ -213,7 +213,7 @@ extension ReferenceToolsTests {
         // headings preserved
         XCTAssertTrue(scenes.contains { $0.heading.contains("KITCHEN") })
         XCTAssertTrue(scenes.contains { $0.heading.contains("PARK") })
-        XCTAssertTrue(scenes.contains { $0.heading.contains("CAR") })
+        XCTAssertTrue(scenes.contains { $0.heading == "INT. CAR #9#" }, "the backslash that holds a typed mark is not shown")
     }
 
     /// Short screenplay (well under 1 page total): page_start must start at

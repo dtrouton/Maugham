@@ -122,9 +122,11 @@ final class ImportScriptLineTests: XCTestCase {
             (.action, "===", "!===", []), (.action, "= a sum", "!= a sum", []), (.action, "# One", "!# One", []),
             (.action, "/* a", "/\\* a", []), (.action, "a [[b]] *c* _d_", "a [\\[b]] \\*c\\* \\_d\\_", shown),
             (scene, ".barbershop", ". .barbershop", []), (scene, "...and out", ". ...and out", []), (scene, "/* a", "./* a", []),
-            (scene, "INT. PIER #9#", "INT. PIER #9#\\", shown), (scene, "INT. *A*", "INT. *A*", []),
-            (mara, "@HOME", "@@HOME", []), (mara, "MARA ^", "MARA ^\\", shown), (.character(isDual: true), "MARA ^", "MARA ^ ^", []),
-            (.transition, "> CUT TO:", "> > CUT TO:", []), (.transition, "a <", "> a <\\", shown),
+            (.action, "[[b]] c", "\\[[b]] c", []), (.action, "[[B]]", "![\\[B]]", shown), (.action, "\\.38", "\\\\.38", []),
+            (.action, "[[todo: b]]", "[\\[todo: b]]", shown),
+            (scene, "INT. PIER #9#", "INT. PIER #9#\\", []), (scene, "INT. PIER #9#\\", ". INT. PIER #9#\\\\", shown), (scene, "INT. *A*", "INT. *A*", []),
+            (mara, "@HOME", "@@HOME", []), (mara, "MARA ^", "MARA ^\\", []), (.character(isDual: true), "MARA ^", "MARA ^ ^", []),
+            (.transition, "> CUT TO:", "> > CUT TO:", []), (.transition, "a <", "> a <\\", []),
             (.lyric, "~la", "~~la", []), (.centred, "> a <", ">> a <<", []),
         ]
         for (kind, text, want, losses) in cases {
@@ -135,14 +137,16 @@ final class ImportScriptLineTests: XCTestCase {
         }
     }
 
-    /// Speech has no mark of its own, so a backslash holds what would be one.
+    /// Speech has no mark of its own, so a backslash holds what would be one,
+    /// and does not print.
     func test_nothingTypedInASpeechEndsIt() {
         for text in [".38 calibre", "@home", "!", ">so<", "> so", "===", "= a sum", "# One"] {
             let (written, losses) = spoken(.dialogue, text)
             XCTAssertEqual(written, "\\" + text)
-            XCTAssertEqual(losses, told(.typedMarks), text)
+            XCTAssertEqual(losses, [], text)
+            XCTAssertEqual(printed(FountainNodeMapper.map(FountainTokenizer().parse("MARA\n" + written))), "MARA" + text)
         }
-        for (text, want) in [("~50 gulls", "\\~50 gulls"), ("/* a", "/\\* a"), ("INT. A PIER", "INT. A PIER"), ("NO", "NO"), ("..38", "..38")] {
+        for (text, want) in [("[[so]] a", "\\[[so]] a"), ("\\.38", "\\\\.38"), ("~50 gulls", "\\~50 gulls"), ("/* a", "/\\* a"), ("INT. A PIER", "INT. A PIER"), ("NO", "NO"), ("..38", "..38")] {
             let (written, losses) = spoken(.dialogue, text)
             XCTAssertEqual(written, want)
             XCTAssertEqual(losses, [], text)

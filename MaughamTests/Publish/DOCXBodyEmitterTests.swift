@@ -357,6 +357,17 @@ final class DOCXBodyEmitterTests: XCTestCase {
                        "an ordered list restarts at 1")
     }
 
+    /// `FountainHeldMarkSurfaceTests` has the rest.
+    func test_aBackslashThatHoldsATypedMarkIsNotShown() throws {
+        var book = Book(pieces: [("s", [("c3d4", "INT. PIER #9#\\"), ("e5f6", "\\.38 calibre."), ("g7h8", "BOB ^\\\n\\@home")])])
+        book.mode = .fountain
+        let document = try emit(book).document
+        let texts = try paragraphs(document).map { try text($0) }
+        for expected in ["INT. PIER #9#", ".38 calibre.", "BOB ^", "@home"] {
+            XCTAssertTrue(texts.contains(expected), "\(expected) in \(texts)")
+        }
+    }
+
     func test_fountainArms_emitParagraphs() throws {
         var book = Book(pieces: [("s", [
             ("a1b2", "Title: The Film\nAuthor: Me"),

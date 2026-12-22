@@ -301,17 +301,22 @@ final class ScriptTextWriterTests: XCTestCase {
     /// How many backslashes the print adds; nil when it lacks anything of
     /// `typed` but the marks Fountain takes for its own, or looks different.
     private func added(_ print: Print, over typed: Print, looks: Bool) -> Int? {
-        let own = Set("#=.!@><^~".unicodeScalars)
+        let marks = Set("#=.!@><^~".unicodeScalars)
+        // With a backslash typed to hold one.
+        let own = typed.scalars.indices.map { i in
+            marks.contains(typed.scalars[i]) || (typed.scalars[i] == "\\"
+                && [i - 1, i + 1].contains { typed.scalars.indices.contains($0) && (marks.contains(typed.scalars[$0]) || "[/".unicodeScalars.contains(typed.scalars[$0])) })
+        }
         var k = 0, shown = 0
         for (r, look) in zip(print.scalars, print.looks) {
             var next = k
-            while next < typed.scalars.count, typed.scalars[next] != r, own.contains(typed.scalars[next]) { next += 1 }
+            while next < typed.scalars.count, typed.scalars[next] != r, own[next] { next += 1 }
             if next < typed.scalars.count, typed.scalars[next] == r {
                 if looks, typed.looks[next] != look { return nil }
                 k = next + 1
             } else if r == "\\" { shown += 1 } else { return nil }
         }
-        return typed.scalars[k...].allSatisfy(own.contains) ? shown : nil
+        return own[k...].allSatisfy({ $0 }) ? shown : nil
     }
 
     func test_anyTextIsPrintedWholeAndToldWhereMarked() {
