@@ -106,6 +106,8 @@ Contract:
 - A cut-off RTF (open groups at the end, filler bytes) has its groups closed and is read, with the loss "This file was cut off". An RTF that still won't read is a refusal.
 - Text encodings: UTF-8 and UTF-16 by mark or validity, else Mac Roman when line ends are CR alone, else Windows-1252. Pin curly quotes and a dash in each. CR, LF and CRLF all end lines. A text file hard-wrapped at a steady width has its lines joined, and says so; verse and scripts do not look like that, and a test shows it.
 - Markdown and Fountain pass through untouched but for line ends.
+- A `.verbatim` paragraph holds no blank line, so a passed-through file is cut at its blank lines; Fountain's held blanks (two spaces) stay inside a paragraph. Joining the paragraphs gives the file back.
+- A file with no extension that no signature or encoding explains is a refusal, not noise. A `.pages` folder arrives with no bytes and is answered from its name.
 - `.pages` names Export to Word. `.fdr` and `.fdx` say Final Draft files are not read **yet** (plan 2 removes this).
 
 - [ ] Red tests · [ ] Implement · [ ] Disable experiments (type named, wrap detector) · [ ] `test.sh` · [ ] Commit
@@ -119,6 +121,8 @@ Contract:
 - Splitting and titles follow the spec. A chapter label is a line that is **only** a label ("Chapter 7", "Part Two", a number word), and at least two must be found before a file splits on them. A first line is taken as the title only where it matches the file name (allowing for Drive's changed characters and `(1)`) or is styled as one; then it is not repeated in the text. Otherwise the title is the file name, tidied.
 - Default target and destinations follow the spec. Rows with nothing in them start as Leave out.
 - `suggestsScript`: judged on shape (scene headings; short capitalised lines followed by speech; "Page N"/"Panel N"). It only suggests. False on prose with dialogue, on verse, on an outline: pin each.
+- **A row marked Script is written as plain script text**, not through `MarkdownWriter`, which would escape it: a second pure writer, `ScriptTextWriter`, gives each paragraph as typed, keeps blank lines as the source had them, writes emphasis as Fountain's, and answers the same `WrittenText`. Plan 2 replaces how lines are told apart, not this route.
+- Parts come from `startsPart`. A title paragraph stays in its part's range, so a piece that takes it as a title starts one paragraph later.
 - The kinds a script row may go to are asked by capability, never by comparing `ProjectType` (tripwire 55).
 
 - [ ] Red tests · [ ] Implement · [ ] Disable experiments (two-label rule, title not repeated) · [ ] `test.sh` · [ ] Commit
@@ -145,6 +149,7 @@ Contract:
 - An open project: `StartAPieceDoor.admits` once, before anything is written; research rows ask what filing a note asks today. A new project: built through the factory, then its session borrowed as a `.reader` and released on every path. If a piece fails, the whole new project goes to the Trash and the error says so.
 - In an existing project a failed piece leaves the others standing, and a retry offers only the failed ones.
 - Pieces land in the sheet's order at the end of the manuscript. After landing, each piece's **derived** text (not only its `.md`) equals the writer's output, and its lines are sealed by the author key.
+- `imagePath` must hold no space and no `)`, or the writer counts the image as lost: the landing gives it a path that has neither.
 - Research rows become notes with their images beside them. Manuscript images become figures through the existing route; where the project's kind has none, the image goes to research and is told.
 - Originals: one group per import, one file per source that made a piece, each piece linked to its own. A Drive zip gives the Word file inside it, not the zip. Off when the writer turned it off.
 - Titles that collide are stepped by the existing creation verbs, not here.
@@ -159,6 +164,7 @@ Contract:
 - Runs once a piece is loaded. Each comment becomes `addReviewerAnnotation(kind: .comment)` with a `SpanAnchor` from the writer's map, the commenter's name, replies in the body. A comment over several paragraphs anchors to the first and quotes its start.
 - A tracked change inside one paragraph becomes a suggested change on its span; accepting it gives the changed text, rejecting it leaves the original. Prove both by accepting and rejecting, not by reading the op.
 - **First find out whether a suggestion can add or remove a whole paragraph** (`SuggestionSplice.isWholeParagraphGrain`, `planAccept`). If it can't, such a change becomes a comment quoting the text, and the row's losses say so. Report which.
+- One comment or change can have several entries in `WrittenText`, one per written paragraph. Use `anchor(_:in:)` for `.replace`, and no span where `isWhole` is true. A replacement's text may hold a blank line, making two paragraphs of one.
 - Notes are announced once per piece. A note that will not anchor is kept as a whole-piece note, never dropped.
 - For a research row, comments are listed at the end of the note with the words they were about.
 - Pin: a comment by a stranger's name is filed under Others, is not drawn as an admitted person, and the writer can resolve it.
