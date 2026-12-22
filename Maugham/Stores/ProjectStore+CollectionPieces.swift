@@ -1306,8 +1306,7 @@ extension ProjectStore {
             }
             let oldFolderRel = (oldPath as NSString).deletingLastPathComponent
             let oldFolderName = (oldFolderRel as NSString).lastPathComponent
-            // Strip old NN- prefix (first 3 chars, e.g. "01-"), append new
-            let slug = String(oldFolderName.dropFirst(3))
+            let slug = FileNaming.withoutNumber(oldFolderName)
             let newNN = String(format: "%02d", i + 1)
             let newFolderName = "\(newNN)-\(slug)"
             let piecesDirRel = (oldFolderRel as NSString).deletingLastPathComponent
@@ -1415,7 +1414,7 @@ extension ProjectStore {
         // Old folder = parent of oldPath. Folder name = "<NN>-<oldSlug>".
         let oldFolderRel = (oldPath as NSString).deletingLastPathComponent
         let oldFolderName = (oldFolderRel as NSString).lastPathComponent
-        let nnPrefix = String(oldFolderName.prefix(3))  // e.g., "01-"
+        let nnPrefix = FileNaming.numbered(oldFolderName).map { "\($0.digits)-" } ?? ""  // e.g., "01-"
 
         let baseSlug = Slugifier.slug(from: resolvedTitle)
         let piecesDirRel = (oldFolderRel as NSString).deletingLastPathComponent  // "pieces"

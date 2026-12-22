@@ -163,10 +163,10 @@ extension ProjectStore {
             switch sibling.type {
             case .document:
                 let stem = (originalFilename as NSString).deletingPathExtension
-                slug = String(stem.dropFirst(3))  // drop "NN-"
+                slug = FileNaming.withoutNumber(stem)
                 ext = (originalFilename as NSString).pathExtension
             case .group:
-                slug = String(originalFilename.dropFirst(3))  // drop "NN-"
+                slug = FileNaming.withoutNumber(originalFilename)
                 ext = ""
             }
             let newFilename: String
@@ -358,9 +358,9 @@ extension ProjectStore {
         }
         let oldTitle = item.title
 
-        // Compute new slug. NN prefix is preserved by extracting it from the old path.
+        // Compute new slug. The number is kept from the old path.
         let oldFilename = (oldPath as NSString).lastPathComponent
-        let nn = String(oldFilename.prefix(2))
+        let number = FileNaming.numbered(oldFilename).map { "\($0.digits)-" } ?? ""
 
         let parentPath = (oldPath as NSString).deletingLastPathComponent
         // The manifest's path is synced: resolved inside the project before
@@ -380,13 +380,13 @@ extension ProjectStore {
             let dedupedSlug = Self.dedupeSlug(
                 base: baseSlug, ext: ext, isFolder: false,
                 siblings: siblingNames)
-            newFilename = "\(nn)-\(dedupedSlug).\(ext)"
+            newFilename = "\(number)\(dedupedSlug).\(ext)"
         case .group:
             let baseSlug = Slugifier.slug(from: newTitle)
             let dedupedSlug = Self.dedupeSlug(
                 base: baseSlug, ext: nil, isFolder: true,
                 siblings: siblingNames)
-            newFilename = "\(nn)-\(dedupedSlug)"
+            newFilename = "\(number)\(dedupedSlug)"
         }
 
         let newPath = parentPath.isEmpty ? newFilename : "\(parentPath)/\(newFilename)"
@@ -939,7 +939,7 @@ extension ProjectStore {
     static func dedupeSlug(
         base: String, ext: String?, isFolder: Bool, siblings: [String]
     ) -> String {
-        let regex = try? NSRegularExpression(pattern: #"^\d{2}-(.+?)(\.[^.]+)?$"#)
+        let regex = try? NSRegularExpression(pattern: #"^\d{2,9}-(.+?)(\.[^.]+)?$"#)
         var existing = Set<String>()
         for name in siblings {
             let r = NSRange(name.startIndex..., in: name)
@@ -1282,7 +1282,7 @@ extension ProjectStore {
                 continue
             }
             let oldFilename = (oldP as NSString).lastPathComponent
-            let stem = String(oldFilename.dropFirst(3))
+            let stem = FileNaming.withoutNumber(oldFilename)
             let newFilename: String
             switch sibling.type {
             case .document:

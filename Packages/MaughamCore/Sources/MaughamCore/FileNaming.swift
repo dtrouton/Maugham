@@ -2,7 +2,8 @@ import Foundation
 
 /// Computes filenames for new structure items: `NN-slug.ext` for documents,
 /// `NN-slug` for group folders. NN is monotonically increasing within a
-/// parent folder; slug collisions get a numeric suffix.
+/// parent folder; slug collisions get a numeric suffix. NN is two digits or
+/// more: a hundredth sibling is `100-slug.ext`.
 public enum FileNaming {
 
     /// `siblingFilenames` is the list of existing files/folders in the parent.
@@ -30,22 +31,24 @@ public enum FileNaming {
         return "\(nn)-\(slug)"
     }
 
+    /// A name's number, as its digits, and what follows the dash; nil for a
+    /// name without one. The one reading of `NN-`: never count characters.
+    public static func numbered(_ name: String) -> (digits: String, rest: String)? {
+        let digits = name.prefix { $0.isASCII && $0.isNumber }
+        // Nine digits are always an Int that one more can be added to.
+        guard (2...9).contains(digits.count), name.dropFirst(digits.count).first == "-" else { return nil }
+        return (String(digits), String(name.dropFirst(digits.count + 1)))
+    }
+
+    /// A name without its number; as it is where it has none.
+    public static func withoutNumber(_ name: String) -> String { numbered(name)?.rest ?? name }
+
     // MARK: - Helpers
 
-    /// Parse `NN-...` from each sibling. NN must be a 2-digit prefix
-    /// followed by a dash. Files that don't match are ignored.
+    /// One more than the highest number among the siblings. Names without one
+    /// are ignored.
     private static func nextNN(in siblings: [String]) -> String {
-        let regex = try? NSRegularExpression(pattern: #"^(\d{2})-"#)
-        var maxNN = 0
-        for name in siblings {
-            let range = NSRange(name.startIndex..., in: name)
-            guard let regex,
-                  let match = regex.firstMatch(in: name, range: range),
-                  let nnRange = Range(match.range(at: 1), in: name),
-                  let n = Int(name[nnRange]) else { continue }
-            if n > maxNN { maxNN = n }
-        }
-        return String(format: "%02d", maxNN + 1)
+        String(format: "%02d", (siblings.compactMap { numbered($0).flatMap { Int($0.digits) } }.max() ?? 0) + 1)
     }
 
     private static func uniqueSlug(
@@ -61,7 +64,7 @@ public enum FileNaming {
         //                  (e.g. "chapter-1-2" → "chapter-1"; "chapter-1" stays "chapter-1"
         //                   because trailing "-1" uses suffix ≥ 2 rule, see below)
         // Collision detection uses baseSlugs; suffix selection uses fullSlugs.
-        let regex = try? NSRegularExpression(pattern: #"^\d{2}-(.+?)(\.[^.]+)?$"#)
+        let regex = try? NSRegularExpression(pattern: #"^\d{2,9}-(.+?)(\.[^.]+)?$"#)
         // Matches a trailing collision suffix: dash followed by an integer ≥ 2.
         let suffixRegex = try? NSRegularExpression(pattern: #"-(\d+)$"#)
 

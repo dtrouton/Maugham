@@ -419,6 +419,22 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(try manifest(url).research.filter { $0.type == .group }.count, 1)
     }
 
+    /// Titles that make one file name, past the ninety-ninth chapter: the whole
+    /// new project went to the Trash.
+    func test_moreThanAHundredChaptersOfOneFileName() async throws {
+        let texts = (0..<105).map { ("浜の話\(String(UnicodeScalar(0x4E00 + $0)!)).txt", "Text \($0).") }
+        var plan = try plan(texts)
+        plan.setKind(.kind(.novel))
+        plan.setName("Shore")
+        plan.keepsOriginals = false
+        let report = await land(plan)
+        XCTAssertEqual(report.rows.filter(\.isMade).count, 105, "\(report.rows.first?.outcome as Any)")
+        let made = try XCTUnwrap(report.newProject)
+        XCTAssertEqual(try pieces(made).map(\.title), plan.rows.map(\.title))
+        XCTAssertEqual(Set(try pieces(made).map(\.path)).count, 105)
+        XCTAssertEqual(try derived(try pieces(made)[104], made), "Text 104.")
+    }
+
     func test_quittingStopsItBetweenPieces() async throws {
         let project = try await made(.kind(.collection))
         let plan = try plan([("One.txt", "One."), ("Two.txt", "Two.")], into: project)

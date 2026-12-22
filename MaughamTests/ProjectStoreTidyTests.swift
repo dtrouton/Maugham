@@ -82,6 +82,31 @@ final class ProjectStoreTidyTests: XCTestCase {
         await ds.close()
     }
 
+    /// Past ninety-nine a number has three digits: made, renamed, moved and
+    /// tidied without a name being cut or two being given one number.
+    func test_moreThanAHundredChaptersKeepTheirNames() async throws {
+        let (_, store, ds) = try await makeNovel(chapters: 104)
+        func names() -> [String] { store.manifest.structure.map { ($0.path! as NSString).lastPathComponent } }
+        XCTAssertEqual(names().suffix(2), ["103-chapter-103.md", "104-chapter-104.md"])
+
+        try await store.renameStructureItem(id: store.manifest.structure[102].id, newTitle: "The Funeral")
+        XCTAssertEqual(names()[102], "103-the-funeral.md")
+        try await store.moveStructureItem(id: store.manifest.structure[102].id, toParentId: nil, atIndex: 0)
+        XCTAssertEqual(names()[0], "01-the-funeral.md")
+        XCTAssertEqual(names()[100], "101-chapter-100.md")
+        try await store.deleteStructureItem(id: store.manifest.structure[0].id)
+        try await store.tidyFilenames(parentId: nil)
+        XCTAssertEqual(names()[99], "100-chapter-100.md")
+        XCTAssertEqual(Set(names()).count, 103)
+
+        // The binder's order is the manifest's, whatever the files are called.
+        store.manifest.structure.reverse()
+        try await store.saveManifest()
+        let read = try await ProjectStore.load(from: store.url)
+        XCTAssertEqual(read.manifest.structure.first?.title, "Chapter 104")
+        await ds.close()
+    }
+
     func test_tidy_preservesSlugs() async throws {
         let (_, store, ds) = try await makeNovel(chapters: 3)
         let ch2 = store.manifest.structure[1]
