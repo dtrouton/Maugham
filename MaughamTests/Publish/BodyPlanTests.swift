@@ -5,12 +5,6 @@ import MaughamCore
 /// TDD tests for `BodyPlan` — the value that binds each body tag of a
 /// `LanguageSet` to its own AST source and its own effective config, so the
 /// compilers and the orchestrator never learn the word "languages".
-///
-/// `@MainActor` because `BodyPlan.make` is: `ProjectStoreASTSource`'s
-/// conformance to `ProjectASTBuilder.Source` is main-actor-isolated
-/// (SE-0470), so the `LanguageRebindableSource` conformance that refines it
-/// is too, and the `as?` that reaches `rebound(toLanguage:)` has to run on
-/// that actor.
 @MainActor
 final class BodyPlanTests: XCTestCase {
 
@@ -26,7 +20,7 @@ final class BodyPlanTests: XCTestCase {
     }
 
     /// Records, in order, every tag `BodyPlan.make` asked to bind to.
-    private final class RebindLog {
+    private final class RebindLog: @unchecked Sendable {
         var requested: [String?] = []
         var wrapCalls = 0
     }
@@ -296,8 +290,8 @@ final class BodyPlanTests: XCTestCase {
 
         XCTAssertNil((plan.bodies[0].source as? ProjectStoreASTSource)?.language)
         XCTAssertEqual((plan.bodies[1].source as? ProjectStoreASTSource)?.language, "sr")
-        XCTAssertTrue(
-            (plan.bodies[1].source as? ProjectStoreASTSource)?.projectStore === store,
-            "a rebound source keeps the same live ProjectStore")
+        store.manifest.structure = []
+        XCTAssertEqual(try plan.bodies.map { try $0.source.orderedPieces().map(\.pieceID) },
+                       [["d-bp1"], ["d-bp1"]], "every body is the one book it was handed")
     }
 }

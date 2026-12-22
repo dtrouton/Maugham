@@ -153,15 +153,13 @@ extension DesignerOrchestrator.Environment {
             return nil
         }
         let figures = await store.publishFigures()
-        guard let ast = try? ProjectASTBuilder.build(
-            from: ProjectStoreASTSource(projectStore: store, figures: figures, language: language)),
-              !ast.sections.isEmpty
+        guard let (census, selection) = await pages(
+            of: ProjectStoreASTSource(projectStore: store, figures: figures, language: language))
         else {
             designerLog.error("a design round found no book to design for")
             return nil
         }
 
-        let census = ElementCensus.take(from: ast)
         // A read: `designerRole()` answers with the preset and never writes it
         // back. Its `effectiveName` is the ONE spelling of who signs this
         // round — `DesignerOrchestrator.StageContext` carries it from here to
@@ -174,7 +172,7 @@ extension DesignerOrchestrator.Environment {
             roleBrief: designer.effectiveBrief,
             visualLanguageText: visualLanguageText(store: store),
             census: census,
-            selection: SamplePageSelection.choose(census: census, ast: ast),
+            selection: selection,
             templateFiles: liveTemplateFiles(in: projectURL),
             // A project whose `config.json` is missing or unreadable is briefed
             // on the defaults rather than refused: the summary is three lines
@@ -184,6 +182,17 @@ extension DesignerOrchestrator.Environment {
             language: language,
             editionBriefText: language.flatMap { editionBriefText(language: $0, store: store) },
             direction: direction)
+    }
+
+    /// What the book is made of, and the pages to try a design on. Nil for one
+    /// that can't be read or has nothing in it. Not on the main actor: it reads
+    /// the whole book.
+    private nonisolated static func pages(
+        of source: ProjectStoreASTSource
+    ) async -> (census: ElementCensus, selection: SamplePageSelection.Selection)? {
+        guard let ast = try? ProjectASTBuilder.build(from: source), !ast.sections.isEmpty else { return nil }
+        let census = ElementCensus.take(from: ast)
+        return (census, SamplePageSelection.choose(census: census, ast: ast))
     }
 
     /// The writer's declared look for the book, whole — `read_visual_language`'s
@@ -363,10 +372,7 @@ extension DesignerOrchestrator.Environment {
     ) async -> DesignProposalStore.SampleResult? {
         let astSource = ProjectStoreASTSource(
             projectStore: store, figures: await store.publishFigures(), language: context.language)
-        let ast = try? ProjectASTBuilder.build(from: astSource)
-        let selection = ast.map {
-            SamplePageSelection.choose(census: ElementCensus.take(from: $0), ast: $0)
-        } ?? SamplePageSelection.Selection(
+        let selection = await pages(of: astSource)?.selection ?? SamplePageSelection.Selection(
             pieceIds: [], maxPages: SamplePageSelection.maxPages, demonstrates: [])
 
         do {

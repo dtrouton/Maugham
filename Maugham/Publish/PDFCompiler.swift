@@ -94,8 +94,7 @@ public struct PDFCompiler {
     /// The single-body init every caller before P2 uses.
     ///
     /// It builds the one-body plan itself rather than calling `BodyPlan.make`:
-    /// `make` is `@MainActor` (it may rebind a main-actor-isolated source) and
-    /// this init is not, and it has nothing to rebind — the caller has already
+    /// it has nothing to rebind — the caller has already
     /// bound `astSource` to the language it is compiling and already folded
     /// `config` to it. Its tag is `language ?? config.metadata.language`, which
     /// is exactly what `BodyPlan.make` would derive for a one-body

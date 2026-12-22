@@ -2364,7 +2364,15 @@ public final class DocumentStore {
     /// it by their project folder (`IdentityFallbackCounter.counter(forProjectKey:)`).
     @ObservationIgnored weak var identityFallbacks: IdentityFallbackCounter?
 
+    /// The recovery pane's read-only partial view is refused. Whoever asks the
+    /// registry takes the answer for the whole chapter (publishing, Claude's
+    /// reads, search, checks); a chapter it does not hold is read from its op
+    /// log, which says so when a history file can't be read.
     public func register(document: Document, for path: String) {
+        guard !document.isReadOnlyRecovery else {
+            documentStoreLog.error("a partial view of \(path, privacy: .public) was not registered as its open document")
+            return
+        }
         openDocuments[path] = document
         // The safety net: a merge into this open document that takes words
         // off its page with nothing to explain it records them here.

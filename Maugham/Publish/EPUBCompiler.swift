@@ -84,8 +84,7 @@ public struct EPUBCompiler {
     /// The single-body init every caller before P2 uses.
     ///
     /// It builds the one-body plan itself rather than calling `BodyPlan.make`
-    /// — `make` is `@MainActor` and this init is not, and it has nothing to
-    /// rebind: the caller has already bound `astSource` to the language it is
+    /// — it has nothing to rebind: the caller has already bound `astSource` to the language it is
     /// compiling and already folded `config` to it. Its tag derivation is
     /// `PDFCompiler`'s, character for character.
     public init(

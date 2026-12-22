@@ -130,8 +130,8 @@ enum SampleCompiler {
             scratch = try assembleScratch(proposal: proposal, projectURL: projectURL)
         } catch {
             return .failed(
-                errors: [diagnostic("the sample could not be staged: \(error)")],
-                logExcerpt: "scratch_assembly_failed")
+                errors: [diagnostic("the sample could not be staged: \(error.refusalSentence)")],
+                logExcerpt: "scratch_assembly_failed: \(error)")
         }
 
         do {
@@ -158,8 +158,8 @@ enum SampleCompiler {
                           warnings: result.warnings)
         } catch {
             return .failed(
-                errors: [diagnostic("the sample compile could not run: \(error)")],
-                logExcerpt: "sample_compile_threw")
+                errors: [diagnostic("the sample compile could not run: \(error.refusalSentence)")],
+                logExcerpt: "sample_compile_threw: \(error)")
         }
     }
 

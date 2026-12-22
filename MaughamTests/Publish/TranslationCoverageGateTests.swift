@@ -264,7 +264,7 @@ final class TranslationCoverageGateTests: XCTestCase {
         try FileManager.default.createDirectory(at: squat, withIntermediateDirectories: true)
 
         XCTAssertThrowsError(
-            try TranslationCoverage.check(projectStore: fx.store, language: "es")
+            try TranslationCoverage.check(ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es")
         ) { error in
             guard case OpLogStore.ReadError.unreadableFile(let name, _, _) = error else {
                 return XCTFail("expected OpLogStore.ReadError.unreadableFile, got \(error)")
@@ -292,7 +292,7 @@ final class TranslationCoverageGateTests: XCTestCase {
             fx, paragraphID: ids[0], text: "Primer párrafo.",
             sourceHash: TranslationHash.hash(fx.doc.paragraphs[ids[0]] ?? ""))
 
-        let report = try TranslationCoverage.check(projectStore: fx.store, language: "es")
+        let report = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es")
         XCTAssertEqual(report.gaps.flatMap(\.missing), [ids[1]],
                        "the untranslated paragraph, and only it")
         XCTAssertNil(report.zeroLayerError)
@@ -308,7 +308,7 @@ final class TranslationCoverageGateTests: XCTestCase {
         """)
         // No translation records written for "es".
 
-        let report = try TranslationCoverage.check(projectStore: fx.store, language: "es")
+        let report = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es")
         // Every paragraph is "missing" with no records, so `gaps` are populated
         // too — but `zeroLayerError` is the distinct, higher-precedence outcome
         // the orchestrator surfaces (a single error, not per-piece missing lists).
@@ -342,7 +342,7 @@ final class TranslationCoverageGateTests: XCTestCase {
             try await TranslationStore.append(
                 rec, forDocId: docID, identity: LocalIdentities.current.translator, identities: .current, in: store.url)
         }
-        let report = try TranslationCoverage.check(projectStore: store, language: "es")
+        let report = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: store, figures: .none), language: "es")
         XCTAssertFalse(report.isBlocked, "piece must be fully covered for drift to run")
         return report
     }
@@ -464,7 +464,7 @@ final class TranslationCoverageGateTests: XCTestCase {
         try await fx.doc.flushBurstNow()
 
         let freshStore = try await ProjectStore.load(from: fx.projectURL)
-        let report = try TranslationCoverage.check(projectStore: freshStore, language: "es")
+        let report = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: freshStore, figures: .none), language: "es")
 
         XCTAssertNil(report.zeroLayerError,
             "ids[0] carries a real translation record, so zero-layer must not fire")
@@ -500,13 +500,13 @@ final class TranslationCoverageGateTests: XCTestCase {
         }
 
         // Without exclusion, B blocks.
-        let blocked = try TranslationCoverage.check(projectStore: fx.store, language: "es")
+        let blocked = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es")
         XCTAssertNil(blocked.zeroLayerError, "A carries records, so zero-layer is quiet")
         XCTAssertTrue(blocked.isBlocked, "the untranslated stub B must block un-excluded")
 
         // With B excluded, the gate is clean.
         let clean = try TranslationCoverage.check(
-            projectStore: fx.store, language: "es", excludedSectionIDs: [fx.docB.id])
+            ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es", excludedSectionIDs: [fx.docB.id])
         XCTAssertNil(clean.zeroLayerError)
         XCTAssertFalse(clean.isBlocked,
             "an excluded untranslated stub must not produce gaps")
@@ -531,12 +531,12 @@ final class TranslationCoverageGateTests: XCTestCase {
     func test_excludedOnlyDoc_doesNotFireZeroLayer() async throws {
         let fx = try await makeCompileFixture(content: "Sole untranslated paragraph.")
         // No records for "es" anywhere.
-        let unexcluded = try TranslationCoverage.check(projectStore: fx.store, language: "es")
+        let unexcluded = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es")
         XCTAssertNotNil(unexcluded.zeroLayerError,
             "un-excluded untranslated doc must fire zero-layer")
 
         let excluded = try TranslationCoverage.check(
-            projectStore: fx.store, language: "es", excludedSectionIDs: [fx.docID])
+            ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es", excludedSectionIDs: [fx.docID])
         XCTAssertNil(excluded.zeroLayerError,
             "an excluded doc must not feed the zero-layer denominator")
         XCTAssertFalse(excluded.isBlocked)
@@ -713,7 +713,7 @@ final class TranslationCoverageGateTests: XCTestCase {
         guard case .failed = outcome else {
             return XCTFail("expected .failed, got \(outcome)")
         }
-        let report = try TranslationCoverage.check(projectStore: fx.store, language: "es")
+        let report = try TranslationCoverage.check(ProjectStoreASTSource(projectStore: fx.store, figures: .none), language: "es")
         guard case .blocked(let expected, _) = TranslationCoverage.applyGate(
             report: report, language: "es", allowStale: false) else {
             return XCTFail("the fixture must block")

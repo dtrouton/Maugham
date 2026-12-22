@@ -4,6 +4,7 @@ import XCTest
 /// F5: the mtime-keyed cache fronting `DerivedManuscript` for closed docs.
 /// Behaviour asserted via the test-visible `deriveCount` (cache-hit counting,
 /// not wall-clock timing).
+@MainActor
 final class DerivedManuscriptCacheTests: XCTestCase {
 
     /// Append `ops` to (creating if needed) `<docId>.jsonl` under a temp project.
@@ -35,6 +36,21 @@ final class DerivedManuscriptCacheTests: XCTestCase {
            device: "d", session: "s", kind: .typingBurst,
            changes: changes.map { Op.ParagraphChange(paragraphId: $0.0, prior: nil, next: $0.1) },
            sequence: seq, provenance: nil)
+    }
+
+    /// What another thread reads by: the line while its op log stands, and
+    /// nothing once it has grown.
+    func test_whatIsHeldAnswersOffTheMainActor_untilItsLogChanges() async throws {
+        let root = try seed(docId: "doc-1", ops: [op("01a", seq: ["n5sg"], changes: [("n5sg", "One.")])])
+        let cache = DerivedManuscriptCache()
+        XCTAssertNil(cache.held.state(forDocId: "doc-1", in: root), "nothing derived yet")
+        let derived = try cache.state(forDocId: "doc-1", in: root)
+        let held = cache.held
+        cache.invalidateAll()
+        let read = await Task.detached { held.state(forDocId: "doc-1", in: root) }.value
+        XCTAssertEqual(read, derived)
+        try seed(root: root, docId: "doc-1", ops: [op("02a", seq: ["n5sg"], changes: [("n5sg", "Two.")])])
+        XCTAssertNil(held.state(forDocId: "doc-1", in: root))
     }
 
     /// Many docs' tokens come from ONE listing of `.maugham/ops` (plan 3b

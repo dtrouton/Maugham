@@ -7,7 +7,7 @@ PDF (through bundled tectonic), EPUB and Word publishing: the publish config and
 Every source file in `Maugham/Publish/` appears once, by family.
 
 ### The flow: source → AST → body
-- `ProjectStoreASTSource.swift` — bridges a live `ProjectStore` to `ProjectASTBuilder.Source`: walks the structure in binder order, reads each piece from the op log, substitutes a language's translation. Tripwire 20.
+- `ProjectStoreASTSource.swift` — the book as a publish began, off the main actor: pieces in binder order, each read once, a language's translation substituted. Tripwire 20.
 - `ProjectAST.swift` — the target-agnostic model of a compilable project (pieces, prose and Fountain nodes, inlines).
 - `ProjectASTBuilder.swift` — pieces → `ProjectAST`; maps `MarkdownBlock`s to AST nodes.
 - `PublishContext.swift` — what a source knows beyond its text (citations, profile, switches, project URL, piece paths); every filtering wrapper forwards it; the edition's filter (`IncludeFilteredASTSource`) is its own `resolutionScope`, a preview or sample narrowing (`FilteredASTSource`) answers its edition's and `isWholeBook` false, so a compile of the edition resolves the AST it built.
@@ -123,7 +123,7 @@ Every source file in `Maugham/Publish/` appears once, by family.
 - **The round report is written to the author in their own language**, and every verb on it is pressable without reading the target language.
 - **A design Run proposes a spec, complete templates and compiled sample pages**, staged as described below.
 - **Compile… (an edition's book) is the MCP `compile`**: the same orchestrator, mint gate and coverage gate.
-- **A translated compile must not ship a translation that lags its source**: `TranslationCoverage.check` walks the same pieces as `ProjectStoreASTSource.orderedPieces()` and blocks.
+- **A translated compile must not ship a translation that lags its source**: `TranslationCoverage.check` judges the pieces its bodies print and blocks.
 - **`EditionStatus` is the one derivation of a book's editions**: a stored `.translator` role is a third source of its language union beside translation files and open queries, so `translation_status` reports a role-only edition too.
 - **Everybody on a book is named through one sheet**: `EditionCastSheet` calls `translatorRole(for:)` and `renameProductionRole`; there is no other way to name a cast member.
 - **A design proposal never touches the live publish tree until the writer judges it at the gate.** It is staged under `.maugham/design/proposals/`, and `SampleCompiler` compiles its samples against a scratch copy. `ProposalPromotion` is the only writer of `.maugham/publish/` on its behalf.

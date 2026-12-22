@@ -1,6 +1,5 @@
 import Foundation
 
-@MainActor
 public struct PreviewCompiler {
 
     /// The deterministic preview output directory where previews are rendered.
@@ -146,7 +145,7 @@ public struct PreviewCompiler {
                 jobID: jobID,
                 errors: [TectonicLogParser.Diagnostic(
                     level: .error, file: nil, line: nil,
-                    message: "the preview could not be compiled: \(error)",
+                    message: "the preview could not be compiled: \(error.refusalSentence)",
                     contextLines: [])],
                 logExcerpt: String(describing: error))
             throw error
@@ -356,8 +355,7 @@ public struct PreviewCompiler {
             let allIDs = Set(try source.orderedPieces().map(\.pieceID))
             let excludedFromGate = allIDs.subtracting(renderedIDs)
             switch try TranslationCoverage.gateEveryTongue(
-                projectStore: source.projectStore, figures: source.figures,
-                tags: set.translatedTags,
+                of: source, tags: set.translatedTags,
                 excludedSectionIDs: excludedFromGate, allowStale: allowStale
             ) {
             case .blocked(let errors, let logExcerpt):
@@ -371,7 +369,7 @@ public struct PreviewCompiler {
 
         // Report foundations plan 2, Task 7: a preview never refuses on a
         // publish problem (R-P2-1), so there is no gate to pass before it —
-        // but it resolves HERE, on the main actor, through the same door as
+        // but it resolves HERE, through the same door as
         // compile and republish (`PublishProblemGate.resolve`), and hands the
         // bodies down: the manuscript is read once (final review M4), and what
         // the warnings judge is what the preview emits. Its problems, staging
@@ -512,17 +510,22 @@ struct IncludeFilteredASTSource: ProjectASTBuilder.Source {
 /// is the answer for its lifetime, which is one compile's. `FilteredASTSource`
 /// builds one so its subset and its edition's book share one derivation.
 /// Transparent otherwise: context, scope and wholeness are the base's.
-final class ReadOnceSource: ProjectASTBuilder.Source {
+///
+/// `@unchecked`: `lock` guards the answer.
+final class ReadOnceSource: ProjectASTBuilder.Source, @unchecked Sendable {
     let base: ProjectASTBuilder.Source
+    private let lock = NSLock()
     private var memo: Result<[ProjectASTBuilder.PieceRef], Error>?
 
     init(base: ProjectASTBuilder.Source) { self.base = base }
 
     func orderedPieces() throws -> [ProjectASTBuilder.PieceRef] {
-        if let memo { return try memo.get() }
-        let read = Result { try base.orderedPieces() }
-        memo = read
-        return try read.get()
+        try lock.withLock {
+            if let memo { return try memo.get() }
+            let read = Result { try base.orderedPieces() }
+            memo = read
+            return try read.get()
+        }
     }
     func publishContext() -> PublishContext { base.publishContext() }
     var resolutionScope: ProjectASTBuilder.Source { base.isWholeBook ? self : base.resolutionScope }

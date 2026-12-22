@@ -233,7 +233,7 @@ public struct PublishOrchestrator {
             // the raw value — that half is diagnostic vocabulary, not prose.
             let diag = TectonicLogParser.Diagnostic(
                 level: .error, file: nil, line: nil,
-                message: error.localizedDescription,
+                message: error.refusalSentence,
                 contextLines: [
                     "Nothing was compiled — no export, no snapshot, no version bump."
                 ])
@@ -282,7 +282,7 @@ public struct PublishOrchestrator {
         } catch {
             let diag = TectonicLogParser.Diagnostic(
                 level: .error, file: nil, line: nil,
-                message: error.localizedDescription,
+                message: error.refusalSentence,
                 contextLines: [
                     "Nothing was compiled — no export, no snapshot, no version bump."
                 ])
@@ -364,7 +364,7 @@ public struct PublishOrchestrator {
             // above: a terminal job and a `.failed` outcome, nothing landed.
             let diag = TectonicLogParser.Diagnostic(
                 level: .error, file: nil, line: nil,
-                message: error.localizedDescription,
+                message: error.refusalSentence,
                 contextLines: ["Nothing was compiled — no export, no snapshot, no version bump."])
             await jobManager.fail(jobID: jobID, errors: [diag],
                                   logExcerpt: "publications catalog unreadable")
@@ -423,7 +423,7 @@ public struct PublishOrchestrator {
             } catch {
                 let diag = TectonicLogParser.Diagnostic(
                     level: .error, file: nil, line: nil,
-                    message: error.localizedDescription,
+                    message: error.refusalSentence,
                     contextLines: ["Nothing was exported — no file, no sent copy."])
                 await jobManager.fail(jobID: jobID, errors: [diag],
                                       logExcerpt: "no_free_export_id: \(draft)")
@@ -571,7 +571,7 @@ public struct PublishOrchestrator {
         // So it registers-then-fails like every other refusal past the door.
         let plan: BodyPlan
         do {
-            plan = try await BodyPlan.make(
+            plan = try BodyPlan.make(
                 set: set, resolved: versioned, source: astSource,
                 publishDir: publishDir,
                 wrap: { IncludeFilteredASTSource(
@@ -579,7 +579,7 @@ public struct PublishOrchestrator {
         } catch {
             let diag = TectonicLogParser.Diagnostic(
                 level: .error, file: nil, line: nil,
-                message: error.localizedDescription,
+                message: error.refusalSentence,
                 contextLines: [
                     "Nothing was compiled — no export, no snapshot, no version bump."
                 ])
@@ -597,8 +597,8 @@ public struct PublishOrchestrator {
         // a bilingual book is titled in its source language and each body
         // retitles only inside its own half. The snapshot freezes it for
         // `Republisher` (which reads snap.config); it does NOT freeze
-        // manuscript/translation content — `astSource` still reads the live
-        // ProjectStore on republish, so a translated edition is re-gated
+        // manuscript/translation content — a republish prints the book as it is
+        // now, so a translated edition is re-gated
         // separately in `Republisher.republish` (Task 9 F1), not here.
         // The post-compile version bump below saves `loaded` — the config as it
         // came off disk — never `effective` and never the imprint-resolved
@@ -735,7 +735,7 @@ public struct PublishOrchestrator {
             // well as what failed, and the job is terminal.
             let diag = TectonicLogParser.Diagnostic(
                 level: .error, file: nil, line: nil,
-                message: String(describing: error),
+                message: error.refusalSentence,
                 contextLines: progress.reportLines)
             await jobManager.fail(
                 jobID: jobID, errors: [diag],
@@ -805,9 +805,8 @@ public struct PublishOrchestrator {
         // compile that every other tongue passed.
         var gateWarnings: [TectonicLogParser.Diagnostic] = []
         if let source = astSource as? ProjectStoreASTSource {
-            switch try await TranslationCoverage.gateEveryTongue(
-                projectStore: source.projectStore, figures: source.figures,
-                tags: set.translatedTags,
+            switch try TranslationCoverage.gateEveryTongue(
+                of: source, tags: set.translatedTags,
                 excludedSectionIDs: excludedSectionIDs, allowStale: allowStale
             ) {
             case .blocked(let errors, let excerpt):
@@ -1137,5 +1136,19 @@ public struct PublishOrchestrator {
         let prefix = root.path + "/"
         if abs.hasPrefix(prefix) { return String(abs.dropFirst(prefix.count)) }
         return abs
+    }
+}
+
+extension Swift.Error {
+    /// What a refusal says to the writer: the error's own sentence, or the
+    /// system's for one of its errors. An error with neither says its name, not
+    /// "The operation couldn't be completed". The raw value goes in the log
+    /// excerpt beside it.
+    var refusalSentence: String {
+        if let sentence = (self as? LocalizedError)?.errorDescription { return sentence }
+        if type(of: self) is NSError.Type || self is CustomNSError || self is DecodingError || self is EncodingError {
+            return localizedDescription
+        }
+        return String(describing: self)
     }
 }

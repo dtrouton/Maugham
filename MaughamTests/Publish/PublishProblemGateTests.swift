@@ -541,10 +541,10 @@ final class PublishProblemGateTests: XCTestCase {
     }
 
     /// M4 (final review): a preview resolves through the gate's door before it
-    /// compiles — on the main actor, where the production source's conformance
-    /// lives — and hands the bodies down, so a one-chapter preview reads the
-    /// book once and its warnings are about what it emitted.
-    func test_aPreviewResolvesOnceOnTheMainActor_andWarnsAboutWhatItEmits() async throws {
+    /// compiles and hands the bodies down, so a one-chapter preview reads the
+    /// book once and its warnings are about what it emitted. Reading a long
+    /// book is not the window's work.
+    func test_aPreviewResolvesOnceOffTheMainActor_andWarnsAboutWhatItEmits() async throws {
         let counter = ThreadedCounter()
         let project = tmp.appendingPathComponent("preview-once")
         try await PublishStarter.install(into: project, force: false)
@@ -558,7 +558,7 @@ final class PublishProblemGateTests: XCTestCase {
 
         XCTAssertTrue(result.errors.isEmpty, "\(result.errors)")
         XCTAssertEqual(counter.reads, 1, "the subset and its book are one read")
-        XCTAssertEqual(counter.offMain, 0, "resolved on the main actor, before the compile hops off it")
+        XCTAssertEqual(counter.offMain, 1, "and not on the main actor")
         XCTAssertEqual(problemDiagnostics(result.warnings).map(\.message),
                        ["No table is labelled tbl:none."], "the narrowed piece's own problem, once")
     }
