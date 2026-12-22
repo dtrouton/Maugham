@@ -261,6 +261,41 @@ final class ReturnBesideNewTests: XCTestCase {
         XCTAssertFalse(beside("b2b2", on: ["a2a2", "b2b2", "e4e4"], base: ["a2a2", "d4d4"], last: known), "beside a copy")
     }
 
+    /// Two thousand brought back from one removal are read against one set of
+    /// the order it recorded.
+    func test_manyReturnsFromOneRemoval_makeOneSet() {
+        let old = (0..<4_100).map { "p\($0)" }, back = old[1_000..<3_000]
+        let base = old.filter { !back.contains($0) }
+        let cut = Op(
+            opId: "01", docId: "d_x", at: Date(timeIntervalSince1970: 0), device: "a", session: "s",
+            kind: .typingBurst, changes: [], sequence: base,
+            removed: back.map { Op.Removal(paragraphId: $0, witness: "00") }, arrangedFrom: old)
+        let log = RevertLog(ops: [cut])
+        var sets = 0
+        XCTAssertFalse(Document.returnsBesideANewOne(
+            Set(back), on: old, base: base, homes: .none,
+            lastOrder: { log.lastOrder(holding: $0, homes: .none) }, setMade: { sets += 1 }))
+        XCTAssertEqual(sets, 1)
+        XCTAssertLessThanOrEqual(log.work, 2 * old.count, "the log's orders are read once")
+    }
+
+    /// Returns from two removals, interleaved: each against its own order.
+    func test_interleavedRemovals_eachReadAgainstItsOwnOrder() {
+        let first = ["a2a2", "k2k2", "k3k3", "k4k4", "n2n2", "c2c2"], second = ["b2b2", "k2k2", "k3k3", "k4k4", "d2d2"]
+        func beside(_ order: [String]) -> (Bool, sets: Int) {
+            var sets = 0
+            let answer = Document.returnsBesideANewOne(
+                ["a2a2", "b2b2", "c2c2", "d2d2"], on: order, base: ["k2k2", "k3k3", "k4k4", "n2n2"], homes: .none,
+                lastOrder: { first.contains($0) ? first : second }, setMade: { sets += 1 })
+            return (answer, sets)
+        }
+        let apart = beside(["a2a2", "k2k2", "b2b2", "k3k3", "c2c2", "k4k4", "d2d2"])
+        XCTAssertFalse(apart.0)
+        XCTAssertEqual(apart.sets, 4)
+        XCTAssertFalse(beside(["a2a2", "n2n2", "c2c2", "k2k2", "b2b2", "k3k3", "d2d2"]).0, "beside one its own order held")
+        XCTAssertTrue(beside(["a2a2", "k2k2", "b2b2", "n2n2", "c2c2", "k4k4", "d2d2"]).0, "one only the other's held")
+    }
+
     // MARK: - Two Macs
 
     /// A cuts, types and pastes while B, unsynced, moves a neighbour. Both
