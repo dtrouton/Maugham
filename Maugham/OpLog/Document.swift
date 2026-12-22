@@ -927,16 +927,23 @@ public final class Document {
     /// without it, on the wrong side of it at the next open. Such a line says
     /// no base, so its order arranges, over a move another device made and
     /// this one has not seen. Any other return keeps its base, and that move.
-    /// `lastOrder` is asked only of a paragraph that returns.
+    /// `lastOrder` is asked only of a paragraph that returns, and paragraphs
+    /// in a row that one order held are read against one set of it
+    /// (`setMade`, for tests, on each made).
     internal nonisolated static func returnsBesideANewOne(
         _ restored: Set<String>, on order: [String], base: [String], homes: ParagraphHomes,
-        lastOrder: (String) -> [String]?
+        lastOrder: (String) -> [String]?, setMade: () -> Void = {}
     ) -> Bool {
         guard !restored.isEmpty else { return false }
         let returning = Set(restored.map(homes.original)).subtracting(base.map(homes.original))
+        var held: [String] = [], stoodWith: Set<String> = []
         return order.indices.contains { i in
             guard returning.contains(homes.original(of: order[i])), let last = lastOrder(order[i]) else { return false }
-            let stoodWith = Set(last.map(homes.original))
+            // The log hands out one array for one order, so `!=` is no scan.
+            if last != held {
+                (held, stoodWith) = (last, Set(last.map(homes.original)))
+                setMade()
+            }
             return [i - 1, i + 1].contains { order.indices.contains($0) && !stoodWith.contains(homes.original(of: order[$0])) }
         }
     }

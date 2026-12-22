@@ -174,17 +174,20 @@ public final class RevertLog {
     /// last a line gave. What a returning line is measured against
     /// (`Document.recordedLine`).
     public func lastOrder(holding id: String, homes: ParagraphHomes) -> [String]? {
-        newestOrder(naming: homes.names(of: homes.original(of: id)))?.order
+        newest(naming: homes.names(of: homes.original(of: id))).map { orders[$0].order }
     }
 
     /// The newest order in the log that names one of `names`, a line's own
     /// or, where the line takes it out, the one it was arranged from.
     func newestOrder(naming names: Set<String>) -> (order: [String], at: Int)? {
+        guard let order = newest(naming: names).map({ orders[$0].order }) else { return nil }
+        return order.firstIndex(where: names.contains).map { (order, $0) }
+    }
+
+    /// Where in `orders` that one is.
+    private func newest(naming names: Set<String>) -> Int? {
         while true {
-            if let newest = names.compactMap({ named[$0] }).min() {
-                let order = orders[newest].order
-                return order.firstIndex(where: names.contains).map { (order, $0) }
-            }
+            if let newest = names.compactMap({ named[$0] }).min() { return newest }
             guard ordersRead < orders.count else { return nil }
             let (order, only) = orders[ordersRead]
             work += order.count
