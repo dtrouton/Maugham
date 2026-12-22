@@ -29,7 +29,7 @@ struct ImportSummary: Equatable {
         let waiting = report.rows.filter { $0.outcome == .notMade }.map { ($0.title, [String]()) }
 
         headline = ImportWords.made(made, in: plan, isNew: report.newProject != nil)
-        if !failed.isEmpty { headline += " \(ImportWords.counted(failed.count, "text", "texts")) could not be made." }
+        if !failed.isEmpty { headline += " \(ImportWords.counted(failed.count, "text", "texts")) could not be imported." }
         if !waiting.isEmpty { headline += " \(ImportWords.counted(waiting.count, "text is", "texts are")) still to come, because the import was stopped." }
         refusal = report.refusal
 
@@ -42,20 +42,23 @@ struct ImportSummary: Equatable {
         let told = rows.filter { $0.1.isMade }.map { row, said in
             (said.title, (shown.rows[row.id]?.alarms ?? []) + said.problems)
         }
-        add("Could not be made", "exclamationmark.triangle", failed)
-        add("Not made yet", "clock", waiting)
-        add("Made, with something to check", "eye", told.filter { !$0.1.isEmpty })
+        add("Could not be imported", "exclamationmark.triangle", failed)
+        add("Not imported yet", "clock", waiting)
+        add("Imported, with something to check", "eye", told.filter { !$0.1.isEmpty })
         add("Could not be read", "doc.questionmark", plan.unread.map { ($0.name, [$0.reason]) })
         add("Left out", "minus.circle", plan.rows.filter { $0.destination == .leaveOut }.map { row in
             (row.title, [shown.rows[row.id]?.relation].compactMap { $0 })
         })
-        add("Made", "checkmark.circle", told.filter(\.1.isEmpty))
+        add("Imported", "checkmark.circle", told.filter(\.1.isEmpty))
 
         let unkept = report.originals.values.flatMap(\.problems).sorted()
         if !unkept.isEmpty {
             originals = unkept.joined(separator: " ")
         } else if report.originals.values.contains(where: { !$0.filed.isEmpty }) {
-            originals = "The original files are in Research, under “Imported files”. Each is linked to what was made from it."
+            // Only a piece is linked to its file (`ImportLanding.keepOriginals`).
+            let pieces = made.filter { $0.destination == .manuscript }.count
+            originals = "The original files are in Research, under “Imported files”."
+                + (pieces == 0 ? "" : pieces == made.count ? " Each is linked to what was made from it." : " Each piece is linked to its own.")
         }
         if report.leavesSomething { again = waiting.isEmpty || !failed.isEmpty ? "Try Again" : "Import the Rest" }
     }

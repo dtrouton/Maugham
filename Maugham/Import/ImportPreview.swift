@@ -290,6 +290,6 @@ struct ImportCompareView: View {
     }
 
     static func differing(_ count: Int) -> String {
-        count == 0 ? "nothing the other has not" : ImportWords.counted(count, "paragraph differs", "paragraphs differ")
+        count == 0 ? "no paragraph differs" : ImportWords.counted(count, "paragraph differs", "paragraphs differ")
     }
 }

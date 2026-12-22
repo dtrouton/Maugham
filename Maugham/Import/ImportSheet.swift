@@ -221,7 +221,7 @@ private struct ImportList: View {
                         Text(title).font(.callout.weight(.semibold)).accessibilityAddTraits(.isHeader)
                         HStack(spacing: 8) {
                             Button("Keep Newest") { model.keepNewest(ids) }
-                                .help("Leaves out all but the newest of these.")
+                                .help("Keeps the newest of these and leaves out the others that are like it.")
                             Button("Compare") { if let first = ids.first { compare(first) } }
                                 .help("Shows two of them side by side.")
                         }
@@ -535,7 +535,7 @@ private struct ImportFooter: View {
             if !model.plan.rows.isEmpty {
                 Toggle("Keep the original files in Research (\(ImportWords.size(model.plan.originalsBytes)))",
                        isOn: Binding(get: { model.plan.keepsOriginals }, set: { model.setKeepsOriginals($0) }))
-                    .help("Each file goes in a group of its own there, linked to what was made from it.")
+                    .help("They go in a group there called “Imported files”. Each is linked to the pieces made from it.")
             }
             Spacer(minLength: 0)
             if let why = model.whyNot, !model.plan.rows.isEmpty {

@@ -33,9 +33,22 @@ final class ImportDesk {
     @ObservationIgnored private var hostProject: String?
     @ObservationIgnored private var openProject: @MainActor (URL) -> Void = { _ in }
     @ObservationIgnored private var openWelcome: @MainActor () -> Void = {}
+    /// Files on their way to a sheet.
+    private struct Drop {
+        let urls: [URL]
+        let store: ProjectStore?
+        let host: Host
+        weak var window: NSWindow?
+        let opening: Opening
+    }
     /// Between a press and its sheet, what else was dropped.
     @ObservationIgnored private var isBeginning = false
-    @ObservationIgnored private var late: [(urls: [URL], store: ProjectStore?)] = []
+    @ObservationIgnored private var late: [Drop] = []
+    /// Dropped while the sheet was adding pieces or saying what it had made: for
+    /// a sheet of their own when that one is put away.
+    @ObservationIgnored private var next: [Drop] = []
+    /// Windows that closed, so no sheet goes up on one.
+    @ObservationIgnored private var gone: Set<UUID> = []
 
     init(sessions: ProjectSessionRegistry, record: @escaping (URL) -> Void,
          choose: @escaping @MainActor () -> [URL] = { ImportPanelConfiguration.forImport.run() },
@@ -87,14 +100,14 @@ final class ImportDesk {
     /// bound for `store`'s project, and it comes forward.
     func begin(_ urls: [URL], into store: ProjectStore?, on host: Host, window: NSWindow?, _ opening: Opening) async {
         guard !urls.isEmpty else { return }
-        if isBeginning { late.append((urls, store)); return }
-        if bringForward() {
-            // Asked again after the wait: the sheet may have closed.
-            let project = await Self.project(store)
-            model?.read(urls, into: project)
-            return
-        }
+        await begin(Drop(urls: urls, store: store, host: host, window: window, opening: opening))
+    }
+
+    private func begin(_ drop: Drop) async {
+        if isBeginning { late.append(drop); return }
+        if bringForward() { return await join(drop) }
         isBeginning = true
+        let store = drop.store, opening = drop.opening
         var projects: [ImportProject] = []
         for store in sessions.projectsInWindows { if let project = await Self.project(store) { projects.append(project) } }
         let target = await Self.project(store)
@@ -105,15 +118,33 @@ final class ImportDesk {
         model.onFinished = { [weak self] in self?.finished(making: $0) }
         openProject = opening.project
         openWelcome = opening.welcome
-        self.window = window
+        window = drop.window
         hostProject = target?.id
         self.model = model
-        self.host = host
-        model.read(urls)
+        host = drop.host
+        model.read(drop.urls)
         isBeginning = false
+        if case .window(let id) = drop.host, gone.contains(id) { moveToWelcome() }
         let waiting = late
         late = []
-        for (urls, store) in waiting { model.read(urls, into: await Self.project(store)) }
+        for each in waiting { await join(each) }
+    }
+
+    /// Adds files to the open sheet, or keeps them until it is put away.
+    private func join(_ drop: Drop) async {
+        let project = await Self.project(drop.store)
+        // Asked after the wait: the sheet may have closed, or Import been pressed.
+        guard let model else { return await begin(drop) }
+        if model.phase == .choosing { model.read(drop.urls, into: project) } else { next.append(drop) }
+    }
+
+    /// The sheet for what was dropped meanwhile, once the last one is off the
+    /// screen: a window drops a second sheet put up before that.
+    func openNext() {
+        guard model == nil, !isBeginning, !next.isEmpty, !sessions.isQuitting() else { return }
+        let drops = next
+        next = []
+        Task { for drop in drops { await begin(drop) } }
     }
 
     static func project(_ store: ProjectStore?) async -> ImportProject? {
@@ -137,7 +168,9 @@ final class ImportDesk {
                 // Its window went without saying so.
                 if model.phase == .landing { moveToWelcome(); return true }
                 close()
-                return false
+                guard !next.isEmpty else { return false }
+                openNext()
+                return true
             }
             if window?.isMiniaturized == true { window?.deminiaturize(nil) }
             window?.makeKeyAndOrderFront(nil)
@@ -152,6 +185,7 @@ final class ImportDesk {
 
     /// A window on the project the sheet waits for takes it. The first to ask.
     func claim(for key: String, as id: UUID, window: NSWindow?, _ opening: Opening) {
+        gone.remove(id)
         guard host == .project(key) else { return }
         host = .window(id)
         hostProject = key
@@ -171,9 +205,13 @@ final class ImportDesk {
     }
 
     func hostClosed(_ host: Host) {
+        if case .window(let id) = host { gone.insert(id) }
         guard self.host == host, let model else { return }
         // Pieces being added are finished, and told of where they went.
-        if model.phase == .landing { self.host = nil } else { close() }
+        if model.phase == .landing { self.host = nil } else {
+            close()
+            openNext()
+        }
     }
 
     func close() {

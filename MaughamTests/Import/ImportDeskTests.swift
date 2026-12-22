@@ -117,6 +117,55 @@ final class ImportDeskTests: XCTestCase {
         XCTAssertTrue(desk.quitClosers { [] }.isEmpty)
     }
 
+    // MARK: - Files that come at a bad moment
+
+    /// Disable experiment (`join` reading into the sheet whatever it is doing):
+    /// what was dropped while pieces were added was never seen again.
+    func test_whatIsDroppedWhilePiecesAreAddedOpensWhenThatSheetIsDone() async {
+        let goOn = OSAllocatedUnfairLock(initialState: false)
+        let desk = desk { [unowned self] plan in
+            while !goOn.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+            return made(plan, new: "/x/Tides")
+        }
+        let other = UUID(), window = TestWindow.make(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200))
+        defer { window.close() }
+        await desk.begin([URL(fileURLWithPath: "/x/Net.txt")], into: nil, on: .welcome, window: nil, opening)
+        await ready(desk.model)
+        let first = desk.model
+        first?.startImport()
+        await desk.begin([URL(fileURLWithPath: "/x/Bell.txt")], into: nil, on: .window(other), window: window, opening)
+        goOn.withLock { $0 = true }
+        await wait("the summary") { first?.phase == .done }
+        await desk.begin([URL(fileURLWithPath: "/x/Gull.txt")], into: nil, on: .window(other), window: window, opening)
+        XCTAssertTrue(desk.model === first, "the summary stays until it is put away")
+        desk.close()
+        desk.openNext()
+        await wait("both files") { desk.model !== first && desk.model?.plan.rows.count == 2 }
+        XCTAssertEqual(desk.host, .window(other), "on the window they were dropped on")
+        XCTAssertEqual(desk.model?.plan.rows.map(\.title), ["Bell", "Gull"])
+        desk.close()
+        desk.openNext()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(desk.model, "and once only")
+    }
+
+    /// Disable experiment (`gone` not asked in `begin`): the sheet was on a
+    /// window that was no longer there.
+    func test_aWindowThatClosesBeforeItsSheetIsUpLeavesItToTheWelcomeWindow() async {
+        let desk = desk(), id = UUID()
+        desk.hostClosed(.window(id))
+        await desk.begin([URL(fileURLWithPath: "/x/Net.txt")], into: nil, on: .window(id), window: nil, opening)
+        XCTAssertEqual(desk.host, .welcome)
+        XCTAssertEqual(welcomes, 1)
+        await ready(desk.model)
+        XCTAssertEqual(desk.model?.plan.rows.count, 1)
+        desk.close()
+        // The same window shown again.
+        desk.claim(for: "/x/Tides", as: id, window: nil, opening)
+        await desk.begin([URL(fileURLWithPath: "/x/Net.txt")], into: nil, on: .window(id), window: nil, opening)
+        XCTAssertEqual(desk.host, .window(id))
+    }
+
     /// The window gone without a word: the next press starts afresh.
     func test_aSheetOnAWindowThatIsGoneDoesNotBlockTheNextPress() async {
         let desk = desk()

@@ -59,6 +59,11 @@ struct ImportDuplicates: Sendable, Equatable {
     /// whose pieces were not given at all is here with none.
     fileprivate(set) var unreadPieces: [String: [String]] = [:]
     fileprivate(set) var pieceTitles: [Other: String] = [:]
+    /// By `textVersion`, so a text written since has none: the set of the same
+    /// words a row is in, as the one that stood for them.
+    fileprivate var setOf: [Int: Int] = [:]
+    /// The sets that are drafts of one another, both ways round.
+    fileprivate var draftsOf: [Int: Set<Int>] = [:]
 
     subscript(_ id: ImportPlan.Row.ID) -> Answer { answers[id] ?? Answer() }
 
@@ -68,15 +73,22 @@ struct ImportDuplicates: Sendable, Equatable {
         return pieceTitles[other]
     }
 
-    /// Keep Newest: which of some rows of a group to keep and which to set to
-    /// Leave out. A copy is not the one kept unless they are all copies, as
-    /// another holds all it does.
+    /// Whether two rows are copies, the same words or drafts, themselves and not
+    /// by way of a third: a group is a chain, and its ends may share nothing.
+    private func areLike(_ a: ImportPlan.Row, _ b: ImportPlan.Row) -> Bool {
+        guard let mine = setOf[a.textVersion], let other = setOf[b.textVersion] else { return false }
+        return mine == other || draftsOf[mine]?.contains(other) == true
+    }
+
+    /// Keep Newest: which of some rows of a group to keep, and which of the
+    /// others are like it and so to set to Leave out. A copy is not the one kept
+    /// unless they are all copies, as another holds all it does.
     func keepNewest(of ids: [ImportPlan.Row.ID], in plan: ImportPlan) -> (keep: ImportPlan.Row.ID, leaveOut: [ImportPlan.Row.ID])? {
         let members = plan.rows.indices.filter { ids.contains(plan.rows[$0].id) }
         let whole = members.filter { !leftOut.contains(plan.rows[$0].id) }
         guard let newest = (whole.isEmpty ? members : whole).min(by: { ImportComparer.ranks($0, before: $1, in: plan) }) else { return nil }
-        let keep = plan.rows[newest].id
-        return (keep, members.map { plan.rows[$0].id }.filter { $0 != keep })
+        let keep = plan.rows[newest]
+        return (keep.id, members.map { plan.rows[$0] }.filter { $0.id != keep.id && areLike($0, keep) }.map(\.id))
     }
 }
 
@@ -213,7 +225,9 @@ struct ImportComparer: Sendable {
             if Task.isCancelled { return nil }
             let members = same[key]!
             for i in members.dropFirst() { join(i, members[0]) }
-            standsFor.append(settle(members, units, plan, into: &out))
+            let one = settle(members, units, plan, into: &out)
+            standsFor.append(one)
+            for case let n? in members.map({ units[$0].row }) { out.setOf[plan.rows[n].textVersion] = one }
         }
 
         // Drafts, between one of each set of words.
@@ -243,6 +257,8 @@ struct ImportComparer: Sendable {
         var likest: [Int: (other: Int, here: Double, there: Double)] = [:]
         for pair in pairs {
             join(pair.a, pair.b)
+            out.draftsOf[pair.a, default: []].insert(pair.b)
+            out.draftsOf[pair.b, default: []].insert(pair.a)
             for (mine, theirs, here, there) in [(pair.a, pair.b, pair.ofA, pair.ofB), (pair.b, pair.a, pair.ofB, pair.ofA)] {
                 if let best = likest[mine], max(best.here, best.there) >= max(here, there) { continue }
                 likest[mine] = (theirs, here, there)

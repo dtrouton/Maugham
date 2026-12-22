@@ -191,6 +191,11 @@ final class WiringCensusTests: XCTestCase {
         Entry("type:BinderView", .anyOrder,
               ["try await Self.addItem(parent: parent, kind: kind, in: store)"],
               why: "every creation button and menu item reaches the static verb the tests pin"),
+        // MARK: The import sheet
+        Entry("type:ImportSheetModifier", .anyOrder, ["onDismiss: { desk?.openNext() }"],
+              why: "files dropped while the sheet was adding pieces get theirs when it is off the screen; without it they are never seen again"),
+        Entry("type:ImportOnWelcomeModifier", .anyOrder, ["onDismiss: { desk.openNext() }"],
+              why: "the same, for a sheet on the welcome window"),
         // MARK: The pressed tests #120 made windowless (Task 1b)
         Entry("type:DiagnosticsDriftLine", .anyOrder,
               ["Button { MaughamEvent.postPosition(.brief) } label: { Text(line)"],

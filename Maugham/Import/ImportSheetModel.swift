@@ -237,7 +237,7 @@ final class ImportSheetModel: Identifiable {
     /// The tick before a row's title.
     func setTaken(_ taken: Bool, for ids: [RowID]) { setDestination(taken ? .manuscript : .leaveOut, for: ids) }
 
-    /// Keeps the newest of the rows under one heading and unticks the others.
+    /// Keeps the newest of the rows under one heading and unticks those like it.
     func keepNewest(_ ids: [RowID]) {
         edit { [found] plan in
             guard let (keep, others) = found.keepNewest(of: ids, in: plan) else { return nil }
@@ -368,22 +368,29 @@ final class ImportSheetModel: Identifiable {
         progress = nil
         message = nil
         failures = [:]
-        landingIn = Set(plan.rows.filter { $0.destination != .leaveOut }.compactMap { ($0.project ?? plan.target)?.id })
+        landingIn = goingTo
         compareTask?.cancel()
         landing = Task {
             // An edit asked for before the press is part of what was pressed.
             await pump?.value
+            // It may have sent a text elsewhere, or left nothing to import: then
+            // the sheet is as before the press, and says why beside the button.
+            landingIn = goingTo
+            guard plan.blocker == nil else { return stay(nil) }
             let report = await doors.land(plan, folder, earlier) { self.progress = $0 }
             finish(report, after: earlier)
         }
     }
 
+    /// The projects something goes into, but for a new one.
+    private var goingTo: Set<String> {
+        Set(plan.rows.filter { $0.destination != .leaveOut }.compactMap { ($0.project ?? plan.target)?.id })
+    }
+
     private func finish(_ report: ImportLanding.Report, after earlier: ImportLanding.Report?) {
-        landing = nil
-        landingIn = []
-        progress = nil
         for case (let id, .failed(let why)) in report.rows.map({ ($0.id, $0.outcome) }) { failures[id] = why }
         if report.rows.contains(where: \.isMade) {
+            endLanding()
             self.report = report
             phase = .done
             // Why a row failed is told by the summary, not as a loss of a made one.
@@ -394,11 +401,22 @@ final class ImportSheetModel: Identifiable {
             if earlier == nil || earlier?.newProject != report.newProject, let made { onFinished(URL(fileURLWithPath: made, isDirectory: true)) }
             return
         }
-        // Nothing was made: the sheet stays, with everything the writer set.
-        phase = .choosing
         let reasons = Set(failures.values)
-        message = report.refusal ?? (isStopping ? "You stopped the import before anything was made."
-            : reasons.count == 1 ? reasons.first : "Nothing was imported. Each text in the list says why.")
+        stay(report.refusal ?? (isStopping ? "You stopped the import before anything was made."
+            : reasons.count == 1 ? reasons.first : "Nothing was imported. Each text in the list says why."))
+    }
+
+    private func endLanding() {
+        landing = nil
+        landingIn = []
+        progress = nil
+    }
+
+    /// Nothing was made: the sheet stays, with everything the writer set.
+    private func stay(_ why: String?) {
+        endLanding()
+        phase = .choosing
+        message = why
         isStopping = false
         refresh()
         compared = nil

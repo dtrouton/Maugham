@@ -188,6 +188,61 @@ final class ImportDuplicatesTests: XCTestCase {
         XCTAssertEqual(Set(choice.leaveOut), [plan.rows[0].id, plan.rows[2].id])
     }
 
+    /// Each text is half the one before it: the first and the last share nothing.
+    private func chain() -> [String] {
+        let parts = (21...24).map { words(150, seed: $0).joined(separator: " ") + "." }
+        return [parts[0] + "\n\n" + parts[1], parts[1] + "\n\n" + parts[2], parts[2] + "\n\n" + parts[3]]
+    }
+
+    /// Disable experiment (every other row of the group answered): the story
+    /// that is only like the middle one was left out.
+    func test_keepNewestLeavesOutOnlyWhatIsLikeTheOneKept() throws {
+        let texts = chain()
+        let plan = plan([try text("a.txt", texts[0], at: 1), try text("b.txt", texts[1], at: 2), try text("c.txt", texts[2], at: 3)])
+        let found = try compare(plan)
+        let ids = plan.rows.map(\.id)
+        XCTAssertEqual(Set(ids.map { found[$0].group }), [ids[0]], "premise: one group")
+        let choice = try XCTUnwrap(found.keepNewest(of: ids, in: plan))
+        XCTAssertEqual(choice.keep, ids[2])
+        XCTAssertEqual(choice.leaveOut, [ids[1]])
+    }
+
+    /// Drafts are looked for between one of each set of the same words, which
+    /// need not be the one kept nor the ones it is like.
+    func test_keepNewestSeesThroughToEveryRowOfTheSameWords() throws {
+        let texts = chain()
+        func marked(_ name: String, _ body: String, _ traits: EmphasisTraits, at date: Double) -> ImportedFile {
+            doc(name, body.components(separatedBy: "\n\n").enumerated().map { para($1, $0 == (traits == .italic ? 0 : 1) ? traits : []) }, at: date)
+        }
+        // The kept one's words are there twice, each with marks of its own, and so are the first's.
+        let plan = plan([
+            marked("a1.docx", texts[0], .italic, at: 1), marked("a2.docx", texts[0], .bold, at: 2),
+            marked("b1.docx", texts[1], .italic, at: 3), marked("b2.docx", texts[1], .bold, at: 4),
+            marked("c1.docx", texts[2], .italic, at: 5), marked("c2.docx", texts[2], .bold, at: 6),
+            try text("c3.txt", texts[2], at: 7),
+        ])
+        let found = try compare(plan)
+        let ids = plan.rows.map(\.id)
+        XCTAssertEqual(Set(ids.map { found[$0].group }), [ids[0]], "premise: one group")
+        XCTAssertEqual(found.leftOut, [ids[6]], "premise: only the plain one is a copy")
+        for kept in [5, 4] {
+            // Whichever of the two is kept, and whichever stood for them both.
+            let choice = try XCTUnwrap(found.keepNewest(of: kept == 5 ? ids : ids.filter { $0 != ids[5] }, in: plan))
+            XCTAssertEqual(choice.keep, ids[kept])
+            XCTAssertEqual(Set(choice.leaveOut), Set([2, 3, 4, 5, 6].filter { $0 != kept && (kept == 5 || $0 != 5) }.map { ids[$0] }))
+        }
+    }
+
+    /// Asked with what was found before a text was changed.
+    func test_keepNewestDoesNotAnswerForATextWrittenSince() throws {
+        var plan = plan([try text("a.txt", story(31) + "\n\nThe end.", at: 1), try text("b.txt", story(31), at: 2)])
+        let found = try compare(plan)
+        let ids = plan.rows.map(\.id)
+        XCTAssertEqual(found.keepNewest(of: ids, in: plan)?.leaveOut, [ids[0]], "premise")
+        plan.setForm(.script, for: [ids[0]])
+        XCTAssertEqual(found.keepNewest(of: ids, in: plan)?.leaveOut, [])
+    }
+
     // MARK: - Pieces and projects
 
     func test_aRowThatEqualsAPieceStartsAsLeftOut() throws {

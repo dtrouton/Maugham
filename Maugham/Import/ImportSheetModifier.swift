@@ -37,7 +37,7 @@ struct ImportSheetModifier: ViewModifier {
             }
             .onChange(of: window) { _, window in desk?.setWindow(window, of: id) }
             .onDisappear { desk?.hostClosed(.window(id)) }
-            .sheet(item: .constant(desk?.sheet(on: .window(id)))) { model in
+            .sheet(item: .constant(desk?.sheet(on: .window(id))), onDismiss: { desk?.openNext() }) { model in
                 ImportSheet(model: model) { desk?.close() }
             }
             .sheet(isPresented: .constant(desk?.holds(key, id) == true)) {
@@ -60,7 +60,7 @@ struct ImportOnWelcomeModifier: ViewModifier {
         content
             .onChange(of: desk.host == .welcome, initial: true) { _, isHere in if isHere { clear() } }
             .onDisappear { desk.hostClosed(.welcome) }
-            .sheet(item: .constant(desk.sheet(on: .welcome))) { model in
+            .sheet(item: .constant(desk.sheet(on: .welcome)), onDismiss: { desk.openNext() }) { model in
                 ImportSheet(model: model) { desk.close() }
             }
     }
