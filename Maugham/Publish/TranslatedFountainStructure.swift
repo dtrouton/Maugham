@@ -57,7 +57,7 @@ enum TranslatedFountainStructure {
             guard src.element != dst.element, !dst.isForced,
                   let marker = forcedMarker(for: src.element)
             else { pieces.append(raw); continue }
-            pieces.append(inserting(marker, into: raw))
+            pieces.append(inserting(marker, into: raw, of: dst))
             marked.append(i)
         }
         guard !marked.isEmpty else { return translated }
@@ -108,11 +108,13 @@ enum TranslatedFountainStructure {
 
     /// Insert the marker before the line's first non-whitespace character so
     /// it is the first unit the tokenizer trims to. A whitespace-only line
-    /// gets it at the front.
-    private static func inserting(_ marker: String, into raw: String) -> String {
+    /// gets it at the front. A backslash there that holds a typed mark as text
+    /// gives way to it: it would be one no longer at the line's start, and print.
+    private static func inserting(_ marker: String, into raw: String, of line: FountainLine) -> String {
         guard let idx = raw.firstIndex(where: { !$0.isWhitespace }) else {
             return marker + raw
         }
-        return String(raw[..<idx]) + marker + String(raw[idx...])
+        let isHeld = raw[idx] == "\\" && line.content.first != "\\"
+        return String(raw[..<idx]) + marker + String(raw[idx...].dropFirst(isHeld ? 1 : 0))
     }
 }

@@ -31,20 +31,25 @@ struct ScriptLineGuard {
 
     /// One way of writing a line.
     struct Form {
-        /// Fountain's own marks, which do not print.
+        /// Fountain's own marks, and the backslash that holds a typed one as
+        /// text. None prints.
         var mark = "", end = ""
-        /// What is added and does.
+        /// The brackets that are added, which do.
         var front = "", back = ""
 
         func written(_ text: String) -> String { mark + front + text + back + end }
 
-        /// How many of the marks added show. The backslash before a `~` does not.
+        /// How many of the marks added print. A backslash after a typed one
+        /// holds nothing.
         func shown(in text: String) -> Int {
-            (front.isEmpty || (front == "\\" && text.hasPrefix("~")) ? 0 : 1) + (back.isEmpty ? 0 : 1)
+            (front.isEmpty ? 0 : 1) + (back.isEmpty && !(end.hasPrefix("\\") && text.hasSuffix("\\")) ? 0 : 1)
         }
     }
 
     static let mostReads = 7
+
+    /// A backslash holds the mark a line starts with.
+    static let held = Form(mark: "\\")
 
     /// A heading, a name or a transition longer than this, in UTF-16, is none.
     /// Its stars cannot be escaped, and what stars cost to read grows with their
@@ -100,7 +105,7 @@ struct ScriptLineGuard {
         /// Those of a line that prints letter for letter: a mark typed at its
         /// end is held by a backslash after it.
         func named(_ marks: [String], end: String = "") -> [Form] {
-            ["", "\\"].flatMap { back in marks.map { Form(mark: $0, end: end, back: back) } }
+            ["", "\\"].flatMap { hold in marks.map { Form(mark: $0, end: hold + end) } }
         }
         switch kind {
         // With a space where the mark and the text would be read as one.
@@ -111,7 +116,7 @@ struct ScriptLineGuard {
         case .action: return [Form(), Form(mark: "!"), Form(mark: "! ")]
         case .lyric: return [Form(mark: "~"), Form(mark: "~ ")]
         case .centred: return [Form(mark: ">", end: "<"), Form(mark: "> ", end: " <")]
-        case .dialogue: return [Form(), Form(front: "\\")]
+        case .dialogue: return [Form(), held]
         case .parenthetical:
             let opens = text.hasPrefix("("), closes = text.hasSuffix(")")
             if opens, closes { return [Form()] }
@@ -122,7 +127,7 @@ struct ScriptLineGuard {
         }
     }
 
-    private func reads(_ form: Form, _ text: String, as kind: ScriptLine, under above: Above) -> Bool {
+    func reads(_ form: Form, _ text: String, as kind: ScriptLine, under above: Above) -> Bool {
         let over: String
         switch above {
         case .nothing: over = ""

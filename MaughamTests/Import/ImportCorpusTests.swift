@@ -210,7 +210,9 @@ final class ImportCorpusTests: XCTestCase {
             astray += abs(elements[element, default: 0] - types.reduce(0) { $0 + typed($1) })
         }
         XCTAssertLessThanOrEqual(astray, 2 * told, "file \(n): lines Fountain reads as another type, untold")
-        return "paragraphs \(old.types.count), read \(own.count), of another type \(others); in Fountain \(astray) astray, told \(told)"
+        func backslashes(_ text: String) -> Int { text.utf8.filter { $0 == UInt8(ascii: "\\") }.count }
+        let held = backslashes(written.text) - own.reduce(0) { $0 + backslashes($1.plainText) }
+        return "paragraphs \(old.types.count), read \(own.count), of another type \(others); in Fountain \(astray) astray, told \(told), backslashes added \(held)"
     }
 
     private static func format(_ file: ImportFile) -> String {

@@ -245,8 +245,17 @@ enum ScriptTextWriter {
                 }
                 line.settleEmphasis(&losses)
             }
-            let text = LineText(line, marker: "", marked: !kind.printsItsMarks)
-            let form = lineGuard.form(of: text.text, as: kind, under: above)
+            var text = LineText(line, marker: "", marked: !kind.printsItsMarks, start: .text)
+            var form = lineGuard.form(of: text.text, as: kind, under: above)
+            if line.units.count > 1, line.units[0].scalar == "[", line.units[1].scalar == "[" {
+                // Held as any other mark at a line's start is, unless it is a
+                // to-do, which is one wherever it stands.
+                let brackets = LineText(line, marker: "", marked: !kind.printsItsMarks, start: .brackets)
+                if FountainBoneyardScanner.matchTodoAllFull(brackets.text).isEmpty,
+                   lineGuard.reads(ScriptLineGuard.held, brackets.text, as: kind, under: above) {
+                    (text, form) = (brackets, ScriptLineGuard.held)
+                }
+            }
             losses.add(.typedMarks, count: text.shown + form.shown(in: text.text))
             var written = Line(text: text.text, comments: line.commented(text.ranges))
             written.write(as: form)
@@ -421,8 +430,17 @@ private struct LineText {
     private var endsInBackslash = false
     private let marked: Bool
 
+    enum Start {
+        /// A backslash typed there may be meant for Fountain, and is left.
+        case asTyped
+        /// It is text, and prints.
+        case text
+        /// So are the two brackets there, which something else holds.
+        case brackets
+    }
+
     /// `marked` writes emphasis and escapes what would read as it.
-    init(_ line: MarkdownInline, marker: String, marked: Bool) {
+    init(_ line: MarkdownInline, marker: String, marked: Bool, start opening: Start = .asTyped) {
         self.marked = marked
         put(marker)
         last = nil
@@ -455,6 +473,10 @@ private struct LineText {
                 put(isAlone && unit.traits.isEmpty ? "*" : "\\*")
             case "_" where marked:
                 put("\\_")
+            case "[" where opening == .brackets && i == 1:
+                put("[")
+            case "\\" where marked && opening != .asTyped && i == 0 && scalar(1).map(".@!>=#".unicodeScalars.contains) == true:
+                put("\\\\")
             case "["? where last == "[",
                  "!"? where last == "<" && scalar(i + 1) == "-" && scalar(i + 2) == "-":
                 escape()

@@ -199,6 +199,30 @@ final class FountainInlineEmphasisTests: XCTestCase {
         XCTAssertEqual(fontAt(b + 2, in: attr), Font.body.bold(), "bold applied")
     }
 
+    // MARK: - A backslash that does not print
+
+    /// Left out, and every other mark still on its own characters.
+    func test_aBackslashThatHoldsAMarkIsNotShown() {
+        let cases = [
+            ("x\n\\.38 calibre\n", ".38 calibre"), ("x\n\\*No\\* and \\_so\\_\n", "*No* and _so_"), ("x\n\\[[a]] b\n", "[[a]] b"),
+            ("x\n\\\\ or \\a\n", "\\ or \\a"), ("x\n\nINT. PIER #9#\\\n", "INT. PIER #9#"), ("x\n\nMARA ^\\\n", "MARA ^"),
+        ]
+        for (source, want) in cases {
+            let lines = DocumentReaderView.parseFountain(source).lines.filter { !$0.content.isEmpty }
+            XCTAssertEqual(String(attributedContent(lines[1]).characters), want, source)
+        }
+    }
+
+    func test_aSpanIsOnItsWordsWhateverIsLeftOutBeforeIt() throws {
+        for source in ["\\.38 is \\*a\\* *b*", "!Is \\*a\\* *b*", "   Is \\*a\\* *b*", "~\\* *b*", "> \\* *b* <", "\u{A0}é \\* *b*"] {
+            let attr = attributedContent(DocumentReaderView.parseFountain("x\n" + source + "\n").lines[1])
+            let at = try XCTUnwrap(offset(of: "*b*", in: attr), source)
+            XCTAssertEqual(fontAt(at + 1, in: attr), Font.body.italic(), source)
+            XCTAssertNil(fontAt(at, in: attr), source)
+            XCTAssertNotNil(foregroundColorAt(at, in: attr), source)
+        }
+    }
+
     // MARK: - Uppercased content
 
     func test_uppercase_spansMapCorrectlyAfterUppercasing() {

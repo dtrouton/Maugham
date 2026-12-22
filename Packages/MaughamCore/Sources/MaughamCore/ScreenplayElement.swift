@@ -41,6 +41,11 @@ public struct FountainInlineSpan: Equatable, Sendable {
         /// in place by both surfaces; the number itself is lifted into
         /// `FountainLine.sceneNumber` and stripped from `content`.
         case sceneNumber
+        /// A backslash that holds the mark beside it as text and does not
+        /// print: `\*`, `\_`, or one that holds a mark at an end of the line
+        /// (`FountainTokenizer.holdsItsStart`), which `content` is without. The
+        /// editor fades it; the phone leaves it out.
+        case escape
     }
     public let range: NSRange
     public let kind: Kind

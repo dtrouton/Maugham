@@ -50,9 +50,10 @@ public struct FountainTokenizer: Sendable {
         /// First non-whitespace ASCII code unit of the content, or 0 when the
         /// line is blank / non-ASCII. Cheap forced-marker dispatch input.
         let firstUnit: UInt16
-        /// True when the content contains any `*`, `_`, or `[` — the only chars
-        /// that can open an inline span. When false the inline-span scan is
-        /// provably empty and is skipped. Computed in the single scan pass.
+        /// True when the content contains any `*`, `_`, `[` or `\` — the only
+        /// chars that can open an inline span, or hold a mark as text. When false
+        /// the inline-span scan is provably empty and is skipped. Computed in the
+        /// single scan pass.
         let hasMarkup: Bool
     }
 
@@ -120,15 +121,16 @@ public struct FountainTokenizer: Sendable {
 
                 // Characterize the content [lineStart, contentEnd) in ONE walk:
                 // ASCII-purity AND inline-markup presence (`*` 0x2A, `_` 0x5F,
-                // `[` 0x5B). Folding markup detection here removes the separate
-                // per-line buffer walk `lineMayHaveInlineMarkup` did.
+                // `[` 0x5B and `\` 0x5C, which one comparison finds). Folding
+                // markup detection here removes the separate per-line buffer walk
+                // `lineMayHaveInlineMarkup` did.
                 var isASCII = true
                 var hasMarkup = false
                 var j = lineStart
                 while j < contentEnd {
                     let u = buf[j]
                     if u >= 0x80 { isASCII = false }
-                    else if u == 0x2A || u == 0x5F || u == 0x5B { hasMarkup = true }
+                    else if u == 0x2A || u == 0x5F || u &- 0x5B <= 1 { hasMarkup = true }
                     j += 1
                 }
 
@@ -377,23 +379,31 @@ public struct FountainTokenizer: Sendable {
 
             // Inline span pass: locate notes, bold, italic, and underline spans
             // within the line, recorded relative to the enclosing line range.
-            // FACET: gate on code units — only lines containing `*`, `_`, or
-            // `[` can carry inline markup (emphasis, underline, or [[note]]).
+            // FACET: gate on code units — only lines containing `*`, `_`, `[` or
+            // `\` can carry inline markup (emphasis, underline, [[note]], escape).
             // The overwhelming majority of lines have none, so this skips the
             // NSString materialization + InlineEmphasisScanner + scanNotes +
             // regex entirely. Identical output to always-call by construction
             // (the scanners emit nothing when their trigger chars are absent),
             // pinned by the differential corpus' emphasis/note cases.
-            let inlineSpans: [FountainInlineSpan]
+            var inlineSpans: [FountainInlineSpan]
+            // Before the content, in UTF-16: the space it is set in by, then its
+            // mark. Counted only where a span may need it.
+            var contentOffset = 0
+            var holdsStart = false
             if record.hasMarkup {
+                holdsStart = Self.holdsItsStart(trimmed)
                 // Materialize the raw (untrimmed) line only here — the scanners
                 // need positions relative to the full content range.
                 let raw = nsText.substring(with: record.contentRange)
+                let setIn = record.isASCII
+                    ? record.trimmedRange.location - enclosingRange.location : Self.leadingSpace(raw)
+                contentOffset = setIn + classified.start + (holdsStart ? 1 : 0)
                 inlineSpans = Self.inlineSpans(
-                    in: trimmed,
+                    in: classified.element,
                     lineRange: enclosingRange,
                     rawLine: raw,
-                    nsText: nsText)
+                    heldStart: holdsStart ? setIn : nil)
             } else {
                 inlineSpans = []
             }
@@ -401,12 +411,14 @@ public struct FountainTokenizer: Sendable {
             // Compute isDualSecond for this line.
             var lineIsDualSecond = false
             var emittedContent = classified.content
+            if holdsStart { emittedContent.removeFirst() }
 
             if classified.element == .character {
                 // Detect trailing ^ on the cue, strip it from content.
-                let (strippedCue, isDual) = Self.extractDualMarker(from: classified.content)
+                let (strippedCue, isDual) = Self.extractDualMarker(from: emittedContent)
                 if isDual {
                     lineIsDualSecond = true
+                    if record.hasMarkup { contentOffset += Self.leadingSpace(emittedContent) }
                     emittedContent = strippedCue
                 }
             } else if classified.element == .dialogue || classified.element == .parenthetical {
@@ -435,6 +447,13 @@ public struct FountainTokenizer: Sendable {
                 }
             }
 
+            if record.hasMarkup, Self.holdsItsEnd(emittedContent, of: classified) {
+                emittedContent.removeLast()
+                inlineSpans.append(FountainInlineSpan(
+                    range: NSRange(location: enclosingRange.location + contentOffset + emittedContent.utf16.count, length: 1),
+                    kind: .escape))
+            }
+
             lines.append(FountainLine(
                 range: enclosingRange,
                 element: classified.element,
@@ -443,6 +462,7 @@ public struct FountainTokenizer: Sendable {
                 sourceCase: Self.sourceCase(of: emittedContent),
                 isDualSecond: lineIsDualSecond,
                 inlineSpans: sceneNumberSpan.map { inlineSpans + [$0] } ?? inlineSpans,
+                contentOffset: inlineSpans.isEmpty ? 0 : contentOffset,
                 sceneNumber: sceneNumber))
             prevBlank = false
             prevElement = classified.element
@@ -472,6 +492,43 @@ public struct FountainTokenizer: Sendable {
         let element: ScreenplayElement
         let content: String
         let isForced: Bool
+        /// Where `content` starts in the line, in UTF-16.
+        var start = 0
+    }
+
+    // MARK: - Marks held as text
+
+    /// Whether `line` starts with a backslash before a mark that would otherwise
+    /// say what the line is: `\.38 calibre`. The backslash holds the mark as
+    /// text and does not print, as `\*`'s does not. It is asked only of a line
+    /// already read, so no line is of another type for it.
+    ///
+    /// Before anything else a backslash is a character like any other.
+    static func holdsItsStart(_ line: String) -> Bool {
+        guard line.first == "\\" else { return false }
+        let rest = String(line.dropFirst())
+        if rest.hasPrefix("[[") || rest.hasPrefix("/*") { return true }
+        let alone = classify(line: rest, prevBlank: false, prevElement: .action, firstUnit: 0)
+        return alone.isForced || alone.element == .pageBreak
+    }
+
+    /// Whether `content` ends with a backslash after what would otherwise be
+    /// read as its end mark: a scene number, a second speaker's `^`, or the `<`
+    /// of centred text.
+    private static func holdsItsEnd(_ content: String, of line: Classified) -> Bool {
+        guard content.last == "\\" else { return false }
+        switch line.element {
+        case .sceneHeading: return extractSceneNumber(from: String(content.dropLast())) != nil
+        case .character: return content.dropLast().last == "^"
+        case .transition: return line.isForced && content.dropLast().last == "<"
+        case .action, .dialogue, .parenthetical, .centered, .lyric, .section, .synopsis, .pageBreak, .boneyard, .note, .titlePage:
+            return false
+        }
+    }
+
+    /// How much of `text` a trim takes from its start, in UTF-16.
+    private static func leadingSpace(_ text: some StringProtocol) -> Int {
+        text.unicodeScalars.prefix { CharacterSet.whitespaces.contains($0) }.reduce(0) { $0 + UTF16.width($1) }
     }
 
     /// Forced-marker first-character set, as ASCII code units:
@@ -518,7 +575,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .section(level: section.level),
                 content: section.content,
-                isForced: true)
+                isForced: true,
+                start: section.level + 1)
         }
 
         // Synopsis: leading '=' followed by space then content (and not a
@@ -527,7 +585,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .synopsis,
                 content: String(line.dropFirst(2)),
-                isForced: true)
+                isForced: true,
+                start: 2)
         }
 
         // Forced scene heading: leading "." but not "..".
@@ -536,7 +595,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .sceneHeading,
                 content: stripped,
-                isForced: true)
+                isForced: true,
+                start: 1)
         }
 
         // Forced action bang.
@@ -544,7 +604,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .action,
                 content: String(line.dropFirst()),
-                isForced: true)
+                isForced: true,
+                start: 1)
         }
 
         // Centered: line wrapped in >...<. Recognize before forced-transition
@@ -556,7 +617,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .centered,
                 content: inner,
-                isForced: true)
+                isForced: true,
+                start: 1 + leadingSpace(line.dropFirst().dropLast()))
         }
 
         // Forced transition: leading >.
@@ -566,7 +628,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .transition,
                 content: stripped,
-                isForced: true)
+                isForced: true,
+                start: 1 + leadingSpace(line.dropFirst()))
         }
 
         // Lyric: leading ~.
@@ -574,7 +637,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .lyric,
                 content: String(line.dropFirst()),
-                isForced: true)
+                isForced: true,
+                start: 1)
         }
 
         // Forced character.
@@ -582,7 +646,8 @@ public struct FountainTokenizer: Sendable {
             return Classified(
                 element: .character,
                 content: String(line.dropFirst()),
-                isForced: true)
+                isForced: true,
+                start: 1)
         }
 
         return Self.classifyContextual(
@@ -924,18 +989,28 @@ public struct FountainTokenizer: Sendable {
     }
 
     /// Returns inline spans (notes, asterisk emphasis (via
-    /// InlineEmphasisScanner), and underline) detected within a single line.
+    /// InlineEmphasisScanner), underline, and escapes) detected within a single
+    /// line. `heldStart` is where in it a backslash holds its first mark.
     private static func inlineSpans(
-        in trimmed: String,
+        in element: ScreenplayElement,
         lineRange: NSRange,
         rawLine: String,
-        nsText: NSString
+        heldStart: Int?
     ) -> [FountainInlineSpan] {
         var result: [FountainInlineSpan] = []
         let raw = rawLine as NSString
 
-        // 1. Inline notes (existing behavior).
-        result.append(contentsOf: scanNotes(in: raw, lineRange: lineRange))
+        // 1. Inline notes, but not brackets that are held.
+        var notesFrom = 0
+        if let heldStart {
+            result.append(FountainInlineSpan(
+                range: NSRange(location: lineRange.location + heldStart, length: 1), kind: .escape))
+            if raw.range(of: "[[", options: .anchored,
+                         range: NSRange(location: heldStart + 1, length: raw.length - heldStart - 1)).length > 0 {
+                notesFrom = heldStart + 3
+            }
+        }
+        result.append(contentsOf: scanNotes(in: raw, from: notesFrom, lineRange: lineRange))
 
         // 2. Asterisk emphasis (*, **, ***, nesting) via the shared scanner.
         let scan = InlineEmphasisScanner.scan(raw)
@@ -952,32 +1027,51 @@ public struct FountainTokenizer: Sendable {
                 kind: .emphasisMarker))
         }
 
-        // 3. Underline _text_. A line with fewer than two underscores cannot
-        // contain a `_…_` span — skip the NSRegularExpression entirely (it runs
-        // per line otherwise). Cheap byte count over UTF-8 (`_` is ASCII 0x5F).
+        // 3. The backslashes that do not print. Publish prints a heading, a name
+        // and a transition letter for letter, theirs with the rest.
+        switch element {
+        case .sceneHeading, .character, .transition: break
+        case .action, .dialogue, .parenthetical, .centered, .lyric, .section, .synopsis, .pageBreak, .boneyard, .note, .titlePage:
+            for escape in scan.escapes where escape.location != heldStart {
+                result.append(FountainInlineSpan(
+                    range: NSRange(location: lineRange.location + escape.location, length: 1), kind: .escape))
+            }
+        }
+
+        // 4. Underline _text_, but not from or to an escaped underscore. A line
+        // with fewer than two underscores cannot contain a `_…_` span —
+        // skip the NSRegularExpression entirely (it runs per line otherwise). Cheap byte count over UTF-8 (`_` is ASCII 0x5F).
         var underscoreCount = 0
         for b in rawLine.utf8 where b == 0x5F {
             underscoreCount += 1
             if underscoreCount >= 2 { break }
         }
         if underscoreCount >= 2 {
+            var open = raw
+            if !scan.escapes.isEmpty {
+                let masked = NSMutableString(string: raw)
+                for escape in scan.escapes {
+                    masked.replaceCharacters(in: NSRange(location: escape.location + 1, length: 1), with: "x")
+                }
+                open = masked
+            }
             result.append(contentsOf: scanRegex(
                 pattern: #"_([^_\n]+)_"#,
-                in: raw, lineRange: lineRange, kind: .underline))
+                in: open, lineRange: lineRange, kind: .underline))
         }
 
         return result
     }
 
     private static func scanNotes(
-        in raw: NSString, lineRange: NSRange
+        in raw: NSString, from start: Int, lineRange: NSRange
     ) -> [FountainInlineSpan] {
         // We scan over the raw line (which retains leading whitespace and
         // any trailing whitespace before newline) so positions are correct
         // relative to lineRange.location.
         var result: [FountainInlineSpan] = []
         let rawLength = raw.length
-        var search = NSRange(location: 0, length: rawLength)
+        var search = NSRange(location: start, length: rawLength - start)
 
         while search.length > 0 {
             let openRange = raw.range(of: "[[", options: [], range: search)

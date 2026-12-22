@@ -505,7 +505,7 @@ public struct ScreenplayMode: WritingMode {
                 applyTrait(.italic, in: storage, range: span.range, baseFont: baseFont)
             }
 
-        case .emphasisMarker:
+        case .emphasisMarker, .escape:
             fadeMarker(in: storage, location: span.range.location,
                        length: span.range.length, palette: palette)
 
