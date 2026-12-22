@@ -183,6 +183,39 @@ final class FinalDraftBinaryTests: XCTestCase {
         try with(F.paragraphStyles(builtIn + [-6], tabs: 33))
     }
 
+    /// Counted, not timed: many lines of a style that is far from a built-in one
+    /// cost no more than one line of it.
+    func test_aStyleIsFollowedOnceHoweverManyLinesHaveIt() throws {
+        /// `links` styles, each made from the one before it, the first from Dialogue.
+        func file(_ links: Int, lines: Int) -> Data {
+            let own = 9..<(9 + links)
+            var fixture = F()
+            fixture.lines = Array(repeating: .init(.general, "a"), count: lines)
+            fixture.edit = { blocks in
+                blocks[blocks.firstIndex { $0.tag == 7 }!] = F.paragraphStyles(
+                    Array(0...8) + [-own.last!] + own, basedOn: Dictionary(uniqueKeysWithValues: own.map { ($0, $0 == 9 ? 6 : $0 - 1) }))
+            }
+            return fixture.data()
+        }
+        func steps(_ lines: Int) throws -> Int {
+            var steps = 0
+            let document = try FinalDraftBinary.read(file(FinalDraftBinary.deepestStyle, lines: lines), steps: &steps)
+            XCTAssertEqual(document.paragraphs.map(\.scriptLine), Array(repeating: .dialogue, count: lines))
+            return steps
+        }
+        let one = try steps(1)
+        XCTAssertGreaterThanOrEqual(one, FinalDraftBinary.deepestStyle, "premise: the chain is followed")
+        XCTAssertEqual(try steps(3_000), one)
+        // One more is too many, whether or not a line has it.
+        XCTAssertEqual(refusal(file(FinalDraftBinary.deepestStyle + 1, lines: 1)), .oldFinalDraft)
+        XCTAssertEqual(refusal(scene) { blocks in
+            let own = 9..<(10 + FinalDraftBinary.deepestStyle)
+            blocks[blocks.firstIndex { $0.tag == 7 }!] = F.paragraphStyles(
+                Array(0...8) + F.Kind.allCases.map { -$0.rawValue } + own,
+                basedOn: Dictionary(uniqueKeysWithValues: own.map { ($0, $0 == 9 ? 6 : $0 - 1) }))
+        }, .oldFinalDraft)
+    }
+
     // MARK: - Beside the script
 
     private let form = "\r\r(Name of Project)\rby\r(Name of First Writer)\r\r\r(Based on, If Any)\r\r\rRevisions by\r(Names of Subsequent Writers,\r"

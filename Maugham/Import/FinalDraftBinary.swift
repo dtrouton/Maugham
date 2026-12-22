@@ -20,6 +20,8 @@ enum FinalDraftBinary {
 
     /// Paragraphs, runs or styles. A feature has some four thousand paragraphs.
     static let mostPieces = 200_000
+    /// Styles from a line's own to a built-in one. In the files at hand it is one already.
+    static let deepestStyle = 32
     /// Over two hundred times the largest at hand.
     static let mostBytes = 16_000_000
 
@@ -27,6 +29,12 @@ enum FinalDraftBinary {
     static func isOne(_ data: Data) -> Bool { Container([UInt8](data.prefix(64))) != nil }
 
     static func read(_ data: Data, mostPieces: Int = mostPieces) throws -> ImportedDocument {
+        var steps = 0
+        return try read(data, mostPieces: mostPieces, steps: &steps)
+    }
+
+    /// `steps` is how often one style was followed to the next, for whoever asks.
+    static func read(_ data: Data, mostPieces: Int = mostPieces, steps: inout Int) throws -> ImportedDocument {
         guard isOne(data) else { throw ImportRefusal.oldFinalDraft }
         guard data.count <= mostBytes else { throw ImportRefusal.tooLarge }
         let bytes = [UInt8](data)
@@ -37,7 +45,7 @@ enum FinalDraftBinary {
               let text = script.text(bytes), !text.isEmpty else { throw ImportRefusal.oldFinalDraft }
 
         var document = ImportedDocument()
-        document.paragraphs = try lines(of: script, text, bytes, mostPieces, &document.losses)
+        document.paragraphs = try lines(of: script, text, bytes, mostPieces, &steps, &document.losses)
         try addAsides(stories.filter { $0.start != start }, titlePageAt: places.dropFirst().first, container, bytes, mostPieces, to: &document)
         // Where the end of the file is gone, what was in it can't be told.
         let end = (bytes.lastIndex { $0 != 0xFF } ?? -1) + 1
@@ -48,12 +56,12 @@ enum FinalDraftBinary {
     // MARK: - The script
 
     private static func lines(
-        of script: Story, _ text: [UInt8], _ bytes: [UInt8], _ most: Int, _ losses: inout ImportLosses
+        of script: Story, _ text: [UInt8], _ bytes: [UInt8], _ most: Int, _ steps: inout Int, _ losses: inout ImportLosses
     ) throws -> [ImportedParagraph] {
         guard text.lazy.filter({ $0 == 0x0D }).count < most else { throw ImportRefusal.tooLarge }
         guard let kinds = try script.runs(.paragraphRuns, bytes, textLength: text.count, most),
               let looks = try script.runs(.characterRuns, bytes, textLength: text.count, most),
-              let types = try LineTypes(script, bytes, most) else { throw ImportRefusal.oldFinalDraft }
+              let types = try LineTypes.table(script, bytes, most, &steps) else { throw ImportRefusal.oldFinalDraft }
         let words = Words(text: text, runs: looks, looks: try Look.table(script, bytes, most))
         var out: [ImportedParagraph] = []
         var run = 0, look = 0, start = 0
@@ -62,7 +70,7 @@ enum FinalDraftBinary {
             while run + 1 < kinds.count, kinds[run + 1].offset <= start { run += 1 }
             // A line of two types is of neither.
             guard run + 1 == kinds.count || kinds[run + 1].offset > min(end, text.count - 1),
-                  let type = types[kinds[run].style] else { throw ImportRefusal.oldFinalDraft }
+                  types.indices.contains(kinds[run].style), let type = types[kinds[run].style] else { throw ImportRefusal.oldFinalDraft }
             out.append(ImportedParagraph(role: .script(type), runs: words.runs(start..<end, from: &look, &losses)))
             start = end + 1
         }
@@ -70,16 +78,19 @@ enum FinalDraftBinary {
     }
 
     /// What each number in the paragraph runs stands for, by the file's own table.
-    private struct LineTypes {
-        /// A style's own number is above nought; one made from it has that
-        /// number below nought. One to eight are the built-in types.
-        private var ids: [Int] = []
-        private var bases: [Int: Int] = [:]
-
-        init?(_ story: Story, _ bytes: [UInt8], _ most: Int) throws {
+    private enum LineTypes {
+        /// Each worked out here, once, however many lines have it: nil for a style
+        /// that leads to no built-in one. Nil for a table that does not add up,
+        /// or a style that takes more than `deepestStyle` others to settle, as
+        /// one in a circle does.
+        static func table(_ story: Story, _ bytes: [UInt8], _ most: Int, _ steps: inout Int) throws -> [ScriptLine?]? {
             guard let block = story.only(.paragraphStyles) else { return nil }
             guard block.count <= most else { throw ImportRefusal.tooLarge }
             var numbers = PackedNumbers(bytes, block.data)
+            // A style's own number is above nought; one made from it has that
+            // number below nought. One to eight are the built-in types.
+            var ids: [Int] = []
+            var bases: [Int: Int] = [:]
             for _ in 0..<block.count {
                 // Its place, 37 fields and four for each tab stop.
                 guard let head = numbers.next(30), (0...32).contains(head[29]), numbers.next(4 * head[29]) != nil,
@@ -88,26 +99,30 @@ enum FinalDraftBinary {
                 if head[2] > 0 { bases[head[2]] = tail[4] }
             }
             guard numbers.isAtEnd else { return nil }
+
+            var types: [ScriptLine?] = []
+            for style in ids {
+                var id = abs(style), depth = 0
+                while let base = bases[id], builtIn(id) == nil {
+                    guard depth < deepestStyle else { return nil }
+                    (id, depth, steps) = (base, depth + 1, steps + 1)
+                }
+                types.append(bases[id] == nil ? nil : builtIn(id))
+            }
+            return types
         }
 
-        /// Nil for a number with no style, or a style that leads to no built-in.
-        subscript(_ style: Int) -> ScriptLine? {
-            guard ids.indices.contains(style) else { return nil }
-            var id = abs(ids[style])
-            var seen: Set<Int> = []
-            while let base = bases[id], seen.insert(id).inserted {
-                switch id {
-                case 1, 3: return .action
-                case 2: return .sceneHeading(number: nil)
-                case 4: return .character(isDual: false)
-                case 5: return .parenthetical
-                case 6: return .dialogue
-                case 7: return .transition
-                case 8: return .shot
-                default: id = base
-                }
+        private static func builtIn(_ id: Int) -> ScriptLine? {
+            switch id {
+            case 1, 3: return .action
+            case 2: return .sceneHeading(number: nil)
+            case 4: return .character(isDual: false)
+            case 5: return .parenthetical
+            case 6: return .dialogue
+            case 7: return .transition
+            case 8: return .shot
+            default: return nil
             }
-            return nil
         }
     }
 
