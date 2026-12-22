@@ -11,10 +11,21 @@ enum PlainTextReader {
 
     static func passingThrough(_ data: Data, format: DocumentFormat) throws -> ImportedDocument {
         var document = ImportedDocument(manuscriptFormat: format)
-        let text = try decode(data, losses: &document.losses)
+        let text = withoutMaughamsOwnMarks(try decode(data, losses: &document.losses))
         document.paragraphs = ParagraphParser.parse(text, preservesHeldBlankLines: format.preservesHeldBlankLines)
             .map { ImportedParagraph(role: .verbatim, runs: [ImportedRun(text: $0.text)]) }
         return document
+    }
+
+    /// Without the anchors of tasks an older Maugham left in a file, which a
+    /// document would drop too; paragraphs' own go as it is cut into them. A
+    /// page break is a line's end, as a document has it.
+    private static func withoutMaughamsOwnMarks(_ text: String) -> String {
+        let text = text.replacingOccurrences(of: "\u{0C}", with: "\n")
+        guard text.contains("<!--t-") else { return text }
+        let out = MarkdownDisplayFilter.stripTaskAnchorsInline(text)
+        // Taking one out can make another of what stood round it.
+        return MarkdownDisplayFilter.firstTaskAnchor(in: out) == nil ? out : out.replacingOccurrences(of: "<!--t-", with: "<!-- t-")
     }
 
     static func read(_ data: Data) throws -> ImportedDocument {

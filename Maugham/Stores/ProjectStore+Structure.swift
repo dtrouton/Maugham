@@ -11,13 +11,15 @@ extension ProjectStore {
     ///
     /// `bytes` is a new document's first text (`addPieceHolding`), written
     /// before the manifest names it, as Duplicate's copy is; empty for every
-    /// other creation. `linkedResearchIds` rides the same manifest save.
+    /// other creation. `linkedResearchIds` rides the same manifest save. `id`
+    /// is for a caller that must know the item again if this throws.
     public func addStructureItem(
         parentId: String?,
         title: String,
         kind: StructureItemKind,
         holding bytes: Data = Data(),
-        linkedResearchIds: [String]? = nil
+        linkedResearchIds: [String]? = nil,
+        id: String? = nil
     ) async throws -> StructureItem {
         // 1. Resolve parent path for the new item
         let parentPath: String
@@ -53,6 +55,7 @@ extension ProjectStore {
         let relativePath = "\(parentPath)/\(filename)"
 
         // 4. Create file or folder on disk
+        let isVacant = !Self.isAnythingAt(newURL)
         do {
             switch kind {
             case .document:
@@ -61,6 +64,8 @@ extension ProjectStore {
                 try fm.createDirectory(at: newURL, withIntermediateDirectories: false)
             }
         } catch {
+            // A full disk can leave the first part of a file no row will name.
+            if isVacant { try? fm.removeItem(at: newURL) } // raw-delete: what this call began to write a moment ago, never listed
             throw ProjectStoreError.fileSystemError(error.localizedDescription)
         }
 
@@ -68,7 +73,7 @@ extension ProjectStore {
         // starter (P3c plan 2, Option A — `StructureItem.startedBy`); a group
         // holds no text of its own, so nothing asks who started it.
         let item = StructureItem(
-            id: Self.newId(prefix: kind.idPrefix),
+            id: id ?? Self.newId(prefix: kind.idPrefix),
             title: title,
             type: kind.itemType,
             path: relativePath,
@@ -89,6 +94,11 @@ extension ProjectStore {
         manifest.modified = Date()
         try await saveManifest()
         return item
+    }
+
+    /// Whether a file, a folder or a link, dangling ones included, is at `url`.
+    static func isAnythingAt(_ url: URL) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
     }
 
     /// Move an item to a new position. `toParentId` of nil means root. The
@@ -1031,30 +1041,108 @@ extension ProjectStore {
     /// (tripwire 52): the load is the one door, as for a copy.
     ///
     /// A binder book's piece goes at the end of the manuscript; a Collection's
-    /// is a new prose piece. A project with one document (a screenplay) takes
-    /// none. Linked to `researchId` in the same manifest save. Asks no
-    /// posture: the caller asks `.startAPiece` first (`StartAPieceDoor`).
+    /// is a new piece in `format`. A project with one document (a screenplay)
+    /// takes none, and a binder book's pieces are all in its own format.
+    /// Linked to `researchId` in the same manifest save. Asks no posture: the
+    /// caller asks `.startAPiece` first (`StartAPieceDoor`).
     ///
     /// The mint is best-effort, as a copy's is: if the load refuses, the
     /// words are in the `.md`, the row names this Mac as starter, and the
     /// piece's first open here mints them exactly as `mintOpenings` would.
-    public func addPieceHolding(_ text: String, title: String,
-                                linkedTo researchId: String?) async throws -> StructureItem {
+    ///
+    /// **With a `landing` it is not** (import): the piece is made whole, its
+    /// words read back from its op log, or it is taken back and this throws.
+    func addPieceHolding(_ text: String, title: String, format: DocumentFormat = .markdown,
+                         linkedTo researchId: String?, landing: NewPieceLanding? = nil) async throws -> StructureItem {
+        let id = Self.newId(prefix: "doc")
+        let item: StructureItem
+        do {
+            item = try await makePiece(id, holding: text, title: title, format: format, linkedTo: researchId)
+        } catch {
+            // In the binder already where only the manifest could not be saved.
+            guard landing != nil, let item = findItem(id: id, in: manifest.structure) else { throw error }
+            throw await takeBackNewPiece(item, isSaved: false, because: error)
+        }
+        guard let landing else {
+            await mintOpenings(of: item)
+            return item
+        }
+        do { try await openNewPiece(item, holding: text, landing) } catch {
+            throw await takeBackNewPiece(item, isSaved: true, because: error)
+        }
+        return item
+    }
+
+    private func makePiece(_ id: String, holding text: String, title: String, format: DocumentFormat,
+                           linkedTo researchId: String?) async throws -> StructureItem {
         let bytes = Data(text.utf8)
         let links = researchId.map { [$0] }
-        let item: StructureItem
         if manifest.type.holdsPieces {
-            item = try await addLoosePiece(title: title, format: .markdown,
-                                           holding: bytes, linkedResearchIds: links)
+            return try await addLoosePiece(title: title, format: format,
+                                           holding: bytes, linkedResearchIds: links, id: id)
         } else if !manifest.type.primaryFormat.isScreenplay {
-            item = try await addStructureItem(parentId: nil, title: title,
+            return try await addStructureItem(parentId: nil, title: title,
                                               kind: .document(manifest.type.primaryFormat),
-                                              holding: bytes, linkedResearchIds: links)
+                                              holding: bytes, linkedResearchIds: links, id: id)
         } else {
             throw ProjectStoreError.fileSystemError(Self.oneDocumentTakesNoNewPiece)
         }
-        await mintOpenings(of: item)
-        return item
+    }
+
+    /// **The first opening of a piece whose file holds `text`**, for a caller
+    /// that must know its words landed: `landing.text` may change them first,
+    /// the load puts them in the op log, `landing.whileOpen` has the open
+    /// document, and once closed what the log derives is compared with them.
+    /// Throws where any of it fails, leaving the piece as it then is.
+    func openNewPiece(_ item: StructureItem, holding text: String, _ landing: NewPieceLanding) async throws {
+        guard let documentStore, let path = item.path else {
+            throw ProjectStoreError.fileSystemError("DocumentStore not available")
+        }
+        let words = try await landing.text(item)
+        if words != text { try await documentStore.performFileSave(path: path, text: words) }
+        let document = try await loadNewPiece(item, at: path)
+        guard document.displayText.utf8.elementsEqual(words.utf8) else {
+            await document.close()
+            throw ProjectStoreError.fileSystemError(Self.newPieceReadsOtherwise)
+        }
+        await landing.whileOpen(document)
+        await renderNewPiece(document, at: path)
+        let kept = try derivedCache.displayText(forDocId: item.id, in: url)
+        guard kept.utf8.elementsEqual(words.utf8) else {
+            throw ProjectStoreError.fileSystemError(Self.newPieceReadsOtherwise)
+        }
+    }
+
+    private static let newPieceReadsOtherwise = "Its text was not kept as it was written."
+
+    /// A new piece that did not land leaves the binder, its file for the
+    /// project's Trash; ⌘⌥Z is not armed, for the writer deleted nothing.
+    /// Answers `error`, saying what is left where anything is. `isSaved` is
+    /// whether the manifest on disk names the piece.
+    private func takeBackNewPiece(_ item: StructureItem, isSaved: Bool, because error: Error) async -> Error {
+        beginStructuralVerb(); defer { endStructuralVerb() }
+        let armed = lastDeletion
+        defer { lastDeletion = armed }
+        var left = ""
+        do { try await deleteStructureItem(id: item.id) } catch {
+            projectStoreLog.error(
+                "The new piece \(item.id, privacy: .public) was not taken back whole: \(error.localizedDescription, privacy: .public)")
+            if findItem(id: item.id, in: manifest.structure) != nil {
+                if isSaved {
+                    left = "What there is of it is still in the project."
+                } else {
+                    // No manifest on disk names it, so only this Mac's copy has to go.
+                    removeFromStructure(id: item.id)
+                    if let file = try? resolvedProjectPathToChange(item.path ?? "") {
+                        try? FileManager.default.removeItem(at: file) // raw-delete: the new piece's file this verb just wrote, closed by the trash that failed
+                    }
+                }
+            } else if isSaved {
+                left = "Its file is in the project’s Trash, but the project may still list it when it is next opened."
+            }
+        }
+        return NewPieceNotLanded(reason: left.isEmpty
+            ? error.localizedDescription : Self.saveFailure(error.localizedDescription, thenSaying: left))
     }
 
     static let oneDocumentTakesNoNewPiece = "This project has one document, so it takes no new piece."
@@ -1084,27 +1172,33 @@ extension ProjectStore {
         for document in documents {
             guard let path = document.path else { continue }
             do {
-                let loaded = try await DocumentStore.loadManuscript(
-                    path: path, title: document.title,
-                    url: try resolvedProjectPath(path),
-                    actor: .author,
-                    session: "created-\(UUID().uuidString.prefix(8))",
-                    presenter: documentStore?.presenter,
-                    through: documentStore)
-                // The bootstrap writes an anchored `.md` for the op log to
-                // join on; the render the book keeps on disk is the clean one
-                // (ADR 0019), written here exactly as a restore writes its
-                // first render (`renderRestoredPiece`).
-                do { try await loaded.performAutosave() } catch {
-                    projectStoreLog.error(
-                        "Creation: the render of \(path, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-                }
-                await loaded.close()
+                await renderNewPiece(try await loadNewPiece(document, at: path), at: path)
             } catch {
                 projectStoreLog.error(
                     "Creation: the opening of \(path, privacy: .public) was not minted: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    private func loadNewPiece(_ item: StructureItem, at path: String) async throws -> Document {
+        try await DocumentStore.loadManuscript(
+            path: path, title: item.title,
+            url: try resolvedProjectPath(path),
+            actor: .author,
+            session: "created-\(UUID().uuidString.prefix(8))",
+            presenter: documentStore?.presenter,
+            through: documentStore)
+    }
+
+    /// The bootstrap writes an anchored `.md` for the op log to join on; the
+    /// render the book keeps on disk is the clean one (ADR 0019), written here
+    /// exactly as a restore writes its first render (`renderRestoredPiece`).
+    private func renderNewPiece(_ document: Document, at path: String) async {
+        do { try await document.performAutosave() } catch {
+            projectStoreLog.error(
+                "Creation: the render of \(path, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+        }
+        await document.close()
     }
 
     /// Recursively rebuild a StructureItem tree with fresh ids and rewritten
@@ -1416,6 +1510,22 @@ extension ProjectStore {
     func removeFromStructure(id: String) {
         manifest.structure = TreeWalk.remove(id: id, in: manifest.structure)
     }
+}
+
+/// What a caller that must know a new piece landed does with it
+/// (`ProjectStore.openNewPiece`).
+struct NewPieceLanding {
+    /// The words it opens with, asked once it has an id and a path: a figure in
+    /// them is made with both.
+    let text: @MainActor (StructureItem) async throws -> String
+    /// While it is open for the first time, its words in the op log.
+    let whileOpen: @MainActor (Document) async -> Void
+}
+
+/// A new piece did not land and was taken back, as far as `reason` says.
+struct NewPieceNotLanded: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
 }
 
 // MARK: - StructureItemKind helpers

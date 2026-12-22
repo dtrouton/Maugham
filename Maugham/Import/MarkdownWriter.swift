@@ -140,7 +140,7 @@ enum MarkdownWriter {
                     [self.note(note, accepting: accepting, losses: &losses)]
                 }
             }
-            return placer.out
+            return placer.finished()
         }
 
         // MARK: Blocks

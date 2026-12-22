@@ -72,7 +72,7 @@ enum ImportSource {
         DotfileScan.isDotfile(URL(fileURLWithPath: name)) || name == "__MACOSX" || name.hasPrefix("~$")
     }
 
-    private static func pathExtension(_ name: String) -> String {
+    static func pathExtension(_ name: String) -> String {
         (name as NSString).pathExtension.lowercased()
     }
 

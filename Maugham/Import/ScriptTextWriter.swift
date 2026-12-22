@@ -37,7 +37,7 @@ enum ScriptTextWriter {
                 job.note(note, accepting: accepting, losses: &losses)
             }
         }
-        return placer.out
+        return placer.finished()
     }
 
     static func changeWork(

@@ -80,7 +80,7 @@ final class QuitRefusalTests: XCTestCase {
             callers += 1
             if !text.contains("AcquireError.quitting") { offenders.append(url.lastPathComponent) }
         }
-        XCTAssertEqual(callers, 2, "the production acquire callers changed; classify the new one")
+        XCTAssertEqual(callers, 3, "the production acquire callers changed; classify the new one")
         XCTAssertEqual(offenders, [])
     }
 }

@@ -1130,6 +1130,9 @@ final class BinderTreeDropRoutingTests: XCTestCase {
             "Maugham/MCP/Tools/ResearchLinkTools.swift": 2,
             // A canvas promotion's link.
             "Maugham/Canvas/PromotionPerformer.swift": 1,
+            // An import's piece to the file it came from: a piece this import
+            // has just started here, after the start-a-piece door.
+            "Maugham/Import/ImportLanding.swift": 1,
         ])
     }
 

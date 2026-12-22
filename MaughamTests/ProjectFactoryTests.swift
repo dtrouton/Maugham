@@ -140,4 +140,52 @@ final class ProjectFactoryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: url.appendingPathComponent("manuscript").path))
     }
+
+    /// **With no first document given, a new project is what it always was**
+    /// (import plan 1, D3): each kind's manifest to the byte, but for its dates,
+    /// ids and the Mac that made it, and its other files, all empty.
+    func test_aNewProjectGivenNoFirstDocumentIsWhatItAlwaysWas() async throws {
+        func manifest(_ type: String, _ item: (title: String, path: String, id: String)?, report: Bool = false) -> String {
+            func list(_ name: String, _ inside: String = "") -> String { "  \"\(name)\" : [\n\(inside)\n  ],\n" }
+            let first = item.map {
+                """
+                    {
+                      "id" : "\($0.id)",
+                      "path" : "\($0.path.replacingOccurrences(of: "/", with: "\\/"))",
+                      "startedBy" : "MAC",
+                      "title" : "\($0.title)",
+                      "type" : "document"
+                    }
+                """
+            } ?? ""
+            return "{\n  \"author\" : \"\",\n  \"coachVacated\" : false,\n  \"created\" : DATE,\n  \"modified\" : DATE,\n"
+                + list("productionRoles") + (report ? "  \"profile\" : \"report\",\n" : "") + list("research") + list("reviewPasses")
+                + "  \"schemaVersion\" : \(ProjectManifest.currentSchemaVersion),\n" + list("statements") + list("structure", first)
+                + "  \"title\" : \"Book\",\n  \"type\" : \"\(type)\"\n}"
+        }
+        let cases: [(NewProjectChoice, ProjectFactory.ReportShape, String, [String])] = [
+            (.kind(.shortStory), .sections, manifest("short_story", ("Book", "story.md", "manuscript")), ["story.md"]),
+            (.kind(.novel), .sections, manifest("novel", ("Chapter 1", "manuscript/01-chapter-1.md", "doc-ID")), ["manuscript/01-chapter-1.md"]),
+            (.kind(.screenplay), .sections, manifest("screenplay", ("Scene 1", "manuscript/01-scene-1.fountain", "doc-ID")), ["manuscript/01-scene-1.fountain"]),
+            (.kind(.collection), .sections, manifest("collection", nil), []),
+            (.report, .singleDocument, manifest("short_story", ("Book", "report.md", "manuscript"), report: true), ["report.md"]),
+            (.report, .sections, manifest("novel", ("Introduction", "manuscript/01-introduction.md", "doc-ID"), report: true), ["manuscript/01-introduction.md"]),
+        ]
+        XCTAssertEqual(Set(cases.map(\.0)), Set(NewProjectChoice.all))
+        for (n, (kind, shape, want, documents)) in cases.enumerated() {
+            let parent = temp.url.appendingPathComponent("\(n)")
+            let url = try await kind.create(named: "Book", in: parent, shape: shape).resolvingSymlinksInPath()
+            var text = try String(contentsOf: url.appendingPathComponent("project.maugham.json"), encoding: .utf8)
+            text = text.replacing(/"\d{4}-\d\d-\d\dT[\d:]+Z"/, with: "DATE").replacing(/doc-[0-9a-f]{8}/, with: "doc-ID")
+                .replacing(/("startedBy" : ")[^"]+/) { $0.1 + "MAC" }
+            XCTAssertEqual(text, want)
+            var found: [String: Int] = [:]
+            for case let file as URL in FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])! {
+                let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                let path = String(file.resolvingSymlinksInPath().path.dropFirst(url.path.count + 1))
+                if values.isRegularFile == true, !path.hasPrefix(".maugham/") { found[path] = values.fileSize }
+            }
+            XCTAssertEqual(found.filter { $0.key != "project.maugham.json" }, Dictionary(uniqueKeysWithValues: documents.map { ($0, 0) }))
+        }
+    }
 }

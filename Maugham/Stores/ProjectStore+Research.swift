@@ -114,18 +114,21 @@ extension ProjectStore {
     }
 
     /// `title`, when given, names the item AND its file (`Page 1` →
-    /// `page-1.jpg`); otherwise both come from the source file's name.
+    /// `page-1.jpg`); otherwise both come from the source file's name. A type
+    /// Research has no name for is refused, unless `kindOfOthers` gives one: an
+    /// import keeps the writer's Word files.
     public func addResearchAsset(
         parentId: String?,
         fromURL externalURL: URL,
-        title: String? = nil
+        title: String? = nil,
+        kindOfOthers: ResearchItem.AssetKind? = nil
     ) async throws -> ResearchItem {
         beginStructuralVerb(); defer { endStructuralVerb() }
         guard let documentStore else {
             throw ProjectStoreError.fileSystemError("DocumentStore not available")
         }
         let filename = externalURL.lastPathComponent
-        guard let kind = ResearchKindInference.kind(forFilename: filename) else {
+        guard let kind = ResearchKindInference.kind(forFilename: filename) ?? kindOfOthers else {
             throw ProjectStoreError.fileSystemError(
                 "Unsupported research file type: \(filename)")
         }

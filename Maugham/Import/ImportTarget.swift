@@ -4,7 +4,8 @@ import MaughamCore
 /// An open project, as far as the plan has to know it. A value, so the plan
 /// needs no store.
 struct ImportProject: Sendable, Equatable, Identifiable {
-    /// The caller's own, to find the project again.
+    /// Where it is: `ProjectSessionRegistry.key(for:)` of its folder, by which
+    /// `ImportLanding` borrows the open project again.
     let id: String
     let name: String
     let type: ProjectType

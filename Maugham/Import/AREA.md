@@ -31,6 +31,7 @@ Every file in `Maugham/Import/` appears once.
 - `ImportText.swift` — a written text as words and what else it holds.
 - `ImportPieces.swift` — a project's pieces as values, read from history.
 - `ImportDuplicates.swift` — copies and drafts; the rule is its doc comment.
+- `ImportLanding.swift` — makes the pieces, notes, pictures and originals; the only file here that writes. What fails first and what it costs: its doc comment.
 
 ## Rules
 

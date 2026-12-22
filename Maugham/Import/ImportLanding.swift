@@ -1,0 +1,509 @@
+import AppKit
+import ImageIO
+import MaughamCore
+import os
+
+/// Makes the pieces and notes a plan asks for: the only part of an import that
+/// writes to disk. The sheet and the tests both call `land`.
+///
+/// **What fails costs as little as it can.** Every project is asked before
+/// anything is written anywhere, and one that refuses stops the whole import. A
+/// new project comes first and is made whole or not at all: it can go to the
+/// Trash in one piece, and the rows for other projects do not depend on it. In
+/// an open project each piece stands alone, so a failed one is taken back and
+/// the rest go on.
+@MainActor
+enum ImportLanding {
+
+    struct Report: Equatable {
+        enum Outcome: Equatable {
+            /// The piece's or the note's id. Its text is in the project's history.
+            case made(id: String)
+            case leftOut
+            case failed(String)
+            /// Not come to: the import was refused or cancelled first.
+            case notMade
+        }
+
+        struct Row: Equatable, Identifiable {
+            let id: ImportPlan.Row.ID
+            /// As it was made, where the project had that title already.
+            var title: String
+            var outcome: Outcome
+            /// The project it was made in, as `ImportProject.id`.
+            var project: String?
+            /// What of it could not be brought, in sentences.
+            var problems: [String] = []
+
+            var isMade: Bool { if case .made = outcome { true } else { false } }
+        }
+
+        /// What became of the files themselves, in one project.
+        struct Originals: Equatable {
+            /// The research group they are in.
+            var group: String?
+            /// The research item each is, by its place in `ImportPlan.files`.
+            var filed: [Int: String] = [:]
+            var problems: [String] = []
+        }
+
+        /// The plan's, in its order.
+        var rows: [Row] = []
+        /// Why nothing was written at all.
+        var refusal: String?
+        /// The project that was made, which stands also when the import was
+        /// cancelled after its first piece.
+        var newProject: URL?
+        /// By `ImportProject.id`.
+        var originals: [String: Originals] = [:]
+
+        /// Whether calling `land` again with this has anything to do.
+        var leavesSomething: Bool {
+            originals.values.contains { !$0.problems.isEmpty } || rows.contains { row in
+                switch row.outcome {
+                case .failed, .notMade: return true
+                case .made, .leftOut: return false
+                }
+            }
+        }
+    }
+
+    struct Progress: Equatable {
+        /// Rows gone through, of `total`.
+        let done: Int
+        let total: Int
+        /// The one being made; nil at the end.
+        let title: String?
+    }
+
+    /// What a test puts its own in place of.
+    struct Doors {
+        var admits: @MainActor (ProjectStore) async -> Bool = { await StartAPieceDoor.admits(store: $0) }
+        var trash: @MainActor (URL) async throws -> Void = { _ = try await NSWorkspace.shared.recycle([$0]) }
+    }
+
+    /// Lands `plan`. A new project is made in `folder`.
+    ///
+    /// `earlier` is what the last call answered, for a retry: what it made is
+    /// not made again, a project it left standing is gone on with, and the
+    /// originals go into the group they were in.
+    ///
+    /// Cancelling, or Maugham quitting, stops between two rows, never inside
+    /// one. The caller shows
+    /// `StartAPieceDoor`'s refusal from the report; the door posts it to the
+    /// project's own window too.
+    static func land(
+        _ plan: ImportPlan, newProjectIn folder: URL, sessions: ProjectSessionRegistry, after earlier: Report? = nil,
+        doors: Doors = Doors(), now: Date = Date(), progress: @escaping @MainActor (Progress) -> Void = { _ in }
+    ) async -> Report {
+        let isCancelled = OSAllocatedUnfairLock(initialState: false)
+        let landing = Landing(plan: plan, folder: folder, sessions: sessions, earlier: earlier, doors: doors, now: now,
+                              progress: progress, isCancelled: { isCancelled.withLock { $0 } || sessions.isQuitting() })
+        // Its own task: a store's save that met a cancelled one would stop short.
+        let work = Task { await landing.run() }
+        return await withTaskCancellationHandler { await work.value } onCancel: { isCancelled.withLock { $0 = true } }
+    }
+
+    /// A name typed for a project, as the name of its folder: the one name here
+    /// that is not minted. Empty when nothing of it can be used.
+    nonisolated static func folderName(_ name: String) -> String {
+        var name = String(name.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 })
+        name.unicodeScalars.removeAll { $0.properties.generalCategory == .control }
+        name = name.trimmingCharacters(in: .whitespaces)
+        while name.first == "." || name.first?.isWhitespace == true { name.removeFirst() }
+        while name.utf8.count > 200 { name.removeLast() }
+        return name.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// One import on its way in.
+@MainActor
+private final class Landing {
+    typealias Report = ImportLanding.Report
+    typealias Row = ImportPlan.Row
+
+    let plan: ImportPlan
+    let folder: URL
+    let sessions: ProjectSessionRegistry
+    let doors: ImportLanding.Doors
+    let now: Date
+    let progress: @MainActor (ImportLanding.Progress) -> Void
+    let isCancelled: @MainActor () -> Bool
+    private var report: Report
+    private var going: [Row] = []
+    private var gone = 0
+
+    init(plan: ImportPlan, folder: URL, sessions: ProjectSessionRegistry, earlier: Report?, doors: ImportLanding.Doors, now: Date,
+         progress: @escaping @MainActor (ImportLanding.Progress) -> Void, isCancelled: @escaping @MainActor () -> Bool) {
+        self.plan = plan
+        self.folder = folder
+        self.sessions = sessions
+        self.doors = doors
+        self.now = now
+        self.progress = progress
+        self.isCancelled = isCancelled
+        report = Report()
+        report.newProject = earlier?.newProject
+        report.originals = earlier?.originals ?? [:]
+        report.rows = plan.rows.map { row in
+            if let made = earlier?.rows.first(where: { $0.id == row.id && $0.isMade }) { return made }
+            return Report.Row(id: row.id, title: row.title, outcome: row.destination == .leaveOut ? .leftOut : .notMade)
+        }
+        let waiting = Set(report.rows.filter { $0.outcome == .notMade }.map(\.id))
+        going = plan.rows.filter { waiting.contains($0.id) }
+    }
+
+    /// The project a row goes into, as `ImportProject.id`; nil for one to be made.
+    private func project(of row: Row) -> String? {
+        (row.project ?? plan.target)?.id ?? report.newProject.map { ProjectSessionRegistry.key(for: $0) }
+    }
+
+    // MARK: - The whole
+
+    func run() async -> Report {
+        let unkept = report.originals.filter { !$0.value.problems.isEmpty }.keys.sorted()
+        if going.isEmpty, unkept.isEmpty { return report }
+        if let blocker = plan.blocker { return refused(blocker.message) }
+        let forNew = going.filter { project(of: $0) == nil }
+        if !forNew.isEmpty, ImportLanding.folderName(plan.name).isEmpty { return refused(ImportPlan.Blocker.needsAName.message) }
+
+        var projects: [String] = []
+        for case let id? in going.map({ project(of: $0) }) + unkept where !projects.contains(id) { projects.append(id) }
+        var leases: [(project: String, lease: ProjectSessionRegistry.Lease)] = []
+        var refusal: String?
+        for id in projects where refusal == nil {
+            do {
+                let lease = try await borrow(URL(fileURLWithPath: id, isDirectory: true))
+                leases.append((id, lease))
+                refusal = await self.refusal(of: lease.session, for: going.filter { project(of: $0) == id })
+            } catch ProjectSessionRegistry.AcquireError.quitting {
+                refusal = "Nothing was imported, because Maugham is quitting."
+            } catch {
+                refusal = "“\(URL(fileURLWithPath: id).lastPathComponent)” could not be opened. \(Self.reason(error))"
+            }
+        }
+        if let refusal {
+            for each in leases { await sessions.release(each.lease) }
+            return refused(refusal)
+        }
+
+        if !forNew.isEmpty, !isCancelled() { await makeProject(for: forNew) }
+        for (id, lease) in leases {
+            for row in going where project(of: row) == id && !isCancelled() {
+                _ = await land(row, in: lease.session, as: nil)
+            }
+            await keepOriginals(in: lease.session)
+            await sessions.release(lease)
+        }
+        progress(.init(done: gone, total: going.count, title: nil))
+        return report
+    }
+
+    private func refused(_ reason: String) -> Report {
+        report.refusal = reason
+        return report
+    }
+
+    private func borrow(_ url: URL) async throws -> ProjectSessionRegistry.Lease {
+        try await sessions.acquire(url, as: .reader) { try await ProjectSession.open(url: url) }
+    }
+
+    /// Why `rows` may not go into an open project; asked before anything is written.
+    private func refusal(of session: ProjectSession, for rows: [Row]) async -> String? {
+        let store = session.projectStore
+        if rows.contains(where: { $0.destination == .manuscript }), await !doors.admits(store) {
+            return "Nothing was imported into “\(store.manifest.title)”. \(StartAPieceDoor.refusal)"
+        }
+        if rows.contains(where: { $0.destination == .research }),
+           let refusal = await session.documentStore.settledResearchTextRefusal(forANewNoteIn: ResearchScope.shared, in: store) {
+            return refusal.lockLine
+        }
+        return nil
+    }
+
+    private func set(_ row: Row, _ change: (inout Report.Row) -> Void) {
+        if let i = report.rows.firstIndex(where: { $0.id == row.id }) { change(&report.rows[i]) }
+    }
+
+    // MARK: - A new project
+
+    private func makeProject(for rows: [Row]) async {
+        let pieces = rows.filter { $0.destination == .manuscript }
+        let first = plan.kind.startsWithADocument ? pieces.first : nil
+        let url: URL
+        do {
+            var document: ProjectFactory.FirstDocument?
+            if let first { document = .init(title: first.title, bytes: Data(await written(first).text.utf8)) }
+            url = try await plan.kind.create(
+                named: ImportLanding.folderName(plan.name), in: folder,
+                shape: pieces.count > 1 ? .sections : .singleDocument, first: document)
+        } catch {
+            // The factory leaves nothing of a project it could not make, and
+            // what was there before it is not this import's to move.
+            return fail(rows, "The new project could not be made. \(Self.reason(error))")
+        }
+
+        var lease: ProjectSessionRegistry.Lease?
+        var failure: String?
+        do {
+            let session = try await borrow(url)
+            lease = session
+            // Its first piece is in the file already, so it is opened first.
+            for row in (first.map { [$0] } ?? []) + rows.filter({ $0.id != first?.id }) where failure == nil && !isCancelled() {
+                let made = row.id == first?.id ? ProjectStore.collectDocuments(in: session.session.projectStore.manifest.structure).first : nil
+                if let reason = await land(row, in: session.session, as: made) { failure = "“\(row.title)”: \(reason)" }
+            }
+            if failure == nil { await keepOriginals(in: session.session) }
+        } catch {
+            failure = Self.reason(error)
+        }
+        if let lease { await sessions.release(lease) }
+        guard let failure else {
+            report.newProject = url
+            return
+        }
+
+        report.originals[ProjectSessionRegistry.key(for: url)] = nil
+        var said = "The new project was not made, because one part of it failed. \(failure)"
+        do {
+            try await doors.trash(url)
+            said += " What there was of the project is in the Trash."
+        } catch {
+            said += " What there is of the project could not be put in the Trash, and is at \(url.path)."
+        }
+        fail(rows, said)
+    }
+
+    private func fail(_ rows: [Row], _ reason: String) {
+        for row in rows {
+            set(row) { $0 = .init(id: row.id, title: row.title, outcome: .failed(reason)) }
+        }
+        gone = rows.count
+    }
+
+    /// As a whole sentence: the system's own words often have no full stop.
+    private static func reason(_ error: Error) -> String {
+        let said: String
+        switch error {
+        case ProjectFactoryError.projectAlreadyExists(let url): said = "There is a folder called “\(url.lastPathComponent)” there already"
+        case ProjectFactoryError.ioError(let why): said = why
+        default: said = error.localizedDescription
+        }
+        return said.hasSuffix(".") ? said : said + "."
+    }
+
+    // MARK: - One row
+
+    /// Makes a row's piece or note, and answers why it could not be. `made` is
+    /// the piece a new project was made with.
+    private func land(_ row: Row, in session: ProjectSession, as made: StructureItem?) async -> String? {
+        progress(.init(done: gone, total: going.count, title: row.title))
+        await Task.yield()
+        defer { gone += 1 }
+        do {
+            let (id, title, problems) = row.destination == .manuscript
+                ? try await piece(row, in: session, as: made) : try await note(row, in: session)
+            set(row) {
+                $0.title = title
+                $0.outcome = .made(id: id)
+                $0.project = ProjectSessionRegistry.key(for: session.url)
+                $0.problems = problems
+            }
+            return nil
+        } catch {
+            let reason = Self.reason(error)
+            set(row) { $0.outcome = .failed(reason) }
+            return reason
+        }
+    }
+
+    private typealias Made = (id: String, title: String, problems: [String])
+
+    /// Off the main actor: a long text takes a while to write.
+    private func written(_ row: Row, _ paths: [String: String] = [:]) async -> WrittenText {
+        await Task.detached { [plan] in plan.written(row.id) { paths[$0] } }.value
+    }
+
+    private func piece(_ row: Row, in session: ProjectSession, as made: StructureItem?) async throws -> Made {
+        let store = session.projectStore
+        var written = await written(row)
+        var problems: [String] = []
+        let images = images(of: row)
+        let landing = NewPieceLanding(text: { item in
+            guard !images.isEmpty else { return written.text }
+            let paths = await self.save(images, &problems) { url, _ in
+                try await FigureIngest.importImage(url, documentId: item.id, documentPath: item.path ?? "", taken: [], store: store)
+            }
+            written = await self.written(row, paths)
+            return written.text
+        }, whileOpen: { _ in
+            // The one place a piece's comments and changes can be added: its
+            // `written`, and its document open with every paragraph in it.
+        })
+
+        let figures = Set((store.manifest.figures ?? []).map(\.id))
+        do {
+            let item: StructureItem
+            if let made {
+                try await store.openNewPiece(made, holding: written.text, landing)
+                item = made
+            } else {
+                item = try await store.addPieceHolding(
+                    written.text, title: row.title, format: row.form == .script ? .fountain : .markdown, linkedTo: nil, landing: landing)
+            }
+            return (item.id, item.title, problems)
+        } catch {
+            // Its pictures go with it. Those of a piece that is still there stay.
+            let pieces = Set(TreeWalk.collectIds(in: store.manifest.structure))
+            for figure in store.manifest.figures ?? [] where !figures.contains(figure.id) && !pieces.contains(figure.piece ?? "") {
+                _ = try? await store.removeFigure(id: figure.id)
+            }
+            throw error
+        }
+    }
+
+    private func note(_ row: Row, in session: ProjectSession) async throws -> Made {
+        let store = session.projectStore
+        let before = Set(TreeWalk.collectIds(in: store.manifest.research))
+        let created: ResearchItem
+        do { created = try await store.createResearchNote(scope: .shared, title: row.title) } catch {
+            // In Research already where only the manifest could not be saved.
+            guard let row = store.manifest.research.first(where: { !before.contains($0.id) && $0.title.hasPrefix(row.title) })
+            else { throw error }
+            throw await store.takeBackUnsavedNewNote(row, refusal: error)
+        }
+        var problems: [String] = []
+        var saved: [URL] = []
+        let path = created.path ?? ""
+        let folder = store.url.appendingPathComponent((path as NSString).deletingLastPathComponent) // local-path: the folder the store just made the note in
+        let paths = await save(images(of: row), &problems) { url, data in
+            let line = try ImagePasteHandler.saveAndReferenceData(data, ext: url.pathExtension, forNoteAt: path, in: store.url)
+            let name = String(line.dropFirst("![](".count).dropLast())
+            saved.append(folder.appendingPathComponent(name)) // local-path: minted by ImagePasteHandler a line above
+            return name
+        }
+        // The one place a note's text can be added to before it is saved.
+        let text = await written(row, paths).text
+        let outcome = await session.documentStore.saveResearchNote(itemId: created.id, text: text, by: .writer, mustLand: true, from: store)
+        guard case .saved = outcome else {
+            for url in saved { try? FileManager.default.removeItem(at: url) } // the copies this call made
+            if let well = saved.first?.deletingLastPathComponent(), (try? FileManager.default.contentsOfDirectory(atPath: well.path))?.isEmpty == true {
+                try? FileManager.default.removeItem(at: well)
+            }
+            throw await store.takeBackUnsavedNewNote(created, refusal: ProjectStoreError.researchTextNotSaved(title: created.title))
+        }
+        return (created.id, created.title, problems)
+    }
+
+    // MARK: - Pictures
+
+    /// The pictures in a row's text, each once.
+    private func images(of row: Row) -> [ImportedImage] {
+        guard row.form == .prose else { return [] }
+        let document = plan.files[row.file].document
+        var seen: Set<String> = []
+        return document.paragraphs[row.paragraphs].compactMap { paragraph in
+            guard case .image(let id) = paragraph.role, seen.insert(id).inserted else { return nil }
+            return document.images.first { $0.id == id }
+        }
+    }
+
+    /// Hands each picture that can be shown to `keep`, as a file with a name of
+    /// its own and as its bytes, and answers the paths by the picture's id. One
+    /// that fails is told, and is left out of the text.
+    private func save(
+        _ images: [ImportedImage], _ problems: inout [String], _ keep: (URL, Data) async throws -> String
+    ) async -> [String: String] {
+        var paths: [String: String] = [:]
+        for (n, image) in images.enumerated() {
+            do {
+                let url = try await Task.detached { try ImportImage.file(image, number: n + 1) }.value
+                defer { FigureIngest.removeTemporary(url) }
+                paths[image.id] = try await keep(url, image.data)
+            } catch {
+                problems.append("Picture \(n + 1) was left out. \(Self.reason(error))")
+            }
+            await Task.yield()
+        }
+        return paths
+    }
+
+    // MARK: - The files themselves
+
+    /// Files the originals of what this import has made in a project, in one
+    /// group, and links each piece to its own. What fails is told and undoes
+    /// nothing; what an earlier call filed is not filed again.
+    private func keepOriginals(in session: ProjectSession) async {
+        let store = session.projectStore, project = ProjectSessionRegistry.key(for: session.url)
+        guard plan.keepsOriginals else { return }
+        var pieces: [Int: [String]] = [:]
+        for (row, said) in zip(plan.rows, report.rows) where said.project == project {
+            if case .made(let id) = said.outcome { pieces[row.file, default: []].append(id) }
+        }
+        guard !pieces.isEmpty else { return }
+        var kept = report.originals[project] ?? .init()
+        kept.problems = []
+        for file in pieces.keys.sorted() {
+            let source = plan.files[file].source
+            do {
+                if kept.filed[file] == nil {
+                    if kept.group == nil || TreeWalk.find(id: kept.group ?? "", in: store.manifest.research) == nil {
+                        let title = "Imported files, \(now.formatted(date: .long, time: .omitted))"
+                        kept.group = try await store.addResearchGroup(parentId: nil, title: title, role: nil).id
+                    }
+                    let copy = try await Task.detached { try ImportImage.temporary(source.data, "original", ImportSource.pathExtension(source.name)) }.value
+                    defer { FigureIngest.removeTemporary(copy) }
+                    kept.filed[file] = try await store.addResearchAsset(
+                        parentId: kept.group, fromURL: copy, title: ImportTitle.tidied(source.name), kindOfOthers: .document).id
+                }
+                guard let item = kept.filed[file], TreeWalk.find(id: item, in: store.manifest.research) != nil else { continue }
+                for id in pieces[file] ?? [] where TreeWalk.find(id: id, in: store.manifest.structure) != nil {
+                    try await store.linkResearch(researchId: item, toDocumentId: id)
+                }
+            } catch {
+                kept.problems.append("The original of “\(source.name)” was not kept in Research. \(Self.reason(error))")
+            }
+            await Task.yield()
+        }
+        report.originals[project] = kept
+    }
+}
+
+/// A picture from a file, on its way to being one of the project's.
+private enum ImportImage {
+    /// In pixels: more than any camera makes, and as much as can be gone through
+    /// without gigabytes of memory.
+    static let largest = 200_000_000
+
+    enum Refusal: LocalizedError {
+        case unreadable, tooLarge(Int, Int)
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: return "It is damaged, or no picture."
+            case .tooLarge(let width, let height): return "It is too large, at \(width) by \(height) pixels."
+            }
+        }
+    }
+
+    /// Checked by reading it through once, and written under a name of our own.
+    static func file(_ image: ImportedImage, number: Int) throws -> URL {
+        guard let source = CGImageSourceCreateWithData(image.data as CFData, nil), CGImageSourceGetCount(source) > 0,
+              let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else { throw Refusal.unreadable }
+        guard width <= largest / height else { throw Refusal.tooLarge(width, height) }
+        let small: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 32]
+        guard CGImageSourceCreateThumbnailAtIndex(source, 0, small as CFDictionary) != nil else { throw Refusal.unreadable }
+        return try temporary(image.data, "image-\(number)", image.fileExtension)
+    }
+
+    static func temporary(_ data: Data, _ name: String, _ ext: String) throws -> URL {
+        let ext = ext.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let url = try FigureIngest.makeTemporaryFolder().appendingPathComponent(name).appendingPathExtension(ext) // local-path: both parts are ours
+        do { try data.write(to: url) } catch {
+            FigureIngest.removeTemporary(url)
+            throw error
+        }
+        return url
+    }
+}

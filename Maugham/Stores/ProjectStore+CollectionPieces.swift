@@ -128,10 +128,10 @@ extension ProjectStore {
     /// Add a loose piece to a Collection. Creates `pieces/<NN>-<slug>/`
     /// containing `<slug>.<format.fileExtension>` (the main doc) plus an empty
     /// `research/` subfolder. Returns the manifest StructureItem for the new piece.
-    /// `bytes` and `linkedResearchIds` as `addStructureItem`'s.
+    /// `bytes`, `linkedResearchIds` and `id` as `addStructureItem`'s.
     public func addLoosePiece(
         title: String, format: DocumentFormat,
-        holding bytes: Data = Data(), linkedResearchIds: [String]? = nil
+        holding bytes: Data = Data(), linkedResearchIds: [String]? = nil, id: String? = nil
     ) async throws -> StructureItem {
         guard manifest.type.holdsPieces else {
             throw ProjectStoreError.fileSystemError(
@@ -172,14 +172,20 @@ extension ProjectStore {
         let researchURL = folderURL.appendingPathComponent("research")
         let docURL = folderURL.appendingPathComponent(docName)
 
-        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: researchURL, withIntermediateDirectories: true)
-        try bytes.write(to: docURL, options: .withoutOverwriting)  // a link already there (even a dangling one) refuses rather than being followed
+        let isVacant = !Self.isAnythingAt(folderURL)
+        do {
+            try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: researchURL, withIntermediateDirectories: true)
+            try bytes.write(to: docURL, options: .withoutOverwriting)  // a link already there (even a dangling one) refuses rather than being followed
+        } catch {
+            // A full disk can leave the first part of a file no row will name.
+            if isVacant { try? FileManager.default.removeItem(at: folderURL) } // raw-delete: the folder this call made a moment ago, never listed
+            throw error
+        }
 
         let relativePath = "pieces/\(folderName)/\(docName)"
-        let id = Self.newId(prefix: "doc")
         let item = StructureItem(
-            id: id,
+            id: id ?? Self.newId(prefix: "doc"),
             title: resolvedTitle,
             type: .document,
             path: relativePath,

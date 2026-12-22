@@ -150,6 +150,25 @@ struct TextPlacer {
         }
     }
 
+    /// All that was written, without the white space it opens or ends with: a
+    /// document keeps none (`MarkdownDisplayFilter`). Only a text passed through
+    /// has any, and nothing is placed in one but `starts`.
+    func finished() -> WrittenText {
+        var out = out
+        guard let first = out.paragraphs.first else { return out }
+        let edges = CharacterSet.whitespacesAndNewlines
+        let opening = String(first.unicodeScalars.drop(while: edges.contains))
+        let gone = first.utf16.count - opening.utf16.count
+        if gone > 0 {
+            out.paragraphs[0] = opening
+            out.starts = out.starts.map { .init(offset: max($0.offset - gone, 0), paragraph: $0.paragraph) }
+        }
+        var last = out.paragraphs[out.paragraphs.count - 1].unicodeScalars
+        while let scalar = last.last, edges.contains(scalar) { last.removeLast() }
+        out.paragraphs[out.paragraphs.count - 1] = String(last)
+        return out
+    }
+
     /// Writes what `make` gives for the original, then says where each of
     /// `runs`' comments fell, and what each change would do to it, by
     /// writing it again with that change accepted.

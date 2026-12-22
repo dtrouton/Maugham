@@ -1390,7 +1390,7 @@ final class TripwireGrepTests: XCTestCase {
             excludeLine: { self.createResearchNoteNonCall($0) })
         XCTAssertEqual(
             Set(callers.compactMap { $0.split(separator: ":").first.map(String.init) }),
-            ["BinderPieceFold.swift", "InboxStore.swift", "LetterKeep.swift",
+            ["BinderPieceFold.swift", "ImportLanding.swift", "InboxStore.swift", "LetterKeep.swift",
              "PromotionPerformer.swift"],
             "a new caller of createResearchNote chooses a scope and owes a body "
             + "write \u{2014} add it here deliberately. Callers:\n"
@@ -6708,6 +6708,8 @@ final class TripwireGrepTests: XCTestCase {
     ///   document they do not belong to, and the well's name is derived from
     ///   `Statement.path` exactly as the canvas's is from
     ///   `CanvasStore.scrapsRelativePath`.
+    /// - `ImportLanding.swift` (import plan 1 Task 7) — the pictures of a file
+    ///   imported as a research note, in that note's own well.
     ///
     /// 1C-d's drop, browser-bitmap and inbox routes are all *callers* of the
     /// canvas pair; none of them is an entry here.
@@ -6716,6 +6718,7 @@ final class TripwireGrepTests: XCTestCase {
         "ResearchNoteEditor.swift",
         "ProjectStore+CanvasAssets.swift",
         "ProjectStore+StatementAssets.swift",
+        "ImportLanding.swift",
     ]
 
     /// Which production files call the shared saver, comments excluded.
@@ -14098,14 +14101,19 @@ final class TripwireGrepTests: XCTestCase {
     /// manuscript as the AUTHOR's** (its first bytes, minted by `Document.load`
     /// as `.author`), so it is not on `manuscriptWriterCallSites` and asks no
     /// text posture. The constitution's rule is that Claude never authors
-    /// manuscript text: this door exists only for words the writer confirmed
-    /// against their photograph (handwritten pages plan 3, D7), and its one
-    /// production caller is `NotebookPlacing.placeAsNewPiece`, after
-    /// `StartAPieceDoor.admits`, with `NotebookReview.compose`'s checked pages.
-    /// A second caller (an MCP tool, a paste, an import) would write words
-    /// the writer never confirmed as theirs: it is a decision, made here with
-    /// its reason, never a drive-by (planted offender below).
-    static let addPieceHoldingCallers: [String: Int] = ["NotebookPlacing.swift": 1]
+    /// manuscript text: this door exists only for the writer's own words. Its
+    /// callers are named here, each after `StartAPieceDoor.admits`:
+    /// - `NotebookPlacing.placeAsNewPiece` (handwritten pages plan 3, D7), with
+    ///   `NotebookReview.compose`'s pages, which the writer checked against
+    ///   their photographs.
+    /// - `ImportLanding` (import plan 1, D1): the words come from the writer's
+    ///   own file by a mechanical conversion, and the writer chose that piece
+    ///   in the import sheet. No MCP tool has a route to it.
+    ///
+    /// Another caller (an MCP tool, a paste) would write words the writer never
+    /// confirmed as theirs: it is a decision, made here with its reason, never
+    /// a drive-by (planted offender below).
+    static let addPieceHoldingCallers: [String: Int] = ["NotebookPlacing.swift": 1, "ImportLanding.swift": 1]
 
     /// Calls of `addPieceHolding(` per file, its declaration and comments not counted.
     static func addPieceHoldingCalls(in files: [(name: String, text: String)]) -> [String: Int] {
@@ -14122,7 +14130,7 @@ final class TripwireGrepTests: XCTestCase {
     /// Disable experiment: a second production call (an `addPieceHolding(`
     /// call added to `NotebookPagesBeside`) fails it: `("["NotebookPagesBeside.swift":
     /// 1, "NotebookPlacing.swift": 1]") is not equal to ("["NotebookPlacing.swift": 1]")`.
-    func test_aNewPieceHoldingGivenWordsHasOneNamedCaller() throws {
+    func test_aNewPieceHoldingGivenWordsHasNamedCallers() throws {
         var files: [(name: String, text: String)] = []
         for root in SourceTree.productionRoots {
             for path in try SourceTree.swiftFiles(under: root) {
@@ -14132,7 +14140,7 @@ final class TripwireGrepTests: XCTestCase {
         XCTAssertGreaterThan(files.count, 100, "the walk found almost nothing: vacuous")
         XCTAssertEqual(Self.addPieceHoldingCalls(in: files), Self.addPieceHoldingCallers,
             "`addPieceHolding` writes the words it is handed into the manuscript as the author's. "
-            + "Its one caller places pages the writer confirmed; a new caller must be words the "
+            + "Its callers place pages and pieces the writer confirmed; a new caller must be words the "
             + "writer confirmed too, named here with why (the constitution: Claude never authors "
             + "manuscript text).")
     }
@@ -14188,6 +14196,8 @@ final class TripwireGrepTests: XCTestCase {
     /// - `ScribeIngest` — a page's read landing in its notebook's
     ///   `Transcription` note (handwritten pages plan 2), before the note is
     ///   made or written: a refusal ends the run before a session is spent.
+    /// - `Landing` (`ImportLanding.swift`) — an import's notes, once for a
+    ///   project, before anything is written in any.
     /// - `ProjectStore` (one more, review wave F4) — a page renamed inside a
     ///   notebook carries its marker line only where this Mac may change the
     ///   note (`carryTranscriptionMarker`).
@@ -14199,7 +14209,7 @@ final class TripwireGrepTests: XCTestCase {
         "type:ProjectStore": 8, "type:AddNoteTool": 1,
         "type:InspectorResearchPanel": 1, "type:InboxStore": 2, "type:LetterKeep": 1,
         "type:BinderTreeVerbs": 1, "type:MoveResearchItemTool": 1,
-        "type:BinderPieceFold": 1, "type:ScribeIngest": 1,
+        "type:BinderPieceFold": 1, "type:ScribeIngest": 1, "type:Landing": 1,
     ]
 
     /// The production uses of `.editResearch`: its probe arm in Core's
@@ -16528,8 +16538,10 @@ extension TripwireGrepTests {
     ///   × 1 (a research note's or palette card's save, debounced or not —
     ///   every card writer reaches it since cards keep versions, 2026-11-11);
     ///   `type:DocumentStore` × 1 (`scheduleFileSave`'s debounce: a
-    ///   manuscript's clean render for `PartialRestorePicker`). None writes a
-    ///   CSV; a new one must say what it writes.
+    ///   manuscript's clean render for `PartialRestorePicker`);
+    ///   `type:ProjectStore` × 1 (`openNewPiece`: an import's new manuscript
+    ///   piece before its first opening, now that its figures have paths).
+    ///   None writes a CSV; a new one must say what it writes.
     /// - `TableCSV.renderResearch(` — the one renderer of a Research CSV's
     ///   text: `type:ResearchTableHost` × 1 (the door); `type:ProjectStore`
     ///   × 3 (a NEW file: Send to Research's working copy and New Table; and a
@@ -16547,6 +16559,7 @@ extension TripwireGrepTests {
             "type:ResearchTableHost": 1,
             "type:ResearchNoteDoor": 1,
             "type:DocumentStore": 1,
+            "type:ProjectStore": 1,
         ],
         "TableCSV.renderResearch(": ["type:ResearchTableHost": 1, "type:ProjectStore": 3],
     ]
@@ -16610,9 +16623,11 @@ extension TripwireGrepTests {
     /// the palette funnel, the rename's link sweep, Replace, a promotion —
     /// reaches the file through the note door, so these two are the whole
     /// list; their no-`DocumentStore` fallbacks are raw writes (below).
-    /// `researchFileSaveExempt` names the one caller that writes no Research
+    /// `researchFileSaveExempt` names the callers that write no Research
     /// file: `DocumentStore.open(url:)` (`scheduleFileSave`'s debounce, a
-    /// manuscript's clean render for `PartialRestorePicker`). The question is
+    /// manuscript's clean render for `PartialRestorePicker`), and
+    /// `ProjectStore.openNewPiece` (a new manuscript piece's file, before its
+    /// first opening reads it into the op log). The question is
     /// looked for in the body with its comments stripped.
     ///
     /// **Blind spots**: a raw `write(to:` (a no-`DocumentStore` fallback, or
@@ -16627,7 +16642,8 @@ extension TripwireGrepTests {
         "ResearchTableHost.swift:write(_:by:restoring:source:secondRead:)": "ResearchTextRole.tablePath(",
         "ResearchNoteDoor.swift:write(_:text:by:restoring:source:expecting:notesOnly:owner:in:secondRead:)": "noteLookup(",
     ]
-    static let researchFileSaveExempt: Set<String> = ["DocumentStore.swift:open(url:)"]
+    static let researchFileSaveExempt: Set<String> = ["DocumentStore.swift:open(url:)",
+                                                      "ProjectStore+Structure.swift:openNewPiece(_:holding:_:)"]
 
     /// Each `.performFileSave(` call outside a comment, keyed
     /// `<file>:<func name>(<labels>)`, with that function's brace-matched
@@ -16826,6 +16842,8 @@ extension TripwireGrepTests {
     /// - `type:ScribeIngest` — a notebook page's read, as the assistant's:
     ///   the `Transcription` note's body when the first page makes it, and
     ///   one page's section replaced in it after (handwritten pages plan 2).
+    /// - `type:Landing` (`ImportLanding.swift`) — an imported file's text, as
+    ///   the writer's, into the note just made for it.
     /// A new caller is a new writer of note text: name it here. The census
     /// sees the `.saveResearchNote(` spelling only. The known escape is the
     /// restore (`restoreResearchNote`), which is a bare call from inside a
@@ -16845,6 +16863,7 @@ extension TripwireGrepTests {
         "type:PromotionPerformer": 1,
         "type:UpdateNoteTool": 1,
         "type:ScribeIngest": 2,
+        "type:Landing": 1,
     ]
     static let researchTypedSaveCallers: [String: Int] = ["type:ProjectStore": 1]
 
@@ -17123,6 +17142,7 @@ extension TripwireGrepTests {
         "ProjectStore+CollectionPieces.swift": 4,  // a new piece's empty manuscript file, its link files, the manifest
         "ProjectStore+FigureResearch.swift": 4,    // a figure's held bytes (×2), a figure table's CSV and its sidecar
         "ProjectStore+Research.swift": 2,          // a staged table's bytes, a table's sidecar
+        "ImportLanding.swift": 1,                  // a picture's or an original's temporary file, outside the project
         "ProjectStore.swift": 3,                   // the manifest and its shadow (the no-door writer's own line is the marked one)
         "ProjectStore+StatementAdoption.swift": 1, // an adopted statement's file
         "ProjectStore+Structure.swift": 2,         // a new manuscript file's empty create, a staged manuscript's bytes

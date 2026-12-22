@@ -42,17 +42,26 @@ enum NewProjectChoice: Hashable {
         }
     }
 
+    /// Whether it starts with a document, which `create`'s `first` then is. A
+    /// Collection starts with none.
+    var startsWithADocument: Bool {
+        switch self {
+        case .kind(let type): return !type.holdsPieces
+        case .report: return true
+        }
+    }
+
     /// Creates the project this choice names. `shape` is read for a Report
-    /// only.
+    /// only, and `first` where it `startsWithADocument`.
     func create(named name: String, in parent: URL,
-                shape: ProjectFactory.ReportShape) async throws -> URL {
+                shape: ProjectFactory.ReportShape, first: ProjectFactory.FirstDocument? = nil) async throws -> URL {
         switch self {
         case .kind(.shortStory):
-            return try await ProjectFactory.createShortStoryProject(named: name, in: parent)
+            return try await ProjectFactory.createShortStoryProject(named: name, in: parent, first: first)
         case .kind(.novel):
-            return try await ProjectFactory.createNovelProject(named: name, in: parent)
+            return try await ProjectFactory.createNovelProject(named: name, in: parent, first: first)
         case .kind(.screenplay):
-            return try await ProjectFactory.createScreenplayProject(named: name, in: parent)
+            return try await ProjectFactory.createScreenplayProject(named: name, in: parent, first: first)
         case .kind(.collection):
             return try await ProjectFactory.createCollectionProject(named: name, in: parent)
         case .kind(.unknown):
@@ -61,7 +70,7 @@ enum NewProjectChoice: Hashable {
             // Defensive: refuse rather than fabricate a project.
             throw ProjectFactoryError.ioError("Unsupported project type.")
         case .report:
-            return try await ProjectFactory.createReportProject(named: name, in: parent, shape: shape)
+            return try await ProjectFactory.createReportProject(named: name, in: parent, shape: shape, first: first)
         }
     }
 }

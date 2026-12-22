@@ -15,6 +15,14 @@ public enum ProjectFactoryError: Error, Equatable {
 public enum ProjectFactory {
     private static let manifestFilename = ProjectManifest.fileName
 
+    /// What a new project's first document is called and holds, in place of the
+    /// empty one it starts with: an import's first piece. The bytes are read
+    /// into its history when it is first opened, as any new piece's are.
+    public struct FirstDocument: Sendable {
+        let title: String
+        let bytes: Data
+    }
+
     /// The two shapes a Report takes (R-4-6).
     public enum ReportShape: Hashable, CaseIterable {
         /// One document at the root, `report.md`: the short-story shape.
@@ -29,13 +37,14 @@ public enum ProjectFactory {
     public static func createReportProject(
         named rawName: String,
         in parent: URL,
-        shape: ReportShape
+        shape: ReportShape,
+        first: FirstDocument? = nil
     ) async throws -> URL {
         switch shape {
         case .singleDocument:
-            return try await createShortStoryProject(named: rawName, in: parent, profile: .report)
+            return try await createShortStoryProject(named: rawName, in: parent, profile: .report, first: first)
         case .sections:
-            return try await createNovelProject(named: rawName, in: parent, profile: .report)
+            return try await createNovelProject(named: rawName, in: parent, profile: .report, first: first)
         }
     }
 
@@ -71,7 +80,8 @@ public enum ProjectFactory {
     public static func createShortStoryProject(
         named rawName: String,
         in parent: URL,
-        profile: ProjectProfile? = nil
+        profile: ProjectProfile? = nil,
+        first: FirstDocument? = nil
     ) async throws -> URL {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw ProjectFactoryError.invalidName }
@@ -94,7 +104,7 @@ public enum ProjectFactory {
 
             let storyPath = rootBasename(for: profile) + "." + DocumentFormat.markdown.fileExtension
             let storyURL = projectURL.appendingPathComponent(storyPath) // local-path: minted here for the new project
-            try Data().write(to: storyURL)
+            try (first?.bytes ?? Data()).write(to: storyURL)
 
             let now = Date()
             let manifest = ProjectManifest(
@@ -106,7 +116,7 @@ public enum ProjectFactory {
                 structure: [
                     StructureItem(
                         id: "manuscript",
-                        title: name,
+                        title: first?.title ?? name,
                         type: .document,
                         path: storyPath,
                         // The book's first piece is started on this Mac like
@@ -139,7 +149,8 @@ public enum ProjectFactory {
     public static func createNovelProject(
         named rawName: String,
         in parent: URL,
-        profile: ProjectProfile? = nil
+        profile: ProjectProfile? = nil,
+        first: FirstDocument? = nil
     ) async throws -> URL {
         let firstTitle: String
         switch profile {
@@ -150,7 +161,7 @@ public enum ProjectFactory {
             named: rawName,
             in: parent,
             type: .novel,
-            initialDocumentTitle: firstTitle,
+            initialDocument: first ?? FirstDocument(title: firstTitle, bytes: Data()),
             profile: profile,
             startedBy: await thisMacAsAStarter())
     }
@@ -161,13 +172,14 @@ public enum ProjectFactory {
     public static func createScreenplayProject(
         named rawName: String,
         in parent: URL,
-        profile: ProjectProfile? = nil
+        profile: ProjectProfile? = nil,
+        first: FirstDocument? = nil
     ) async throws -> URL {
         try await createSingleDocumentProject(
             named: rawName,
             in: parent,
             type: .screenplay,
-            initialDocumentTitle: "Scene 1",
+            initialDocument: first ?? FirstDocument(title: "Scene 1", bytes: Data()),
             profile: profile,
             startedBy: await thisMacAsAStarter())
     }
@@ -236,7 +248,7 @@ public enum ProjectFactory {
         named rawName: String,
         in parent: URL,
         type: ProjectType,
-        initialDocumentTitle: String,
+        initialDocument: FirstDocument,
         profile: ProjectProfile?,
         startedBy starter: String
     ) async throws -> URL {
@@ -261,11 +273,11 @@ public enum ProjectFactory {
                                    withIntermediateDirectories: true)
 
             let filename = FileNaming.nextDocumentFilename(
-                title: initialDocumentTitle,
+                title: initialDocument.title,
                 extension: type.primaryFormat.fileExtension,
                 siblingFilenames: [])
             let docURL = projectURL.appendingPathComponent("manuscript/\(filename)") // local-path: FileNaming mints it for the new project
-            try Data().write(to: docURL)
+            try initialDocument.bytes.write(to: docURL)
 
             let now = Date()
             // **No seeded `status`** (M3 P1 Task 4). The free-string field was
@@ -281,7 +293,7 @@ public enum ProjectFactory {
             // (P3c plan 2, Option A).
             let item = StructureItem(
                 id: ProjectStore.newId(prefix: "doc"),
-                title: initialDocumentTitle,
+                title: initialDocument.title,
                 type: .document,
                 path: "manuscript/\(filename)",
                 startedBy: starter)
