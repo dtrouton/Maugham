@@ -269,6 +269,8 @@ struct ImportLoss: Sendable, Equatable {
         case changes
         /// Characters of a picture font with no counterpart in ordinary text.
         case symbols
+        /// A Final Draft file whose script is whole and whose end is gone.
+        case damagedEnd
         /// Whole parts kept in another format, or in another file.
         case embedded
         // Found by `MarkdownWriter`.
@@ -335,7 +337,7 @@ struct ImportLoss: Sendable, Equatable {
 
     var weight: Weight {
         switch kind {
-        case .cutOff, .unchecked, .missing: return .words
+        case .cutOff, .damagedEnd, .unchecked, .missing: return .words
         // The writer was done with them.
         case .resolvedComments: return .shown
         case .textBoxes, .drawings, .headersAndFooters, .tables, .hiddenText, .comments, .changes, .symbols, .embedded,
@@ -363,6 +365,7 @@ struct ImportLoss: Sendable, Equatable {
         case .resolvedComments: return counted("comment", "comments") + " marked as resolved left out\(lost)."
         case .tables: return counted("table is", "tables are") + " made simpler. Check how " + (count == 1 ? "it reads." : "they read.")
         case .cutOff: return "This file was cut off. Its last line may not be whole."
+        case .damagedEnd: return "The end of this file is missing. The script is whole, but it may have had a title page or headers."
         case .joinedLines: return "Lines cut at a fixed width are joined into paragraphs."
         case .hiddenText: return "Text the file hides is left out\(lost)."
         case .comments: return "Some comments are left out\(lost)."
@@ -428,8 +431,7 @@ struct ImportLosses: Sendable, Equatable {
 /// Why a file has no document, in words the writer reads.
 enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
     case notWord, damaged, passwordProtected, tooLarge, tooDeep
-    case notText, pagesDocument, finalDraft
-    case notFinalDraft
+    case notText, pagesDocument, finalDraft, notFinalDraft, oldFinalDraft
 
     var message: String {
         switch self {
@@ -441,6 +443,7 @@ enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
         case .tooDeep: return "Its contents are nested deeper than any document’s, so it was not read."
         case .notText: return "Maugham can’t read this: it is neither text nor a document it knows."
         case .pagesDocument: return "Maugham can’t read Pages files. In Pages, choose File ▸ Export To ▸ Word, and import that."
+        case .oldFinalDraft: return "Maugham can’t read this Final Draft file. Open it in Final Draft, save it as .fdx, and import that."
         case .finalDraft: return "Maugham does not read Final Draft files yet."
         }
     }

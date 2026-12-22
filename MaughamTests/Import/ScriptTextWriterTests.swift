@@ -157,6 +157,18 @@ final class ScriptTextWriterTests: XCTestCase {
         XCTAssertEqual(FountainNodeMapper.map(FountainTokenizer().parse(written.text)), [.action([.text(typed)])])
     }
 
+    /// A line set in under a field is more of it, in Fountain and as written.
+    func test_aFieldOfATitlePageMayHaveSeveralLines() {
+        let page = write(para(.body, run("Title: The Net\nContact:\n    Ada Quill\n\t"), run("1 Pier Road", comments: ["a"]), run("\n   Tel: 5")),
+                         para(.body, run("Rain.\n    Wind.")))
+        XCTAssertEqual(page.paragraphs, ["Title: The Net\nContact:\n    Ada Quill\n    1 Pier Road\n    Tel: 5", "Rain.\nWind."])
+        XCTAssertEqual(FountainTokenizer().parse(page.text).titlePage?.map(\.value), ["The Net", "Ada Quill\n1 Pier Road\nTel: 5"])
+        XCTAssertEqual(String(Array(page.paragraphs[0])[page.comments[0].range!]), "1 Pier Road")
+        XCTAssertEqual(page.losses.all, [])
+        // Nowhere else, and not under a first line that is no field.
+        XCTAssertEqual(write(para(.body, run("Rain.\n    Wind."))).paragraphs, ["Rain.\nWind."])
+    }
+
     func test_aTitlePageIsLeftAndALineTakenForOneIsNot() {
         let page = write(para(.body, run("Title: The Net")), para(.body, run("Author: Ada Quill"), follows: true), para(.body, run("Rain.")))
         XCTAssertEqual(page.paragraphs, ["Title: The Net\nAuthor: Ada Quill", "Rain."])
