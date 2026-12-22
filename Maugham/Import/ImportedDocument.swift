@@ -277,6 +277,7 @@ struct ImportLosses: Sendable, Equatable {
 /// Why a file has no document, in words the writer reads.
 enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
     case notWord, damaged, passwordProtected, tooLarge, tooDeep
+    case notText, pagesDocument, finalDraft
 
     var message: String {
         switch self {
@@ -285,6 +286,9 @@ enum ImportRefusal: Error, Sendable, Equatable, CaseIterable {
         case .passwordProtected: return "It is protected by a password. Save a copy without one and import that."
         case .tooLarge: return "It is too large to read."
         case .tooDeep: return "Its contents are nested deeper than any document’s, so it was not read."
+        case .notText: return "Maugham can’t read this: it is neither text nor a document it knows."
+        case .pagesDocument: return "Maugham can’t read Pages files. In Pages, choose File ▸ Export To ▸ Word, and import that."
+        case .finalDraft: return "Maugham does not read Final Draft files yet."
         }
     }
 }

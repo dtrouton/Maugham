@@ -331,6 +331,9 @@ final class WordingCensusTests: XCTestCase {
             "Maugham/Models/MaughamNotifications.swift": [
                 "maugham.annotations.changed": "a notification's name — a key, never shown",
             ],
+            "Maugham/Import/RTFSource.swift": [
+                "annotation": "RTF's own control word, matched in a file's source, never shown",
+            ],
         ]),
     ]
 
