@@ -20,6 +20,11 @@ struct RTFSource {
     private(set) var hiddenWords = 0
     /// Words after the brace that ends the file, where they are not read.
     private(set) var trailingWords = 0
+    /// Bytes looked at past the walk itself, to answer for a brace too many.
+    /// Grows with the file and not with its braces.
+    private(set) var lookedAhead = 0
+    /// More stray braces than any file that is only damaged has.
+    static let mostStrayBraces = 8
 
     private struct Group {
         var isIgnored = false
@@ -64,10 +69,14 @@ struct RTFSource {
         var encoding = String.Encoding.windowsCP1252
         var skip = 0
         var i = 0
+        var strayBraces = 0
+        /// Where the file's last `\par` starts, when its last byte is a brace;
+        /// found once.
+        var lastParagraph: Int??
         var inserted = String.UnicodeScalarView(), hidden = String.UnicodeScalarView()
         // Apple gives the list's mark itself where there is a list table, and
         // drops the one written out either way.
-        let hasListTable = Data(bytes).range(of: Data("\\listtable".utf8)) != nil
+        let hasListTable = bytes.firstRange(of: Array("\\listtable".utf8)) != nil
         /// Text that is not to be read: tracked in, or hidden.
         var isLeftOut: Bool { groups.last.map { ($0.isInserted || $0.isHidden) && !$0.isIgnored } ?? false }
 
@@ -128,9 +137,19 @@ struct RTFSource {
                 skip = 0
                 if groups.count == 1 {
                     // One brace too many, where what follows is still the file.
-                    let rest = bytes[i...]
-                    if Self.isMoreOfTheFile(rest) { continue }
-                    trailingWords = Self.words(after: rest)
+                    if strayBraces < Self.mostStrayBraces {
+                        if lastParagraph == nil {
+                            let found = Self.lastParagraph(in: bytes)
+                            lastParagraph = found.at
+                            lookedAhead += found.steps
+                        }
+                        if let at = lastParagraph ?? nil, at >= i {
+                            strayBraces += 1
+                            continue
+                        }
+                    }
+                    trailingWords = Self.words(after: bytes[i...])
+                    lookedAhead += bytes.count - i
                 }
                 out.append(c)
                 close()
@@ -268,13 +287,17 @@ struct RTFSource {
         "ldblquote", "rdblquote", "chftn",
     ]
 
-    /// Whether what follows the brace that closed the file is paragraphs and the
-    /// brace that was meant to.
-    private static func isMoreOfTheFile(_ rest: ArraySlice<UInt8>) -> Bool {
-        var end = rest.endIndex
-        while end > rest.startIndex, [0x00, 0x09, 0x0A, 0x0D, 0x20].contains(rest[end - 1]) { end -= 1 }
-        guard end > rest.startIndex, rest[end - 1] == UInt8(ascii: "}") else { return false }
-        return Data(rest).range(of: Data("\\par".utf8)) != nil
+    /// Where the last paragraph of a file that ends with a brace starts, and
+    /// the bytes looked at to find it. A brace before there has paragraphs and
+    /// the file's own end after it.
+    private static func lastParagraph(in bytes: [UInt8]) -> (at: Int?, steps: Int) {
+        var end = bytes.count
+        while end > 0, [0x00, 0x09, 0x0A, 0x0D, 0x20].contains(bytes[end - 1]) { end -= 1 }
+        guard end > 4, bytes[end - 1] == UInt8(ascii: "}") else { return (nil, bytes.count - end) }
+        let par = Array("\\par".utf8)
+        var at = end - par.count
+        while at >= 0, !bytes[at..<(at + par.count)].elementsEqual(par) { at -= 1 }
+        return (at >= 0 ? at : nil, bytes.count - max(at, 0))
     }
 
     /// The words among bytes nobody reads: what has a letter in it.

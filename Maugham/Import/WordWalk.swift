@@ -166,6 +166,8 @@ struct Walk {
     private mutating func tracked(by node: Node, in outer: Tracked?) -> Tracked {
         let own = Tracked(isInsertion: node.name == "w:ins" || node.name == "w:moveTo",
                           author: node["w:author"] ?? "", date: date(node["w:date"]))
+        // Gone already, and its words counted, all through.
+        if let outer, outer.isGone { return outer }
         guard let outer, outer.isInsertion != own.isInsertion else { return own }
         // Inserted, and then deleted by somebody else: never in the original,
         // nor once both are accepted.
@@ -271,7 +273,7 @@ struct Walk {
 
     private mutating func add(_ draft: Draft) {
         var draft = draft
-        if let cap = drafts.last, cap.isDropCap, !draft.isTable, !draft.paragraph.isBlank {
+        if let cap = drafts.last, cap.isDropCap, !draft.isDropCap, !draft.isTable, !draft.paragraph.isBlank {
             drafts.removeLast()
             var runs = cap.paragraph.runs
             for run in draft.paragraph.runs { Self.join(run, to: &runs) }
