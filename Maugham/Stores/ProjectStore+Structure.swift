@@ -1142,7 +1142,7 @@ extension ProjectStore {
             }
         }
         return NewPieceNotLanded(reason: left.isEmpty
-            ? error.localizedDescription : Self.saveFailure(error.localizedDescription, thenSaying: left))
+            ? error.localizedDescription : Self.saveFailure(error.localizedDescription, thenSaying: left), isStillThere: !left.isEmpty)
     }
 
     static let oneDocumentTakesNoNewPiece = "This project has one document, so it takes no new piece."
@@ -1525,6 +1525,8 @@ struct NewPieceLanding {
 /// A new piece did not land and was taken back, as far as `reason` says.
 struct NewPieceNotLanded: LocalizedError {
     let reason: String
+    /// The project has it, or may list it again: another would be a second.
+    let isStillThere: Bool
     var errorDescription: String? { reason }
 }
 

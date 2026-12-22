@@ -332,6 +332,21 @@ final class ImportNotesTests: XCTestCase {
         await doc.close()
     }
 
+    /// Maugham quitting waits for no more than the note being added.
+    func test_theNotesStopBetweenTwo() async throws {
+        let ids = (0..<5).map(String.init)
+        let source = document([para(run("One.", on: ids))], comments: ids.map { comment($0, "Say \($0).") })
+        let (doc, _) = try await made(document([para(run("One."))]))
+        let written = MarkdownWriter.write(source)
+        var asked = 0
+        let problems = await ImportLanding.add(
+            ImportNotes(written, of: source, in: 0..<1), of: written, to: doc,
+            names: ImportNames(own: "Mara Lind", cast: manifest, admitted: []), stops: { asked += 1; return asked > 2 })
+        XCTAssertEqual(notes(doc).count, 2)
+        XCTAssertEqual(problems, [])
+        await doc.close()
+    }
+
     func test_aNoteThatCannotBeAddedIsToldAndTheWordsStand() async throws {
         let ids = (0..<7).map(String.init)
         let source = document([para(run("One.", on: ids))], comments: ids.map { comment($0, "Say \($0).") })

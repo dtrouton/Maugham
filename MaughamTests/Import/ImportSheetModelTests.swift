@@ -521,7 +521,9 @@ final class ImportSheetModelTests: XCTestCase {
         let model = await read([Self.file("One.txt", Self.story(1)), Self.file("Two.txt", Self.story(2))]) {
             $0.land = { plan, _, before, _ in
                 let isSecond = earlier.withLock { $0.append(before); return $0.count == 2 }
-                return Self.all(plan) { $0.title == "One" || isSecond ? .made(id: $0.title) : .failed("The disk is full.") }
+                var report = Self.all(plan) { $0.title == "One" || isSecond ? .made(id: $0.title) : .failed("The disk is full.") }
+                report.newProject = URL(fileURLWithPath: "/x/Tides")
+                return report
             }
         }
         model.setName("Tides")
@@ -529,7 +531,9 @@ final class ImportSheetModelTests: XCTestCase {
         await wait("the first") { model.phase == .done }
         XCTAssertEqual(model.summary?.again, "Try Again")
         XCTAssertEqual(model.summary?.parts.first?.entries.map(\.title), ["Two"])
+        XCTAssertEqual(model.landingIn, [])
         model.tryAgain()
+        XCTAssertEqual(model.landingIn, [ProjectSessionRegistry.key(for: URL(fileURLWithPath: "/x/Tides"))], "the project it just made waits too")
         await wait("the second") { model.phase == .done }
         let given = try XCTUnwrap(earlier.withLock { $0 }.last ?? nil, "the second landing was given what the first made")
         XCTAssertEqual(given.rows.map(\.isMade), [true, false])
@@ -610,7 +614,7 @@ final class ImportSheetModelTests: XCTestCase {
         XCTAssertEqual(model.plan.rows.map(\.destination), [.leaveOut, .leaveOut])
     }
 
-    /// Only a piece is linked to its file (`ImportLanding.keepOriginals`).
+    /// Only a piece is linked to its file (`ImportLanding.keepOriginal`).
     func test_theSummarySaysTheOriginalsAreLinkedOnlyWhereTheyAre() async {
         let lead = "The original files are in Research, under “Imported files”."
         for (notes, expected) in [([], lead + " Each is linked to what was made from it."), ([1], lead + " Each piece is linked to its own."), ([0, 1], lead)] {

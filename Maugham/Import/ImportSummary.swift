@@ -60,7 +60,7 @@ struct ImportSummary: Equatable {
         if !unkept.isEmpty {
             originals = unkept.joined(separator: " ")
         } else if report.originals.values.contains(where: { !$0.filed.isEmpty }) {
-            // Only a piece is linked to its file (`ImportLanding.keepOriginals`).
+            // Only a piece is linked to its file (`ImportLanding.keepOriginal`).
             let pieces = made.filter { $0.destination == .manuscript }.count
             originals = "The original files are in Research, under “Imported files”."
                 + (pieces == 0 ? "" : pieces == made.count ? " Each is linked to what was made from it." : " Each piece is linked to its own.")

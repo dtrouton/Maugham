@@ -18,9 +18,10 @@ final class ImportDeskTests: XCTestCase {
         .init(project: { [unowned self] in opened.append($0) }, welcome: { [unowned self] in welcomes += 1 })
     }
 
-    private func desk(_ land: (@MainActor (ImportPlan) async -> ImportLanding.Report)? = nil) -> ImportDesk {
+    private func desk(_ sessions: ProjectSessionRegistry? = nil,
+                      _ land: (@MainActor (ImportPlan) async -> ImportLanding.Report)? = nil) -> ImportDesk {
         ImportDesk(
-            sessions: ProjectSessionRegistry(), record: { [unowned self] in recorded.append($0) },
+            sessions: sessions ?? ProjectSessionRegistry(), record: { [unowned self] in recorded.append($0) },
             choose: { [unowned self] in chosen += 1; return [URL(fileURLWithPath: "/x/Net.txt")] },
             doors: .init(
                 expand: { urls in
@@ -73,7 +74,7 @@ final class ImportDeskTests: XCTestCase {
     /// Disable experiment (the `host ==` guard in `claim` taken out): the second
     /// window took the summary from the first.
     func test_theSummaryGoesToOneWindowOfTheProject() async {
-        let desk = desk { [unowned self] in made($0, new: "/x/Tides") }
+        let desk = desk() { [unowned self] in made($0, new: "/x/Tides") }
         await desk.begin([URL(fileURLWithPath: "/x/Net.txt")], into: nil, on: .welcome, window: nil, opening)
         await ready(desk.model)
         desk.model?.startImport()
@@ -96,7 +97,7 @@ final class ImportDeskTests: XCTestCase {
 
     func test_closingTheWindowWhileChoosingEndsItAndWhileAddingDoesNot() async {
         let goOn = OSAllocatedUnfairLock(initialState: false)
-        let desk = desk { [unowned self] plan in
+        let desk = desk() { [unowned self] plan in
             while !goOn.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
             return made(plan, new: "/x/Tides")
         }
@@ -142,13 +143,64 @@ final class ImportDeskTests: XCTestCase {
         await wait("the end") { !opened.isEmpty }
     }
 
+    /// Quit waits ten seconds and no more: what is typed in the open projects is
+    /// not to wait for a slow piece, and nothing closes under it.
+    func test_quitSavesWhatIsTypedBeforeItWaitsForThePiece() async throws {
+        let root = TestTemp.root.appendingPathComponent("quit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        Document.localIdentitiesForTesting = LocalIdentities.softwareForTesting()
+        Document.deviceStateForTesting = OpLogDeviceState(fileURL: root.appendingPathComponent("op-log-state.json"))
+        defer {
+            Document.localIdentitiesForTesting = nil
+            Document.deviceStateForTesting = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        let project = try await NewProjectChoice.kind(.novel).create(named: "Harbour", in: root, shape: .sections)
+        let sessions = ProjectSessionRegistry()
+        let lease = try await sessions.acquire(project, as: .reader) { try await ProjectSession.open(url: project) }
+        let store = lease.session.projectStore
+        let piece = try XCTUnwrap(ProjectStore.collectDocuments(in: store.manifest.structure).first)
+        let path = try XCTUnwrap(piece.path)
+        let document = try await Document.load(url: project.appendingPathComponent(path), actor: .author, session: "s", presenter: nil)
+        lease.session.documentStore.register(document: document, for: path)
+        document.setFullText("Typed before the quit.")
+        // Not by either's own timer.
+        var isFlushed = false
+        document.quitFlushWillRunForTesting = { isFlushed = true }
+        lease.session.documentStore.researchNoteDoor.saveDelay = .seconds(600)
+        let note = try await store.addResearchTextNote(parentId: nil, title: "Notes")
+        lease.session.documentStore.scheduleNoteSave(itemId: note.id, text: "Noted before the quit.")
+
+        let goOn = OSAllocatedUnfairLock(initialState: false)
+        let desk = desk(sessions) { [unowned self] plan in
+            while !goOn.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+            return made(plan, new: "/x/Tides")
+        }
+        await desk.begin([URL(fileURLWithPath: "/x/Net.txt")], into: nil, on: .welcome, window: nil, opening)
+        await ready(desk.model)
+        desk.model?.startImport()
+        var closing = false
+        let closers = desk.quitClosers { closing = true; return sessions.quitClosers() }
+        let quit = Task { for closer in closers { await closer() } }
+        await wait("the typing on disk, with the piece still being made") {
+            isFlushed && (try? DerivedManuscriptCache().displayText(forDocId: piece.id, in: project)) == "Typed before the quit."
+                && (try? String(contentsOf: project.appendingPathComponent(note.path ?? ""), encoding: .utf8)) == "Noted before the quit."
+        }
+        XCTAssertFalse(closing || document.isClosed)
+        goOn.withLock { $0 = true }
+        await quit.value
+        XCTAssertTrue(closing && document.isClosed)
+        await sessions.release(lease)
+        desk.close()
+    }
+
     // MARK: - Files that come at a bad moment
 
     /// Disable experiment (`join` reading into the sheet whatever it is doing):
     /// what was dropped while pieces were added was never seen again.
     func test_whatIsDroppedWhilePiecesAreAddedOpensWhenThatSheetIsDone() async {
         let goOn = OSAllocatedUnfairLock(initialState: false)
-        let desk = desk { [unowned self] plan in
+        let desk = desk() { [unowned self] plan in
             while !goOn.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
             return made(plan, new: "/x/Tides")
         }

@@ -384,6 +384,11 @@ final class ImportLandingTests: XCTestCase {
         guard case .failed(let said) = report.rows[0].outcome else { return XCTFail("\(report)") }
         XCTAssertTrue(said.hasSuffix(". What there is of it is still in the project."), said)
         XCTAssertEqual(try pieces(url(project)).map(\.title), ["One"])
+        XCTAssertFalse(report.leavesSomething, "making it again would make a second")
+        setWritable(true, url(project).appendingPathComponent(".maugham/ops"))
+        let again = await land(plan, after: report)
+        XCTAssertEqual(again.rows, report.rows, "and what is said of it stands")
+        XCTAssertEqual(try pieces(url(project)).map(\.title), ["One"])
     }
 
     func test_aManifestThatCannotBeSavedLeavesNoPiece() async throws {
@@ -447,6 +452,29 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(refused.refusal, "Nothing was imported, because Maugham is quitting.")
         XCTAssertEqual(refused.rows.map(\.isMade), [true, false])
         XCTAssertEqual(try pieces(url(project)).map(\.title), ["One"])
+        XCTAssertEqual(try manifest(url(project)).research, [], "nor is time spent on the original")
+    }
+
+    // MARK: - A project changed on another Mac meanwhile
+
+    /// What the writer's other Mac sends may hold none of the new pieces.
+    func test_aPieceThatIsNoLongerThereIsNotToldAsMade() async throws {
+        let project = try await made(.kind(.collection))
+        let plan = try plan([("One.txt", "One."), ("Two.txt", "Two."), ("Three.txt", "Three.")], into: project)
+        let report = await land(plan) { step in
+            guard step.title == "Three", let store = self.sessions.session(for: self.url(project))?.projectStore else { return }
+            store.manifest.structure.removeAll { $0.title == "One" }
+            store.manifest.research = []
+        }
+        XCTAssertEqual(report.rows.map(\.isMade), [false, true, true])
+        XCTAssertEqual(report.rows[0].outcome, .failed("It was added, but it is not in the project now. The project may have been changed on another Mac meanwhile."))
+        XCTAssertEqual(report.originals[project.id]?.problems,
+                       ["The original of “One.txt” was added, but it is not in Research now. Nor was that of 1 other file."])
+        let again = await land(plan, after: report)
+        XCTAssertEqual(again.rows.map(\.isMade), [true, true, true])
+        XCTAssertEqual(try pieces(url(project)).map(\.title), ["Two", "Three", "One"])
+        XCTAssertEqual(again.originals[project.id]?.problems, [])
+        XCTAssertEqual(try pieces(url(project)).map(\.linkedResearchIds?.last), try [1, 2, 0].map { try XCTUnwrap(again.originals[project.id]?.filed[$0]) })
     }
 
     func test_progressIsToldByPiece() async throws {
@@ -626,6 +654,19 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(links, [[kept[0].id], [kept[1].id], [kept[1].id], [kept[2].id]])
     }
 
+    /// So that Maugham dying costs the one piece it was at, and no other's.
+    func test_eachFileIsKeptRightAfterItsPiece() async throws {
+        let project = try await made(.kind(.collection))
+        let plan = try plan([("One.txt", "One."), ("Two.txt", "Two.")], into: project)
+        var there: [String]?
+        _ = await land(plan) { step in
+            guard step.title == "Two", let now = try? self.manifest(self.url(project)) else { return }
+            there = now.research.first?.children?.map(\.title)
+            XCTAssertEqual(now.structure.last?.linkedResearchIds, now.research.first?.children?.map(\.id))
+        }
+        XCTAssertEqual(there, ["One"])
+    }
+
     func test_theFilesAreNotKeptWhenTheWriterSaysSo() async throws {
         let project = try await made(.kind(.novel))
         var plan = try plan([("One.txt", "One.")], into: project)
@@ -637,15 +678,18 @@ final class ImportLandingTests: XCTestCase {
 
     func test_aFileThatCannotBeKeptUndoesNoPiece() async throws {
         let project = try await made(.kind(.novel))
-        let plan = try plan([("One.txt", "One.")], into: project)
+        let plan = try plan([("One.txt", "One."), ("Two.txt", "Two."), ("Three.txt", "Three.")], into: project)
         setWritable(false, url(project).appendingPathComponent("research"))
         let report = await land(plan)
-        XCTAssertEqual(report.rows.map(\.isMade), [true])
-        XCTAssertEqual(try derived(try pieces(url(project)).last!, url(project)), "One.")
+        XCTAssertEqual(report.rows.map(\.isMade), [true, true, true])
+        XCTAssertEqual(try derived(try pieces(url(project)).last!, url(project)), "Three.")
+        XCTAssertEqual(report.originals[project.id]?.problems.count, 1)
+        XCTAssertTrue(try XCTUnwrap(report.originals[project.id]?.problems.first).hasSuffix(" Nor were those of 2 other files."), "the others are not tried")
         XCTAssertTrue(try XCTUnwrap(report.originals[project.id]?.problems.first).hasPrefix("The original of “One.txt” was not kept in Research. "))
         setWritable(true, url(project).appendingPathComponent("research"))
         let again = await land(plan, after: report)
         XCTAssertEqual(again.originals[project.id]?.problems, [], "a retry keeps it")
-        XCTAssertEqual(try pieces(url(project)).last?.linkedResearchIds?.count, 1)
+        XCTAssertEqual(try pieces(url(project)).suffix(3).map(\.linkedResearchIds?.count), [1, 1, 1])
+        XCTAssertEqual(try manifest(url(project)).research.map { $0.children?.map(\.title) }, [["One", "Two", "Three"]])
     }
 }

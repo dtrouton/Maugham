@@ -248,11 +248,13 @@ final class ImportDesk {
 
     // MARK: - Quit
 
-    /// What quit waits for: the piece being added, and then `closers`. The
-    /// rest is not begun, as `ImportLanding` asks between two pieces.
+    /// What quit waits for: what is typed in every open project, saved first,
+    /// for quit waits only so long; then the piece being added, and `closers`.
+    /// The rest is not begun, as `ImportLanding` asks between two pieces.
     func quitClosers(_ closers: @escaping @MainActor () -> [QuitCoordinator.Closer]) -> [QuitCoordinator.Closer] {
         guard let landing = model?.landing else { return closers() }
-        return [{
+        return [{ [sessions] in
+            await sessions.flushForQuit()
             await landing.value
             let closing = closers().map { close in Task { @MainActor in await close() } }
             for each in closing { await each.value }

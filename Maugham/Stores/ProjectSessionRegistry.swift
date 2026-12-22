@@ -263,16 +263,30 @@ final class ProjectSessionRegistry {
     func quitClosers() -> [QuitCoordinator.Closer] {
         let sessions = entries.values.map(\.session)
         let open: [QuitCoordinator.Closer] = sessions.isEmpty ? [] : [{
-            let flushes = sessions.map { session in
-                Task { @MainActor in await session.flushForQuit() }
-            }
-            for flush in flushes { await flush.value }
+            await Self.flushForQuit(sessions)
             let closes = sessions.map { session in
                 Task { @MainActor in await session.closeForQuit() }
             }
             for close in closes { await close.value }
         }]
         return open + closing.values.map { close in { await close.value } }
+    }
+
+    /// Everything typed in any open project, saved, with nothing closed: for a
+    /// quit that has something to wait for before the closers run
+    /// (`ImportDesk.quitClosers`), which flush again. A note's and a table's
+    /// edits too, which the closers leave to the close.
+    func flushForQuit() async {
+        let sessions = entries.values.map(\.session)
+        await Self.flushForQuit(sessions)
+        for session in sessions { try? await session.documentStore.flushPendingSave(commitOpenEdits: true) }
+    }
+
+    private static func flushForQuit(_ sessions: [ProjectSession]) async {
+        let flushes = sessions.map { session in
+            Task { @MainActor in await session.flushForQuit() }
+        }
+        for flush in flushes { await flush.value }
     }
 
     /// App quit: ends every warm `claude` session of every open project —

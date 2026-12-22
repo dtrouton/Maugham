@@ -470,7 +470,9 @@ final class ImportSheetModel: Identifiable {
         progress = nil
         message = nil
         failures = [:]
-        landingIn = Set(plan.rows.filter { $0.destination != .leaveOut }.compactMap { ($0.project ?? plan.target)?.id })
+        // With what a retry adds to the project the last one made.
+        let made = earlier?.newProject.map { ProjectSessionRegistry.key(for: $0) }
+        landingIn = Set(plan.rows.filter { $0.destination != .leaveOut }.compactMap { ($0.project ?? plan.target)?.id ?? made })
         compareTask?.cancel()
         landing = Task {
             let report = await doors.land(plan, folder, earlier) { self.progress = $0 }

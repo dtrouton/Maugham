@@ -34,6 +34,9 @@ enum ImportLanding {
             var project: String?
             /// What of it could not be brought, in sentences.
             var problems: [String] = []
+            /// It failed and could not be taken back, so making it again would
+            /// make a second. The outcome says what is there.
+            var isStillThere = false
 
             var isMade: Bool { if case .made = outcome { true } else { false } }
         }
@@ -44,7 +47,17 @@ enum ImportLanding {
             var group: String?
             /// The research item each is, by its place in `ImportPlan.files`.
             var filed: [Int: String] = [:]
-            var problems: [String] = []
+            /// The files that are not in it, or not linked to their pieces.
+            var unkept: [Int] = []
+            /// Why the first is not. The rest were not tried: what stops one
+            /// (a full disk, a locked project file) stops them all.
+            var why: String?
+
+            var problems: [String] {
+                guard let why else { return [] }
+                let others = unkept.count - 1
+                return [others < 1 ? why : why + (others == 1 ? " Nor was that of 1 other file." : " Nor were those of \(others) other files.")]
+            }
         }
 
         /// The plan's, in its order.
@@ -61,7 +74,8 @@ enum ImportLanding {
         var leavesSomething: Bool {
             originals.values.contains { !$0.problems.isEmpty } || rows.contains { row in
                 switch row.outcome {
-                case .failed, .notMade: return true
+                case .failed: return !row.isStillThere
+                case .notMade: return true
                 case .made, .leftOut: return false
                 }
             }
@@ -72,7 +86,7 @@ enum ImportLanding {
         /// Rows gone through, of `total`.
         let done: Int
         let total: Int
-        /// The one being made; nil while the original files are kept, and at the end.
+        /// The one being made; nil at the end.
         let title: String?
     }
 
@@ -87,11 +101,12 @@ enum ImportLanding {
     /// Lands `plan`. A new project is made in `folder`.
     ///
     /// `earlier` is what the last call answered, for a retry: what it made is
-    /// not made again, a project it left standing is gone on with, and the
-    /// originals go into the group they were in.
+    /// not made again, nor what it could not take back; a project it left
+    /// standing is gone on with, and the originals go into the group they were in.
     ///
-    /// Cancelling, or Maugham quitting, stops between two rows, never inside
-    /// one. A refusal is only in the report: the caller shows it.
+    /// Cancelling stops between two rows, never inside one. Maugham quitting
+    /// also leaves out what is still to be added to a piece whose words are in.
+    /// A refusal is only in the report: the caller shows it.
     static func land(
         _ plan: ImportPlan, newProjectIn folder: URL, sessions: ProjectSessionRegistry, after earlier: Report? = nil,
         doors: Doors = Doors(), now: Date = Date(), progress: @escaping @MainActor (Progress) -> Void = { _ in }
@@ -106,8 +121,10 @@ enum ImportLanding {
 
     /// Adds `notes` to the document they were written with, and answers what
     /// could not be, in sentences. One that is refused costs no other, and no
-    /// text changes. Told to the project's windows once, at the end.
-    static func add(_ notes: ImportNotes, of written: WrittenText, to document: Document, names: ImportNames) async -> [String] {
+    /// text changes. Told to the project's windows once, at the end. `stops` is
+    /// asked before each.
+    static func add(_ notes: ImportNotes, of written: WrittenText, to document: Document, names: ImportNames,
+                    stops: @MainActor () -> Bool = { false }) async -> [String] {
         let ids = document.sequence
         /// Whether each paragraph asked about is in the document as it was written.
         var known: [Int: Bool] = [:]
@@ -121,6 +138,7 @@ enum ImportLanding {
         var unplaced = 0, refused = 0, added = 0
         for note in notes.notes {
             await Task.yield()
+            if stops() { break }
             let author = AnnotationAuthor(sourceKind: .human, displayName: names.name(for: note.author))
             do {
                 if let n = note.paragraph, isThere(n) {
@@ -178,6 +196,8 @@ private final class Landing {
     private var told: ImportLanding.Progress?
     /// By `ImportProject.id`, asked once each.
     private var names: [String: ImportNames] = [:]
+    /// Projects, as `ImportProject.id`, where an original could not be kept.
+    private var keepsNoMore: Set<String> = []
 
     init(plan: ImportPlan, folder: URL, sessions: ProjectSessionRegistry, earlier: Report?, doors: ImportLanding.Doors, now: Date,
          progress: @escaping @MainActor (ImportLanding.Progress) -> Void, isCancelled: @escaping @MainActor () -> Bool) {
@@ -192,7 +212,7 @@ private final class Landing {
         report.newProject = earlier?.newProject
         report.originals = earlier?.originals ?? [:]
         report.rows = plan.rows.map { row in
-            if let made = earlier?.rows.first(where: { $0.id == row.id && $0.isMade }) { return made }
+            if let made = earlier?.rows.first(where: { $0.id == row.id && ($0.isMade || $0.isStillThere) }) { return made }
             return Report.Row(id: row.id, title: row.title, outcome: row.destination == .leaveOut ? .leftOut : .notMade)
         }
         let waiting = Set(report.rows.filter { $0.outcome == .notMade }.map(\.id))
@@ -241,10 +261,11 @@ private final class Landing {
 
         if !forNew.isEmpty, !isCancelled() { await makeProject(for: forNew) }
         for (id, lease) in leases {
+            await tryOriginalsAgain(in: lease.session)
             for row in going where project(of: row) == id && !isCancelled() {
                 _ = await land(row, in: lease.session, as: nil)
             }
-            await keepOriginals(in: lease.session)
+            tellWhatHasGone(from: lease.session)
             await sessions.release(lease)
         }
         tell(nil)
@@ -313,7 +334,7 @@ private final class Landing {
                 let made = row.id == first?.id ? ProjectStore.collectDocuments(in: session.session.projectStore.manifest.structure).first : nil
                 if let reason = await land(row, in: session.session, as: made) { failure = "“\(row.title)”: \(reason)" }
             }
-            if failure == nil { await keepOriginals(in: session.session) }
+            if failure == nil { tellWhatHasGone(from: session.session) }
         } catch {
             failure = Self.reason(error)
         }
@@ -369,12 +390,35 @@ private final class Landing {
                 $0.project = ProjectSessionRegistry.key(for: session.url)
                 $0.problems = problems
             }
+            if plan.keepsOriginals { await keepOriginal(row.file, for: [id], in: session) }
             return nil
         } catch {
             let reason = Self.reason(error)
-            set(row) { $0.outcome = .failed(reason) }
+            set(row) {
+                $0.outcome = .failed(reason)
+                $0.isStillThere = (error as? NewPieceNotLanded)?.isStillThere ?? false
+            }
             return reason
         }
+    }
+
+    /// A manifest from the writer's other Mac may arrive while pieces are added,
+    /// and hold none of them. One that is not in the project now was not imported.
+    private func tellWhatHasGone(from session: ProjectSession) {
+        let store = session.projectStore, project = ProjectSessionRegistry.key(for: session.url)
+        let there = Set(TreeWalk.collectIds(in: store.manifest.structure) + TreeWalk.collectIds(in: store.manifest.research))
+        for (i, row) in report.rows.enumerated() where row.project == project {
+            guard case .made(let id) = row.outcome, !there.contains(id) else { continue }
+            report.rows[i] = .init(id: row.id, title: row.title, outcome: .failed(
+                "It was added, but it is not in the project now. The project may have been changed on another Mac meanwhile."))
+        }
+        guard var kept = report.originals[project] else { return }
+        for (file, id) in kept.filed where !there.contains(id) {
+            kept.filed[file] = nil
+            kept.unkept.append(file)
+            kept.why = kept.why ?? "The original of “\(plan.files[file].source.name)” was added, but it is not in Research now."
+        }
+        report.originals[project] = kept
     }
 
     private typealias Made = (id: String, title: String, problems: [String])
@@ -417,7 +461,8 @@ private final class Landing {
             let notes = await self.notes(of: row, in: written)
             problems += notes.problems
             guard !notes.notes.isEmpty else { return }
-            problems += await ImportLanding.add(notes, of: written, to: document, names: await self.names(in: store))
+            problems += await ImportLanding.add(notes, of: written, to: document, names: await self.names(in: store),
+                                                stops: self.sessions.isQuitting)
         })
 
         let figures = Set((store.manifest.figures ?? []).map(\.id))
@@ -516,43 +561,57 @@ private final class Landing {
 
     // MARK: - The files themselves
 
-    /// Files the originals of what this import has made in a project, in one
-    /// group, and links each piece to its own. What fails is told and undoes
-    /// nothing; what an earlier call filed is not filed again.
-    private func keepOriginals(in session: ProjectSession) async {
+    /// Files the original of what was made, as `made`, in the project's one group
+    /// for this import, once however many pieces it became, and links each piece
+    /// to it. What fails is told and undoes nothing. Not when Maugham is
+    /// quitting: the pieces come first.
+    private func keepOriginal(_ file: Int, for made: [String], in session: ProjectSession) async {
+        guard !sessions.isQuitting() else { return }
         let store = session.projectStore, project = ProjectSessionRegistry.key(for: session.url)
-        guard plan.keepsOriginals else { return }
-        var pieces: [Int: [String]] = [:]
-        for (row, said) in zip(plan.rows, report.rows) where said.project == project {
-            if case .made(let id) = said.outcome { pieces[row.file, default: []].append(id) }
-        }
-        guard !pieces.isEmpty else { return }
-        tell(nil)
+        let source = plan.files[file].source
         var kept = report.originals[project] ?? .init()
-        kept.problems = []
-        for file in pieces.keys.sorted() {
-            let source = plan.files[file].source
-            do {
-                if kept.filed[file] == nil {
-                    if kept.group == nil || TreeWalk.find(id: kept.group ?? "", in: store.manifest.research) == nil {
-                        let title = "Imported files, \(now.formatted(date: .long, time: .omitted))"
-                        kept.group = try await store.addResearchGroup(parentId: nil, title: title, role: nil).id
-                    }
-                    let copy = try await Task.detached { try ImportImage.temporary(source.data, "original", ImportSource.pathExtension(source.name)) }.value
-                    defer { FigureIngest.removeTemporary(copy) }
-                    kept.filed[file] = try await store.addResearchAsset(
-                        parentId: kept.group, fromURL: copy, title: ImportTitle.tidied(source.name), isOriginal: true).id
-                }
-                guard let item = kept.filed[file], TreeWalk.find(id: item, in: store.manifest.research) != nil else { continue }
-                for id in pieces[file] ?? [] where TreeWalk.find(id: id, in: store.manifest.structure) != nil {
-                    try await store.linkResearch(researchId: item, toDocumentId: id)
-                }
-            } catch {
-                kept.problems.append("The original of “\(source.name)” was not kept in Research. \(Self.reason(error))")
-            }
-            await Task.yield()
+        defer { report.originals[project] = kept }
+        guard !keepsNoMore.contains(project) else {
+            if !kept.unkept.contains(file) { kept.unkept.append(file) }
+            return
         }
-        report.originals[project] = kept
+        do {
+            if kept.filed[file] == nil {
+                if kept.group == nil || TreeWalk.find(id: kept.group ?? "", in: store.manifest.research) == nil {
+                    let title = "Imported files, \(now.formatted(date: .long, time: .omitted))"
+                    kept.group = try await store.addResearchGroup(parentId: nil, title: title, role: nil).id
+                }
+                let copy = try await Task.detached { try ImportImage.temporary(source.data, "original", ImportSource.pathExtension(source.name)) }.value
+                defer { FigureIngest.removeTemporary(copy) }
+                kept.filed[file] = try await store.addResearchAsset(
+                    parentId: kept.group, fromURL: copy, title: ImportTitle.tidied(source.name), isOriginal: true).id
+            }
+            guard let item = kept.filed[file], TreeWalk.find(id: item, in: store.manifest.research) != nil else { return }
+            for id in made where TreeWalk.find(id: id, in: store.manifest.structure) != nil {
+                try await store.linkResearch(researchId: item, toDocumentId: id)
+            }
+        } catch {
+            keepsNoMore.insert(project)
+            kept.unkept.append(file)
+            let what = kept.filed[file] == nil ? "was not kept in Research" : "is in Research, but not linked to its piece"
+            kept.why = "The original of “\(source.name)” \(what). \(Self.reason(error))"
+        }
+    }
+
+    /// The originals an earlier call could not keep.
+    private func tryOriginalsAgain(in session: ProjectSession) async {
+        let project = ProjectSessionRegistry.key(for: session.url)
+        guard let files = report.originals[project]?.unkept, !files.isEmpty, !isCancelled() else { return }
+        report.originals[project]?.unkept = []
+        report.originals[project]?.why = nil
+        tell(nil)
+        for file in files {
+            let made = zip(plan.rows, report.rows).compactMap { row, said -> String? in
+                guard row.file == file, said.project == project, case .made(let id) = said.outcome else { return nil }
+                return id
+            }
+            if !made.isEmpty { await keepOriginal(file, for: made, in: session) }
+        }
     }
 }
 
