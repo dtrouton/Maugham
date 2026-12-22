@@ -529,12 +529,12 @@ final class PhoneToldAcceptTests: XCTestCase {
            orderRule: Op.currentOrderRule)
     }
 
-    private func reopenAndRevert() async throws -> Op {
+    private func reopenAndRevert(asksFirst: Bool = false) async throws -> Op {
         let read = try await book.phoneRead(as: book.denverPhone)
         let annotation = try XCTUnwrap(
             AnnotationLoading.read(read, docId: docId).annotations.first { $0.id == suggestionId })
         XCTAssertEqual(annotation.status, .accepted, "premise")
-        XCTAssertFalse(AnnotationWriter.acceptedTextDrifted(annotationId: suggestionId, in: read), "no confirm")
+        XCTAssertEqual(AnnotationWriter.acceptedTextDrifted(annotationId: suggestionId, in: read), asksFirst, "the drift confirm")
         return try await writer().revert(annotation, verifyingAgainst: read)
     }
 
@@ -568,6 +568,22 @@ final class PhoneToldAcceptTests: XCTestCase {
         }
         let after = try await macOps().count
         XCTAssertEqual(after, before, "nothing appended")
+    }
+
+    /// The writer retyped the emptied paragraph in its place on the Mac: the
+    /// phone reopens the note and writes no words, as the Mac does.
+    func test_reopenAndRevertOverWordsPutBackByHandWritesNone() async throws {
+        let burst = Op(
+            opId: "01B000000000000000000000A4", docId: docId, at: Date(timeIntervalSince1970: 4),
+            device: book.root.author.deviceId, session: "s", kind: .typingBurst,
+            changes: [.init(paragraphId: "ssss", prior: nil, next: "Two.")], sequence: ["pppp", "ssss", "rrrr"],
+            removed: [Op.Removal(paragraphId: "qqqq", witness: "01B000000000000000000000A3")],
+            orderRule: Op.currentOrderRule, created: ["ssss"])
+        try book.writeFile(by: book.root.author, ops: reshapedByAccept("", burst: burst))
+        let line = try await reopenAndRevert(asksFirst: true)
+        XCTAssertTrue(line.changes.isEmpty && line.sequence == nil)
+        let ops = try await macOps()
+        XCTAssertEqual(page(ops), ["One.", "Two.", "Three."])
     }
 
     /// A book below 11 takes no marked line, and this revert is one: refused.

@@ -6,7 +6,7 @@ import XCTest
 /// "Two C.") or emptied it. The accept writes one paragraph id; the next
 /// typing anywhere makes the pieces paragraphs of their own, or drops the
 /// emptied one. Revert puts back exactly what stood before, or refuses and
-/// says so (`SuggestionSplice.reshapedByItsAccept`, the phone's too).
+/// says so (`RevertPage.target(of:)`, the phone's too).
 @MainActor
 final class RevertSplitOrEmptiedTests: XCTestCase {
 
@@ -94,6 +94,328 @@ final class RevertSplitOrEmptiedTests: XCTestCase {
         XCTAssertEqual(words(mac), page, "the writer's words stay", file: file, line: line)
         XCTAssertEqual(mac.doc.opLogSnapshot.count, lines, "nothing written", file: file, line: line)
         XCTAssertEqual(status(mac, note), .accepted, file: file, line: line)
+    }
+
+    // MARK: - What the writer did just before the press
+
+    private static let five = "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive."
+
+    /// One edit as the editor reports it: `old` becomes `new`.
+    private func edit(_ mac: SyncMac, _ old: String, _ new: String, act: CommittedEdit.Act = .typing,
+                      file: StaticString = #filePath, line: UInt = #line) {
+        let text = mac.doc.displayText
+        guard let hit = text.range(of: old) else { return XCTFail("premise: \(text)", file: file, line: line) }
+        let start = text[..<hit.lowerBound].utf16.count
+        mac.edit([CommittedEdit(range: start..<(start + old.utf16.count), replacement: new, act: act)],
+                 to: text.replacingCharacters(in: hit, with: new))
+    }
+
+    /// **A paragraph the writer has just deleted stays deleted** (review C1).
+    /// A deletion leaves nothing in the pending buffer, so a Revert that
+    /// saved first only for the buffer wrote its own order over it: the log
+    /// held no removal, no later pause wrote one, and the paragraph came back
+    /// at the next open. The same for a paragraph moved.
+    func test_aDeletionNotYetSavedOutlivesTheRevert() async throws {
+        for suggested in [Self.split, ""] {
+            for reported in [false, true] {
+                let leg = "\(suggested.isEmpty ? "emptied" : "split"), reported \(reported)"
+                let (rig, a, note) = try await accepted(suggested, book: Self.five)
+                a.type("Three.", "Three more.")
+                try await a.flush()
+                if reported { edit(a, "\n\nFive.", "") } else { a.type("\n\nFive.", "") }
+                XCTAssertTrue(a.doc.pending.isEmpty(), "premise, \(leg): the deletion is in no pending entry")
+                let pressed = await press(a, note)
+                XCTAssertEqual(pressed, .done, leg)
+                try await assertPage(a, ["One.", "Two.", "Three more.", "Four."], leg)
+                await rig.closeAll()
+            }
+        }
+        let (rig, a, note) = try await accepted(Self.split, book: Self.five)
+        a.type("Three.", "Three more.")
+        try await a.flush()
+        edit(a, "\n\nFive.", "", act: .cut(token: "up"))
+        a.edit([CommittedEdit(range: 0..<0, replacement: "Five.\n\n", act: .paste(token: "up"))],
+               to: "Five.\n\n" + a.doc.displayText)
+        let pressed = await press(a, note)
+        XCTAssertEqual(pressed, .done)
+        try await assertPage(a, ["Five.", "One.", "Two.", "Three more.", "Four."], "moved")
+        await rig.closeAll()
+    }
+
+    /// The same by accept's ⌘Z, and a deletion before the Revert's own ⌘Z
+    /// and before the next (a re-accept, then a revert of it).
+    func test_aDeletionNotYetSavedOutlivesEveryUndo() async throws {
+        for suggested in [Self.split, ""] {
+            let um = UndoManager()
+            let (rig, a, _) = try await accepted(suggested, book: Self.five, undo: um)
+            a.type("Three.", "Three more.")
+            try await a.flush()
+            a.type("\n\nFive.", "")
+            um.undo()
+            await a.doc.awaitPendingUndoWork()
+            try await assertPage(a, ["One.", "Two.", "Three more.", "Four."], "accept's undo")
+            await rig.closeAll()
+
+            let (second, b, note) = try await accepted(suggested, book: Self.five)
+            b.type("Three.", "Three more.")
+            let um2 = UndoManager()
+            _ = await press(b, note, undo: um2)
+            b.type("\n\nFive.", "")
+            um2.undo()
+            await b.doc.awaitPendingUndoWork()
+            XCTAssertEqual(status(b, note), .accepted)
+            b.type("\n\nFour.", "")
+            um2.undo()   // the re-accept's own ⌘Z
+            await b.doc.awaitPendingUndoWork()
+            XCTAssertEqual(status(b, note), .open)
+            try await assertPage(b, ["One.", "Two.", "Three more."], "the Revert's undo, twice")
+            await second.closeAll()
+        }
+    }
+
+    /// A deletion typed while the save before the Revert is still ending (its
+    /// line down, its seal and sweep to come) is in no line: refused, and the
+    /// next press writes it.
+    func test_aDeletionTypedDuringTheSaveIsNotWrittenOver() async throws {
+        let (rig, a, note) = try await accepted(Self.split, book: Self.five)
+        a.type("Three.", "Three more.")
+        a.doc.burstAppendDidLandForTesting = { a.type("\n\nFive.", "") }
+        _ = await press(a, note)
+        XCTAssertEqual(status(a, note), .accepted, "refused")
+        let again = await press(a, note)
+        XCTAssertEqual(again, .done)
+        try await assertPage(a, ["One.", "Two.", "Three more.", "Four."])
+        await rig.closeAll()
+    }
+
+    /// **The writer put the emptied paragraph back by hand** (review I1): the
+    /// text already reads as before the accept, so the Revert reopens the
+    /// note and writes no words, as where the paragraph itself was retyped.
+    func test_aParagraphTheWriterPutBackIsNotDoubled() async throws {
+        for retyped in ["One.\n\nTwo.\n\nThree more.", "One.\n\nNew.\n\nTwo.\n\nThree more."] {
+            let (rig, a, note) = try await accepted("")
+            a.type("Three.", "Three more.")
+            try await a.flush()
+            a.doc.setFullText(retyped)
+            try await a.flush()
+            let page = words(a)
+            XCTAssertTrue(try rowOffersRevert(a, note))
+            XCTAssertTrue(a.doc.acceptedTextDrifted(annotationId: note), "asked first, as for any suggestion")
+            let pressed = await press(a, note)
+            XCTAssertEqual(pressed, .done)
+            XCTAssertEqual(status(a, note), .open)
+            let line = try XCTUnwrap(a.doc.opLogSnapshot.last { $0.kind == .claudeAcceptRevert })
+            XCTAssertTrue(line.changes.isEmpty && line.sequence == nil, "no words written")
+            try await assertPage(a, page, retyped)
+            XCTAssertEqual(status(a, note), .open, "and the note stays open")
+            await rig.closeAll()
+        }
+        // Elsewhere on the page it is another paragraph.
+        let (rig, a, note) = try await accepted("")
+        a.doc.setFullText("One.\n\nThree.\n\nTwo.")
+        try await a.flush()
+        let pressed = await press(a, note)
+        XCTAssertEqual(pressed, .done)
+        try await assertPage(a, ["One.", "Two.", "Three.", "Two."])
+        await rig.closeAll()
+    }
+
+    /// Two splitting suggestions, the second on the first's piece, whose
+    /// paragraph then holds two of its own (review M1a): "Revert anyway"
+    /// would leave the first's other piece, so it is refused.
+    func test_aSecondSplitOnAPieceRefusesTheFirstsRevert() async throws {
+        let (rig, a, note) = try await accepted(Self.split)
+        a.type("Three.", "Three more.")
+        try await a.flush()
+        let pid = try XCTUnwrap(a.page().first { $0.text == "Two B." }?.id)
+        let second = try await a.doc.addAnnotation(
+            kind: .suggestedChange, paragraphId: pid, body: "b", suggestedText: "X one.\n\nY two.")
+        try await a.doc.acceptAnnotation(id: second)
+        try await refuses(a, note, Self.changedSentence)
+        let pressed = await press(a, second)
+        XCTAssertEqual(pressed, .done)
+        let first = await press(a, note)
+        XCTAssertEqual(first, .done, "the second taken back, the first is whole again")
+        try await assertPage(a, ["One.", "Two.", "Three more."])
+        await rig.closeAll()
+    }
+
+    /// Reverted, accepted again by ⌘Z, then rewound to the first accept's
+    /// pieces (review M1b): they are older than the second accept, and still
+    /// the suggestion's.
+    func test_piecesOfAnEarlierAcceptAreStillTheSuggestions() async throws {
+        let (rig, a, note) = try await accepted(Self.split)
+        a.type("Three.", "Three more.")
+        try await a.flush()
+        let moment = try XCTUnwrap(a.doc.opLogSnapshot.last?.opId)
+        let um = UndoManager()
+        _ = await press(a, note, undo: um)
+        um.undo()
+        await a.doc.awaitPendingUndoWork()
+        a.type("One.", "One more.")
+        try await a.flush()
+        _ = try await a.doc.restoreToOp(opId: moment)
+        XCTAssertEqual(words(a), ["One.", "Two B.", "Two C.", "Three more."], "premise")
+        XCTAssertEqual(status(a, note), .accepted, "premise")
+        let pressed = await press(a, note)
+        XCTAssertEqual(pressed, .done)
+        try await assertPage(a, ["One.", "Two.", "Three more."])
+        await rig.closeAll()
+    }
+
+    /// Rewound to just after an emptying accept that was reverted since
+    /// (review M3): the suggestion is accepted there, so Revert is offered.
+    func test_aRewindToTheEmptyingAcceptKeepsItsRevert() async throws {
+        let (rig, a, note) = try await accepted("")
+        let moment = try XCTUnwrap(a.doc.opLogSnapshot.last?.opId)
+        a.type("Three.", "Three more.")
+        try await a.flush()
+        _ = await press(a, note)
+        _ = try await a.doc.restoreToOp(opId: moment)
+        XCTAssertEqual(status(a, note), .accepted)
+        try await a.flush()
+        XCTAssertEqual(status(a, note), .accepted, "after the next pause")
+        let pressed = await press(a, note)
+        XCTAssertEqual(pressed, .done)
+        try await assertPage(a, ["One.", "Two.", "Three."])
+        await rig.closeAll()
+    }
+
+    /// **A keystroke that can change no answer reads nothing** (review I2),
+    /// with Settled open: in an old paragraph, or in a new one that reads as
+    /// no piece before or after. One that makes or breaks a piece is seen.
+    func test_aKeystrokeElsewhereReadsNothing() async throws {
+        let (rig, a, note) = try await accepted(Self.split, book: Self.five)
+        a.type("Five.", "Five.\n\nNew.")
+        try await a.flush()
+        XCTAssertEqual(a.doc.revertRefusals(), [:])
+        let walks = a.doc.revertRefusalsWalksForTesting, work = a.doc.revertWorkForTesting
+        for end in 1...20 {
+            a.type("Four", "Four" + "x")
+            _ = (a.doc.revertRefusals(), a.doc.revertsBringingBack())
+            XCTAssertEqual(a.doc.revertWorkForTesting, work, "an old paragraph, key \(end)")
+        }
+        for end in 1...20 {
+            a.type("New", "New" + "y")
+            _ = (a.doc.revertRefusals(), a.doc.revertsBringingBack())
+            XCTAssertEqual(a.doc.revertWorkForTesting, work + end, "a new one: itself, once a key")
+        }
+        XCTAssertEqual(a.doc.revertRefusalsWalksForTesting, walks, "no walk of the page or the log")
+        a.type("Two C.", "Two C more.")
+        XCTAssertEqual(a.doc.revertRefusals(), [note: .changed])
+        a.type("Two C more.", "Two C.")
+        XCTAssertEqual(a.doc.revertRefusals(), [:])
+        // A Return re-reads the page, never the log.
+        let lines = a.doc.opLogSnapshot.count, before = a.doc.revertWorkForTesting
+        XCTAssertNotNil(a.doc.revertLog)
+        let log = a.doc.revertLog
+        a.type("Four", "Fo\n\nur")
+        XCTAssertEqual(a.doc.revertRefusals(), [:])
+        XCTAssertTrue(a.doc.revertLog === log, "\(lines) lines kept, \(a.doc.revertWorkForTesting - before) read")
+        await rig.closeAll()
+    }
+
+    // MARK: - Beside other work
+
+    /// A log an older build wrote: no order rule, no removals, no records.
+    func test_aDocumentOpenedOnAnOldLog() async throws {
+        for (suggested, seq, pieces) in [
+            (Self.split, ["aaaa", "bbbb", "dddd", "cccc"], [("bbbb", "Two B."), ("dddd", "Two C.")]),
+            ("", ["aaaa", "cccc"], []),
+        ] {
+            let (dir, url) = try makeTestProject(prefix: "revert-old-log", initialMd: "One.\n\nTwo.\n\nThree.")
+            let docId = try resolveDocId(for: url)
+            let store = OpLogStore(projectURL: dir)
+            let note = ULID.generate()
+            func old(_ id: String, _ kind: OpKind, _ changes: [(String, String?, String)], _ seq: [String]? = nil,
+                     about: String? = nil) -> Op {
+                Op(opId: id, docId: docId, at: Date(), device: "mac-a", session: "old", kind: kind,
+                   changes: changes.map { .init(paragraphId: $0.0, prior: $0.1, next: $0.2) }, sequence: seq,
+                   provenance: Op.Provenance(sessionId: "old", annotationBody: "b", sourceAnnotationId: about))
+            }
+            try await store.append(old(ULID.generate(), .bootstrap,
+                                       [("aaaa", nil, "One."), ("bbbb", nil, "Two."), ("cccc", nil, "Three.")],
+                                       ["aaaa", "bbbb", "cccc"]))
+            try await store.append(old(note, .claudeSuggestion, [("bbbb", "Two.", suggested)]))
+            try await store.append(old(ULID.generate(), .claudeAccept, [("bbbb", "Two.", suggested)], about: note))
+            try await store.append(old(ULID.generate(), .typingBurst,
+                                       pieces.map { ($0.0, nil, $0.1) } + [("cccc", "Three.", "Three more.")], seq))
+            let a = SyncMac(device: "mac-a", dir: dir)
+            try await a.open()
+            XCTAssertFalse(a.doc.opLogSnapshot.contains { $0.orderRule != nil }, "premise: an old log")
+            XCTAssertEqual(status(a, note), .accepted, "premise")
+            XCTAssertTrue(try rowOffersRevert(a, note))
+            let pressed = await press(a, note)
+            XCTAssertEqual(pressed, .done)
+            try await assertPage(a, ["One.", "Two.", "Three more."], "suggested \(suggested)")
+            await a.doc.close()
+        }
+    }
+
+    /// The scene the pieces stand in, cut and pasted at the end; and two
+    /// other paragraphs joined.
+    func test_piecesMovedTogether_andAJoinElsewhere() async throws {
+        let (rig, a, note) = try await accepted(Self.split, book: Self.five)
+        a.type("Three.", "Three more.")
+        try await a.flush()
+        let scene = "One.\n\nTwo B.\n\nTwo C.\n\n"
+        edit(a, scene, "", act: .cut(token: "scene"))
+        let end = a.doc.displayText.utf16.count
+        a.edit([CommittedEdit(range: end..<end, replacement: "\n\nOne.\n\nTwo B.\n\nTwo C.", act: .paste(token: "scene"))],
+               to: a.doc.displayText + "\n\nOne.\n\nTwo B.\n\nTwo C.")
+        edit(a, "Four.\n\nFive.", "Four. Five.")
+        XCTAssertEqual(words(a), ["Three more.", "Four. Five.", "One.", "Two B.", "Two C."], "premise")
+        let pressed = await press(a, note)
+        XCTAssertEqual(pressed, .done)
+        try await assertPage(a, ["Three more.", "Four. Five.", "One.", "Two."])
+        await rig.closeAll()
+    }
+
+    /// Translations: the original paragraph's own is current again, and a
+    /// piece's asks for nothing once the piece has gone.
+    func test_translationsOfThePieces() async throws {
+        let (rig, a, note) = try await accepted(Self.split)
+        a.type("Three.", "Three more.")
+        try await a.flush()
+        let page = a.page()
+        func record(_ id: String, _ source: String, _ text: String) -> TranslationRecord {
+            TranslationRecord(paragraphId: id, language: "es", text: text, sourceHash: TranslationHash.hash(source))
+        }
+        let records = [record(page[1].id, "Two.", "Dos."), record(page[2].id, "Two C.", "Dos C.")]
+        _ = await press(a, note)
+        let derived = TranslationDeriver.derive(
+            records: records, sequence: a.doc.sequence, paragraphs: a.doc.paragraphs, language: "es")
+        XCTAssertEqual(derived.entries.map(\.paragraphId), a.doc.sequence)
+        XCTAssertEqual(derived.entries[1].translatedText, "Dos.")
+        XCTAssertEqual(derived.entries[1].status, .fresh)
+        XCTAssertEqual(derived.orphans.map(\.text), ["Dos C."], "kept, as for any paragraph that left, and asked for no more")
+        await rig.closeAll()
+    }
+
+    /// History: the Revert is one line, and a rewind to it or to before it
+    /// gives the page of that moment.
+    func test_historyHoldsTheRevertAsOneMoment() async throws {
+        for (suggested, before) in [(Self.split, ["One.", "Two B.", "Two C.", "Three more."]), ("", ["One.", "Three more."])] {
+            let (rig, a, note) = try await accepted(suggested)
+            a.type("Three.", "Three more.")
+            try await a.flush()
+            let lines = a.doc.opLogSnapshot.count
+            _ = await press(a, note)
+            let added = a.doc.opLogSnapshot.dropFirst(lines)
+            XCTAssertEqual(added.filter { Deriver.appliesToManuscript($0.kind) }.map(\.kind), [.claudeAcceptRevert])
+            let moment = try XCTUnwrap(added.first { $0.kind == .claudeAcceptRevert }?.opId)
+            let ops = a.doc.opLogSnapshot
+            func at(_ id: String) -> [String] {
+                let state = Deriver.derive(ops: ops, upTo: .atOp(opId: id, at: Date()))
+                return state.sequence.map { state.paragraphs[$0] ?? "" }
+            }
+            XCTAssertEqual(at(moment), ["One.", "Two.", "Three more."])
+            XCTAssertEqual(at(ops[lines - 1].opId), before)
+            a.type("One.", "One more.")
+            _ = try await a.doc.restoreToOp(opId: moment)
+            try await assertPage(a, ["One.", "Two.", "Three more."])
+            await rig.closeAll()
+        }
     }
 
     // MARK: - Still as the accept wrote it

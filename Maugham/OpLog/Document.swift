@@ -396,13 +396,22 @@ public final class Document {
     /// section asks it in `body`). Its inputs are the mirror (cleared with
     /// `restoreStandingMemo`, below), and the page's order and `liveHomes`
     /// (the memo's key: a join or split typed and not yet saved changes
-    /// them), and `words`, the page's, held only where an accept split its
-    /// paragraph (its answer reads them). Ignored by observation: it is filled from inside a `body`.
+    /// them), and `watch`, the words an answer turns on where an accept split
+    /// or emptied its paragraph (never the page's: a copy of `paragraphs`
+    /// held here would be copied whole by the next keystroke). Ignored by
+    /// observation: it is filled from inside a `body`.
     @ObservationIgnored internal var revertRefusalsMemo:
-        (sequence: [String], homes: ParagraphHomes, words: [String: String]?,
+        (sequence: [String], homes: ParagraphHomes, watch: RevertWatch?,
          refused: [String: SuggestionSplice.Reshaped], bringsBack: Set<String>)?
 
-    /// Test-observable: how many times `revertRefusals` walked the log
+    /// The log's half of those answers, kept until the log changes: a Return
+    /// changes the page's order and re-reads the page alone.
+    @ObservationIgnored internal var revertLog: RevertLog?
+
+    /// Test-observable: the lines and paragraphs those answers read.
+    @ObservationIgnored internal var revertWorkForTesting = 0
+
+    /// Test-observable: how many times `revertRefusals` walked the page
     /// rather than answering from its memo.
     @ObservationIgnored internal var revertRefusalsWalksForTesting = 0
 
@@ -416,6 +425,7 @@ public final class Document {
         restoreStandingMemo.removeAll()
         maughamNotesMemo = nil
         revertRefusalsMemo = nil
+        revertLog = nil
     }
 
     /// The ONE mirror-append (RULING-36: the timeline is the writer's own,
@@ -2869,7 +2879,7 @@ public final class Document {
     /// sweep, so a sweep flagged by another restore inside that await is
     /// cleared unrun — an open note left over a removed paragraph, no words
     /// lost.
-    private var nothingUnwritten: Bool {
+    internal var nothingUnwritten: Bool {
         pending.isEmpty() && !_orderingChangedSinceLoad && !aReturnIsUnwritten
     }
 

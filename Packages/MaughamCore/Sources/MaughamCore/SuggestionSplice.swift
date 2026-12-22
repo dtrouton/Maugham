@@ -682,27 +682,20 @@ public enum SuggestionSplice {
     /// paragraph (`ParagraphHomes.absorbedAnother`: those words would leave
     /// with the revert, review I1). An accept that carries no change has
     /// nowhere to write: `.gone`. An accept that split or emptied its
-    /// paragraph is read with what became of it (`reshapedByItsAccept`).
+    /// paragraph is read with what became of it (`RevertPage.target(of:)`).
     /// `ops` is the log the page is derived from.
     public static func revertTarget(
         of accept: Op, sequence: [String], paragraphs: [String: String], homes: ParagraphHomes, ops: [Op]
     ) -> RevertTarget {
-        guard let change = accept.changes.first else { return .gone }
-        return reshapedByItsAccept(
-            change, acceptedBy: accept,
-            plain: plainRevertTarget(of: accept, into: change.paragraphId, sequence: sequence,
-                                     paragraphs: paragraphs, homes: homes),
-            sequence: sequence, paragraphs: paragraphs, homes: homes, ops: ops)
+        RevertPage(log: RevertLog(ops: ops), sequence: sequence, paragraphs: paragraphs, homes: homes).target(of: accept)
     }
 
-    /// `revertTarget` read off the accepted paragraph `pid` alone.
-    private static func plainRevertTarget(
-        of accept: Op, into pid: String, sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
+    /// `revertTarget` read off the accepted paragraph `pid` alone, `id` being
+    /// the paragraph on the page at its home.
+    static func plainRevertTarget(
+        of accept: Op, into pid: String, standing id: String?, paragraphs: [String: String], homes: ParagraphHomes
     ) -> RevertTarget {
-        let wanted = homes.home(of: pid)
-        guard let id = sequence.contains(pid) ? pid : sequence.first(where: { homes.home(of: $0) == wanted }) else {
-            return .gone
-        }
+        guard let id else { return .gone }
         if let why = reshaped(anchoredOn: pid, noteCreatedBy: accept.opId, writingInto: id, homes: homes),
            why != .split || homes.splitHalfStands(pid, after: accept.opId) {
             return .reshaped(why)

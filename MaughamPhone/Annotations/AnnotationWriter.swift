@@ -566,6 +566,11 @@ struct AnnotationWriter: Sendable {
         case .restore(let accept):
             let state = Deriver.deriveWithSequenceFallback(ops: ops)
             switch SuggestionSplice.revertTarget(of: accept, in: state, ops: ops) {
+            case .paragraph(_, let text) where text == accept.changes.first?.prior ?? "":
+                // It reads as before the accept already: the note reopens
+                // and no words are written, as on the Mac.
+                return marked(makeLifecycleOp(
+                    for: annotation, kind: .claudeAcceptRevert, changes: [], userResponse: nil))
             case .paragraph(let id, let text):
                 return marked(try makeAcceptRevert(for: annotation, acceptOp: accept, into: id, currentParagraph: text))
             case .paragraphs(let rewrite):

@@ -896,35 +896,42 @@ extension Document {
     /// note's newest applied accept whose target is reshaped
     /// (`SuggestionSplice.revertTarget`). One walk of the log, for a list of
     /// rows, and none while nothing it reads has changed (tripwire 4; review
-    /// M5a: `revertRefusalsMemo`, cleared with every mirror write, keyed on
-    /// the page's order and `liveHomes`, and on its words only where an
-    /// accept split its paragraph); the press asks the same answer.
+    /// M5a: `revertRefusalsMemo`, keyed on the page's order, `liveHomes` and
+    /// the few words an answer turns on, `RevertWatch`; `revertLog` is the
+    /// log's half, kept until the log changes); the press asks the same
+    /// answer.
     public func revertRefusals() -> [String: SuggestionSplice.Reshaped] { revertStandings().refused }
 
-    /// **Which accepted suggestions' Revert brings their paragraph back**:
-    /// those whose accept emptied it, though it has since left the page, so
-    /// the row offers Revert for a paragraph that is not there.
+    /// **Which accepted suggestions' Revert is offered though their paragraph
+    /// is off the page**: it brings the paragraph back, or the writer has put
+    /// the words back by hand and the note alone reopens.
     /// `revertRefusals`' walk and memo.
     public func revertsBringingBack() -> Set<String> { revertStandings().bringsBack }
 
     private func revertStandings() -> (refused: [String: SuggestionSplice.Reshaped], bringsBack: Set<String>) {
         let homes = liveHomes
         if let memo = revertRefusalsMemo, memo.sequence == sequence, memo.homes == homes,
-           memo.words.map({ $0 == paragraphs }) ?? true { return (memo.refused, memo.bringsBack) }
+           revertRefusalsMemo?.watch?.holds(over: paragraphs, read: &revertWorkForTesting) ?? true {
+            return (memo.refused, memo.bringsBack)
+        }
         revertRefusalsWalksForTesting += 1
+        let log = revertLog ?? RevertLog(ops: _opLogMirror)
+        let before = revertLog == nil ? 0 : log.work
+        revertLog = log
+        let page = RevertPage(log: log, sequence: sequence, paragraphs: paragraphs, homes: homes)
+        defer { revertWorkForTesting += page.work + log.work - before }
         var refused: [String: SuggestionSplice.Reshaped] = [:]
         var bringsBack: Set<String> = []
-        var readsWords = false
-        for (id, accept) in SuggestionSplice.newestAppliedAccepts(in: _opLogMirror) {
-            if SuggestionSplice.splitsItsParagraph(accept) { readsWords = true }
-            switch SuggestionSplice.revertTarget(
-                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes, ops: _opLogMirror) {
+        for (id, accept) in log.accepts {
+            switch page.target(of: accept) {
             case .reshaped(let why): refused[id] = why
             case .paragraphs(let rewrite) where rewrite.returns: bringsBack.insert(id)
+            case .paragraph(let at, _) where homes.home(of: at) != homes.home(of: accept.changes[0].paragraphId):
+                bringsBack.insert(id)
             case .paragraphs, .paragraph, .gone: break
             }
         }
-        revertRefusalsMemo = (sequence, homes, readsWords ? paragraphs : nil, refused, bringsBack)
+        revertRefusalsMemo = (sequence, homes, page.watch(), refused, bringsBack)
         return (refused, bringsBack)
     }
 
@@ -963,8 +970,13 @@ extension Document {
         //
         // Before every guard below, and refused if a merge the save waited
         // for changed the paragraph, exactly as in accept (review C1).
+        // **Everything unwritten, not the buffer alone** (review C1): a
+        // paragraph just deleted or moved is in no pending entry, and a
+        // Revert that carries the page's order would write it into the log
+        // with no removal, so the deletion would never be written and the
+        // paragraph would come back at the next open.
         let seen = paragraphs
-        if !pending.isEmpty() { try await flushBurstNow() }
+        if !nothingUnwritten { try await flushBurstNow() }
         try requireDispositionPermitted(.claudeAcceptRevert)
         guard let creation = _opLogMirror.first(where: { $0.opId == id }),
               AnnotationKind.fromOpKind(creation.kind) == .suggestedChange else {
@@ -1017,6 +1029,9 @@ extension Document {
             pid = whole.paragraphId
             currentText = whole.prior
             rewrite = whole
+            // An edit made while the save was ending is in no line yet, and
+            // this one carries the page's order.
+            guard nothingUnwritten else { throw AnnotationAcceptError.paragraphChangedDuringThePress }
         }
         let restored = acceptChange.prior ?? ""
         // The live text already reads as the text Revert would restore (the
