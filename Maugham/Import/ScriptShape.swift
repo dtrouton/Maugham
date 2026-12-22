@@ -1,8 +1,9 @@
 import Foundation
 import MaughamCore
 
-/// Whether text is laid out as a script. Judged on shape alone, and only ever
-/// a suggestion: the writer's choice stands over it.
+/// Whether text is laid out as a script. Judged on shape alone, unless the file
+/// says what its lines are, and only ever a suggestion: the writer's choice
+/// stands over it.
 ///
 /// Three shapes count, each only where it is a fair part of the lines, so that
 /// a page of script quoted in a novel makes no script of it: two scene headings
@@ -22,6 +23,7 @@ enum ScriptShape {
             case .body, .verbatim, .heading, .title, .quote: break
             case .listItem, .sceneBreak, .table, .image: cue = nil; lines += 1; continue
             case .possibleSceneBreak: continue
+            case .script: return true
             }
             for raw in paragraph.plainText.split(whereSeparator: \.isNewline) {
                 let line = raw.trimmingCharacters(in: .whitespaces)

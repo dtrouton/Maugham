@@ -10,7 +10,8 @@ extension ImportedDocument {
     /// standing on its own. The reader's own marks win. Then a Markdown file
     /// starts a part at each heading of its shallowest level that comes more than
     /// once, as `WordWalk` has it. Then lines that are only a chapter label start
-    /// one, where there are two or more. A Fountain file has none.
+    /// one, where there are two or more. A script is one piece, whatever its
+    /// headings say: a Fountain file, or one whose lines have types (`isText`).
     func markingParts(fileName: String) -> ImportedDocument {
         if manuscriptFormat?.isScreenplay == true { return self }
         var cuts = Cuts()
@@ -124,7 +125,7 @@ extension ImportedParagraph {
     fileprivate var isText: Bool {
         switch role {
         case .body, .verbatim, .title, .heading: return true
-        case .listItem, .quote, .sceneBreak, .possibleSceneBreak, .table, .image: return false
+        case .listItem, .quote, .sceneBreak, .possibleSceneBreak, .table, .image, .script: return false
         }
     }
 

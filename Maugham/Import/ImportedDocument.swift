@@ -82,6 +82,24 @@ struct ImportedDocument: Sendable, Equatable {
     }
 }
 
+/// What a line of a script is, where the file says so and nobody has to judge
+/// it by its shape. Its text is only text: nothing typed in it is Fountain.
+enum ScriptLine: Sendable, Equatable {
+    /// `number` as the file has it ("4A"), without marks.
+    case sceneHeading(number: String?)
+    /// Also a file's plain "General" line.
+    case action
+    /// Who speaks. `isDual` for the second of two who speak at once.
+    case character(isDual: Bool)
+    case parenthetical
+    case dialogue
+    case transition
+    /// Fountain has none: written as a scene heading, and told.
+    case shot
+    case lyric
+    case centred
+}
+
 /// A stretch of paragraphs the file itself sets apart.
 struct ImportedPart: Sendable, Equatable {
     /// How the file marked where it starts.
@@ -120,11 +138,14 @@ struct ImportedParagraph: Sendable, Equatable {
         /// A paragraph of a file that is a manuscript already
         /// (`manuscriptFormat`). It holds no blank line.
         case verbatim
+        /// A line of a script whose file says what it is. One with nothing in it
+        /// is kept: inside a speech it is a pause.
+        case script(ScriptLine)
 
         var isTitleOrHeading: Bool {
             switch self {
             case .title, .heading: return true
-            case .body, .listItem, .quote, .sceneBreak, .possibleSceneBreak, .table, .image, .verbatim: return false
+            case .body, .listItem, .quote, .sceneBreak, .possibleSceneBreak, .table, .image, .verbatim, .script: return false
             }
         }
 
@@ -132,7 +153,7 @@ struct ImportedParagraph: Sendable, Equatable {
         var standsApart: Bool {
             switch self {
             case .title, .heading, .sceneBreak, .possibleSceneBreak, .table, .image: return true
-            case .body, .listItem, .quote, .verbatim: return false
+            case .body, .listItem, .quote, .verbatim, .script: return false
             }
         }
     }
@@ -143,6 +164,9 @@ struct ImportedParagraph: Sendable, Equatable {
     var startsPart: ImportedPart.Mark?
     /// Straight under the paragraph before it, with no blank line between.
     var followsOn = false
+
+    /// What line of a script it is; nil where the file does not say.
+    var scriptLine: ScriptLine? { if case .script(let line) = role { return line } else { return nil } }
 
     /// Every run, a table's cells included.
     var allRuns: [ImportedRun] {
@@ -161,7 +185,7 @@ struct ImportedParagraph: Sendable, Equatable {
     var isBlank: Bool {
         switch role {
         case .sceneBreak, .possibleSceneBreak, .image: return false
-        case .body, .title, .heading, .listItem, .quote, .table, .verbatim:
+        case .body, .title, .heading, .listItem, .quote, .table, .verbatim, .script:
             return allRuns.allSatisfy {
                 $0.footnote == nil && $0.text.unicodeScalars.allSatisfy(MarkdownInline.isSpace)
             }
@@ -252,7 +276,8 @@ struct ImportLoss: Sendable, Equatable {
         case underline
         /// Typed text that would read as Markdown or Fountain, where the grammar
         /// has no silent escape: a backslash, a space or, in a script, the `!`
-        /// that makes a line plain action was added, and it shows.
+        /// that makes a line plain action was added, and it shows. Also a bracket
+        /// a direction in a script had to have.
         case typedMarks
         /// Typed list markers held as text by a non-breaking space. Nothing shows.
         case typedLists
@@ -275,6 +300,13 @@ struct ImportLoss: Sendable, Equatable {
         case nestedLists
         /// Numbered lists that do not start at 1, which publish from 1.
         case listNumbers
+        // Found by `ScriptTextWriter`, over a file that says what each line is.
+        /// Lines Fountain reads as something else, whatever is done.
+        case lineTypes
+        /// Shots, which are written as scene headings.
+        case shots
+        /// Scene numbers Fountain cannot hold; all of them, in prose.
+        case sceneNumbers
     }
     let kind: Kind
     var count: Int
@@ -298,7 +330,7 @@ struct ImportLoss: Sendable, Equatable {
         // The writer was done with them.
         case .resolvedComments: return .shown
         case .textBoxes, .drawings, .headersAndFooters, .tables, .hiddenText, .comments, .changes, .symbols, .embedded,
-             .typedMarks, .links, .footnotes, .images:
+             .typedMarks, .links, .footnotes, .images, .lineTypes, .shots, .sceneNumbers:
             return words > 0 ? .words : .shown
         case .formatting, .joinedLines, .underline, .typedLists, .emphasis, .lineBreaks, .nestedLists, .listNumbers:
             return words > 0 ? .words : .quiet
@@ -335,7 +367,8 @@ struct ImportLoss: Sendable, Equatable {
                 + "You can see it in the text."
         case .typedLists: return counted("line that looks", "lines that look") + " like a list stay\(count == 1 ? "s" : "") as typed."
         case .emphasis: return "Bold and italics that touch are made one, in \(counted("place", "places"))."
-        case .lineBreaks: return counted("line break", "line breaks") + " inside a heading, a table or a link "
+        case .lineBreaks: return counted("line break", "line breaks") + " inside a heading, "
+            + (inScript ? "a name or a direction " : "a table or a link ")
             + (count == 1 ? "is a space now." : "are spaces now.")
         case .links: return counted("link is", "links are") + " kept as words only."
         case .footnotes:
@@ -346,6 +379,11 @@ struct ImportLoss: Sendable, Equatable {
         case .missing: return "Some words this file holds did not come across\(lost)."
         case .nestedLists: return "Lists inside lists are published as one level."
         case .listNumbers: return "A numbered list that does not start at 1 is published from 1."
+        case .lineTypes:
+            return counted("line is", "lines are") + " a different kind of line now, such as a speech with no name above it. Check how "
+                + (count == 1 ? "it reads." : "they read.")
+        case .shots: return counted("shot is a scene heading", "shots are scene headings") + " now."
+        case .sceneNumbers: return counted("scene number", "scene numbers") + " left out."
         }
     }
 }

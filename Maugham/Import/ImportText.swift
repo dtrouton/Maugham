@@ -138,7 +138,7 @@ struct ImportText: Sendable, Equatable {
         /// own escapes are left to it.
         private static func unguarded(_ text: String) -> String {
             guard text.contains("\\") else { return text }
-            return text.replacing(/\\\\|\\([#>\[\]()!<])/) { $0.1.map(String.init) ?? #"\\"# }
+            return text.replacing(/\\\\|\\([#>\[\]()!<.=@])/) { $0.1.map(String.init) ?? #"\\"# }
         }
 
         private mutating func appendLines(_ block: String) {
@@ -200,10 +200,22 @@ struct ImportText: Sendable, Equatable {
                     continue
                 }
                 if let first = line.first, "!@>~".contains(first)
-                    || (first == "." && line.dropFirst().first.map { $0.isLetter || $0.isNumber } == true) {
+                    || (first == "." && line.dropFirst().first.map { $0 != "." } == true) {
                     out.add(.layout, "mark \(first) \(here)")
                     line.removeFirst()
                     if first == ">", line.hasSuffix("<") { line.removeLast() }
+                }
+                // Two who speak at once, and a scene's number.
+                if line.hasSuffix("^") {
+                    out.add(.layout, "mark ^ \(here)")
+                    line.removeLast()
+                } else if line.hasSuffix("#"), let open = line.dropLast().lastIndex(of: "#"),
+                          case let number = line[open...].dropFirst().dropLast(), !number.isEmpty,
+                          number.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) {
+                    out.add(.layout, "number \(number) \(here)")
+                    line.removeSubrange(open...)
+                } else if line.hasSuffix("^\\") || line.hasSuffix("#\\") || line.hasSuffix("<\\") {
+                    line.removeLast() // which held a typed one
                 }
                 if line.contains("_") {
                     line = line.replacing(/(^|[^\\\w])_([^_]+)_(?!\w)/) {
@@ -258,11 +270,11 @@ struct ImportText: Sendable, Equatable {
         for loss in losses.all {
             switch loss.kind {
             case .textBoxes, .drawings, .headersAndFooters, .hiddenText, .comments, .changes, .resolvedComments,
-                 .embedded, .images, .symbols, .tables, .unchecked, .missing:
+                 .embedded, .images, .symbols, .tables, .unchecked, .missing, .sceneNumbers:
                 for n in 0..<loss.count { add(.leftBehind, "\(loss.kind) \(n)") }
             // How it was converted, not something the file holds besides.
             case .formatting, .cutOff, .joinedLines, .underline, .typedMarks, .typedLists, .emphasis, .lineBreaks,
-                 .links, .footnotes, .nestedLists, .listNumbers:
+                 .links, .footnotes, .nestedLists, .listNumbers, .lineTypes, .shots:
                 break
             }
         }

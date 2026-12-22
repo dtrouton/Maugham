@@ -10,6 +10,10 @@ import MaughamCore
 /// writer may have typed for Fountain (`.`, `@`, `>`, `~`) is left. What a line
 /// reads as is asked of `FountainTokenizer`.
 ///
+/// Where the file says what each line is (`ScriptLine`), it is written as that,
+/// with the mark Fountain needs and nothing typed in it a mark (`ScriptLineGuard`).
+/// A line Fountain has no way to say is action, and is told.
+///
 /// A Fountain file is written untouched. A Markdown file keeps its marks, since
 /// its emphasis is Fountain's too, but nothing in it is hidden either.
 enum ScriptTextWriter {
@@ -20,17 +24,22 @@ enum ScriptTextWriter {
     static let longestBlock = 20_000
 
     static func write(
-        _ document: ImportedDocument, paragraphs range: Range<Int>? = nil, options: MarkdownWriter.Options = .init()
+        _ document: ImportedDocument, paragraphs range: Range<Int>? = nil, options: MarkdownWriter.Options = .init(),
+        tally: ScriptLineGuard.Tally? = nil
     ) -> WrittenText {
         let range = range ?? document.paragraphs.indices
         let notes = document.footnotes(shownIn: range)
-        let job = Job(document: document, labels: Dictionary(uniqueKeysWithValues: notes.enumerated().map { ($1, $0 + 1) }))
+        let job = Job(document: document, labels: Dictionary(uniqueKeysWithValues: notes.enumerated().map { ($1, $0 + 1) }),
+                      lineGuard: ScriptLineGuard(tally: tally))
         var placer = TextPlacer(document, range, options, changeWork: changeWork)
         for group in groups(document.paragraphs, range) {
             let isFirst = placer.out.paragraphs.isEmpty
             placer.place(group.flatMap { document.paragraphs[$0].allRuns }) { accepting, losses in
                 job.blocks(group, opensText: isFirst, accepting: accepting, losses: &losses)
             }
+        }
+        if document.paragraphs[range].contains(where: { $0.scriptLine != nil }) {
+            placer.out.losses.add(.lineTypes, count: job.lineGuard.misread(placer.out, of: document))
         }
         for note in notes {
             placer.place(document.footnotes[note] ?? []) { accepting, losses in
@@ -46,14 +55,22 @@ enum ScriptTextWriter {
         TextPlacer.changeWork(groups(document.paragraphs, range ?? document.paragraphs.indices), of: document, options: options)
     }
 
-    /// The paragraphs written together: lines with no blank between them.
+    /// The paragraphs written together: lines with no blank between them, or a
+    /// speech and the name over it, with whatever is blank in it.
     private static func groups(_ paragraphs: [ImportedParagraph], _ range: Range<Int>) -> [Range<Int>] {
         var out: [Range<Int>] = []
         var length = 0
+        func follows(_ i: Int, _ group: Range<Int>) -> Bool {
+            let own = paragraphs[i], above = paragraphs[i - 1]
+            switch (own.scriptLine, paragraphs[group.lowerBound].scriptLine) {
+            case (let line?, let first?): return own.isBlank || (line.isUnderAName && (first.speaks || first.isUnderAName))
+            case (nil, nil): return own.followsOn && !own.role.standsApart && !above.role.standsApart
+            case (_?, nil), (nil, _?): return false
+            }
+        }
         for i in range {
             let own = TextPlacer.length(of: paragraphs[i].runs)
-            if paragraphs[i].followsOn, !paragraphs[i].role.standsApart, let last = out.last,
-               !paragraphs[i - 1].role.standsApart, length + own <= longestBlock {
+            if let last = out.last, follows(i, last), length + own <= longestBlock {
                 out[out.count - 1] = last.lowerBound..<(i + 1)
                 length += own
             } else {
@@ -72,21 +89,28 @@ enum ScriptTextWriter {
         /// The source paragraph it is the first line of.
         var source: Int?
 
-        /// Makes it plain action.
-        mutating func force() {
-            text = "!" + text
-            comments = comments.mapValues { ($0.lowerBound + 1)..<($0.upperBound + 1) }
+        mutating func write(as form: ScriptLineGuard.Form) {
+            text = form.written(text)
+            let moved = (form.mark + form.front).utf16.count
+            comments = comments.mapValues { ($0.lowerBound + moved)..<($0.upperBound + moved) }
         }
+
+        /// Makes it plain action.
+        mutating func force() { write(as: .init(mark: "!")) }
     }
 
     private struct Job {
         let document: ImportedDocument
         let labels: [String: Int]
+        let lineGuard: ScriptLineGuard
 
         func blocks(
             _ group: Range<Int>, opensText: Bool, accepting: Set<String>, losses: inout ImportLosses
         ) -> [TextPlacer.Block] {
             if document.manuscriptFormat?.isScreenplay == true { return TextPlacer.passedThrough(group, of: document) }
+            if document.paragraphs[group.lowerBound].scriptLine != nil {
+                return typedLines(group, opensText: opensText, accepting, &losses).map(joined)
+            }
             var page = 0
             if opensText {
                 var ignored = ImportLosses()
@@ -110,7 +134,8 @@ enum ScriptTextWriter {
                     self.add(runs, marker: marker, from: source, unmarked: unmarked, accepting, to: &blocks, &losses)
                 }
                 switch paragraph.role {
-                case .body, .verbatim:
+                // Those with a type never get here (`typedLines`).
+                case .body, .verbatim, .script:
                     _ = add(paragraph.runs, losses: &losses)
                 case .title, .heading, .quote:
                     if add(paragraph.runs, losses: &losses) { losses.add(.formatting) }
@@ -136,6 +161,99 @@ enum ScriptTextWriter {
             blocks.removeAll(where: \.isEmpty)
             return blocks
         }
+
+        // MARK: Lines whose type is known
+
+        /// The lines of each block. A name and the speech under it are one; any
+        /// other paragraph is on its own.
+        private func typedLines(
+            _ group: Range<Int>, opensText: Bool, _ accepting: Set<String>, _ losses: inout ImportLosses
+        ) -> [[Line]] {
+            var blocks: [[Line]] = []
+            /// What was written last, and whether a blank came after it.
+            var last: ScriptLine?
+            var isHeld = false
+            for source in group {
+                guard let own = document.paragraphs[source].scriptLine else { continue }
+                var text = MarkdownInline(document.paragraphs[source].runs, accepting: accepting, labels: labels, forScript: true, losses: &losses)
+                guard !text.units.allSatisfy(\.isSpace) else { isHeld = true; continue }
+                text.settleLinks(.caption, &losses)
+                let kind = written(own, length: text.units.count, inSpeech: last?.speaks == true, &losses)
+                if kind == .shot { losses.add(.shots) }
+                if kind.isOneLine {
+                    text.units = MarkdownInline.trimmed(text.units)
+                    text.settleBreaks(.caption, &losses)
+                }
+                var isFirst = true
+                for units in text.units.split(omittingEmptySubsequences: false, whereSeparator: { $0.scalar == "\n" }) {
+                    let line = MarkdownInline(units: MarkdownInline.trimmed(Array(units)), addresses: [])
+                    guard !line.units.isEmpty else { isHeld = true; continue }
+                    let inSpeech = kind.isUnderAName && last?.speaks == true
+                    if inSpeech {
+                        // Two spaces keep the speech open.
+                        if isHeld { blocks[blocks.count - 1].append(Line(text: "  ")) }
+                    } else if isHeld || (isFirst && !(kind == .lyric && last == .lyric)) || blocks.isEmpty {
+                        blocks.append([])
+                    }
+                    let isTop = blocks[blocks.count - 1].isEmpty
+                    var out = write(line, as: kind, under: inSpeech ? .speech : !isTop ? .line : opensText && blocks.count == 1 ? .nothing : .blank,
+                                    &losses)
+                    if isFirst { out.source = source }
+                    blocks[blocks.count - 1].append(out)
+                    last = kind
+                    isHeld = false
+                    isFirst = false
+                }
+            }
+            return blocks
+        }
+
+        /// What a line is written as: action, where it cannot be what it is.
+        private func written(_ own: ScriptLine, length: Int, inSpeech: Bool, _ losses: inout ImportLosses) -> ScriptLine {
+            let isTooLong = length > ScriptLineGuard.longestName
+            switch own {
+            case .action, .lyric, .centred: return own
+            case .dialogue, .parenthetical: return inSpeech ? own : .action
+            case .shot, .character, .transition: return isTooLong ? .action : own
+            case .sceneHeading(let number):
+                guard let number = number?.trimmingCharacters(in: .whitespacesAndNewlines), !number.isEmpty else {
+                    return isTooLong ? .action : .sceneHeading(number: nil)
+                }
+                if !isTooLong, lineGuard.holds(number: number) { return .sceneHeading(number: number) }
+                losses.add(.sceneNumbers)
+                return isTooLong ? .action : .sceneHeading(number: nil)
+            }
+        }
+
+        private func write(
+            _ line: MarkdownInline, as kind: ScriptLine, under above: ScriptLineGuard.Above, _ losses: inout ImportLosses
+        ) -> Line {
+            var line = line
+            if kind.printsItsMarks {
+                if line.units.contains(where: { !$0.isSpace && !$0.traits.isEmpty }) { losses.add(.formatting) }
+            } else {
+                let looks = zip(line.units, line.units.dropFirst()).reduce(0) { $0 + ($1.0.traits == $1.1.traits ? 0 : 1) }
+                if looks > ScriptLineGuard.mostLooks {
+                    for i in line.units.indices { line.units[i].traits = [] }
+                    losses.add(.formatting)
+                }
+                if kind == .parenthetical {
+                    // A mark outside the brackets would make speech of it.
+                    let end = line.units.count - 1
+                    if line.units[0].scalar == "(" { line.units[0].traits = [] }
+                    if line.units[end].scalar == ")" { line.units[end].traits = [] }
+                }
+                line.settleEmphasis(&losses)
+            }
+            let text = LineText(line, marker: "", marked: !kind.printsItsMarks)
+            let form = lineGuard.form(of: text.text, as: kind, under: above)
+            losses.add(.typedMarks, count: text.shown + form.shown(in: text.text))
+            var written = Line(text: text.text, comments: line.commented(text.ranges))
+            written.write(as: form)
+            return written
+        }
+
+        // MARK: -
 
         func note(_ id: String, accepting: Set<String>, losses: inout ImportLosses) -> [TextPlacer.Block] {
             losses.add(.footnotes)
@@ -191,7 +309,7 @@ enum ScriptTextWriter {
             _ line: MarkdownInline, marker: String, opensBlock: Bool, unmarked: Bool, _ losses: inout ImportLosses
         ) -> Line {
             var line = line
-            var out = ScriptLine(line, marker: marker, marked: false)
+            var out = LineText(line, marker: marker, marked: false)
             let plain = Self.reading(out.text, opensBlock: opensBlock)
             // `.38` and `~50` are typed numbers, not marks.
             var isForced = plain?.isForced == true && out.text.unicodeScalars.dropFirst().first?.properties.numericType != nil
@@ -200,7 +318,7 @@ enum ScriptTextWriter {
                 isForced = plain.map(Self.isHidden) == true
             } else {
                 line.settleEmphasis(&losses)
-                out = ScriptLine(line, marker: marker, marked: true)
+                out = LineText(line, marker: marker, marked: true)
                 // Our own marks can make another line of it, as they do of `..`.
                 if !isForced, let marked = Self.reading(out.text, opensBlock: opensBlock) {
                     isForced = Self.isHidden(marked) || Self.printsItsMarks(marked)
@@ -252,8 +370,37 @@ enum ScriptTextWriter {
     }
 }
 
+extension ScriptLine {
+    /// Whether a speech may go on under it.
+    fileprivate var speaks: Bool {
+        switch self {
+        case .character, .parenthetical, .dialogue: return true
+        case .sceneHeading, .action, .transition, .shot, .lyric, .centred: return false
+        }
+    }
+
+    /// Whether it belongs to the name above it.
+    fileprivate var isUnderAName: Bool {
+        switch self {
+        case .parenthetical, .dialogue, .lyric: return true
+        case .sceneHeading, .action, .character, .transition, .shot, .centred: return false
+        }
+    }
+
+    /// Publish prints it letter for letter, emphasis marks and all.
+    fileprivate var printsItsMarks: Bool {
+        switch self {
+        case .sceneHeading, .shot, .character, .transition: return true
+        case .action, .parenthetical, .dialogue, .lyric, .centred: return false
+        }
+    }
+
+    /// Two lines of it would be two scenes, or two people.
+    fileprivate var isOneLine: Bool { self == .parenthetical || printsItsMarks }
+}
+
 /// One line's units as Fountain, and where each was written.
-private struct ScriptLine {
+private struct LineText {
     private(set) var text = ""
     /// In UTF-16, each with its own escape.
     private(set) var ranges: [Range<Int>] = []

@@ -189,6 +189,18 @@ enum MarkdownWriter {
             case .verbatim:
                 return document.manuscriptFormat?.isScreenplay == true
                     ? group.flatMap(script) : TextPlacer.passedThrough(group, of: document)
+            case .script(let line):
+                var runs = paragraph.runs
+                switch line {
+                case .character:
+                    // As a script prints it.
+                    for r in runs.indices { runs[r].text = runs[r].text.uppercased() }
+                case .sceneHeading(let number):
+                    if number != nil { losses.add(.sceneNumbers) }
+                case .action, .parenthetical, .dialogue, .transition, .shot, .lyric, .centred:
+                    break
+                }
+                return prose(runs, as: .paragraph, source: source, accepting: accepting, losses: &losses)
             }
         }
 

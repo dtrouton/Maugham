@@ -249,7 +249,7 @@ struct MarkdownInline {
 
     /// A break a shape cannot hold becomes one space, with any after it. In a list item or a note a
     /// blank line would end the block, so there two breaks are one.
-    private mutating func settleBreaks(_ shape: Shape, _ losses: inout ImportLosses) {
+    mutating func settleBreaks(_ shape: Shape, _ losses: inout ImportLosses) {
         var out: [Unit] = []
         var joining = false
         for unit in units {
