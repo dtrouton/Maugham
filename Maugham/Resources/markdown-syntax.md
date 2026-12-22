@@ -109,7 +109,7 @@ Wrap the text in single backticks to show it in a monospace font. Only single ba
 [link text](https://example.com)
 ```
 
-Put the link text in square brackets and the web address in parentheses right after. Other link styles (link titles, `<https://...>` addresses, and links whose address is defined elsewhere in the file) aren't supported and stay as plain text.
+Put the link text in square brackets and the web address in parentheses right after. In a published PDF, EPUB or Word file the words are a working link, and the address isn't printed. Only addresses starting `https://`, `http://` or `mailto:` become links; anything else prints as you typed it. An address on its own, such as `<https://...>`, and a link whose address is defined elsewhere in the file stay as plain text.
 
 ### Wiki links
 
@@ -152,7 +152,8 @@ These are shown as plain text, or don't do what they would in other Markdown app
 - Headings underlined with `===` or `---` on the next line (`---` is a scene break in Maugham)
 - Code blocks made by indenting four spaces (so indenting your prose is always safe)
 - Colored code highlighting inside code blocks
-- Link titles, `<https://...>` links, and links defined elsewhere in the file
+- `<https://...>` links, and links defined elsewhere in the file
+- Links in screenplays
 - HTML tags, and codes like `&amp;`
 - Strikethrough in screenplays
 - Footnotes and figures (`![caption](path)`) outside the editor and publishing: the phone's Read tab and previews show them as plain text, though a research note's preview does show an image that sits on a line of its own with a path starting `./`. How they publish is in Publishing.

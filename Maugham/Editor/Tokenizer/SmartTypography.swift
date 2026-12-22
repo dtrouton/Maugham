@@ -33,6 +33,10 @@ public enum SmartTypography {
         replacement: String,
         settings: TypographySettings
     ) -> TransformResult? {
+        // A link's address goes to the book as it is typed: a curled quote or
+        // a dash there is another address.
+        if isInLinkAddress(text: currentText, at: replacementRange.location) { return nil }
+
         // Report syntax (table rows, `{#…}` labels, `@fig:` cross-references)
         // is never rewritten: dashes and dots there are structure (R-3a-8).
         // Smart quotes are unaffected.
@@ -105,6 +109,30 @@ public enum SmartTypography {
         }
 
         return nil
+    }
+
+    /// True inside a web or mail link's address: between its `](` and the first space after it (a title after
+    /// the address is prose) or the `)` that closes it.
+    private static func isInLinkAddress(text: String, at location: Int) -> Bool {
+        let ns = text as NSString
+        let loc = min(max(location, 0), ns.length)
+        let lineStart = ns.lineRange(for: NSRange(location: loc, length: 0)).location
+        let line = NSRange(location: lineStart, length: loc - lineStart)
+        let open = ns.range(of: "](", options: [.literal, .backwards], range: line)
+        guard open.location != NSNotFound else { return false }
+        let typed = ns.substring(with: NSRange(location: NSMaxRange(open), length: loc - NSMaxRange(open)))
+        guard typed.range(of: "^<?(https?|mailto):", options: [.regularExpression, .caseInsensitive]) != nil
+        else { return false }
+        var depth = 0
+        for ch in typed {
+            if ch.isWhitespace { return false }
+            if ch == "(" { depth += 1 }
+            if ch == ")" {
+                if depth == 0 { return false }
+                depth -= 1
+            }
+        }
+        return true
     }
 
     /// True when the caret sits on a table row (first non-space character of

@@ -16,7 +16,7 @@ Every source file in `Maugham/Publish/` appears once, by family.
 - `PublishResolution.swift` — the resolution pass over the edition's book's AST (`forCompile` resolves `resolutionScope`): numbers, cross-references, citations, References, the lists, figure files, problems. Emitters read it; they never number.
 - `ElementWords.swift` — the words a body's report elements print ("Figure", "References", …): the built-in table by language, the config's `metadata.element_words` over it, English otherwise; `forBody` is the one resolution, carried as `PublishResolution.words`.
 - `PublishProblem.swift` — one problem with its piece and `¶id`; `isError(profile:)` is the one severity table. `PublishProblemGate` judges them at the door.
-- `InlineParser.swift` — prose inline runs over the shared `InlineEmphasisScanner`.
+- `InlineParser.swift`, `WebLink.swift` — prose inline runs over the shared `InlineEmphasisScanner`; `WebAddress`, the link allow-list.
 - `FountainInline.swift` — Fountain inline runs (`_x_` is underline).
 - `EmphasisRunConverter.swift` — the shared converter both inline parsers use; masks protected spans.
 - `FountainNodeMapper.swift` — the single bridge from the real `FountainTokenizer` to AST Fountain nodes, so publish classifies exactly as the editor does.

@@ -32,6 +32,9 @@ public enum EmissionContract {
         .init(label: "Anchor-only paragraph", source: "<!-- ¶ab12 -->"),
         .init(label: "Bold italic", source: "Both ***kinds*** now."),
         .init(label: "Strikethrough", source: "Cut ~~this clause~~ entirely."),
+        .init(label: "Web link", source: "See [the *site*](https://example.com/a_b#c)."),
+        .init(label: "Brackets around anything else print as typed",
+              source: "See [the notes](../notes.md)."),
         .init(label: "Escaped asterisk", source: #"A literal \*star\* here."#),
         .init(label: "Underscore is literal in prose", source: "snake_case stays flat."),
         .init(label: "List", source: "- one\n- two"),
@@ -206,6 +209,7 @@ public enum EmissionContract {
         out += maughamBodyContract + "\n\n"
         out += anchorContract + "\n\n"
         out += crossLinkContract + "\n\n"
+        out += webLinkContract + "\n\n"
         out += recoveryNote + "\n\n"
         out += epubIterationNote + "\n"
         return out
@@ -735,7 +739,7 @@ public enum EmissionContract {
     ### The prologue is one contract
 
     Every body opens with the same three lines — anchored or not, \
-    single-language or not:
+    single-language or not (a body with a web link adds a fourth, below):
 
     ```latex
     \\providecommand{\\st}[1]{#1}
@@ -759,6 +763,44 @@ public enum EmissionContract {
     `\\MaughamCrossLink` definition of its own. Only a preamble without \
     hyperref sets the slugline un-linked. A template that defines the command \
     still wins over both.
+    """
+
+    static let webLinkContract = """
+    ## Web links — `\\MaughamWebLink`
+
+    `[words](address)` in prose is a link when the address is `http`, `https` \
+    or `mailto`; with any other address it prints as it was typed. The \
+    address is never printed. The contents and the lists of figures and \
+    tables get the words alone. Links between pieces and editions are \
+    `\\MaughamCrossLink`, never this.
+
+    **LaTeX** — `\\MaughamWebLink{address}{words}`. The first argument is \
+    escaped for `\\href` and also prints as itself. A body with a web link \
+    adds one line to its prologue, and no other body does:
+
+    ```latex
+    \\providecommand{\\MaughamWebLink}[2]{\\ifdefined\\href\\begingroup\\hypersetup{pdfborder={0 0 0}}\\href{#1}{#2}\\endgroup\\else#2\\fi}
+    ```
+
+    So the default is quiet: the words in the style around them, no box, and \
+    no color unless the preamble sets hyperref's `colorlinks`. Without \
+    hyperref the words print and link nowhere. For any other look, define \
+    the command in the preamble, where it wins:
+
+    ```latex
+    \\newcommand{\\MaughamWebLink}[2]{\\href{#1}{\\underline{#2}}}
+    ```
+
+    A heading, a caption, a table cell and a footnote can all hold one, so a \
+    template that sets headings with `\\MakeUppercase` uppercases the address \
+    too, and breaks it: use small capitals, or a font feature.
+
+    **XHTML** — `<a class="web-link" href="…">words</a>`. A section file with \
+    one says `a.web-link { color: inherit; text-decoration: none; }` before \
+    it reads `styles.css`, so an `a.web-link` rule there wins, and a rule for \
+    `a` alone does not reach these links.
+
+    **Word** — a `HYPERLINK` field round the words, in their own formatting.
     """
 
     static let recoveryNote = """

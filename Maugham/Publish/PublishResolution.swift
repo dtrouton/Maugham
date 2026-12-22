@@ -543,7 +543,7 @@ private struct Pass {
                 case .text, .code, .wikiLink, .lineBreak:
                     continue
                 case .emphasis(let inner), .strong(let inner), .strikethrough(let inner),
-                     .underline(let inner):
+                     .underline(let inner), .link(let inner, _):
                     visit(inner, paragraph: paragraph)
                 case .footnoteRef(let label):
                     referenced.insert(label)
@@ -667,7 +667,7 @@ enum PlainText {
             switch inline {
             case .text(let s), .code(let s): return s
             case .emphasis(let inner), .strong(let inner), .strikethrough(let inner),
-                 .underline(let inner): return of(inner)
+                 .underline(let inner), .link(let inner, _): return of(inner)
             case .wikiLink(_, let display): return display
             case .lineBreak: return " "
             case .footnoteRef: return ""

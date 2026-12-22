@@ -319,7 +319,7 @@ final class ASTTranslationSubstitutionTests: XCTestCase {
         inlines.map { inline -> String in
             switch inline {
             case .text(let s), .code(let s): return s
-            case .emphasis(let i), .strong(let i), .strikethrough(let i), .underline(let i):
+            case .emphasis(let i), .strong(let i), .strikethrough(let i), .underline(let i), .link(let i, _):
                 return flatten(inlines: i)
             case .wikiLink(_, let display): return display
             case .lineBreak: return "\n"

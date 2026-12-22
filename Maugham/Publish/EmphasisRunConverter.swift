@@ -37,9 +37,14 @@ enum EmphasisRunConverter {
     /// nothing for marker/escape-backslash indices, and grouped trait runs for
     /// the rest. Escaped delimiters emit WITHOUT the backslash (publish strips
     /// it).
+    ///
+    /// A link is not opaque: its words are scanned with the text around them,
+    /// so they carry its emphasis, and the runs between its brackets become
+    /// the link's own. Only its address is masked.
     static func inlines(for text: String,
                         options: InlineEmphasisScanner.Options,
-                        protected: [ProtectedSpan]) -> [ProjectAST.Inline] {
+                        protected: [ProtectedSpan],
+                        links: [WebLinkSpan] = []) -> [ProjectAST.Inline] {
         let ns = text as NSString
         let n = ns.length
         if n == 0 { return [] }
@@ -48,6 +53,10 @@ enum EmphasisRunConverter {
         for span in protected {
             masked.replaceCharacters(in: span.range,
                                      with: String(repeating: "x", count: span.range.length))
+        }
+        for link in links {
+            masked.replaceCharacters(in: link.tail,
+                                     with: String(repeating: "x", count: link.tail.length))
         }
 
         let scan = InlineEmphasisScanner.scan(masked, options: options)
@@ -64,6 +73,13 @@ enum EmphasisRunConverter {
         }
         var protectedAt = [Int: ProtectedSpan]()
         for span in protected { protectedAt[span.range.location] = span }
+        var linkAt = [Int: WebLinkSpan]()
+        for link in links {
+            linkAt[link.range.location] = link
+            for idx in link.escapes { skip.insert(idx) }
+        }
+        /// The link being read, and where its words start in `out`.
+        var open: (link: WebLinkSpan, first: Int)?
 
         var out: [ProjectAST.Inline] = []
         // The buffer is accumulated as UTF-16 sub-ranges rather than by
@@ -100,11 +116,49 @@ enum EmphasisRunConverter {
                 i = span.range.location + span.range.length
                 continue
             }
+            if let link = linkAt[i] {
+                flush()
+                open = (link, out.count)
+                i = link.label.location
+                continue
+            }
+            if let (link, first) = open, i == NSMaxRange(link.label) {
+                flush()
+                let words = Array(out[first...])
+                out.removeSubrange(first...)
+                out += linked(words, to: link.address)
+                open = nil
+                i = NSMaxRange(link.range)
+                continue
+            }
             if skip.contains(i) { i += 1; continue }
             appendIndex(i, traitsAt[i])
             i += 1
         }
         flush()
+        return out
+    }
+
+    /// `words` as a link, broken around a footnote mark or a cross-reference:
+    /// each is a link of its own, and none can hold another.
+    private static func linked(_ words: [ProjectAST.Inline],
+                               to address: WebAddress) -> [ProjectAST.Inline] {
+        var out: [ProjectAST.Inline] = []
+        var run: [ProjectAST.Inline] = []
+        func close() {
+            if !run.isEmpty { out.append(.link(run, address: address)) }
+            run = []
+        }
+        for word in words {
+            switch word {
+            case .footnoteRef, .crossRef:
+                close()
+                out.append(word)
+            default:
+                run.append(word)
+            }
+        }
+        close()
         return out
     }
 

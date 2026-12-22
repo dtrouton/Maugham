@@ -45,6 +45,8 @@ public enum LaTeXBodyEmitter {
                             figureFiles: [String: [Int: String]] = [:],
                             isFirstBody: Bool = true) -> String {
         var lines: [String] = prologue
+        // Only a body with a link: every other body keeps its bytes.
+        if ElementCensus.take(from: ast).kinds.contains(.link) { lines.append(webLinkProvidecommand) }
         if let resolution {
             lines += captionNames(resolution)
             if ast.sections.contains(where: { $0.nodes.contains(where: isTable) }) {
@@ -315,6 +317,32 @@ public enum LaTeXBodyEmitter {
     private static let crossLinkProvidecommand =
         "\\providecommand{\\MaughamCrossLink}[2]"
         + "{\\ifdefined\\hyperlink\\hyperlink{#1}{#2}\\else#2\\fi}"
+
+    /// `\MaughamWebLink{address}{words}`, a link out of the book, for every
+    /// template: the starter defines none of its own, so an existing project
+    /// has what a new one has. With hyperref it is a real link, and a quiet
+    /// one: `pdfborder` is cleared for this link alone, because hyperref boxes
+    /// links in colour unless told not to (the first starters loaded it bare),
+    /// while a template's own `colorlinks` still colours it. Without hyperref
+    /// it is its words. Any other look is the template's own definition.
+    private static let webLinkProvidecommand =
+        "\\providecommand{\\MaughamWebLink}[2]"
+        + "{\\ifdefined\\href\\begingroup\\hypersetup{pdfborder={0 0 0}}\\href{#1}{#2}\\endgroup\\else#2\\fi}"
+
+    /// A `WebAddress` inside a TeX argument. It is ASCII with no brace, quote
+    /// or backslash, so these are the only characters TeX would act on; each
+    /// spelling here reads as the character itself both to `\href` and when a
+    /// template prints the address. `LaTeXEscape` is for text: its
+    /// `\textasciitilde{}` and `\$` reach the PDF as macro names.
+    static func address(_ address: WebAddress) -> String {
+        address.url.map { c -> String in
+            switch c {
+            case "%", "#", "&", "_": return "\\\(c)"
+            case "~", "$": return "\\string\(c)"
+            default: return String(c)
+            }
+        }.joined()
+    }
 
     /// Everything one anchored node needs: the name of its own target and the
     /// names of the same paragraph's targets in the compile's other bodies.
@@ -686,6 +714,8 @@ public enum LaTeXBodyEmitter {
             case .code(let s):      return "\\texttt{\(LaTeXEscape.escape(s))}"
             case .wikiLink(let target, let display):
                 return "\\wikilink{\(LaTeXEscape.escape(target))}{\(LaTeXEscape.escape(display))}"
+            case .link(let xs, let address):
+                return "\\MaughamWebLink{\(Self.address(address))}{\(emitInline(xs, scope, deferred: deferred))}"
             // `\newline`, not `\\`: a following `[` or `*` in the text would
             // be captured as `\\`'s optional/star argument. Trailing space
             // stops the control word absorbing a following letter.
@@ -743,6 +773,7 @@ public enum LaTeXBodyEmitter {
             case .underline(let xs):        return plainText(xs, scope)
             case .code(let s):              return LaTeXEscape.escape(s)
             case .wikiLink(_, let display): return LaTeXEscape.escape(display)
+            case .link(let xs, _):          return plainText(xs, scope)
             case .lineBreak:                return " "
             case .footnoteRef(let label):
                 let numbered = scope.resolution?.footnoteNumbers[scope.pieceID]?[label] != nil

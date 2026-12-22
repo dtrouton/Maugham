@@ -150,9 +150,16 @@ public enum ManuscriptBlocks {
     }
 
     // The caption may contain `]` but not `](`, so two images on a line never
-    // read as one. The path stops at whitespace.
+    // read as one, except where the `](` is a web link's own: `[a](https://b)`
+    // (never `![a](https://b)`). The path stops at whitespace.
     static let imageRegex = try! NSRegularExpression(
-        pattern: #"^!\[((?:[^\]]|\](?!\())*)\]\(([^)\s]+)\)$"#)
+        pattern: #"^!\[((?:"# + captionLinkPattern + #"|[^\]]|\](?!\())*)\]\(([^)\s]+)\)$"#)
+
+    /// A whole web or mail link inside a caption, with one pair of brackets
+    /// allowed in its address and a quoted title after it.
+    private static let captionLinkPattern =
+        #"(?<!!)\[[^\[\]]*\]\((?:[Hh][Tt][Tt][Pp][Ss]?://|[Mm][Aa][Ii][Ll][Tt][Oo]:)"#
+        + #"[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+(?:"[^"]*"|“[^”]*”))?\)"#
 
     /// The footnote label rule (any label, per the spec). The inline
     /// `[^label]` scanner reuses this; never spell it again.

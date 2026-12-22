@@ -492,6 +492,12 @@ public enum XHTMLBodyEmitter {
         out.append("</table>")
     }
 
+    /// How every web link's tag opens. The text of a body is escaped, so
+    /// finding this in one means it has a link (`hasWebLink`).
+    private static let webLinkOpening = "<a class=\"web-link\""
+
+    static func hasWebLink(_ body: String) -> Bool { body.contains(webLinkOpening) }
+
     /// Render a run of inline nodes into a single XHTML string.
     private static func emitInline(_ inlines: [ProjectAST.Inline], _ scope: Scope) -> String {
         inlines.map { inline -> String in
@@ -505,6 +511,8 @@ public enum XHTMLBodyEmitter {
             case .wikiLink(let target, let display):
                 return "<span class=\"wiki-link\" data-target=\"\(XHTMLEscape.attribute(target))\">"
                     + XHTMLEscape.escape(display) + "</span>"
+            case .link(let xs, let address):
+                return "\(webLinkOpening) href=\"\(XHTMLEscape.attribute(address.url))\">\(emitInline(xs, scope))</a>"
             case .lineBreak:        return "<br/>"
             case .footnoteRef(let label): return noteref(label, scope)
             case .citation(let items):
@@ -545,7 +553,8 @@ public enum XHTMLBodyEmitter {
         inlines.map { inline -> String in
             switch inline {
             case .text(let s), .code(let s): return s
-            case .emphasis(let xs), .strong(let xs), .strikethrough(let xs), .underline(let xs):
+            case .emphasis(let xs), .strong(let xs), .strikethrough(let xs), .underline(let xs),
+                 .link(let xs, _):
                 return plainText(xs, resolution: resolution, pieceID: pieceID)
             case .wikiLink(_, let display): return display
             case .lineBreak: return " "

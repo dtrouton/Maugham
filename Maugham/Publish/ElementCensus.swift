@@ -58,6 +58,7 @@ public struct ElementCensus: Equatable, Sendable {
         case underline
         case code
         case wikiLink
+        case link
         case lineBreak
         case footnote
         case citation
@@ -95,6 +96,7 @@ public struct ElementCensus: Equatable, Sendable {
         case .underline: return "underline"
         case .code: return "inline code"
         case .wikiLink: return "wiki-link"
+        case .link: return "web link"
         case .lineBreak: return "line break"
         case .footnote: return "footnote"
         case .citation: return "citation"
@@ -133,6 +135,9 @@ public struct ElementCensus: Equatable, Sendable {
                 record(.code, in: pieceID)
             case .wikiLink:
                 record(.wikiLink, in: pieceID)
+            case .link(let inner, _):
+                record(.link, in: pieceID)
+                walk(inner, in: pieceID)
             case .lineBreak:
                 record(.lineBreak, in: pieceID)
             case .footnoteRef:

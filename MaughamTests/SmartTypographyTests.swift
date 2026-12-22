@@ -284,4 +284,23 @@ final class SmartTypographyTests: XCTestCase {
     func test_reportSyntax_smartQuotesInATableCellStillCurl() {
         XCTAssertEqual(typeThrough("| \"hi\" |"), "| \u{201C}hi\u{201D} |")
     }
+
+    // MARK: - A link's address
+
+    /// The address is what the book links to: nothing in it is rewritten.
+    func test_aLinkAddressIsLeftAsTyped_andTheTextAroundItIsNot() {
+        func typing(_ character: String, after text: String) -> String? {
+            SmartTypography.transform(
+                currentText: text, replacementRange: NSRange(location: (text as NSString).length, length: 0),
+                replacement: character, settings: .defaults)?.substitute
+        }
+        XCTAssertNil(typing("-", after: "[a](https://b.com/x-"))
+        XCTAssertNil(typing(".", after: "[a](https://b.com/x.."))
+        XCTAssertNil(typing("'", after: "[a](https://b.com/(x)"))
+        XCTAssertNil(typing("\"", after: "[a](<https://b.com/"))
+        // The title, the text after the link, and brackets round anything else.
+        XCTAssertEqual(typing("\"", after: "[a](https://b.com "), "\u{201C}")
+        XCTAssertEqual(typing("-", after: "[a](https://b.com) x-"), "\u{2014}")
+        XCTAssertEqual(typing("-", after: "[sic](so he said-"), "\u{2014}")
+    }
 }

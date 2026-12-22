@@ -76,6 +76,14 @@ Ask for the `docx` format and Maugham writes a native Word file: headings, lists
 
 **Paper size** follows the book's language: Letter for a US or Canadian region, A4 otherwise. A language with no region, such as "en", takes this Mac's region.
 
+### Web links
+
+Write `[the words](https://example.com)` in a chapter and the published book carries the words as a working link, in the PDF, the EPUB and Word. The address isn't printed. It works anywhere you write prose: in headings, lists, quotes, tables, footnotes and captions. The table of contents shows the words alone.
+
+**A link looks like the text around it**: no color, no underline, no box. If you want your links to stand out, ask Claude to give them a look in the book's design. The EPUB's stylesheet can style `a.web-link`; in the PDF, `colorlinks` in the template's hyperref options colors them, or the template can define `\MaughamWebLink` for anything else. Word has no design to change, so select the words there.
+
+Only web and mail addresses become links: `https://`, `http://` and `mailto:`. Anything else in that shape, such as a path to a file, prints as you typed it. So does an address on its own, with or without `<` and `>` around it, and so does everything in a screenplay, since Fountain has no links. An address with a space in it goes between `<` and `>`: `[the words](<https://example.com/a page>)`. A title in quotes after the address is allowed, and isn't printed.
+
 ### Tables, figures, footnotes, citations and cross-references
 
 A published PDF or EPUB renders these from plain Markdown in your manuscript. Nothing is hidden in the file: what you type is what's on disk.
