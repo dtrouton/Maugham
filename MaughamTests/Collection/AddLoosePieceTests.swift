@@ -51,6 +51,18 @@ final class AddLoosePieceTests: XCTestCase {
             "second 'Story' should dedup to story-2; got: \(piece2.path ?? "nil")")
     }
 
+    /// A title is numbered only where that title is taken, never because its
+    /// file name is (RULING-10 as RULING-16 closes it).
+    func test_addLoosePiece_keepsTheWritersTitleWhenOnlyTheFileNameIsTaken() async throws {
+        let (_, store) = try await makeCollection()
+        for title in ["浜の声", "浜の町", "Cafe", "Café", "Story", "story"] {
+            _ = try await store.addLoosePiece(title: title, format: .markdown)
+        }
+        XCTAssertEqual(store.manifest.structure.map(\.title), ["浜の声", "浜の町", "Cafe", "Café", "Story", "story 2"])
+        XCTAssertEqual(store.manifest.structure.map { ($0.path! as NSString).lastPathComponent },
+                       ["untitled.md", "untitled-2.md", "cafe.md", "cafe-2.md", "story.md", "story-2.md"])
+    }
+
     func test_addLoosePiece_assignsContiguousNumericPrefix() async throws {
         let (url, store) = try await makeCollection()
         let p1 = try await store.addLoosePiece(title: "A", format: .markdown)

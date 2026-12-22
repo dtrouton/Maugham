@@ -918,7 +918,7 @@ promotion candidate. (Source: `_meta.enforcement`; metadata, outside the ruling 
 - **RULING-7** `test` — unreadable-note, emptyTrash honesty, decline-notice pins
 - **RULING-8** `prose` — meta-rule; enforced case-by-case through filings
 - **RULING-9** `prose` — ratified surface
-- **RULING-10** `test` — dedupe-the-filename pins
+- **RULING-10** `test` — dedupe-the-filename pins; a Collection piece: AddLoosePieceTests.test_addLoosePiece_keepsTheWritersTitleWhenOnlyTheFileNameIsTaken
 - **RULING-11** `test` — MarkdownDisplayFilter round-trip property tests
 - **RULING-12** `deferred` — needs re-ruling on the corrected basis
 - **RULING-13** `test` — stale-mark pins (ShingleMatcher / annotations)

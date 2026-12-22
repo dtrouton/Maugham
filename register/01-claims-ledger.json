@@ -2301,7 +2301,7 @@
       },
       "RULING-10": {
         "mechanism": "test",
-        "note": "dedupe-the-filename pins"
+        "note": "dedupe-the-filename pins; a Collection piece: AddLoosePieceTests.test_addLoosePiece_keepsTheWritersTitleWhenOnlyTheFileNameIsTaken"
       },
       "RULING-11": {
         "mechanism": "test",

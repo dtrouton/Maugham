@@ -153,11 +153,13 @@ extension ProjectStore {
                 slug.replacingOccurrences(of: ".\(format.fileExtension)", with: "")
             }
         })
-        var slug = baseSlug
+        let slug = Self.dedupedName(baseSlug) { existingSlugs.contains($0) }
+        // The title is the writer's, and is numbered only where it is taken
+        // itself, as links find it: by case-blind title (RULING-10, -16).
+        let takenTitles = Set(manifest.structure.map { $0.title.lowercased() })
         var resolvedTitle = baseTitle
         var counter = 2
-        while existingSlugs.contains(slug) {
-            slug = "\(baseSlug)-\(counter)"
+        while takenTitles.contains(resolvedTitle.lowercased()) {
             resolvedTitle = "\(baseTitle) \(counter)"
             counter += 1
         }
