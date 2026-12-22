@@ -4,8 +4,6 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 
 ## Map
 
-Every file in `Maugham/Import/` appears once.
-
 - `ImportSource.swift` — files, folders and zips as a flat list in memory; what was passed over, and why.
 - `ImportedDocument.swift` — the value every reader fills in and every writer reads; losses and their sentences; `settlingBlanks`, the one rule for a possible scene break.
 - `ImportXML.swift` — an XML part as values.
@@ -33,7 +31,8 @@ Every file in `Maugham/Import/` appears once.
 - `ImportNames.swift` — what a person a file names is called.
 - `ImportPieces.swift` — a project's pieces and every note they were given.
 - `ImportDuplicates.swift` — copies and drafts; the rule is its doc comment.
-- `ImportLanding.swift` — makes the pieces, notes, pictures and originals; the only file here that writes. What a failure costs: its doc comment.
+- `ImportLanding.swift` — makes the pieces, notes, pictures and originals. What a failure costs: its doc comment.
+- `ImportRecord.swift` — the piece being made, on disk until whole.
 - `ImportDesk.swift` — the app's one sheet, the window it is on, every door to it; which dropped files are texts.
 - `ImportSheetModel.swift` — all the sheet does, with no view.
 - `ImportShown.swift` — the list and headline as finished words.

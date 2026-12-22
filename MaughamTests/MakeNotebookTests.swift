@@ -53,7 +53,7 @@ final class MakeNotebookTests: XCTestCase {
                              kind: ResearchItem.AssetKind? = .image, path: String? = nil,
                              children: [ResearchItem]? = nil, role: ResearchRole? = nil) -> ResearchItem {
         ResearchItem(id: id, title: id, type: type, kind: type == .group ? nil : kind,
-                     path: path ?? "research/\(id)", addedAt: Date(), children: children, role: role)
+                     path: path ?? "research/\(id)" + (kind == .document ? ".md" : ""), addedAt: Date(), children: children, role: role)
     }
 
     // MARK: - The offer (pure)

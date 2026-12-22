@@ -87,16 +87,16 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 | Path | Owner | What it is |
 |---|---|---|
 | `.maugham/ops/` | `OpLogStore` (OpLog/Core) | per-doc, per-device op logs and `.mzseg` segments |
-| `.maugham/ops/__project__.jsonl` | `ProjectStore+Tasks` | the project-scope task stream; rotates into segments at the open sweep like any tail |
+| `.maugham/ops/__project__.jsonl` | `ProjectStore+Tasks` | the project-scope task stream; rotates like any tail |
 | `.maugham/checkpoints.<deviceSlug>.jsonl` | `CheckpointStore` (OpLog) | ⌘S checkpoints, per device; a FILE, never a directory, never the unsuffixed `checkpoints.jsonl` (a merge source, never written) |
-| `.maugham/pending/` | `PendingBuffer` (OpLog) | per-device crash-recovery buffer (`<docId>.<slug>.pending.jsonl`), kept out of `ops/` so the op-log glob never matches it; safe to nuke |
+| `.maugham/pending/` | `PendingBuffer` (OpLog) | per-device crash-recovery buffer (`<docId>.<slug>.pending.jsonl`), kept out of the op-log glob; safe to nuke |
 | `.maugham/conflicts/` | `Document` (diverged/external `.md` backups), `DocumentStore` (`manifest-<ts>.json` archives) and the Research table and note doors (`unsaved` edits, `outside` versions) | conflict backups |
 | `.maugham/conflicts/quarantined-ops/` | `OpLogQuarantine` (OpLog) | set-aside op-log history: a moved unreadable file (`.file`, offered back by Retry) or a copy of a run of lines this device did not write (`.lines`, content-deduped, never returned: `ReturnOutcome.setAsideByProvenance`), each with a `<name>.quarantine.json` |
 | `.maugham/conflicts/quarantine/` | `IntegrityQuarantine` (Core) | op-log lines that failed to decode, content-deduped |
 | .maugham/sessions.json | `SessionLog`, written by `DocumentStore.appendSessionEvent` | session events |
 | .maugham/ui-state.json | `UIState` (`DocumentStore`, a sample's first subject) | window and pane state |
 | `.maugham/scratch/` | `DocumentStore` (rename scratch) | transient; safe to nuke |
-| `.maugham/let-go/let-go.<slug>.jsonl` | `LetGoRecord` (written by `TrashStore.permanentlyDelete`/`sweep`) | per device: ids this device emptied, deleted or swept from Trash |
+| `.maugham/let-go/let-go.<slug>.jsonl` | `LetGoRecord` (written by `TrashStore.permanentlyDelete`/`sweep`) | per device: ids emptied, deleted or swept from Trash |
 | `.maugham/inbox/` | `InboxStore` | `inbox.<slug>.jsonl` per device, plus `text/`, `images/`, `audio/` |
 | `.maugham/devices/`, `.maugham/people/` (`claims/`, `events/`) | `RegistryWriter` (Core) | the book's register (tripwire 40) |
 | `.maugham/design/proposals/<proposalId>/` | `DesignProposalStore` | spec.md, `files/<path>`, proposal.json, then `scratch/` and `backup/` |
@@ -108,11 +108,12 @@ Everything derived lives under `.maugham/` (two exceptions below), and each path
 | `.maugham/research-versions/<itemId>/` | `ResearchVersionStore` (Core) | each table, note or card save's prior bytes (a table's with its sidecar), write-once, per device; destroying the item removes them, its record and its sidecar |
 | `.maugham/research-notes/` | `ResearchNoteRecord` (Core) | who wrote each note's or card's text |
 | `.maugham/notebooks/` | `NotebookRecord` (Core) | per notebook: what Scribe read, doubted and left out of each page |
-| .maugham/manifest.shadow.json (+ .sha256) | `ManifestShadow` (Core) | the manifest's safety copy: a corrupt or missing manifest is restored from it (not while iCloud is still downloading it) (#92) |
+| .maugham/manifest.shadow.json (+ .sha256) | `ManifestShadow` (Core) | the manifest's safety copy: a corrupt or missing manifest is restored from it (not while iCloud is still downloading it) |
 | `.maugham/publish/`, `.maugham/publications*` | Publish area | templates, config, build; the publication log and snapshots |
 | `.maugham/diagnostics/`, `.maugham/derived/` | Compiler area (`DiagnosticsStore`, `DeclaredWorldStore`) | compiler output |
 | `.maugham/bible.<deviceSlug>.json` | `BibleStore` (Compiler) | the bible ledger and graduated keys, per device |
-| `.maugham/read-through.<deviceSlug>.json` | `ReadThroughStore` | per device: the pieces in read-through on this Mac |
+| `.maugham/read-through.<deviceSlug>.json` | `ReadThroughStore` | per device: the pieces in read-through |
+| `.maugham/importing.<deviceSlug>.json` | `ImportRecord` (Import) | per device: the piece being imported, until whole |
 | `.maugham/unexplained.<deviceSlug>.json` | `UnexplainedLossStore` | per device: the safety net's record |
 | `.maugham/identity-fallbacks.<deviceSlug>.json` | `IdentityFallbackCounter` | per device: counts only |
 | `.maugham/render-ids/<docId>.<deviceSlug>.json` | `RenderIds` | per device, not yet read |

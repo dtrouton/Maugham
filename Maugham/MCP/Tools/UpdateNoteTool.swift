@@ -78,7 +78,7 @@ public enum UpdateNoteTool: MCPTool {
         let role = ResearchTextRole.of(item, structure: store.manifest.structure,
                                        research: store.manifest.research)
         if case .note = role { return item }
-        throw MCPError.invalidArgument("'\(item.title)' (\(id)) \(whatItIs(item, role: role))")
+        throw MCPError.invalidArgument("'\(item.title)' (\(id)) \(whatItIs(item, role: role, structure: store.manifest.structure))")
     }
 
     /// An id outside Research: a manuscript document, a figure or a statement
@@ -100,7 +100,7 @@ public enum UpdateNoteTool: MCPTool {
     }
 
     /// What a Research item that is not a note is, and where to go instead.
-    private static func whatItIs(_ item: ResearchItem, role: ResearchTextRole?) -> String {
+    private static func whatItIs(_ item: ResearchItem, role: ResearchTextRole?, structure: [StructureItem]) -> String {
         if case .paletteCard = role {
             return "is a palette card, not a note; read it with read_palette_card."
         }
@@ -119,12 +119,12 @@ public enum UpdateNoteTool: MCPTool {
             case .link: return "is a web link in Research, not a note; only a note’s text can be changed."
             case .document where item.path == nil:
                 return "has no file of its own, so it is not a note whose text can be changed."
-            case .document where !item.isTheWritersText:
-                return "is a file Maugham can’t change as text, not a note; only a note’s text can be changed."
-            case .document:
+            case .document where !ResearchTextRole.isInsideAResearchRoot(item.path ?? "", structure: structure):
                 // Listed in Research, but its file is not in a Research
                 // folder (the manuscript, Maugham's own files): never written.
                 return "is not a Research note Maugham can change: its file is not in a Research folder."
+            case .document:
+                return "is a file Maugham can’t change as text, not a note; only a note’s text can be changed."
             case nil:
                 return "is not a Research note; only a note’s text can be changed."
             }

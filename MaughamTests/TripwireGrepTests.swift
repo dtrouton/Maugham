@@ -15886,6 +15886,10 @@ extension TripwireGrepTests {
         "ProjectStore+Structure.swift": ("a trashed structure item's metadata", [
             "let metadata = try JSONEncoder().encode(item)",
         ]),
+        "ImportRecord.swift": ("the record of the piece an import is making, `.maugham/importing.<slug>.json`", [
+            "let encoder = JSONEncoder()",
+            "do { try encoder.encode(self).write(to: Self.fileURL(in: project), options: .atomic) } catch {",
+        ]),
         "ProjectStore+Figures.swift": ("a removed figure's record, as its trash entry's metadata", [
             "let metadata = try JSONEncoder().encode(record)",
         ]),
@@ -17193,7 +17197,7 @@ extension TripwireGrepTests {
         "ProjectStore+CollectionPieces.swift": 4,  // a new piece's empty manuscript file, its link files, the manifest
         "ProjectStore+FigureResearch.swift": 4,    // a figure's held bytes (×2), a figure table's CSV and its sidecar
         "ProjectStore+Research.swift": 2,          // a staged table's bytes, a table's sidecar
-        "ImportLanding.swift": 1,                  // a picture's or an original's temporary file, outside the project
+        "ImportLanding.swift": 3,                  // a picture's or an original's temporary file, outside the project; the record of the piece being made (×2)
         "ProjectStore.swift": 3,                   // the manifest and its shadow (the no-door writer's own line is the marked one)
         "ProjectStore+StatementAdoption.swift": 1, // an adopted statement's file
         "ProjectStore+Structure.swift": 2,         // a new manuscript file's empty create, a staged manuscript's bytes

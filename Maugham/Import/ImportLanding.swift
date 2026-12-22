@@ -198,6 +198,11 @@ private final class Landing {
     private var names: [String: ImportNames] = [:]
     /// Projects, as `ImportProject.id`, where an original could not be kept.
     private var keepsNoMore: Set<String> = []
+    private let began = Date()
+    /// Maugham is quitting, and something of the piece being made was not added.
+    private var isCutOff = false
+    /// Of the piece or note being made.
+    private var record: ImportRecord?
 
     init(plan: ImportPlan, folder: URL, sessions: ProjectSessionRegistry, earlier: Report?, doors: ImportLanding.Doors, now: Date,
          progress: @escaping @MainActor (ImportLanding.Progress) -> Void, isCancelled: @escaping @MainActor () -> Bool) {
@@ -377,10 +382,23 @@ private final class Landing {
 
     /// Makes a row's piece or note, and answers why it could not be. `made` is
     /// the piece a new project was made with.
+    ///
+    /// Its record is on disk until it is whole, its original included, or taken
+    /// back; one that Maugham's quitting cuts off keeps it for the next open.
     private func land(_ row: Row, in session: ProjectSession, as made: StructureItem?) async -> String? {
         tell(row.title)
         await Task.yield()
-        defer { gone += 1 }
+        let project = ProjectSessionRegistry.key(for: session.url), name = plan.files[row.file].source.name
+        record = ImportRecord(
+            title: made?.title ?? row.title, isNote: row.destination != .manuscript, id: made?.id,
+            original: plan.keepsOriginals ? .init(name: name, since: began, filed: report.originals[project]?.filed[row.file]) : nil)
+        record?.write(in: session.url)
+        isCutOff = false
+        defer {
+            gone += 1
+            record = nil
+            if !isCutOff { ImportRecord.remove(in: session.url) }
+        }
         do {
             let (id, title, problems) = row.destination == .manuscript
                 ? try await piece(row, in: session, as: made) : try await note(row, in: session)
@@ -413,12 +431,19 @@ private final class Landing {
                 "It was added, but it is not in the project now. The project may have been changed on another Mac meanwhile."))
         }
         guard var kept = report.originals[project] else { return }
-        for (file, id) in kept.filed where !there.contains(id) {
+        for file in kept.filed.keys.sorted() {
+            guard let id = kept.filed[file], !there.contains(id) else { continue }
             kept.filed[file] = nil
             kept.unkept.append(file)
             kept.why = kept.why ?? "The original of “\(plan.files[file].source.name)” was added, but it is not in Research now."
         }
         report.originals[project] = kept
+    }
+
+    /// The piece or note is in the project now.
+    private func isThere(_ id: String, in session: ProjectSession) {
+        record?.id = id
+        record?.write(in: session.url)
     }
 
     private typealias Made = (id: String, title: String, problems: [String])
@@ -451,6 +476,7 @@ private final class Landing {
         var problems: [String] = []
         let images = images(of: row)
         let landing = NewPieceLanding(text: { item in
+            if made == nil { self.isThere(item.id, in: session) }
             guard !images.isEmpty else { return written.text }
             let paths = await self.save(images, &problems) { url, _ in
                 try await FigureIngest.importImage(url, documentId: item.id, documentPath: item.path ?? "", taken: [], store: store)
@@ -462,7 +488,7 @@ private final class Landing {
             problems += notes.problems
             guard !notes.notes.isEmpty else { return }
             problems += await ImportLanding.add(notes, of: written, to: document, names: await self.names(in: store),
-                                                stops: self.sessions.isQuitting)
+                                                stops: { self.isCutOff = self.isCutOff || self.sessions.isQuitting(); return self.isCutOff })
         })
 
         let figures = Set((store.manifest.figures ?? []).map(\.id))
@@ -496,6 +522,7 @@ private final class Landing {
             else { throw error }
             throw await store.takeBackUnsavedNewNote(row, refusal: error)
         }
+        isThere(created.id, in: session)
         var problems: [String] = []
         var saved: [URL] = []
         let path = created.path ?? ""
@@ -566,7 +593,7 @@ private final class Landing {
     /// to it. What fails is told and undoes nothing. Not when Maugham is
     /// quitting: the pieces come first.
     private func keepOriginal(_ file: Int, for made: [String], in session: ProjectSession) async {
-        guard !sessions.isQuitting() else { return }
+        guard !sessions.isQuitting() else { isCutOff = true; return }
         let store = session.projectStore, project = ProjectSessionRegistry.key(for: session.url)
         let source = plan.files[file].source
         var kept = report.originals[project] ?? .init()
