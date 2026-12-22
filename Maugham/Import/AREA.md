@@ -15,9 +15,9 @@ Every file in `Maugham/Import/` appears once.
 - `WordWalk.swift` — walks the body.
 - `ImportReaders.swift` — matches a file to its reader; limits one paragraph.
 - `AttributedReader.swift` — RTF and `.doc`.
-- `RTFSource.swift` — closes a cut-off RTF; counts what the system drops.
+- `RTFSource.swift` — closes a cut-off RTF; strikes inserted and hidden text.
 - `PhraseMatcher.swift` — many phrases, one pass.
-- `CompoundFile.swift` — old Office's container; a `.doc`'s text outside its body.
+- `CompoundFile.swift` — old Office's container; a `.doc`'s marks and asides.
 - `PlainTextReader.swift` — encodings and wrapped lines.
 - `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes.
 - `MarkdownWriter.swift` — a range of paragraphs as Markdown.
