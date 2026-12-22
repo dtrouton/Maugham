@@ -208,6 +208,30 @@ final class KeptOriginalTests: XCTestCase {
         XCTAssertEqual(shown, [try url(item)])
     }
 
+    /// The path comes from a synced manifest: Open must not start a program.
+    func test_onlyAPlainDocumentIsOpened() throws {
+        func offers(_ name: String, _ type: FileAttributeType? = .typeRegular, _ permissions: Int? = 0o644) -> Bool {
+            FilePreview.offersOpen(name: name, type: type, permissions: permissions)
+        }
+        for name in ["a.docx", "a.DOC", "a.rtf", "a.txt", "a.text", "a.md", "a.markdown", "a.fountain", "a.pdf"] { XCTAssertTrue(offers(name), name) }
+        for name in ["a", "a.", "a.app", "a.command", "a.sh", "a.docx.command", "a.pages", "a.webloc", "a.html", "a.zip", "a.terminal", ".docx"] {
+            XCTAssertFalse(offers(name), name)
+        }
+        for type in [FileAttributeType.typeDirectory, .typeSymbolicLink, .typeUnknown, nil] { XCTAssertFalse(offers("a.docx", type)) }
+        for permissions in [0o755, 0o744, 0o654, 0o645, nil] { XCTAssertFalse(offers("a.docx", .typeRegular, permissions)) }
+
+        let folder = root.appendingPathComponent("research"), plain = folder.appendingPathComponent("a.docx")
+        try Self.word.write(to: plain)
+        XCTAssertTrue(FilePreview.mayOpen(plain))
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("b.docx"), withDestinationURL: plain)
+        XCTAssertFalse(FilePreview.mayOpen(folder.appendingPathComponent("b.docx")), "a link")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("c.docx"), withIntermediateDirectories: true)
+        XCTAssertFalse(FilePreview.mayOpen(folder.appendingPathComponent("c.docx")), "a folder")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: plain.path)
+        XCTAssertFalse(FilePreview.mayOpen(plain), "something that can be run")
+        XCTAssertFalse(FilePreview.mayOpen(folder.appendingPathComponent("gone.docx")))
+    }
+
     // MARK: - Filing it
 
     private func setWritable(_ writable: Bool, _ file: String) throws {

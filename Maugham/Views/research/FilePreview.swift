@@ -7,7 +7,24 @@ import SwiftUI
 /// kept original, or a document that is not text. Read-only. Changing one is
 /// for the app it opens in.
 struct FilePreview: View {
+    /// Inside the project, by `SafeRelativePath.resolve` (`ResearchPreview`).
     let fileURL: URL
+
+    /// Whether Open is offered. The path is a synced manifest's, so opening
+    /// whatever it names could run a program: only a document import reads, or a
+    /// PDF, and only a plain file. Show in Finder is there for the rest.
+    static func offersOpen(name: String, type: FileAttributeType?, permissions: Int?) -> Bool {
+        let ext = ImportSource.pathExtension(name)
+        guard ImportSource.documentExtensions.contains(ext) || ext == "pdf" else { return false }
+        guard type == .typeRegular, let permissions else { return false }
+        return permissions & 0o111 == 0
+    }
+
+    /// The attributes are the item's own: a link is a link, not what it leads to.
+    static func mayOpen(_ url: URL) -> Bool {
+        let facts = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return offersOpen(name: url.lastPathComponent, type: facts?[.type] as? FileAttributeType, permissions: facts?[.posixPermissions] as? Int)
+    }
 
     var body: some View {
         if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -18,7 +35,10 @@ struct FilePreview: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
-                    Button("Open") { NSWorkspace.shared.open(fileURL) }
+                    if Self.mayOpen(fileURL) {
+                        // Asked again: the file may be another by now.
+                        Button("Open") { if Self.mayOpen(fileURL) { NSWorkspace.shared.open(fileURL) } }
+                    }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([fileURL]) }
                 }
                 .controlSize(.small)
