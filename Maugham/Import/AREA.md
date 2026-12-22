@@ -51,7 +51,7 @@ Every file in `Maugham/Import/` appears once.
 - **A reader records; it does not decide.** Scene breaks, part starts and titles stay as facts, so splitting loses nothing.
 - **What text would read as is asked of Maugham's own parsers, never spelled again here.** `MarkdownInline` writes, reads back, and guards what nobody marked. New grammar goes in the awkward list in `ImportMarkdownWriterTests`.
 - **The plan keeps a choice apart from a default** (`chosenForm`, `form`). Defaults are worked out again in `settle`; a choice is never overwritten.
-- **An edit writes again only the texts it changes** (`textVersion`); typing a title writes none. The sheet makes edits one at a time off the main actor, and typing at once (`ImportSheetModel`).
+- **An edit writes again only the texts it changes** (`textVersion`); typing a title writes none. The sheet makes edits one at a time off the main actor; the plan has typing when it rests (`ImportSheetModel`).
 - **One sheet for the whole app.** A new door asks `ImportDesk`. A row draws only what `ImportShown` worked out.
 - **No invisible character is ever added to a manuscript.** It can stop a PDF compile.
 - **A written paragraph is a manuscript paragraph**, exactly as `ParagraphParser` cuts the text. Notes anchor inside one.

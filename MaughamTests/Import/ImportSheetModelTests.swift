@@ -73,7 +73,7 @@ final class ImportSheetModelTests: XCTestCase {
 
     /// Everything read and compared.
     private func settled(_ model: ImportSheetModel, line: UInt = #line) async {
-        await wait("ready", { model.reading == nil && !model.isLookingForCopies && !model.isEditing }, line: line)
+        await wait("ready", { model.reading == nil && !model.isLookingForCopies && !model.isEditing && model.resting == nil }, line: line)
     }
 
     private func read(_ files: [ImportFile], _ change: (inout ImportSheetModel.Doors) -> Void = { _ in }, into project: ImportProject? = nil) async -> ImportSheetModel {
@@ -323,71 +323,177 @@ final class ImportSheetModelTests: XCTestCase {
         XCTAssertEqual(landed.withLock { $0 }, 1, "one press, one import")
     }
 
-    func test_anEditAskedForJustBeforeThePressIsLanded() async {
-        let landed = OSAllocatedUnfairLock<[ImportPlan.Destination]>(initialState: [])
-        let model = await read([Self.file("One.txt", Self.story(1))]) {
-            $0.beforeEdit = { try? await Task.sleep(for: .milliseconds(20)) }
-            $0.land = { plan, _, _, _ in
-                landed.withLock { $0 = plan.rows.map(\.destination) }
-                return Self.all(plan) { _ in .made(id: "a") }
-            }
-        }
-        model.setDestination(.research, for: model.plan.rows.map(\.id))
-        model.startImport()
-        await wait("the end") { model.phase == .done }
-        XCTAssertEqual(landed.withLock { $0 }, [.research])
-    }
-
-    /// Disable experiment (`landingIn` not worked out again after the wait): the
-    /// project the text had just been sent to was not held.
-    func test_aProjectSentToJustBeforeThePressIsHeldToo() async {
+    /// Disable experiment (`isEditing` taken out of `canImport`): the press went
+    /// ahead of the edit, and of the search for copies that follows one.
+    func test_importIsNotReadyWhileAnEditIsMade() async {
         let quay = project("Quay"), gate = Gate(), isHeld = OSAllocatedUnfairLock(initialState: false)
-        let landed = Gate()
+        let landed = OSAllocatedUnfairLock(initialState: [String?]())
         let model = await read([Self.file("Bell.txt", Self.story(1))]) {
             $0.beforeEdit = { if isHeld.withLock({ $0 }) { await gate.wait() } }
             $0.land = { plan, _, _, _ in
-                await landed.wait()
+                landed.withLock { $0 = plan.rows.map(\.project?.name) }
                 return Self.all(plan) { _ in .made(id: "a") }
             }
         }
         isHeld.withLock { $0 = true }
         model.send(model.plan.rows.map(\.id), to: quay)
+        XCTAssertFalse(model.canImport)
+        XCTAssertEqual(model.whyNot, ImportSheetModel.editing)
         model.startImport()
+        XCTAssertEqual(model.phase, .choosing)
         gate.open()
-        await wait("the landing") { landed.arrived == 1 }
+        await settled(model)
+        model.startImport()
         XCTAssertEqual(model.landingIn, [quay.id])
-        landed.open()
         await wait("the end") { model.phase == .done }
-        XCTAssertEqual(model.landingIn, [])
+        XCTAssertEqual(landed.withLock { $0 }, ["Quay"])
     }
 
-    /// Disable experiment (the blocker not asked for after the wait): the plan
-    /// went to the landing with nothing in it.
-    func test_anEditThatLeavesNothingToImportComesBackWithTheReason() async {
-        let gate = Gate(), isHeld = OSAllocatedUnfairLock(initialState: false), landed = OSAllocatedUnfairLock(initialState: 0)
-        let model = await read([Self.file("Bell.txt", Self.story(1))]) {
-            $0.beforeEdit = { if isHeld.withLock({ $0 }) { await gate.wait() } }
+    // MARK: - What the writer changed
+
+    func test_tickingGivesBackWhereItWent() async {
+        let model = await read([Self.file("Bell.txt", Self.story(1)), Self.file("Gull.txt", Self.story(2))])
+        let ids = model.plan.rows.map(\.id)
+        model.setDestination(.research, for: [ids[0]])
+        model.setTaken(false, for: ids)
+        model.setTaken(true, for: ids)
+        await settled(model)
+        XCTAssertEqual(model.plan.rows.map(\.destination), [.research, .manuscript])
+    }
+
+    /// Disable experiment (the typed title not asked for in `leaveOutByDefault`):
+    /// the row the writer had just named was unticked.
+    func test_aRowTheWriterNamedIsNotLeftOutByTheSearch() async {
+        let gate = Gate()
+        var doors = doors([Self.file("Bell.txt", Self.story(1), at: 1), Self.file("Bell (1).txt", Self.story(1), at: 2), Self.file("Bell (2).txt", Self.story(1), at: 0)])
+        doors.pieces = { _ in await gate.wait(); return ImportPieces() }
+        let model = model(doors, into: project("Harbour"))
+        model.read([folder])
+        await wait("the pieces") { gate.arrived == 1 }
+        let ids = model.plan.rows.map(\.id)
+        model.rename(ids[0], "The first Bell")
+        gate.open()
+        await settled(model)
+        XCTAssertEqual(ids.map { model.plan.row($0)?.destination }, [.manuscript, .manuscript, .leaveOut])
+        // One already left out is not ticked by being named.
+        model.rename(ids[2], "The oldest Bell")
+        model.setForm(.script, for: [ids[1]])
+        await settled(model)
+        XCTAssertEqual(model.plan.row(ids[2])?.destination, .leaveOut)
+    }
+
+    /// The field writes what it shows when the writer leaves it.
+    func test_closingAsksOnlyWhenTheWriterChangedSomething() async {
+        let harbour = project("Harbour")
+        let changes: [(String, @MainActor (ImportSheetModel, [ImportPlan.Row.ID]) -> Void)] = [
+            ("title", { $0.rename($1[0], "Mine") }), ("tick", { $0.setTaken(false, for: [$1[0]]) }),
+            ("destination", { $0.setDestination(.research, for: [$1[0]]) }), ("form", { $0.setForm(.script, for: [$1[0]]) }),
+            ("split", { $0.split($1[0], at: $0.plan.rows[0].written.starts[1].offset) }), ("join", { $0.joinWithAbove($1[1]) }),
+            ("project", { model, ids in model.send([ids[0]], to: harbour) }), ("into", { model, _ in model.setTarget(harbour) }),
+            ("name", { model, _ in model.setName("Seas") }), ("kind", { model, _ in model.setKind(.kind(.novel)) }),
+            ("newest", { $0.keepNewest($1) }),
+        ]
+        for (name, change) in changes {
+            let model = await read([Self.file("Tides.txt", "Chapter 1\n\nOne tide.\n\nMore.\n\nChapter 2\n\nTwo tides.")])
+            model.rename(model.plan.rows[0].id, model.plan.rows[0].title)
+            model.setName(model.plan.name)
+            model.setKeepsOriginals(false)
+            XCTAssertFalse(model.isChanged, "before: \(name)")
+            XCTAssertNil(model.plan.rows[0].chosenTitle, "nothing was typed")
+            change(model, model.plan.rows.map(\.id))
+            XCTAssertTrue(model.isChanged, name)
+            await settled(model)
+        }
+    }
+
+    /// Everything but the field is drawn from the plan, which waits until the
+    /// typing rests. Disable experiments: `endTyping` taken out of
+    /// `startImport`, of `change`, and of `type` for another field.
+    func test_whatIsTypedIsInThePlanBeforeAnythingElseIsDone() async {
+        let landed = OSAllocatedUnfairLock(initialState: [String]())
+        let model = await read([Self.file("Bell.txt", Self.story(1)), Self.file("Gull.txt", Self.story(2))]) {
             $0.land = { plan, _, _, _ in
-                landed.withLock { $0 += 1 }
+                landed.withLock { $0 = [plan.name] + plan.rows.map(\.title) }
                 return Self.all(plan) { _ in .made(id: "a") }
             }
         }
-        var told: [URL?] = []
-        model.onFinished = { told.append($0) }
-        isHeld.withLock { $0 = true }
-        model.setDestination(.leaveOut, for: model.plan.rows.map(\.id))
-        model.startImport()
-        XCTAssertEqual(model.phase, .landing)
-        gate.open()
-        await wait("the sheet") { model.phase == .choosing }
-        await settled(model)
-        XCTAssertEqual(landed.withLock { $0 }, 0, "nothing is written")
-        XCTAssertEqual(model.whyNot, "Nothing is set to be imported.")
-        XCTAssertNil(model.message, "said once, beside the button, and gone when it is put right")
-        XCTAssertEqual(told, [nil])
-        model.setTaken(true, for: model.plan.rows.map(\.id))
-        await settled(model)
+        let ids = model.plan.rows.map(\.id)
+        model.setName("T")
+        XCTAssertEqual(model.plan.name, "T", "the first letter lets Import be pressed")
         XCTAssertTrue(model.canImport)
+        model.setName("Ti")
+        XCTAssertEqual([model.text(in: .name), model.plan.name], ["Ti", "T"], "only the field has it yet")
+        await settled(model)
+        XCTAssertEqual(model.plan.name, "Ti")
+        model.rename(ids[0], "One")
+        model.rename(ids[1], "Two")
+        XCTAssertEqual(model.plan.rows.map(\.title), ["One", "Gull"])
+        model.setDestination(.research, for: [ids[0]])
+        XCTAssertEqual(model.plan.rows.map(\.title), ["One", "Two"])
+        await settled(model)
+        model.setName("Tides")
+        model.startImport()
+        await wait("the end") { model.phase == .done }
+        XCTAssertEqual(landed.withLock { $0 }, ["Tides", "One", "Two"])
+    }
+
+    func test_aTypedTitleOfOneTextIsTheNewProjectsName() async {
+        let model = await read([Self.file("Bell.txt", Self.story(1))], into: project("Harbour"))
+        let id = model.plan.rows[0].id
+        model.rename(id, "The Long Bell")
+        model.setTarget(nil)
+        await settled(model)
+        XCTAssertEqual(model.plan.name, "The Long Bell")
+        // Named as a project, then as a piece: the last one typed.
+        model.setName("Tides")
+        model.setTarget(model.projects[0])
+        await settled(model)
+        XCTAssertEqual(model.plan.rows[0].title, "Tides")
+        model.rename(id, "The Short Bell")
+        model.setTarget(nil)
+        await settled(model)
+        XCTAssertEqual(model.plan.name, "The Short Bell")
+    }
+
+    func test_theProjectOfSeveralRowsIsNeverSaidWrong() async {
+        let harbour = project("Harbour"), quay = project("Quay")
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        var doors = doors()
+        doors.expand = { _ in
+            let n = count.withLock { $0 += 1; return $0 }
+            return .init(files: [Self.file("Net \(n).txt", Self.story(n))])
+        }
+        let model = model(doors, into: harbour)
+        model.read([folder])
+        model.read([folder], into: quay)
+        await settled(model)
+        XCTAssertEqual(model.projects.map(\.name), ["Harbour", "Quay"], "one it had not met is in the menus")
+        let rows = model.plan.rows
+        XCTAssertEqual([model.place(of: [rows[0]]), model.place(of: [rows[1]]), model.place(of: rows)], [.rest, .project(quay.id), .several])
+        model.setTarget(quay)
+        await settled(model)
+        XCTAssertEqual(model.place(of: model.plan.rows), .rest, "sent to the project the rest goes to")
+        model.setTarget(harbour)
+        await settled(model)
+        XCTAssertEqual(model.place(of: model.plan.rows), .several)
+    }
+
+    func test_theReasonOfTheLastPressGoesWithTheNextEdit() async {
+        for change in [{ $0.setName("Seas") }, { $0.setTaken(false, for: [$0.plan.rows[0].id]) }, { $0.folder = URL(fileURLWithPath: "/y") }] as [@MainActor (ImportSheetModel) -> Void] {
+            let model = await read([Self.file("Bell.txt", Self.story(1)), Self.file("Gull.txt", Self.story(2))]) {
+                $0.land = { plan, _, _, _ in Self.all(plan) { _ in .failed("The disk is full.") } }
+            }
+            model.setName("Tides")
+            model.startImport()
+            await wait("the end") { model.phase == .choosing }
+            await settled(model)
+            XCTAssertEqual(model.message, "The disk is full.", "the search for copies after it does not take it away")
+            XCTAssertEqual(model.shown.rows[model.plan.rows[0].id]?.alarms, ["The disk is full."])
+            change(model)
+            await settled(model)
+            XCTAssertNil(model.message)
+            XCTAssertEqual(model.shown.rows[model.plan.rows[0].id]?.alarms, [])
+        }
     }
 
     func test_nothingMadeKeepsTheSheetAsItWasAndSaysWhy() async {
@@ -446,6 +552,63 @@ final class ImportSheetModelTests: XCTestCase {
     }
 
     // MARK: - Words
+
+    /// Words a file lost that are in none of its parts.
+    func test_whatACutFileLostIsAlarmedAndInTheSummary() async throws {
+        let model = await read([Self.file("Tides.txt", "Chapter 1\n\nOne tide.\n\nChapter 2\n\nTwo tides."), Self.file("Bell.txt", Self.story(1))]) {
+            $0.read = { file in
+                let read = try ImportedFile(reading: file)
+                var document = read.document
+                if file.name == "Tides.txt" { document.losses.add(.textBoxes, count: 1, words: 40); document.losses.add(.formatting) }
+                return ImportedFile(file, document)
+            }
+        }
+        let lost = "1 text box left out (40 words)."
+        let lines = model.shown.lines.compactMap { line -> ([String], [String])? in
+            if case .file(_, _, let alarms, let losses) = line { return (alarms, losses) } else { return nil }
+        }
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.first?.0, [lost])
+        XCTAssertEqual(lines.first?.1.count, 1, "looks are told quietly")
+        model.setName("Seas")
+        model.startImport()
+        await wait("the end") { model.phase == .done }
+        let check = try XCTUnwrap(model.summary?.parts.first)
+        XCTAssertEqual(check.id, "Imported, with something to check (1)")
+        XCTAssertEqual(check.entries.map(\.title), ["Tides.txt"])
+        XCTAssertEqual(check.entries.first?.notes, [lost])
+    }
+
+    func test_aTitleTheProjectHasIsToldAsItWillBe() async {
+        for (type, end) in [(ProjectType.collection, "A number will be added."), (.novel, "There will be two.")] {
+            let book = ImportProject(id: "/x/Book", name: "Book", type: type, titles: ["Bell"], refusal: nil)
+            let model = await read([Self.file("Bell.txt", Self.story(1))], into: book)
+            XCTAssertEqual(model.shown.rows[model.plan.rows[0].id]?.losses, ["“Book” has one of this name already. \(end)"])
+        }
+    }
+
+    func test_aDraftOfAPieceSaysItIsInTheBook() async {
+        let story = Self.story(3)
+        for (text, start) in [(story + "\n\n" + Self.story(4), "Another draft of “The Bell”, already in “Harbour”. "), ("# " + story, "The same words as “The Bell”, already in “Harbour”, but ")] {
+            let model = await read([Self.file("Bell.md", text)], {
+                $0.pieces = { _ in ImportPieces(pieces: [.init(id: "p", title: "The Bell", text: "*" + story.dropLast() + "*.", format: .markdown)]) }
+            }, into: project("Harbour"))
+            let said = model.shown.rows[model.plan.rows[0].id]?.relation ?? ""
+            XCTAssertTrue(said.hasPrefix(start), said)
+        }
+    }
+
+    /// The newest is in the book already, so nothing like it is wanted.
+    func test_keepNewestWhereTheNewestIsInTheBookKeepsNone() async {
+        let story = Self.story(3)
+        let model = await read([Self.file("Bell.txt", story, at: 9), Self.file("Bell old.txt", story + "\n\n" + Self.story(4), at: 1)], {
+            $0.pieces = { _ in ImportPieces(pieces: [.init(id: "p", title: "The Bell", text: story, format: .markdown)]) }
+        }, into: project("Harbour"))
+        XCTAssertEqual(model.plan.rows.map(\.destination), [.leaveOut, .manuscript], "premise")
+        model.keepNewest(model.plan.rows.map(\.id))
+        await settled(model)
+        XCTAssertEqual(model.plan.rows.map(\.destination), [.leaveOut, .leaveOut])
+    }
 
     /// Only a piece is linked to its file (`ImportLanding.keepOriginals`).
     func test_theSummarySaysTheOriginalsAreLinkedOnlyWhereTheyAre() async {
@@ -507,6 +670,7 @@ final class ImportSheetModelTests: XCTestCase {
         let model = await read([Self.file("The Net.txt", Self.story(1))])
         XCTAssertTrue(model.nameIsTheTexts)
         model.setName("The Bell")
+        await settled(model)
         XCTAssertEqual(model.plan.rows[0].title, "The Bell")
         XCTAssertEqual(model.shown.intent, "Makes a new Short Story, “The Bell”.")
         let two = await read([Self.file("Bell.txt", Self.story(1)), Self.file("Gull.txt", Self.story(2))])

@@ -132,6 +132,9 @@ enum ImportWords {
         copies == 1 ? "Its copy is left out too. This text will not be imported." : "Its copies are left out too. This text will not be imported."
     }
 
+    /// "“The Bell”, already in “Book”", for a piece the project has.
+    static func named(_ title: String, in project: String?) -> String { project.map { "\(title), already in “\($0)”" } ?? title }
+
     static func sameWords(as title: String, here: Set<ImportText.Kind>, there: Set<ImportText.Kind>) -> String {
         func names(_ kinds: Set<ImportText.Kind>) -> String {
             list(ImportText.Kind.allCases.filter(kinds.contains).map(name))
@@ -155,6 +158,7 @@ enum ImportWords {
         case .comments: return "comments"
         case .changes: return "tracked changes"
         case .leftBehind: return "parts that can’t be imported"
+        case .gaps: return "wide gaps that may be scene breaks"
         }
     }
 

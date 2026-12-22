@@ -276,17 +276,31 @@ final class ImportLandingTests: XCTestCase {
         try FileManager.default.createDirectory(at: there, withIntermediateDirectories: true)
         try Data("mine".utf8).write(to: there.appendingPathComponent("a.txt"))
         let report = try await land(plan([("One.txt", "One.")]))
-        XCTAssertEqual(report.rows[0].outcome, .failed("The new project could not be made. There is a folder called “One” there already."))
+        XCTAssertEqual(report.refusal, "There is a folder called “One” in “\(folder.lastPathComponent)” already. Give the new project another name, or choose another place for it.")
+        XCTAssertEqual(report.rows[0].outcome, .notMade)
         XCTAssertEqual(try contents(there), ["/a.txt": Data("mine".utf8)])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trash.path), [])
     }
 
-    func test_aNewProjectThatFailsDoesNotStopTheOpenOne() async throws {
-        let project = try await made(.kind(.collection))
+    /// Disable experiment (the folder not looked for first): "One" went into the
+    /// open project, and the rest could never follow.
+    func test_aFolderAlreadyThereStopsWhatGoesElsewhereToo() async throws {
+        let harbour = try await made(.kind(.collection), "Harbour")
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("Two"), withIntermediateDirectories: true)
         var plan = try plan([("One.txt", "One."), ("Two.txt", "Two.")])
-        plan.send(plan.rows[0].id, to: project)
+        plan.send(plan.rows[0].id, to: harbour)
+        let before = try contents(url(harbour))
         let report = await land(plan)
+        XCTAssertNotNil(report.refusal)
+        XCTAssertEqual(report.rows.map(\.outcome), [.notMade, .notMade])
+        XCTAssertEqual(try contents(url(harbour)), before)
+    }
+
+    func test_aNewProjectThatFailsDoesNotStopTheOpenOne() async throws {
+        let project = try await made(.kind(.collection))
+        var plan = try plan([("One.txt", "One."), ("Two.txt", "Two.")])
+        plan.send(plan.rows[0].id, to: project)
+        let report = await land(plan) { _ in self.setWritable(false, self.folder.appendingPathComponent("Two/.maugham/ops")) }
         XCTAssertEqual(report.rows.map(\.isMade), [true, false])
         XCTAssertEqual(try pieces(url(project)).map(\.title), ["One"])
     }

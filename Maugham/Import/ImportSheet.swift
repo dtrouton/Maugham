@@ -18,6 +18,8 @@ struct ImportSheet: View {
     enum Field: Hashable { case name, title }
     @FocusState private var typing: Field?
 
+    @State private var asksToClose = false
+
     init(model: ImportSheetModel, comparison: Comparison? = nil, close: @escaping () -> Void) {
         self.model = model
         self.close = close
@@ -65,9 +67,15 @@ struct ImportSheet: View {
                 }
             }
             Divider()
-            ImportFooter(model: model, isTyping: typing != nil, close: close)
+            ImportFooter(model: model, isTyping: typing != nil) { if model.isChanged { asksToClose = true } else { close() } }
         }
         .defaultFocus($typing, nil)
+        .confirmationDialog("Close without importing?", isPresented: $asksToClose) {
+            Button("Close Without Importing", role: .destructive, action: close)
+            Button("Go Back", role: .cancel) {}
+        } message: {
+            Text("Nothing is imported, and what you changed here is not kept. Your files stay as they are.")
+        }
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
             model.read(files)
@@ -149,6 +157,28 @@ private struct ImportHeader: View {
     }
 }
 
+/// A field for a name. It alone reads what is being typed, so a key draws
+/// nothing else of the sheet.
+private struct ImportField: View {
+    let model: ImportSheetModel
+    let field: ImportSheetModel.Field
+    let label: String
+    let name: String
+    let prompt: String
+    let focus: ImportSheet.Field
+    let typing: FocusState<ImportSheet.Field?>.Binding
+
+    var body: some View {
+        TextField(name, text: Binding(get: { model.text(in: field) }, set: { model.type($0, in: field) }), prompt: Text(prompt))
+            .textFieldStyle(.roundedBorder)
+            .focused(typing, equals: focus)
+            .onSubmit { typing.wrappedValue = nil }
+            // Esc, like Return, ends the typing and closes nothing.
+            .onExitCommand { typing.wrappedValue = nil }
+            .accessibilityLabel(label)
+    }
+}
+
 /// Into: a project of its own, with its kind, name and folder, or an open one.
 private struct ImportPlace: View {
     @Bindable var model: ImportSheetModel
@@ -174,13 +204,9 @@ private struct ImportPlace: View {
                 }
                 .fixedSize()
                 .help(model.plan.kind.help)
-                TextField("Name", text: Binding(get: { model.plan.chosenName ?? model.plan.defaultName }, set: { model.setName($0) }),
-                          prompt: Text(model.plan.defaultName.isEmpty ? "Name of the project" : model.plan.defaultName))
-                    .textFieldStyle(.roundedBorder)
+                ImportField(model: model, field: .name, label: "Name of the new project", name: "Name",
+                            prompt: model.plan.defaultName.isEmpty ? "Name of the project" : model.plan.defaultName, focus: .name, typing: typing)
                     .frame(minWidth: 140, maxWidth: 260)
-                    .focused(typing, equals: .name)
-                    .onSubmit { typing.wrappedValue = nil }
-                    .accessibilityLabel("Name of the new project")
                 Button {
                     chooseFolder()
                 } label: {
@@ -229,9 +255,10 @@ private struct ImportList: View {
                     }
                     .padding(.top, 6)
                     .selectionDisabled()
-                case .file(_, let title, let losses):
+                case .file(_, let title, let alarms, let losses):
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.callout.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        ForEach(alarms, id: \.self) { ImportNotice(text: $0, isAlarm: true).font(.caption) }
                         ForEach(losses, id: \.self) {
                             Text($0).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
@@ -394,13 +421,9 @@ private struct ImportDetail: View {
                 VStack(alignment: .leading, spacing: 8) {
                     // One text in a project of its own has that one's name.
                     if !model.nameIsTheTexts {
-                        TextField("Title", text: Binding(get: { row.chosenTitle ?? row.defaultTitle }, set: { model.rename(row.id, $0) }),
-                                  prompt: Text(row.defaultTitle))
-                            .textFieldStyle(.roundedBorder)
+                        ImportField(model: model, field: .title(row.id), label: "Title", name: "Title",
+                                    prompt: row.defaultTitle, focus: .title, typing: typing)
                             .font(.title3)
-                            .focused(typing, equals: .title)
-                            .onSubmit { typing.wrappedValue = nil }
-                            .accessibilityLabel("Title")
                     }
                     choices([row])
                     if let shown = model.shown.rows[row.id] { told(shown, row) }
@@ -435,7 +458,8 @@ private struct ImportDetail: View {
     /// Where it goes and what it is; for several rows, one choice for all.
     private func choices(_ rows: [ImportPlan.Row]) -> some View {
         let ids = rows.map(\.id)
-        let goes = Set(rows.map(\.destination)), forms = Set(rows.map(\.form)), projects = Set(rows.map { $0.project?.id })
+        let goes = Set(rows.map(\.destination)), forms = Set(rows.map(\.form)), place = model.place(of: rows)
+        let others = model.projects.filter { $0.id != model.plan.target?.id }
         let first = HStack(spacing: 12) {
             Picker("Goes to", selection: Binding<ImportPlan.Destination?>(
                 get: { goes.count == 1 ? goes.first : nil }, set: { if let to = $0 { model.setDestination(to, for: ids) } })) {
@@ -456,11 +480,11 @@ private struct ImportDetail: View {
         }
         let second = Group {
             // Only where there is a second place it could go.
-            if model.projects.contains(where: { $0.id != model.plan.target?.id }) || projects != [nil] {
-                Picker("Project", selection: Binding<String?>(
-                    get: { projects.count == 1 ? projects.first ?? nil : nil }, set: { id in model.send(ids, to: model.projects.first { $0.id == id }) })) {
-                    Text(model.plan.target?.name ?? "The New Project").tag(String?.none)
-                    ForEach(model.projects.filter { $0.id != model.plan.target?.id }) { Text($0.name).tag(Optional($0.id)) }
+            if !others.isEmpty {
+                Picker("Project", selection: Binding(get: { place }, set: { model.send(ids, to: $0) })) {
+                    if place == .several { Text("Several").tag(ImportSheetModel.Place.several) }
+                    Text(model.plan.target?.name ?? "The New Project").tag(ImportSheetModel.Place.rest)
+                    ForEach(others) { Text($0.name).tag(ImportSheetModel.Place.project($0.id)) }
                 }
                 .fixedSize()
             }
@@ -483,9 +507,21 @@ private struct ImportDetail: View {
             .controlSize(.small)
         }
         let lines = shown.alarms.map { (true, $0) } + (shown.losses + shown.quiet).map { (false, $0) }
-        let most = showsAll ? lines.count : 3
-        ForEach(Array(lines.prefix(most).enumerated()), id: \.offset) { _, line in
-            ImportNotice(text: line.1, isAlarm: line.0).font(.callout)
+        // All of them scroll, so that the text and the foot keep their place.
+        let some = VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(lines.prefix(showsAll ? lines.count : 3).enumerated()), id: \.offset) { _, line in
+                ImportNotice(text: line.1, isAlarm: line.0).font(.callout)
+            }
+        }
+        if showsAll, lines.count > 3 {
+            ViewThatFits(in: .vertical) {
+                some
+                ScrollView { some.frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            .frame(maxHeight: 142, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+        } else if !lines.isEmpty {
+            some
         }
         if lines.count > 3 {
             Button(showsAll ? "Show Less" : "Show \(lines.count - 3) More") { showsAll.toggle() }.buttonStyle(.link)
@@ -528,6 +564,7 @@ private struct ImportFooter: View {
     let isTyping: Bool
     let close: () -> Void
     @Environment(ImportDesk.self) private var desk: ImportDesk?
+    @State private var why: String?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -538,15 +575,22 @@ private struct ImportFooter: View {
                     .help("They go in a group there called “Imported files”. Each is linked to the pieces made from it.")
             }
             Spacer(minLength: 0)
-            if let why = model.whyNot, !model.plan.rows.isEmpty {
-                Text(why).font(.callout).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.trailing)
+            if let why, !model.plan.rows.isEmpty {
+                Text(why).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel("Import is not ready. \(why)")
             }
-            Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+            // In a field Esc, like Return, only ends the typing.
+            Button("Cancel", action: close).keyboardShortcut(isTyping ? nil : .cancelAction)
             Button("Import", action: model.startImport)
                 .keyboardShortcut(isTyping ? nil : .defaultAction)
                 .disabled(!model.canImport)
         }
         .padding(14)
+        .task(id: model.whyNot) {
+            // Most edits are over at once, and need no word.
+            if model.whyNot == ImportSheetModel.editing { try? await Task.sleep(for: .milliseconds(300)) }
+            if !Task.isCancelled { why = model.whyNot }
+        }
     }
 }

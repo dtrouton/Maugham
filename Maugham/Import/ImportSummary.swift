@@ -42,9 +42,14 @@ struct ImportSummary: Equatable {
         let told = rows.filter { $0.1.isMade }.map { row, said in
             (said.title, (shown.rows[row.id]?.alarms ?? []) + said.problems)
         }
+        /// What a file cut into parts lost that is in none of them, by its name.
+        let cut: [(String, [String])] = Set(made.map(\.file)).sorted().compactMap { file in
+            let lost = plan.sharedLosses(of: file).all.filter { $0.weight == .words }.map { $0.sentence() }
+            return lost.isEmpty ? nil : (plan.files[file].source.name, lost)
+        }
         add("Could not be imported", "exclamationmark.triangle", failed)
         add("Not imported yet", "clock", waiting)
-        add("Imported, with something to check", "eye", told.filter { !$0.1.isEmpty })
+        add("Imported, with something to check", "eye", cut + told.filter { !$0.1.isEmpty })
         add("Could not be read", "doc.questionmark", plan.unread.map { ($0.name, [$0.reason]) })
         add("Left out", "minus.circle", plan.rows.filter { $0.destination == .leaveOut }.map { row in
             (row.title, [shown.rows[row.id]?.relation].compactMap { $0 })

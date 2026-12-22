@@ -35,14 +35,15 @@ struct ImportShown: Equatable {
         /// Over the whole files that are copies or drafts of one another. A
         /// part of a cut file stays under that file's heading.
         case group([ImportPlan.Row.ID], String)
-        /// Over the parts of one file, with what the file lost that is in none of them.
-        case file(Int, String, losses: [String])
+        /// Over the parts of one file, with what the file lost that is in none of
+        /// them: words, and the rest.
+        case file(Int, String, alarms: [String], losses: [String])
 
         var id: String {
             switch self {
             case .row(let row): return "row \(row.id)"
             case .group(let ids, _): return "group \(ids.first.map { "\($0)" } ?? "")"
-            case .file(let n, _, _): return "file \(n)"
+            case .file(let n, _, _, _): return "file \(n)"
             }
         }
     }
@@ -105,6 +106,11 @@ struct ImportShown: Equatable {
             return "“\(title)” (\(apart))"
         }
 
+        /// The project a piece of it is in, by name.
+        func book(_ other: ImportDuplicates.Other, _ row: ImportPlan.Row) -> String? {
+            if case .piece = other { (row.project ?? plan.target)?.name } else { nil }
+        }
+
         var omissions: [ImportWords.Omission] = []
         for row in plan.rows {
             var out = Row(id: row.id)
@@ -133,15 +139,13 @@ struct ImportShown: Equatable {
                     out.isStranded = true
                     omission = .strandedCopy
                 } else {
-                    var project: String?
-                    if case .piece = other { project = (row.project ?? plan.target)?.name }
-                    out.relation = ImportWords.same(as: name, in: project)
+                    out.relation = ImportWords.same(as: name, in: book(other, row))
                     omission = .copy
                 }
             case .sameWords(let other, let here, let there):
-                out.relation = title(other).map { ImportWords.sameWords(as: $0, here: here, there: there) }
+                out.relation = title(other).map { ImportWords.sameWords(as: ImportWords.named($0, in: book(other, row)), here: here, there: there) }
             case .draft(let other, let here, let there):
-                out.relation = title(other).map { ImportWords.draft(of: $0, here: here, there: there) }
+                out.relation = title(other).map { ImportWords.draft(of: ImportWords.named($0, in: book(other, row)), here: here, there: there) }
             }
             if !out.isTaken { omissions.append(omission) }
 
@@ -156,8 +160,9 @@ struct ImportShown: Equatable {
                 }
             }
             out.losses += problems[row]
-            if plan.titleIsTaken(row.id), let name = (row.project ?? plan.target)?.name {
-                out.losses.append("“\(name)” has one of this name already. A number will be added.")
+            if plan.titleIsTaken(row.id), let project = row.project ?? plan.target {
+                out.losses.append("“\(project.name)” has one of this name already. "
+                    + (project.type.holdsPieces ? "A number will be added." : "There will be two."))
             }
             if row.destination == .research, let why = (row.project ?? plan.target)?.whyNoPieces { out.losses.append(why) }
             rows[row.id] = out
@@ -185,7 +190,9 @@ struct ImportShown: Equatable {
                 out.isInside = true
                 if last.flatMap({ byID[$0]?.file }) != row.file {
                     let shared = plan.sharedLosses(of: row.file).all.sorted { $0.weight < $1.weight }
-                    lines.append(.file(row.file, "\(plan.files[row.file].source.name), in \(parts.count) parts", losses: shared.map { $0.sentence() }))
+                    lines.append(.file(row.file, "\(plan.files[row.file].source.name), in \(parts.count) parts",
+                                       alarms: shared.filter { $0.weight == .words }.map { $0.sentence() },
+                                       losses: shared.filter { $0.weight != .words }.map { $0.sentence() }))
                 }
             }
             out.spoken = Self.spoken(out)

@@ -7,7 +7,7 @@ import MaughamCore
 /// **A copy**, which starts as Leave out, has the same words as another, line
 /// for line once spacing and quote style are evened, and nothing the other does
 /// not hold: marks, notes, comments, changes, pictures, a title taken from its
-/// text and, between two rows, what its file has that no text does. So leaving
+/// text and, between two rows, wide gaps and what its file has that no text does. So leaving
 /// it out loses nothing. The one that holds more is kept, whichever is newer; of
 /// two that hold the same, a piece already there, else the newest by its file's
 /// date, a dated file before one with none, else the first in the list. Where
@@ -82,12 +82,17 @@ struct ImportDuplicates: Sendable, Equatable {
 
     /// Keep Newest: which of some rows of a group to keep, and which of the
     /// others are like it and so to set to Leave out. A copy is not the one kept
-    /// unless they are all copies, as another holds all it does.
-    func keepNewest(of ids: [ImportPlan.Row.ID], in plan: ImportPlan) -> (keep: ImportPlan.Row.ID, leaveOut: [ImportPlan.Row.ID])? {
+    /// unless they are all copies, as another holds all it does. Where the
+    /// newest is in the book already, none is kept.
+    func keepNewest(of ids: [ImportPlan.Row.ID], in plan: ImportPlan) -> (keep: ImportPlan.Row.ID?, leaveOut: [ImportPlan.Row.ID])? {
+        func isInTheBook(_ n: Int) -> Bool {
+            if case .copy(.piece) = self[plan.rows[n].id].relation { true } else { false }
+        }
         let members = plan.rows.indices.filter { ids.contains(plan.rows[$0].id) }
-        let whole = members.filter { !leftOut.contains(plan.rows[$0].id) }
+        let whole = members.filter { !leftOut.contains(plan.rows[$0].id) || isInTheBook($0) }
         guard let newest = (whole.isEmpty ? members : whole).min(by: { ImportComparer.ranks($0, before: $1, in: plan) }) else { return nil }
         let keep = plan.rows[newest]
+        if isInTheBook(newest) { return (nil, members.map { plan.rows[$0] }.filter { areLike($0, keep) }.map(\.id)) }
         return (keep.id, members.map { plan.rows[$0] }.filter { $0.id != keep.id && areLike($0, keep) }.map(\.id))
     }
 }
@@ -343,7 +348,7 @@ struct ImportComparer: Sendable {
     private func beyond(_ a: Unit, _ b: Unit) -> Set<ImportText.Kind> {
         var out: Set<ImportText.Kind> = []
         for (extra, count) in a.read.text.extras where count > b.read.text.extras[extra, default: 0] {
-            if extra.kind == .leftBehind, b.row == nil { continue }
+            if extra.kind == .leftBehind || extra.kind == .gaps, b.row == nil { continue }
             out.insert(extra.kind)
         }
         return out

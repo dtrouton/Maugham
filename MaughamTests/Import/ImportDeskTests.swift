@@ -117,6 +117,31 @@ final class ImportDeskTests: XCTestCase {
         XCTAssertTrue(desk.quitClosers { [] }.isEmpty)
     }
 
+    /// Disable experiment (`host` nil not asked about in `bringForward`): the
+    /// next press took the place of the import that was still being made.
+    func test_anImportWhoseWindowWentIsBroughtToTheWelcomeWindow() async {
+        let goOn = OSAllocatedUnfairLock(initialState: false)
+        let desk = desk { [unowned self] plan in
+            while !goOn.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+            return made(plan, new: "/x/Tides")
+        }
+        let id = UUID()
+        await desk.begin([URL(fileURLWithPath: "/x/Net.txt")], into: nil, on: .window(id), window: nil, opening)
+        await ready(desk.model)
+        let first = desk.model
+        first?.startImport()
+        desk.hostClosed(.window(id))
+        desk.pressed(projectInFront: false, opening)
+        XCTAssertEqual(chosen, 0, "no panel over an import that is going on")
+        XCTAssertEqual(desk.host, .welcome)
+        XCTAssertEqual(welcomes, 1)
+        await desk.begin([URL(fileURLWithPath: "/x/Bell.txt")], into: nil, on: .window(UUID()), window: nil, opening)
+        XCTAssertTrue(desk.model === first)
+        XCTAssertEqual(desk.quitClosers { [] }.count, 1, "quit waits for it")
+        goOn.withLock { $0 = true }
+        await wait("the end") { !opened.isEmpty }
+    }
+
     // MARK: - Files that come at a bad moment
 
     /// Disable experiment (`join` reading into the sheet whatever it is doing):

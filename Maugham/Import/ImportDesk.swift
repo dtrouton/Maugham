@@ -159,7 +159,12 @@ final class ImportDesk {
     /// Whether there is a sheet, now in front.
     @discardableResult
     func bringForward() -> Bool {
-        guard let model, let host else { return false }
+        guard let model else { return false }
+        guard let host else {
+            // Its window went while it was adding pieces, which goes on.
+            moveToWelcome()
+            return true
+        }
         switch host {
         case .welcome: openWelcome()
         case .project(let key): openProject(URL(fileURLWithPath: key, isDirectory: true))

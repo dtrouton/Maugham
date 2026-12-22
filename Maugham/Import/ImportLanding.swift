@@ -212,6 +212,12 @@ private final class Landing {
         if let blocker = plan.blocker { return refused(blocker.message) }
         let forNew = going.filter { project(of: $0) == nil }
         if !forNew.isEmpty, ImportLanding.folderName(plan.name).isEmpty { return refused(ImportPlan.Blocker.needsAName.message) }
+        // Before anything is written: beside pieces that landed, it could never be made.
+        let place = folder.appendingPathComponent(ImportLanding.folderName(plan.name), isDirectory: true) // local-path: `folderName`, as the factory makes it
+        if !forNew.isEmpty, FileManager.default.fileExists(atPath: place.path) {
+            return refused("There is a folder called “\(place.lastPathComponent)” in “\(folder.lastPathComponent)” already. "
+                + "Give the new project another name, or choose another place for it.")
+        }
 
         var projects: [String] = []
         for case let id? in going.map({ project(of: $0) }) + unkept where !projects.contains(id) { projects.append(id) }

@@ -36,6 +36,8 @@ struct ImportPlan: Sendable {
         var title: String { ImportPlan.typed(chosenTitle) ?? defaultTitle }
 
         fileprivate(set) var chosenDestination: Destination?
+        /// The last chosen that was not Leave Out, for a tick to give back.
+        fileprivate var lastGoing: Destination?
         /// Set by `leaveOutByDefault`.
         fileprivate(set) var isLeftOutByDefault = false
         /// Where it goes: what was chosen, unless its project takes no pieces.
@@ -198,12 +200,25 @@ struct ImportPlan: Sendable {
     /// Sends one row to an open project of its own; nil for where the rest go.
     mutating func send(_ id: Row.ID, to project: ImportProject?) { edit([id]) { $0.project = project } }
 
-    mutating func setDestination(_ destination: Destination, for ids: [Row.ID]) { edit(ids) { $0.chosenDestination = destination } }
+    mutating func setDestination(_ destination: Destination, for ids: [Row.ID]) {
+        edit(ids) {
+            $0.chosenDestination = destination
+            if destination != .leaveOut { $0.lastGoing = destination }
+        }
+    }
+
+    /// The tick before a row: on, it goes where it last went.
+    mutating func setTaken(_ taken: Bool, for ids: [Row.ID]) {
+        edit(ids) { $0.chosenDestination = taken ? $0.lastGoing ?? .manuscript : .leaveOut }
+    }
 
     /// The rows that start as Leave out and no others: copies of another. What
-    /// the writer chose stands.
+    /// the writer chose stands, and a row given a title of its own is not left
+    /// out after that.
     mutating func leaveOutByDefault(_ ids: Set<Row.ID>) {
-        for i in rows.indices { rows[i].isLeftOutByDefault = ids.contains(rows[i].id) }
+        for i in rows.indices {
+            rows[i].isLeftOutByDefault = ids.contains(rows[i].id) && (rows[i].isLeftOutByDefault || Self.typed(rows[i].chosenTitle) == nil)
+        }
         settle()
     }
 
@@ -220,7 +235,10 @@ struct ImportPlan: Sendable {
 
     /// Blank gives back the title it had.
     mutating func rename(_ id: Row.ID, _ title: String) {
-        if let i = index(id) { rows[i].chosenTitle = title }
+        guard let i = index(id) else { return }
+        rows[i].chosenTitle = title
+        // A new project of one text is called what that is.
+        if rows.lazy.filter({ $0.project == nil && $0.destination != .leaveOut }).prefix(2).count == 1 { settleKindAndName() }
     }
 
     /// Starts a new row at the paragraph written at a UTF-16 position of the
@@ -376,7 +394,7 @@ struct ImportPlan: Sendable {
 
         let used = Set(own.map(\.file))
         if own.count == 1 {
-            defaultName = own[0].defaultTitle
+            defaultName = own[0].title
         } else if used.count == 1, let file = used.first {
             defaultName = ImportTitle.tidied(files[file].source.name)
         } else if let top = own.first.map({ files[$0.file].source.topLevel }), used.allSatisfy({ files[$0].source.topLevel == top }) {

@@ -233,6 +233,40 @@ final class ImportDuplicatesTests: XCTestCase {
         }
     }
 
+    /// Disable experiment (`.gaps` not added): the one with the gaps was left out.
+    func test_wideGapsAreSomethingARowHolds() throws {
+        let one = story(41, 60), two = story(42, 60), three = story(43, 60)
+        func gapped(_ name: String, _ after: Int, at date: Double) -> ImportedFile {
+            var paragraphs = [para(one), para(two), para(three)]
+            paragraphs.insert(ImportedParagraph(role: .possibleSceneBreak, runs: []), at: after)
+            return doc(name, paragraphs, at: date)
+        }
+        let plain = doc("new.docx", [para(one), para(two), para(three)], at: 9)
+        var both = plan([gapped("old.docx", 1, at: 1), plain])
+        XCTAssertEqual(both.rows[0].written.possibleSceneBreaks.count, 1, "premise")
+        var found = try compare(both)
+        XCTAssertEqual(found.leftOut, [both.rows[1].id], "the one with the gap holds more, though older")
+        // Written or only shown, they are the same gaps.
+        func twice(_ name: String, at date: Double) -> ImportedFile {
+            let gap = ImportedParagraph(role: .possibleSceneBreak, runs: [])
+            return doc(name, [para(one), gap, para(two), gap, para(three)], at: date)
+        }
+        both = plan([twice("old.docx", at: 1), twice("new.docx", at: 9)])
+        both.setWritesSceneBreaks(true, for: both.rows[0].id)
+        XCTAssertEqual(both.rows[0].written.possibleSceneBreaks.count, 2, "premise")
+        found = try compare(both)
+        XCTAssertEqual(found.leftOut.count, 1)
+        // Elsewhere, it is another.
+        both = plan([gapped("old.docx", 1, at: 1), gapped("new.docx", 2, at: 9)])
+        found = try compare(both)
+        XCTAssertEqual(found.leftOut, [])
+        XCTAssertEqual(relation(found, both, 0), .sameWords(as: .row(both.rows[1].id), onlyHere: [.gaps], onlyThere: [.gaps]))
+        // A piece in a project has none to show.
+        both = plan([gapped("old.docx", 1, at: 1)], into: harbour)
+        found = try compare(both, ["p": ImportPieces(pieces: [piece("d1", "old", [one, two, three].joined(separator: "\n\n"))])])
+        XCTAssertEqual(found.leftOut, [both.rows[0].id])
+    }
+
     /// Asked with what was found before a text was changed.
     func test_keepNewestDoesNotAnswerForATextWrittenSince() throws {
         var plan = plan([try text("a.txt", story(31) + "\n\nThe end.", at: 1), try text("b.txt", story(31), at: 2)])

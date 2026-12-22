@@ -11,6 +11,8 @@ struct ImportText: Sendable, Equatable {
         case title, emphasis, layout, links, footnotes, pictures, comments, changes
         /// What the file holds that no text of it does (`ImportLoss`).
         case leftBehind
+        /// Wide gaps that may be scene breaks, written or not: a piece shows none.
+        case gaps
     }
     struct Extra: Hashable, Sendable {
         let kind: Kind
@@ -227,6 +229,17 @@ struct ImportText: Sendable, Equatable {
         let document = plan.files[row.file].document
         if let n = row.titleParagraph {
             add(.title, Self.evened(Self(document.paragraphs[n].plainText, format: .markdown).words))
+        }
+        // Each by the words before it.
+        var words = 0, gaps = row.written.possibleSceneBreaks[...]
+        for (n, paragraph) in row.written.paragraphs.enumerated() where !gaps.isEmpty {
+            var isWritten = false
+            while gaps.first == n {
+                add(.gaps, "\(words)")
+                gaps.removeFirst()
+                isWritten = row.writesSceneBreaks
+            }
+            if !isWritten { words += paragraph.split(whereSeparator: \.isWhitespace).count }
         }
         let images = Dictionary(document.images.map { ($0.id, $0.data) }, uniquingKeysWith: { first, _ in first })
         for paragraph in document.paragraphs[row.paragraphs] {

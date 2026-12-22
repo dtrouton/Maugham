@@ -6,9 +6,9 @@ import Observation
 /// plan, looks for copies, and lands it.
 ///
 /// **One edit at a time.** An edit that may write a text again runs off the
-/// main actor on a copy of the plan, in the order asked (`edit`). What is typed
-/// meanwhile is put in the plan at once and done again on the copy that comes
-/// back (`typed`), so neither undoes the other.
+/// main actor on a copy of the plan, in the order asked (`edit`). One that writes
+/// none is made at once (`now`) and again on the copy that comes back
+/// (`typed`), so neither undoes the other.
 ///
 /// The model owns its tasks, not a view: closing a window while pieces are
 /// being added loses none of them.
@@ -60,7 +60,7 @@ final class ImportSheetModel: Identifiable {
 
     var selection: Set<RowID> = []
     /// Where a new project goes.
-    var folder: URL
+    var folder: URL { didSet { forgetTheLastPress() } }
 
     @ObservationIgnored let doors: Doors
     /// By `ImportProject.id`, while pieces are added to them.
@@ -80,6 +80,10 @@ final class ImportSheetModel: Identifiable {
     @ObservationIgnored private(set) var landing: Task<Void, Never>?
     @ObservationIgnored private var problems = ImportShown.Problems()
     @ObservationIgnored private var isClosed = false
+    /// Seen by its field alone until the plan has it.
+    private var beingTyped: (field: Field, text: String)?
+    /// Until the typing rests.
+    @ObservationIgnored private(set) var resting: Task<Void, Never>?
     @ObservationIgnored private var refreshed = ContinuousClock.now
     @ObservationIgnored private var refreshCost = Duration.zero
 
@@ -91,7 +95,7 @@ final class ImportSheetModel: Identifiable {
 
     init(into project: ImportProject? = nil, projects: [ImportProject] = [], folder: URL, doors: Doors) {
         plan = ImportPlan(into: project)
-        self.projects = projects
+        self.projects = projects + [project].compactMap { $0 }.filter { own in !projects.contains { $0.id == own.id } }
         self.folder = folder
         self.doors = doors
     }
@@ -105,12 +109,33 @@ final class ImportSheetModel: Identifiable {
     /// One text in a project of its own: there is one name to give, not two.
     var nameIsTheTexts: Bool { isOneText && plan.makesAProject && plan.rows.first?.destination == .manuscript }
 
+    static let editing = "Making your change…"
+
+    /// Whether there is anything of the writer's to lose by closing.
+    private(set) var isChanged = false
+
+    /// Where some rows go beside the rest, for one menu.
+    enum Place: Hashable { case rest, project(String), several }
+    func place(of rows: [ImportPlan.Row]) -> Place {
+        let places = Set(rows.map { row in row.project.flatMap { $0.id == plan.target?.id ? nil : Place.project($0.id) } ?? .rest })
+        return places.count == 1 ? places.first! : .several
+    }
+    func send(_ ids: [RowID], to place: Place) {
+        switch place {
+        case .rest: send(ids, to: nil)
+        case .project(let id): send(ids, to: projects.first { $0.id == id })
+        case .several: break
+        }
+    }
+
     // MARK: - Files
 
     /// Reads what was dropped or chosen, after what is being read already.
     /// `project` is where these go when the rest goes elsewhere.
     func read(_ urls: [URL], into project: ImportProject? = nil) {
         guard phase == .choosing, !isClosed, !urls.isEmpty else { return }
+        if let project, !projects.contains(where: { $0.id == project.id }) { projects.append(project) }
+        forgetTheLastPress()
         toRead.append((urls, project))
         if reading == nil { reading = Reading() }
         guard readTask == nil else { return }
@@ -180,6 +205,7 @@ final class ImportSheetModel: Identifiable {
 
     private func makeEdits() async {
         while !waiting.isEmpty {
+            endTyping()
             let edit = waiting.removeFirst()
             typed = []
             let (made, row) = await Task.detached(priority: .userInitiated) { [plan, doors] in
@@ -203,46 +229,118 @@ final class ImportSheetModel: Identifiable {
         lookForCopies()
     }
 
-    /// For what writes no text, so it can be seen as it is typed.
+    /// An edit of the writer's.
+    private func change(_ change: @escaping @Sendable (inout ImportPlan) -> RowID?, then: @escaping @MainActor (RowID?) -> Void = { _ in }) {
+        guard phase == .choosing, !isClosed else { return }
+        endTyping()
+        isChanged = true
+        forgetTheLastPress()
+        edit(change, then: then)
+    }
+
+    /// Why the last press made nothing may no longer be so.
+    private func forgetTheLastPress() {
+        guard phase == .choosing, message != nil || !failures.isEmpty else { return }
+        message = nil
+        failures = [:]
+        refresh()
+    }
+
+    /// For what writes no text, so it need not wait for an edit that does.
     private func now(_ change: @escaping @Sendable (inout ImportPlan) -> Void) {
         guard phase == .choosing else { return }
+        message = nil
+        failures = [:]
         change(&plan)
         if pump != nil { typed.append(change) }
         refresh()
     }
 
-    func rename(_ id: RowID, _ title: String) { now { $0.rename(id, title) } }
-    /// The new project's, and its one text's where `nameIsTheTexts`.
-    func setName(_ name: String) {
-        let text = nameIsTheTexts ? plan.rows.first?.id : nil
-        now { plan in
-            plan.setName(name)
-            if let text { plan.rename(text, name) }
+    // MARK: - What is typed
+
+    /// The two fields. The new project's name is its one text's title too,
+    /// where `nameIsTheTexts`.
+    enum Field: Equatable { case name, title(RowID) }
+
+    /// What a field shows.
+    func text(in field: Field) -> String {
+        if let beingTyped, beingTyped.field == field { return beingTyped.text }
+        switch field {
+        case .name: return plan.chosenName ?? plan.defaultName
+        case .title(let id): return plan.row(id).map { $0.chosenTitle ?? $0.defaultTitle } ?? ""
         }
     }
+
+    /// A key pressed in a field. Everything else in the sheet is drawn from the
+    /// plan, which takes most of a frame, so the plan has it when the typing
+    /// rests, or something else is done.
+    func type(_ text: String, in field: Field) {
+        let before = self.text(in: field)
+        // A field also writes what it shows already, which is nothing typed.
+        guard phase == .choosing, !isClosed, text != before else { return }
+        if beingTyped?.field != field { endTyping() }
+        if !isChanged { isChanged = true }
+        beingTyped = (field, text)
+        resting?.cancel()
+        // The first letter of a name is what lets Import be pressed.
+        if before.allSatisfy(\.isWhitespace) != text.allSatisfy(\.isWhitespace) { return endTyping() }
+        resting = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { self?.endTyping() }
+        }
+    }
+
+    /// Puts what was typed in the plan.
+    private func endTyping() {
+        resting?.cancel()
+        resting = nil
+        guard let (field, text) = beingTyped else { return }
+        switch field {
+        case .title(let id):
+            // One text named as a project first, and as a piece now.
+            let isTheProjects = plan.rows.count == 1 && plan.chosenName != nil && plan.name == plan.row(id)?.title
+            now { plan in
+                plan.rename(id, text)
+                if isTheProjects { plan.setName(nil) }
+            }
+        case .name:
+            let own = nameIsTheTexts ? plan.rows.first?.id : nil
+            now { plan in
+                plan.setName(text)
+                if let own { plan.rename(own, text) }
+            }
+        }
+        beingTyped = nil
+    }
+
+    func rename(_ id: RowID, _ title: String) { type(title, in: .title(id)) }
+    func setName(_ name: String) { type(name, in: .name) }
+
+    // MARK: - What is chosen
+
     func setKeepsOriginals(_ keeps: Bool) { now { $0.keepsOriginals = keeps } }
 
-    func setTarget(_ project: ImportProject?) { edit { $0.setTarget(project); return nil } }
-    func setKind(_ kind: NewProjectChoice?) { edit { $0.setKind(kind); return nil } }
+    func setTarget(_ project: ImportProject?) { change { $0.setTarget(project); return nil } }
+    func setKind(_ kind: NewProjectChoice?) { change { $0.setKind(kind); return nil } }
     func send(_ ids: [RowID], to project: ImportProject?) {
-        edit { plan in
+        change { plan in
             for id in ids { plan.send(id, to: project) }
             return nil
         }
     }
-    func setDestination(_ destination: ImportPlan.Destination, for ids: [RowID]) { edit { $0.setDestination(destination, for: ids); return nil } }
-    func setForm(_ form: ImportPlan.Form, for ids: [RowID]) { edit { $0.setForm(form, for: ids); return nil } }
-    func setWritesSceneBreaks(_ writes: Bool, for id: RowID) { edit { $0.setWritesSceneBreaks(writes, for: id); return nil } }
+    func setDestination(_ destination: ImportPlan.Destination, for ids: [RowID]) { change { $0.setDestination(destination, for: ids); return nil } }
+    func setForm(_ form: ImportPlan.Form, for ids: [RowID]) { change { $0.setForm(form, for: ids); return nil } }
+    func setWritesSceneBreaks(_ writes: Bool, for id: RowID) { change { $0.setWritesSceneBreaks(writes, for: id); return nil } }
 
     /// The tick before a row's title.
-    func setTaken(_ taken: Bool, for ids: [RowID]) { setDestination(taken ? .manuscript : .leaveOut, for: ids) }
+    func setTaken(_ taken: Bool, for ids: [RowID]) { change { $0.setTaken(taken, for: ids); return nil } }
 
     /// Keeps the newest of the rows under one heading and unticks those like it.
     func keepNewest(_ ids: [RowID]) {
-        edit { [found] plan in
+        change { [found] plan in
             guard let (keep, others) = found.keepNewest(of: ids, in: plan) else { return nil }
-            if plan.row(keep)?.destination == .leaveOut { plan.setDestination(.manuscript, for: [keep]) }
-            plan.setDestination(.leaveOut, for: others)
+            if let keep, plan.row(keep)?.destination == .leaveOut { plan.setTaken(true, for: [keep]) }
+            plan.setTaken(false, for: others)
             return nil
         }
     }
@@ -257,13 +355,13 @@ final class ImportSheetModel: Identifiable {
     func split(_ id: RowID, at offset: Int) {
         guard let row = plan.row(id), let start = row.written.sourceParagraph(at: offset) else { return }
         let file = row.file
-        edit { $0.split(file: file, before: start) } then: { [weak self] new in
+        change { $0.split(file: file, before: start) } then: { [weak self] new in
             if let new { self?.selection = [new] }
         }
     }
 
     func joinWithAbove(_ id: RowID) {
-        edit { plan in
+        change { plan in
             let above = plan.rows.firstIndex { $0.id == id }.flatMap { $0 > 0 ? plan.rows[$0 - 1].id : nil }
             guard plan.canJoinWithAbove(id) else { return nil }
             plan.joinWithAbove(id)
@@ -335,15 +433,19 @@ final class ImportSheetModel: Identifiable {
             return "Reading \(min(reading.done + 1, total)) of \(total)…"
         }
         if isLookingForCopies { return "Looking for copies…" }
+        // What was looked for may be looked for again when it is made.
+        if isEditing { return Self.editing }
         return plan.blocker?.message
     }
 
+    /// Nothing is being edited, so what is landed is what is shown.
     var canImport: Bool { phase == .choosing && !isClosed && !plan.rows.isEmpty && whyNot == nil }
 
     /// By row, why the last press did not make it.
     @ObservationIgnored private var failures: [RowID: String] = [:]
 
     func startImport() {
+        endTyping()
         guard canImport else { return }
         land(after: nil)
     }
@@ -368,29 +470,18 @@ final class ImportSheetModel: Identifiable {
         progress = nil
         message = nil
         failures = [:]
-        landingIn = goingTo
+        landingIn = Set(plan.rows.filter { $0.destination != .leaveOut }.compactMap { ($0.project ?? plan.target)?.id })
         compareTask?.cancel()
         landing = Task {
-            // An edit asked for before the press is part of what was pressed.
-            await pump?.value
-            // It may have sent a text elsewhere, or left nothing to import: then
-            // the sheet is as before the press, and says why beside the button.
-            landingIn = goingTo
-            guard plan.blocker == nil else { return stay(nil) }
             let report = await doors.land(plan, folder, earlier) { self.progress = $0 }
             finish(report, after: earlier)
         }
     }
 
-    /// The projects something goes into, but for a new one.
-    private var goingTo: Set<String> {
-        Set(plan.rows.filter { $0.destination != .leaveOut }.compactMap { ($0.project ?? plan.target)?.id })
-    }
-
     private func finish(_ report: ImportLanding.Report, after earlier: ImportLanding.Report?) {
+        endLanding()
         for case (let id, .failed(let why)) in report.rows.map({ ($0.id, $0.outcome) }) { failures[id] = why }
         if report.rows.contains(where: \.isMade) {
-            endLanding()
             self.report = report
             phase = .done
             // Why a row failed is told by the summary, not as a loss of a made one.
@@ -401,27 +492,22 @@ final class ImportSheetModel: Identifiable {
             if earlier == nil || earlier?.newProject != report.newProject, let made { onFinished(URL(fileURLWithPath: made, isDirectory: true)) }
             return
         }
+        // Nothing was made: the sheet stays, with everything the writer set.
+        phase = .choosing
         let reasons = Set(failures.values)
-        stay(report.refusal ?? (isStopping ? "You stopped the import before anything was made."
-            : reasons.count == 1 ? reasons.first : "Nothing was imported. Each text in the list says why."))
+        message = report.refusal ?? (isStopping ? "You stopped the import before anything was made."
+            : reasons.count == 1 ? reasons.first : "Nothing was imported. Each text in the list says why.")
+        isStopping = false
+        refresh()
+        compared = nil
+        lookForCopies()
+        onFinished(nil)
     }
 
     private func endLanding() {
         landing = nil
         landingIn = []
         progress = nil
-    }
-
-    /// Nothing was made: the sheet stays, with everything the writer set.
-    private func stay(_ why: String?) {
-        endLanding()
-        phase = .choosing
-        message = why
-        isStopping = false
-        refresh()
-        compared = nil
-        lookForCopies()
-        onFinished(nil)
     }
 
     // MARK: - While landing
