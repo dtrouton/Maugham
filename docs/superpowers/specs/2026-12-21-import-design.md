@@ -144,19 +144,26 @@ A script typed in a word processor has no line types to carry. It is written as 
 
 ## Reading old `.fdr` files
 
-No public description of this format was used; what follows was worked out from the surveyed files, so it is the record. Checked on eight scripts, two of which have a Final Draft RTF export of a nearby draft: every paragraph the two versions share (401 and 647) had the same line type in both, with no exceptions.
+What follows was worked out from the surveyed files. Plan 2 then found that the text is written by Paige, a text engine whose source is public (github.com/nmatavka/Hermes-Paige, LGPL; `PAIGE.H`, `PGWRITE.C`, `PGREAD.C`), and its keys, number packing and field order agree with every file. Checked on eight scripts, two of which have a Final Draft RTF export of a nearby draft: every paragraph the two versions share (401 and 647) had the same line type in both, with no exceptions.
 
-The file is binary but mostly ASCII. It is a series of blocks, each headed by byte `03`, a 4-digit hex tag, an 8-digit hex length and an 8-digit hex count.
+The file is binary but mostly ASCII. A text in it is a series of blocks: a 4-digit hex tag, an 8-digit hex length, an 8-digit hex count, then that length of bytes, the last of them `03`. A text starts with tag `FFFF`, holding `01` `77AA` `03`, and ends with `FFFE`.
+
+- **Two layouts.** One starts with a 4-byte offset, which is where the script starts, and `FDpG`. The other starts with `FD` four times; from byte 8 it is a chain of records, each eight bytes of `FF`, a 4-byte length and that many bytes: the program's name, the script with its headers, the title page.
+- **Numbers** are `01` (short) or `02` (long) and hex digits. `81` and `82` mean the same number as before, and `C1` and `C2` the same as many times as the next byte says. So a run is not always `02`…`01`….
+- **Tag `0000`** has the version and then the kind of computer; a Mac's has nought in the bits `0FFFFF00`. Any other is refused, since its text would not be Mac Roman.
 
 - **Tag `0002`, the text.** Its two 8-digit fields are length and offset; then `00`, a hex length, a comma, and that many bytes of Mac Roman. Offset 0 starts a new stream. The first stream is the script. Later ones are headers and the title page. Paragraphs end with CR; LF is a line break inside one.
-- **Tag `0005`, the paragraph runs.** Pairs of `02` + hex offset, `01` + hex style number.
+- **Tag `0005`, the paragraph runs.** Pairs of offset and style number. The last marks the end, two past the last character.
 - **Tag `0007`, the paragraph styles**, in number order. The first nine (0–8) are the built-in types: 1 General, 2 Scene Heading, 3 Action, 4 Character, 5 Parenthetical, 6 Dialogue, 7 Transition, 8 Shot. A later style begins with a negative number naming the built-in it is based on (`-4` is Character). **Style numbers differ between files**, so the number alone means nothing without this table.
-- **Tag `0004`, the character runs.** In the surveyed files the extra runs mostly fall on single, often misspelled words, so they look like spelling marks. Whether bold, italic or underline is recorded there or in `0006` is not yet known. Plan 2 finds out or tells the writer that emphasis is not carried.
+- **Tag `0004`, the character runs**, in the same pairs, over **tag `0006`, the character styles**: one number, then 77 for each style. The ninth is the line type, as in `0007`; the 40th to 71st are 32 looks, on when not 0: bold, italic, underline, then the 12th struck out, the 16th all capitals and the 30th Final Draft's spelling mark. In every surveyed file all capitals is on for the built-in Scene Heading, Character, Transition and Shot, as in the RTF exports, which fixes the place of the 32. **No surveyed file has bold, italic or underline**, so their order in the 32 rests on Paige's source.
+- **Paragraph styles** are 37 numbers each, and four more for each tab stop. The third is the line type.
+- **Something set in the line** is a style whose 38th number is not 0, over two characters, `[]`. In headers it is the page number.
+- **Seven of the nine copies are cut off** at a multiple of 4,096 bytes and filled with `FF`. Their scripts are whole; a title page or a header may be gone, and the row says so.
 
 **Refuse, never guess.** A file is read only if all of these hold; otherwise the row says Maugham can't read this Final Draft file and suggests opening it in Final Draft and saving as `.fdx`:
 
 1. The script's text blocks join with no gap or overlap, and each is as long as it says.
-2. Each run table holds as many runs as its header says, in rising order, ending at the end of the text.
+2. Each run table holds as many runs as its header says, in rising order, ending at the end of the text; and no line has two styles.
 3. Every style number used is in the table and leads to a built-in type.
 
 ## How it is built

@@ -298,6 +298,8 @@ enum ScriptTextWriter {
                 let isPage = blocks.count == 1 && above < unmarked, isUnderPage = blocks.count == 1 && above == unmarked
                 var written = write(line, marker: isFirst ? marker : "", opensBlock: above == 0 || isUnderPage,
                                     unmarked: isPage, &losses)
+                // On a title page the space before a line makes it more of the field over it.
+                if isPage, above > 0, Self.isSetIn(units) { written.write(as: .init(mark: "    ")) }
                 if isFirst { written.source = source }
                 blocks[blocks.count - 1].append(written)
                 isFirst = false
@@ -355,6 +357,12 @@ enum ScriptTextWriter {
             case .action, .dialogue, .parenthetical, .centered, .lyric, .section, .synopsis, .pageBreak, .boneyard, .note,
                  .titlePage: return false
             }
+        }
+
+        /// Whether Fountain takes a line for the one over it going on.
+        private static func isSetIn(_ units: ArraySlice<MarkdownInline.Unit>) -> Bool {
+            let space = units.prefix { $0.scalar == " " || $0.scalar == "\t" }
+            return space.count >= 3 || space.first?.scalar == "\t"
         }
 
         /// How many of a text's first lines are a title page, whose fields print

@@ -7,7 +7,7 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `ImportSource.swift` — files, folders and zips as a flat list in memory; what was passed over, and why.
 - `ImportedDocument.swift` — the value between readers and writers; losses and their sentences; `settlingBlanks`, the one rule for a possible scene break.
 - `ImportXML.swift` — an XML part as values.
-- `WordReader.swift` — a Word file to a document.
+- `WordReader.swift` — a Word file.
 - `WordPackage.swift` — the zip's parts, by name only.
 - `WordStyles.swift` — what styles and numbering say.
 - `WordWalk.swift` — walks the body.
@@ -16,6 +16,7 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `RTFSource.swift` — closes a cut-off RTF; strikes inserted and hidden text.
 - `PhraseMatcher.swift` — many phrases, one pass.
 - `CompoundFile.swift` — old Office's container; a `.doc`'s marks and asides.
+- `FinalDraftBinary.swift` — old Final Draft; refuses what does not add up.
 - `PlainTextReader.swift` — encodings and wrapped lines.
 - `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes.
 - `MarkdownWriter.swift` — a range of paragraphs as Markdown.
@@ -24,7 +25,7 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `ScriptLineGuard.swift` — the mark a line of a known type needs, by reading it back.
 - `ImportParts.swift` — where an unmarked file splits; chapter labels; titles.
 - `ScriptShape.swift` — whether text is laid out as a script.
-- `ImportedFile.swift` — a file read, cut and written, off the main actor.
+- `ImportedFile.swift` — a file read, cut and written.
 - `ImportTarget.swift` — an open project as the plan sees it; what a kind holds.
 - `ImportPlan.swift` — the value the sheet edits: rows, target, every choice.
 - `ImportText.swift` — a written text as words.
@@ -37,9 +38,9 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `ImportDesk.swift` — the app's one sheet, its window and doors; which dropped files are texts.
 - `ImportSheetModel.swift` — all the sheet does.
 - `ImportShown.swift` — the list and headline as finished words.
-- `ImportWords.swift` — sentences made from numbers.
+- `ImportWords.swift` — sentences from numbers.
 - `ImportSheet.swift` — draws it.
-- `ImportPreview.swift` — the text to be written, with the paragraph pointed at; Compare.
+- `ImportPreview.swift` — the text to be written; Compare.
 - `ImportSummary.swift` — progress and result.
 - `ImportSheetModifier.swift` — the sheet on each window.
 
