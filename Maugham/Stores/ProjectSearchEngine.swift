@@ -124,14 +124,14 @@ public struct ProjectSearchEngine {
     }
 
     /// Flatten research tree, returning (item, path) pairs for .document-kind
-    /// items whose path ends with .md.
+    /// items whose path ends with .md. An import's kept original is not
+    /// searched: Replace writes what a search finds.
     private static func flattenResearchDocs(
         _ items: [ResearchItem]
     ) -> [(item: ResearchItem, path: String)] {
         var out: [(item: ResearchItem, path: String)] = []
         for item in items {
-            if item.type == .asset,
-               item.kind == .document,
+            if item.kind == .document, item.isTheWritersText,
                let path = item.path,
                path.hasSuffix(".md") {
                 out.append((item, path))

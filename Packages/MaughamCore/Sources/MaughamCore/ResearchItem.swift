@@ -21,6 +21,11 @@ public enum ResearchRole: Codable, Equatable, Sendable {
     /// A group holding the pages of a handwritten sitting. An ordinary group
     /// everywhere but its glyph and the desk; never the Palette.
     case notebook
+    /// The file an import was made from, kept as it was: nothing in Maugham
+    /// writes it, and its words are not a note's (`isTheWritersText`). A role
+    /// and not a field, because a build that has never heard of it keeps a
+    /// role it cannot name and would drop a field.
+    case keptOriginal
     /// A role written by a newer build. Carries the original raw string so
     /// re-encode is lossless (see type doc).
     case unknown(String)
@@ -28,6 +33,7 @@ public enum ResearchRole: Codable, Equatable, Sendable {
     private static let paletteGroupRaw = "palette_group"
     private static let craftIntentRaw = "craft_intent"
     private static let notebookRaw = "notebook"
+    private static let keptOriginalRaw = "kept_original"
 
     /// The stable on-disk string. Known cases emit their canonical value; an
     /// `.unknown` emits the preserved original raw.
@@ -36,6 +42,7 @@ public enum ResearchRole: Codable, Equatable, Sendable {
         case .paletteGroup: return Self.paletteGroupRaw
         case .craftIntent: return Self.craftIntentRaw
         case .notebook: return Self.notebookRaw
+        case .keptOriginal: return Self.keptOriginalRaw
         case .unknown(let raw): return raw
         }
     }
@@ -46,6 +53,7 @@ public enum ResearchRole: Codable, Equatable, Sendable {
         case Self.paletteGroupRaw: self = .paletteGroup
         case Self.craftIntentRaw: self = .craftIntent
         case Self.notebookRaw: self = .notebook
+        case Self.keptOriginalRaw: self = .keptOriginal
         default: self = .unknown(raw)
         }
     }
@@ -145,4 +153,23 @@ public struct ResearchItem: Codable, Equatable, Identifiable, Sendable, TreeNode
 
     /// A group carrying `ResearchRole.notebook`.
     public var isNotebook: Bool { type == .group && role == .notebook }
+
+    /// The file an import was made from.
+    public var isKeptOriginal: Bool { type == .asset && role == .keptOriginal }
+
+    /// **Whether this is text the writer works on**: the one answer for the
+    /// Mac, the phone and MCP. A text document that is not a kept original, by
+    /// its file's extension as well as its kind, so a Word file is no note even
+    /// where a build that did not know the mark has lost it. A legacy item has
+    /// no kind.
+    public var isTheWritersText: Bool {
+        guard type == .asset, kind == .document || kind == nil, !isKeptOriginal else { return false }
+        return hasATextExtension
+    }
+
+    /// Whether the item's file is plain text by its extension.
+    public var hasATextExtension: Bool {
+        guard let path else { return false }
+        return ["md", "markdown", "txt", "text", DocumentFormat.fountain.fileExtension].contains((path as NSString).pathExtension.lowercased())
+    }
 }

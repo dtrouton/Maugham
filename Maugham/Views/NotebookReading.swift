@@ -158,7 +158,7 @@ final class NotebookReading {
 
     /// A notebook's `Transcription` note, as Scribe finds it (by its title).
     static func isTranscriptionNote(_ item: ResearchItem) -> Bool {
-        item.type == .asset && item.kind == .document && item.title == ScribeIngest.noteTitle
+        item.kind == .document && item.isTheWritersText && item.title == ScribeIngest.noteTitle
     }
 
     /// **The record as the writer sees it**: a page recorded read whose

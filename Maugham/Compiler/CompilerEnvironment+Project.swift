@@ -487,6 +487,8 @@ extension CompilerOrchestrator.Environment {
             // as a truncation rather than a fact about the item.
             guard !url.isEmpty else { return "\(base) — web link, not readable" }
             return "\(base) — web link, not readable: \(url)"
+        case (.research, .keptOriginal):
+            return "\(base) — the original of an imported file, kept as it was; title only"
         case (.research, .unreadable):
             return "\(base) — title only"
         case (.research, .longNote):
@@ -506,6 +508,9 @@ extension CompilerOrchestrator.Environment {
         case link(url: String)
         /// An image, PDF or audio asset — nothing a briefing can carry.
         case unreadable
+        /// The file an import was made from. The piece made from it is the text;
+        /// the old one would brief a check on words the writer has left behind.
+        case keptOriginal
         /// A note whose FILE is over `inlineReadCeilingBytes` — refused on its
         /// size alone, without being read. Distinct from a `.text` that turns
         /// out to be over `inlineBodyCap`, which was read and so can say how
@@ -554,7 +559,10 @@ extension CompilerOrchestrator.Environment {
               let item = TreeWalk.find(id: itemId, in: store.manifest.research),
               item.type == .asset
         else { return nil }
+        if item.isKeptOriginal { return .keptOriginal }
         switch item.kind {
+        case .document where item.path != nil && !item.isTheWritersText:
+            return .unreadable
         case .document:
             // Manifest-supplied path — a corrupted or hostile manifest must
             // not be able to read a file outside the project root, exactly as

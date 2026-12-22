@@ -209,7 +209,7 @@ public enum FindReferencesTool: MCPTool {
             // reason: a promoted line's link lives in a research note, and this
             // is the tool a writer asks "what points at this".
             for item in TreeWalk.collect(in: store.manifest.research,
-                                         where: { $0.kind == .document }) {
+                                         where: { $0.kind == .document && $0.isTheWritersText }) {
                 guard item.id != resolvedId,          // not a reference to itself
                       let path = item.path,
                       let noteURL = try? ProjectStore.resolvedProjectPath(path, under: entry.url),

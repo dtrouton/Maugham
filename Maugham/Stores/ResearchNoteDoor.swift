@@ -9,13 +9,13 @@ private let researchNoteLog = Logger(
 /// **What a Research text document is** — the one predicate, asked by the
 /// centre column's router (`ProjectWindow.researchCentreRoute`), the
 /// Versions section, the note door, `researchNoteItem(atPath:)` and
-/// `update_note`. A text document (`type == .asset`, `kind == .document`, a
-/// path) inside a research root (`isInsideAResearchRoot`) is a palette card
+/// `update_note`. A text document the writer works on (`kind ==
+/// .document`, `isTheWritersText`: never an import's kept original) inside a research root (`isInsideAResearchRoot`) is a palette card
 /// when it is one of the palette group's cards (`PaletteLookup.paletteCards`,
 /// role-first, so a renamed group keeps its cards: #141 N1, RULING-61), or,
 /// in a manifest with no palette group at all, when its path is inside the
 /// palette folder; and a note otherwise.
-/// Anything else (a table, a picture, a PDF, audio, a link, a group, a
+/// Anything else (a kept original, a table, a picture, a PDF, audio, a link, a group, a
 /// pathless item, and a text item whose path is anywhere else) is neither:
 /// nil, and nothing writes it as Research text. A note and a card both keep
 /// versions through the note door (RULING-24 as amended 2026-11-11); the
@@ -31,7 +31,7 @@ enum ResearchTextRole: Equatable {
     /// Research tree, whose palette group says which items are cards.
     static func of(_ item: ResearchItem, structure: [StructureItem],
                    research: [ResearchItem]) -> ResearchTextRole? {
-        guard item.type == .asset, item.kind == .document, let path = item.path,
+        guard item.kind == .document, item.isTheWritersText, let path = item.path,
               isInsideAResearchRoot(path, structure: structure) else { return nil }
         // **The group's role first** — the wall's own question, Core's
         // `PaletteLookup` (tripwire 19): after the writer renames "Palette"

@@ -84,7 +84,7 @@ Every file in `Maugham/Views/` appears once, plus the `Maugham/Models/` files CL
 - `ResearchNoteEditor.swift` — the research-note editor: saves through the note door; re-reads on `researchNoteReloadCount`; read-through or a view-only share locks it.
 - `ResearchNotePreviewPane.swift` — rendered Markdown preview of a note, inline images included.
 - `ResearchPreview.swift` — routes an item to its preview by kind.
-- `Maugham/Views/research/AudioPreview.swift`, `Maugham/Views/research/ImagePreview.swift`, `Maugham/Views/research/LinkPreview.swift`, `Maugham/Views/research/PDFPreview.swift`, `Maugham/Views/research/TextPreview.swift` — per-kind previews.
+- `Maugham/Views/research/AudioPreview.swift`, `Maugham/Views/research/FilePreview.swift`, `Maugham/Views/research/ImagePreview.swift`, `Maugham/Views/research/LinkPreview.swift`, `Maugham/Views/research/PDFPreview.swift`, `Maugham/Views/research/TextPreview.swift` — previews.
 - `InspectorResearchPanel.swift`, `ResearchVersionsSection.swift` — a research item's fields, citation and versions.
 - `NewResearchNoteSheet.swift` — title prompt for a new note.
 - `Maugham/Views/Palette/PaletteWallView.swift` — `PaletteWallCentre`, the full-column grid of cards.

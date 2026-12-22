@@ -25,6 +25,14 @@ struct ResearchPreview: View {
             } else {
                 emptyState
             }
+        // An import's kept original, or a document that is no text of the
+        // writer's: shown by the system, and never written.
+        case .document where item.path != nil && !item.isTheWritersText:
+            if let fileURL {
+                FilePreview(fileURL: fileURL)
+            } else {
+                emptyState
+            }
         // A Research table opens in the grid (`ResearchTableGrid`); its CSV
         // is shown as text here only where no window store is at hand.
         case .document, .table:

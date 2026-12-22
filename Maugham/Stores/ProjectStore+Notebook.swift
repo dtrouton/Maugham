@@ -55,7 +55,7 @@ enum NotebookShape: Equatable {
 
     /// A text note carrying no role (a notebook's `Transcription`).
     static func isNote(_ item: ResearchItem) -> Bool {
-        item.type == .asset && item.kind == .document && item.role == nil
+        item.kind == .document && item.isTheWritersText && item.role == nil
     }
 
     private static func parent(

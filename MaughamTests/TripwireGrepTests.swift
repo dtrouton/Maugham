@@ -15644,6 +15644,56 @@ extension TripwireGrepTests {
                        + hits.joined(separator: "\n"))
     }
 
+    /// **Whose text a Research document is, is asked** (tripwire 63): a kind of
+    /// `.document` says a file of words, and an import's kept original is one
+    /// too. Whoever tests the kind asks `isTheWritersText` in the same breath.
+    /// It cannot see an exhaustive `switch` on the kind.
+    func test_aResearchDocumentIsAskedWhoseTextItIs() throws {
+        let hits = try researchDocumentTests(in: deviceIdentityRoots)
+        XCTAssertGreaterThan(hits.asked, 0, "premise: the tests are found")
+        XCTAssertEqual(hits.unasked, [], "ask `isTheWritersText` beside the kind — docs/tripwires.md row 63")
+    }
+
+    /// CONTROL for the census above.
+    func test_theResearchDocumentCensusFiresOnPlantedOffenders() throws {
+        let tmp = TestTemp.root.appendingPathComponent("tripwire-originals-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try """
+        // item.kind == .document in prose is fine.
+        let a = items.filter { $0.kind == .document }
+        let b = items.filter { $0.kind == .document && $0.isTheWritersText }
+        guard item.type == .asset, item.kind == .document, let path = item.path else { return }
+        let c = ResearchItem(id: "a", title: "A", type: .asset, kind: .document)
+        if item.kind == .document,
+           item.isTheWritersText { }
+        """.write(to: tmp.appendingPathComponent("Planted.swift"), atomically: true, encoding: .utf8)
+        let hits = try researchDocumentTests(in: [tmp])
+        XCTAssertEqual(hits.unasked.map { SourceTree.Hit(offender: $0)?.line }, [2, 4])
+        XCTAssertEqual(hits.asked, 2)
+    }
+
+    private func researchDocumentTests(in roots: [URL]) throws -> (asked: Int, unasked: [String]) {
+        var asked = 0, unasked: [String] = []
+        for root in roots {
+            guard let walker = SourceTreeCache.enumerator(at: root) else { continue }
+            // `ResearchItem.swift` holds the answer itself.
+            for case let url as URL in walker where url.pathExtension == "swift" && url.lastPathComponent != "ResearchItem.swift" {
+                let lines = try SourceTreeCache.text(url).components(separatedBy: "\n")
+                for (n, line) in lines.enumerated() where line.contains("kind == .document") {
+                    guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
+                    let goesOn = line.hasSuffix(",") || line.hasSuffix("&&")
+                    if line.contains("isTheWritersText") || (goesOn && n + 1 < lines.count && lines[n + 1].contains("isTheWritersText")) {
+                        asked += 1
+                    } else {
+                        unasked.append("\(url.lastPathComponent):\(n + 1): \(line)")
+                    }
+                }
+            }
+        }
+        return (asked, unasked)
+    }
+
     static func isGuessMarkLine(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("//") { return false }

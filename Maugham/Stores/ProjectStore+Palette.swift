@@ -454,7 +454,7 @@ extension ProjectStore {
         // CraftIntentNote` is the guard.
         let legacyIntents = TreeWalk.collect(in: manifest.research) {
             $0.type == .asset
-                && $0.role != .craftIntent
+                && $0.role != .craftIntent && !$0.isKeptOriginal
                 && ($0.path as NSString?)?.lastPathComponent
                     == PaletteConvention.craftIntentFileName
         }

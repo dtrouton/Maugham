@@ -28,6 +28,8 @@ public enum ReadDocumentTool: MCPTool {
         public let character_count: Int
         public let tags: [String]?
         public let links: [String]?
+        /// Says what an import's kept original is; otherwise absent.
+        public var note: String? = nil
     }
     public static let method = "read_document"
     public static let description = """
@@ -147,7 +149,7 @@ public enum ReadDocumentTool: MCPTool {
                 throw MCPError.invalidArgument(
                     "Research item '\(item.title)' has an unsafe path: \(error.localizedDescription)")
             }
-            let text = (try? String(contentsOf: abs, encoding: .utf8)) ?? "" // adr-0018-ok: research-item document read, not manuscript
+            let text = try researchText(of: item, at: abs)
             let words = text.split { $0.isWhitespace || $0.isNewline }.count
             let chars = text.count
             let content = DocumentContent(
@@ -159,7 +161,8 @@ public enum ReadDocumentTool: MCPTool {
                 word_count: words,
                 character_count: chars,
                 tags: item.tags,
-                links: item.links)
+                links: item.links,
+                note: item.isKeptOriginal ? keptOriginalNote : nil)
             return try MCPResponseBudget.enforce(
                 try JSONEncoder().encode(content),
                 hint: "This research document is too large to return in one MCP "
@@ -180,6 +183,26 @@ public enum ReadDocumentTool: MCPTool {
             throw MCPError.invalidArgument(
                 "Research item '\(item.title)' has no kind set")
         }
+    }
+
+    static let keptOriginalNote = "The original of an imported file, kept as it was. "
+        + "The writer works on the piece that was made from it, not on this."
+
+    /// A research file's words, or a refusal that says why there are none to
+    /// give: a Word file has words, and "" would say it has not. A kept
+    /// original's text file may be in an old encoding, as its import read it.
+    private static func researchText(of item: ResearchItem, at url: URL) throws -> String {
+        guard let data = try? Data(contentsOf: url) else { return "" } // adr-0018-ok: research-item document read, not manuscript
+        if item.kind == .table || item.hasATextExtension {
+            if let text = String(data: data, encoding: .utf8) { return text }
+            var losses = ImportLosses()
+            if item.isKeptOriginal, let text = try? PlainTextReader.decode(data, losses: &losses) { return text }
+        }
+        let file = url.lastPathComponent
+        throw MCPError.invalidArgument(item.isKeptOriginal
+            ? "'\(item.title)' (\(file)) is the original of an imported file, kept as it was, and not text this tool can read. "
+                + "Read the piece that was made from it."
+            : "'\(item.title)' (\(file)) is not a file this tool can read as text.")
     }
 
     /// Emit an image research item as an MCP `tools/call` content envelope.

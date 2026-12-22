@@ -10,7 +10,8 @@ public enum ListResearchTool: MCPTool {
         "List the project's research tree hierarchically. Each item has id, " +
         "title, type (group/asset), kind, path, and citation ({key, authors, " +
         "source_title, publisher, year, accessed, pages}, or null when the item " +
-        "has none). Use this to discover research items before calling " +
+        "has none). kept_original marks the file an import was made from: " +
+        "nothing changes it. Use this to discover research items before calling " +
         "find_references, read_document or update_research_citation."
     public static let inputSchemaJSON =
         #"{"type":"object","properties":{"project_id":{"type":"string"}},"required":["project_id"]}"#
@@ -32,9 +33,11 @@ public enum ListResearchTool: MCPTool {
         /// Always on the wire: `null` when the item has no citation details
         /// (a fact, not an omission); inside it, every field is reported.
         public var citation: ResearchCitationWire? = nil
+        /// True for an import's kept original; otherwise absent.
+        public var kept_original: Bool? = nil
 
         enum CodingKeys: String, CodingKey {
-            case id, title, type, kind, path, url, children, citation
+            case id, title, type, kind, path, url, children, citation, kept_original
         }
 
         /// The synthesized form for every field but `citation`, which is
@@ -49,6 +52,7 @@ public enum ListResearchTool: MCPTool {
             try c.encodeIfPresent(url, forKey: .url)
             try c.encodeIfPresent(children, forKey: .children)
             try c.encode(citation, forKey: .citation)
+            try c.encodeIfPresent(kept_original, forKey: .kept_original)
         }
     }
 
@@ -70,7 +74,8 @@ public enum ListResearchTool: MCPTool {
                 path: r.path,
                 url: r.url,
                 children: r.children.map { toItems($0) },
-                citation: r.citation.map(ResearchCitationWire.init))
+                citation: r.citation.map(ResearchCitationWire.init),
+                kept_original: r.isKeptOriginal ? true : nil)
         }
     }
 

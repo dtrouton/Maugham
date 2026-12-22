@@ -63,11 +63,11 @@ extension ResearchRole {
     /// (counted: `TripwireGrepTests.countedLists[".hasAFixedHome"]`). The
     /// Palette and a legacy craft intent are found by role and scope; a newer
     /// build's role is kept where it is, unknown. A notebook is an ordinary
-    /// group and moves like one.
+    /// group and moves like one, and so does an import's kept original.
     var hasAFixedHome: Bool {
         switch self {
         case .paletteGroup, .craftIntent, .unknown: return true
-        case .notebook: return false
+        case .notebook, .keptOriginal: return false
         }
     }
 }
@@ -314,7 +314,7 @@ extension ProjectStore {
             // before any file call (tripwire 58). `relocate(plan:)` checks
             // every step again.
             let assetsURL = try resolvedProjectPath(oldAssetsRel)
-            let travelsWithAssets = item.type == .asset && item.kind == .document
+            let travelsWithAssets = item.kind == .document && item.isTheWritersText
                 && FileManager.default.fileExists(atPath: assetsURL.path)
 
             // W2: a note that travels with `<stem>_assets` dedups the PAIR

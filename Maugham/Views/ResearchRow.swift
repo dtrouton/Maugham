@@ -188,7 +188,7 @@ struct ResearchRow: View {
         switch item.kind {
         case .image:    return "photo"
         case .pdf:      return "doc.richtext"
-        case .document: return "doc.text"
+        case .document: return item.isTheWritersText ? "doc.text" : "doc"
         case .audio:    return "speaker.wave.2"
         case .link:     return "link"
         case .table:    return "tablecells"

@@ -82,7 +82,7 @@ struct ResearchLinkPickerSheet: View {
 
     static func iconName(for item: ResearchItem) -> String {
         switch item.kind {
-        case .document: return "doc.text"
+        case .document: return item.isTheWritersText ? "doc.text" : "doc"
         case .image:    return "photo"
         case .pdf:      return "doc.richtext"
         case .audio:    return "waveform"

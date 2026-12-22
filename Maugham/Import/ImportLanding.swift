@@ -541,7 +541,7 @@ private final class Landing {
                     let copy = try await Task.detached { try ImportImage.temporary(source.data, "original", ImportSource.pathExtension(source.name)) }.value
                     defer { FigureIngest.removeTemporary(copy) }
                     kept.filed[file] = try await store.addResearchAsset(
-                        parentId: kept.group, fromURL: copy, title: ImportTitle.tidied(source.name), kindOfOthers: .document).id
+                        parentId: kept.group, fromURL: copy, title: ImportTitle.tidied(source.name), isOriginal: true).id
                 }
                 guard let item = kept.filed[file], TreeWalk.find(id: item, in: store.manifest.research) != nil else { continue }
                 for id in pieces[file] ?? [] where TreeWalk.find(id: id, in: store.manifest.structure) != nil {
@@ -586,7 +586,8 @@ private enum ImportImage {
 
     static func temporary(_ data: Data, _ name: String, _ ext: String) throws -> URL {
         let ext = ext.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-        let url = try FigureIngest.makeTemporaryFolder().appendingPathComponent(name).appendingPathExtension(ext) // local-path: both parts are ours
+        let folder = try FigureIngest.makeTemporaryFolder()
+        let url = folder.appendingPathComponent(ext.isEmpty ? name : "\(name).\(ext)") // local-path: both parts are ours
         do { try data.write(to: url) } catch {
             FigureIngest.removeTemporary(url)
             throw error

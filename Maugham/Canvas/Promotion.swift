@@ -472,8 +472,10 @@ struct ArtifactIndex: Equatable {
         // `.document`, `.link` and a nil kind alike: prose, or a URL with no file
         // at all. Nil is the legacy manifest's spelling, and `AssetKind`'s
         // forward-tolerance degrades an unknown kind to `.document` (ADR 0015),
-        // so both land where the manifest would put them today.
-        case .document, .link, .none: return .researchNote
+        // so both land where the manifest would put them today. A document that
+        // is not the writer's text (an import's kept original) is a file.
+        case .document: return item.isTheWritersText ? .researchNote : .researchAsset
+        case .link, .none: return .researchNote
         }
     }
 
@@ -482,6 +484,7 @@ struct ArtifactIndex: Equatable {
     /// the legacy fallback for a project written before roles were stamped.
     private static func isCraftIntent(_ item: ResearchItem) -> Bool {
         if item.role == .craftIntent { return true }
+        if item.isKeptOriginal { return false }
         return (item.path as NSString?)?.lastPathComponent
             == PaletteConvention.craftIntentFileName
     }

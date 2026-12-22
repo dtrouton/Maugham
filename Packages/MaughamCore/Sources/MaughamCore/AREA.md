@@ -147,7 +147,7 @@ Rules for these files are in `Maugham/OpLog/AREA.md` → Rules ("The person key"
 - `ProjectTargets.swift` — optional word, deadline and page targets.
 - `StructureItem.swift` — a binder node (group or document), including `startedBy` and pass states.
 - `TreeNode.swift` — the id-keyed tree protocol and the generic `TreeWalk` walkers.
-- `ResearchItem.swift` — a research tree node, its identity-bearing `ResearchRole` and its `AssetKind` (a CSV or TSV is `.table`).
+- `ResearchItem.swift` — a tree node, its `ResearchRole` and `AssetKind` (a CSV is `.table`); whose text it is (`isTheWritersText`).
 - `CitationInfo.swift` — a research item's citation details and `CitationKey`, which validates and suggests `[@key]` keys.
 - `CitationStyle.swift` — `CitationLibrary` (a research tree's citable sources) and `CitationStyle`, the author–date in-text label and References entry.
 - `PieceKind.swift` — a Collection piece: loose document or reference to another project.

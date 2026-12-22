@@ -109,26 +109,42 @@ extension ProjectStore {
             path: folderPath, addedAt: Date(), children: [], role: role)
         appendResearchItem(item, to: parentId)
         manifest.modified = Date()
-        try await saveManifest()
+        do { try await saveManifest() } catch {
+            // As `addResearchAsset`: and only an empty folder goes, so nothing
+            // that arrived in it meanwhile is lost.
+            if withdrawUnsavedResearchRow(id: item.id), let folder = try? resolvedProjectPathToChange(folderPath, isDirectory: true) {
+                rmdir(folder.path)
+            }
+            throw error
+        }
         return item
+    }
+
+    /// Takes a row whose manifest save threw out of memory again: false where it
+    /// has gone or holds something already.
+    private func withdrawUnsavedResearchRow(id: String) -> Bool {
+        guard let row = findResearchItem(id: id, in: manifest.research), row.children?.isEmpty ?? true else { return false }
+        manifest.research = TreeWalk.remove(id: id, in: manifest.research)
+        return true
     }
 
     /// `title`, when given, names the item AND its file (`Page 1` →
     /// `page-1.jpg`); otherwise both come from the source file's name. A type
-    /// Research has no name for is refused, unless `kindOfOthers` gives one: an
-    /// import keeps the writer's Word files.
+    /// Research has no name for is refused, unless `isOriginal`: an import keeps
+    /// the writer's files whatever they are, marked in the save that adds them
+    /// (`ResearchRole.keptOriginal`).
     public func addResearchAsset(
         parentId: String?,
         fromURL externalURL: URL,
         title: String? = nil,
-        kindOfOthers: ResearchItem.AssetKind? = nil
+        isOriginal: Bool = false
     ) async throws -> ResearchItem {
         beginStructuralVerb(); defer { endStructuralVerb() }
         guard let documentStore else {
             throw ProjectStoreError.fileSystemError("DocumentStore not available")
         }
         let filename = externalURL.lastPathComponent
-        guard let kind = ResearchKindInference.kind(forFilename: filename) ?? kindOfOthers else {
+        guard let kind = isOriginal ? .document : ResearchKindInference.kind(forFilename: filename) else {
             throw ProjectStoreError.fileSystemError(
                 "Unsupported research file type: \(filename)")
         }
@@ -137,7 +153,7 @@ extension ProjectStore {
         let stem = title ?? (filename as NSString).deletingPathExtension
         let ext = (filename as NSString).pathExtension.lowercased()
         let slug = Slugifier.slug(from:stem)
-        var targetFilename = "\(slug).\(ext)"
+        var targetFilename = ext.isEmpty ? slug : "\(slug).\(ext)"
         let parentURL = try resolvedProjectPathToChange(parentPath, isDirectory: true)
         try? FileManager.default.createDirectory(
             at: parentURL, withIntermediateDirectories: true)
@@ -160,10 +176,17 @@ extension ProjectStore {
             tags: nil,
             links: nil,
             addedAt: Date(),
-            children: nil)
+            children: nil,
+            role: isOriginal ? .keptOriginal : nil)
         appendResearchItem(item, to: parentId)
         manifest.modified = Date()
-        try await saveManifest()
+        do { try await saveManifest() } catch {
+            // A row nobody saved would be in Research until the next save, and
+            // then in it for good, beside a second one from trying again.
+            _ = withdrawUnsavedResearchRow(id: item.id)
+            try? FileManager.default.removeItem(at: targetURL) // raw-delete: the copy this call made, listed nowhere
+            throw error
+        }
         return item
     }
 

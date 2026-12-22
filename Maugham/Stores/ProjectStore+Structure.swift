@@ -818,7 +818,7 @@ extension ProjectStore {
         // once per note, and the door is not asked for them.
         var researchLeftIn: [ResearchTextRefusal] = []
         for item in TreeWalk.collect(in: manifest.research,
-                                     where: { $0.kind == .document }) {
+                                     where: { $0.kind == .document && $0.isTheWritersText }) {
             guard let path = item.path else { continue }
             // Only a note or a palette card inside a research root is
             // Research text: a synced manifest's `.document` naming the

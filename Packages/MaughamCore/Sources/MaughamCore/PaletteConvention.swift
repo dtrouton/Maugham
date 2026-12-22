@@ -28,7 +28,7 @@ public enum PaletteLookup {
     ) -> ResearchItem? {
         let prefix = researchPrefix.hasSuffix("/") ? researchPrefix : researchPrefix + "/"
         let scoped = TreeWalk.collect(in: research) { item in
-            item.type == .asset && (item.path?.hasPrefix(prefix) ?? false)
+            item.type == .asset && !item.isKeptOriginal && (item.path?.hasPrefix(prefix) ?? false)
         }
         if let byRole = scoped.first(where: { $0.role == .craftIntent }) { return byRole }
         return scoped.first { ($0.path as NSString?)?.lastPathComponent == PaletteConvention.craftIntentFileName }
@@ -44,6 +44,6 @@ public enum PaletteLookup {
     /// picker — went with the palette aim in signed op log P1.
     public static func paletteCards(in research: [ResearchItem]) -> [ResearchItem] {
         guard let group = paletteGroup(in: research) else { return [] }
-        return (group.children ?? []).filter { $0.type == .asset && $0.kind == .document }
+        return (group.children ?? []).filter { $0.kind == .document && $0.isTheWritersText }
     }
 }

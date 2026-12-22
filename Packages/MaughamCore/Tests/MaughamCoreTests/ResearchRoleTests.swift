@@ -165,4 +165,44 @@ final class ResearchRoleTests: XCTestCase {
                                 path: "research/moods", role: .paletteGroup)
         XCTAssertEqual(PaletteLookup.paletteGroup(in: [notebook, real])?.id, "pg")
     }
+
+    // MARK: - An import's kept original
+
+    func test_keptOriginal_survivesABuildThatDoesNotKnowIt() throws {
+        let item = ResearchItem(id: "o", title: "Tide", type: .asset, kind: .document, path: "research/tide.txt", role: .keptOriginal)
+        let data = try JSONEncoder().encode(item)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#""role":"kept_original""#))
+        XCTAssertEqual(try JSONDecoder().decode(ResearchItem.self, from: data), item)
+        // What such a build holds and writes: the same string, so the mark is there again here.
+        XCTAssertEqual(try JSONEncoder().encode(ResearchRole.unknown("kept_original")), try JSONEncoder().encode(ResearchRole.keptOriginal))
+    }
+
+    func test_isTheWritersText() {
+        func item(_ path: String?, _ kind: ResearchItem.AssetKind? = .document, _ role: ResearchRole? = nil) -> Bool {
+            ResearchItem(id: "a", title: "A", type: .asset, kind: kind, path: path, role: role).isTheWritersText
+        }
+        for path in ["research/a.md", "research/a.MD", "research/a.markdown", "research/a.txt", "research/a.text", "research/a.fountain"] {
+            XCTAssertTrue(item(path), path)
+            XCTAssertTrue(item(path, nil), path)
+            XCTAssertFalse(item(path, .document, .keptOriginal), path)
+            XCTAssertFalse(item(path, nil, .keptOriginal), path)
+        }
+        // No mark needed: a manifest written without it still protects these.
+        for path in ["research/a.docx", "research/a.doc", "research/a.rtf", "research/a.pages", "research/a", "research/a.", nil] {
+            XCTAssertFalse(item(path), path ?? "no path")
+        }
+        for kind in ResearchItem.AssetKind.allCases where kind != .document { XCTAssertFalse(item("research/a.md", kind)) }
+        XCTAssertTrue(item("research/a.md", .document, .unknown("newer")), "another build's role says nothing of the text")
+        XCTAssertFalse(ResearchItem(id: "g", title: "G", type: .group, path: "research/a.md").isTheWritersText)
+    }
+
+    func test_aKeptOriginalIsNoCardAndNoIntent() {
+        let card = ResearchItem(id: "c", title: "C", type: .asset, kind: .document, path: "research/palette/c.md")
+        let original = ResearchItem(id: "o", title: "O", type: .asset, kind: .document, path: "research/palette/o.md", role: .keptOriginal)
+        let word = ResearchItem(id: "w", title: "W", type: .asset, kind: .document, path: "research/palette/w.docx")
+        let group = ResearchItem(id: "p", title: "Palette", type: .group, path: "research/palette", children: [original, word, card], role: .paletteGroup)
+        XCTAssertEqual(PaletteLookup.paletteCards(in: [group]).map(\.id), ["c"])
+        let intent = ResearchItem(id: "i", title: "Craft Intent", type: .asset, kind: .document, path: "research/craft-intent.md", role: .keptOriginal)
+        XCTAssertNil(PaletteLookup.craftIntentItem(in: [intent], researchPrefix: "research"))
+    }
 }

@@ -112,7 +112,7 @@ struct InspectorResearchPanel: View {
 
     /// The item's kind and its own fields: Title, Caption, Tags, URL.
     @ViewBuilder private var fieldsBlock: some View {
-        Text(item.type == .group ? "Group" : kindLabel(item.kind))
+        Text(item.type == .group ? "Group" : item.isKeptOriginal ? "Original of an imported file" : kindLabel(item.kind))
             .font(.caption)
             .foregroundStyle(.secondary)
 

@@ -134,6 +134,7 @@ One line each; the why, the history and the full enforcement are in docs/tripwir
 | 60 | No test writes or pastes from the general pasteboard; it pastes from its own through `paste(from:)` | `TripwireGrepTests.test_noTestWritesTheGeneralPasteboard` +1 |
 | 61 | One answer to "is this in read-through": `ReadThrough.isOn` in the editor, `ReadThroughGate` elsewhere, each asker counted | `ReadThroughResearchSurfaceTests.test_everyReadThroughSiteAsksTheOneAnswer` +1 |
 | 62 | A fallback's guesses are marked in `Document.removals` and `recordedLine` only, and only beside a guessed removal | `TripwireGrepTests.test_guessesAreMarkedInOneFunction` +1 |
+| 63 | A Research document is a note only where `ResearchItem.isTheWritersText` says so (an import's kept original is not); never test `kind == .document` alone | `TripwireGrepTests.test_aResearchDocumentIsAskedWhoseTextItIs` +1 |
 
 ## Default workflow
 

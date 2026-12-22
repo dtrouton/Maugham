@@ -62,8 +62,9 @@ enum ReadIcons {
     }
 
     /// Whether a research asset is openable in the reader: only text-like
-    /// documents (`.document`/nil kind with a real path). Images, PDFs, audio
-    /// and links are listed but disabled — the reader renders text, not media.
+    /// documents the writer works on (`isTheWritersText`, the Mac's answer too).
+    /// An import's kept original, images, PDFs, audio and links are not listed:
+    /// the reader renders text, not media.
     /// The path must sit inside a research root (`ResearchRoots`, the one
     /// spelling both apps share): a synced manifest's `.document` naming a
     /// manuscript or a `.maugham/` file is not Research and is not listed.
@@ -71,9 +72,6 @@ enum ReadIcons {
         guard item.type == .asset else { return false }
         guard let path = item.path, !path.isEmpty,
               ResearchRoots.isInsideAResearchRoot(path, structure: structure) else { return false }
-        switch item.kind {
-        case .document, .none: return true
-        case .image, .pdf, .audio, .link, .table: return false
-        }
+        return item.isTheWritersText
     }
 }

@@ -140,7 +140,7 @@ public enum ListAllLinksTool: MCPTool {
         // Read directly rather than through the op log: a research note is not
         // manuscript. It has no op log and no second representation to drift
         // from, which is exactly what ADR 0018 exists to prevent.
-        for item in allResearch where item.kind == .document {
+        for item in allResearch where item.kind == .document && item.isTheWritersText {
             guard let path = item.path,
                   let noteURL = try? ProjectStore.resolvedProjectPath(path, under: entry.url),
                   let text = try? String(contentsOf: noteURL, encoding: .utf8),  // adr-0018-ok: research note, not manuscript

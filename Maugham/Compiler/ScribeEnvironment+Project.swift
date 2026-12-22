@@ -109,7 +109,7 @@ enum ScribeIngest {
     @MainActor
     static func transcriptionNote(in notebookId: String, store: ProjectStore) -> ResearchItem? {
         TreeWalk.find(id: notebookId, in: store.manifest.research)?.children?.first {
-            $0.type == .asset && $0.kind == .document && $0.title == noteTitle
+            $0.kind == .document && $0.isTheWritersText && $0.title == noteTitle
         }
     }
 

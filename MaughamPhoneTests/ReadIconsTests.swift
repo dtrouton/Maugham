@@ -65,6 +65,19 @@ final class ReadIconsTests: XCTestCase {
         XCTAssertFalse(ReadIcons.isReadableResearch(pathless, structure: []))
     }
 
+    /// An import's kept original is not listed, and nor is a Word file whose
+    /// mark another build has lost: the reader would show its bytes as text.
+    func test_isReadableResearch_notAnImportsOriginal() {
+        func readable(_ path: String, _ role: ResearchRole?) -> Bool {
+            ReadIcons.isReadableResearch(
+                ResearchItem(id: "r_o", title: "Tide", type: .asset, kind: .document, path: path, role: role), structure: [])
+        }
+        XCTAssertFalse(readable("research/tide.docx", .keptOriginal))
+        XCTAssertFalse(readable("research/tide.docx", nil))
+        XCTAssertFalse(readable("research/tide.md", .keptOriginal))
+        XCTAssertTrue(readable("research/tide.md", nil), "control")
+    }
+
     /// A synced manifest's `.document` naming a manuscript or an op-log path is
     /// not research (#156 N9); a piece's own research folder is.
     func test_isReadableResearch_onlyInsideAResearchRoot() {
