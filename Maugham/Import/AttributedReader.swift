@@ -16,7 +16,9 @@ enum AttributedReader {
         if source.isCutOff { document.losses.add(.cutOff) }
         document.losses.add(.images, count: source.pictures)
         document.losses.add(.drawings, count: source.drawings)
-        document.losses.add(.changes, count: source.changes)
+        document.losses.add(.changes, count: source.changes, words: source.insertedWords)
+        if source.hiddenWords > 0 { document.losses.add(.hiddenText, words: source.hiddenWords) }
+        if source.trailingWords > 0 { document.losses.add(.missing, words: source.trailingWords) }
         count(source.asides, shown: text.string, into: &document.losses)
         return document
     }
@@ -39,12 +41,35 @@ enum AttributedReader {
         document.losses.add(.links, count: prepared.unmarked + prepared.links.count - text.linked)
         // Those that came through as attachments are counted or carried already.
         document.losses.add(.images, count: prepared.pictures - document.images.count - document.losses.count(.images))
-        if let asides = DocBinary.asides(in: file) {
-            count(asides, shown: text.text.string, into: &document.losses)
-        } else {
-            document.losses.add(.unchecked)
+        document.losses.add(.changes, count: prepared.changes, words: prepared.insertedWords)
+        if prepared.hiddenWords > 0 { document.losses.add(.hiddenText, words: prepared.hiddenWords) }
+        let asides = DocBinary.asides(in: file)
+        if let asides { count(asides, shown: text.text.string, into: &document.losses) }
+        if let body = prepared.body {
+            let gone = missing(of: body, in: text.text.string)
+            if gone > 0 { document.losses.add(.missing, words: gone) }
         }
+        // Once, whichever of the two could not be done.
+        if asides == nil || prepared.body == nil { document.losses.add(.unchecked) }
         return document
+    }
+
+    /// How many words of `body` are not in what was read, by their letters and
+    /// digits alone and whatever their order.
+    static func missing(of body: String, in shown: String) -> Int {
+        func words(_ text: String) -> [String] {
+            text.split(whereSeparator: \.isWhitespace).compactMap { word in
+                let kept = String(String.UnicodeScalarView(word.unicodeScalars.filter(CharacterSet.alphanumerics.contains)))
+                return kept.isEmpty ? nil : kept
+            }
+        }
+        var left: [String: Int] = [:]
+        for word in words(shown) { left[word, default: 0] += 1 }
+        var gone = 0
+        for word in words(body) {
+            if let n = left[word], n > 0 { left[word] = n - 1 } else { gone += 1 }
+        }
+        return gone
     }
 
     /// Takes out the marks put round each link's result and links what was
@@ -133,6 +158,7 @@ enum AttributedReader {
         private var numbers: [ObjectIdentifier: Int] = [:]
         private var looks: Set<String> = []
         private var isInOddLook = false
+        private var hasLetteredList = false
 
         init(text: NSAttributedString, cellsLeft: Int) {
             self.text = text
@@ -183,6 +209,10 @@ enum AttributedReader {
                 runs[0].text.removeFirst(marker.length)
                 level = 0
                 number = marker.number
+                if marker.isLettered, !hasLetteredList {
+                    hasLetteredList = true
+                    document.losses.add(.formatting)
+                }
             }
             if let lists = style?.textLists, let list = lists.last {
                 level = lists.count - 1
@@ -202,13 +232,32 @@ enum AttributedReader {
             return out
         }
 
-        private static func marker(_ text: String) -> (length: Int, number: Int?)? {
+        private static func marker(_ text: String) -> (length: Int, number: Int?, isLettered: Bool)? {
             guard text.first == "\t", let end = text.dropFirst().firstIndex(of: "\t") else { return nil }
-            let mark = text[text.index(after: text.startIndex)..<end]
+            let mark = String(text[text.index(after: text.startIndex)..<end])
             let length = mark.count + 2
-            if ["\u{2022}", "\u{25E6}", "\u{25AA}", "\u{2023}", "\u{2043}"].contains(String(mark)) { return (length, nil) }
-            guard mark.hasSuffix("."), let number = Int(mark.dropLast()) else { return nil }
-            return (length, counted(number))
+            if ["\u{2022}", "\u{25E6}", "\u{25AA}", "\u{2023}", "\u{2043}", "\u{B7}"].contains(mark) { return (length, nil, false) }
+            guard mark.count > 1, mark.count <= 12, mark.hasSuffix(".") || mark.hasSuffix(")") else { return nil }
+            var inside = mark.dropLast()
+            if inside.first == "(" { inside = inside.dropFirst() }
+            if let number = Int(inside) { return (length, counted(number), false) }
+            return lettered(inside.lowercased()).map { (length, $0, true) }
+        }
+
+        /// A letter's place in the alphabet, or a Roman numeral's value. `i`, `v`
+        /// and `x` alone are read as numerals, which is what a list starts with.
+        private static func lettered(_ mark: String) -> Int? {
+            let roman: [Character: Int] = ["i": 1, "v": 5, "x": 10, "l": 50, "c": 100]
+            if !mark.isEmpty, mark.allSatisfy({ roman[$0] != nil }), mark.count > 1 || "ivx".contains(mark) {
+                var total = 0, above = 0
+                for value in mark.reversed().compactMap({ roman[$0] }) {
+                    total += value < above ? -value : value
+                    above = max(above, value)
+                }
+                return total
+            }
+            guard mark.count == 1, let letter = mark.first?.asciiValue, (97...122).contains(letter) else { return nil }
+            return Int(letter) - 96
         }
 
         /// A list number a manuscript can hold and that can be counted on from.

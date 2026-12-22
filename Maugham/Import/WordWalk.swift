@@ -11,6 +11,8 @@ struct Walk {
         let isInsertion: Bool
         let author: String
         let date: Date?
+        /// Put in by one and taken out by another: in neither version.
+        var isGone = false
     }
 
     /// How the text being read is to be recorded.
@@ -31,6 +33,8 @@ struct Walk {
         /// Its own end, when that was inserted or deleted.
         var mark: ImportedRun.Revision?
         var breakBefore: ImportedPart.Mark?
+        /// A large first letter set apart, whose word is in the next paragraph.
+        var isDropCap = false
 
         var isEmpty: Bool { paragraph.isBlank && after.isEmpty }
     }
@@ -163,9 +167,12 @@ struct Walk {
         let own = Tracked(isInsertion: node.name == "w:ins" || node.name == "w:moveTo",
                           author: node["w:author"] ?? "", date: date(node["w:date"]))
         guard let outer, outer.isInsertion != own.isInsertion else { return own }
-        // Inserted, and then deleted by somebody else: never in the original.
-        document.losses.add(.changes)
-        return outer.isInsertion ? outer : own
+        // Inserted, and then deleted by somebody else: never in the original,
+        // nor once both are accepted.
+        document.losses.add(.changes, words: WordText.words(in: node))
+        var gone = outer.isInsertion ? outer : own
+        gone.isGone = true
+        return gone
     }
 
     /// Every mark of one change has the same date, which is slow to read.
@@ -222,7 +229,7 @@ struct Walk {
         for mark in now?.child("w:rPr")?.children ?? [] where ["w:ins", "w:del", "w:moveTo", "w:moveFrom"].contains(mark.name) {
             end = self.tracked(by: mark, in: end)
         }
-        close(end)
+        close(end, isDropCap: ["drop", "margin"].contains(now?.child("w:framePr")?["w:dropCap"] ?? ""))
         if now?.child("w:sectPr") != nil, !isFlat { breakBefore = .sectionBreak }
         fields.endParagraph()
     }
@@ -254,16 +261,24 @@ struct Walk {
         }
     }
 
-    private mutating func close(_ end: Tracked?) {
+    private mutating func close(_ end: Tracked?, isDropCap: Bool = false) {
         let mark = end.map { revision($0) }
         if mark == nil { change = nil }
-        add(Draft(paragraph: ImportedParagraph(role: role, runs: runs), after: after, mark: mark))
+        add(Draft(paragraph: ImportedParagraph(role: role, runs: runs), after: after, mark: mark, isDropCap: isDropCap))
         runs = []
         after = []
     }
 
     private mutating func add(_ draft: Draft) {
         var draft = draft
+        if let cap = drafts.last, cap.isDropCap, !draft.isTable, !draft.paragraph.isBlank {
+            drafts.removeLast()
+            var runs = cap.paragraph.runs
+            for run in draft.paragraph.runs { Self.join(run, to: &runs) }
+            draft.paragraph.runs = runs
+            draft.paragraph.startsPart = cap.paragraph.startsPart
+            breakBefore = breakBefore ?? cap.breakBefore
+        }
         if !draft.isEmpty {
             draft.breakBefore = breakBefore
             breakBefore = nil
@@ -427,7 +442,13 @@ struct Walk {
     }
 
     private mutating func text(_ node: Node, _ pen: Pen) {
-        let text = String(node.text.map { $0.isNewline ? " " : $0 })
+        var text = String(node.text.map { $0.isNewline ? " " : $0 })
+        // A character only its own font can show, which is not carried.
+        let own = text.unicodeScalars.filter { $0.properties.generalCategory == .privateUse }.count
+        if own > 0 {
+            document.losses.add(.symbols, count: own)
+            text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.properties.generalCategory != .privateUse }))
+        }
         write(node.preservesSpace ? text : text.trimmingCharacters(in: CharacterSet(charactersIn: " \t")), pen)
     }
 
@@ -456,7 +477,7 @@ struct Walk {
     }
 
     private mutating func note(_ mark: String, _ node: Node, _ pen: Pen) {
-        guard let id = node["w:id"], !pen.isHidden, !fields.isHidden else { return }
+        guard let id = node["w:id"], !pen.isHidden, !fields.isHidden, pen.tracked?.isGone != true else { return }
         noted.insert(mark + id)
         let revision = pen.tracked.map { self.revision($0) }
         if revision == nil { change = nil }
@@ -466,7 +487,7 @@ struct Walk {
     // MARK: - Writing
 
     private mutating func write(_ text: String, _ pen: Pen) {
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, pen.tracked?.isGone != true else { return }
         if pen.isHidden || fields.isHidden {
             let words = WordText.words(text)
             if words > 0 { document.losses.add(.hiddenText, words: words) }
@@ -731,7 +752,7 @@ struct Walk {
             document.losses.add(.textBoxes, count: boxes, words: words)
             words = 0
         }
-        let isLeftOut = pen.isHidden || pen.tracked?.isInsertion == true
+        let isLeftOut = pen.isHidden || pen.tracked?.isInsertion == true || pen.tracked?.isGone == true
         if isRule, !isFlat, !isLeftOut {
             after.append(ImportedParagraph(role: .sceneBreak))
         } else if found.isEmpty, boxes == 0 {

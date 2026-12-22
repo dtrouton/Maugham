@@ -25,6 +25,10 @@ enum MarkdownWriter {
         /// release build: this much takes about a second. Sixty changes in
         /// plain words reach it in a paragraph of 100,000 characters.
         var changeCharacters = 6_000_000
+        /// The most changes of one paragraph, list or table that are placed at
+        /// all: the work of placing them grows faster than the measure above
+        /// where they are many, so it is decided before any is done.
+        var changesTogether = 80
         /// The same for all the changes of the document: under ten seconds, on
         /// the same day. A thousand paragraphs of twenty changes take 25 million.
         /// A call that writes only some of its paragraphs has the share of this

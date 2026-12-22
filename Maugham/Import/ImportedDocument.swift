@@ -269,6 +269,8 @@ struct ImportLoss: Sendable, Equatable {
         /// An old Word file whose own tables could not be read, so nobody can
         /// say what else it held.
         case unchecked
+        /// Words a file holds that reached neither the text nor another loss.
+        case missing
         /// List items below the first level, which publish as one level.
         case nestedLists
         /// Numbered lists that do not start at 1, which publish from 1.
@@ -292,7 +294,7 @@ struct ImportLoss: Sendable, Equatable {
 
     var weight: Weight {
         switch kind {
-        case .cutOff, .unchecked: return .words
+        case .cutOff, .unchecked, .missing: return .words
         // The writer was done with them.
         case .resolvedComments: return .shown
         case .textBoxes, .drawings, .headersAndFooters, .tables, .hiddenText, .comments, .changes, .symbols, .embedded,
@@ -341,6 +343,7 @@ struct ImportLoss: Sendable, Equatable {
             return words == 0 ? counted("footnote mark", "footnote marks") + " with no note left out." : "Some footnotes are left out\(lost)."
         case .images: return counted("picture", "pictures") + " left out."
         case .unchecked: return "Maugham couldn’t check this file for footnotes, comments or headers."
+        case .missing: return "Some words this file holds did not come across\(lost)."
         case .nestedLists: return "Lists inside lists are published as one level."
         case .listNumbers: return "A numbered list that does not start at 1 is published from 1."
         }

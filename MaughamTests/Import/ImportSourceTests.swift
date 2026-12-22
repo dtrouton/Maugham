@@ -76,8 +76,24 @@ final class ImportSourceTests: XCTestCase {
         let link = dir.appendingPathComponent("box/link.txt")
         try fm.createSymbolicLink(at: link, withDestinationURL: real)
         let out = ImportSource.expand([dir.appendingPathComponent("box"), link])
-        XCTAssertEqual(out.files.map(\.name), ["real.txt"])
+        XCTAssertEqual(out.files.map(\.name), [".hidden.txt", "real.txt"])
+        XCTAssertEqual(said(out), [".git": .hiddenFolder])
+    }
+
+    func test_aNameThatOpensWithDotsIsADocumentAndNotClutter() throws {
+        try put("box/...And Then.txt")
+        try put("box/...Later/inside.txt")
+        try put("box/.cache/blob")
+        try put("box/._x.txt")
+        try put("box/.gitignore")
+        let out = ImportSource.expand([dir.appendingPathComponent("box")])
+        XCTAssertEqual(Set(out.files.map(\.name)), ["...And Then.txt", "inside.txt"])
         XCTAssertEqual(out.passedOver, [])
+        let zipped = ImportSource.expand([try putZip("z.zip", [
+            ("...And Then.txt", "1"), (".old/two.txt", "2"), (".old/three.txt", "3"), (".cache/blob", "x"),
+        ])])
+        XCTAssertEqual(zipped.files.map(\.name), ["...And Then.txt"])
+        XCTAssertEqual(said(zipped), [".old": .hiddenFolder])
     }
 
     func test_aZipGivesItsFilesAndSkipsTheSameClutter() throws {

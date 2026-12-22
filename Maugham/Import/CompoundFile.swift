@@ -154,6 +154,20 @@ enum DocBinary {
         var unmarked = 0
         /// Places a picture or a drawn object is anchored in the body.
         var pictures = 0
+        /// Stretches marked as a tracked insertion or deletion, and the words
+        /// of the insertions.
+        var changes = 0
+        var insertedWords = 0
+        var hiddenWords = 0
+        /// The body as it is to be read: what the system's answer must hold.
+        /// Nil where the file's characters could not be found.
+        var body: String?
+    }
+
+    /// What a character's own properties (`[MS-DOC]` sprms) say of it.
+    private struct Marks: OptionSet {
+        let rawValue: Int
+        static let deleted = Marks(rawValue: 1), inserted = Marks(rawValue: 2), hidden = Marks(rawValue: 4)
     }
 
     private struct Field {
@@ -194,10 +208,34 @@ enum DocBinary {
             depth += edges[at]
             return depth > 0
         }
+        // The text is read as it was before the changes: what was deleted has
+        // its mark taken off, and what was inserted is written over, as what is
+        // hidden is. A paragraph's end stays, since its properties are by it.
+        let (marks, deletions) = properties(main, file, text, count: body.count)
+        let isOver = body.indices.map { at in
+            !marks[at].isDisjoint(with: [.inserted, .hidden]) && ![0x07, 0x0C, 0x0D].contains(body[at])
+        }
+        var inserted = [UInt16](), hidden = [UInt16](), kept = [UInt16]()
+        var wasChanged = false
+        for at in body.indices {
+            let isChanged = !marks[at].isDisjoint(with: [.inserted, .deleted])
+            if isChanged, !wasChanged { out.changes += 1 }
+            wasChanged = isChanged
+            inserted.append(marks[at].contains(.inserted) ? body[at] : 0x20)
+            hidden.append(marks[at].contains(.hidden) && !marks[at].contains(.inserted) ? body[at] : 0x20)
+            kept.append(isOver[at] ? 0x20 : body[at])
+        }
+        func words(_ units: [UInt16]) -> Int {
+            shown(units[...]).split(whereSeparator: \.isWhitespace).count
+        }
+        out.insertedWords = words(inserted)
+        out.hiddenWords = words(hidden)
+        // Without the control characters, which stand in words and not between them.
+        out.body = shown(kept.enumerated().filter { at, unit in unit >= 0x20 || [0x07, 0x09, 0x0B, 0x0C, 0x0D, 0x13, 0x14, 0x15].contains(unit) }.map(\.element)[...])
         // No sample at hand has a picture in an old Word file: this counts the
         // characters `[MS-DOC]` anchors one with.
-        out.pictures = body.indices.filter { (body[$0] == 0x01 || body[$0] == 0x08) && !isCode[$0] }.count
-        if fields.isEmpty { return out }
+        out.pictures = body.indices.filter { (body[$0] == 0x01 || body[$0] == 0x08) && !isCode[$0] && !isOver[$0] }.count
+        if fields.isEmpty, deletions.isEmpty, !isOver.contains(true) { return out }
 
         var bytes = [UInt8](data)
         func write(_ value: UInt8, streamOffset: Int) {
@@ -217,7 +255,7 @@ enum DocBinary {
         var links: [(at: Int, end: Int, address: String)] = []
         var codeLeft = body.count
         for field in fields {
-            guard let separator = field.separator, !isCode[field.begin] else { continue }
+            guard let separator = field.separator, !isCode[field.begin], !isOver[separator] else { continue }
             // Nested codes are read once between them, not once each.
             let length = separator - field.begin - 1
             guard length <= codeLeft else { continue }
@@ -237,11 +275,88 @@ enum DocBinary {
             out.unmarked = links.count
         }
         // A field's end mark is dropped when read, and so is a code made of them.
-        for at in body.indices where isCode[at] && body[at] != 0x0D { write(UInt16(0x15), at: at) }
+        for at in body.indices where (isCode[at] && body[at] != 0x0D) || isOver[at] { write(UInt16(0x15), at: at) }
+        for offset in deletions { write(UInt8(0), streamOffset: offset) }
         // Without its table of fields, the reader takes the marks as they stand.
         for i in 0..<4 { write(UInt8(0), streamOffset: 0x11E + i) }
         out.data = Data(bytes)
         return out
+    }
+
+    /// The marks of each of the first `count` characters, from the runs the file
+    /// keeps them in (`PlcfBteChpx`: a page of runs for each stretch of the
+    /// stream), and where in the stream each deletion is switched on. A file
+    /// whose tables do not hold together has none: its words are still compared.
+    /// Properties a fast save keeps with a piece are not read.
+    private static func properties(
+        _ main: [UInt8], _ file: CompoundFile, _ text: Characters, count: Int
+    ) -> (marks: [Marks], deletions: [Int]) {
+        var marks = Array(repeating: Marks(), count: count)
+        var deletions: [Int] = []
+        let tableName = CompoundFile.number(main, 0x0A, 2) & 0x0200 != 0 ? "1Table" : "0Table"
+        let at = CompoundFile.number(main, 0xFA, 4), length = CompoundFile.number(main, 0xFE, 4)
+        guard length >= 4, let table = file.stream(tableName), at + length <= table.count else { return (marks, []) }
+        let entries = (length - 4) / 8
+        // A page is 512 bytes and is read once.
+        guard entries <= main.count / 512 else { return (marks, []) }
+        var runs: [(start: Int, end: Int, marks: Marks)] = []
+        var seen: Set<Int> = []
+        for entry in 0..<entries {
+            let page = (CompoundFile.number(table, at + 4 * (entries + 1) + 4 * entry, 4) & 0x3F_FFFF) * 512
+            guard page + 512 <= main.count, seen.insert(page).inserted else { continue }
+            let crun = Int(main[page + 511])
+            guard 4 * (crun + 1) + crun <= 511 else { continue }
+            var found: [Int: (marks: Marks, offset: Int?)] = [:]
+            for run in 0..<crun {
+                let word = Int(main[page + 4 * (crun + 1) + run])
+                guard word > 0 else { continue }
+                // Runs that look alike share one list of properties.
+                if found[word] == nil { found[word] = look(main, page + 2 * word, end: page + 511) }
+                guard let look = found[word], !look.marks.isEmpty else { continue }
+                runs.append((CompoundFile.number(main, page + 4 * run, 4), CompoundFile.number(main, page + 4 * run + 4, 4), look.marks))
+            }
+            deletions += found.values.compactMap(\.offset)
+        }
+        guard !runs.isEmpty else { return (marks, deletions) }
+        runs.sort { $0.start < $1.start }
+        for position in 0..<count {
+            guard let offset = text.place(of: position)?.offset else { continue }
+            var low = 0, high = runs.count
+            while low < high {
+                let middle = (low + high) / 2
+                if runs[middle].start <= offset { low = middle + 1 } else { high = middle }
+            }
+            if low > 0, offset < runs[low - 1].end { marks[position] = runs[low - 1].marks }
+        }
+        return (marks, deletions)
+    }
+
+    /// One list of properties, its length in its first byte, and where the
+    /// operand that says it is deleted is.
+    private static func look(_ main: [UInt8], _ start: Int, end: Int) -> (marks: Marks, offset: Int?) {
+        guard start < end else { return ([], nil) }
+        var out = Marks()
+        var deletion: Int?
+        var at = start + 1
+        let last = min(end, at + Int(main[start]))
+        /// The bytes of an operand, by the top three bits of its code.
+        let sizes = [1, 1, 2, 4, 2, 2, 0, 3]
+        while at + 2 < last {
+            let code = CompoundFile.number(main, at, 2)
+            let size = sizes[code >> 13] > 0 ? sizes[code >> 13] : 1 + Int(main[at + 2])
+            guard at + 2 + size <= last else { break }
+            // On, or the opposite of the style's, which is off in any real style.
+            let isOn = main[at + 2] == 1 || main[at + 2] == 0x81
+            switch code {
+            case 0x0800:
+                if isOn { out.insert(.deleted); deletion = at + 2 } else { out.remove(.deleted); deletion = nil }
+            case 0x0801: if isOn { out.insert(.inserted) } else { out.remove(.inserted) }
+            case 0x083C: if isOn { out.insert(.hidden) } else { out.remove(.hidden) }
+            default: break
+            }
+            at += 2 + size
+        }
+        return (out, deletion)
     }
 
     /// Footnotes, headers, comments and text boxes; nil when they cannot be

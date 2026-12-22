@@ -372,13 +372,13 @@ final class ImportNotesTests: XCTestCase {
         manifest.firstReaderName = "Marnie"
         let names = ImportNames(own: "Mara Lind", cast: manifest, admitted: ["Tobias Reed"])
         for taken in ["Claude", "CLAUDE ", "Claude Code", "\u{FF23}laude", "Cla\u{200B}ude", "Cl\u{0430}ude", "Maugham", "Perkins", "Gordon Lish",
-                      "Le Guin", "Tschichold", "Marnie", "Tobias", "tobias reed", "Mara", "M\u{00E1}ra Lind", "Mara\nLind", "Mara Lind ", "", "  \u{202E}"] {
+                      "Le Guin", "Tschichold", "Marnie", "Claudette", "Tobias", "tobias reed", "Mara", "M\u{00E1}ra Lind", "Mara\nLind", "Mara Lind ", "", "  \u{202E}"] {
             let name = names.name(for: taken)
             XCTAssertTrue(name.hasSuffix(" (in the file)"), "\(taken.debugDescription) is \(name.debugDescription)")
         }
         XCTAssertEqual(names.name(for: ""), "Unnamed (in the file)")
         XCTAssertEqual(names.name(for: "Claude (in the file)"), "Claude (in the file)")
-        for free in ["Ada Quill", "Claudette", "Анна Орлова", "José"] { XCTAssertEqual(names.name(for: free), free) }
+        for free in ["Ada Quill", "Анна Орлова", "José"] { XCTAssertEqual(names.name(for: free), free) }
         XCTAssertEqual(names.name(for: "Mara Lind"), "Mara Lind")
         XCTAssertEqual(names.name(for: "Ada\u{0}\r\nQuill\u{202E}"), "Ada Quill")
         XCTAssertEqual(names.name(for: String(repeating: "a", count: 100_000)).count, 60)

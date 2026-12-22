@@ -334,8 +334,8 @@ final class WordReaderTests: XCTestCase {
     func test_textInsertedAndThenDeletedIsNotInTheOriginal() throws {
         let document = try W(W.p(W.r("a") + W.ins(W.del("b", by: "Bo Marsh")))).read()
         XCTAssertEqual(texts(document), ["a"])
-        XCTAssertEqual(document.changes.map(\.author), ["Ada Quill"])
-        XCTAssertEqual(document.losses.all, [ImportLoss(kind: .changes, count: 1)])
+        XCTAssertEqual(document.changes, [])
+        XCTAssertEqual(document.losses.all, [ImportLoss(kind: .changes, count: 1, words: 1)])
     }
 
     func test_wholeParagraphsInsertedAndDeletedKeepTheirOwnPlace() throws {

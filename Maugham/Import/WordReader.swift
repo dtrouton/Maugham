@@ -76,6 +76,11 @@ enum WordText {
         case "w:instrText", "w:delInstrText": break
         case "w:tab", "w:ptab", "w:br", "w:cr": out += " "
         case "w:noBreakHyphen": out += "-"
+        case "m:f":
+            for child in node.children {
+                if child.name == "m:den" { out += "/" }
+                gather(child, &out)
+            }
         case "v:textpath": out += " \(node["string"] ?? "") "
         case "mc:AlternateContent": for child in branch(node) { gather(child, &out) }
         default:

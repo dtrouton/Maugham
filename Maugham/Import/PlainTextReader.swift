@@ -112,7 +112,7 @@ enum PlainTextReader {
     /// text. A byte order mark or validity says UTF-8 or UTF-16; past those, a
     /// file whose lines end in CR alone is an old Mac's and any other Windows'.
     static func decode(_ data: Data, losses: inout ImportLosses) throws -> String {
-        guard var text = string(data) else { throw ImportRefusal.notText }
+        guard var (text, replaced) = string(data) else { throw ImportRefusal.notText }
         // Old files are padded, and DOS ended them with a control-Z.
         while text.unicodeScalars.last == "\0" || text.unicodeScalars.last == "\u{1A}" { text.unicodeScalars.removeLast() }
         text = text.replacingOccurrences(of: "\r\n", with: "\n")
@@ -129,19 +129,38 @@ enum PlainTextReader {
                 if scalar.value < 0x20 || scalar.value == 0x7F { strays += 1 } else { out.append(scalar) }
             }
         }
-        if strays > 2, strays * 200 > text.unicodeScalars.count { throw ImportRefusal.notText }
+        // Bytes replaced in what is otherwise UTF-8 are no sign of another kind of file.
+        let others = strays - replaced
+        if others > 2, others * 200 > text.unicodeScalars.count { throw ImportRefusal.notText }
+        if replaced > 0, text.unicodeScalars.last == "\u{FFFD}" { losses.add(.cutOff) }
         losses.add(.symbols, count: strays)
         losses.add(.images, count: pictures)
         return String(out)
     }
 
-    private static func string(_ data: Data) -> String? {
-        if data.starts(with: [0xEF, 0xBB, 0xBF]) { return String(data: data.dropFirst(3), encoding: .utf8) }
-        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) { return String(data: data, encoding: .utf16) }
-        if let wide = unmarkedUTF16(data) { return wide }
-        if let text = String(data: data, encoding: .utf8) { return text }
+    /// The text, and how many bad bytes in it were replaced.
+    private static func string(_ data: Data) -> (String, replaced: Int)? {
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) { return utf8(data.dropFirst(3), isMarked: true) }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16).map { ($0, 0) }
+        }
+        if let wide = unmarkedUTF16(data) { return (wide, 0) }
+        if let text = utf8(data, isMarked: false) { return text }
         let isOldMac = data.contains(0x0D) && !data.contains(0x0A)
-        return String(data: data, encoding: isOldMac ? .macOSRoman : .windowsCP1252)
+        return String(data: data, encoding: isOldMac ? .macOSRoman : .windowsCP1252).map { ($0, 0) }
+    }
+
+    /// UTF-8, with a few bad bytes replaced. Unmarked, it is taken for UTF-8
+    /// only where its letters past ASCII clearly outnumber them: a Windows or
+    /// old Mac file has its accents as single bytes, each of them bad here.
+    private static func utf8(_ data: Data, isMarked: Bool) -> (String, replaced: Int)? {
+        if let text = String(data: data, encoding: .utf8) { return (text, 0) }
+        let text = String(decoding: data, as: UTF8.self)
+        var bad = 0, wide = 0
+        for scalar in text.unicodeScalars where scalar.value >= 0x80 {
+            if scalar == "\u{FFFD}" { bad += 1 } else { wide += 1 }
+        }
+        return isMarked || wide >= 3 * bad ? (text, bad) : nil
     }
 
     /// UTF-16 with no mark: mostly Latin text has a zero in every other byte,

@@ -16,7 +16,7 @@ struct ImportFile: Sendable, Equatable {
 struct ImportPassedOver: Sendable, Equatable {
     enum Reason: Sendable, Equatable {
         case unknownType, zipInsideZip, googleDocLink, maughamProject
-        case zipTooLarge, unsafeName, passwordProtected, damaged
+        case zipTooLarge, unsafeName, passwordProtected, damaged, hiddenFolder
 
         var message: String {
             switch self {
@@ -28,6 +28,7 @@ struct ImportPassedOver: Sendable, Equatable {
             case .unsafeName: return "Its name in the zip points outside the zip, so it was not read."
             case .passwordProtected: return "It is protected by a password."
             case .damaged: return "It could not be read; it may be damaged or missing."
+            case .hiddenFolder: return "This is a hidden folder with documents in it. Rename it to import them."
             }
         }
     }
@@ -71,8 +72,16 @@ enum ImportSource {
 
     static func isPackage(_ name: String) -> Bool { packageExtensions.contains(pathExtension(name)) }
 
+    /// What a system leaves beside real files, and what it hides: never a
+    /// document, whose name may begin with dots ("...And Then.txt").
     private static func isClutter(_ name: String) -> Bool {
-        DotfileScan.isDotfile(URL(fileURLWithPath: name)) || name == "__MACOSX" || name.hasPrefix("~$")
+        if name == "__MACOSX" || name == ".DS_Store" || name.hasPrefix("~$") || name.hasPrefix("._") { return true }
+        return DotfileScan.isDotfile(URL(fileURLWithPath: name)) && !isDocumentExtension(pathExtension(name))
+    }
+
+    /// A folder hidden by one dot. More than one opens a title.
+    private static func isHiddenFolder(_ name: String) -> Bool {
+        DotfileScan.isDotfile(URL(fileURLWithPath: name)) && !name.hasPrefix("..")
     }
 
     static func pathExtension(_ name: String) -> String {
@@ -90,7 +99,7 @@ enum ImportSource {
         mutating func visit(_ url: URL, topLevel: URL) {
             if Task.isCancelled { return }
             let name = url.lastPathComponent
-            if ImportSource.isClutter(name) { return }
+            if name == "__MACOSX" || name == ".DS_Store" || name.hasPrefix("~$") || name.hasPrefix("._") { return }
             let keys: Set<URLResourceKey> = [
                 .isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .contentModificationDateKey,
             ]
@@ -98,7 +107,15 @@ enum ImportSource {
                 return pass(name, .damaged, topLevel)
             }
             if values.isSymbolicLink == true { return }
-            if values.isDirectory == true { return folder(url, values, topLevel: topLevel) }
+            if values.isDirectory == true {
+                // One the writer chose is walked, whatever its name.
+                if url != topLevel, ImportSource.isHiddenFolder(name) {
+                    if holdsADocument(url) { pass(name, .hiddenFolder, topLevel) }
+                    return
+                }
+                return folder(url, values, topLevel: topLevel)
+            }
+            if ImportSource.isClutter(name) { return }
             // A pipe or a socket would block the read for ever.
             guard values.isRegularFile == true else { return pass(name, .unknownType, topLevel) }
             let ext = ImportSource.pathExtension(name)
@@ -109,6 +126,19 @@ enum ImportSource {
             if ext == "zip" { return zip(data, name: name, topLevel: topLevel) }
             out.files.append(ImportFile(
                 name: name, modified: values.contentModificationDate, data: data, topLevel: topLevel))
+        }
+
+        /// Whether anything under a folder has a document's extension. Stops at
+        /// the first, and follows no link.
+        private func holdsADocument(_ folder: URL) -> Bool {
+            let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+            while let url = walk?.nextObject() as? URL {
+                let name = url.lastPathComponent
+                if !name.hasPrefix("._"), !name.hasPrefix("~$"), ImportSource.isDocumentExtension(ImportSource.pathExtension(name)) {
+                    return true
+                }
+            }
+            return false
         }
 
         /// Whether a reader takes a file of this name; says why when not.
@@ -172,7 +202,13 @@ enum ImportSource {
                     pass(name, .unsafeName, topLevel)
                     continue
                 }
-                if parts.contains(where: ImportSource.isClutter) || entry.isSymlink { continue }
+                if parts.contains(where: { $0 == "__MACOSX" }) || ImportSource.isClutter(name) || entry.isSymlink { continue }
+                if let i = parts.dropLast().firstIndex(where: ImportSource.isHiddenFolder) {
+                    if ImportSource.isDocumentExtension(ImportSource.pathExtension(name)), said.insert(Array(parts[...i])).inserted {
+                        pass(parts[i], .hiddenFolder, topLevel)
+                    }
+                    continue
+                }
                 if let root = projects.first(where: { parts.starts(with: $0) }) {
                     if said.insert(root).inserted {
                         pass(root.last ?? zipName, .maughamProject, topLevel)

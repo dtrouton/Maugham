@@ -15,6 +15,11 @@ struct RTFSource {
     private(set) var drawings = 0
     /// Stretches marked as a tracked insertion or deletion.
     private(set) var changes = 0
+    /// Words of tracked insertions, and of hidden text: neither is in `cleaned`.
+    private(set) var insertedWords = 0
+    private(set) var hiddenWords = 0
+    /// Words after the brace that ends the file, where they are not read.
+    private(set) var trailingWords = 0
 
     private struct Group {
         var isIgnored = false
@@ -26,6 +31,9 @@ struct RTFSource {
         /// A shape with a picture or words in it is not an empty drawing.
         var isFilled = false
         var isStarred = false
+        /// Character properties, which a group inside one has too.
+        var isInserted = false
+        var isHidden = false
         var isFirst = true
         var unicodeSkip = 1
     }
@@ -56,10 +64,25 @@ struct RTFSource {
         var encoding = String.Encoding.windowsCP1252
         var skip = 0
         var i = 0
+        var inserted = String.UnicodeScalarView(), hidden = String.UnicodeScalarView()
+        // Apple gives the list's mark itself where there is a list table, and
+        // drops the one written out either way.
+        let hasListTable = Data(bytes).range(of: Data("\\listtable".utf8)) != nil
+        /// Text that is not to be read: tracked in, or hidden.
+        var isLeftOut: Bool { groups.last.map { ($0.isInserted || $0.isHidden) && !$0.isIgnored } ?? false }
 
         func write(_ text: String) {
-            guard let group = groups.last, let aside = group.aside, !group.isIgnored else { return }
-            asides[aside].text += text
+            guard let group = groups.last, !group.isIgnored else { return }
+            // Text that is read ends a stretch of text that is not.
+            if !group.isInserted, inserted.last != " " { inserted.append(" ") }
+            if !group.isHidden, hidden.last != " " { hidden.append(" ") }
+            if group.isInserted {
+                inserted.append(contentsOf: text.unicodeScalars)
+            } else if group.isHidden {
+                hidden.append(contentsOf: text.unicodeScalars)
+            } else if let aside = group.aside {
+                asides[aside].text += text
+            }
         }
         func byte(_ value: UInt8) {
             if skip > 0 { skip -= 1; return }
@@ -69,6 +92,9 @@ struct RTFSource {
             guard let group = groups.popLast() else { return }
             if group.isShape, !group.isFilled { drawings += 1 }
             if group.isFilled, let top = groups.indices.last { groups[top].isFilled = true }
+        }
+        func mark(_ property: WritableKeyPath<Group, Bool>, _ isOn: Bool) {
+            if let top = groups.indices.last { groups[top][keyPath: property] = isOn }
         }
         func open(_ kind: ImportLoss.Kind) -> Int {
             asides.append((kind, ""))
@@ -89,6 +115,8 @@ struct RTFSource {
                     group.aside = parent.aside
                     group.unicodeSkip = parent.unicodeSkip
                     group.isObject = parent.isObject
+                    group.isInserted = parent.isInserted
+                    group.isHidden = parent.isHidden
                 }
                 if let top = groups.indices.last { groups[top].isFirst = false }
                 groups.append(group)
@@ -96,9 +124,15 @@ struct RTFSource {
                 i += 1
                 skip = 0
             case UInt8(ascii: "}"):
-                out.append(c)
                 i += 1
                 skip = 0
+                if groups.count == 1 {
+                    // One brace too many, where what follows is still the file.
+                    let rest = bytes[i...]
+                    if Self.isMoreOfTheFile(rest) { continue }
+                    trailingWords = Self.words(after: rest)
+                }
+                out.append(c)
                 close()
                 // Anything after the file's own group is filler.
                 if groups.isEmpty { break scan }
@@ -125,7 +159,8 @@ struct RTFSource {
                     } else if next == 0x0A || next == 0x0D {
                         write("\n")
                     }
-                    out += bytes[i..<(i + length)]
+                    // Its symbol goes with the text it is; `\*` is not text.
+                    if !isLeftOut || next == UInt8(ascii: "*") { out += bytes[i..<(i + length)] }
                     i += length
                     continue
                 }
@@ -147,7 +182,14 @@ struct RTFSource {
                     i = end + length // raw bytes, braces among them: left out
                     continue
                 }
-                out += bytes[i..<end]
+                let isDropped = (isLeftOut && (word == "u" || Self.textWords.contains(word)))
+                    || (!hasListTable && (word == "listtext" || word == "pntext"))
+                if !isDropped { out += bytes[i..<end] }
+                // The list's mark, dropped as its own group, is read as the
+                // line's first words: a tab, the mark and a tab.
+                if isDropped, word == "listtext" || word == "pntext", !bytes[end...].starts(with: Array("\\tab".utf8)) {
+                    out += Array("\\tab ".utf8)
+                }
                 i = end
 
                 switch word {
@@ -164,8 +206,16 @@ struct RTFSource {
                         write(String(scalar))
                     }
                     skip = groups.last?.unicodeSkip ?? 1
-                case "deleted", "revised": if groups.last?.isIgnored == false { changes += 1 }
-                case "emdash", "endash": write("\u{2014}")
+                case "deleted", "revised":
+                    guard number != 0, groups.last?.isIgnored == false else { if word == "revised" { mark(\.isInserted, false) }; break }
+                    changes += 1
+                    if word == "revised" { mark(\.isInserted, true) }
+                case "v": mark(\.isHidden, number != 0)
+                case "plain":
+                    mark(\.isInserted, false)
+                    mark(\.isHidden, false)
+                case "emdash": write("\u{2014}")
+                case "endash": write("\u{2013}")
                 case "lquote": write("\u{2018}")
                 case "rquote": write("\u{2019}")
                 case "ldblquote": write("\u{201C}")
@@ -196,8 +246,8 @@ struct RTFSource {
                 }
             default:
                 if let top = groups.indices.last { groups[top].isFirst = false }
+                if !isLeftOut { out.append(c) }
                 byte(c)
-                out.append(c)
                 i += 1
             }
         }
@@ -208,6 +258,38 @@ struct RTFSource {
             while !groups.isEmpty { close() }
         }
         cleaned = Data(out)
+        insertedWords = String(inserted).split(whereSeparator: \.isWhitespace).count
+        hiddenWords = String(hidden).split(whereSeparator: \.isWhitespace).count
+    }
+
+    /// Control words that are themselves text, or end a line of it.
+    private static let textWords: Set<String> = [
+        "par", "line", "tab", "page", "emdash", "endash", "emspace", "enspace", "bullet", "lquote", "rquote",
+        "ldblquote", "rdblquote", "chftn",
+    ]
+
+    /// Whether what follows the brace that closed the file is paragraphs and the
+    /// brace that was meant to.
+    private static func isMoreOfTheFile(_ rest: ArraySlice<UInt8>) -> Bool {
+        var end = rest.endIndex
+        while end > rest.startIndex, [0x00, 0x09, 0x0A, 0x0D, 0x20].contains(rest[end - 1]) { end -= 1 }
+        guard end > rest.startIndex, rest[end - 1] == UInt8(ascii: "}") else { return false }
+        return Data(rest).range(of: Data("\\par".utf8)) != nil
+    }
+
+    /// The words among bytes nobody reads: what has a letter in it.
+    private static func words(after rest: ArraySlice<UInt8>) -> Int {
+        var count = 0
+        var hasLetter = false
+        for byte in rest {
+            if [0x00, 0x09, 0x0A, 0x0D, 0x20].contains(byte) {
+                if hasLetter { count += 1 }
+                hasLetter = false
+            } else if isLetter(byte) {
+                hasLetter = true
+            }
+        }
+        return count + (hasLetter ? 1 : 0)
     }
 
     private static func isLetter(_ byte: UInt8) -> Bool {

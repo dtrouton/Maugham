@@ -19,6 +19,8 @@ struct ImportNames: Sendable {
 
     private let own: String
     private let taken: [Set<String>]
+    /// What no name may begin with, however it is spaced or numbered.
+    private let starts: [String]
     /// Whether everybody admitted to the book is among `taken`.
     private let knowsEverybody: Bool
 
@@ -30,6 +32,7 @@ struct ImportNames: Sendable {
         let cast = manifest.effectiveReviewPasses.map(\.effectiveEditorName) + manifest.effectiveProductionRoles.map(\.effectiveName)
             + [manifest.firstReaderName ?? ""]
         taken = ([own] + Self.maughams + cast + (admitted ?? [])).map(Self.words).filter { !$0.isEmpty }
+        starts = ["Claude", "Maugham", own].map(Self.runTogether).filter { !$0.isEmpty }
     }
 
     func name(for author: String) -> String {
@@ -38,6 +41,7 @@ struct ImportNames: Sendable {
         let words = Self.words(name)
         let isTakenFor = !knowsEverybody || words.isEmpty || name == Self.unnamed || Self.mixesAlphabets(name)
             || taken.contains { $0.isSubset(of: words) || words.isSubset(of: $0) }
+            || starts.contains(where: Self.runTogether(name).hasPrefix)
         return isTakenFor ? name + Self.mark : name
     }
 
@@ -51,12 +55,18 @@ struct ImportNames: Sendable {
         return name.isEmpty ? unnamed : name
     }
 
-    /// The words of a name as they read, whatever their case, accents or width.
-    private static func words(_ name: String) -> Set<String> {
-        let plain = name.precomposedStringWithCompatibilityMapping
+    /// A name as it reads, whatever its case, accents or width.
+    private static func folded(_ name: String) -> String {
+        name.precomposedStringWithCompatibilityMapping
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-        return Set(plain.split { !$0.isLetter && !$0.isNumber }.map(String.init))
     }
+
+    private static func words(_ name: String) -> Set<String> {
+        Set(folded(name).split { !$0.isLetter && !$0.isNumber }.map(String.init))
+    }
+
+    /// Its letters alone, with nothing between them.
+    private static func runTogether(_ name: String) -> String { String(folded(name).filter(\.isLetter)) }
 
     /// Whether a word in it has letters of Latin and of an alphabet with letters
     /// that look the same.

@@ -119,7 +119,7 @@ struct TextPlacer {
         return (texts + document.footnotes.values).reduce(0) { sum, runs in
             let changes = changes(in: runs).count
             let work = changes == 0 ? 0 : length(of: runs) * changes
-            return work > options.changeCharacters ? sum : sum + work
+            return changes > options.changesTogether || work > options.changeCharacters ? sum : sum + work
         }
     }
 
@@ -224,7 +224,8 @@ struct TextPlacer {
                               paragraph: base + $0.paragraph < 0 ? nil : base + $0.paragraph, effect: $0.effect)
             }
         }
-        var isPlaced = allowed >= 0
+        let isTried = changes.count <= options.changesTogether && allowed >= 0
+        var isPlaced = isTried
         for change in changes where isPlaced {
             if let found = effect(of: [change]) { placed.append(found) } else { isPlaced = false }
         }
@@ -279,7 +280,7 @@ struct TextPlacer {
             out.losses.add(.changes, count: changes.count, words: Self.insertedWords(in: runs))
         }
         // Told at once, they took nothing.
-        if allowed >= 0 { changesLeft -= length * changes.count + allowed - max(effects.left, 0) }
+        if isTried { changesLeft -= length * changes.count + allowed - max(effects.left, 0) }
     }
 
     /// `changes` made one after another in `texts`, as the app makes them.
