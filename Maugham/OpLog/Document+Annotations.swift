@@ -864,6 +864,18 @@ extension Document {
     private func reaccept(
         id: String, userResponse: String?, undoManager: UndoManager?, mayWrite: (@MainActor () -> Bool)?
     ) async throws {
+        // Still accepted: the ⌘Z this would do again was refused, so its
+        // words are on the page, or were changed there and are the writer's.
+        if annotations(filter: AnnotationFilter(statuses: nil)).first(where: { $0.id == id })?.status == .accepted {
+            try Self.requireYieldAwareWrite(mayWrite, kind: .claudeAccept)
+            guard let accept = SuggestionSplice.newestAppliedAccept(annotationId: id, in: _opLogMirror) else { return }
+            switch SuggestionSplice.revertTarget(
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: liveHomes, ops: _opLogMirror) {
+            case .paragraphs: return
+            case .paragraph where !acceptedTextDrifted(annotationId: id): return
+            case .paragraph, .gone, .reshaped: throw AnnotationAcceptError.suggestionChangedSinceApplied
+            }
+        }
         if let creation = _opLogMirror.first(where: { $0.opId == id }),
            SuggestionSplice.spanAnchor(from: creation.provenance) == nil,
            let change = SuggestionSplice.newestAppliedAccept(annotationId: id, in: _opLogMirror)?.changes.first,
@@ -888,6 +900,14 @@ extension Document {
     /// over `revertTarget`; #173 R3).
     public func acceptedTextDrifted(annotationId: String) -> Bool {
         SuggestionSplice.acceptedTextDrifted(
+            annotationId: annotationId, ops: _opLogMirror, sequence: sequence,
+            paragraphs: paragraphs, homes: liveHomes)
+    }
+
+    /// Whether a Revert would reopen the note and write no words
+    /// (`SuggestionSplice.revertLeavesTheWords`): what its confirm says.
+    public func revertLeavesTheWords(annotationId: String) -> Bool {
+        SuggestionSplice.revertLeavesTheWords(
             annotationId: annotationId, ops: _opLogMirror, sequence: sequence,
             paragraphs: paragraphs, homes: liveHomes)
     }

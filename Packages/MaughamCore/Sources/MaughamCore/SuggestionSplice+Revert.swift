@@ -37,7 +37,11 @@ extension SuggestionSplice {
         /// `op`, a `claudeAcceptRevert` whose one change is `paragraphId`'s,
         /// with this rewrite's order, removals and return on it. `base` is
         /// the page's order before it, so the line places and moves nothing
-        /// (`ParagraphMembership`'s two arrangements). Each removal is
+        /// (`ParagraphMembership`'s two arrangements). A line that brings the
+        /// paragraph back carries none: with a base it reads as a return to
+        /// the old place, which a paragraph typed there since would then
+        /// stand before, not after. Its order arranges, over a move another
+        /// device made and this one has not seen. Each removal is
         /// witnessed by the change its reader held (`witness`, by original
         /// id), so another device's unseen words there come back (RULING-68); an unmatched copy's is
         /// that id alone (`Op.Removal.isExact`). Nil where a paragraph to
@@ -53,7 +57,7 @@ extension SuggestionSplice {
                 removed.append(Op.Removal(paragraphId: original, witness: seen, exact: unmatchedCopies.contains(original)))
             }
             return op.withSequence(order).markedStepTwo(
-                removed: removed, restored: returns ? [paragraphId] : [], arrangedFrom: base)
+                removed: removed, restored: returns ? [paragraphId] : [], arrangedFrom: returns ? [] : base)
         }
     }
 
@@ -90,6 +94,8 @@ public final class RevertLog {
     /// it: an accept undone and made again, then rewound past, has pieces
     /// older than the newest accept that are still the suggestion's.
     private let firstAccept: [String: String]
+    /// The accepts reverted and not accepted again, oldest Revert first.
+    fileprivate let reverted: [Op]
     /// Each id's oldest manuscript line that gave it text.
     fileprivate let firstText: [String: String]
     /// Each id's newest text, with the line that gave it.
@@ -106,6 +112,7 @@ public final class RevertLog {
         accepts = SuggestionSplice.newestAppliedAccepts(in: ops)
         var applied: [Op] = [], firstAccept: [String: String] = [:], firstText: [String: String] = [:]
         var newest: [String: (opId: String, line: Int, text: String)] = [:], ordering: [Int] = []
+        var decided: [String: Op] = [:]
         for (i, op) in ops.enumerated() where Deriver.appliesToManuscript(op.kind) {
             if op.kind == .claudeAccept, !op.changes.isEmpty {
                 applied.append(op)
@@ -113,6 +120,8 @@ public final class RevertLog {
                     firstAccept[note] = min(firstAccept[note] ?? op.opId, op.opId)
                 }
             }
+            if op.kind == .claudeAccept || op.kind == .claudeAcceptRevert, let note = op.provenance?.sourceAnnotationId,
+               decided[note].map({ $0.opId < op.opId }) ?? true { decided[note] = op }
             if op.sequence != nil || op.arrangedFrom != nil { ordering.append(i) }
             for change in op.changes {
                 firstText[change.paragraphId] = min(firstText[change.paragraphId] ?? op.opId, op.opId)
@@ -122,6 +131,9 @@ public final class RevertLog {
             }
         }
         (self.applied, self.firstAccept, self.firstText, self.newest) = (applied, firstAccept, firstText, newest)
+        let accepts = accepts
+        reverted = decided.filter { $0.value.kind == .claudeAcceptRevert }
+            .sorted { $0.value.opId < $1.value.opId }.compactMap { accepts[$0.key] }
         orders = ordering.sorted { ops[$0].opId > ops[$1].opId }.flatMap { i in
             [ops[i].sequence.map { ($0, nil) },
              ops[i].arrangedFrom.map { ($0, Set((ops[i].removed ?? []).map(\.paragraphId))) }].compactMap { $0 }
@@ -252,7 +264,8 @@ public final class RevertPage {
     ///   none: it comes back in its old place (`placeToReturn`), or,
     ///   where the writer has put its words back there by hand, that
     ///   paragraph is the answer, reading as before the accept already: the
-    ///   note reopens and no words are written. Where the writer had put
+    ///   note reopens and no words are written (one paragraph serves one
+    ///   note: `serving`). Where the writer had put
     ///   words in it since, or its old place cannot be known, `plain`.
     public func target(of accept: Op) -> SuggestionSplice.RevertTarget {
         guard let change = accept.changes.first else { return .gone }
@@ -268,10 +281,8 @@ public final class RevertPage {
 
         let written = log.pieces(of: accept), first = log.firstAccept(of: accept)
         if written == [[]] {
-            guard here == nil, homes.cause(of: root) != .joined,
-                  let last = log.newestText(of: homes.names(of: root)), Deriver.visibleText(last).isEmpty,
-                  let at = placeToReturn(root) else { return plain }
-            if let prior = change.prior, let back = putBack(prior, around: at, since: first) {
+            guard let (at, last) = emptiedPlace(root) else { return plain }
+            if let prior = change.prior, let back = putBack(prior, around: at, since: first, except: serving) {
                 return .paragraph(id: sequence[back], text: prior)
             }
             var order = sequence
@@ -307,16 +318,43 @@ public final class RevertPage {
         return stands ? .reshaped(.changed) : plain
     }
 
+    /// Where the emptied paragraph `root`, off the page, would return, and
+    /// its last words; nil where it stands, was joined away, or had words
+    /// typed in it since.
+    private func emptiedPlace(_ root: String) -> (at: Int, last: String)? {
+        guard place[root] == nil, homes.cause(of: root) != .joined,
+              let last = log.newestText(of: homes.names(of: root)), Deriver.visibleText(last).isEmpty,
+              let at = placeToReturn(root) else { return nil }
+        return (at, last)
+    }
+
     /// The paragraph reading as `prior` among those made since `first` that
     /// stand where the emptied one would return.
-    private func putBack(_ prior: String, around at: Int, since first: String) -> Int? {
+    private func putBack(_ prior: String, around at: Int, since first: String, except: Set<Int>) -> Int? {
         let want = Deriver.visibleText(prior)
+        func isIt(_ i: Int) -> Bool { word(i) == want && !except.contains(i) }
         var i = at - 1
-        while i >= 0, made(i, after: first) { if word(i) == want { return i }; i -= 1 }
+        while i >= 0, made(i, after: first) { if isIt(i) { return i }; i -= 1 }
         i = at
-        while i < sequence.count, made(i, after: first) { if word(i) == want { return i }; i += 1 }
+        while i < sequence.count, made(i, after: first) { if isIt(i) { return i }; i += 1 }
         return nil
     }
+
+    /// **The paragraphs put back by hand that already serve a note** whose
+    /// Revert found its words there and wrote none (its own paragraph is
+    /// still off the page), each read as that Revert
+    /// read it, in the order they were pressed: another note emptied of the
+    /// same words brings its own paragraph back.
+    private lazy var serving: Set<Int> = {
+        var taken: Set<Int> = []
+        for accept in log.reverted where log.pieces(of: accept) == [[]] {
+            guard let change = accept.changes.first, let prior = change.prior,
+                  let (at, _) = emptiedPlace(homes.original(of: change.paragraphId)),
+                  let back = putBack(prior, around: at, since: log.firstAccept(of: accept), except: taken) else { continue }
+            taken.insert(back)
+        }
+        return taken
+    }()
 
     /// **An emptied paragraph's old place on the page**: after the nearest
     /// paragraph that stood before it and still stands (its halves with it),

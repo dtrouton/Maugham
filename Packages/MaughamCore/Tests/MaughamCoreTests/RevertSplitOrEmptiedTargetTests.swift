@@ -139,6 +139,35 @@ final class RevertSplitOrEmptiedTargetTests: XCTestCase {
         guard case .paragraphs = target("", [retyped(["pppp", "tttt", "rrrr", "ssss"])]) else { return XCTFail("elsewhere") }
     }
 
+    /// Three alike emptied by three suggestions and two typed back: each of
+    /// the two serves the note whose Revert found it, until that note is
+    /// accepted again.
+    func test_aParagraphPutBackServesOneNote() {
+        let ids = ["qqqq", "rrrr", "ssss"]
+        func decide(_ n: Int, _ kind: OpKind, _ note: Int, words: Bool) -> Op {
+            Op(opId: u(n), docId: "d_test", at: Date(timeIntervalSince1970: TimeInterval(n)), device: "mac-a",
+               session: "s", kind: kind, changes: words ? [.init(paragraphId: ids[note], prior: "Yes.", next: "")] : [],
+               provenance: Op.Provenance(sessionId: "s", sourceAnnotationId: "N\(note)"), orderRule: Op.currentOrderRule)
+        }
+        let log = [line(1, .bootstrap, [("pppp", nil, "One.")] + ids.map { ($0, nil, "Yes.") },
+                        seq: ["pppp"] + ids, created: ["pppp"] + ids)]
+            + (0..<3).map { decide(2 + $0, .claudeAccept, $0, words: true) }
+            + [line(5, .typingBurst, [("tttt", nil, "Yes."), ("vvvv", nil, "Yes.")], seq: ["pppp", "tttt", "vvvv"],
+                    removed: ids.enumerated().map { Op.Removal(paragraphId: $1, witness: u(2 + $0)) },
+                    created: ["tttt", "vvvv"])]
+        func served(_ note: Int, _ more: [Op]) -> String? {
+            let ops = log + more
+            guard case .paragraph(let id, _) = SuggestionSplice.revertTarget(
+                of: ops[1 + note], in: Deriver.deriveWithSequenceFallback(ops: ops), ops: ops) else { return nil }
+            return id
+        }
+        let first = decide(6, .claudeAcceptRevert, 0, words: false), second = decide(7, .claudeAcceptRevert, 1, words: false)
+        XCTAssertEqual(served(1, []), "tttt")
+        XCTAssertEqual(served(1, [first]), "vvvv", "the first is another note's")
+        XCTAssertNil(served(2, [first, second]), "both are: it brings its own back")
+        XCTAssertEqual(served(2, [first, second, decide(8, .claudeAccept, 0, words: false)]), "vvvv", "accepted again")
+    }
+
     /// Pieces made after the note's first accept and before its newest (an
     /// undo's re-accept, then a rewind) are still the suggestion's.
     func test_piecesAreMeasuredFromTheNotesFirstAccept() {

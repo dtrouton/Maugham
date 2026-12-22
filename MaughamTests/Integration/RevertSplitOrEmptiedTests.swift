@@ -201,6 +201,7 @@ final class RevertSplitOrEmptiedTests: XCTestCase {
             let page = words(a)
             XCTAssertTrue(try rowOffersRevert(a, note))
             XCTAssertTrue(a.doc.acceptedTextDrifted(annotationId: note), "asked first, as for any suggestion")
+            XCTAssertTrue(a.doc.revertLeavesTheWords(annotationId: note), "and told that nothing will change")
             let pressed = await press(a, note)
             XCTAssertEqual(pressed, .done)
             XCTAssertEqual(status(a, note), .open)
@@ -261,6 +262,140 @@ final class RevertSplitOrEmptiedTests: XCTestCase {
         XCTAssertEqual(pressed, .done)
         try await assertPage(a, ["One.", "Two.", "Three more."])
         await rig.closeAll()
+    }
+
+    /// **A paragraph a Revert brings back stays where the screen put it**,
+    /// with a new one typed in the emptied place: read cold and reopened, the
+    /// two had changed places. By Revert, by the accept's ⌘Z, and by a second
+    /// ⌘Z after its ⇧⌘Z; emptied, and split with no piece under the accepted
+    /// id, the new paragraph on either side.
+    func test_aReturnBesideANewParagraphKeepsItsPlace() async throws {
+        for (suggested, typed, want) in [
+            ("", "One.\n\nMine.\n\nThree.\n\nFour.", ["One.", "Two.", "Mine.", "Three.", "Four."]),
+            ("X\n\nY", "One.\n\nX\n\nY\n\nMine.\n\nThree.\n\nFour.", ["One.", "Two.", "Mine.", "Three.", "Four."]),
+            ("X\n\nY", "One.\n\nMine.\n\nX\n\nY\n\nThree.\n\nFour.", ["One.", "Mine.", "Two.", "Three.", "Four."]),
+        ] {
+            for byUndo in [false, true] {
+                let leg = "\(typed) by \(byUndo ? "undo" : "Revert")"
+                let um = UndoManager()
+                let (rig, a, note) = try await accepted(
+                    suggested, book: "One.\n\nTwo.\n\nThree.\n\nFour.", undo: byUndo ? um : nil)
+                let pid = try XCTUnwrap(a.doc.annotations(filter: AnnotationFilter(statuses: nil))
+                    .first { $0.id == note }?.paragraphId)
+                a.type("Four.", "Four")
+                try await a.flush()
+                a.doc.setFullText(typed)
+                try await a.flush()
+                XCTAssertFalse(a.doc.sequence.contains(pid), "premise, \(leg)")
+                if byUndo {
+                    um.undo()
+                    await a.doc.awaitPendingUndoWork()
+                    XCTAssertEqual(words(a), want, leg)
+                    let cold = try await a.logged()
+                    XCTAssertEqual(cold, want.joined(separator: "\n\n"), "read cold, \(leg)")
+                    um.redo()
+                    await a.doc.awaitPendingUndoWork()
+                    XCTAssertEqual(status(a, note), .accepted, leg)
+                    a.type("Four.", "Four more.")
+                    try await a.flush()
+                    let again = try await a.logged()
+                    XCTAssertEqual(again, words(a).joined(separator: "\n\n"), "redone, read cold, \(leg)")
+                    um.undo()
+                    await a.doc.awaitPendingUndoWork()
+                    try await assertPage(a, want.dropLast() + ["Four more."], "undone again, \(leg)")
+                } else {
+                    let pressed = await press(a, note)
+                    XCTAssertEqual(pressed, .done, leg)
+                    try await assertPage(a, want, leg)
+                }
+                XCTAssertEqual(status(a, note), .open, leg)
+                await rig.closeAll()
+            }
+        }
+    }
+
+    /// ⇧⌘Z after a ⌘Z that was refused: the suggestion is still accepted, so
+    /// there is nothing to do again, and its words are not written twice.
+    func test_aRedoAfterARefusedUndoWritesNothing() async throws {
+        let um = UndoManager()
+        let (rig, a, note) = try await accepted("Two.\n\nAdded.", undo: um)
+        a.type("Added.", "Added. Mine.")
+        for (act, sentence) in [({ um.undo() }, Self.changedSentence), ({ um.redo() }, Self.movedSentence)] {
+            let posted = await notices {
+                act()
+                await a.doc.awaitPendingUndoWork()
+            }
+            XCTAssertEqual(posted, [sentence])
+        }
+        XCTAssertEqual(status(a, note), .accepted)
+        try await assertPage(a, ["One.", "Two.", "Added. Mine.", "Three."])
+        await rig.closeAll()
+
+        // Refused because this Mac might not write then, and may now: the
+        // suggestion's words still stand, so the redo has nothing to write.
+        for suggested in [Self.split, "Two!"] {
+            let um = UndoManager()
+            let (rig, a, _) = try await accepted("Three!", on: "Three.")
+            let pid = try XCTUnwrap(a.page().first { $0.text == "Two." }?.id)
+            let note = try await a.doc.addAnnotation(
+                kind: .suggestedChange, paragraphId: pid, body: "b", suggestedText: suggested)
+            var may = true
+            try await a.doc.acceptAnnotation(id: note, undoManager: um, mayWrite: { may })
+            let lines = a.doc.opLogSnapshot.count, page = words(a)
+            may = false
+            um.undo()
+            await a.doc.awaitPendingUndoWork()
+            may = true
+            let posted = await notices {
+                um.redo()
+                await a.doc.awaitPendingUndoWork()
+            }
+            XCTAssertEqual(posted, [], "and nothing said of a change nobody made")
+            XCTAssertEqual(status(a, note), .accepted)
+            XCTAssertEqual(words(a), page)
+            XCTAssertEqual(a.doc.opLogSnapshot.count, lines, "nothing written, \(suggested)")
+            await rig.closeAll()
+        }
+    }
+
+    /// The confirm says a Revert replaces the text only where it does.
+    func test_theConfirmSaysWhatTheRevertDoes() async throws {
+        let (rig, a, note) = try await accepted("Two!")
+        a.type("Two!", "Two! More.")
+        XCTAssertTrue(a.doc.acceptedTextDrifted(annotationId: note))
+        XCTAssertFalse(a.doc.revertLeavesTheWords(annotationId: note))
+        a.type("Two! More.", "Two.")
+        XCTAssertTrue(a.doc.acceptedTextDrifted(annotationId: note))
+        XCTAssertTrue(a.doc.revertLeavesTheWords(annotationId: note))
+        XCTAssertEqual(ResolveDialogs.revertConfirmMessage(leavesTheWords: true),
+                       "The text already reads as it did before the accept, so nothing in it will change. "
+                       + "The suggestion will be open again.")
+        XCTAssertTrue(ResolveDialogs.revertConfirmMessage(leavesTheWords: false).hasPrefix("Reverting will replace"))
+        await rig.closeAll()
+    }
+
+    /// Two paragraphs that read alike, each emptied by its own suggestion,
+    /// and one typed back: it is one note's original, never both's.
+    func test_aParagraphPutBackByHandServesOneNote() async throws {
+        for firstFirst in [true, false] {
+            let (rig, a, one) = try await accepted("", book: "One.\n\nYes.\n\nYes.\n\nThree.", on: "Yes.")
+            let pid = try XCTUnwrap(a.page().first { $0.text == "Yes." }?.id)
+            let two = try await a.doc.addAnnotation(kind: .suggestedChange, paragraphId: pid, body: "b", suggestedText: "")
+            try await a.doc.acceptAnnotation(id: two)
+            a.type("Three.", "Three more.")
+            try await a.flush()
+            XCTAssertEqual(words(a), ["One.", "Three more."], "premise")
+            a.doc.setFullText("One.\n\nYes.\n\nThree more.")
+            try await a.flush()
+            for note in firstFirst ? [one, two] : [two, one] {
+                XCTAssertTrue(try rowOffersRevert(a, note))
+                let pressed = await press(a, note)
+                XCTAssertEqual(pressed, .done)
+                XCTAssertEqual(status(a, note), .open)
+            }
+            try await assertPage(a, ["One.", "Yes.", "Yes.", "Three more."])
+            await rig.closeAll()
+        }
     }
 
     /// Rewound to just after an emptying accept that was reverted since

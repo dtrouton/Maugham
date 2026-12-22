@@ -727,6 +727,17 @@ public enum SuggestionSplice {
         return !readsAs(text, change.next)
     }
 
+    /// **Whether a Revert would reopen the note and write no words**: its
+    /// target already reads as before the accept. The confirm says so.
+    public static func revertLeavesTheWords(
+        annotationId: String, ops: [Op], sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
+    ) -> Bool {
+        guard let accept = newestAppliedAccept(annotationId: annotationId, in: ops),
+              case .paragraph(_, let text) = revertTarget(
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes, ops: ops) else { return false }
+        return text == accept.changes.first?.prior ?? ""
+    }
+
     /// `acceptedTextDrifted` over a derived state.
     public static func acceptedTextDrifted(annotationId: String, ops: [Op], in state: Deriver.DerivedState) -> Bool {
         acceptedTextDrifted(annotationId: annotationId, ops: ops, sequence: state.sequence,

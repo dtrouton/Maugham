@@ -190,7 +190,9 @@ struct ResolveDialogs: ViewModifier {
             }
             Button("Cancel", role: .cancel) { revertConfirm = nil }
         } message: {
-            Text("Reverting will replace the current paragraph text with what it was before the accept. Edits made since the accept will be lost.")
+            Text(Self.revertConfirmMessage(leavesTheWords: revertConfirm.map {
+                $0.document.revertLeavesTheWords(annotationId: $0.annotation.id)
+            } ?? false))
         }
         .alert(
             "Not everything in the batch could be done",
@@ -225,6 +227,14 @@ struct ResolveDialogs: ViewModifier {
         } message: {
             Text("This removes your note. The history is preserved, but the note will no longer appear here or in the editor.")
         }
+    }
+
+    /// The Revert confirm's words. Where the writer has already put the old
+    /// text back, a Revert replaces nothing.
+    nonisolated static func revertConfirmMessage(leavesTheWords: Bool) -> String {
+        leavesTheWords
+            ? "The text already reads as it did before the accept, so nothing in it will change. The suggestion will be open again."
+            : "Reverting will replace the current paragraph text with what it was before the accept. Edits made since the accept will be lost."
     }
 
     /// The stale confirm's words: before an Accept on a paragraph changed
