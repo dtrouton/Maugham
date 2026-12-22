@@ -2,7 +2,8 @@ import Foundation
 import MaughamCore
 
 /// The runs of one written block as Markdown, escaped so that Maugham's own
-/// readers give back what was typed.
+/// readers give back what was typed. `ScriptTextWriter` takes its units and
+/// writes them its own way.
 ///
 /// What a line would read as is asked of those readers, never spelled again
 /// here: the block is written, read back, and given a guard wherever something
@@ -83,22 +84,25 @@ struct MarkdownInline {
     // MARK: - Runs to units
 
     /// The scalars shown once `accepting` is accepted, with every line break
-    /// made `\n`, non-breaking spaces made ordinary, and underline made italic.
-    init(_ runs: [ImportedRun], accepting: Set<String>, labels: [String: Int], losses: inout ImportLosses) {
+    /// made `\n`, non-breaking spaces made ordinary, and the one look the format
+    /// has no mark for given up: underline made italic, or, for a script,
+    /// strikethrough made plain.
+    init(
+        _ runs: [ImportedRun], accepting: Set<String>, labels: [String: Int], forScript: Bool = false, losses: inout ImportLosses
+    ) {
         units = []
         // A comment is on the original's words; what a change makes needs none.
         let isOriginal = accepting.isEmpty
-        var underlining = false
+        var givingUp = false
         for run in runs {
             guard run.isShown(accepting: accepting) else {
                 if run.footnote != nil { losses.add(.footnotes) }
                 continue
             }
-            if run.underlined, !run.text.isEmpty {
-                if !underlining { losses.add(.underline) }
-                underlining = true
-            } else if !run.text.isEmpty {
-                underlining = false
+            if !run.text.isEmpty {
+                let givesUp = forScript ? run.traits.contains(.strikethrough) : run.underlined
+                if givesUp, !givingUp { losses.add(forScript ? .formatting : .underline) }
+                givingUp = givesUp
             }
             if let note = run.footnote {
                 guard let label = labels[note] else { losses.add(.footnotes); continue }
@@ -113,7 +117,9 @@ struct MarkdownInline {
                     link = addresses.count - 1
                 }
             }
-            let traits = run.underlined ? run.traits.union(.italic) : run.traits
+            var traits = run.traits
+            if forScript { traits.remove(.strikethrough) }
+            if run.underlined { traits.insert(forScript ? .underline : .italic) }
             var afterReturn = false
             for scalar in run.text.unicodeScalars {
                 defer { afterReturn = scalar == "\r" }
@@ -181,7 +187,7 @@ struct MarkdownInline {
 
     /// Without the spaces at its ends and before each break: they are the
     /// indent of a page, or nothing at all, or a hard break nobody made.
-    private static func trimmed(_ units: [Unit]) -> [Unit] {
+    static func trimmed(_ units: [Unit]) -> [Unit] {
         var out: [Unit] = []
         for unit in units {
             if unit.scalar == "\n" { while out.last?.isSpace == true { out.removeLast() } }
@@ -214,26 +220,31 @@ struct MarkdownInline {
         losses.add(.typedLists, count: guards.values.filter { $0 == .nonBreakingSpace }.count)
         losses.add(.typedMarks, count: out.shown)
 
-        var rendered = Rendered(text: out.text)
+        return Rendered(text: out.text, comments: line.commented(out.ranges))
+    }
+
+    /// Where each comment's words are, given where each unit was written.
+    func commented(_ ranges: [Range<Int>]) -> [String: Range<Int>] {
+        var found: [String: Range<Int>] = [:]
         // Letters under the same comments are one stretch, however many they are.
         var under: (comments: [String], range: Range<Int>)?
         func close() {
             guard let under else { return }
             for comment in under.comments {
-                let old = rendered.comments[comment] ?? under.range
-                rendered.comments[comment] = old.lowerBound..<under.range.upperBound
+                let old = found[comment] ?? under.range
+                found[comment] = old.lowerBound..<under.range.upperBound
             }
         }
-        for (i, unit) in line.units.enumerated() where !unit.isSpace {
+        for (i, unit) in units.enumerated() where !unit.isSpace {
             if let same = under, same.comments == unit.comments {
-                under?.range = same.range.lowerBound..<out.ranges[i].upperBound
+                under?.range = same.range.lowerBound..<ranges[i].upperBound
             } else {
                 close()
-                under = (unit.comments, out.ranges[i])
+                under = (unit.comments, ranges[i])
             }
         }
         close()
-        return rendered
+        return found
     }
 
     /// A break a shape cannot hold becomes one space, with any after it. In a list item or a note a
@@ -263,7 +274,7 @@ struct MarkdownInline {
 
     /// A link keeps the spaces at its ends outside it. One whose text cannot
     /// stand in the brackets is written as its text.
-    private mutating func settleLinks(_ shape: Shape, _ losses: inout ImportLosses) {
+    mutating func settleLinks(_ shape: Shape, _ losses: inout ImportLosses) {
         var i = 0
         while i < units.count {
             guard let link = units[i].link else { i += 1; continue }
@@ -292,7 +303,7 @@ struct MarkdownInline {
     /// the same rule. Where two looks touch, one run of stars would both close
     /// and open (`*a***b**`, and `*a**b***` is misread), so the shorter takes
     /// the longer's.
-    private mutating func settleEmphasis(_ losses: inout ImportLosses) {
+    mutating func settleEmphasis(_ losses: inout ImportLosses) {
         var i = 0
         while i < units.count {
             guard units[i].isSpace || units[i].scalar == nil else { i += 1; continue }
@@ -332,11 +343,13 @@ struct MarkdownInline {
         var traits: EmphasisTraits
         let link: Int?
 
-        /// Strikethrough's marks are written outside the asterisks, so two marks
-        /// of one kind meet only when both stretches are struck, or neither is.
+        /// The marks of strikethrough, or a script's underline, are written
+        /// outside the asterisks, so two marks of one kind meet only when both
+        /// stretches have that look, or neither has.
         func clashes(with next: Stretch) -> Bool {
-            link == next.link && !traits.isEmpty && !next.traits.isEmpty && traits != next.traits
-                && traits.contains(.strikethrough) == next.traits.contains(.strikethrough)
+            let outer: EmphasisTraits = [.strikethrough, .underline]
+            return link == next.link && !traits.isEmpty && !next.traits.isEmpty && traits != next.traits
+                && traits.intersection(outer) == next.traits.intersection(outer)
         }
     }
 
@@ -562,6 +575,11 @@ struct MarkdownInline {
         }
         return (start, .backslash)
     }
+}
+
+extension EmphasisTraits {
+    /// For writing a script only, where it is a mark of its own (`_x_`).
+    static let underline = EmphasisTraits(rawValue: 1 << 7)
 }
 
 private extension Array {

@@ -25,7 +25,7 @@ final class DocBudgetTests: XCTestCase {
         "Maugham/Editor/AREA.md": 6_804,
         "Maugham/Updates/AREA.md": 3_997,
         "Maugham/Publish/AREA.md": 3_895,
-        "Maugham/Import/AREA.md": 420,
+        "Maugham/Import/AREA.md": 650,
         "Packages/MaughamCore/Sources/MaughamCore/AREA.md": 5_296,
     ]
 

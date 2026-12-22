@@ -39,6 +39,9 @@ final class WordingCensusTests: XCTestCase {
         "Maugham/Views/PieceNoun.swift": [
             allFile: "the one noun function: where the word for a novel's piece is spelled",
         ],
+        "Maugham/Import/ImportParts.swift": [
+            "chapter": "the word a label in an imported file starts with, matched in its text, never shown",
+        ],
         "Maugham/Publish/SamplePageSelection.swift": [
             "chapter opener — \\u{2018}…\\u{2019}": "a typographic term: the page that opens a chapter in the designer's sample set",
         ],

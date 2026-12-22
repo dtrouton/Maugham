@@ -1,6 +1,6 @@
 # Import — area guide
 
-Outside files: dropped, read into one value, written as Markdown. Mac only, so nothing here belongs in MaughamCore. Rules and reasons: `docs/superpowers/specs/2026-12-21-import-design.md`.
+Outside files: dropped, read into one value, planned in rows, written as Markdown or Fountain. Mac only, so nothing here belongs in MaughamCore. Rules and reasons: `docs/superpowers/specs/2026-12-21-import-design.md`.
 
 ## Map
 
@@ -19,8 +19,15 @@ Every file in `Maugham/Import/` appears once.
 - `PhraseMatcher.swift` — many phrases, one pass.
 - `CompoundFile.swift` — old Office's container; a `.doc`'s text outside its body.
 - `PlainTextReader.swift` — encodings and wrapped lines; Markdown and Fountain passed through.
-- `MarkdownWriter.swift` — a range of paragraphs as Markdown (`WrittenText`), placing comments and tracked changes.
+- `WrittenText.swift` — what a writer answers; `TextPlacer`, which places comments and tracked changes for both.
+- `MarkdownWriter.swift` — a range of paragraphs as Markdown.
 - `MarkdownInline.swift` — one block's breaks, links, emphasis, and guards on typed text.
+- `ScriptTextWriter.swift` — the same range as a Fountain script, line by line.
+- `ImportParts.swift` — where a file splits when its reader marked nothing; chapter labels; titles.
+- `ScriptShape.swift` — whether text is laid out as a script.
+- `ImportedFile.swift` — a file read, cut and written, ready for the plan. The long work, off the main actor.
+- `ImportTarget.swift` — an open project as the plan sees it; what a kind holds.
+- `ImportPlan.swift` — the value the sheet edits: rows, target, every choice.
 
 ## Rules
 
@@ -29,6 +36,8 @@ Every file in `Maugham/Import/` appears once.
 - **What a file costs to read is bounded** (`ImportXML.Budget`); spend on whatever it can repeat by reference.
 - **A reader records; it does not decide.** Scene breaks, part starts and titles stay as facts, so splitting loses nothing.
 - **What text would read as is asked of Maugham's own parsers, never spelled again here.** `MarkdownInline` writes, reads back, and guards what nobody marked. New grammar goes in the awkward list in `ImportMarkdownWriterTests`.
+- **The plan keeps a choice apart from a default** (`chosenForm`, `form`). Defaults are worked out again in `settle`; a choice is never overwritten.
+- **An edit writes again only the texts it changes** (`textVersion`); typing a title writes none.
 - **No invisible character is ever added to a manuscript.** It can stop a PDF compile.
 - **A written paragraph is a manuscript paragraph**, exactly as `ParagraphParser` cuts the text. Notes anchor inside one.
 

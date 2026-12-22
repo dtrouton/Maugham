@@ -61,15 +61,19 @@ enum MarkdownWriter {
         return job.run()
     }
 
-    /// The paragraphs written together: a list's items, and otherwise one.
-    /// Two lists stay two when the kind changes or the numbers start again.
+    /// The paragraphs written together: a list's items, a passed-through file's
+    /// lines that were cut apart to find its parts, and otherwise one. Two lists
+    /// stay two when the kind changes or the numbers start again.
     private static func groups(_ paragraphs: [ImportedParagraph], _ range: Range<Int>) -> [Range<Int>] {
         var out: [Range<Int>] = []
         var top: (isNumbered: Bool, last: Int)?
         for i in range {
             guard case .listItem(let level, let own) = paragraphs[i].role else {
                 top = nil
-                out.append(i..<(i + 1))
+                let together = i > range.lowerBound && paragraphs[i].followsOn
+                    && paragraphs[i].role == .verbatim && paragraphs[i - 1].role == .verbatim
+                let start = together ? out.popLast()?.lowerBound ?? i : i
+                out.append(start..<(i + 1))
                 continue
             }
             let number = own.map(Self.number)
@@ -95,37 +99,10 @@ enum MarkdownWriter {
     static func changeWork(
         _ document: ImportedDocument, paragraphs range: Range<Int>? = nil, options: Options = Options()
     ) -> Int {
-        let groups = groups(document.paragraphs, range ?? document.paragraphs.indices)
-            .map { $0.flatMap { document.paragraphs[$0].allRuns } }
-        return (groups + document.footnotes.values).reduce(0) { sum, runs in
-            let changes = changes(in: runs).count
-            let work = changes == 0 ? 0 : length(of: runs) * changes
-            return work > options.changeCharacters ? sum : sum + work
-        }
+        TextPlacer.changeWork(groups(document.paragraphs, range ?? document.paragraphs.indices), of: document, options: options)
     }
 
-    private static func length(of runs: [ImportedRun]) -> Int {
-        runs.reduce(0) { $0 + $1.text.utf16.count + ($1.link?.utf16.count ?? 0) + 1 }
-    }
-
-    /// The changes in `runs`, each once, in reading order.
-    private static func changes(in runs: [ImportedRun]) -> [String] {
-        var seen: Set<String> = []
-        return runs.compactMap { run in
-            switch run.revision {
-            case .inserted(let id), .deleted(let id): return seen.insert(id).inserted ? id : nil
-            case nil: return nil
-            }
-        }
-    }
-
-    /// One written paragraph and where each comment's words are in it, in UTF-16.
-    private struct Block {
-        var text: String
-        var comments: [String: Range<Int>] = [:]
-        /// Where each source paragraph in it starts, in UTF-16.
-        var starts: [(offset: Int, source: Int)] = []
-    }
+    private typealias Block = TextPlacer.Block
 
     private struct Job {
         let document: ImportedDocument
@@ -134,133 +111,36 @@ enum MarkdownWriter {
         var labels: [String: Int] = [:]
         /// The tables too large to write as tables, by paragraph.
         var tooLarge: Set<Int> = []
-        var changesLeft = 0
-        var out = WrittenText()
-        var offset = 0
 
         mutating func run() -> WrittenText {
-            let shown = document.paragraphs[range].flatMap(\.allRuns).filter { $0.isShown(accepting: []) }
-            var notes: [String] = []
-            for note in shown.compactMap(\.footnote) where labels[note] == nil && document.footnotes[note] != nil {
-                notes.append(note)
-                labels[note] = notes.count
-            }
+            let notes = document.footnotes(shownIn: range)
+            for (n, note) in notes.enumerated() { labels[note] = n + 1 }
             var left = options.tableCharacters
             for i in range {
                 guard case .table(let rows) = document.paragraphs[i].role else { continue }
                 let size = MarkdownWriter.size(ofTable: rows)
                 if size > left { tooLarge.insert(i) } else { left -= size }
             }
-            changesLeft = options.documentChangeCharacters
-            if range != document.paragraphs.indices {
-                let own = MarkdownWriter.changeWork(document, paragraphs: range, options: options)
-                let all = max(options.documentChangeWork ?? MarkdownWriter.changeWork(document, options: options), own, 1)
-                changesLeft = Int(Double(changesLeft) * Double(own) / Double(all))
-            }
-            let frozen = self // the closures below read this while `self` is written to
+            var placer = TextPlacer(document, range, options, changeWork: MarkdownWriter.changeWork)
             for group in MarkdownWriter.groups(document.paragraphs, range) {
                 if case .possibleSceneBreak = document.paragraphs[group.lowerBound].role {
-                    let isInside = !out.paragraphs.isEmpty && group.upperBound < range.upperBound
+                    let isInside = !placer.out.paragraphs.isEmpty && group.upperBound < range.upperBound
                     guard isInside else { continue }
-                    out.possibleSceneBreaks.append(out.paragraphs.count)
+                    placer.out.possibleSceneBreaks.append(placer.out.paragraphs.count)
                     if options.writesPossibleSceneBreaks {
-                        append([Block(text: "---", starts: [(0, group.lowerBound)])])
+                        placer.append([Block(text: "---", starts: [(0, group.lowerBound)])])
                     }
                     continue
                 }
                 let runs = group.flatMap { document.paragraphs[$0].allRuns }
-                place(runs) { accepting, losses in frozen.blocks(group, accepting: accepting, losses: &losses) }
+                placer.place(runs) { accepting, losses in blocks(group, accepting: accepting, losses: &losses) }
             }
             for note in notes {
-                place(document.footnotes[note] ?? []) { accepting, losses in
-                    [frozen.note(note, accepting: accepting, losses: &losses)]
+                placer.place(document.footnotes[note] ?? []) { accepting, losses in
+                    [self.note(note, accepting: accepting, losses: &losses)]
                 }
             }
-            return out
-        }
-
-        // MARK: Placing
-
-        private mutating func append(_ blocks: [Block]) {
-            for block in blocks {
-                if !out.paragraphs.isEmpty { offset += 2 }
-                for start in block.starts { out.starts.append(.init(offset: offset + start.offset, paragraph: start.source)) }
-                out.paragraphs.append(block.text)
-                offset += block.text.utf16.count
-            }
-        }
-
-        /// Writes what `make` gives for the original, then says where each of
-        /// `runs`' comments fell, and what each change would do to it, by
-        /// writing it again with that change accepted.
-        private mutating func place(_ runs: [ImportedRun], _ make: (Set<String>, inout ImportLosses) -> [Block]) {
-            let blocks = make([], &out.losses)
-            let base = out.paragraphs.count
-            append(blocks)
-
-            var comments: [String: [(block: Int, words: Range<Int>)]] = [:]
-            for (n, block) in blocks.enumerated() where !block.comments.isEmpty {
-                let starts = Self.characterStarts(block.text)
-                for (comment, words) in block.comments { comments[comment, default: []].append((n, Self.characters(words, starts))) }
-            }
-            var seen: Set<String> = []
-            for (n, run) in runs.enumerated() where n == 0 || run.comments != runs[n - 1].comments {
-                for comment in run.comments where seen.insert(comment).inserted {
-                    let near = blocks.isEmpty ? base - 1 : base
-                    out.comments += comments[comment]?.map { WrittenComment(comment: comment, paragraph: base + $0.block, range: $0.words) }
-                        ?? [WrittenComment(comment: comment, paragraph: near < 0 ? nil : near, range: nil)]
-                }
-            }
-
-            let changes = MarkdownWriter.changes(in: runs)
-            guard !changes.isEmpty else { return }
-            let length = max(blocks.reduce(0) { $0 + $1.text.utf16.count }, MarkdownWriter.length(of: runs))
-            let allowed = min(options.changeCharacters, changesLeft) - length * changes.count
-            var effects = ChangeEffects(old: blocks.map(\.text), work: allowed)
-            var placed: [WrittenChange] = []
-            for change in changes {
-                var ignored = ImportLosses()
-                guard allowed >= 0, let found = effects.to(make([change], &ignored).map(\.text)) else {
-                    // What was inserted is written nowhere; what was deleted still is.
-                    var inserted: [String: String] = [:]
-                    for run in runs { if case .inserted(let id) = run.revision { inserted[id, default: ""] += run.text } }
-                    out.losses.add(.changes, count: changes.count, words: inserted.values.reduce(0) {
-                        $0 + $1.split(whereSeparator: \.isWhitespace).count
-                    })
-                    placed = []
-                    break
-                }
-                placed += found.map {
-                    WrittenChange(change: change, paragraph: base + $0.paragraph < 0 ? nil : base + $0.paragraph,
-                                  effect: $0.effect)
-                }
-            }
-            out.changes += placed
-            // Told at once, they took nothing.
-            if allowed >= 0 { changesLeft -= length * changes.count + allowed - max(effects.left, 0) }
-        }
-
-        /// Where each character of a text starts, in UTF-16.
-        private static func characterStarts(_ text: String) -> [Int] {
-            var at = 0
-            return text.map { character in
-                defer { at += character.utf16.count }
-                return at
-            }
-        }
-
-        /// A UTF-16 range as the whole characters it touches, counted.
-        private static func characters(_ range: Range<Int>, _ starts: [Int]) -> Range<Int> {
-            /// How many start before `offset`.
-            func count(before offset: Int) -> Int {
-                var lo = 0, hi = starts.count
-                while lo < hi {
-                    let middle = (lo + hi) / 2
-                    if starts[middle] < offset { lo = middle + 1 } else { hi = middle }
-                }
-                return lo
-            }
-            return max(count(before: range.lowerBound + 1) - 1, 0)..<count(before: range.upperBound)
+            return placer.out
         }
 
         // MARK: Blocks
@@ -301,11 +181,17 @@ enum MarkdownWriter {
             case .image(let id):
                 return image(id, caption: paragraph.runs, source: source, accepting: accepting, losses: &losses)
             case .verbatim:
-                let text = paragraph.runs.filter { $0.isShown(accepting: accepting) }.map(\.text).joined()
-                    .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-                    .trimmingCharacters(in: .newlines)
-                return text.isEmpty ? [] : [Block(text: text, starts: [(0, source)])]
+                return document.manuscriptFormat?.isScreenplay == true
+                    ? group.flatMap(script) : TextPlacer.passedThrough(group, of: document)
             }
+        }
+
+        /// A script written as prose: its lines and marks as they stand, each
+        /// line on its own, and a blank held inside a speech a blank line.
+        private func script(_ source: Int) -> [Block] {
+            document.paragraphs[source].plainText.components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }.split(separator: "")
+                .map { Block(text: $0.joined(separator: "  \n"), starts: [(0, source)]) }
         }
 
         private func prose(
@@ -418,235 +304,6 @@ enum MarkdownWriter {
             let text = inline(document.footnotes[id] ?? [], accepting, &losses).written(as: shape, losses: &losses)
             return Block(text: text.text.isEmpty ? shape.first.trimmingCharacters(in: .whitespaces) : text.text,
                          comments: text.comments)
-        }
-    }
-}
-
-/// What `MarkdownWriter` wrote.
-struct WrittenText: Sendable, Equatable {
-    struct Start: Sendable, Equatable {
-        /// In UTF-16, into `text`.
-        let offset: Int
-        let paragraph: Int
-    }
-
-    /// One per manuscript paragraph, as `ParagraphParser` cuts `text`.
-    var paragraphs: [String] = []
-    /// In reading order; one entry for each written paragraph a comment is on.
-    var comments: [WrittenComment] = []
-    /// In reading order; one entry for each thing a change would do.
-    var changes: [WrittenChange] = []
-    /// Where possible scene breaks fall: each the index in `paragraphs` of what
-    /// follows it, or of its own `---` when they were asked for.
-    var possibleSceneBreaks: [Int] = []
-    /// Where each source paragraph starts, in order.
-    var starts: [Start] = []
-    /// What writing cost. A reader's own losses are the document's.
-    var losses = ImportLosses()
-
-    var text: String { paragraphs.joined(separator: "\n\n") }
-
-    /// The source paragraph written at a UTF-16 position of `text`, for a
-    /// split at the preview's cursor.
-    func sourceParagraph(at offset: Int) -> Int? {
-        (starts.last { $0.offset <= offset } ?? starts.first)?.paragraph
-    }
-
-    /// The anchor a note takes for a range of one written paragraph.
-    func anchor(_ range: Range<Int>, in paragraph: Int) -> SpanAnchor {
-        SpanAnchorResolver.capture(in: paragraphs[paragraph], range: range)
-    }
-}
-
-struct WrittenComment: Sendable, Equatable {
-    let comment: String
-    /// Into `WrittenText.paragraphs`; nil when nothing is written before it either.
-    let paragraph: Int?
-    /// In characters of that paragraph. Nil when its words are not in the text
-    /// (inserted and not accepted): the note belongs to the paragraph as a whole.
-    let range: Range<Int>?
-}
-
-struct WrittenChange: Sendable, Equatable {
-    enum Effect: Sendable, Equatable {
-        /// `with` in place of `range`, in characters. `SuggestionSplice`, given
-        /// `anchor(range, in: paragraph)`, writes exactly the accepted text;
-        /// where `isWhole`, only a suggestion with no span does. `with` may hold
-        /// a blank line, which makes two paragraphs of one.
-        case replace(range: Range<Int>, with: String, isWhole: Bool)
-        case removeParagraph
-        /// New paragraphs after this one, or at the start when it is nil.
-        case addAfter(String)
-    }
-    let change: String
-    let paragraph: Int?
-    let effect: Effect
-}
-
-/// What takes one list of written paragraphs to another.
-private struct ChangeEffects {
-    let old: [String]
-    /// In characters gone through. Nothing more is worked out once it is spent.
-    private(set) var left: Int
-    private var originals: [Int: Original] = [:]
-
-    init(old: [String], work: Int) {
-        self.old = old
-        left = work
-    }
-
-    private mutating func spend(_ characters: Int) -> Bool {
-        left -= characters
-        return left >= 0
-    }
-
-    /// Each effect and the paragraph it is on, counted in `old` (-1 before it).
-    /// Nil when finding them would take more than the work there is left.
-    mutating func to(_ new: [String]) -> [(paragraph: Int, effect: WrittenChange.Effect)]? {
-        let shared = min(old.count, new.count)
-        var head = 0
-        while head < shared, old[head] == new[head] { head += 1 }
-        var tail = 0
-        while tail < shared - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
-        let before = head..<(old.count - tail), after = new[head..<(new.count - tail)]
-        if before.isEmpty {
-            return after.isEmpty ? [] : [(head - 1, .addAfter(after.joined(separator: "\n\n")))]
-        }
-        if after.count == before.count {
-            var out: [(Int, WrittenChange.Effect)] = []
-            for n in before where old[n] != new[n] {
-                guard let effect = replacing(n, by: new[n]) else { return nil }
-                out.append((n, effect))
-            }
-            return out
-        }
-        if after.isEmpty { return before.map { ($0, .removeParagraph) } }
-        guard let first = replacing(head, by: after.joined(separator: "\n\n")) else { return nil }
-        return [(head, first)] + before.dropFirst().map { ($0, .removeParagraph) }
-    }
-
-    /// The smallest replacement of whole words, or more where they could not be
-    /// found again, that the app's own splice turns into `new`.
-    private mutating func replacing(_ n: Int, by new: String) -> WrittenChange.Effect? {
-        let original = originals[n] ?? Original(old[n])
-        originals[n] = original
-        let a = original.characters, b = Array(new)
-        var lo = 0
-        while lo < min(a.count, b.count), a[lo] == b[lo] { lo += 1 }
-        var fromEnd = 0
-        while fromEnd < min(a.count, b.count) - lo, a[a.count - 1 - fromEnd] == b[b.count - 1 - fromEnd] { fromEnd += 1 }
-        var hi = a.count - fromEnd
-        if lo < hi { // a changed letter is offered as its word
-            while lo > 0, !a[lo].isWhitespace, !a[lo - 1].isWhitespace { lo -= 1 }
-            while hi < a.count, !a[hi].isWhitespace, !a[hi - 1].isWhitespace { hi += 1 }
-        }
-
-        /// Gives nil when there is no work left, and false when the splice would do otherwise.
-        func isSpliced(_ range: Range<Int>, _ with: String, _ places: Int) -> Bool? {
-            if places == 1, original.isPlain, !original.mayBeTakenForAll(with, in: range) { return true }
-            guard spend(a.count + 200 * places) else { return nil }
-            let anchor = SpanAnchorResolver.capture(in: original.text, range: range)
-            return SuggestionSplice.attempt(suggestion: with, span: anchor, to: original.text) == .applied(new)
-        }
-        // Words that are everywhere take more in until they are not. Where that
-        // never comes the first are tried, and then the whole paragraph.
-        var common: (range: Range<Int>, with: String, places: Int)?
-        var tries = 0
-        while tries < 24, !(lo == 0 && hi == a.count) {
-            tries += 1
-            // A quote is matched without the spaces at its ends.
-            if lo < hi, !a[lo].isWhitespace, !a[hi - 1].isWhitespace, let places = original.places(of: lo..<hi) {
-                let with = String(b[lo..<(b.count - (a.count - hi))])
-                if places > 50 {
-                    common = common ?? (lo..<hi, with, places)
-                } else {
-                    guard let fits = isSpliced(lo..<hi, with, places) else { return nil }
-                    if fits { return .replace(range: lo..<hi, with: with, isWhole: false) }
-                }
-            }
-            // One word more: to the left first, unless only the right end is a space.
-            if lo > 0, lo == hi || !a[hi - 1].isWhitespace {
-                while lo > 0, a[lo - 1].isWhitespace { lo -= 1 }
-                while lo > 0, !a[lo - 1].isWhitespace { lo -= 1 }
-            } else if hi < a.count {
-                while hi < a.count, a[hi].isWhitespace { hi += 1 }
-                while hi < a.count, !a[hi].isWhitespace { hi += 1 }
-            } else {
-                while lo > 0, a[lo - 1].isWhitespace { lo -= 1 }
-                while lo > 0, !a[lo - 1].isWhitespace { lo -= 1 }
-            }
-        }
-        if let common {
-            guard let fits = isSpliced(common.range, common.with, common.places) else { return nil }
-            if fits { return .replace(range: common.range, with: common.with, isWhole: false) }
-        }
-        return .replace(range: 0..<a.count, with: new, isWhole: true)
-    }
-
-    /// A paragraph gone over once, for all the changes in it. `SuggestionSplice`
-    /// goes over it several times for each: it is asked only where a quote is in
-    /// the paragraph more than once, or it might take the words for all of it.
-    private struct Original {
-        let text: String
-        let characters: [Character]
-        /// Whether what is told from `matched` is what the splice would do.
-        let isPlain: Bool
-        /// The text as quotes are matched, a number for each different character.
-        private let matched: [Int32]
-        /// Where in `matched` each character starts, and the end.
-        private let starts: [Int]
-        private let firstWord: Int, lastWord: Int
-
-        init(_ text: String) {
-            self.text = text
-            characters = Array(text)
-            let (normal, sources) = SpanText.normalizeWithMap(text)
-            isPlain = normal == Array(SpanText.normalize(text)) && !text.unicodeScalars.contains {
-                CharacterSet.whitespacesAndNewlines.contains($0) != $0.properties.isWhitespace
-            }
-            var numbers: [Character: Int32] = [:]
-            matched = normal.map { character in
-                if let known = numbers[character] { return known }
-                numbers[character] = Int32(numbers.count)
-                return Int32(numbers.count - 1)
-            }
-            var starts: [Int] = []
-            var at = 0
-            for n in characters.indices {
-                while at < sources.count, sources[at] < n { at += 1 }
-                starts.append(at)
-            }
-            self.starts = starts + [sources.count]
-            firstWord = characters.firstIndex { !$0.isWhitespace } ?? characters.count
-            lastWord = characters.lastIndex { !$0.isWhitespace } ?? 0
-        }
-
-        /// How often the words of `range` are in the text; nil when so much of it
-        /// is so nearly the same that counting would take too long.
-        func places(of range: Range<Int>) -> Int? {
-            let from = starts[range.lowerBound], count = starts[range.upperBound] - from
-            guard count > 0 else { return nil }
-            return matched.withUnsafeBufferPointer { matched -> Int? in
-                var found = 0, steps = 0
-                for start in 0...(matched.count - count) where matched[start] == matched[from] {
-                    var same = 1
-                    while same < count, matched[start + same] == matched[from + same] { same += 1 }
-                    if start != from { steps += same }
-                    if same == count { found += 1 }
-                    if steps > 4 * matched.count { return nil }
-                }
-                return found
-            }
-        }
-
-        /// Whether `with` is long enough to open or close with all that stands
-        /// before or after `range`, which the splice takes for a new paragraph.
-        func mayBeTakenForAll(_ with: String, in range: Range<Int>) -> Bool {
-            var before = range.lowerBound, after = range.upperBound
-            while before > firstWord, characters[before - 1].isWhitespace { before -= 1 }
-            while after <= lastWord, characters[after].isWhitespace { after += 1 }
-            let sides = [before - firstWord, lastWord + 1 - after].filter { $0 > 0 }
-            return with.count >= sides.min() ?? .max
         }
     }
 }

@@ -97,6 +97,6 @@ final class ImportReadersTests: XCTestCase {
         let document = try read("s.fountain", script)
         XCTAssertEqual(document.paragraphs.map(\.plainText),
                        ["INT. ROOM - DAY", "ANA\nFirst.\n  \nSecond.", "She leaves."])
-        XCTAssertEqual(MarkdownWriter.write(document).text, script)
+        XCTAssertEqual(ScriptTextWriter.write(document).text, script)
     }
 }

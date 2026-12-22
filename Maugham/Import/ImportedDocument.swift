@@ -13,6 +13,9 @@ struct ImportedDocument: Sendable, Equatable {
     var comments: [ImportedComment] = []
     var changes: [ImportedChange] = []
     var losses = ImportLosses()
+    /// The format of a file that is a manuscript already, whose paragraphs are
+    /// all `.verbatim`.
+    var manuscriptFormat: DocumentFormat?
 
     /// The parts the reader marked, in order, covering every paragraph. A file
     /// with no marks is one part.
@@ -28,11 +31,23 @@ struct ImportedDocument: Sendable, Equatable {
         }
     }
 
+    /// The footnotes marked in the text `range` shows, once each, as they come.
+    func footnotes(shownIn range: Range<Int>) -> [String] {
+        var seen: Set<String> = []
+        return paragraphs[range].flatMap(\.allRuns).filter { $0.isShown(accepting: []) }.compactMap(\.footnote)
+            .filter { footnotes[$0] != nil && seen.insert($0).inserted }
+    }
+
     /// `raw` without its blank paragraphs, and with a `.possibleSceneBreak`
     /// where a run of them is clearly longer than the file's usual spacing
     /// (the commonest run between two paragraphs): any at all in a file that
     /// uses none, otherwise at least two more than usual. Blanks beside a
     /// title, a heading, a break or a new part are layout and mark nothing.
+    ///
+    /// Two paragraphs with no blank between are kept as following on, for a
+    /// script, where that is what makes a speech. Where fewer than one gap in
+    /// ten is blank, blanks are not what sets the file's paragraphs apart (its
+    /// layout is), and none follows on.
     static func settlingBlanks(_ raw: [ImportedParagraph]) -> [ImportedParagraph] {
         var kept: [(paragraph: ImportedParagraph, blanksBefore: Int)] = []
         var blanks = 0
@@ -52,9 +67,11 @@ struct ImportedDocument: Sendable, Equatable {
         for entry in kept.dropFirst() { tally[entry.blanksBefore, default: 0] += 1 }
         let usual = tally.min { ($1.value, $0.key) < ($0.value, $1.key) }?.key ?? 0
         let long = usual == 0 ? 1 : usual + 2
+        let usesBlanks = (kept.count - 1 - tally[0, default: 0]) * 10 >= kept.count - 1
 
         var out: [ImportedParagraph] = []
-        for (n, entry) in kept.enumerated() {
+        for (n, var entry) in kept.enumerated() {
+            entry.paragraph.followsOn = n > 0 && usesBlanks && entry.blanksBefore == 0
             if n > 0, entry.blanksBefore >= long, entry.paragraph.startsPart == nil,
                !entry.paragraph.role.standsApart, !kept[n - 1].paragraph.role.standsApart {
                 out.append(ImportedParagraph(role: .possibleSceneBreak))
@@ -68,7 +85,11 @@ struct ImportedDocument: Sendable, Equatable {
 /// A stretch of paragraphs the file itself sets apart.
 struct ImportedPart: Sendable, Equatable {
     /// How the file marked where it starts.
-    enum Mark: Sendable, Equatable { case pageBreak, sectionBreak, heading }
+    enum Mark: Sendable, Equatable {
+        case pageBreak, sectionBreak, heading
+        /// A line that is only a chapter label (`ChapterLabel`).
+        case label
+    }
 
     let paragraphs: Range<Int>
     /// Nil for the start of a file that marks nothing there.
@@ -96,8 +117,8 @@ struct ImportedParagraph: Sendable, Equatable {
         /// A picture on its own; `runs` are its caption. One inside a line of
         /// text is recorded as a paragraph after it.
         case image(id: String)
-        /// A paragraph of a file that is Markdown already, written untouched.
-        /// It holds no blank line.
+        /// A paragraph of a file that is a manuscript already
+        /// (`manuscriptFormat`). It holds no blank line.
         case verbatim
 
         var isTitleOrHeading: Bool {
@@ -120,6 +141,8 @@ struct ImportedParagraph: Sendable, Equatable {
     var runs: [ImportedRun] = []
     /// Set where the file starts a new part here.
     var startsPart: ImportedPart.Mark?
+    /// Straight under the paragraph before it, with no blank line between.
+    var followsOn = false
 
     /// Every run, a table's cells included.
     var allRuns: [ImportedRun] {
@@ -227,8 +250,9 @@ struct ImportLoss: Sendable, Equatable {
         // Found by `MarkdownWriter`.
         /// Underlined stretches written as italic.
         case underline
-        /// Typed text that would read as Markdown, where the grammar has no
-        /// silent escape: a backslash or a space was added, and it shows.
+        /// Typed text that would read as Markdown or Fountain, where the grammar
+        /// has no silent escape: a backslash, a space or, in a script, the `!`
+        /// that makes a line plain action was added, and it shows.
         case typedMarks
         /// Typed list markers held as text by a non-breaking space. Nothing shows.
         case typedLists
@@ -238,7 +262,8 @@ struct ImportLoss: Sendable, Equatable {
         case lineBreaks
         /// Links written as their text alone.
         case links
-        /// Footnote marks with no note, or in text not yet accepted.
+        /// Footnote marks with no note, or in text not yet accepted; in a
+        /// script, notes written as text at its end.
         case footnotes
         case images
         /// Told as: "Maugham couldn’t check this file for footnotes, comments or

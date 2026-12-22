@@ -10,14 +10,9 @@ enum PlainTextReader {
     private static let wrapWidths = 50...100
 
     static func passingThrough(_ data: Data, format: DocumentFormat) throws -> ImportedDocument {
-        var document = ImportedDocument()
+        var document = ImportedDocument(manuscriptFormat: format)
         let text = try decode(data, losses: &document.losses)
-        let holdsBlanks: Bool
-        switch format {
-        case .markdown: holdsBlanks = false
-        case .fountain: holdsBlanks = true
-        }
-        document.paragraphs = ParagraphParser.parse(text, preservesHeldBlankLines: holdsBlanks)
+        document.paragraphs = ParagraphParser.parse(text, preservesHeldBlankLines: format.preservesHeldBlankLines)
             .map { ImportedParagraph(role: .verbatim, runs: [ImportedRun(text: $0.text)]) }
         return document
     }

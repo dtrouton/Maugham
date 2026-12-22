@@ -60,6 +60,11 @@ enum ImportSource {
         ["", "docx", "doc", "rtf", "txt", "text", "markdown", "pages", "fdr", "fdx"]
             + DocumentFormat.allCases.map(\.fileExtension))
 
+    /// Whether a name's ending is a kind of file and not a part of its title.
+    static func isDocumentExtension(_ ext: String) -> Bool {
+        !ext.isEmpty && (readableExtensions.contains(ext) || ext == "zip")
+    }
+
     /// Folders that are one document, or one app's own store: never walked.
     private static let packageExtensions: Set<String> = ["pages", "rtfd", "scriv", "app", "bundle"]
 
