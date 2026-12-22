@@ -51,6 +51,11 @@ public struct FountainLine: Equatable, Sendable {
     /// by the tokenizer (Task 11); stays nil until then.
     public let sceneNumber: String?
 
+    /// True for a line of nothing but spaces, Fountain's held blank: inside a
+    /// speech or a paragraph of action, a gap the writer typed. A truly empty
+    /// line, which ends either, is not one; `content` is empty for both.
+    public let isHeldBlank: Bool
+
     public init(
         range: NSRange,
         element: ScreenplayElement,
@@ -60,7 +65,8 @@ public struct FountainLine: Equatable, Sendable {
         isDualSecond: Bool = false,
         inlineSpans: [FountainInlineSpan] = [],
         contentOffset: Int = 0,
-        sceneNumber: String? = nil
+        sceneNumber: String? = nil,
+        isHeldBlank: Bool = false
     ) {
         self.range = range
         self.element = element
@@ -71,5 +77,6 @@ public struct FountainLine: Equatable, Sendable {
         self.inlineSpans = inlineSpans
         self.contentOffset = contentOffset
         self.sceneNumber = sceneNumber
+        self.isHeldBlank = isHeldBlank
     }
 }

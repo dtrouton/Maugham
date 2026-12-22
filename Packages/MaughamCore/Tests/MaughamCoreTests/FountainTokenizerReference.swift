@@ -137,7 +137,8 @@ struct FountainTokenizerReference: Sendable {
                         content: "",
                         isForced: false,
                         sourceCase: .neutral,
-                        isDualSecond: prevWasDualSecond))
+                        isDualSecond: prevWasDualSecond,
+                        isHeldBlank: true))
                     prevBlank = false
                     prevElement = .dialogue
                     return
@@ -147,7 +148,8 @@ struct FountainTokenizerReference: Sendable {
                     element: .action,
                     content: "",
                     isForced: false,
-                    sourceCase: .neutral))
+                    sourceCase: .neutral,
+                    isHeldBlank: !raw.isEmpty))
                 prevBlank = true
                 prevElement = .action
                 prevWasDualSecond = false

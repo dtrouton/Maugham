@@ -857,6 +857,33 @@ public enum LaTeXBodyEmitter {
         "\\providecommand{\\screenplaytitleblock}[1]{\\begin{center}\\vspace*{1.5in}#1\\end{center}\\clearpage}",
     ]
 
+    /// The lines of a speech or of action. An empty one, a gap the writer
+    /// typed, is `\mbox{}`: `\newline` with no line to end stops the compile.
+    private static func scriptLines(_ lines: [[ProjectAST.Inline]], _ scope: Scope) -> String {
+        lines.map { $0.isEmpty ? "\\mbox{}" : emitInline($0, scope) }.joined(separator: "\\newline ")
+    }
+
+    /// A speech cut between lines into what one `\dialogue` can hold. The
+    /// starter's, and any project's copy of it, is a single box that no page
+    /// breaks, so one taller than the page would print past its foot. Counted
+    /// as the page count counts a speech, 35 characters to the line.
+    private static func speechPieces(_ lines: [[ProjectAST.Inline]]) -> [[[ProjectAST.Inline]]] {
+        let tallest = 36, columns = 35
+        let heights = lines.map { max(1, (PlainText.of($0).count + columns - 1) / columns) }
+        let height = heights.reduce(0, +)
+        guard height > tallest else { return [lines] }
+        // As even as the lines allow, so that no last line stands alone.
+        let share = Int((Double(height) / (Double(height) / Double(tallest)).rounded(.up)).rounded(.up))
+        var pieces: [[[ProjectAST.Inline]]] = [[]]
+        var filled = 0
+        for (line, height) in zip(lines, heights) {
+            if filled > 0, filled + height > share { pieces.append([]); filled = 0 }
+            pieces[pieces.count - 1].append(line)
+            filled += height
+        }
+        return pieces
+    }
+
     private static func emit(fountain: ProjectAST.FountainNode, anchor: Anchor?,
                              scope: Scope, into out: inout [String]) {
         switch fountain {
@@ -871,9 +898,17 @@ public enum LaTeXBodyEmitter {
                 scene = "\\scene{\(LaTeXEscape.escape(s))}"
             }
             out.append(anchor?.crossLinked(scene) ?? scene)
-        case .action(let xs):       out.append("\\action{\(emitInline(xs, scope))}")
+        case .action(let xs):
+            out.append("\\action{\(scriptLines(ProjectAST.lines(of: xs), scope))}")
         case .character(let s):     out.append("\\character{\(LaTeXEscape.escape(s))}")
-        case .dialogue(let xs):     out.append("\\dialogue{\(emitInline(xs, scope))}")
+        case .dialogue(let xs):
+            // `\strut` at each cut: two boxes stand as close as their ink
+            // allows, and the lines of one speech as far apart as any others.
+            let pieces = speechPieces(ProjectAST.lines(of: xs)).map { scriptLines($0, scope) }
+            for (n, piece) in pieces.enumerated() {
+                out.append("\\dialogue{" + (n == 0 ? "" : "\\strut ") + piece
+                           + (n == pieces.count - 1 ? "" : "\\strut") + "}")
+            }
         case .parenthetical(let xs): out.append("\\parenthetical{\(emitInline(xs, scope))}")
         case .transition(let s):    out.append("\\transition{\(LaTeXEscape.escape(s))}")
         case .lyric(let xs):        out.append("\\lyricline{\(emitInline(xs, scope))}")

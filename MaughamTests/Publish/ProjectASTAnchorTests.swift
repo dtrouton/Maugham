@@ -74,9 +74,9 @@ final class ProjectASTAnchorTests: XCTestCase {
     }
 
     /// Two action lines with no blank between them are one paragraph and
-    /// coalesce into one node — the id rides that node, and the anchor is
+    /// make one node — the id rides that node, and the anchor is
     /// looked up by the buffer's START line, not the line that flushed it.
-    func test_coalescedActionLinesInOneParagraph_takeOneId() throws {
+    func test_actionLinesInOneParagraph_takeOneId() throws {
         let piece = makePiece(
             "INT. KITCHEN - DAY\n\nShe crosses the room.\nShe opens the window.",
             fountain: true)
@@ -85,7 +85,7 @@ final class ProjectASTAnchorTests: XCTestCase {
         let s = try section(piece, mode: .fountain)
         XCTAssertEqual(s.nodes, [
             .fountain(.sceneHeading("INT. KITCHEN - DAY", sceneNumber: nil)),
-            .fountain(.action("She crosses the room. She opens the window.")),
+            .fountain(.action([.text("She crosses the room."), .lineBreak, .text("She opens the window.")])),
         ])
         XCTAssertEqual(s.anchors, [0: "aa00", 1: "aa01"])
     }

@@ -52,11 +52,12 @@ final class FountainNodeMapperTests: XCTestCase {
         XCTAssertEqual(nodes[3], .action([.text("LOUD NOISE")]))
     }
 
-    // MARK: - Action coalescing
+    // MARK: - Action lines
 
-    func test_action_consecutiveLinesCoalesceWithSpace() {
+    func test_action_consecutiveLinesAreOneNodeWithTheirBreaks() {
         let nodes = map("Line one\nline two\nline three\n")
-        XCTAssertEqual(nodes, [.action([.text("Line one line two line three")])])
+        XCTAssertEqual(nodes, [.action([.text("Line one"), .lineBreak, .text("line two"),
+                                         .lineBreak, .text("line three")])])
     }
 
     func test_action_blankLineSeparatesGroups() {
@@ -74,7 +75,7 @@ final class FountainNodeMapperTests: XCTestCase {
 
     // MARK: - Character / dialogue blocks
 
-    func test_dialogueLinesCoalesce_parentheticalFlushes() {
+    func test_dialogue_parentheticalFlushes() {
         let src = "JANE\nHello there.\n(quietly)\nGoodbye now.\n"
         let nodes = map(src)
         XCTAssertEqual(nodes, [
@@ -88,15 +89,13 @@ final class FountainNodeMapperTests: XCTestCase {
     func test_dialogueHeldBlank_staysOneDialogueNode_withLineBreak() {
         // A two-space "held" blank line inside a dialogue block (Task 13) is
         // tokenized as a `.dialogue` line with empty content — the mapper must
-        // treat it as a continuation, not a block end, and preserve the pause
-        // as an explicit `.lineBreak` inside the single coalesced `.dialogue`
-        // node (rather than silently losing it to a joining space, or ending
-        // the block and splitting into two separate nodes).
+        // treat it as a continuation, not a block end, and keep the pause as an
+        // empty line, one break more, inside the single `.dialogue` node.
         let src = "DAN\nThen.\n  \nWhaddya want?\n"
         let nodes = map(src)
         XCTAssertEqual(nodes, [
             .character("DAN"),
-            .dialogue([.text("Then."), .lineBreak, .text("Whaddya want?")]),
+            .dialogue([.text("Then."), .lineBreak, .lineBreak, .text("Whaddya want?")]),
         ])
     }
 
@@ -114,16 +113,16 @@ final class FountainNodeMapperTests: XCTestCase {
         ])
     }
 
-    func test_dialogueHeldBlank_immediatelyAfterCue_leadingLineBreak() {
+    func test_dialogueHeldBlank_immediatelyAfterCue_leavesNone() {
         // A held blank as the FIRST line of a dialogue block (right after the
         // cue, before any dialogue text) still stays open per the tokenizer,
-        // but there's no preceding text to attach the lineBreak after — it
-        // becomes a LEADING lineBreak in the coalesced dialogue node.
+        // but it is a gap in nothing: no break opens a speech, where LaTeX
+        // would have no line to end.
         let src = "DAN\n  \nHello.\n"
         let nodes = map(src)
         XCTAssertEqual(nodes, [
             .character("DAN"),
-            .dialogue([.lineBreak, .text("Hello.")]),
+            .dialogue([.text("Hello.")]),
         ])
     }
 
@@ -215,7 +214,7 @@ final class FountainNodeMapperTests: XCTestCase {
         }
     }
 
-    /// A coalesced action run is ONE node spanning several source lines; it must
+    /// An action run is ONE node spanning several source lines; it must
     /// report the line the buffer STARTED on, not the line that flushed it —
     /// the flush line is a blank or the next element and belongs to neither the
     /// action's paragraph nor (necessarily) this one.
@@ -223,7 +222,7 @@ final class FountainNodeMapperTests: XCTestCase {
         let mapped = mapWithLines("INT. A - DAY\n\nShe crosses.\nShe stops.\n\nCUT TO:\n")
         XCTAssertEqual(mapped.map(\.node), [
             .sceneHeading("INT. A - DAY", sceneNumber: nil),
-            .action("She crosses. She stops."),
+            .action([.text("She crosses."), .lineBreak, .text("She stops.")]),
             .transition("CUT TO:"),
         ])
         XCTAssertEqual(mapped.map(\.firstLine), [0, 2, 5])

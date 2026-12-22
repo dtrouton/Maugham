@@ -313,7 +313,8 @@ public struct FountainTokenizer: Sendable {
                         content: "",
                         isForced: false,
                         sourceCase: .neutral,
-                        isDualSecond: prevWasDualSecond))
+                        isDualSecond: prevWasDualSecond,
+                        isHeldBlank: true))
                     // prevBlank stays false: the block is still open, so a
                     // following line must not re-trigger the blank-line-gated
                     // scene-heading/transition/cue checks mid-block.
@@ -326,7 +327,8 @@ public struct FountainTokenizer: Sendable {
                     element: .action,
                     content: "",
                     isForced: false,
-                    sourceCase: .neutral))
+                    sourceCase: .neutral,
+                    isHeldBlank: record.contentRange.length > 0))
                 prevBlank = true
                 prevElement = .action
                 prevWasDualSecond = false

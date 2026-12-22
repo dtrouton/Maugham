@@ -12,13 +12,15 @@ import MaughamCore
 ///   `.note` (block form), `.synopsis`, `.section`, and `.titlePage` lines are
 ///   skipped. The title page instead comes from `script.titlePage`, mapped once
 ///   as a leading `.titlePage` node.
-/// - **Action coalesces**: consecutive `.action` lines join with a space into
-///   one `.action`; a blank/zero-length action line flushes the buffer and
-///   emits nothing itself (blank lines only delimit).
+/// - **Action keeps its lines**: consecutive `.action` lines are one `.action`
+///   with a `.lineBreak` between each two (`inlines(of:)`); an empty line flushes
+///   the buffer and emits nothing itself (empty lines only delimit).
 /// - **Character blocks**: a `.character` cue starts a block; following
-///   `.dialogue` lines coalesce into one `.dialogue`, a `.parenthetical` flushes
-///   the buffered dialogue and stands alone. The block ends at a blank line or a
-///   new structural element.
+///   `.dialogue` lines are one `.dialogue` in the same way, a `.parenthetical`
+///   flushes the buffered dialogue and stands alone. The block ends at an empty
+///   line or a new structural element.
+/// - **A held blank** (`FountainLine.isHeldBlank`) is an empty line in its
+///   block, and none at the block's start or end.
 /// - **Dual dialogue**: when a cue line is `isDualSecond`, its block pairs with
 ///   the immediately preceding character block into one `.dualDialogue`.
 /// - **Inline `[[notes]]`** are stripped from action/dialogue/parenthetical text
@@ -37,7 +39,7 @@ public enum FountainNodeMapper {
     ///
     /// Three of the mapper's nodes cover more than one line and the choice
     /// matters:
-    /// - a coalesced `.action` reports the line its BUFFER started on, not the
+    /// - an `.action` of several lines reports the line its BUFFER started on, not the
     ///   blank or element that flushed it;
     /// - every node of a character block reports the CUE's line, because a cue
     ///   and its speech carry no blank line between them and are therefore one
@@ -63,7 +65,7 @@ public enum FountainNodeMapper {
 
         // Buffered run of consecutive action lines awaiting a flush, and the
         // line the run started on.
-        var actionBuffer: [String] = []
+        var actionBuffer: [PrintedLine] = []
         var actionBufferStart = 0
         // The most recently appended character block (already in `out`), tracked
         // so a following dual-second cue can lift it into a `.dualDialogue`. Only
@@ -72,15 +74,25 @@ public enum FountainNodeMapper {
         var lastCharacterBlockStart = 0
 
         func flushAction() {
+            while actionBuffer.last == .gap { actionBuffer.removeLast() }
             guard !actionBuffer.isEmpty else { return }
-            let joined = actionBuffer.joined(separator: " ")
-            out.append((.action(FountainInline.parse(joined)), actionBufferStart))
+            out.append((.action(inlines(of: actionBuffer)), actionBufferStart))
             actionBuffer = []
             lastCharacterBlock = nil
         }
 
         let lines = script.lines
         var i = 0
+
+        func bufferAction(_ line: FountainLine) {
+            guard let printed = PrintedLine(line) else { return }
+            if actionBuffer.isEmpty {
+                guard printed != .gap else { return }   // none opens a block
+                actionBufferStart = i
+            }
+            actionBuffer.append(printed)
+        }
+
         while i < lines.count {
             let line = lines[i]
             switch line.element {
@@ -92,12 +104,10 @@ public enum FountainNodeMapper {
                 i += 1
 
             case .action:
-                let content = stripInlineNotes(line)
-                if content.isEmpty {
-                    flushAction()   // blank line: delimiter only
+                if line.content.isEmpty, !line.isHeldBlank {
+                    flushAction()   // empty line: delimiter only
                 } else {
-                    if actionBuffer.isEmpty { actionBufferStart = i }
-                    actionBuffer.append(content)
+                    bufferAction(line)
                 }
                 i += 1
 
@@ -154,11 +164,7 @@ public enum FountainNodeMapper {
             case .dialogue, .parenthetical:
                 // Orphan dialogue/parenthetical with no preceding cue — treat as
                 // action text so nothing is silently dropped.
-                let content = stripInlineNotes(line)
-                if !content.isEmpty {
-                    if actionBuffer.isEmpty { actionBufferStart = i }
-                    actionBuffer.append(content)
-                }
+                bufferAction(line)
                 i += 1
             }
         }
@@ -167,45 +173,54 @@ public enum FountainNodeMapper {
         return out
     }
 
+    // MARK: - Lines
+
+    /// What a line of action or speech prints as.
+    private enum PrintedLine: Equatable {
+        case words(String)
+        /// A held blank.
+        case gap
+
+        /// Nil for a line that was only a note, which prints nothing at all.
+        init?(_ line: FountainLine) {
+            if line.isHeldBlank { self = .gap; return }
+            let content = stripInlineNotes(line)
+            guard !content.isEmpty else { return nil }
+            self = .words(content)
+        }
+    }
+
+    /// A block's lines with a `.lineBreak` between each two, so that a held
+    /// blank's empty line is two breaks with nothing between. Each is parsed by
+    /// itself: Fountain's emphasis does not carry over a new line.
+    private static func inlines(of lines: [PrintedLine]) -> [ProjectAST.Inline] {
+        var out: [ProjectAST.Inline] = []
+        for (n, line) in lines.enumerated() {
+            if n > 0 { out.append(.lineBreak) }
+            if case .words(let words) = line { out += FountainInline.parse(words) }
+        }
+        return out
+    }
+
     // MARK: - Character block
 
     /// Consumes a `.character` cue at `start` and its following
     /// `.dialogue`/`.parenthetical` lines into one block. Consecutive dialogue
-    /// lines coalesce (joined with a space); a parenthetical flushes the buffered
+    /// lines are one node (`inlines(of:)`); a parenthetical flushes the buffered
     /// dialogue and stands alone. Returns the block and the index just past it.
     private static func consumeCharacterBlock(
         _ lines: [FountainLine], from start: Int
     ) -> (block: [ProjectAST.FountainNode], next: Int) {
         var block: [ProjectAST.FountainNode] = [.character(lines[start].content)]
-        // Consecutive stretches of dialogue text awaiting a flush, separated
-        // by held-blank markers (`nil`) so the break survives into the
-        // parsed inline output as `.lineBreak` instead of being lost to a
-        // joining space. A held blank (a `.dialogue` line with empty content
-        // — the tokenizer only emits that shape for a two-space held line;
-        // a real blank line is `.action` and hits `default: break loop`
-        // below) pauses the block rather than ending it.
-        var dialogueBuffer: [String?] = []
+        // The lines awaiting a flush. A held blank pauses the speech rather than
+        // ending it (an empty line is `.action` and hits `default: break loop`).
+        var dialogueBuffer: [PrintedLine] = []
 
-        func flushDialogue() {
-            guard !dialogueBuffer.isEmpty else { return }
-            var inlines: [ProjectAST.Inline] = []
-            var stretch: [String] = []
-            func flushStretch() {
-                guard !stretch.isEmpty else { return }
-                inlines += FountainInline.parse(stretch.joined(separator: " "))
-                stretch = []
-            }
-            for entry in dialogueBuffer {
-                if let text = entry {
-                    stretch.append(text)
-                } else {
-                    flushStretch()
-                    inlines.append(.lineBreak)
-                }
-            }
-            flushStretch()
-            block.append(.dialogue(inlines))
-            dialogueBuffer = []
+        func flushDialogue(atEnd: Bool = false) {
+            defer { dialogueBuffer = [] }
+            if atEnd { while dialogueBuffer.last == .gap { dialogueBuffer.removeLast() } }
+            guard dialogueBuffer.contains(where: { $0 != .gap }) else { return }
+            block.append(.dialogue(inlines(of: dialogueBuffer)))
         }
 
         var i = start + 1
@@ -213,11 +228,11 @@ public enum FountainNodeMapper {
             let line = lines[i]
             switch line.element {
             case .dialogue:
-                let content = stripInlineNotes(line)
-                if content.isEmpty {
-                    dialogueBuffer.append(nil)   // held blank: pause, don't end
-                } else {
-                    dialogueBuffer.append(content)
+                // No gap straight after the name. One beside a parenthetical is
+                // inside the speech, and stays with the lines it is next to.
+                if let printed = PrintedLine(line),
+                   printed != .gap || block.count > 1 || !dialogueBuffer.isEmpty {
+                    dialogueBuffer.append(printed)
                 }
             case .parenthetical:
                 flushDialogue()
@@ -227,7 +242,7 @@ public enum FountainNodeMapper {
             }
             i += 1
         }
-        flushDialogue()
+        flushDialogue(atEnd: true)
         return (block, i)
     }
 

@@ -57,6 +57,10 @@ Shipped highlights (full detail in the ledger):
   dialogue publishes as true side-by-side columns as a result.
 - Fountain scene numbers (`#4A#`), dot-less scene-heading stems
   (`INT ROOM - DAY`), and the two-space held blank line in dialogue.
+- A published script keeps the lines and the gaps typed inside a speech and
+  inside action (added 2026-12-22, Denver's decision, for existing scripts
+  too): Fountain "takes every carriage return as intent". Until then
+  `FountainNodeMapper` joined them with a space.
 - Publish lists (flat/tight), a fence verbatim guard, and backslash hard
   breaks.
 - Editor scene-break styling parity with publish's `---`/`***`/`###` rule.

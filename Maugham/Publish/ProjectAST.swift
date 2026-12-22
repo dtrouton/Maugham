@@ -130,7 +130,10 @@ public struct ProjectAST: Equatable, Sendable {
         /// around the link as well as their own, and never hold a link, a
         /// footnote mark or a cross-reference: no format nests links.
         case link([Inline], address: WebAddress)
-        case lineBreak                        // explicit "  \n" hard break
+        /// Prose: an explicit `"  \n"` or `"\\\n"` hard break. Fountain: the
+        /// break between two lines of a speech or of action, so that a held
+        /// blank's empty line is two with nothing between (`lines(of:)`).
+        case lineBreak
         // Report markers (prose only; Fountain never produces them).
         case footnoteRef(label: String)       // `[^label]` → `Section.footnotes[label]`
         case citation([CitationItem])         // `[@key, locator; @key]`
@@ -149,6 +152,12 @@ public struct ProjectAST: Equatable, Sendable {
         case pageBreak                         // `===`
         case titlePage([TitleField])          // Fountain title-page block
         indirect case dualDialogue(left: [FountainNode], right: [FountainNode])
+    }
+
+    /// A speech's or an action block's lines: what stands between its breaks,
+    /// with an empty one for each gap the writer typed.
+    static func lines(of inlines: [Inline]) -> [[Inline]] {
+        inlines.split(separator: .lineBreak, omittingEmptySubsequences: false).map(Array.init)
     }
 
     /// One key/value pair from a Fountain title-page block. Keys are

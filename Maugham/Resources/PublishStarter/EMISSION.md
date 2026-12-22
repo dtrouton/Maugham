@@ -356,6 +356,36 @@ emits:
 \end{screenplay}
 ```
 
+### Lines and held blanks (`\mbox{}` is a gap the writer typed; a speech over 36 lines comes as several `\dialogue`)
+
+```
+ALICE
+One line.
+The next.
+  
+After a gap.
+
+She waits.
+She goes.
+```
+
+emits:
+
+```latex
+\providecommand{\st}[1]{#1}
+\providecommand{\hypertarget}[2]{#2}
+\providecommand{\MaughamCrossLink}[2]{\ifdefined\hyperlink\hyperlink{#1}{#2}\else#2\fi}
+\begin{screenplay}{Example}
+\providecommand{\lyricline}[1]{\textit{#1}\par}
+\providecommand{\centeredline}[1]{\begin{center}#1\end{center}}
+\providecommand{\scenenumber}[1]{\hfill #1}
+\providecommand{\screenplaytitleblock}[1]{\begin{center}\vspace*{1.5in}#1\end{center}\clearpage}
+\character{ALICE}
+\dialogue{One line.\newline The next.\newline \mbox{}\newline After a gap.}
+\action{She waits.\newline She goes.}
+\end{screenplay}
+```
+
 ### Lyric
 
 ```

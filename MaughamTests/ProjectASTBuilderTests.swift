@@ -272,8 +272,8 @@ final class ProjectASTBuilderTests: XCTestCase {
         XCTAssertFalse(hasTitlePage)
     }
 
-    func testFountainDialogue_multipleLinesCoalesceIntoOneNode() throws {
-        // A hard-wrapped speech must render as ONE dialogue block, not one
+    func testFountainDialogue_multipleLinesAreOneNodeWithTheirBreaks() throws {
+        // A speech of several lines must render as ONE dialogue block, not one
         // \dialogue{} (one minipage) per source line.
         let text = """
         AARON
@@ -286,7 +286,8 @@ final class ProjectASTBuilderTests: XCTestCase {
         let ast = try ProjectASTBuilder.build(from: src)
         XCTAssertEqual(ast.sections[0].nodes, [
             .fountain(.character("AARON")),
-            .fountain(.dialogue([.text("First line of the speech second line of the same speech.")])),
+            .fountain(.dialogue([.text("First line of the speech"), .lineBreak,
+                                  .text("second line of the same speech.")])),
         ])
     }
 
@@ -309,7 +310,7 @@ final class ProjectASTBuilderTests: XCTestCase {
         ])
     }
 
-    func testFountainAction_multipleLinesCoalesceIntoOneParagraph() throws {
+    func testFountainAction_multipleLinesAreOneParagraphWithTheirBreaks() throws {
         let text = """
         Aaron crosses the room
         and opens the window.
@@ -322,7 +323,7 @@ final class ProjectASTBuilderTests: XCTestCase {
         ])
         let ast = try ProjectASTBuilder.build(from: src)
         XCTAssertEqual(ast.sections[0].nodes, [
-            .fountain(.action([.text("Aaron crosses the room and opens the window.")])),
+            .fountain(.action([.text("Aaron crosses the room"), .lineBreak, .text("and opens the window.")])),
             .fountain(.character("BETH")),
             .fountain(.dialogue([.text("Hello.")])),
         ])

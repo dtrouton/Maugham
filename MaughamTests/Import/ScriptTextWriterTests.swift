@@ -84,7 +84,7 @@ final class ScriptTextWriterTests: XCTestCase {
         let nodes = FountainNodeMapper.map(FountainTokenizer().parse(written.text))
         XCTAssertEqual(nodes, [.action([
             .text("She reads "), .emphasis([.text("the note")]), .text(" and "), .strong([.text("shouts.")]), .text(" "),
-            .underline([.text("Closed")]), .text(" "), .underline([.strong([.text("for")])]), .text(" "),
+            .underline([.text("Closed")]), .text(" "), .underline([.strong([.text("for")])]), .lineBreak,
             .underline([.strong([.text("good")])]),
         ])])
     }
