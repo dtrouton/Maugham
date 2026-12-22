@@ -280,7 +280,7 @@ final class ScriptTextWriterTests: XCTestCase {
                 case .strong(let inner): add(inner, look.union(.bold))
                 case .underline(let inner): add(inner, look.union(.underline))
                 case .lineBreak: break
-                case .strikethrough, .code, .wikiLink, .footnoteRef, .citation, .crossRef: XCTFail("\(node)")
+                case .strikethrough, .code, .wikiLink, .link, .footnoteRef, .citation, .crossRef: XCTFail("\(node)")
                 }
             }
         }
