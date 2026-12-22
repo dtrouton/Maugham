@@ -1,4 +1,7 @@
 import Foundation
+import os
+
+private let toolErrorLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "", category: "MCPToolsCall")
 
 /// MCP `tools/call` handler. Unwraps `{name, arguments}` and dispatches to
 /// the underlying tool handler via the router, then wraps the result.
@@ -166,9 +169,12 @@ public enum MCPToolsCallHandler {
                     + "which case the Mac the book was started on has to add it "
                     + "(People & Devices).")
         default:
+            // An error with a sentence says it (a refused preview or republish
+            // reaches the writer through here); the raw value goes in the log.
+            toolErrorLog.error("tool failed: \(String(describing: error), privacy: .public)")
             return .init(
                 error: "internal_error",
-                message: "\(error)")
+                message: (error as? LocalizedError)?.errorDescription ?? "\(error)")
         }
     }
 }

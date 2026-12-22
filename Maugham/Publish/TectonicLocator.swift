@@ -2,9 +2,20 @@ import Foundation
 
 public enum TectonicLocator {
 
-    public enum Error: Swift.Error {
+    public enum Error: Swift.Error, LocalizedError {
         case notFound
         case notExecutable
+
+        public var errorDescription: String? {
+            switch self {
+            case .notFound:
+                return "Maugham can't make a PDF because its PDF engine is missing. "
+                    + "Reinstall Maugham, then try again."
+            case .notExecutable:
+                return "Maugham can't make a PDF because this Mac can't run its PDF engine. "
+                    + "Reinstall Maugham, then try again."
+            }
+        }
     }
 
     /// Locates `tectonic` inside the running app bundle's Resources/bin.

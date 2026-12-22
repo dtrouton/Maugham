@@ -2,8 +2,16 @@ import Foundation
 
 public enum EPUBZipPackager {
 
-    public enum Error: Swift.Error {
+    public enum Error: Swift.Error, LocalizedError {
         case zipFailed(exitCode: Int32, stderr: String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .zipFailed:
+                return "Maugham couldn't put the EPUB together. "
+                    + "Check that this Mac has free space, then try again."
+            }
+        }
     }
 
     /// Writes the EPUB to `output`. Uses `/usr/bin/zip` to build the archive

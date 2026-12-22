@@ -149,7 +149,7 @@ final class CompileRunner {
                 // — an unreadable config directory, a snapshot that could not
                 // be written. The desk says so rather than staying blank.
                 settled = CompileRunState(
-                    phase: .failed(error.localizedDescription), isRunning: false)
+                    phase: .failed(error.refusalSentence), isRunning: false)
             }
             self?.finish(with: settled)
         }

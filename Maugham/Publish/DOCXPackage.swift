@@ -47,11 +47,19 @@ enum DOCXPackage {
         }
     }
 
-    enum PackageError: Error, Equatable {
+    enum PackageError: Error, LocalizedError, Equatable {
         /// The emitter named an image the compiler never rasterised (R-S3):
         /// a programming error, refused rather than shipped as a relationship
         /// to bytes Word can't show.
         case unrasterised(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .unrasterised:
+                return "Maugham couldn't turn one of your pictures into a kind Word can show. "
+                    + "Save your pictures as PNG or JPEG, then try again."
+            }
+        }
     }
 
     // MARK: namespaces and types

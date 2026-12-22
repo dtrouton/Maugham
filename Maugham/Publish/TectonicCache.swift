@@ -3,8 +3,16 @@ import MaughamCore
 
 public enum TectonicCache {
 
-    public enum Error: Swift.Error {
+    public enum Error: Swift.Error, LocalizedError {
         case noCachesDirectory
+
+        public var errorDescription: String? {
+            switch self {
+            case .noCachesDirectory:
+                return "Maugham can't make a PDF because it has nowhere on this Mac to keep "
+                    + "its PDF engine's working files. Restart your Mac, then try again."
+            }
+        }
     }
 
     public static func cacheURL() throws -> URL {
