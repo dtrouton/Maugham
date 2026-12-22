@@ -824,22 +824,24 @@ struct Walk {
     }
 
     /// `MarkdownWriter` goes through a paragraph, or the whole of a list, again
-    /// for each comment and each change in it: here, one unit for 16 bytes.
+    /// for each comment and each change in it: here, one unit for 16 characters.
+    /// Changes past what it places it only counts.
     private func spendOnMarks() {
-        var bytes = 0
-        var marks: Set<String> = []
+        let written = MarkdownWriter.Options()
+        var characters = 0
+        var comments: Set<String> = [], changes: Set<String> = []
         func settle() {
-            package.budget.spend(bytes / 16 * marks.count)
-            (bytes, marks) = (0, [])
+            let isPlaced = characters * changes.count <= written.changeCharacters
+            package.budget.spend(characters / 16 * (comments.count + (isPlaced ? changes.count : 0)))
+            (characters, comments, changes) = (0, [], [])
         }
         func count(_ runs: [ImportedRun]) {
             for run in runs {
                 switch run.revision {
-                case .inserted(let id), .deleted(let id): marks.insert(id)
+                case .inserted(let id), .deleted(let id): changes.insert(id)
                 case nil: break
                 }
-                // `c1` is a change and `1` a comment.
-                if !run.comments.isEmpty { marks.formUnion(run.comments) }
+                if !run.comments.isEmpty { comments.formUnion(run.comments) }
             }
         }
         for paragraph in document.paragraphs {
@@ -847,15 +849,15 @@ struct Walk {
             if case .listItem = paragraph.role { isItem = true }
             if !isItem { settle() }
             if case .table(let rows) = paragraph.role {
-                bytes += min(MarkdownWriter.size(ofTable: rows), MarkdownWriter.Options().tableCharacters)
+                characters += min(MarkdownWriter.size(ofTable: rows), written.tableCharacters)
             }
-            bytes += paragraph.runs.reduce(0) { $0 + $1.text.utf8.count }
+            characters += paragraph.runs.reduce(0) { $0 + $1.text.utf16.count + 1 }
             count(paragraph.allRuns)
             if !isItem { settle() }
         }
         settle()
         for note in document.footnotes.values {
-            bytes += note.reduce(0) { $0 + $1.text.utf8.count }
+            characters += note.reduce(0) { $0 + $1.text.utf16.count + 1 }
             count(note)
             settle()
         }

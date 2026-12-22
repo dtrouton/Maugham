@@ -871,6 +871,9 @@ final class WordReaderTests: XCTestCase {
             XCTAssertNil(try refusal(fixture) { $0.units = 40_000 })
             XCTAssertEqual(try refusal(fixture) { $0.units = 10_000 }, .tooLarge)
         }
+        // More than the writer places it only counts, which costs nothing.
+        let past = W(W.p(String(repeating: W.r("wave ") + W.ins(W.r("new ")), count: 1_000)))
+        XCTAssertNil(try refusal(past) { $0.units = 60_000 })
         let apart = W(String(repeating: W.p(changed), count: 40))
         XCTAssertNil(try refusal(apart) { $0.units = 10_000 })
     }

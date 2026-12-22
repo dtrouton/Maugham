@@ -16,6 +16,13 @@ enum MarkdownWriter {
         /// What all the tables of one text may come to, by `size(ofTable:)`. One
         /// that would go past it is written as paragraphs.
         var tableCharacters = 8_000_000
+        /// What placing the changes of one paragraph, list or table may take, in
+        /// characters gone through: all of its own for each change in it, and
+        /// more for one whose words are there many times over. Past it the
+        /// original is written and the changes are told. Measured 2026-12-22,
+        /// release build: this much takes about a second. Sixty changes reach
+        /// it in a paragraph of 100,000 characters.
+        var changeCharacters = 6_000_000
     }
 
     /// About how long a table is once written, where each cell is as wide as
@@ -165,14 +172,28 @@ enum MarkdownWriter {
                 case nil: return nil
                 }
             })
+            guard !changes.isEmpty else { return }
+            let length = max(blocks.reduce(0) { $0 + $1.text.utf16.count }, runs.reduce(0) { $0 + $1.text.utf16.count + 1 })
+            var effects = ChangeEffects(old: blocks.map(\.text), work: options.changeCharacters - length * changes.count)
+            var placed: [WrittenChange] = []
             for change in changes {
                 var ignored = ImportLosses()
-                let accepted = make([change], &ignored)
-                out.changes += ChangeEffects.between(blocks.map(\.text), accepted.map(\.text)).map {
+                guard length * changes.count <= options.changeCharacters,
+                      let found = effects.to(make([change], &ignored).map(\.text)) else {
+                    // What was inserted is written nowhere; what was deleted still is.
+                    var inserted: [String: String] = [:]
+                    for run in runs { if case .inserted(let id) = run.revision { inserted[id, default: ""] += run.text } }
+                    out.losses.add(.changes, count: changes.count, words: inserted.values.reduce(0) {
+                        $0 + $1.split(whereSeparator: \.isWhitespace).count
+                    })
+                    return
+                }
+                placed += found.map {
                     WrittenChange(change: change, paragraph: base + $0.paragraph < 0 ? nil : base + $0.paragraph,
                                   effect: $0.effect)
                 }
             }
+            out.changes += placed
         }
 
         private static func unique(_ ids: [String]) -> [String] {
@@ -408,31 +429,53 @@ struct WrittenChange: Sendable, Equatable {
 }
 
 /// What takes one list of written paragraphs to another.
-private enum ChangeEffects {
+private struct ChangeEffects {
+    let old: [String]
+    /// In characters gone through. Nothing more is worked out once it is spent.
+    private var left: Int
+    private var originals: [Int: Original] = [:]
+
+    init(old: [String], work: Int) {
+        self.old = old
+        left = work
+    }
+
+    private mutating func spend(_ characters: Int) -> Bool {
+        left -= characters
+        return left >= 0
+    }
 
     /// Each effect and the paragraph it is on, counted in `old` (-1 before it).
-    static func between(_ old: [String], _ new: [String]) -> [(paragraph: Int, effect: WrittenChange.Effect)] {
+    /// Nil when finding them would take more than the work there is left.
+    mutating func to(_ new: [String]) -> [(paragraph: Int, effect: WrittenChange.Effect)]? {
         let shared = min(old.count, new.count)
         var head = 0
         while head < shared, old[head] == new[head] { head += 1 }
         var tail = 0
         while tail < shared - head, old[old.count - 1 - tail] == new[new.count - 1 - tail] { tail += 1 }
-        let before = old[head..<(old.count - tail)], after = new[head..<(new.count - tail)]
+        let before = head..<(old.count - tail), after = new[head..<(new.count - tail)]
         if before.isEmpty {
             return after.isEmpty ? [] : [(head - 1, .addAfter(after.joined(separator: "\n\n")))]
         }
         if after.count == before.count {
-            return zip(before.indices, zip(before, after)).filter { $0.1.0 != $0.1.1 }.map { ($0.0, replacing($0.1.0, by: $0.1.1)) }
+            var out: [(Int, WrittenChange.Effect)] = []
+            for n in before where old[n] != new[n] {
+                guard let effect = replacing(n, by: new[n]) else { return nil }
+                out.append((n, effect))
+            }
+            return out
         }
-        if after.isEmpty { return before.indices.map { ($0, .removeParagraph) } }
-        return [(head, replacing(before[head], by: after.joined(separator: "\n\n")))]
-            + before.indices.dropFirst().map { ($0, .removeParagraph) }
+        if after.isEmpty { return before.map { ($0, .removeParagraph) } }
+        guard let first = replacing(head, by: after.joined(separator: "\n\n")) else { return nil }
+        return [(head, first)] + before.dropFirst().map { ($0, .removeParagraph) }
     }
 
     /// The smallest replacement of whole words, or more where they could not be
     /// found again, that the app's own splice turns into `new`.
-    private static func replacing(_ old: String, by new: String) -> WrittenChange.Effect {
-        let a = Array(old), b = Array(new)
+    private mutating func replacing(_ n: Int, by new: String) -> WrittenChange.Effect? {
+        let original = originals[n] ?? Original(old[n])
+        originals[n] = original
+        let a = original.characters, b = Array(new)
         var lo = 0
         while lo < min(a.count, b.count), a[lo] == b[lo] { lo += 1 }
         var fromEnd = 0
@@ -443,18 +486,31 @@ private enum ChangeEffects {
             while hi < a.count, !a[hi].isWhitespace, !a[hi - 1].isWhitespace { hi += 1 }
         }
 
-        while !(lo == 0 && hi == a.count) {
-            let words = a[lo..<hi]
+        /// Gives nil when there is no work left, and false when the splice would do otherwise.
+        func isSpliced(_ range: Range<Int>, _ with: String, _ places: Int) -> Bool? {
+            if places == 1, original.isPlain, !original.mayBeTakenForAll(with, in: range) { return true }
+            guard spend(a.count + 200 * places) else { return nil }
+            let anchor = SpanAnchorResolver.capture(in: original.text, range: range)
+            return SuggestionSplice.attempt(suggestion: with, span: anchor, to: original.text) == .applied(new)
+        }
+        // Words that are everywhere take more in until they are not. Where that
+        // never comes the first are tried, and then the whole paragraph.
+        var common: (range: Range<Int>, with: String, places: Int)?
+        var tries = 0
+        while tries < 24, !(lo == 0 && hi == a.count) {
+            tries += 1
             // A quote is matched without the spaces at its ends.
-            if let first = words.first, let last = words.last, !first.isWhitespace, !last.isWhitespace {
+            if lo < hi, !a[lo].isWhitespace, !a[hi - 1].isWhitespace, let places = original.places(of: lo..<hi) {
                 let with = String(b[lo..<(b.count - (a.count - hi))])
-                let anchor = SpanAnchorResolver.capture(in: old, range: lo..<hi)
-                if SuggestionSplice.attempt(suggestion: with, span: anchor, to: old) == .applied(new) {
-                    return .replace(range: lo..<hi, with: with, isWhole: false)
+                if places > 50 {
+                    common = common ?? (lo..<hi, with, places)
+                } else {
+                    guard let fits = isSpliced(lo..<hi, with, places) else { return nil }
+                    if fits { return .replace(range: lo..<hi, with: with, isWhole: false) }
                 }
             }
             // One word more: to the left first, unless only the right end is a space.
-            if lo > 0, words.last.map({ !$0.isWhitespace }) ?? true {
+            if lo > 0, lo == hi || !a[hi - 1].isWhitespace {
                 while lo > 0, a[lo - 1].isWhitespace { lo -= 1 }
                 while lo > 0, !a[lo - 1].isWhitespace { lo -= 1 }
             } else if hi < a.count {
@@ -465,6 +521,77 @@ private enum ChangeEffects {
                 while lo > 0, !a[lo - 1].isWhitespace { lo -= 1 }
             }
         }
+        if let common {
+            guard let fits = isSpliced(common.range, common.with, common.places) else { return nil }
+            if fits { return .replace(range: common.range, with: common.with, isWhole: false) }
+        }
         return .replace(range: 0..<a.count, with: new, isWhole: true)
+    }
+
+    /// A paragraph gone over once, for all the changes in it. `SuggestionSplice`
+    /// goes over it several times for each: it is asked only where a quote is in
+    /// the paragraph more than once, or it might take the words for all of it.
+    private struct Original {
+        let text: String
+        let characters: [Character]
+        /// Whether what is told from `matched` is what the splice would do.
+        let isPlain: Bool
+        /// The text as quotes are matched, a number for each different character.
+        private let matched: [Int32]
+        /// Where in `matched` each character starts, and the end.
+        private let starts: [Int]
+        private let firstWord: Int, lastWord: Int
+
+        init(_ text: String) {
+            self.text = text
+            characters = Array(text)
+            let (normal, sources) = SpanText.normalizeWithMap(text)
+            isPlain = normal == Array(SpanText.normalize(text)) && !text.unicodeScalars.contains {
+                CharacterSet.whitespacesAndNewlines.contains($0) != $0.properties.isWhitespace
+            }
+            var numbers: [Character: Int32] = [:]
+            matched = normal.map { character in
+                if let known = numbers[character] { return known }
+                numbers[character] = Int32(numbers.count)
+                return Int32(numbers.count - 1)
+            }
+            var starts: [Int] = []
+            var at = 0
+            for n in characters.indices {
+                while at < sources.count, sources[at] < n { at += 1 }
+                starts.append(at)
+            }
+            self.starts = starts + [sources.count]
+            firstWord = characters.firstIndex { !$0.isWhitespace } ?? characters.count
+            lastWord = characters.lastIndex { !$0.isWhitespace } ?? 0
+        }
+
+        /// How often the words of `range` are in the text; nil when so much of it
+        /// is so nearly the same that counting would take too long.
+        func places(of range: Range<Int>) -> Int? {
+            let from = starts[range.lowerBound], count = starts[range.upperBound] - from
+            guard count > 0 else { return nil }
+            return matched.withUnsafeBufferPointer { matched -> Int? in
+                var found = 0, steps = 0
+                for start in 0...(matched.count - count) where matched[start] == matched[from] {
+                    var same = 1
+                    while same < count, matched[start + same] == matched[from + same] { same += 1 }
+                    if start != from { steps += same }
+                    if same == count { found += 1 }
+                    if steps > 4 * matched.count { return nil }
+                }
+                return found
+            }
+        }
+
+        /// Whether `with` is long enough to open or close with all that stands
+        /// before or after `range`, which the splice takes for a new paragraph.
+        func mayBeTakenForAll(_ with: String, in range: Range<Int>) -> Bool {
+            var before = range.lowerBound, after = range.upperBound
+            while before > firstWord, characters[before - 1].isWhitespace { before -= 1 }
+            while after <= lastWord, characters[after].isWhitespace { after += 1 }
+            let sides = [before - firstWord, lastWord + 1 - after].filter { $0 > 0 }
+            return with.count >= sides.min() ?? .max
+        }
     }
 }

@@ -119,7 +119,7 @@ Quotes and dashes are kept exactly as typed. Smart typography is for typing, not
 
 - A comment on manuscript text becomes a note in To resolve, anchored to its words and under the commenter's name. Replies follow in the same note. Resolved comments are left out and counted.
 - A comment on text going to Research is listed at the end of the note with the words it was about.
-- A tracked change not yet accepted becomes a suggestion, with the original text in the manuscript. The writer accepts or rejects it as any other.
+- A tracked change not yet accepted becomes a suggestion, with the original text in the manuscript. The writer accepts or rejects it as any other. A paragraph with so many that placing them would take seconds keeps its original text, and the changes are told.
 
 A note made this way is written by the writer's own Mac, so its author is a **name**, never an identity: it must not read as a person admitted to the book. Plan 1 verifies that a display name with no collaborator id is shown that way before relying on it.
 

@@ -528,6 +528,86 @@ final class ImportMarkdownWriterTests: XCTestCase {
         XCTAssertEqual(short.changes.map(\.effect), [.replace(range: 0..<3, with: "Stop.", isWhole: true)])
     }
 
+    private func isWhole(_ change: WrittenChange) -> Bool {
+        if case .replace(_, _, true) = change.effect { return true } else { return false }
+    }
+
+    /// Dozens of changes are an edited paragraph; it is thousands that are told.
+    func test_aHeavilyEditedParagraphKeepsEverySuggestionAndPastTheLimitTheyAreTold() throws {
+        func runs(_ shows: (Int) -> ImportedRun.Revision?) -> [ImportedRun] {
+            (0..<80).flatMap { n in
+                [run("The \(n)th wave came over the bow and "), run(n % 2 == 0 ? "the boat " : "new\(n) words ", [], shows(n))]
+            }
+        }
+        let edited = runs { $0 % 2 == 0 ? .deleted(change: "\($0)") : .inserted(change: "\($0)") }
+        let document = ImportedDocument(paragraphs: [
+            ImportedParagraph(role: .body, runs: edited), para(.body, run("Then "), run("calm.", [], .deleted(change: "z"))),
+        ])
+        let written = MarkdownWriter.write(document)
+        XCTAssertEqual(written.changes.map(\.change), (0..<80).map(String.init) + ["z"])
+        XCTAssertEqual(written.losses.count(.changes), 0)
+        for change in written.changes.dropLast() {
+            guard case .replace(let range, let with, false) = change.effect else { XCTFail("\(change)"); continue }
+            let accepted = edited.enumerated().filter { n, run in
+                n % 2 == 0 || (String(n / 2) == change.change ? n / 2 % 2 == 1 : n / 2 % 2 == 0)
+            }.map { ImportedRun(text: $1.text) }
+            XCTAssertEqual(
+                SuggestionSplice.attempt(suggestion: with, span: written.anchor(range, in: 0), to: written.paragraphs[0]),
+                .applied(MarkdownWriter.write(ImportedDocument(paragraphs: [ImportedParagraph(role: .body, runs: accepted)])).text))
+        }
+
+        let told = MarkdownWriter.write(document, options: .init(changeCharacters: 200_000))
+        XCTAssertEqual(told.paragraphs, written.paragraphs, "the original")
+        XCTAssertEqual(told.changes.map(\.change), ["z"], "another paragraph's are its own")
+        XCTAssertEqual(told.losses.all, [ImportLoss(kind: .changes, count: 80, words: 80)], "the inserted words are nowhere else")
+    }
+
+    /// Each change writes the whole paragraph again, however easily it is placed.
+    func test_everyChangeCostsTheLengthOfItsParagraph() {
+        let document = ImportedDocument(paragraphs: [ImportedParagraph(role: .body, runs: (100..<140).flatMap { n in
+            [run("kept\(n) "), run("lost\(n) ", [], .deleted(change: "\(n)"))]
+        })])
+        let written = MarkdownWriter.write(document, options: .init(changeCharacters: 100_000))
+        XCTAssertEqual(written.changes.count, 40)
+        let told = MarkdownWriter.write(document, options: .init(changeCharacters: 20_000))
+        XCTAssertEqual(told.changes, [])
+        XCTAssertEqual(told.paragraphs, written.paragraphs)
+        XCTAssertEqual(told.losses.all, [ImportLoss(kind: .changes, count: 40, words: 0)], "every deleted word is still in the text")
+    }
+
+    /// A zero-width space is a space to the splice's trimming and to nothing else.
+    func test_aChangeAfterSpacesOnlyTheSpliceTrimsIsStillWhatItSays() {
+        let opening = "It rained all day. " + String(repeating: "\u{200B}", count: 30) + " "
+        let written = write(para(.body, run(opening), run("Go.", [], .deleted(change: "c")),
+                                 run("It rained all day. No.", [], .inserted(change: "c"))))
+        guard case .replace(let range, let with, let isWhole) = written.changes.first?.effect else { return XCTFail() }
+        XCTAssertEqual(
+            SuggestionSplice.attempt(suggestion: with, span: isWhole ? nil : written.anchor(range, in: 0), to: written.paragraphs[0]),
+            .applied(write(opening + "It rained all day. No.").text))
+    }
+
+    /// Finding words that are there many times over is most of the work.
+    func test_changesAmongWordsThatAreAllTheSameCostMore() {
+        let document = ImportedDocument(paragraphs: [ImportedParagraph(role: .body, runs: (0..<10).flatMap { n in
+            [run(String(repeating: "wave ", count: 30)), run("new ", [], .inserted(change: "\(n)"))]
+        })])
+        let written = MarkdownWriter.write(document)
+        XCTAssertEqual(written.changes.filter { !isWhole($0) }.count, 10)
+        let told = MarkdownWriter.write(document, options: .init(changeCharacters: 200_000))
+        XCTAssertEqual(told.changes, [])
+        XCTAssertEqual(told.losses.all, [ImportLoss(kind: .changes, count: 10, words: 10)])
+    }
+
+    /// Where no few words can be told from the rest the paragraph is replaced,
+    /// and the search for them ends: by the words tried, or the letters compared.
+    func test_aChangeThatCannotBeToldFromTheRestIsTheWholeParagraphs() {
+        let spaced = String(repeating: "a  ", count: 60), close = String(repeating: "a ", count: 100)
+        let first = write(para(.body, run(spaced), run("a ", [], .deleted(change: "c")), run(spaced)))
+        XCTAssertEqual(first.changes.map(isWhole), [true])
+        let second = write(para(.body, run(close), run(close, [], .deleted(change: "c")), run("b")))
+        XCTAssertEqual(second.changes.map(isWhole), [true])
+    }
+
     /// Each change alone, applied to the written text by the app's own splice,
     /// gives what the writer writes for the document with that change accepted.
     func test_anyChangeAcceptedGivesTheChangedText() {
