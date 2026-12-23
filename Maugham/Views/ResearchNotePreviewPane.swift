@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import MaughamCore
 
 /// Renders a research note's Markdown text as a read-only preview pane,
@@ -153,6 +155,25 @@ struct ResearchNotePreviewPane: View {
         return cache
     }()
 
+    /// More pixels a side than the pane ever shows (320 pt tall, twice over).
+    static let maxPixelSize = 2048
+
+    /// A photograph's first frame, at no more than `maxPixelSize`, through the
+    /// one reader that refuses a file claiming a huge picture. A drawing with
+    /// no pixels of its own (PDF, SVG) is AppKit's to read.
+    static func readImage(at url: URL) -> NSImage? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0,
+           let type = CGImageSourceGetType(source), UTType(type as String)?.conforms(to: .pdf) != true {
+            return CanvasThumbnails.decode(url, maxPixelSize: maxPixelSize).map {
+                let pixels = NSBitmapImageRep(cgImage: $0)
+                let image = NSImage(size: pixels.size)
+                image.addRepresentation(pixels)
+                return image
+            }
+        }
+        return NSImage(contentsOf: url)
+    }
+
     private static func cachedImage(at url: URL) -> NSImage? {
         // The file a link leads to; a pipe or a folder is never opened.
         let url = url.resolvingSymlinksInPath()
@@ -161,9 +182,7 @@ struct ResearchNotePreviewPane: View {
         let changed = (facts[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
         let key = "\(url.path)|\(changed)|\(facts[.size] ?? 0)" as NSString
         if let known = images.object(forKey: key) { return known }
-        // A small synced file can claim a huge picture: not drawn, as in the editor.
-        guard !CanvasThumbnails.claimsTooManyPixels(at: url),
-              let image = NSImage(contentsOf: url) else { return nil }
+        guard let image = readImage(at: url) else { return nil }
         images.setObject(image, forKey: key)
         return image
     }

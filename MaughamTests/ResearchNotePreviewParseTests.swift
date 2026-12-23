@@ -213,6 +213,30 @@ final class ResearchNotePreviewParseTests: XCTestCase {
         XCTAssertFalse(try isDrawn(side: 20_000))
     }
 
+    /// Only a file's first picture is read, and at the pane's size: a second
+    /// one inside it can claim what it likes. A PDF is still drawn.
+    func test_aPictureIsReadOnceAtThePanesSize() throws {
+        let project = try makeProject()
+        func picture(_ side: Int) throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            return try XCTUnwrap(context.makeImage())
+        }
+        let two = project.appendingPathComponent("two.tiff")
+        let file = try XCTUnwrap(CGImageDestinationCreateWithURL(two as CFURL, "public.tiff" as CFString, 2, nil))
+        for side in [3000, 40] { CGImageDestinationAddImage(file, try picture(side), nil) }
+        XCTAssertTrue(CGImageDestinationFinalize(file))
+        let read = try XCTUnwrap(ResearchNotePreviewPane.readImage(at: two))
+        XCTAssertEqual(read.representations.map(\.pixelsWide), [ResearchNotePreviewPane.maxPixelSize])
+
+        let pdf = project.appendingPathComponent("plan.pdf")
+        var box = CGRect(x: 0, y: 0, width: 30, height: 20)
+        let page = try XCTUnwrap(CGContext(pdf as CFURL, mediaBox: &box, nil))
+        page.beginPDFPage(nil); page.endPDFPage(); page.closePDF()
+        XCTAssertNotNil(ResearchNotePreviewPane.readImage(at: pdf))
+    }
+
     // MARK: - Shared block parser cutover: new block kinds
 
     private func codeText(_ block: Block) -> String? {
