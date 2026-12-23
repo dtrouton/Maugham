@@ -213,6 +213,22 @@ final class ResearchNotePreviewParseTests: XCTestCase {
         XCTAssertFalse(try isDrawn(side: 20_000))
     }
 
+    func test_aPictureStatingAnImpossibleSizeCostsTheWholeCacheAndNoCrash() {
+        func image(_ side: Int) -> NSImage {
+            let pixels = NSCustomImageRep(size: NSSize(width: 1, height: 1), flipped: false) { _ in true }
+            (pixels.pixelsWide, pixels.pixelsHigh) = (side, side)
+            let image = NSImage(size: pixels.size)
+            image.addRepresentation(pixels)
+            return image
+        }
+        XCTAssertEqual(ResearchNotePreviewPane.cost(of: image(10)), 400)
+        // The largest size a drawing can state: its bytes are past `Int`.
+        let huge = image(Int(Int32.max))
+        XCTAssertEqual(huge.representations.first?.pixelsWide, Int(Int32.max), "premise")
+        XCTAssertEqual(ResearchNotePreviewPane.cost(of: huge), ResearchNotePreviewPane.costLimit)
+        XCTAssertEqual(ResearchNotePreviewPane.cost(of: NSImage()), 1)
+    }
+
     /// Neither a folder nor a pipe is opened, whatever its name: opening a
     /// pipe never finishes.
     func test_aFolderOrAPipeNamedLikeAPictureIsNotOpened() throws {

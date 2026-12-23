@@ -151,7 +151,7 @@ struct ResearchNotePreviewPane: View {
     /// every draw, and a picture is read again only when its file changes.
     private static let images: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.totalCostLimit = 200_000_000
+        cache.totalCostLimit = costLimit
         return cache
     }()
 
@@ -174,6 +174,16 @@ struct ResearchNotePreviewPane: View {
         return NSImage(contentsOf: url)
     }
 
+    static let costLimit = 200_000_000
+
+    /// Its bytes in memory, four a pixel, at most the whole cache. In floating
+    /// point: a drawing states its own size, and two Ints from a file can
+    /// multiply to a trap.
+    static func cost(of image: NSImage) -> Int {
+        let bytes = image.representations.map { Double($0.pixelsWide) * Double($0.pixelsHigh) * 4 }.max() ?? 0
+        return Int(min(max(1, bytes), Double(costLimit)))
+    }
+
     private static func cachedImage(at url: URL) -> NSImage? {
         // The file a link leads to; a pipe or a folder is never opened.
         let url = url.resolvingSymlinksInPath()
@@ -183,9 +193,7 @@ struct ResearchNotePreviewPane: View {
         let key = "\(url.path)|\(changed)|\(facts[.size] ?? 0)" as NSString
         if let known = images.object(forKey: key) { return known }
         guard let image = readImage(at: url) else { return nil }
-        // Its bytes in memory, four a pixel; a drawing with no pixels costs one.
-        let bytes = image.representations.map { $0.pixelsWide * $0.pixelsHigh * 4 }.max() ?? 0
-        images.setObject(image, forKey: key, cost: max(1, bytes))
+        images.setObject(image, forKey: key, cost: cost(of: image))
         return image
     }
 
