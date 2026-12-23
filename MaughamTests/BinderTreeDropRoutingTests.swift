@@ -1714,7 +1714,7 @@ final class BinderTreeDropRoutingTests: XCTestCase {
 
         XCTAssertTrue(verbs(store).routeExternalDrop(
             providers: [provider(for: file)], position: .middle,
-            target: .pieceRow(chapter.id)))
+            target: .pieceRow(chapter.id), pasteboard: board([file])))
 
         await settle(store) {
             !store.linkedResearchIds(forDocumentId: chapter.id).isEmpty
@@ -1737,7 +1737,7 @@ final class BinderTreeDropRoutingTests: XCTestCase {
 
         XCTAssertTrue(verbs(store).routeExternalDrop(
             providers: [provider(for: file)], position: .middle,
-            target: .pieceRow(piece.id)))
+            target: .pieceRow(piece.id), pasteboard: board([file])))
 
         await settle(store) { self.research(named: "map", in: store) != nil }
         let imported = try XCTUnwrap(research(named: "map", in: store))
@@ -1876,17 +1876,19 @@ final class BinderTreeDropRoutingTests: XCTestCase {
                        + "moves a note into one. Got \(imported.path ?? "nil")")
     }
 
+    /// A picture: a document on a manuscript row goes to Import. Its own
+    /// pasteboard, never the Mac's, which holds whatever was dragged last.
     func test_aScreenplaysScriptRowBouncesAFileAndImportsNothing() async throws {
         let store = try await screenplay(notes: [])
         let script = try XCTUnwrap(TreeWalk.first(
             in: store.manifest.structure, where: { $0.type == .document }))
-        let file = try makeFile(named: "notes.md", contents: "# Notes")
+        let file = try makeFile(named: "map.png", contents: "a picture")
         let before = store.manifest.research
 
         XCTAssertFalse(
             verbs(store).routeExternalDrop(
                 providers: [provider(for: file)], position: .middle,
-                target: .pieceRow(script.id)),
+                target: .pieceRow(script.id), pasteboard: board([file])),
             "everything in a screenplay's research is already the script's, so "
             + "there is no scope the drop is asking for — and a refusal the "
             + "writer can see beats a file quietly appearing elsewhere")
