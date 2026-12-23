@@ -105,10 +105,6 @@ final class MarkdownBlockParserTests: XCTestCase {
         XCTAssertEqual(MarkdownBlockParser.parse("![x](https://a/b.png)"),
             [.paragraph(lines: ["![x](https://a/b.png)"])])
     }
-    // Pins the public entry point consumers use to detect a solo-image line
-    // that ISN'T at a block boundary (e.g. `ResearchNotePreviewPane` re-scanning
-    // a `.paragraph` block's embedded lines) — same regex `parse` uses above,
-    // exposed directly so there's exactly one copy of the rule.
     /// The lines a note shows as pictures, each with its own range: a line on
     /// its own, one straight under a sentence, an indented one, an empty alt.
     /// Not one in a fence (blank lines and all), a list, a quote or a table,
@@ -151,6 +147,10 @@ final class MarkdownBlockParserTests: XCTestCase {
         XCTAssertEqual(MarkdownBlockParser.soloImageLines(in: "```\n![x](./x.png)"), [], "an open fence")
     }
 
+    // Pins the public entry point consumers use to detect a solo-image line
+    // that ISN'T at a block boundary (e.g. `ResearchNotePreviewPane` re-scanning
+    // a `.paragraph` block's embedded lines) — same regex `parse` uses above,
+    // exposed directly so there's exactly one copy of the rule.
     func test_matchSoloImage_relativeCapturesAltAndPath_remoteIsNil() {
         let match = MarkdownBlockParser.matchSoloImage("![cover](./art/cover.png)")
         XCTAssertEqual(match?.altText, "cover")

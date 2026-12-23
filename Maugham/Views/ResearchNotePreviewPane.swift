@@ -151,7 +151,7 @@ struct ResearchNotePreviewPane: View {
     /// every draw, and a picture is read again only when its file changes.
     private static let images: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 40
+        cache.totalCostLimit = 200_000_000
         return cache
     }()
 
@@ -183,7 +183,9 @@ struct ResearchNotePreviewPane: View {
         let key = "\(url.path)|\(changed)|\(facts[.size] ?? 0)" as NSString
         if let known = images.object(forKey: key) { return known }
         guard let image = readImage(at: url) else { return nil }
-        images.setObject(image, forKey: key)
+        // Its bytes in memory, four a pixel; a drawing with no pixels costs one.
+        let bytes = image.representations.map { $0.pixelsWide * $0.pixelsHigh * 4 }.max() ?? 0
+        images.setObject(image, forKey: key, cost: max(1, bytes))
         return image
     }
 

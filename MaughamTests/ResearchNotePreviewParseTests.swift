@@ -213,6 +213,21 @@ final class ResearchNotePreviewParseTests: XCTestCase {
         XCTAssertFalse(try isDrawn(side: 20_000))
     }
 
+    /// Neither a folder nor a pipe is opened, whatever its name: opening a
+    /// pipe never finishes.
+    func test_aFolderOrAPipeNamedLikeAPictureIsNotOpened() throws {
+        let project = try makeProject()
+        let folder = project.appendingPathComponent("research")
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("folder.png"), withIntermediateDirectories: true)
+        XCTAssertEqual(mkfifo(folder.appendingPathComponent("pipe.png").path, 0o600), 0)
+        for name in ["folder.png", "pipe.png"] {
+            let blocks = ResearchNotePreviewPane.parse(
+                text: "![](./\(name))", notePath: "research/sarah.md", projectURL: project)
+            guard case .paragraph? = blocks.first else { return XCTFail("\(name): \(blocks)") }
+        }
+    }
+
     /// Only a file's first picture is read, and at the pane's size: a second
     /// one inside it can claim what it likes. A PDF is still drawn.
     func test_aPictureIsReadOnceAtThePanesSize() throws {

@@ -251,6 +251,24 @@ final class NotePicturesTests: XCTestCase {
         XCTAssertEqual(room(h, "![One]"), 0)
     }
 
+    /// A picture whose line has no room yet is not drawn over the words below.
+    func test_aPictureWaitingForItsRoomIsNotDrawn() async throws {
+        let h = harness("![One](./a/one.png)\n\nAfter.")
+        await answered(h)
+        let overlay = try XCTUnwrap(h.coordinator.figureThumbnailOverlay)
+        overlay.display()
+        await h.coordinator.figureThumbnailStore?.pendingWork(for: "./a/one.png")?.value
+        overlay.display()
+        XCTAssertEqual(overlay.lastDrawn, [.thumbnail], "premise: read, with its room")
+
+        let storage = try XCTUnwrap(h.textView.textStorage)
+        storage.addAttribute(.paragraphStyle, value: NSParagraphStyle.default,
+                             range: (storage.string as NSString).lineRange(for: NSRange(location: 0, length: 0)))
+        overlay.display()
+        XCTAssertEqual(overlay.lastVisibleFigureCount, 1, "premise: its line is in view")
+        XCTAssertEqual(overlay.lastDrawn, [])
+    }
+
     /// A picture that goes away, or comes, while the note is open is noticed
     /// by the drawing's own re-check, and its room follows.
     func test_theRoomFollowsWhatTheDrawingFinds() async throws {

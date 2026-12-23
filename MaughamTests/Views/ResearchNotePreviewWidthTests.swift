@@ -34,6 +34,9 @@ final class ResearchNotePreviewWidthTests: XCTestCase {
     }
 
     func test_theTextAndItsPreviewFitTheirColumn() async throws {
+        // Where scroll bars always show, the halves crept back inside the
+        // column by the time the window rested, so this could not fail.
+        try XCTSkipIf(NSScroller.preferredScrollerStyle == .legacy, "needs overlay scroll bars")
         let root = TestTemp.root.appendingPathComponent("note-preview-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
