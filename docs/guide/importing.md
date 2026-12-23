@@ -64,6 +64,8 @@ A wide gap in a file may be a scene break. It is shown as a dashed line, and wri
 
 Paragraphs, headings, scene breaks, bold, italics and strikethrough, lists, tables, footnotes, links and pictures. Your quotes and dashes stay as you typed them. Underlining becomes italics. Where something you typed would be taken for formatting, a small mark is added, and you can see it.
 
+In a Research note each picture is drawn small under its own line, `![…](./…)`, as you read and write. ⌘⇧P draws the whole note, for a note in the centre (see [Research](research.md)).
+
 **Not carried:** fonts, colours, sizes and page layout; page headers and footers, text boxes and drawings; comments marked as resolved; hidden text. Each row says what it will lose, with the number of words where words are lost, **before anything is written**. Where a file arrives as several rows, what belongs to none of them is said under the file's name.
 
 ### Comments and tracked changes

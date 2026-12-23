@@ -143,7 +143,7 @@ struct ResearchNoteEditor: View {
                         presentation: .init(
                             theme: userPreferences.theme,
                             typography: effectiveTypography,
-                            mode: WritingModeFactory.mode(for: path),
+                            mode: WritingModeFactory.mode(for: path, notePictures: true),
                             typewriterScroll: userPreferences.typewriterScroll,
                             sentenceFocus: userPreferences.sentenceFocus,
                             paragraphFocus: userPreferences.paragraphFocus,
@@ -179,7 +179,13 @@ struct ResearchNoteEditor: View {
                             // so Paste's image affordance itself goes away in
                             // Review rather than accepting a paste that then
                             // silently drops the ref.
-                            imagePasteHandler: locked ? nil : makeImagePasteHandler()),
+                            imagePasteHandler: locked ? nil : makeImagePasteHandler(),
+                            // The pictures drawn under the note's picture
+                            // lines, found as ⌘⇧P finds them, off the main
+                            // thread. Locked or not: nothing is written.
+                            figureImageResolver: { [projectURL = store.url, path] written in
+                                NotePictures.resolve(written, notePath: path, projectURL: projectURL)
+                            }),
                         isSecondEditorInItsWindow: isSecondEditor)
                 )
                 .id(path)

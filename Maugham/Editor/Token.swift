@@ -77,6 +77,11 @@ public struct Token: Equatable, Sendable {
         /// A trailing `{#kind:name}` label on a heading, a table caption or a
         /// figure line.
         case attributeBlock
+
+        /// A whole line of a RESEARCH NOTE that is a picture (path as
+        /// written). An OVERLAY with no styling, from `ProseMode` only when it
+        /// `drawsNotePictures`: a manuscript's pictures are its figure lines.
+        case notePicture(path: String)
     }
 
     public let range: NSRange

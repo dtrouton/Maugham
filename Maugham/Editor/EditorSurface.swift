@@ -210,7 +210,9 @@ struct EditorSurfaceConfiguration {
         /// Resolves a figure path as written, from the document's own path, for
         /// the thumbnail drawn under each figure line (plan 3a Task 7,
         /// `FigureThumbnailOverlay`). Wired by `EditorHost`, together with a
-        /// mode that reserves the thumbnails' space; nil elsewhere.
+        /// mode that reserves the thumbnails' space, and by
+        /// `ResearchNoteEditor` for a note's pictures (`NotePictures`), with a
+        /// mode that draws those; nil elsewhere.
         var figureImageResolver: FigureThumbnailStore.Resolve? = nil
         /// The cached card under a figure line, by its path as written
         /// (report plan 7a Task 4, `FigureCardCache`): memory only, so the

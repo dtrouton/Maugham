@@ -9,9 +9,14 @@ public enum WritingModeFactory {
     ///   space under each figure line that the manuscript editor draws its
     ///   thumbnail in (`ProseMode.reservesFigureThumbnails`). Only the
     ///   manuscript editor's surface says true; a screenplay ignores it.
-    public static func mode(for path: String, figureThumbnails: Bool = false) -> any WritingMode {
+    /// - Parameter notePictures: whether the piece is a research note, whose
+    ///   picture lines are drawn (`ProseMode.drawsNotePictures`). Only
+    ///   `ResearchNoteEditor` says true.
+    public static func mode(for path: String, figureThumbnails: Bool = false,
+                            notePictures: Bool = false) -> any WritingMode {
         switch DocumentFormat.ofManuscript(path: path) {
-        case .markdown: return ProseMode(reservesFigureThumbnails: figureThumbnails)
+        case .markdown: return ProseMode(reservesFigureThumbnails: figureThumbnails,
+                                           drawsNotePictures: notePictures)
         case .fountain: return ScreenplayMode()
         }
     }

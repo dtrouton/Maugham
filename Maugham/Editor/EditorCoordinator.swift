@@ -264,6 +264,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     var lastTokens: [Token] = [] {
         didSet {
             figureThumbnailMarksCache = nil
+            notePictureMarksCache = nil
             figureCaptionLinesCache = nil
             tokensDescribeAnEarlierText = false
             var tables: [NSRange] = []
@@ -732,8 +733,9 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// Resolves a figure path as written to its image file, from THIS
     /// document's own path (plan 3a Task 7, `FigureImageResolver`). Built by
     /// `EditorHost`, which knows the document's project-relative path and the
-    /// project URL; nil on every other surface, which therefore draws no
-    /// thumbnail. Called off the main thread (it stats the disk).
+    /// project URL, and by `ResearchNoteEditor` for a note's own pictures
+    /// (`NotePictures.resolve`); nil on every other surface, which therefore
+    /// draws no thumbnail. Called off the main thread (it stats the disk).
     var figureImageResolver: FigureThumbnailStore.Resolve?
     /// The thumbnail overlay, installed by `syncFigureThumbnailOverlay` when
     /// this surface shows thumbnails (`FigureThumbnailOverlay.swift`).
@@ -744,6 +746,10 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
     /// The figure lines in `lastTokens`, derived on the first draw after a
     /// retokenize (never per draw, tripwire 4). Cleared by `lastTokens`.
     var figureThumbnailMarksCache: [FigureThumbnailLayout.Mark]?
+    /// A research note's picture lines, the same way, and which of them open
+    /// (`NotePictures.swift`). Nil on every other surface.
+    var notePictureMarksCache: [FigureThumbnailLayout.Mark]?
+    var notePictureAnswers: NotePictureAnswers?
     /// The last `figureTrailingRoom` the text view was sized with.
     var lastFigureTrailingRoom: CGFloat = 0
 
@@ -1385,6 +1391,7 @@ final class EditorCoordinator: NSObject, NSTextViewDelegate {
         deferredRestyleTask?.cancel(); deferredRestyleTask = nil
         tableTidy.cancelPending()
         figureThumbnailStore?.cancelAll()
+        notePictureAnswers?.cancel()
         problemTooltips?.removeAll(from: textView)
         closeCompletion()
         disarmCompletionObservers()

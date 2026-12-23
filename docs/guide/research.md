@@ -16,13 +16,15 @@ A note linked to two chapters shows in both folds. One that no chapter holds is 
 - **New Group** — a folder. Groups nest.
 - **Add Web Link…** — paste a URL.
 - **Drag in from Finder** — images, PDFs, audio, text files. A file dropped here is added as it is; to bring text in as pieces or notes, use [Import](importing.md).
-- **Paste an image** — ⌘V into a note. It is saved as `pasted-…png` beside your notes.
+- **Paste an image** — ⌘V into a note. It is saved in a folder beside the note, and drawn under the line that names it.
 
 "Palette" is the Palette section's own folder, so a top-level group can't take that name; a nested one can.
 
 ### Reading research
 
-**Click a note and it opens beside your text**, in the right column's [Pulled up](right-column.md#pulled-up-3), and you can edit it there. Double-click it, or press **Open in Centre**, to give it the centre. Images, PDFs, audio and links use Maugham's previews. Mark inline images in a note with `![alt](./image.png)`; ⌘⇧P (View ▸ Show Research Preview) shows them drawn.
+**Click a note and it opens beside your text**, in the right column's [Pulled up](right-column.md#pulled-up-3), and you can edit it there. Double-click it, or press **Open in Centre**, to give it the centre. Images, PDFs, audio and links use Maugham's previews.
+
+A picture in a note is a line of its own, `![alt](./image.png)`. Maugham draws the picture small under that line while you write, in the centre and in Pulled up. The line stays as text, and if the picture can't be found or opened you see only the line. ⌘⇧P (View ▸ Show Research Preview) draws the whole note, with its headings and larger pictures, beside the text; it works for a note in the centre.
 
 ⌘⌥R (View ▸ Go to Research) opens the binder's Research section and scrolls to it.
 

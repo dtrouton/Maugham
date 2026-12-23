@@ -365,6 +365,14 @@ public final class CanvasThumbnails {
     /// honestly on garbage.
     nonisolated static let sourcePixelCap = 200_000_000
 
+    /// The cap's one test, also asked by the editor's thumbnails
+    /// (`FigureThumbnailStore`). An overflowing product is over any cap.
+    nonisolated static func claimsTooManyPixels(width: Int, height: Int,
+                                                cap: Int = sourcePixelCap) -> Bool {
+        let (pixels, overflowed) = width.multipliedReportingOverflow(by: height)
+        return overflowed || pixels > cap
+    }
+
     /// One decode, at thumbnail size, through `CGImageSource`.
     ///
     /// **`CGImageSourceCreateThumbnailAtIndex`, not a full-size decode followed
@@ -411,9 +419,9 @@ public final class CanvasThumbnails {
         // number: two Ints out of a header multiply to a trap on overflow, and a
         // crash is a worse answer than a refusal. An overflowing product is over
         // any cap by construction.
-        if let header = header(of: source) {
-            let (pixels, overflowed) = header.width.multipliedReportingOverflow(by: header.height)
-            if overflowed || pixels > sourcePixelCap { return nil }
+        if let header = header(of: source),
+           claimsTooManyPixels(width: header.width, height: header.height, cap: sourcePixelCap) {
+            return nil
         }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
