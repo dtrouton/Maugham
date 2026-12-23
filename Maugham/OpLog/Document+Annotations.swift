@@ -912,6 +912,14 @@ extension Document {
             paragraphs: paragraphs, homes: liveHomes)
     }
 
+    /// How many other accepted suggestions a Revert would take out with its
+    /// own (`SuggestionSplice.othersARevertTakesOut`): its confirm says so.
+    public func othersARevertTakesOut(annotationId: String) -> Int {
+        SuggestionSplice.othersARevertTakesOut(
+            annotationId: annotationId, ops: _opLogMirror, sequence: sequence,
+            paragraphs: paragraphs, homes: liveHomes)
+    }
+
     /// **Which accepted suggestions' Revert would be refused**, and why: each
     /// note's newest applied accept whose target is reshaped
     /// (`SuggestionSplice.revertTarget`). One walk of the log, for a list of

@@ -738,6 +738,55 @@ public enum SuggestionSplice {
         return text == accept.changes.first?.prior ?? ""
     }
 
+    /// **How many other accepted suggestions a Revert takes out with its
+    /// own**: a Revert puts the paragraph back whole, as it was before the
+    /// accept, so every suggestion accepted in it since goes too. Not one an
+    /// earlier Revert has taken out already (its note may still say
+    /// Accepted), nor any where the paragraph reads as before the accept.
+    /// Reverting the newest first takes out one at a time. What both apps'
+    /// question says (`revertTakesOthersSentence`).
+    public static func othersARevertTakesOut(
+        annotationId: String, ops: [Op], sequence: [String], paragraphs: [String: String], homes: ParagraphHomes
+    ) -> Int {
+        let accepts = newestAppliedAccepts(in: ops)
+        guard let accept = accepts[annotationId],
+              case .paragraph(let id, let text) = revertTarget(
+                of: accept, sequence: sequence, paragraphs: paragraphs, homes: homes, ops: ops),
+              text != accept.changes.first?.prior ?? "" else { return 0 }
+        func isHere(_ op: Op) -> Bool { op.changes.contains { homes.home(of: $0.paragraphId) == homes.home(of: id) } }
+        let later = accepts.filter { $0.key != annotationId && $0.value.opId > accept.opId && isHere($0.value) }
+        guard !later.isEmpty else { return 0 }
+        // The Reverts since, each with the accept it took back.
+        var accepted: [String: String] = [:], reverted: [String: String] = [:]
+        var reverts: [(at: String, of: String)] = []
+        for op in ops.sorted(by: { $0.opId < $1.opId }) {
+            guard let note = op.provenance?.sourceAnnotationId else { continue }
+            if op.kind == .claudeAccept, !op.changes.isEmpty { accepted[note] = op.opId }
+            guard op.kind == .claudeAcceptRevert else { continue }
+            reverted[note] = op.opId
+            if let of = accepted[note], isHere(op) { reverts.append((op.opId, of)) }
+        }
+        return later.filter { note, other in
+            (reverted[note] ?? "") < (newestAccept(annotationId: note, in: ops)?.opId ?? other.opId)
+                && !reverts.contains { $0.at > other.opId && $0.of < other.opId }
+        }.count
+    }
+
+    /// `othersARevertTakesOut` over a derived state.
+    public static func othersARevertTakesOut(annotationId: String, ops: [Op], in state: Deriver.DerivedState) -> Int {
+        othersARevertTakesOut(annotationId: annotationId, ops: ops, sequence: state.sequence,
+                              paragraphs: state.paragraphs, homes: state.homes)
+    }
+
+    /// What both apps' Revert question adds where it takes `others` out too.
+    public static func revertTakesOthersSentence(_ others: Int) -> String? {
+        switch others {
+        case ...0: nil
+        case 1: "Another suggestion accepted in this paragraph since goes with it: to take out one change at a time, revert the newest first."
+        default: "\(others) other suggestions accepted in this paragraph since go with it: to take out one change at a time, revert the newest first."
+        }
+    }
+
     /// `acceptedTextDrifted` over a derived state.
     public static func acceptedTextDrifted(annotationId: String, ops: [Op], in state: Deriver.DerivedState) -> Bool {
         acceptedTextDrifted(annotationId: annotationId, ops: ops, sequence: state.sequence,

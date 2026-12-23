@@ -41,7 +41,7 @@ Stet is offered on comments, queries and craft notes too, wherever Archive is.
 
 Accepted suggestions can also be reverted at any time: open **Settled** at the foot of To resolve and press **Revert** on the suggestion. Accepting a *second* suggestion clears ⌘Z's reach back to the first one — that's specific to accept (each accept starts a fresh typing-undo baseline), so Revert is the way to reach an older accepted suggestion once a newer accept has happened. No other undoable action in Maugham has this one-deep limit — see below.
 
-Revert puts back the paragraph as it was before you accepted, even where the suggestion broke it into several paragraphs or emptied it, whatever you have typed elsewhere since. If you have since changed one of the paragraphs the suggestion made, or joined, split or moved them, Maugham leaves your words alone: **Revert** is greyed out and its tooltip says why, or, where only the one paragraph is left to change, it asks first. ⌘Z never asks: if the text has changed since, it leaves it as it is and says so.
+Revert puts back the paragraph as it was before you accepted, even where the suggestion broke it into several paragraphs or emptied it, whatever you have typed elsewhere since. If you have since changed one of the paragraphs the suggestion made, or joined, split or moved them, Maugham leaves your words alone: **Revert** is greyed out and its tooltip says why, or, where only the one paragraph is left to change, it asks first. If you accepted other suggestions in the same paragraph after this one, they go too, though their notes still say **Accepted**; the question says how many. Revert the newest first to take out one change at a time. ⌘Z never asks: if the text has changed since, it leaves it as it is and says so.
 
 If Maugham has already applied a suggestion's change and it is still in the text when you press **Accept**, Maugham marks the suggestion **Accepted** and leaves the text alone: a change it has already applied is not applied again.
 
@@ -152,7 +152,7 @@ Notes can be archived via their context menu (•••) and restored from the T
 The Maugham Companion iPhone app can't run Claude, but it can review and resolve the annotations Claude has already left, and re-open ones you resolved by mistake:
 
 - **Reject or Archive → Reopen** — tap **Reopen** on a resolved note or suggestion in the detail view. It returns to **Open**, exactly as if you had pressed ⌘Z on the Mac.
-- **Accept → Reopen & Revert** — an accepted suggestion has no plain reopen; tapping **Reopen & Revert** restores the pre-accept text *and* reopens it. If the paragraph has changed since the accept (edited on another device, say), the phone asks you to confirm before overwriting the current text. If the paragraphs the suggestion made have been changed, joined or moved, the phone leaves them alone and says so.
+- **Accept → Reopen & Revert** — an accepted suggestion has no plain reopen; tapping **Reopen & Revert** restores the pre-accept text *and* reopens it. If the paragraph has changed since the accept (edited on another device, say), the phone asks you to confirm before overwriting the current text, and says how many other suggestions accepted in the paragraph since go with it. If the paragraphs the suggestion made have been changed, joined or moved, the phone leaves them alone and says so.
 
 Either way, the phone's reopen is written to the same history the Mac reads — open the project on your Mac afterward and the note shows **Open** there too, with the reopen visible as its own entry in History.
 

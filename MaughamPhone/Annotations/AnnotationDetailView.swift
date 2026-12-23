@@ -77,6 +77,9 @@ struct AnnotationDetailView: View {
     /// Drives the drift-confirm sheet before a Reopen-&-Revert (Mac parity:
     /// `AnnotationsPane.revert` gates behind `acceptedTextDrifted`).
     @State private var showRevertDriftConfirm = false
+    /// What it adds where other accepted suggestions go with the Revert,
+    /// asked of the press's read.
+    @State private var revertTakesOthers: String?
 
     /// True once the appear re-derive establishes the annotation is no longer
     /// `.open` on disk (resolved on another device). Hides the action buttons.
@@ -167,6 +170,8 @@ struct AnnotationDetailView: View {
                 Task { await performRevert() }
             }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            if let revertTakesOthers { Text(revertTakesOthers) }
         }
         .alert(
             Self.errorTitle(for: errorVerb),
@@ -558,6 +563,7 @@ struct AnnotationDetailView: View {
         Task {
             adopt(await freshRead())
             if acceptedTextDrifted {
+                revertTakesOthers = AnnotationWriter.revertTakesOthersSentence(annotationId: current.id, in: loaded)
                 showRevertDriftConfirm = true
             } else {
                 await performRevert()

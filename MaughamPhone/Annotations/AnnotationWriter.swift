@@ -618,6 +618,13 @@ struct AnnotationWriter: Sendable {
             annotationId: annotationId, ops: read.ops, in: Deriver.deriveWithSequenceFallback(ops: read.ops))
     }
 
+    /// What that confirm adds where other suggestions accepted in the
+    /// paragraph go with the Revert: Core's sentence, the Mac's too.
+    static func revertTakesOthersSentence(annotationId: String, in read: AnnotationLoading.JudgedOps) -> String? {
+        SuggestionSplice.revertTakesOthersSentence(SuggestionSplice.othersARevertTakesOut(
+            annotationId: annotationId, ops: read.ops, in: Deriver.deriveWithSequenceFallback(ops: read.ops)))
+    }
+
     /// **The phone marks a line only when it carries words, and only in a
     /// book at schema 11** (whole-branch review, T5 M1; told-not-silent plan 4,
     /// Task 3). A line with `changes` goes through `Op.markedStepTwo()` (this

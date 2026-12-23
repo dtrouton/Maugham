@@ -190,9 +190,7 @@ struct ResolveDialogs: ViewModifier {
             }
             Button("Cancel", role: .cancel) { revertConfirm = nil }
         } message: {
-            Text(Self.revertConfirmMessage(leavesTheWords: revertConfirm.map {
-                $0.document.revertLeavesTheWords(annotationId: $0.annotation.id)
-            } ?? false))
+            Text(revertConfirm.map { Self.revertConfirmMessage(for: $0) } ?? "")
         }
         .alert(
             "Not everything in the batch could be done",
@@ -229,12 +227,21 @@ struct ResolveDialogs: ViewModifier {
         }
     }
 
+    static func revertConfirmMessage(for target: ResolveNoteTarget) -> String {
+        revertConfirmMessage(
+            leavesTheWords: target.document.revertLeavesTheWords(annotationId: target.annotation.id),
+            others: target.document.othersARevertTakesOut(annotationId: target.annotation.id))
+    }
+
     /// The Revert confirm's words. Where the writer has already put the old
-    /// text back, a Revert replaces nothing.
-    nonisolated static func revertConfirmMessage(leavesTheWords: Bool) -> String {
-        leavesTheWords
-            ? "The text already reads as it did before the accept, so nothing in it will change. The suggestion will be open again."
-            : "Reverting will replace the current paragraph text with what it was before the accept. Edits made since the accept will be lost."
+    /// text back, a Revert replaces nothing; where other suggestions were
+    /// accepted in the paragraph since, they go too, and it says so.
+    nonisolated static func revertConfirmMessage(leavesTheWords: Bool, others: Int = 0) -> String {
+        if leavesTheWords {
+            return "The text already reads as it did before the accept, so nothing in it will change. The suggestion will be open again."
+        }
+        return ["Reverting will replace the current paragraph text with what it was before the accept. Edits made since the accept will be lost.",
+                SuggestionSplice.revertTakesOthersSentence(others)].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The stale confirm's words: before an Accept on a paragraph changed
