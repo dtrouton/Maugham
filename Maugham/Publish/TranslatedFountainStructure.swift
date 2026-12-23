@@ -20,7 +20,8 @@ import MaughamCore
 /// translated line with that marker. The result is ordinary Fountain: the ONE
 /// tokenizer the editor, the phone and the emitter share classifies it as the
 /// source, `FountainLine.content` strips the marker, and nothing downstream
-/// learns a new rule. The marker is injected here, never asked of a translator
+/// learns a new rule. A mark the source holds as text with a backslash is held
+/// in the translation the same way, dialogue's too, which has no marker. The marker is injected here, never asked of a translator
 /// — pushing a parser detail onto every translator in every language was
 /// considered and rejected.
 ///
@@ -51,34 +52,54 @@ enum TranslatedFountainStructure {
         guard translatedLines.reduce(0, { $0 + $1.range.length }) == ns.length
         else { return translated }
 
-        var pieces: [String] = []
-        var marked: [Int] = []
-        for (i, (src, dst)) in zip(sourceLines, translatedLines).enumerated() {
-            let raw = ns.substring(with: dst.range)
-            guard src.element != dst.element, !dst.isForced,
-                  let marker = forcedMarker(for: src.element)
-            else { pieces.append(raw); continue }
-            pieces.append(inserting(marker, into: raw, of: dst))
-            marked.append(i)
-        }
-        guard !marked.isEmpty else { return translated }
-
-        // Prove every marker took before handing the text on: a `.` in front
-        // of a line that already begins `..` is not a forced heading in
-        // Fountain's grammar (`..` is exempt), it is a stray dot in the
-        // translator's words. A marker the re-parse does not honour comes
-        // back out, and that line is the drift warning's to report.
-        let reparsed = tokenizer.parse(pieces.joined()).lines
-        guard reparsed.count == sourceLines.count else { return translated }
-        var reverted = false
-        for i in marked where reparsed[i].element != sourceLines[i].element {
-            pieces[i] = ns.substring(with: translatedLines[i].range)
-            reverted = true
-        }
-        if reverted, marked.allSatisfy({ pieces[$0] == ns.substring(with: translatedLines[$0].range) }) {
-            return translated
+        // Line by line, each read again after the one before it was set right:
+        // a speech read as action for its cue's sake needs no mark of its own.
+        // A mark stands only where the re-parse honours it: a `.` in front of
+        // a line that already begins `..` forces no heading in Fountain's
+        // grammar (`..` is exempt), it is a stray dot in the translator's
+        // words. Such a line stays as it was typed, for the drift warning to
+        // report.
+        let sourceText = source as NSString
+        var pieces = translatedLines.map { ns.substring(with: $0.range) }
+        var read = translatedLines
+        for (i, src) in sourceLines.enumerated() where read[i].element != src.element {
+            let ways = marked(pieces[i], readAs: read[i], as: src, typed: sourceText.substring(with: src.range))
+            for way in ways {
+                var tried = pieces
+                tried[i] = way
+                let reparsed = tokenizer.parse(tried.joined()).lines
+                guard reparsed.count == sourceLines.count, reparsed[i].element == src.element else { continue }
+                (pieces, read) = (tried, reparsed)
+                break
+            }
         }
         return pieces.joined()
+    }
+
+    /// The ways `raw` may be given `source`'s type, best first. Where the
+    /// source holds a mark as text with a backslash (`\.38 calibre`), so does
+    /// the translation, if it too begins or ends with one; the backslash does
+    /// not print. Then the type's own forced marker, in front of whatever the
+    /// line begins with, unless the translator forced it: a mark the source
+    /// does not hold is theirs.
+    private static func marked(
+        _ raw: String, readAs line: FountainLine, as source: FountainLine, typed: String
+    ) -> [String] {
+        let words = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let holdsStart = FountainTokenizer.holdsItsStart(typed)
+        var ways: [String] = []
+        if holdsStart, FountainTokenizer.holdsItsStart("\\" + words), let at = raw.range(of: words) {
+            ways.append(raw.replacingCharacters(in: at, with: "\\" + words))
+        }
+        // The tokenizer took the source's last backslash out of its words.
+        if typed.last == "\\", source.content.last != "\\", let at = raw.range(of: words) {
+            ways.append(raw.replacingCharacters(in: at, with: words + "\\"))
+        }
+        if holdsStart || !line.isForced, let marker = forcedMarker(for: source.element) {
+            ways.append(inserting(marker, into: raw, of: line))
+        }
+        return ways
     }
 
     /// The translated text with each blank line held where the source's is. A
@@ -112,7 +133,7 @@ enum TranslatedFountainStructure {
     /// Fountain's forced-marker grammar, from the tokenizer's own dispatch
     /// (`FountainTokenizer.classify`). Dialogue and parentheticals have no
     /// marker — they follow a recognised cue — so forcing the cue is what
-    /// carries them. Centered text, sections, synopses and the title page are
+    /// carries them, and a backslash what holds a mark at their start. Centered text, sections, synopses and the title page are
     /// content-marked on both sides already and are not forced here.
     private static func forcedMarker(for element: ScreenplayElement) -> String? {
         switch element {

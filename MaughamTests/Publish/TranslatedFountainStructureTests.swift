@@ -76,6 +76,73 @@ final class TranslatedFountainStructureTests: XCTestCase {
         XCTAssertEqual(contents(preserved), ["EL CAPITÁN", "Preparen a los hombres."])
     }
 
+    // MARK: - marks the source holds as text
+
+    /// Each source line holds a mark as text with a backslash, and its
+    /// translation has the mark without it: the line keeps the source's type
+    /// and prints its mark, in every type a line can be held as.
+    func test_aMarkTheSourceHolds_isHeldInTheTranslation() {
+        for (source, translated, held, content) in [
+            ("GRACE\n\\.38 calibre", "GRACE\n.38 kalibra", "GRACE\n\\.38 kalibra", ".38 kalibra"),
+            ("GRACE\n\\# one", "GRACE\n# jedan", "GRACE\n\\# jedan", "# jedan"),
+            ("GRACE\n\\= one", "GRACE\n= jedan", "GRACE\n\\= jedan", "= jedan"),
+            ("GRACE\n\\===", "GRACE\n====", "GRACE\n\\====", "===="),
+            ("GRACE\n\\!Stop", "GRACE\n!Stani", "GRACE\n\\!Stani", "!Stani"),
+            ("GRACE\n\\~Hum", "GRACE\n~Mrm", "GRACE\n\\~Mrm", "~Mrm"),
+            ("GRACE\n\\@home", "GRACE\n@kod", "GRACE\n\\@kod", "@kod"),
+            ("GRACE\n\\>that<", "GRACE\n>to<", "GRACE\n\\>to<", ">to<"),
+            ("GRACE\n\\[[sic]]", "GRACE\n[[tako]]", "GRACE\n\\[[tako]]", "[[tako]]"),
+            ("GRACE\n\\/* that */", "GRACE\n/* to */", "GRACE\n\\/* to */", "/* to */"),
+            ("\\.38 calibre", "  .38 kalibra", "  \\.38 kalibra", ".38 kalibra"),
+            ("\\[[sic]] he says", "[[tako]] kaže", "\\[[tako]] kaže", "[[tako]] kaže"),
+            ("\\.38 SPECIAL", ".38 SPECIJAL", "\\.38 SPECIJAL", ".38 SPECIJAL"),
+            ("\\~ CUT TO:", "~ REZ TO:", "\\~ REZ TO:", "~ REZ TO:"),
+            (">FADE <\\", ">REZ<", ">REZ<\\", "REZ<"),
+        ] {
+            let type = elements(source).last
+            XCTAssertNotEqual(elements(translated).last, type, "premise: \(source)")
+            let preserved = TranslatedFountainStructure.preserving(source: source, translated: translated)
+            XCTAssertEqual(preserved, held)
+            XCTAssertEqual(elements(preserved), elements(source), source)
+            XCTAssertEqual(contents(preserved).last, content, source)
+        }
+    }
+
+    /// The rest of the speech stays speech, after a line that would have been
+    /// a heading and after a cue that needed its own mark.
+    func test_aHeldLineInASpeech_keepsTheLinesAfterIt() {
+        let preserved = TranslatedFountainStructure.preserving(
+            source: "GRACE\n\\.38 calibre.\n(beat)\nLoaded.", translated: "Grace\n.38 kalibra.\n(pauza)\nNapunjen.")
+        XCTAssertEqual(preserved, "@Grace\n\\.38 kalibra.\n(pauza)\nNapunjen.")
+        XCTAssertEqual(elements(preserved), [.character, .dialogue, .parenthetical, .dialogue])
+        XCTAssertEqual(contents(preserved), ["Grace", ".38 kalibra.", "(pauza)", "Napunjen."])
+    }
+
+    /// A held cue in a language that does not shout its cues: the backslash
+    /// alone makes no cue of it, so it is forced, and its mark still prints.
+    func test_aHeldCueThatIsNotUppercase_isForcedWithItsMark() {
+        let preserved = TranslatedFountainStructure.preserving(
+            source: "\\.38 SPECIAL\nBang.", translated: ".38 specijal\nBum.")
+        XCTAssertEqual(elements(preserved), [.character, .dialogue])
+        XCTAssertEqual(contents(preserved), [".38 specijal", "Bum."])
+    }
+
+    /// Where the source holds nothing, a mark the translator typed is theirs,
+    /// and a translation that holds its own mark is not held twice.
+    func test_onlyALineTheSourceHolds_isHeld() {
+        for (source, translated) in [
+            ("GRACE\nA .38.", "GRACE\n.38 kalibra"),
+            ("GRACE\n\\.38 calibre", "GRACE\n\\.38 kalibra"),
+            ("GRACE\n\\.38 calibre", "GRACE\nKalibar .38"),
+            ("A .38 calibre", ".38 kalibra"),
+            (">CUT\\", ">REZ<"),
+        ] {
+            XCTAssertEqual(TranslatedFountainStructure.preserving(source: source, translated: translated), translated)
+        }
+        XCTAssertEqual(TranslatedFountainStructure.preserving(source: "\\.38 calibre", translated: "Int. bar"),
+                       "!Int. bar", "a backslash before no mark would print")
+    }
+
     // MARK: - what it leaves alone
 
     func test_identityTranslation_isByteIdentical() {
