@@ -461,14 +461,16 @@ final class FigureThumbnailStore {
     /// natural size comes from the header first, so the decode is no larger
     /// than the drawing. `natural` is the picture's own size in points (one
     /// pixel each, the way a browser shows an image; a PDF page's own size).
-    nonisolated static func decode(_ url: URL, columnWidth: CGFloat,
-                                   backingScale: CGFloat) -> Decoded? {
+    /// `sourcePixelCap` is a parameter so a test can hold an honest picture to
+    /// a small one: a forged one can fail to decode for other reasons too.
+    nonisolated static func decode(_ url: URL, columnWidth: CGFloat, backingScale: CGFloat,
+                                   sourcePixelCap: Int = CanvasThumbnails.sourcePixelCap) -> Decoded? {
         if url.pathExtension.lowercased() == "pdf" {
             return decodePDF(url, columnWidth: columnWidth, backingScale: backingScale)
         }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetCount(source) > 0,
-              let natural = orientedPixelSize(source) else { return nil }
+              let natural = orientedPixelSize(source, cap: sourcePixelCap) else { return nil }
         let maxPixelSize = FigureThumbnailLayout.decodePixelSize(
             natural: natural, columnWidth: columnWidth, backingScale: backingScale)
         let options: [CFString: Any] = [
@@ -496,11 +498,17 @@ final class FigureThumbnailStore {
 
     /// The picture's pixel size from its header (no decode), as displayed:
     /// EXIF orientations 5–8 turn it a quarter, so width and height swap.
-    nonisolated private static func orientedPixelSize(_ source: CGImageSource) -> CGSize? {
+    /// Nil too for a header claiming more pixels than `cap`: a small synced
+    /// file can claim a huge picture, and the thumbnailer's memory follows the
+    /// claim (`CanvasThumbnails.sourcePixelCap`). Asked before any decode.
+    nonisolated private static func orientedPixelSize(
+        _ source: CGImageSource, cap: Int = CanvasThumbnails.sourcePixelCap
+    ) -> CGSize? {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
-              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
-              w > 0, h > 0 else { return nil }
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              w > 0, h > 0,
+              !CanvasThumbnails.claimsTooManyPixels(width: w, height: h, cap: cap) else { return nil }
         let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
         return (5...8).contains(orientation) ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
     }

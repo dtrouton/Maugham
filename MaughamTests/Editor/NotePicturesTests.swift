@@ -186,6 +186,37 @@ final class NotePicturesTests: XCTestCase {
         XCTAssertNil(overlay.hitTest(NSPoint(x: 10, y: 10)), "a click goes to the text")
     }
 
+    /// A small file whose header claims a huge picture is never handed to the
+    /// decoder: it has no room and nothing is drawn, like any unreadable one.
+    func test_aPictureClaimingTooManyPixelsIsRefusedFromItsHeader() async throws {
+        let assets = project.appendingPathComponent("research/a")
+        let bomb = assets.appendingPathComponent("bomb.bmp")
+        try NotePictureFixture.bmpClaiming(side: 20_000).write(to: bomb)
+        let large = assets.appendingPathComponent("large.bmp")
+        try NotePictureFixture.bmpClaiming(side: 10_000).write(to: large)
+        XCTAssertTrue(FigureThumbnailStore.opens(large), "the control: the same forgery under the cap")
+        XCTAssertFalse(FigureThumbnailStore.opens(bomb))
+        XCTAssertNil(FigureThumbnailStore.decode(bomb, columnWidth: 400, backingScale: 2))
+
+        // The decode asks it too: an honest picture, against a small cap.
+        let honest = assets.appendingPathComponent("one.png")   // 10 × 40
+        XCTAssertNotNil(FigureThumbnailStore.decode(honest, columnWidth: 400, backingScale: 2, sourcePixelCap: 400))
+        XCTAssertNil(FigureThumbnailStore.decode(honest, columnWidth: 400, backingScale: 2, sourcePixelCap: 399))
+        XCTAssertTrue(CanvasThumbnails.claimsTooManyPixels(width: .max, height: 2), "an overflow is over the cap")
+
+        let h = harness("![Bomb](./a/bomb.bmp)\n\n![One](./a/one.png)\n\nAfter.")
+        await answered(h)
+        XCTAssertEqual(room(h, "![Bomb]"), 0)
+        XCTAssertEqual(room(h, "![One]"), full, "the control")
+        let overlay = try XCTUnwrap(h.coordinator.figureThumbnailOverlay)
+        let store = try XCTUnwrap(h.coordinator.figureThumbnailStore)
+        overlay.display()
+        for path in h.coordinator.linePictureMarks.map(\.path) { await store.pendingWork(for: path)?.value }
+        overlay.display()
+        XCTAssertEqual(overlay.lastVisibleFigureCount, 2, "premise: both lines are in view")
+        XCTAssertEqual(overlay.lastDrawn, [.thumbnail], "the honest one alone")
+    }
+
     /// A path the writer types has no room until its picture is known to open,
     /// so a half-typed one never pushes the text down and back.
     func test_aTypedPictureGetsItsRoomOnceItOpens() async throws {

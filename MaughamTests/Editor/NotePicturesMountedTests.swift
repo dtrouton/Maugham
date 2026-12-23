@@ -270,4 +270,21 @@ enum NotePictureFixture {
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
     }
+
+    /// 126 bytes whose header says `side` × `side`, two colours: a BMP, whose
+    /// claim ImageIO reads as it stands. It gives no size at all for a PNG or
+    /// a GIF forged this way, so one would be refused whatever the cap.
+    static func bmpClaiming(side: Int32) -> Data {
+        var data = Data("BM".utf8)
+        func put<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        put(UInt32(126)); put(UInt32(0)); put(UInt32(62))        // file size, reserved, where the pixels start
+        put(UInt32(40)); put(side); put(side)
+        put(UInt16(1)); put(UInt16(1))                           // planes, bits per pixel
+        for value: UInt32 in [0, 0, 0, 0, 2, 0] { put(value) }   // …, colours used
+        put(UInt32(0)); put(UInt32(0x00FF_FFFF))                 // black, white
+        data.append(Data(count: 64))
+        return data
+    }
 }
