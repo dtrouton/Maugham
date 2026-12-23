@@ -70,8 +70,11 @@ public enum TestWorkspace {
     /// one thing each worker was sure to leave behind.
     public static func reset() throws {
         let fm = FileManager.default
-        if fm.fileExists(atPath: root.path) {
-            try fm.removeItem(at: root)
+        // A project just let go may still be writing or removing its own files,
+        // and `removeItem` throws when a folder it listed has gone (a gate,
+        // 2026-12-23: `.maugham/people/events`). So it is tried again.
+        for attemptsLeft in (0..<5).reversed() where fm.fileExists(atPath: root.path) {
+            do { try fm.removeItem(at: root) } catch where attemptsLeft > 0 {}
         }
     }
 }
