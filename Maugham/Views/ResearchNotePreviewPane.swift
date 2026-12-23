@@ -23,10 +23,12 @@ struct ResearchNotePreviewPane: View {
     let noteText: String        // bound from the editor's text state (read-only here)
 
     var body: some View {
+        // Parsed once per draw, never once per block.
+        let blocks = parsedBlocks()
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(parsedBlocks().indices, id: \.self) { i in
-                    render(block: parsedBlocks()[i])
+                ForEach(blocks.indices, id: \.self) { i in
+                    render(block: blocks[i])
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,7 +142,25 @@ struct ResearchNotePreviewPane: View {
         guard let noteDir,
               let imageURL = try? SafeRelativePath.resolve(trimmedRel, under: noteDir)
         else { return nil }
-        return NSImage(contentsOf: imageURL)
+        return cachedImage(at: imageURL)
+    }
+
+    /// The pictures lately drawn, by file, date and size: the pane parses at
+    /// every draw, and a picture is read again only when its file changes.
+    private static let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 40
+        return cache
+    }()
+
+    private static func cachedImage(at url: URL) -> NSImage? {
+        guard let facts = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        let changed = (facts[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+        let key = "\(url.path)|\(changed)|\(facts[.size] ?? 0)" as NSString
+        if let known = images.object(forKey: key) { return known }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        images.setObject(image, forKey: key)
+        return image
     }
 
     /// `.inlineOnlyPreservingWhitespace` keeps a soft line break inside the

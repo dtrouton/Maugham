@@ -161,6 +161,41 @@ final class ResearchNotePreviewParseTests: XCTestCase {
         }
     }
 
+    // MARK: - Pictures are read once
+
+    private func picture(width: Int) throws -> Data {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 4, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+    }
+
+    /// The pane parses at every draw; a new image each time was a disk read
+    /// per picture per draw. A replaced file is still seen.
+    func test_aPictureIsReadAgainOnlyWhenItsFileChanges() throws {
+        let project = try makeProject()
+        let file = project.appendingPathComponent("research/bell.png")
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try picture(width: 4).write(to: file)
+        func drawn() throws -> NSImage {
+            let blocks = ResearchNotePreviewPane.parse(
+                text: "![](./bell.png)", notePath: "research/sarah.md", projectURL: project)
+            guard case .image(let image)? = blocks.first else {
+                XCTFail("no picture in \(blocks)"); return NSImage()
+            }
+            return image
+        }
+        let first = try drawn()
+        XCTAssertTrue(try drawn() === first, "the same file is the same picture")
+
+        try picture(width: 9).write(to: file)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceReferenceDate: 1)], ofItemAtPath: file.path)
+        XCTAssertEqual(try drawn().representations.first?.pixelsWide, 9, "a replaced file is read again")
+    }
+
     // MARK: - Shared block parser cutover: new block kinds
 
     private func codeText(_ block: Block) -> String? {

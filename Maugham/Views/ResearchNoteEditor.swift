@@ -64,14 +64,25 @@ struct ResearchNoteEditor: View {
             userDefault: userPreferences.typography)
     }
 
+    /// The narrowest the text or its preview may be, side by side; the
+    /// notebook desk's halves are the same.
+    static let halfMinimum: CGFloat = 220
+
     var body: some View {
         HSplitView {
+            // Each half says how narrow it may go and that it takes what is
+            // left. Without that the split view gives a preview that opens more
+            // than the whole column, so the halves lie over each other, or,
+            // where scroll bars always show, creep apart a scroll bar's width
+            // per layout pass (`ResearchNotePreviewWidthTests`).
             editorContent
+                .frame(minWidth: Self.halfMinimum, maxWidth: .infinity, maxHeight: .infinity)
             if previewVisible {
                 ResearchNotePreviewPane(
                     notePath: path,
                     projectURL: store.url,
                     noteText: documentText)
+                    .frame(minWidth: Self.halfMinimum, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: path) { await loadDocument() }
