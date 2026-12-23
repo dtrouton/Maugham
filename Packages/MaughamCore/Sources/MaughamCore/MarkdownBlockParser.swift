@@ -319,12 +319,75 @@ public enum MarkdownBlockParser {
     /// for a same-run image reference — share this one regex instead of
     /// keeping a second copy.
     public static func matchSoloImage(_ trimmed: String) -> (altText: String, path: String)? {
-        guard let regex = try? NSRegularExpression(pattern: #"^!\[(.*?)\]\((\.[/][^)]+)\)$"#) else { return nil }
+        guard trimmed.hasPrefix("![") else { return nil }
         let range = NSRange(trimmed.startIndex..., in: trimmed)
-        guard let match = regex.firstMatch(in: trimmed, range: range),
+        guard let match = soloImageRegex.firstMatch(in: trimmed, range: range),
               let altRange = Range(match.range(at: 1), in: trimmed),
               let pathRange = Range(match.range(at: 2), in: trimmed) else { return nil }
         return (String(trimmed[altRange]), String(trimmed[pathRange]))
+    }
+
+    /// Compiled once: the note editor asks on a keystroke.
+    private static let soloImageRegex = try! NSRegularExpression(
+        pattern: #"^!\[(.*?)\]\((\.[/][^)]+)\)$"#)
+
+    /// One line of a note that is a picture and nothing else.
+    public struct SoloImageLine: Equatable, Sendable {
+        public let altText: String
+        /// As written, `./` included.
+        public let path: String
+        /// The line in UTF-16 units of the text asked about, without its break.
+        public let range: NSRange
+    }
+
+    /// **Every line of `text` a research note shows as a picture**, in order:
+    /// each `.soloImage` block, and each line of a paragraph that
+    /// `matchSoloImage` reads as one (a picture straight under a sentence).
+    /// The lines `ResearchNotePreviewPane` draws, and the ones the note editor
+    /// draws a picture under. A line in a code fence, a list, a quote or a
+    /// table is not one.
+    public static func soloImageLines(in text: String) -> [SoloImageLine] {
+        // Nearly every note, and every keystroke in one: no picture, no parse.
+        let ns = text as NSString
+        guard ns.range(of: "](./", options: .literal).location != NSNotFound else { return [] }
+        var found: [(line: Int, altText: String, path: String)] = []
+        for (block, lines) in parseWithLineRanges(text) {
+            switch block {
+            case .soloImage(let altText, let path, _):
+                found.append((lines.lowerBound, altText, path))
+            case .paragraph(let raw):
+                for (offset, line) in raw.enumerated() {
+                    guard let image = matchSoloImage(line.trimmingCharacters(in: .whitespaces)) else { continue }
+                    found.append((lines.lowerBound + offset, image.altText, image.path))
+                }
+            case .heading, .list, .fence, .table, .blockquote, .thematicBreak:
+                break
+            }
+        }
+        guard !found.isEmpty else { return [] }
+
+        // Line numbers to ranges, in one walk of the text as it was given.
+        var out: [SoloImageLine] = []
+        var number = 0, start = 0
+        for image in found {
+            var end = lineEnd(from: start, in: ns)
+            while number < image.line {
+                start = min(end + 1, ns.length)
+                end = lineEnd(from: start, in: ns)
+                number += 1
+            }
+            if end > start, ns.character(at: end - 1) == 0x0D { end -= 1 }   // CRLF
+            out.append(SoloImageLine(altText: image.altText, path: image.path,
+                                     range: NSRange(location: start, length: end - start)))
+        }
+        return out
+    }
+
+    /// Where the line starting at `start` ends: its `\n`, or the text's end.
+    private static func lineEnd(from start: Int, in text: NSString) -> Int {
+        let found = text.range(of: "\n", options: .literal,
+                               range: NSRange(location: start, length: text.length - start))
+        return found.location == NSNotFound ? text.length : found.location
     }
 
     /// Every `![alt](path)` occurrence anywhere in `text`, in document order —

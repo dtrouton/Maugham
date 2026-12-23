@@ -204,7 +204,11 @@ extension EditorCoordinator {
             figureRoomsWaitForTheSettle = false
             trailingFigureRoomMemo = nil
             takeFigureGridRoom()   // the expanded line's room, as of this paint
+            expectNotePictures()
             applyModeTypography(in: storage, tokens: tokens, restyleWindow: nil)
+            // Asked again: a note's trailing picture was not expected yet when
+            // the tokens landed.
+            if showsNotePictures { holdTrailingFigureRoom(in: textView) }
             applyFocusDim(in: textView)
             // The caret's figure line, in the colour this paint's theme gives.
             refreshFigureSyntaxUnfade(force: true)
@@ -316,6 +320,7 @@ extension EditorCoordinator {
         // paint (report plan 7a Task 5).
         defer {
             refreshProblemMarks()
+            settleNotePictures()
             if figureRoomsWaitForTheSettle { refreshFigureRooms() }
             if figureGrid != nil { layoutFigureGrid() }   // after the settle paint (review I1)
             // Typing on a figure line moved its syntax: show it where it is now.

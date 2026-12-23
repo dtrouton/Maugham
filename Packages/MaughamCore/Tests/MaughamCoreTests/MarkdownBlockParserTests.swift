@@ -109,6 +109,48 @@ final class MarkdownBlockParserTests: XCTestCase {
     // that ISN'T at a block boundary (e.g. `ResearchNotePreviewPane` re-scanning
     // a `.paragraph` block's embedded lines) — same regex `parse` uses above,
     // exposed directly so there's exactly one copy of the rule.
+    /// The lines a note shows as pictures, each with its own range: a line on
+    /// its own, one straight under a sentence, an indented one, an empty alt.
+    /// Not one in a fence (blank lines and all), a list, a quote or a table,
+    /// not one with words beside it, and not a web address.
+    func test_soloImageLines_areTheLinesANoteDrawsAsPictures() {
+        let text = """
+        ![One](./a/one.png)
+
+        Straight under a sentence.
+        ![](./a/two.png)
+          ![Three é](./a/three.png)
+
+        ```
+        ![Fenced](./a/fenced.png)
+
+        ![Fenced again](./a/fenced.png)
+        ```
+
+        - An item
+          ![Listed](./a/listed.png)
+
+        > ![Quoted](./a/quoted.png)
+
+        See ![Beside words](./a/beside.png) here.
+
+        ![Web](https://example.com/x.png)
+
+        ![Last](./a/last.png)
+        """
+        for (name, written) in [("LF", text), ("CRLF", text.replacingOccurrences(of: "\n", with: "\r\n"))] {
+            let lines = MarkdownBlockParser.soloImageLines(in: written)
+            XCTAssertEqual(lines.map(\.path),
+                           ["./a/one.png", "./a/two.png", "./a/three.png", "./a/last.png"], name)
+            XCTAssertEqual(lines.map(\.altText), ["One", "", "Three é", "Last"], name)
+            XCTAssertEqual(lines.map { (written as NSString).substring(with: $0.range) },
+                           ["![One](./a/one.png)", "![](./a/two.png)",
+                            "  ![Three é](./a/three.png)", "![Last](./a/last.png)"], name)
+        }
+        XCTAssertEqual(MarkdownBlockParser.soloImageLines(in: ""), [])
+        XCTAssertEqual(MarkdownBlockParser.soloImageLines(in: "```\n![x](./x.png)"), [], "an open fence")
+    }
+
     func test_matchSoloImage_relativeCapturesAltAndPath_remoteIsNil() {
         let match = MarkdownBlockParser.matchSoloImage("![cover](./art/cover.png)")
         XCTAssertEqual(match?.altText, "cover")

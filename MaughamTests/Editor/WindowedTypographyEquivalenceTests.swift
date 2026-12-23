@@ -638,9 +638,33 @@ final class WindowedTypographyEquivalenceTests: XCTestCase {
 
     // MARK: - Equivalence harness
 
+    // MARK: - A research note's picture lines
+
+    private let noteDoc = "Boats.\n\n![Quay](./a/quay.png)\n\nUnder a sentence.\n![](./a/slip.png)\n\nAfter."
+
+    /// A picture that opens has the thumbnail's room; one that does not, none.
+    private let noteRoom: (String, Int) -> CGFloat = { path, _ in
+        path == "./a/gone.png" ? 0 : FigureThumbnailLayout.reservedHeight
+    }
+
+    func test_note_editingAPictureLine_windowedEqualsWhole() {
+        let storage = NSTextStorage(string: noteDoc)
+        applyWhole(storage, text: noteDoc, mode: .note, figureRoom: noteRoom)
+        let at = (noteDoc as NSString).range(of: "![](./a/slip").location
+        let style = storage.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertGreaterThan(style?.paragraphSpacing ?? 0, FigureThumbnailLayout.reservedHeight,
+                             "premise: the paint gives the line its room")
+        for edit in [Edit(replace: "Quay", with: "Quays"), Edit(replace: "a/quay.png", with: "a/gone.png"),
+                     Edit(replace: "slip.png)", with: "slip.png"), Edit(replace: "sentence.\n", with: "sentence. "),
+                     Edit(replace: "Boats", with: "Boat")] {
+            assertEquivalent(doc: noteDoc, edit: edit, mode: .note, figureRoom: noteRoom)
+        }
+    }
+
     /// `.manuscript` is the manuscript editor's ProseMode, which reserves the
-    /// figure thumbnails' space; `.prose` is every other prose surface's.
-    private enum ModeKind { case screenplay, prose, manuscript }
+    /// figure thumbnails' space; `.note` is a research note's, whose picture
+    /// lines have room; `.prose` is every other prose surface's.
+    private enum ModeKind { case screenplay, prose, manuscript, note }
 
     private struct Edit {
         let replace: String
@@ -714,6 +738,7 @@ final class WindowedTypographyEquivalenceTests: XCTestCase {
         case .screenplay: return ScreenplayMode().tokenize(text)
         case .prose:      return ProseMode().tokenize(text)
         case .manuscript: return ProseMode(reservesFigureThumbnails: true).tokenize(text)
+        case .note:       return ProseMode(drawsNotePictures: true).tokenize(text)
         }
     }
 
@@ -725,8 +750,9 @@ final class WindowedTypographyEquivalenceTests: XCTestCase {
             m.applyTypography(
                 in: storage, theme: theme, typography: .screenplayDefaults,
                 tokens: m.tokenize(text), parsedScript: FountainTokenizer().parse(text))
-        case .prose, .manuscript:
-            let m = ProseMode(reservesFigureThumbnails: mode == .manuscript)
+        case .prose, .manuscript, .note:
+            let m = ProseMode(reservesFigureThumbnails: mode == .manuscript,
+                              drawsNotePictures: mode == .note)
             m.applyTypography(
                 in: storage, theme: theme, typography: .defaults,
                 tokens: m.tokenize(text), wikiLinkResolver: nil, figureRoom: figureRoom)
@@ -748,8 +774,9 @@ final class WindowedTypographyEquivalenceTests: XCTestCase {
                 in: storage, theme: theme, typography: .screenplayDefaults,
                 tokens: tokens, parsedScript: FountainTokenizer().parse(text),
                 restyleWindow: window)
-        case .prose, .manuscript:
-            let m = ProseMode(reservesFigureThumbnails: mode == .manuscript)
+        case .prose, .manuscript, .note:
+            let m = ProseMode(reservesFigureThumbnails: mode == .manuscript,
+                              drawsNotePictures: mode == .note)
             m.applyTypography(
                 in: storage, theme: theme, typography: .defaults,
                 tokens: tokens, wikiLinkResolver: nil, figureRoom: figureRoom,

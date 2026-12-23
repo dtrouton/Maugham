@@ -11,18 +11,28 @@ public struct ProseMode: WritingMode {
     /// `paragraphSpacing` of `FigureThumbnailLayout.reservedHeight`. True only
     /// for the manuscript editor (`EditorHost`, through
     /// `WritingModeFactory.mode(for:figureThumbnails:)`), the one surface that
-    /// draws thumbnails. A research note and a statement share this mode and
-    /// keep the default false: no thumbnail, so no gap.
+    /// draws figures. A research note and a statement share this mode and
+    /// keep the default false: no figure, so no gap.
     public let reservesFigureThumbnails: Bool
+    /// Whether each picture line of a RESEARCH NOTE has room for its picture
+    /// (`NotePictures.swift`). True only for `ResearchNoteEditor`. Nothing a
+    /// figure line does follows from it: no faded syntax, number or card.
+    public let drawsNotePictures: Bool
 
     public init(tokenizer: MarkdownTokenizer = MarkdownTokenizer(),
-                reservesFigureThumbnails: Bool = false) {
+                reservesFigureThumbnails: Bool = false,
+                drawsNotePictures: Bool = false) {
         self.tokenizer = tokenizer
         self.reservesFigureThumbnails = reservesFigureThumbnails
+        self.drawsNotePictures = drawsNotePictures
     }
 
     public func tokenize(_ text: String) -> [Token] {
-        tokenizer.tokenize(text)
+        let tokens = tokenizer.tokenize(text)
+        guard drawsNotePictures else { return tokens }
+        return tokens + MarkdownBlockParser.soloImageLines(in: text).map {
+            Token(range: $0.range, kind: .notePicture(path: $0.path))
+        }
     }
 
     public func smartTypographyTransform(
@@ -114,7 +124,7 @@ public struct ProseMode: WritingMode {
 
         storage.beginEditing()
         storage.setAttributes(bodyAttrs, range: window)
-        if reservesFigureThumbnails {
+        if reservesFigureThumbnails || drawsNotePictures {
             reserveFigureThumbnailSpace(in: storage, tokens: tokens, window: window,
                                         body: bodyAttrs[.paragraphStyle] as? NSParagraphStyle,
                                         figureRoom: figureRoom ?? { _, _ in FigureThumbnailLayout.reservedHeight })
@@ -405,8 +415,9 @@ public struct ProseMode: WritingMode {
             // of whatever font the cell's own tokens set).
             return [:]
 
-        case .tableBlock:
-            // Structure only: how a caret finds its table. No styling.
+        case .tableBlock, .notePicture:
+            // Structure only: how a caret finds its table, and which lines a
+            // note's pictures hang under. No styling.
             return [:]
         }
     }
@@ -441,7 +452,9 @@ public struct ProseMode: WritingMode {
         // One style per distinct room, shared by every line that needs it.
         var styles: [CGFloat: NSParagraphStyle] = [:]
         for token in tokens {
-            guard let path = FigureThumbnailLayout.figurePath(closing: token, in: text)
+            guard let path = drawsNotePictures
+                    ? NotePictures.path(of: token, in: text)
+                    : FigureThumbnailLayout.figurePath(closing: token, in: text)
             else { continue }
             let line = text.lineRange(for: NSRange(location: token.range.location, length: 0))
             guard NSIntersectionRange(line, window).length > 0 else { continue }
@@ -478,16 +491,27 @@ public struct ProseMode: WritingMode {
     /// - Parameter lines: the figure lines (`FigureThumbnailLayout.Mark`s),
     ///   each with the path as written; the whole line, terminator included,
     ///   is restyled.
+    ///
+    /// In a note the room is also taken OFF a line that has it and is no
+    /// longer a picture: a ``` typed far above turns a picture line into code
+    /// without touching it, so the settle's windowed paint never reaches it.
     @discardableResult
     func refreshFigureRooms(
         in storage: NSTextStorage, theme: Theme, typography: TypographySettings,
         lines: [FigureThumbnailLayout.Mark], figureRoom: (String, Int) -> CGFloat
     ) -> [NSRange] {
-        guard reservesFigureThumbnails else { return [] }
+        guard reservesFigureThumbnails || drawsNotePictures else { return [] }
         let body = bodyTypingAttributes(theme: theme, typography: typography)[.paragraphStyle]
             as? NSParagraphStyle
         let text = storage.string as NSString
         var touched: [NSRange] = []
+        if drawsNotePictures, let body {
+            for stale in Self.linesWithRoom(in: storage, body: body, besides: lines) {
+                if touched.isEmpty { storage.beginEditing() }
+                storage.addAttribute(.paragraphStyle, value: body, range: stale)
+                touched.append(stale)
+            }
+        }
         for mark in lines where mark.lineRange.length > 0 && NSMaxRange(mark.lineRange) <= text.length {
             // The line with its terminator, as `reserveFigureThumbnailSpace` styles it.
             let line = text.lineRange(for: NSRange(location: mark.lineRange.location, length: 0))
@@ -501,6 +525,28 @@ public struct ProseMode: WritingMode {
         }
         if !touched.isEmpty { storage.endEditing() }
         return touched
+    }
+
+    /// The stretches that carry a picture's room and are on none of `lines`.
+    private static func linesWithRoom(
+        in storage: NSTextStorage, body: NSParagraphStyle, besides lines: [FigureThumbnailLayout.Mark]
+    ) -> [NSRange] {
+        let pictures = Set(lines.map(\.lineRange.location))
+        let text = storage.string as NSString
+        var out: [NSRange] = []
+        storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) {
+            value, range, _ in
+            guard let style = value as? NSParagraphStyle,
+                  style.paragraphSpacing > body.paragraphSpacing else { return }
+            // Two picture lines in a row share one run, so ask each line.
+            var at = range.location
+            while at < NSMaxRange(range) {
+                let line = text.lineRange(for: NSRange(location: at, length: 0))
+                if !pictures.contains(line.location) { out.append(NSIntersectionRange(line, range)) }
+                at = max(NSMaxRange(line), at + 1)
+            }
+        }
+        return out
     }
 
     /// The tint for citations, cross-references and footnote references: the

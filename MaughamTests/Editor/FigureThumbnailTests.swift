@@ -177,8 +177,8 @@ final class FigureThumbnailTests: XCTestCase {
         XCTAssertEqual(spacing(s, at: "Opening"), body, "a prose line keeps its own spacing")
     }
 
-    /// A research note and a statement share `ProseMode` but show no thumbnail,
-    /// so they reserve no space.
+    /// A statement shares `ProseMode` but shows no thumbnail, so it reserves
+    /// no space (a research note's pictures: `NotePicturesTests`).
     func test_otherProseSurfacesReserveNothing() {
         let s = styled(twoFigures, mode: ProseMode())
         XCTAssertEqual(spacing(s, at: "![Revenue"), spacing(s, at: "Middle"))

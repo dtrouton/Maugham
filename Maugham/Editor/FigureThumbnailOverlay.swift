@@ -15,10 +15,11 @@ import MaughamCore
 // thread with ImageIO thumbnailing (never a full decode), and are cached by
 // (resolved path, modification date) in a small LRU (tripwire 4).
 //
-// Only the manuscript editor shows thumbnails: `EditorHost` is the one host
-// that sets both the resolver and the mode's reserved space. A research note
-// and a statement share `ProseMode` but neither, so they draw nothing and
-// reserve nothing.
+// Only the manuscript editor shows figures: `EditorHost` is the one host that
+// sets both the resolver and the mode's reserved space. A research note's
+// pictures are drawn by the same overlay from their own list of lines and
+// their own room (`NotePictures.swift`). A statement shares `ProseMode` but
+// sets neither, so it draws nothing and reserves nothing.
 
 // MARK: - Layout (pure)
 
@@ -317,6 +318,9 @@ final class FigureThumbnailStore {
     }
 
     var onUpdate: (() -> Void)?
+    /// Told, before `onUpdate`, which path's answer changed and whether it is
+    /// a picture now (a note's lines have room only while theirs is).
+    var onAnswer: ((_ path: String, _ isPicture: Bool) -> Void)?
     /// How many decodes ran (tests: one file under two spellings decodes once).
     private(set) var decodeCount = 0
 
@@ -363,6 +367,7 @@ final class FigureThumbnailStore {
     /// going away: `EditorCoordinator.detach`).
     func cancelAll() {
         onUpdate = nil
+        onAnswer = nil
         work.values.forEach { $0.cancel() }
         work.removeAll()
     }
@@ -409,7 +414,10 @@ final class FigureThumbnailStore {
         trimKnown()
         let changed = previous == nil || previous?.key != key
             || previous?.thumbnail.message != thumbnail.message
-        if changed { onUpdate?() }
+        if changed {
+            onAnswer?(path, thumbnail.message == nil)
+            onUpdate?()
+        }
     }
 
     /// Typing a path makes an entry per prefix; keep the newest few.
@@ -472,6 +480,18 @@ final class FigureThumbnailStore {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
         return Decoded(image: image, natural: natural)
+    }
+
+    /// Whether `decode` would find a picture here: the header alone, never
+    /// the pixels. Off the main thread, like the decode.
+    nonisolated static func opens(_ url: URL) -> Bool {
+        if url.pathExtension.lowercased() == "pdf" {
+            guard let document = CGPDFDocument(url as CFURL) else { return false }
+            return !document.isEncrypted && document.page(at: 1) != nil
+        }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0 else { return false }
+        return orientedPixelSize(source) != nil
     }
 
     /// The picture's pixel size from its header (no decode), as displayed:
@@ -606,7 +626,7 @@ final class FigureThumbnailOverlay: NSView {
     /// Skipped when there is no figure now and none was in view at the last
     /// draw: a figure-free manuscript never repaints its overlay.
     @objc private func repaint(_ note: Notification) {
-        guard lastVisibleFigureCount > 0 || coordinator?.hasFigureLines == true else { return }
+        guard lastVisibleFigureCount > 0 || coordinator?.hasLinePictures == true else { return }
         repaintRequests += 1
         needsDisplay = true
     }
@@ -639,7 +659,8 @@ final class FigureThumbnailOverlay: NSView {
               let storage = textView.textStorage,
               let coordinator,
               let store = coordinator.figureThumbnailStore else { return }
-        let marks = coordinator.figureThumbnailMarks
+        let marks = coordinator.linePictureMarks
+        let inANote = coordinator.showsNotePictures
         guard !marks.isEmpty else { return }
 
         // The thumbnail or card hangs BELOW its line, so a line just above
@@ -715,6 +736,15 @@ final class FigureThumbnailOverlay: NSView {
             }
             guard let thumbnail = store.thumbnail(for: mark.path, columnWidth: columnWidth,
                                                   backingScale: backingScale) else { continue }
+            // A note's picture is drawn only where a paint has left its room
+            // (never over the words below while it waits for the settle), and
+            // one that will not open says nothing: its line stays as text.
+            if inANote {
+                let style = storage.attribute(.paragraphStyle, at: mark.lineRange.location,
+                                              effectiveRange: nil) as? NSParagraphStyle
+                guard thumbnail.message == nil,
+                      (style?.paragraphSpacing ?? 0) >= FigureThumbnailLayout.reservedHeight else { continue }
+            }
             switch thumbnail {
             case .image(let image, let natural):
                 lastDrawn.append(.thumbnail)
@@ -820,11 +850,16 @@ extension EditorCoordinator {
     /// Install the overlay (and its store) when this surface shows thumbnails.
     /// Idempotent; called from `attach`.
     func syncFigureThumbnailOverlay() {
-        guard let textView, showsFigureThumbnails, let resolve = figureImageResolver else { return }
+        guard let textView, showsLinePictures, let resolve = figureImageResolver else { return }
         if figureThumbnailStore == nil {
             let store = FigureThumbnailStore(resolve: resolve)
             // A decode landing repaints the overlay only, never the text.
             store.onUpdate = { [weak self] in self?.figureThumbnailOverlay?.needsDisplay = true }
+            if showsNotePictures {
+                store.onAnswer = { [weak self] path, isPicture in
+                    self?.notePictureAnswers?.heard(path, opens: isPicture)
+                }
+            }
             figureThumbnailStore = store
         }
         // Never left on a text view SwiftUI replaced (`attach(to:)` is the rule).
@@ -863,6 +898,7 @@ extension EditorCoordinator {
     /// line's start, so the same figure on another line keeps its card (R7c-4).
     /// Asked once per figure line a paint covers, never on its own.
     func figureRoom(forLinePath path: String, at lineStart: Int) -> CGFloat {
+        if showsNotePictures { return notePictureAnswers?.room(for: path) ?? 0 }
         if let grid = figureGrid, grid.lineLocation == lineStart { return grid.room }
         return FigureCardMetrics.room(for: figureCardModel?(path), typography: typography)
     }
@@ -885,8 +921,8 @@ extension EditorCoordinator {
     /// so it moves at the same edge as every other figure line — never
     /// mid-burst.
     var figureTrailingRoom: CGFloat {
-        guard showsFigureThumbnails, let textView,
-              let path = FigureThumbnailLayout.trailingFigurePath(textView.string as NSString)
+        guard showsLinePictures, let textView,
+              let path = trailingLinePicturePath(textView.string as NSString)
         else { return 0 }
         // Whether the grid is expanded on this line: asked only while one is.
         var lineStart = 0
@@ -917,7 +953,7 @@ extension EditorCoordinator {
     /// Callers: `setFigureCardVersion` outside a burst, the settle paint
     /// after one. Never on the keystroke.
     func refreshFigureRooms() {
-        guard !isDetached, showsFigureThumbnails, !tokensDescribeAnEarlierText,
+        guard !isDetached, showsLinePictures, !tokensDescribeAnEarlierText,
               let prose = mode as? ProseMode,
               let textView, let storage = textView.textStorage else { return }
         figureRoomsWaitForTheSettle = false
@@ -925,7 +961,7 @@ extension EditorCoordinator {
         takeFigureGridRoom()   // a room parked mid-burst lands with its paragraph
         let touched = prose.refreshFigureRooms(
             in: storage, theme: theme, typography: typography,
-            lines: figureThumbnailMarks, figureRoom: figureRoom(forLinePath:at:))
+            lines: linePictureMarks, figureRoom: figureRoom(forLinePath:at:))
         figureRoomRefreshCount += touched.count
         holdTrailingFigureRoom(in: textView)
         figureThumbnailOverlay?.needsDisplay = true
@@ -936,7 +972,7 @@ extension EditorCoordinator {
     /// Size the text view for the trailing figure's room: a room that shrank
     /// (gone, or a trailing card that lost rows) re-fits first, since the
     /// hold only ever grows the frame; any room is then held.
-    private func holdTrailingFigureRoom(in textView: NSTextView) {
+    func holdTrailingFigureRoom(in textView: NSTextView) {
         let room = figureTrailingRoom
         let shrank = room < lastFigureTrailingRoom
         lastFigureTrailingRoom = room
@@ -957,10 +993,10 @@ extension EditorCoordinator {
     /// comparison on a keystroke that changes nothing. Losing the room shrinks
     /// through `sizeToFit`, as before.
     func figureThumbnailTokensDidChange() {
-        guard showsFigureThumbnails, let textView else { return }
+        guard showsLinePictures, let textView else { return }
         holdTrailingFigureRoom(in: textView)
         if let overlay = figureThumbnailOverlay,
-           overlay.lastVisibleFigureCount > 0 || hasFigureLines {
+           overlay.lastVisibleFigureCount > 0 || hasLinePictures {
             overlay.needsDisplay = true
         }
         // The expanded grid follows its line (report plan 7c Task 6).
