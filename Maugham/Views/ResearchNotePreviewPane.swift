@@ -154,11 +154,16 @@ struct ResearchNotePreviewPane: View {
     }()
 
     private static func cachedImage(at url: URL) -> NSImage? {
-        guard let facts = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        // The file a link leads to; a pipe or a folder is never opened.
+        let url = url.resolvingSymlinksInPath()
+        guard let facts = try? FileManager.default.attributesOfItem(atPath: url.path),
+              facts[.type] as? FileAttributeType == .typeRegular else { return nil }
         let changed = (facts[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
         let key = "\(url.path)|\(changed)|\(facts[.size] ?? 0)" as NSString
         if let known = images.object(forKey: key) { return known }
-        guard let image = NSImage(contentsOf: url) else { return nil }
+        // A small synced file can claim a huge picture: not drawn, as in the editor.
+        guard !CanvasThumbnails.claimsTooManyPixels(at: url),
+              let image = NSImage(contentsOf: url) else { return nil }
         images.setObject(image, forKey: key)
         return image
     }

@@ -196,6 +196,23 @@ final class ResearchNotePreviewParseTests: XCTestCase {
         XCTAssertEqual(try drawn().representations.first?.pixelsWide, 9, "a replaced file is read again")
     }
 
+    /// A few bytes whose header claims too many pixels: the line's text stays.
+    /// The control is the same forgery under the cap.
+    func test_aPictureClaimingTooManyPixelsIsNotDrawn() throws {
+        let project = try makeProject()
+        let file = project.appendingPathComponent("research/huge.bmp")
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        func isDrawn(side: Int32) throws -> Bool {
+            try NotePictureFixture.bmpClaiming(side: side).write(to: file)
+            let blocks = ResearchNotePreviewPane.parse(
+                text: "![](./huge.bmp)", notePath: "research/sarah.md", projectURL: project)
+            return blocks.contains { if case .image = $0 { return true } else { return false } }
+        }
+        XCTAssertTrue(try isDrawn(side: 10_000), "the control")
+        XCTAssertFalse(try isDrawn(side: 20_000))
+    }
+
     // MARK: - Shared block parser cutover: new block kinds
 
     private func codeText(_ block: Block) -> String? {

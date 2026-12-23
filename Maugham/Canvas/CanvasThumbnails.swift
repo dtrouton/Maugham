@@ -373,6 +373,13 @@ public final class CanvasThumbnails {
         return overflowed || pixels > cap
     }
 
+    /// The same, of a file's header; false where ImageIO finds no size there.
+    nonisolated static func claimsTooManyPixels(at url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let header = header(of: source) else { return false }
+        return claimsTooManyPixels(width: header.width, height: header.height)
+    }
+
     /// One decode, at thumbnail size, through `CGImageSource`.
     ///
     /// **`CGImageSourceCreateThumbnailAtIndex`, not a full-size decode followed
