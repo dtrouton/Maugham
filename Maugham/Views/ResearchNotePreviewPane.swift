@@ -184,13 +184,18 @@ struct ResearchNotePreviewPane: View {
         return Int(min(max(1, bytes), Double(costLimit)))
     }
 
-    private static func cachedImage(at url: URL) -> NSImage? {
-        // The file a link leads to; a pipe or a folder is never opened.
-        let url = url.resolvingSymlinksInPath()
+    /// What a picture is remembered under: its path, date and size. Nil for a
+    /// pipe or a folder, which is never opened.
+    static func cacheKey(for url: URL) -> String? {
         guard let facts = try? FileManager.default.attributesOfItem(atPath: url.path),
               facts[.type] as? FileAttributeType == .typeRegular else { return nil }
         let changed = (facts[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
-        let key = "\(url.path)|\(changed)|\(facts[.size] ?? 0)" as NSString
+        return "\(url.path)|\(changed)|\(facts[.size] ?? 0)"
+    }
+
+    private static func cachedImage(at url: URL) -> NSImage? {
+        let url = url.resolvingSymlinksInPath()   // the file a link leads to
+        guard let key = cacheKey(for: url) as NSString? else { return nil }
         if let known = images.object(forKey: key) { return known }
         guard let image = readImage(at: url) else { return nil }
         images.setObject(image, forKey: key, cost: cost(of: image))

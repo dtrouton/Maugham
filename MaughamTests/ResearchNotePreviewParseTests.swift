@@ -187,12 +187,16 @@ final class ResearchNotePreviewParseTests: XCTestCase {
             }
             return image
         }
-        let first = try drawn()
-        XCTAssertTrue(try drawn() === first, "the same file is the same picture")
+        XCTAssertEqual(try drawn().representations.first?.pixelsWide, 4)
+        // By key, never by asking for the same object twice: macOS empties an
+        // `NSCache` when it likes (it did once, in 0.54.1's release run).
+        let first = try XCTUnwrap(ResearchNotePreviewPane.cacheKey(for: file))
+        XCTAssertEqual(ResearchNotePreviewPane.cacheKey(for: file), first, "the same file is the same picture")
 
         try picture(width: 9).write(to: file)
         try FileManager.default.setAttributes(
             [.modificationDate: Date(timeIntervalSinceReferenceDate: 1)], ofItemAtPath: file.path)
+        XCTAssertNotEqual(ResearchNotePreviewPane.cacheKey(for: file), first)
         XCTAssertEqual(try drawn().representations.first?.pixelsWide, 9, "a replaced file is read again")
     }
 
