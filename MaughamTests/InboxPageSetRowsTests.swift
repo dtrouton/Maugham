@@ -170,4 +170,23 @@ final class InboxPageSetRowsTests: XCTestCase {
         XCTAssertTrue(store.rows.isEmpty)
         XCTAssertEqual(Set(store.trashedEntries.map(\.id)), Set(pages.map(\.id)))
     }
+
+    /// **A page trashed before its set was separated comes back as an
+    /// ordinary photograph** (#176 S3), and stays trashed until it does.
+    /// Disable experiment: leave the trashed entries out of `separate` and
+    /// the row restored is `set:B1`, "Pages · 1".
+    func test_aPageTrashedBeforeItsSetWasSeparatedIsRestoredAsASingle() async throws {
+        let (url, store) = try project()
+        let pages = (0..<3).map { page($0, of: 3) } + [page(0, of: 2, batch: "B2")]
+        try await seed(url, pages)
+        await store.refresh()
+        try await store.trashThrowing(ids: [pages[1].id, pages[3].id])
+
+        try await store.separatePages(try pagesRow(store).pageSet)
+
+        XCTAssertEqual(Set(store.trashedEntries.map(\.id)), [pages[1].id, pages[3].id], "still trashed")
+        XCTAssertEqual(store.trashedEntries.first { $0.id == pages[3].id }?.batchId, "B2", "another set's page is its own")
+        try await store.restoreThrowing(id: pages[1].id)
+        XCTAssertEqual(Set(store.rows.map(\.id)), Set(pages.prefix(3).map { "single:\($0.id)" }))
+    }
 }

@@ -704,6 +704,8 @@ final class InboxStore {
 
     /// **Separate Pages**: the set dissolves and each page draws as an
     /// ordinary photograph — the way out when a photograph never arrives.
+    /// The set's pages in the inbox's Trash leave it too, staying there: one
+    /// restored afterwards would draw as a set of one page (#176 S3).
     /// One write of transition rows with the batch fields cleared (each
     /// `writtenAt` past the row it supersedes, so they win the merge), one
     /// seal; nothing leaves the inbox.
@@ -714,11 +716,14 @@ final class InboxStore {
     private func separate(_ set: InboxPageSet.PageSet) async throws {
         var next: [InboxEntry] = []
         for page in set.pages {
-            guard var row = currentEntry(id: page.id) else { throw InboxError.entryNotFound(page.id) }
-            row.batchId = nil
-            row.pageIndex = nil
-            row.pageCount = nil
+            guard let row = currentEntry(id: page.id) else { throw InboxError.entryNotFound(page.id) }
             next.append(row)
+        }
+        next += trashedEntries.filter { $0.batchId == set.batchId }
+        for index in next.indices {
+            next[index].batchId = nil
+            next[index].pageIndex = nil
+            next[index].pageCount = nil
         }
         try await appendThrowing(next)
         await refresh()
