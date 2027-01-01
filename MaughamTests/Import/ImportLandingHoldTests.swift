@@ -88,7 +88,8 @@ final class ImportLandingHoldTests: XCTestCase {
         }
     }
 
-    /// The manifest's save lets everybody else in, and the piece is listed by then.
+    /// Whoever first sees it in the binder finds it held. (The save between the two
+    /// does not wait today, so this cannot tell a hold taken just after it.)
     func test_aPieceIsHeldFromTheMomentItIsListed() async throws {
         for kind in [ProjectType.novel, .collection] {
             try await another(kind)
