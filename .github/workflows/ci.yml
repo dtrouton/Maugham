@@ -54,9 +54,10 @@ jobs:
     # 2026-11-12 (about 8 min of build, then 12,279 tests on two workers) —
     # under the old 30-minute cap by 43 seconds. The cap exists to catch a hung
     # process far below the 6 h GitHub default, not to fail a slow runner, so
-    # it sits at about one and a half times a green run. Revisit it when a
-    # green run passes 30 minutes again.
-    timeout-minutes: 45
+    # it sits at about one and a half times a green run: 44m06s on 2026-12-24,
+    # and stopped at 45 with nothing failing on 2027-01-01. Revisit it when a
+    # green run passes 50 minutes, or once the suite is faster.
+    timeout-minutes: 70
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
