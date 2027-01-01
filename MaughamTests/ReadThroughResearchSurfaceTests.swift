@@ -373,6 +373,9 @@ final class ReadThroughResearchSurfaceTests: XCTestCase {
         // move's losing chapters (closing round A3).
         "Maugham/Views/BinderTreeSections.swift": 11,
         "Maugham/Views/BinderTreeDrops.swift": 2,           // a drag out, its named refusal
+        // Scribe, before each page and at its landing: a read-through that
+        // starts while a notebook is read (#176 S6).
+        "Maugham/Compiler/ScribeEnvironment+Project.swift": 1,
     ]
 
     /// The ways to ask: a gate's `refusal(.target)`, `refusal(researchPath:)`

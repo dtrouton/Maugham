@@ -1311,4 +1311,27 @@ final class ScribeOrchestratorTests: XCTestCase {
             XCTAssertEqual(record(book).page(book.pages[0].id).doubts.map(\.quote), destroyed ? [] : ["words", "of"])
         }
     }
+
+    /// **A read-through that starts while the run goes on stops it, said**
+    /// (#176 S6): the chapter the notebook is research of is put in
+    /// read-through while page 2's read is out. Page 2 lands nothing and is
+    /// not marked; page 3 is never read. Disable experiment: drop the
+    /// read-through ask from `standingRefusal` and both land.
+    func test_aReadThroughStartedMidRunStopsTheRun() async throws {
+        let book = try await openBook()
+        let piece = try await book.store.addLoosePiece(title: "Quay", format: .markdown)
+        try await book.store.linkResearch(researchId: book.notebook.id, toDocumentId: piece.id)
+        defer { book.store.readThroughPieceIds = { [] } }
+
+        let outcome = try await transcribe(book, whilePageIsRead: 1) {
+            book.store.readThroughPieceIds = { [piece.id] }
+        }
+
+        let title = try XCTUnwrap(TreeWalk.find(id: book.notebook.id, in: book.store.manifest.research)?.title)
+        XCTAssertEqual(outcome, .ended(.failed(notebookId: book.notebook.id, failure: .refused(
+            "\u{201C}Quay\u{201D} is in read-through \u{2014} resume writing it to change \u{201C}\(title)\u{201D}."))))
+        XCTAssertEqual(try titles(book), ["Page 1"])
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .unread)
+        XCTAssertFalse(runners.contains { $0.names(book.pages[2].id) })
+    }
 }

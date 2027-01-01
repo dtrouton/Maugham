@@ -119,8 +119,8 @@ enum ScribeIngest {
     /// **Why nothing can be written to `notebookId`'s note now**, in the
     /// writer's words, or nil (review wave F5): asked before each page's
     /// session is spent, and again by `land` before it writes. The notebook
-    /// gone or no longer a notebook, titles that cannot be told apart, the note
-    /// door's refusal (RULING-65), the note's file unreadable.
+    /// gone or no longer a notebook, in read-through, titles that cannot be told
+    /// apart, the note door's refusal (RULING-65), the note's file unreadable.
     @MainActor
     static func refusal(_ notebookId: String, store: ProjectStore,
                         documentStore: DocumentStore) async -> String? {
@@ -136,15 +136,19 @@ enum ScribeIngest {
     }
 
     /// The part of `refusal` the manifest answers, so nothing suspends: also
-    /// asked by `land` after its last suspension. Two pages sharing a title,
-    /// or one that cannot head a section, end the run as they stop one
-    /// starting (`NotebookReading.titleRefusal`).
+    /// asked by `land` after its last suspension. A read-through that starts
+    /// while the run goes on stops it in the tree's own words (#176 S6). Two
+    /// pages sharing a title, or one that cannot head a section, end the run
+    /// as they stop one starting (`NotebookReading.titleRefusal`).
     @MainActor
     static func standingRefusal(_ notebookId: String, store: ProjectStore) -> String? {
         guard let group = TreeWalk.find(id: notebookId, in: store.manifest.research) else {
             return notebookGone
         }
         guard group.isNotebook else { return noLongerANotebook }
+        if let reading = store.readThroughGate().refusal(.research(notebookId)) {
+            return reading.because("\u{201C}\(group.title)\u{201D}")
+        }
         return NotebookReading.titleRefusal(group)
     }
 
