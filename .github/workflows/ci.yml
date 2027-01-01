@@ -218,16 +218,6 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             -resultBundlePath TestResults-Mac.xcresult
 
-      # A test failure after a successful build still leaves usable
-      # compiler entries. A cache failure must never hide the test result.
-      - name: Save Mac test compilations
-        if: always() && steps.mac-compilations.outputs.cache-hit != 'true' && steps.mac-compilations.outputs.cache-primary-key != ''
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
-          key: ${{ steps.mac-compilations.outputs.cache-primary-key }}
-
       - name: Save the tectonic TeX bundle cache
         # `always()` so a red gate still seeds the cache for the next run — see
         # the restore step's note. Non-fatal: a "cache already exists" on an
@@ -248,6 +238,30 @@ jobs:
           name: TestResults-Mac
           path: TestResults-Mac.xcresult
           if-no-files-found: ignore
+
+      # Preserve the result bundle first. A failed test can still seed
+      # the cache, but a cancelled run or partial build must leave the
+      # immutable weekly key available for the next completed build.
+      - name: Check that Mac tests ran
+        id: tested
+        if: ${{ !cancelled() && steps.mac-compilations.outputs.cache-hit != 'true' && steps.mac-compilations.outputs.cache-primary-key != '' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          if xcrun xcresulttool get test-results summary --path TestResults-Mac.xcresult |
+            jq -e '.passedTests + .failedTests > 0' > /dev/null
+          then
+            echo "started=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save Mac test compilations
+        if: ${{ !cancelled() && steps.tested.outputs.started == 'true' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+          key: ${{ steps.mac-compilations.outputs.cache-primary-key }}
 
   # ---------------------------------------------------------------------------
   # Job 2 — Phone scheme test suite (iOS Simulator)
