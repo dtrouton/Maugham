@@ -116,11 +116,12 @@ final class SyncMac {
         doc.sequence.map { (id: $0, text: Deriver.visibleText(doc.paragraphs[$0] ?? "")) }
     }
 
-    /// **From here this Mac's document saves nothing more.** A crash made by
-    /// throwing from a test hook leaves the document alive, its 750 ms
-    /// autosave still due: on a slow run it rewrote the pending file after the
-    /// line had landed, which no dead process can do. Call it in the hook
-    /// wherever the test does anything between the throw and `crash()`.
+    /// **Cancels this Mac's autosave that is still due** (not one already
+    /// running). A crash made by throwing from a test hook leaves the
+    /// document alive: on a slow run its 750 ms autosave rewrote the pending
+    /// file after the line had landed, which no dead process can do. Call it
+    /// in the hook wherever the test does anything between the throw and
+    /// `crash()`.
     func die() { doc?.autosaveScheduler.cancel() }
 
     /// The Mac dies: the document is dropped without `close()`, and the next

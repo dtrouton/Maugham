@@ -355,6 +355,15 @@ final class RestorePairsEquivalenceTests: XCTestCase {
         XCTAssertEqual(pairs[1].id, "aaaa", "the first unchanged copy keeps it")
     }
 
+    /// A freed id the order names twice is not its own rival: the edited
+    /// paragraph takes it back instead of being minted a new one.
+    func test_restorePairs_aFreedRepeatedId_isNotItsOwnRival() {
+        let pairs = RenderFilter.restorePairs(
+            priorByIdStripped: ["aaaa": "abcdef", "bbbb": "abcdxy"], storedOrder: ["bbbb", "aaaa", "bbbb"],
+            displayParsed: ["abcdefz", "abcdef"].map { ParsedParagraph(id: nil, text: $0) })
+        XCTAssertEqual(pairs.map(\.id), ["bbbb", "aaaa"])
+    }
+
     /// No order that repeats ids traps the matcher or gives one id to two
     /// paragraphs, whatever the page became.
     func test_restorePairs_repeatedIdsInTheOrder_neverGiveOneIdTwice() {
