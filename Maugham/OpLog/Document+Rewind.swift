@@ -281,6 +281,8 @@ extension Document {
             autosaveScheduler.schedule(())
             stampedOp = markerOp
         }
+        // Before the notes: answering them waits for a merge again.
+        let paragraphsAfter = paragraphs, sequenceAfter = sequence
 
         let notes = try await answerTheNotesAfterRestore(
             act: act, currentOps: currentOps, current: currentState, target: targetState,
@@ -289,7 +291,7 @@ extension Document {
         // the stranded accepts' archives, each named (review M2).
         counts?.archived = notes.archivedIds.count
 
-        return RewindRestoreResult(
+        var result = RewindRestoreResult(
             restoreOp: stampedOp,
             archivedAnnotationOpIds: notes.archivedIds,
             removedParagraphIds: removedIds,
@@ -305,6 +307,9 @@ extension Document {
             revertCounts: counts,
             notReopenedCount: notes.notReopened,
             notReacceptedCount: notes.notReaccepted)
+        result.paragraphsAfter = paragraphsAfter
+        result.sequenceAfter = sequenceAfter
+        return result
     }
 
     /// What `answerTheNotesAfterRestore` did, for the result.

@@ -196,11 +196,12 @@ extension Document {
         let hadTaskWindow = result.rewoundTaskOps
         let originalRewindOpId = originalRestoreOp.opId
 
-        // — capture AFTER the restore (for the fire-time guard + the undo work) —
-        let postParagraphs = paragraphs
+        // — the page the restore left (for the fire-time guard + the undo work),
+        // never the page now: a merge may have landed while its notes waited —
+        let postParagraphs = result.paragraphsAfter
         // And the order (M1, plan 2a Task 6): a peer's move merged since is
         // the document changing as surely as their words.
-        let postSequence = sequence
+        let postSequence = result.sequenceAfter
         let restoreChangedText = preParagraphs != postParagraphs
         // Creation ids of accepts the restore reopened (status → .open) on
         // SURVIVING paragraphs: the undo re-accepts these status-only.

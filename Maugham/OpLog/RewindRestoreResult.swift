@@ -93,6 +93,11 @@ public struct RewindRestoreResult: Equatable, Sendable {
     /// rewind, whose failed line throws.
     public let notReopenedCount: Int
     public let notReacceptedCount: Int
+    /// The page as the restore's own line left it, before its notes were
+    /// answered: they wait for a merge again, which may land on it (#177 U1).
+    /// What the undo expects to find. Empty for a no-op.
+    internal var paragraphsAfter: [String: String] = [:]
+    internal var sequenceAfter: [String] = []
 
     public init(
         restoreOp: Op?,

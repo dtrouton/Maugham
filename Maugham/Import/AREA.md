@@ -35,7 +35,7 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 - `ImportNames.swift` — what a person a file names is called.
 - `ImportPieces.swift` — a project's pieces and all their notes.
 - `ImportDuplicates.swift` — copies and drafts, and the rule.
-- `ImportLanding.swift` — makes pieces, notes, pictures and originals; what a failure costs. A new project is reserved (`ProjectSessionRegistry.reserve`) until it is whole or in the Trash.
+- `ImportLanding.swift` — makes pieces, notes, pictures and originals; what a failure costs.
 - `ImportRecord.swift` — what is still to do, on disk.
 - `ImportDesk.swift` — the app's one sheet, its window and doors; which dropped files are texts.
 - `ImportSheetModel.swift` — all the sheet does.

@@ -121,7 +121,7 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
     /// words the restore did not leave, and takes none of them off the page.
     func test_theUndoOfARestoreThatGaveUpOnAMergeKeepsTheMergedWords() async throws {
         for restore in [historyRestore, checkpointRevert] {
-            try await pressedDuringAMerge(restore, givingUp: true) { _, _ in } after: { a, um in
+            try await pressedDuringAMerge(restore, givingUp: .all) { _, _ in } after: { a, um in
                 XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma, from B.", "Delta, from B."], "premise")
                 let said = await self.notices {
                     um.undo()
@@ -133,8 +133,35 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
         }
     }
 
+    /// The restore is written, its first wait given up, and the merge lands
+    /// while the notes after it wait again: what the ⌘Z expects is the page the
+    /// restore left, not the one the merge made of it. Disable experiment: take
+    /// it in `registerRestoreUndo`, from the page then, and ⌘Z takes B's words
+    /// off the page for every device.
+    func test_theUndoOfARestoreWhoseNotesWaitedOutTheMergeKeepsTheMergedWords() async throws {
+        for restore in [historyRestore, checkpointRevert] {
+            try await pressedDuringAMerge(restore, givingUp: .theFirst) { _, _ in } after: { a, um in
+                let merged = ["Alpha.", "Beta.", "Gamma, from B.", "Delta, from B."]
+                XCTAssertEqual(a.page().map(\.text), merged, "premise")
+                let lines = a.restoreLines
+                let said = await self.notices {
+                    um.undo()
+                    await a.doc.awaitPendingUndoWork()
+                }
+                XCTAssertEqual(said, [self.drifted])
+                XCTAssertEqual(a.restoreLines, lines, "the undo wrote no restore")
+                XCTAssertEqual(a.page().map(\.text), merged)
+                let cold = try await a.logged()
+                XCTAssertEqual(cold, merged.joined(separator: "\n\n"), "and a cold derive agrees")
+            }
+        }
+    }
+
+    /// Which of a restore's waits for the merge give up on it.
+    private enum GivingUp { case none, theFirst, all }
+
     private func pressedDuringAMerge(
-        _ restore: @escaping Restore, givingUp: Bool = false,
+        _ restore: @escaping Restore, givingUp: GivingUp = .none,
         whileItWaits: @escaping @MainActor (SyncMac, UndoManager) -> Void,
         after: @MainActor (SyncMac, UndoManager) async throws -> Void
     ) async throws {
@@ -154,14 +181,22 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
         um.registerUndo(withTarget: self) { _ in }
         um.endUndoGrouping()
         um.groupsByEvent = true
-        if givingUp { a.doc.mergeWaitBoundForTesting = .milliseconds(50) }
+        if givingUp != .none { a.doc.mergeWaitBoundForTesting = .milliseconds(50) }
+        let lines = a.restoreLines
         var press: Task<RewindRestoreResult, Error>?
         a.doc.mergeDeriveDidReturnForTesting = {
             guard press == nil else { return }
             press = Task { @MainActor in try await restore(a.doc, target, um) }
             await self.parks(a.doc)
             whileItWaits(a, um)
-            if givingUp { _ = try? await press?.value }
+            switch givingUp {
+            case .none: break
+            case .all: _ = try? await press?.value
+            case .theFirst:
+                a.doc.mergeWaitBoundForTesting = nil   // read as each wait begins
+                let waitsAgain = await RunLoopPump.until(deadline: 4) { a.restoreLines > lines && a.doc.isWaitingOnAMerge }
+                XCTAssertTrue(waitsAgain, "premise: the restore is written, and waits again")
+            }
         }
         try await a.merge()
         a.doc.mergeDeriveDidReturnForTesting = nil
