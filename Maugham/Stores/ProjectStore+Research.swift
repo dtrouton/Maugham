@@ -1213,6 +1213,8 @@ extension ProjectStore {
         guard let oldItem = findResearchItem(id: id, in: manifest.research) else {
             throw ProjectStoreError.structureMissing
         }
+        let markerCarry = markerCarryBegins(oldItem, to: title)
+        defer { markerCarry.map(markerCarried) }
 
         // Attempt to rename file/folder on disk when title changes.
         var newPathForRenamed: String?
@@ -1317,8 +1319,8 @@ extension ProjectStore {
         let outcome = try await saveManifest(saying: RenameOutcome(assetRefsLeftIn: assetRefsLeftIn, act: .renamed))
         // A notebook's page carries its marker in the notebook's
         // `Transcription` note (best effort, said nowhere).
-        if let title, title != oldItem.title, oldItem.type == .asset, oldItem.kind == .image {
-            await carryTranscriptionMarker(ofPage: id, from: oldItem.title, to: title)
+        if let markerCarry {
+            await carryTranscriptionMarker(ofPage: id, from: markerCarry.oldTitle)
         }
         return outcome
     }

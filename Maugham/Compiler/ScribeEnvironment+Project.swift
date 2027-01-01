@@ -33,7 +33,8 @@ extension ScribeOrchestrator.Environment {
                     return nil
                 }
                 await documentStore?.settleResearchNoteEdits(itemId: note.id)
-                return ScribeIngest.body(of: note, store: store)?.text
+                return ScribeIngest.body(of: note, store: store)
+                    .map { store.carryingMarkers(in: $0.text, ofNotebook: id) }
             },
             crossedOut: { [weak documentStore] in
                 documentStore?.uiState.crossedOutWriting ?? .leaveOut
@@ -116,15 +117,12 @@ enum ScribeIngest {
     /// **Why nothing can be written to `notebookId`'s note now**, in the
     /// writer's words, or nil (review wave F5): asked before each page's
     /// session is spent, and again by `land` before it writes. The notebook
-    /// gone or no longer a notebook, the note door's refusal (RULING-65),
-    /// the note's file unreadable.
+    /// gone or no longer a notebook, titles that cannot be told apart, the note
+    /// door's refusal (RULING-65), the note's file unreadable.
     @MainActor
     static func refusal(_ notebookId: String, store: ProjectStore,
                         documentStore: DocumentStore) async -> String? {
-        guard let group = TreeWalk.find(id: notebookId, in: store.manifest.research) else {
-            return notebookGone
-        }
-        guard group.isNotebook else { return noLongerANotebook }
+        if let refusal = standingRefusal(notebookId, store: store) { return refusal }
         if let refusal = await documentStore.settledResearchTextRefusal(forANewNoteIn: notebookId, in: store) {
             return ProjectStoreError.couldNotSave(noteTitle) + ": \(refusal.reason)."
         }
@@ -133,6 +131,19 @@ enum ScribeIngest {
             if body(of: note, store: store) == nil { return noteUnreadable }
         }
         return nil
+    }
+
+    /// The part of `refusal` the manifest answers, so nothing suspends: also
+    /// asked by `land` after its last suspension. Two pages sharing a title,
+    /// or one that cannot head a section, end the run as they stop one
+    /// starting (`NotebookReading.titleRefusal`).
+    @MainActor
+    static func standingRefusal(_ notebookId: String, store: ProjectStore) -> String? {
+        guard let group = TreeWalk.find(id: notebookId, in: store.manifest.research) else {
+            return notebookGone
+        }
+        guard group.isNotebook else { return noLongerANotebook }
+        return NotebookReading.titleRefusal(group)
     }
 
     static let notebookGone = "The notebook is no longer in Research, so reading stopped."
@@ -159,6 +170,12 @@ enum ScribeIngest {
     /// replaced only under D7; saved through the note door as the
     /// assistant's, `mustLand`; then the record. Anything that stops it before
     /// the note's text is written writes nothing at all.
+    ///
+    /// **The page's title and the page order are the manifest's at the write**
+    /// (#176 S1): asked after the last suspension, each time round, never
+    /// carried from the run. A rename whose marker line is not carried into
+    /// the note yet is read as carried (`ProjectStore.carryingMarkers`), or
+    /// the page would get a second section beside its old one.
     @MainActor
     static func land(_ landing: ScribeOrchestrator.Landing, store: ProjectStore,
                      documentStore: DocumentStore, projectURL: URL) async -> ScribeOrchestrator.Landed {
@@ -167,7 +184,6 @@ enum ScribeIngest {
         }
         guard landing.stillWanted() else { return .abandoned }
         let text = landing.read.blank ? "" : landing.read.text
-        let title = landing.page.title
 
         for _ in 1...2 {
             guard let note = transcriptionNote(in: landing.notebookId, store: store) else {
@@ -176,9 +192,17 @@ enum ScribeIngest {
             }
             await documentStore.settleResearchNoteEdits(itemId: note.id)
             guard landing.stillWanted() else { return .abandoned }
+            // From here to the save nothing suspends.
+            let here: Here
+            switch present(landing, in: store) {
+            case .here(let now): here = now
+            case .nowhere(let landed): return landed
+            }
+            let title = here.place.page.title
             guard let current = body(of: note, store: store) else { return .refused(noteUnreadable) }
-            let sections = TranscriptionSections(parsing: current.text)
-            let page = NotebookRecord.load(forNotebook: landing.notebookId, in: projectURL).page(landing.page.id)
+            let sections = TranscriptionSections(
+                parsing: store.carryingMarkers(in: current.text, ofNotebook: landing.notebookId))
+            let page = NotebookRecord.load(forNotebook: landing.notebookId, in: projectURL).page(landing.pageId)
             switch ScribeOrchestrator.standing(section: sections.section(forPage: title),
                                                page: page, consentedHash: landing.consentedHash) {
             case .mayReplace: break
@@ -186,12 +210,12 @@ enum ScribeIngest {
             case .notRecorded: return .keptUnrecordedText
             case .checked: return .keptCheckedText
             }
-            let newBody = sections.replacingSection(forPage: title, with: text, pageOrder: landing.pageOrder)
+            let newBody = sections.replacingSection(forPage: title, with: text, pageOrder: here.order)
             switch await documentStore.saveResearchNote(
                 itemId: note.id, text: newBody, by: .assistant, mustLand: true,
                 expecting: current.bytes, notesOnly: true, from: store) {
             case .saved:
-                return recordRead(landing, text: text, projectURL: projectURL)
+                return recordRead(landing, text: text, at: here.place, projectURL: projectURL)
             case .changedSinceTheCallerRead:
                 continue
             case .notSaved:
@@ -204,11 +228,32 @@ enum ScribeIngest {
                        + ": it changed while the page was being written, so nothing was written.")
     }
 
+    /// The page where the landing finds it: its place, and every page's title
+    /// in order (where an inserted section goes).
+    private struct Here {
+        let place: ScribeOrchestrator.Notebook.Place
+        let order: [String]
+    }
+
+    private enum Present {
+        case here(Here)
+        case nowhere(ScribeOrchestrator.Landed)
+    }
+
+    @MainActor
+    private static func present(_ landing: ScribeOrchestrator.Landing, in store: ProjectStore) -> Present {
+        if let sentence = standingRefusal(landing.notebookId, store: store) { return .nowhere(.refused(sentence)) }
+        guard let notebook = notebook(landing.notebookId, in: store),
+              let place = notebook.place(of: landing.pageId) else { return .nowhere(.pageGone) }
+        return .here(Here(place: place, order: notebook.pages.map(\.title)))
+    }
+
     /// The first page that lands makes the note (D4), as `add_note` does.
     @MainActor
     private static func landOnANewNote(_ landing: ScribeOrchestrator.Landing, text: String,
                                        store: ProjectStore, documentStore: DocumentStore,
                                        projectURL: URL) async -> ScribeOrchestrator.Landed {
+        if case .nowhere(let landed) = present(landing, in: store) { return landed }
         let created: ResearchItem
         do {
             created = try await store.addResearchTextNote(parentId: landing.notebookId, title: noteTitle)
@@ -217,8 +262,18 @@ enum ScribeIngest {
         }
         // A queued save for the same path must not land over the body.
         try? await documentStore.flushPendingSave()
+        // From here to the save nothing suspends. A page that went while the
+        // note was made takes the empty note back with it.
+        let here: Here
+        switch present(landing, in: store) {
+        case .here(let now): here = now
+        case .nowhere(let landed):
+            _ = await store.takeBackUnsavedNewNote(
+                created, refusal: ProjectStoreError.researchTextNotSaved(title: created.title))
+            return landed
+        }
         let newBody = TranscriptionSections(parsing: "")
-            .replacingSection(forPage: landing.page.title, with: text, pageOrder: landing.pageOrder)
+            .replacingSection(forPage: here.place.page.title, with: text, pageOrder: here.order)
         let saved = await documentStore.saveResearchNote(
             itemId: created.id, text: newBody, by: .assistant, mustLand: true, from: store)
         guard case .saved = saved else {
@@ -229,7 +284,7 @@ enum ScribeIngest {
                     : ProjectStoreError.researchTextNotSaved(title: created.title))
             return .failed(error.localizedDescription)
         }
-        return recordRead(landing, text: text, projectURL: projectURL)
+        return recordRead(landing, text: text, at: here.place, projectURL: projectURL)
     }
 
     /// The record, after the note's text landed: `read`, the hash of what
@@ -239,16 +294,19 @@ enum ScribeIngest {
     /// the note, so the page is never told as unread or failed.
     @MainActor
     private static func recordRead(_ landing: ScribeOrchestrator.Landing, text: String,
+                                   at place: ScribeOrchestrator.Notebook.Place,
                                    projectURL: URL) -> ScribeOrchestrator.Landed {
         let read = landing.read
-        let recorded = updatePage(landing.page.id, of: landing.notebookId, in: projectURL) { page in
+        let recorded = updatePage(landing.pageId, of: landing.notebookId, in: projectURL) { page in
             page = NotebookRecord.Page(
                 state: .read,
                 scribeHash: TranscriptionSections.contentHash(ofText: text),
                 doubts: merged([], read.doubts),
                 leftOut: read.leftOut,
-                // The first page has nothing before it to continue from.
-                continuesFromPrevious: landing.isFirstPage ? nil : read.continuesFromPrevious,
+                // Said of the page that stood before it when it was read: the
+                // first page had none, and a page moved since has another.
+                continuesFromPrevious: landing.previousPageId != nil
+                    && place.previous?.id == landing.previousPageId ? read.continuesFromPrevious : nil,
                 failure: nil, checkFailure: nil, readAt: Date())
         }
         return recorded ? .landed : .landedNotRecorded

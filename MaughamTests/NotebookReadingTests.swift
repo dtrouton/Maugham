@@ -455,7 +455,7 @@ final class NotebookReadingTests: XCTestCase {
 
         await BinderTreeVerbs.confirmReadAgain(ask, store: store, state: state)?.value
 
-        XCTAssertEqual(landings.map(\.page.id), ["p2"])
+        XCTAssertEqual(landings.map(\.pageId), ["p2"])
         XCTAssertEqual(landings.map(\.consentedHash), [hash], "consenting to replace exactly that text")
         XCTAssertEqual(runners.count, 2, "a read and a check")
     }

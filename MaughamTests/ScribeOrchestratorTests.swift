@@ -116,7 +116,7 @@ final class ScribeOrchestratorTests: XCTestCase {
     private var readAnswers: [String: CompilerRunEvent?] = [:]
     private var checkAnswer: CompilerRunEvent? = .resultText(#"{"doubts": [{"quote": "of", "reason": "the page says off"}]}"#)
     private var blankCheckAnswer: CompilerRunEvent? = .resultText(#"{"has_writing": false}"#)
-    private let held = Held()
+    private var held = Held()
 
     /// A read answer that holds the turn open.
     static let hold: CompilerRunEvent? = nil
@@ -986,5 +986,303 @@ final class ScribeOrchestratorTests: XCTestCase {
         XCTAssertEqual(outcome, .ended(.failed(notebookId: book.notebook.id,
                                                failure: .run(ScribeOrchestrator.bridgeConfigFailure))))
         XCTAssertEqual(record(book), NotebookRecord(), "no page marked")
+    }
+
+    // MARK: - The notebook changes while it is read (#176 S1)
+
+    private static func reading(_ words: String) -> CompilerRunEvent {
+        .resultText(#"{"text": "\#(words)", "doubts": []}"#)
+    }
+
+    private func sections(_ book: Book) throws -> [String: String] {
+        let all = TranscriptionSections(parsing: try noteBody(book) ?? "").sections
+        XCTAssertEqual(Set(all.map(\.title)).count, all.count, "no title heads two sections")
+        return Dictionary(all.map { ($0.title, $0.text) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func titles(_ book: Book) throws -> [String] {
+        TranscriptionSections(parsing: try noteBody(book) ?? "").sections.map(\.title)
+    }
+
+    private func read(_ pageId: String) throws -> String {
+        try XCTUnwrap(runners.first { $0.isRead && $0.names(pageId) }?.sends.first?.message)
+    }
+
+    /// Transcribes `book`, and makes `change` while page `index` is out.
+    private func transcribe(_ book: Book, whilePageIsRead index: Int, reply: CompilerRunEvent? = nil,
+                            _ change: () async throws -> Void) async throws -> ScribeOrchestrator.Outcome {
+        readAnswers = [book.pages[index].id: Self.hold]
+        let run = Task { await book.scribe.transcribe(notebookId: book.notebook.id) }
+        let out = await held.wait()
+        try await change()
+        out.release(reply ?? Self.reading("What page \(index + 1) says."))
+        return await run.value
+    }
+
+    /// **A page renamed while the run goes on lands under the title it has**,
+    /// renamed before it is read and while its own read is out; the writer's
+    /// summary says that title, and the page is then read: Transcribe has
+    /// nothing left. Disable experiment: make `land` find the page's title
+    /// from the pages the run began with and the section is `Page 2`.
+    func test_aPageRenamedMidRunLandsUnderItsPresentTitle() async throws {
+        for index in [0, 1] {
+            runners = []
+            held = Held()
+            let book = try await openBook()
+
+            let outcome = try await transcribe(book, whilePageIsRead: index) {
+                try await book.store.updateResearchItem(id: book.pages[1].id, title: "Kitchen")
+            }
+
+            guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+            XCTAssertEqual(summary.pages.map(\.pageTitle), ["Page 1", "Kitchen", "Page 3"])
+            XCTAssertEqual(summary.readCount, 3)
+            XCTAssertEqual(try titles(book), ["Page 1", "Kitchen", "Page 3"], "while page \(index + 1) was read")
+            let check = try XCTUnwrap(runners.first { $0.isCheck && $0.names(book.pages[1].id) }?.sends.first?.message)
+            XCTAssertTrue(check.contains("Kitchen"), "the check after it is told the title too")
+            if index == 0 { XCTAssertTrue(try read(book.pages[1].id).contains("Kitchen"), "so is its reader") }
+            readAnswers = [:]
+            let again = await book.scribe.transcribe(notebookId: book.notebook.id)
+            XCTAssertEqual(again, .refused(.nothingToRead), "the desk and Scribe find it under its title")
+        }
+    }
+
+    /// **The title is asked after the landing's last wait** — where the note
+    /// stands, where this page makes it, and on the second time round: the
+    /// title moves while the note settles, while the new note is made, and
+    /// under a save that is turned back because the file changed. It is moved
+    /// in the manifest alone, as a rename stands between the manifest and the
+    /// note. Disable experiments: take `present` before the settle (or before
+    /// `addResearchTextNote`, or before the loop) and that arm lands `Page 2`.
+    func test_aRenameWhileTheLandingWaitsIsSeen() async throws {
+        enum Arm: CaseIterable { case settling, newNote, secondTime }
+        for arm in Arm.allCases {
+            runners = []
+            held = Held()
+            let book = try await openBook(pageCount: 2)
+            let index = arm == .newNote ? 0 : 1
+            var moved = false
+            @MainActor func rename() {
+                moved = true
+                book.store.mutateResearchItem(id: book.pages[index].id) { $0.title = "Kitchen" }
+            }
+            defer { book.ds.researchNoteDoor.willReadForTesting = nil }
+
+            let outcome = try await transcribe(book, whilePageIsRead: index) {
+                let door = book.ds.researchNoteDoor
+                switch arm {
+                case .settling:
+                    let note = try XCTUnwrap(ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store))
+                    book.ds.scheduleNoteSave(itemId: note.id, text: "Mine.\n\n" + (try XCTUnwrap(try noteBody(book))))
+                    door.willReadForTesting = { _ in if !moved { rename() } }
+                case .newNote:
+                    let other = try await book.store.addResearchTextNote(parentId: nil, title: "Elsewhere")
+                    book.ds.scheduleNoteSave(itemId: other.id, text: "Typed elsewhere.")
+                    door.willReadForTesting = { if $0 == other.id, !moved { rename() } }
+                case .secondTime:
+                    door.willReadForTesting = { itemId in
+                        guard !moved, let path = TreeWalk.find(id: itemId, in: book.store.manifest.research)?.path
+                        else { return }
+                        rename()
+                        let file = book.url.appendingPathComponent(path)
+                        let body = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+                        try? Data(("From another Mac.\n\n" + body).utf8).write(to: file)
+                    }
+                }
+            }
+
+            guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(arm): \(outcome)") }
+            XCTAssertTrue(moved, "premise: \(arm)")
+            XCTAssertEqual(summary.readCount, 2, "\(arm)")
+            XCTAssertEqual(try titles(book), index == 0 ? ["Kitchen", "Page 2"] : ["Page 1", "Kitchen"], "\(arm)")
+            XCTAssertEqual(try sections(book)["Kitchen"], "What page \(index + 1) says.", "\(arm)")
+        }
+    }
+
+    /// **A page deleted while the run goes on is passed over**: before it is
+    /// read no session is spent on it, and while its own read is out nothing
+    /// is written for it, whether the read came back or failed. The summary
+    /// does not name it. Disable experiment: answer the page from the pages
+    /// the run began with in `present` and `whereabouts` and page 2 lands.
+    func test_aPageDeletedMidRunIsPassedOver() async throws {
+        for (index, reply) in [(0, Self.reading("One.")), (1, Self.reading("Two.")),
+                               (1, .resultText("garbled")),
+                               (1, .resultText(#"{"text": "", "blank": true, "doubts": []}"#))] {
+            runners = []
+            held = Held()
+            let book = try await openBook()
+
+            let outcome = try await transcribe(book, whilePageIsRead: index, reply: reply) {
+                try await book.store.deleteResearchItems(ids: [book.pages[1].id])
+            }
+
+            guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+            XCTAssertEqual(summary.pages.map(\.pageId), [book.pages[0].id, book.pages[2].id])
+            XCTAssertEqual(summary.readCount, 2, "a page that went is not counted as read")
+            XCTAssertNil(NotebookReading.notice(for: .finished(summary), notebookTitle: { _ in nil }))
+            XCTAssertEqual(try titles(book), ["Page 1", "Page 3"])
+            XCTAssertNil(record(book).pages[book.pages[1].id], "nothing is recorded for it")
+            XCTAssertEqual(runners.filter { $0.names(book.pages[1].id) }.count, index, "no session is spent on it")
+        }
+    }
+
+    /// **The first page goes while it is being read, as the note is made for
+    /// it**: the empty note goes with it, and the next page makes the one
+    /// note. Disable experiment: drop `landOnANewNote`'s second `present` and
+    /// the page lands.
+    func test_aPageGoneWhileItsNoteIsMadeTakesTheNoteBack() async throws {
+        let book = try await openBook(pageCount: 2)
+        defer { book.ds.researchNoteDoor.willReadForTesting = nil }
+
+        let outcome = try await transcribe(book, whilePageIsRead: 0) {
+            let other = try await book.store.addResearchTextNote(parentId: nil, title: "Elsewhere")
+            book.ds.scheduleNoteSave(itemId: other.id, text: "Typed elsewhere.")
+            book.ds.researchNoteDoor.willReadForTesting = { itemId in
+                guard itemId == other.id else { return }
+                book.store.mutateResearchItem(id: book.notebook.id) { group in
+                    group.children?.removeAll { $0.id == book.pages[0].id }
+                }
+            }
+        }
+
+        guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(summary.pages.map(\.pageTitle), ["Page 2"])
+        XCTAssertEqual(try titles(book), ["Page 2"])
+        let notes = TreeWalk.find(id: book.notebook.id, in: book.store.manifest.research)?.children?
+            .filter { $0.kind == .document }
+        XCTAssertEqual(notes?.map(\.title), ["Transcription"])
+    }
+
+    /// **A page moved while the run goes on is read and lands by its present
+    /// place**: page 3 goes first, before it is read and while its read is
+    /// out. Its reader is told its place and given no ending where nothing
+    /// stands before it; what it said of continuing the page before it is
+    /// kept only while that page is still there. Disable experiments: take
+    /// the order from the run's start and the section lands last; keep
+    /// `continuesFromPrevious` whatever stands before the page and the
+    /// second arm records true.
+    func test_aPageMovedMidRunIsReadAndLandsWhereItStands() async throws {
+        for index in [0, 2] {
+            runners = []
+            held = Held()
+            let book = try await openBook()
+
+            let outcome = try await transcribe(
+                book, whilePageIsRead: index,
+                reply: .resultText(#"{"text": "Out.", "doubts": [], "continues_from_previous": true}"#)
+            ) {
+                try await book.store.moveResearchItem(id: book.pages[2].id, toParentId: book.notebook.id, atIndex: 0)
+                let now = TreeWalk.find(id: book.notebook.id, in: book.store.manifest.research)?.children
+                XCTAssertEqual(now?.filter { $0.kind == .image }.map(\.title), ["Page 3", "Page 1", "Page 2"], "premise")
+            }
+
+            guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+            XCTAssertEqual(summary.readCount, 3)
+            XCTAssertEqual(try titles(book), ["Page 3", "Page 1", "Page 2"], "moved while page \(index + 1) was read")
+            XCTAssertNil(record(book).page(book.pages[2].id).continuesFromPrevious)
+            if index == 0 {
+                let message = try read(book.pages[2].id)
+                XCTAssertTrue(message.contains("page 1 of 3"), message)
+                XCTAssertFalse(message.contains("previous page ends"), "nothing stands before it")
+            }
+        }
+    }
+
+    /// Holds a rename between the manifest's new title and the note's marker.
+    private func whileAMarkerWaits(_ book: Book, _ index: Int, _ title: String,
+                                   _ body: () async throws -> Void) async throws {
+        let (arrived, arrive) = AsyncStream<Void>.makeStream()
+        let (go, release) = AsyncStream<Void>.makeStream()
+        ProjectStore.beforeMarkerCarryForTesting = {
+            ProjectStore.beforeMarkerCarryForTesting = nil
+            arrive.finish()
+            for await _ in go {}
+        }
+        defer { ProjectStore.beforeMarkerCarryForTesting = nil }
+        let rename = Task { _ = try await book.store.updateResearchItem(id: book.pages[index].id, title: title) }
+        for await _ in arrived {}
+        do { try await body() } catch { release.finish(); throw error }
+        release.finish()
+        try await rename.value
+        XCTAssertTrue(book.store.markerCarries.isEmpty, "the rename is carried, and forgotten")
+    }
+
+    /// **The page before it renamed: its ending still reaches the reader**,
+    /// even while its marker waits to be carried. Disable experiment: answer
+    /// `transcription` without `carryingMarkers` and page 2's reader is given
+    /// no ending.
+    func test_aRenameOfThePreviousPageKeepsItsEnding() async throws {
+        let book = try await openBook(pageCount: 2)
+        readAnswers = [book.pages[1].id: .resultText("garbled")]
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        XCTAssertEqual(try titles(book), ["Page 1"], "premise")
+        readAnswers = [:]
+        runners = []
+
+        try await whileAMarkerWaits(book, 0, "Harbour") {
+            XCTAssertEqual(try titles(book), ["Page 1"], "premise: the note still says the old title")
+            _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        }
+
+        XCTAssertTrue(try read(book.pages[1].id).contains(Self.words("Page 1")))
+        XCTAssertEqual(try titles(book), ["Harbour", "Page 2"])
+    }
+
+    /// **Read Again's landing, while the page's rename waits to reach the
+    /// note, replaces the page's own section** and leaves no second one: the
+    /// writer's edit under the old title is still theirs, and is kept.
+    /// Disable experiment: parse `current.text` in `land` without
+    /// `carryingMarkers` and the note holds both `Page 2` and `Kitchen`.
+    func test_aRenameRacingALandingLeavesOneSection() async throws {
+        for edited in [false, true] {
+            runners = []
+            held = Held()
+            readAnswers = [:]
+            let book = try await openBook()
+            _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+            readAnswers = [book.pages[1].id: Self.hold]
+            let run = Task {
+                await book.scribe.readAgain(notebookId: book.notebook.id, pageId: book.pages[1].id, consentedHash: nil)
+            }
+            let out = await held.wait()
+            if edited { _ = try await writerEdits(book, "Page 2", to: "The writer's own.") }
+
+            try await whileAMarkerWaits(book, 1, "Kitchen") {
+                out.release(Self.reading("A second reading."))
+                let outcome = await run.value
+                guard case .ended(.finished(let summary)) = outcome else { return XCTFail("\(outcome)") }
+                XCTAssertEqual(summary.pages.map(\.outcome), [edited ? .keptWritersText : .read(checkFailure: nil)])
+            }
+
+            XCTAssertEqual(try titles(book), ["Page 1", "Kitchen", "Page 3"])
+            XCTAssertEqual(try sections(book)["Kitchen"], edited ? "The writer's own." : "A second reading.")
+        }
+    }
+
+    /// Two renames of one page, the second overtaking the first's marker:
+    /// the section ends under the last title. Disable experiment: carry to
+    /// the title each rename was given and it ends under `Kitchen`.
+    func test_twoRenamesCloseTogetherEndAtTheLastTitle() async throws {
+        let book = try await openBook(pageCount: 2)
+        _ = await book.scribe.transcribe(notebookId: book.notebook.id)
+        try await whileAMarkerWaits(book, 1, "Kitchen") {
+            try await book.store.updateResearchItem(id: book.pages[1].id, title: "Scullery")
+        }
+        XCTAssertEqual(try titles(book), ["Page 1", "Scullery"])
+    }
+
+    /// **Two pages given one title mid-run end the run, said**, as they stop
+    /// one starting: the page that was out is not written under a title that
+    /// is another page's too. Disable experiment: drop `titleRefusal` from
+    /// `standingRefusal` and the run reads on.
+    func test_aTitleSharedMidRunEndsTheRun() async throws {
+        let book = try await openBook()
+        let outcome = try await transcribe(book, whilePageIsRead: 1) {
+            try await book.store.updateResearchItem(id: book.pages[2].id, title: "Page 2")
+        }
+        XCTAssertEqual(outcome, .ended(.failed(notebookId: book.notebook.id,
+                                               failure: .refused(NotebookReading.duplicateTitle("Page 2")))))
+        XCTAssertEqual(try titles(book), ["Page 1"])
+        XCTAssertEqual(record(book).page(book.pages[1].id).state, .unread)
     }
 }

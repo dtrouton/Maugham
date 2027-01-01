@@ -379,6 +379,9 @@ public final class ProjectStore {
     /// nothing — a timer's text stays pending, any other is kept aside or
     /// not made, and said (`ResearchNoteDoor.write`).
     @ObservationIgnored internal var researchItemsInFlightCounts: [String: Int] = [:]
+    /// Renamed notebook pages whose marker line the `Transcription` note does
+    /// not name yet, oldest first (`markerCarryBegins`, `carryingMarkers`).
+    @ObservationIgnored internal var markerCarries: [MarkerCarry] = []
     /// The piece a promotion is moving now, if any (`promotePieceToProject`):
     /// one promotion at a time per Collection (shell p4 Task 11 fix round 1,
     /// M1).

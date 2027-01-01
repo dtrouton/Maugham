@@ -55,10 +55,10 @@ Every file in `Maugham/Compiler/` appears once.
 - `TranslatorReport.swift` — one JSON object (`entries`, `queries`, `cells`): entries all-or-nothing, `cells` its own; `schemaDescription`, `cellsSchemaDescription`.
 - `TranslatorEnvironment+Project.swift` — production wiring: `briefRound`/`BriefedRound`, `fixBriefing`, `ingest`, `midRunEdits`.
 - `TranslatorTableCells.swift` — `TableCellWork`, `TableCellPass` (resolves once a pass): the used tables' cells a round labels.
-- `ScribeBriefing.swift` — Scribe's pure briefing: preamble, a page's read and check, and `rules`, which the skill states word for word (`ScribeBriefingTests`).
-- `ScribeOrchestrator.swift` — Scribe's run: a fresh session per turn; `standing` (D7).
-- `ScribeEnvironment+Project.swift` — production wiring; `ScribeIngest.land`, the one ingest.
-- `ScribeReport.swift` — a read (`text`, `doubts`, `left_out`, `continues_from_previous`) or a check (`doubts`), all-or-nothing, one report object only.
+- `ScribeBriefing.swift` — Scribe's pure briefing; `rules`, which the skill states word for word (`ScribeBriefingTests`).
+- `ScribeOrchestrator.swift` — Scribe's run; `standing` (D7).
+- `ScribeEnvironment+Project.swift` — production wiring; `ScribeIngest.land`.
+- `ScribeReport.swift` — a read or a check, all-or-nothing, one object.
 - `DesignerOrchestrator.swift` — the third orchestrator: `runDesign`, `requestChanges`, warm per project, `hasOpenProposalRound`.
 - `DesignerBriefing.swift` — the pure designer briefing (a config summary, never the JSON).
 - `DesignerReport.swift` — a spec plus files; refuses config.json and path escapes at parse.
@@ -67,7 +67,7 @@ Every file in `Maugham/Compiler/` appears once.
 ### The translation pipeline and spot-checks
 - `TranslationPipeline.swift` — the seven-leg state machine over closures; owns no session.
 - `TranslationPipelineEnvironment+Project.swift` — production wiring: cold-leg gathers, `mintDeclined`, `declinedBody`.
-- `TranslationRound.swift` — the pipeline's whole product, a plain `Codable` value (`Leg`, `NoteRecord`, `DepartureRecord`).
+- `TranslationRound.swift` — the pipeline's product, a `Codable` value (`Leg`, `NoteRecord`, `DepartureRecord`).
 - `ReaderBriefing.swift` / `ReaderReport.swift` — the blind reader: no source field; `gapMarker(_:)`.
 - `CollatorBriefing.swift` / `CollatorReport.swift` — pairs in `sequence` order; every departure carries a gloss.
 - `GlossBriefing.swift` / `GlossReport.swift` — the gloss spot-check; no source field.
@@ -83,7 +83,7 @@ Every file in `Maugham/Compiler/` appears once.
 
 ### Outside this folder
 - Views (`Maugham/Views/AREA.md`): `CompilerRunModifier.swift` (run keys, two teardown arms), `Maugham/Views/Resolve/CheckNarrative.swift`, `Maugham/Views/Review/ReviewRoundCockpit.swift`, `LetterKeep.swift`, `LetterSection.swift`, `LessonLedgerVerbs.swift` (with `LessonOffer`), `FirstReaderRuling.swift`, `BibleStratum.swift`, `RulingsStratum.swift`; `Maugham/Views/Publish/TranslationRunStart.swift`, `Maugham/Views/Publish/TranslationRunState.swift` (`TranslationRunSession`, `TranslationRunLog`) and `Maugham/Views/Publish/DesignGateVerbs.swift`.
-- Publish: `Maugham/Publish/ElementCensus.swift`, `Maugham/Publish/SamplePageSelection.swift`, `Maugham/Publish/SampleCompiler.swift`, `Maugham/Publish/ProposalPromotion.swift` (the designer's other four files; documented here).
+- Publish: `Maugham/Publish/ElementCensus.swift`, `Maugham/Publish/SamplePageSelection.swift`, `Maugham/Publish/SampleCompiler.swift`, `Maugham/Publish/ProposalPromotion.swift`.
 - Stores: `Maugham/Stores/ProjectSession.swift` (owns the roster; `attachWindow` configures every service), `Maugham/Stores/ProjectSessionRegistry.swift`, `Maugham/Stores/DesignProposalStore.swift`, `Maugham/Stores/TranslationRoundStore.swift`.
 - MCP: `Maugham/MCP/Tools/TranslationWritePipeline.swift`, the translator's one word door.
 
@@ -297,7 +297,8 @@ Every file in `Maugham/Compiler/` appears once.
 ### Scribe
 - **A fresh session per turn, never warm** (S7: no transcript kept); each page is read, then checked (a blank read before it lands). One run at a time (`liveNotebookId`).
 - **`ScribeIngest.land` is the one ingest**, reached only from a parsed read. D7 (`standing`): a section that is not Scribe's is replaced only when it hashes to the writer's `consentedHash`.
-- **`Environment.refusal` is asked before each page's session**: a refusal ends the run, marking no page.
+- **`Environment.refusal` is asked before each page's session**, ending the run, marking no page.
+- **A page is its id**: title and place are asked again before its session and after `land`'s last suspension. A gone page is passed over; `carryingMarkers` reads a rename the note lacks.
 - **The read gets no book names**: no list exists to give.
 
 ### The designer
