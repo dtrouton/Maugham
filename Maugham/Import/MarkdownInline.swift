@@ -84,9 +84,14 @@ struct MarkdownInline {
     // MARK: - Runs to units
 
     /// The scalars shown once `accepting` is accepted, with every line break
-    /// made `\n`, non-breaking spaces made ordinary, and the one look the format
+    /// made `\n`, and the one look the format
     /// has no mark for given up: underline made italic, or, for a script,
     /// strikethrough made plain.
+    ///
+    /// A non-breaking space stays one. A narrow one (U+202F) is made the usual
+    /// width, for the font a book is set in by default has none, and the space
+    /// would be gone from the page. In a script both are ordinary: Fountain reads
+    /// `INT.` as a heading only before such a space.
     init(
         _ runs: [ImportedRun], accepting: Set<String>, labels: [String: Int], forScript: Bool = false, losses: inout ImportLosses
     ) {
@@ -124,8 +129,11 @@ struct MarkdownInline {
             for scalar in run.text.unicodeScalars {
                 defer { afterReturn = scalar == "\r" }
                 if scalar == "\n", afterReturn { continue }
-                let kept: Unicode.Scalar = Self.isBreak(scalar) ? "\n"
-                    : scalar == "\u{A0}" || scalar == "\u{202F}" ? " " : scalar
+                var kept: Unicode.Scalar = Self.isBreak(scalar) ? "\n" : scalar
+                if scalar == "\u{202F}" || (forScript && scalar == "\u{A0}") {
+                    kept = forScript ? " " : "\u{A0}"
+                    losses.add(.heldSpaces)
+                }
                 units.append(Unit(scalar: kept, traits: traits, link: link, comments: isOriginal ? run.comments : []))
             }
         }

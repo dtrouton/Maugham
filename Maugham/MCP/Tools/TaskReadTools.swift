@@ -148,7 +148,8 @@ public enum ListTasksTool: MCPTool {
         let docURL = try ProjectStore.resolvedProjectPath(path, under: projectEntry.url)
         // Anything arriving through MCP is the assistant's (constraint 6).
         // A reader skips a piece a promotion is moving: no tasks to list
-        // from a file mid-move (shell p4 Task 11 fix round 1, I1).
+        // from a file mid-move (shell p4 Task 11 fix round 1, I1). Nor from one
+        // an import is still landing.
         let doc: Document
         do {
             doc = try await DocumentStore.loadManuscript(
@@ -157,7 +158,7 @@ public enum ListTasksTool: MCPTool {
                 session: "mcp-\(UUID().uuidString.prefix(8))",
                 presenter: nil,
                 through: projectEntry.store.documentStore)
-        } catch is ManuscriptBeingPromoted {
+        } catch is any ManuscriptWithdrawn {
             return []
         }
         let result = doc.tasks(filter: filter)

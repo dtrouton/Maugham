@@ -199,12 +199,31 @@ final class ScriptTextWriterTests: XCTestCase {
         XCTAssertEqual(ParagraphParser.parse(written.text, preservesHeldBlankLines: true).map(\.text), written.paragraphs)
     }
 
-    /// Line for line, since prose would run them together.
-    func test_aFountainFileAsProseKeepsItsLinesAndItsMarks() throws {
+    /// Line for line, as any script written as prose, and said (#175 I4).
+    func test_aFountainFileAsProseKeepsItsLinesAndItsEmphasis() throws {
         let written = MarkdownWriter.write(try passed("INT. PIER - DAY\n\nMARA\nFirst.\n  \nSecond, *slowly*.", .fountain))
-        XCTAssertEqual(written.paragraphs, ["INT. PIER - DAY", "MARA  \nFirst.", "Second, *slowly*."])
+        XCTAssertEqual(written.paragraphs, ["INT. PIER - DAY", "MARA", "First.", "Second, *slowly*."])
         XCTAssertEqual(ParagraphParser.parse(written.text).map(\.text), written.paragraphs)
         XCTAssertEqual(written.sourceParagraph(at: written.text.utf16.count), 1)
+        XCTAssertEqual(written.losses.all, [ImportLoss(kind: .scriptAsProse, count: 1)])
+        XCTAssertEqual(MarkdownWriter.write(try passed("", .fountain)).losses.all, [])
+    }
+
+    /// What Fountain means by a mark is not what Markdown does.
+    func test_aFountainFilesMarksAreNotReadAsMarkdowns() throws {
+        let script = "# ACT ONE\n\n@McCLANE\nA _bell_ **rang**.\n\n> CUT TO:\n\n- a dash\n\n> THE END <\n\nOne * two. See [[the net]] and @fig:map.\n\n1. Rain."
+        let written = MarkdownWriter.write(try passed(script, .fountain))
+        XCTAssertEqual(written.paragraphs, [
+            "# ACT ONE", "MCCLANE", "A *bell* **rang**.", "\\> CUT TO:", "-\u{A0}a dash", "\\> THE END <",
+            "One \\* two. See [\\[the net]] and \\@fig:map.", "1.\u{A0}Rain.",
+        ])
+        let blocks = ManuscriptBlocks.parse(written.text)
+        XCTAssertEqual(blocks.count, 8)
+        for block in blocks.dropFirst() {
+            guard case .other(.paragraph) = block.block else { return XCTFail("\(block)") }
+        }
+        XCTAssertEqual(written.losses.count(.scriptAsProse), 1)
+        XCTAssertEqual(written.losses.count(.typedMarks), 4)
     }
 
     /// Its emphasis is Fountain's too. A heading would be a section, which does

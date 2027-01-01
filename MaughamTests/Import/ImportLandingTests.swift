@@ -331,6 +331,30 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(sessions.openCount, 0)
     }
 
+    /// Made a reviewer on another Mac halfway: one sentence, not a failure each
+    /// (#175 I7).
+    func test_aProjectThatRefusesHalfwayKeepsWhatLandedAndStopsTheRest() async throws {
+        let one = try await made(.kind(.collection), "Harbour"), two = try await made(.kind(.novel), "Quay")
+        var plan = try plan([("One.txt", "One."), ("Two.txt", "Two."), ("Three.txt", "Three."), ("Four.txt", "Four.")], into: one)
+        plan.setDestination(.research, for: [plan.rows[2].id])
+        plan.send(plan.rows[3].id, to: two)
+        var admitted = true
+        var doors = doors
+        doors.admits = { $0.manifest.title == "Quay" || admitted }
+        let report = await land(plan, doors: doors) { if $0.title == "One" { admitted = false } }
+        XCTAssertEqual(report.rows.map(\.isMade), [true, false, false, true])
+        XCTAssertEqual(report.rows[1...2].map(\.outcome), [.notMade, .notMade])
+        XCTAssertEqual(report.refusal, "The rest was not imported into “Harbour”. \(StartAPieceDoor.refusal)")
+        XCTAssertEqual(try pieces(url(one)).map(\.title), ["One"])
+        XCTAssertTrue(report.leavesSomething)
+        XCTAssertTrue(ImportSummary(report, plan, ImportShown(plan, ImportDuplicates(), .init())).headline.hasSuffix(" 2 texts are still to come, because the import was stopped."))
+
+        admitted = true
+        let again = await land(plan, after: report, doors: doors)
+        XCTAssertNil(again.refusal)
+        XCTAssertEqual(again.rows.map(\.isMade), [true, true, true, true])
+    }
+
     func test_aPlanThatCannotBeImportedIsRefusedHereToo() async throws {
         var plan = try plan([("One.txt", "One.")])
         plan.setName("..")
@@ -595,6 +619,30 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(report.rows.map(\.isMade), [false])
         XCTAssertEqual(try pieces(url(project)).count, 0)
         XCTAssertEqual(try manifest(url(project)).figures ?? [], [])
+    }
+
+    /// A figure of the whole book was sent to the Trash with them, and so was
+    /// any made meanwhile that no piece in the binder owns (#175 I1).
+    func test_noFigureButAFailedPiecesOwnGoesWithIt() async throws {
+        let project = try await made(.kind(.collection))
+        var plan = ImportPlan(into: project)
+        plan.add(illustrated("One.docx", [try picture(4, 0)]))
+        let whole = FigureRecord(id: "fig-00000001", name: "cashflow", kind: .table, piece: nil, path: "figures/cashflow.csv")
+        let others = FigureRecord(id: "fig-00000002", name: "map", kind: .image, piece: "doc-elsewhere", path: "figures/map.png")
+        ProjectStore.beforeFigureAppendForTesting = { _ in
+            DocumentStore.beforeCoordinatedWriteForTesting = {
+                DocumentStore.beforeCoordinatedWriteForTesting = nil
+                self.sessions.session(for: self.url(project))?.projectStore.manifest.figures?.append(contentsOf: [whole, others])
+                self.setWritable(false, self.url(project).appendingPathComponent(".maugham/ops"))
+            }
+        }
+        defer {
+            ProjectStore.beforeFigureAppendForTesting = nil
+            DocumentStore.beforeCoordinatedWriteForTesting = nil
+        }
+        let report = await land(plan)
+        XCTAssertEqual(report.rows.map(\.isMade), [false])
+        XCTAssertEqual(try manifest(url(project)).figures ?? [], [whole, others])
     }
 
     // MARK: - Research

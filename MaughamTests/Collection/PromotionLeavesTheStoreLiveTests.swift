@@ -165,14 +165,14 @@ final class PromotionLeavesTheStoreLiveTests: XCTestCase {
     func test_aFailedPromotionLeavesTheStoreLive() async throws {
         let w = try await openWindow()
         let aPath = try XCTUnwrap(w.a.path)
-        let returnsBefore = w.store.promotionReturns
+        let returnsBefore = w.store.withdrawalReturns
         var heldMidway = false, bLiveMidway = false
 
         do {
             _ = try await w.projectStore.promotePieceToProject(
                 pieceId: w.a.id, destination: root.appendingPathComponent("Promoted A"),
                 afterStaging: {
-                    heldMidway = w.store.isWithdrawnForPromotion(path: aPath)
+                    heldMidway = w.store.isWithdrawn(path: aPath)
                     bLiveMidway = !w.bDoc.isClosed && w.store.presenter != nil
                     self.occupyStagedManifestPath()
                 })
@@ -187,8 +187,8 @@ final class PromotionLeavesTheStoreLiveTests: XCTestCase {
 
         XCTAssertTrue(heldMidway, "the piece's path was not held while its file was staged away")
         XCTAssertTrue(bLiveMidway, "the store was closed during the promotion")
-        XCTAssertFalse(w.store.isWithdrawnForPromotion(path: aPath), "the failure never gave the path back")
-        XCTAssertEqual(w.store.promotionReturns, returnsBefore + 1,
+        XCTAssertFalse(w.store.isWithdrawn(path: aPath), "the failure never gave the path back")
+        XCTAssertEqual(w.store.withdrawalReturns, returnsBefore + 1,
                        "an editor left on the closed piece is never told to load again")
         try await assertTheWindowIsLive(w)
 
@@ -209,14 +209,14 @@ final class PromotionLeavesTheStoreLiveTests: XCTestCase {
     /// Collection's store is live.
     func test_aSuccessfulPromotionLeavesTheCollectionLive() async throws {
         let w = try await openWindow()
-        let returnsBefore = w.store.promotionReturns
+        let returnsBefore = w.store.withdrawalReturns
         let destination = root.appendingPathComponent("Promoted A")
 
         let promotion = try await w.projectStore.promotePieceToProject(pieceId: w.a.id, destination: destination)
 
         XCTAssertEqual(promotion.url, destination)
-        XCTAssertFalse(w.store.isWithdrawnForPromotion(path: try XCTUnwrap(w.a.path)))
-        XCTAssertEqual(w.store.promotionReturns, returnsBefore + 1)
+        XCTAssertFalse(w.store.isWithdrawn(path: try XCTUnwrap(w.a.path)))
+        XCTAssertEqual(w.store.withdrawalReturns, returnsBefore + 1)
         try await assertTheWindowIsLive(w)
 
         let item = try XCTUnwrap(w.projectStore.manifest.structure.first { $0.id == w.a.id })
@@ -355,14 +355,14 @@ final class PromotionLeavesTheStoreLiveTests: XCTestCase {
         let hold = await w.store.withdrawForPromotion(path: aPath)
         var woke = false
         let waiter = Task { @MainActor in
-            await w.store.waitWhileWithdrawnForPromotion(path: aPath)
+            await w.store.waitWhileWithdrawn(path: aPath)
             woke = true
         }
         // Until the waiter has either reached the hold (one load waiting on
         // it) or gone past it (woke): a state, never a clock.
-        while !woke && w.store.loadsWaitingForPromotion(path: aPath) == 0 { await Task.yield() }
+        while !woke && w.store.loadsWaiting(path: aPath) == 0 { await Task.yield() }
         XCTAssertFalse(woke, "a load of the held piece went on while it was held")
-        XCTAssertEqual(w.store.loadsWaitingForPromotion(path: aPath), 1)
+        XCTAssertEqual(w.store.loadsWaiting(path: aPath), 1)
 
         w.store.returnFromPromotion(hold)
         await waiter.value
@@ -378,10 +378,10 @@ final class PromotionLeavesTheStoreLiveTests: XCTestCase {
         let first = await w.store.withdrawForPromotion(path: aPath)
         let second = await w.store.withdrawForPromotion(path: aPath)
         w.store.returnFromPromotion(second)
-        XCTAssertTrue(w.store.isWithdrawnForPromotion(path: aPath),
+        XCTAssertTrue(w.store.isWithdrawn(path: aPath),
                       "another promotion's return gave back the first one's hold")
         w.store.returnFromPromotion(first)
-        XCTAssertFalse(w.store.isWithdrawnForPromotion(path: aPath))
+        XCTAssertFalse(w.store.isWithdrawn(path: aPath))
         await w.bDoc.close()
     }
 
@@ -401,7 +401,7 @@ final class PromotionLeavesTheStoreLiveTests: XCTestCase {
                            "\u{201C}Story C\u{201D} is being promoted right now \u{2014} try again when it has finished.")
         }
         XCTAssertFalse(w.aDoc.isClosed, "the refused promotion closed the piece")
-        XCTAssertFalse(w.store.isWithdrawnForPromotion(path: try XCTUnwrap(w.a.path)))
+        XCTAssertFalse(w.store.isWithdrawn(path: try XCTUnwrap(w.a.path)))
         XCTAssertEqual(stagingTrees(), [])
         await w.aDoc.close()
         await w.bDoc.close()
@@ -541,15 +541,15 @@ final class PromotionLeavesTheStoreLiveTests: XCTestCase {
         let source = try String(
             contentsOf: SourceTree.repoRoot.appendingPathComponent("Maugham/Views/EditorHost.swift"),
             encoding: .utf8)
-        XCTAssertTrue(source.contains(".onChange(of: documentStore.promotionReturns)"),
+        XCTAssertTrue(source.contains(".onChange(of: documentStore.withdrawalReturns)"),
                       "an editor the promotion closed under is never told to load again")
-        XCTAssertTrue(source.contains("await documentStore.waitWhileWithdrawnForPromotion(path: path)"),
+        XCTAssertTrue(source.contains("await documentStore.waitWhileWithdrawn(path: path)"),
                       "a load of the held piece does not wait for the promotion")
-        XCTAssertTrue(source.contains("guard !documentStore.isWithdrawnForPromotion(path: path),"),
+        XCTAssertTrue(source.contains("guard !documentStore.isWithdrawn(path: path),"),
                       "a load that finished mid-promotion registers over a staged-away file")
         XCTAssertTrue(source.contains("let still = currentItem, Self.loadsAsAManuscript(still),"),
                       "a load that outlived a promotion registers at a reference's old path")
-        XCTAssertTrue(source.contains("} catch is ManuscriptBeingPromoted {"),
+        XCTAssertTrue(source.contains("} catch is any ManuscriptWithdrawn {"),
                       "the door's refusal is shown as a failed load")
     }
 }

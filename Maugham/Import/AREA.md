@@ -50,11 +50,11 @@ Outside files: read, planned in rows on a sheet, written as Markdown or Fountain
 
 - **Nothing is written to disk before the writer presses Import**, and a name from a file never becomes a path.
 - **No word is lost untold.** Whatever does not come across as it was is an `ImportLoss`.
-- **What a file costs to read is bounded** (`ImportXML.Budget`); spend on whatever it can repeat by reference.
+- **What a file costs to read is bounded**: its size, asked before it is read (`ImportSource.mostBytes`), then `ImportXML.Budget`; spend on whatever it can repeat by reference.
 - **A reader records; it does not decide.** Scene breaks, part starts and titles stay as facts, so splitting loses nothing. A script's line types are roles (`ScriptLine`); only the writer adds Fountain's marks.
 - **What text would read as is asked of Maugham's own parsers, never spelled again here.** `MarkdownInline` writes, reads back, and guards what nobody marked. New grammar goes in the awkward list in `ImportMarkdownWriterTests`.
-- **The plan keeps a choice apart from a default** (`chosenForm`, `form`). Defaults are worked out again in `settle`; a choice is never overwritten.
-- **An edit writes again only the texts it changes** (`textVersion`); typing a title writes none. The sheet makes edits one at a time off the main actor; the plan has typing when it rests (`ImportSheetModel`).
+- **The plan keeps a choice apart from a default** (`chosenForm`, `form`). Only defaults are worked out again (`settle`).
+- **An edit writes again only the texts it changes** (`textVersion`). The sheet makes edits one at a time off the main actor; the plan has typing when it rests (`ImportSheetModel`).
 - **One sheet for the whole app.** A new door asks `ImportDesk`. A row draws only what `ImportShown` worked out.
 - **No invisible character is ever added to a manuscript.** It can stop a PDF compile.
 - **A written paragraph is a manuscript paragraph**, exactly as `ParagraphParser` cuts the text. Notes anchor inside one.

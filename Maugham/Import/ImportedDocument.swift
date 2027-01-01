@@ -283,6 +283,8 @@ struct ImportLoss: Sendable, Equatable {
         case typedMarks
         /// Typed list markers held as text by a non-breaking space. Nothing shows.
         case typedLists
+        /// Spaces that hold two words on one line, made wider or ordinary.
+        case heldSpaces
         /// Two emphases touching with no space between, made one.
         case emphasis
         /// Breaks inside a heading, a table cell, a caption or a link.
@@ -350,7 +352,7 @@ struct ImportLoss: Sendable, Equatable {
              .typedMarks, .links, .footnotes, .images, .lineTypes, .shots, .sceneNumbers, .scriptAsProse,
              .omittedScenes, .alternates, .planning, .titlePage:
             return words > 0 ? .words : .shown
-        case .formatting, .joinedLines, .underline, .typedLists, .emphasis, .lineBreaks, .nestedLists, .listNumbers, .production:
+        case .formatting, .joinedLines, .underline, .typedLists, .heldSpaces, .emphasis, .lineBreaks, .nestedLists, .listNumbers, .production:
             return words > 0 ? .words : .quiet
         }
     }
@@ -385,6 +387,9 @@ struct ImportLoss: Sendable, Equatable {
             return "In \(counted("place", "places")) a small mark is added, so that what was typed is not taken for formatting. "
                 + "You can see it in the text."
         case .typedLists: return counted("line that looks", "lines that look") + " like a list stay\(count == 1 ? "s" : "") as typed."
+        case .heldSpaces:
+            return inScript ? "Spaces that keep two words on one line are ordinary spaces now."
+                : "Narrow spaces that keep two words on one line are as wide as any other now."
         case .emphasis: return "Bold and italics that touch are made one, in \(counted("place", "places"))."
         case .lineBreaks: return counted("line break", "line breaks") + " inside a heading, "
             + (inScript ? "a name or a direction " : "a table or a link ")

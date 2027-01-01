@@ -24,7 +24,7 @@ final class ImportDeskTests: XCTestCase {
             sessions: sessions ?? ProjectSessionRegistry(), record: { [unowned self] in recorded.append($0) },
             choose: { [unowned self] in chosen += 1; return [URL(fileURLWithPath: "/x/Net.txt")] },
             doors: .init(
-                expand: { urls in
+                expand: { urls, _ in
                     .init(files: urls.map { ImportFile(name: $0.lastPathComponent, modified: nil, data: Data("A net by the tide.".utf8), topLevel: $0) })
                 },
                 land: { plan, _, _, _ in await land?(plan) ?? .init() }))

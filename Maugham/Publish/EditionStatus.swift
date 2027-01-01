@@ -536,8 +536,8 @@ enum EditionStatus {
                     document.annotations(filter: AnnotationFilter(
                         kinds: [.query, .craftNote], statuses: [.open]))
                 }
-            } catch is ManuscriptBeingPromoted {
-                // A reader skips a piece a promotion is moving (shell p4
+            } catch is any ManuscriptWithdrawn {
+                // A reader skips a piece somebody holds (a promotion; shell p4
                 // Task 11 fix round 1, I1): no questions read from it now.
                 openQuestions = []
             }

@@ -64,8 +64,8 @@ public enum TestOpenDocumentTool: MCPTool {
                 session: sessionId,
                 presenter: ds.presenter,
                 through: ds)
-        } catch let promoting as ManuscriptBeingPromoted {
-            throw promoting
+        } catch let held as any ManuscriptWithdrawn {
+            throw held
         } catch let waiting as DocumentLoadError {
             // Typed, so `tools/call` answers `waiting_for_piece` rather than an
             // invalid argument (fix round 1, M4).

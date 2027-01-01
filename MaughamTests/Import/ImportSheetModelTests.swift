@@ -45,9 +45,22 @@ final class ImportSheetModelTests: XCTestCase {
         return (0..<120).map { words[($0 * (seed * 2 + 1) + $0 / 7 * seed + seed) % words.count] + "\(($0 * seed) % 17)" }.joined(separator: " ") + "."
     }
 
+    /// What is dropped later is counted with what the sheet has (#175 I2).
+    func test_whatIsHeldIsToldToTheNextReading() async {
+        let asked = OSAllocatedUnfairLock(initialState: [Int]())
+        var doors = doors([Self.file("One.txt", "12345")])
+        let expand = doors.expand
+        doors.expand = { urls, held in asked.withLock { $0.append(held) }; return expand(urls, held) }
+        let model = ImportSheetModel(folder: URL(fileURLWithPath: "/x"), doors: doors)
+        model.read([URL(fileURLWithPath: "/x/a")])
+        model.read([URL(fileURLWithPath: "/x/b")])
+        await settled(model)
+        XCTAssertEqual(asked.withLock { $0 }, [0, 5])
+    }
+
     private func doors(_ files: [ImportFile] = [], passed: [ImportPassedOver] = []) -> ImportSheetModel.Doors {
         ImportSheetModel.Doors(
-            expand: { _ in .init(files: files, passedOver: passed) },
+            expand: { _, _ in .init(files: files, passedOver: passed) },
             pieces: { _ in ImportPieces() },
             land: { plan, _, _, _ in Self.all(plan) { _ in .made(id: "a") } })
     }
@@ -155,7 +168,7 @@ final class ImportSheetModelTests: XCTestCase {
         let harbour = project("Harbour"), quay = project("Quay")
         let count = OSAllocatedUnfairLock(initialState: 0)
         var doors = doors()
-        doors.expand = { _ in
+        doors.expand = { _, _ in
             let n = count.withLock { $0 += 1; return $0 }
             return .init(files: [Self.file("\(n).txt", Self.story(n))])
         }
@@ -459,7 +472,7 @@ final class ImportSheetModelTests: XCTestCase {
         let harbour = project("Harbour"), quay = project("Quay")
         let count = OSAllocatedUnfairLock(initialState: 0)
         var doors = doors()
-        doors.expand = { _ in
+        doors.expand = { _, _ in
             let n = count.withLock { $0 += 1; return $0 }
             return .init(files: [Self.file("Net \(n).txt", Self.story(n))])
         }

@@ -129,7 +129,7 @@ final class ReadingLanguageTests: XCTestCase {
         XCTAssertNil(ReadingLanguage.kept(nil, openItem: loose))
         let modifier = SourceScan.codeLines(of: try SourceTree.read("Maugham/Views/ReadingLanguageModifier.swift"))
             .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
-        XCTAssertTrue(modifier.contains(".onChange(of: documentStore?.promotionReturns) { _, _ in"))
+        XCTAssertTrue(modifier.contains(".onChange(of: documentStore?.withdrawalReturns) { _, _ in"))
         XCTAssertTrue(modifier.contains("if ReadingLanguage.kept(editorControl.translationLanguage, openItem: item) != editorControl.translationLanguage { choose(nil) }"))
     }
 

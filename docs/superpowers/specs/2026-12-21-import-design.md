@@ -107,7 +107,7 @@ Import is one act. When it finishes, the project opens and a summary says what w
 | Bold, italic, strikethrough | `**`, `*`, `~~`, with spaces moved outside the marks |
 | Underline | Italic, and told |
 | Line break inside a paragraph | A hard break |
-| Double spaces after a full stop, non-breaking spaces | Non-breaking spaces become ordinary ones; double spaces are kept |
+| Double spaces after a full stop, non-breaking spaces | Both are kept. A narrow non-breaking space is made the usual width, and told: the default book font has none, and the PDF would show no space at all. In a script both kinds become ordinary, and told, since Fountain knows a heading by one (amended 2027-01-01, #175) |
 | Lists, tables, footnotes, links | The Markdown the manuscript already supports (ADR 0033); a table that would be far larger written than its words is written as paragraphs, and told |
 | Images | In a research note, beside the text. In the manuscript, the existing whole-line image form |
 | Page headers and footers, text boxes, drawings | Left out and told |
@@ -178,6 +178,7 @@ The file is binary but mostly ASCII. A text in it is a series of blocks: a 4-dig
 - **`ImportPlan`**, pure: the rows, their destinations, splits, duplicates and defaults. The sheet edits this value and nothing else, so every rule above is testable without a window.
 - **Landing** uses the routes that exist. Manuscript pieces go through the *piece holding text* route (`addPieceHolding`, widened to take a format), whose one door is `Document.load`, so the words enter the op log as the author's on this Mac and tripwire 52's writers are unchanged. It asks `.startAPiece` first, as New Piece does. Comments go through `Document.addAnnotation` once the piece is loaded. Research goes through `createResearchNote` and `createResearchAsset`; the note-filing census gains its caller deliberately.
 - **Duplicates** use `ShingleMatcher` over the text with quotes, case and spacing evened out. Overlap alone cannot tell a copy from an excerpt, so a pair is judged on the share of each text found in the other.
+- **Size.** A file's size is asked before it is read, against what the reader of its kind takes, and what one sheet holds together is bounded by what a zip may unpack to; whatever is passed over is listed with the reason (#175).
 - **Untrusted input.** Zips are read through `ZipArchive`, which already refuses unsafe names and oversized entries. Entry names are never used as paths; every file name is minted from the title. XML is read by `ImportXML`, over `XMLParser`: `XMLDocument` drops a text node that is only spaces, which glues two words together, and ends the process on deep nesting. It refuses a file with a DTD or nested past its cap, follows no external reference, and spends a budget shared by the whole file: one that would cost more memory or time than any book is refused, not cut short. Nested zips are not opened.
 - **Failure.** A new project is built whole or not at all: if landing fails part way, it goes to the Trash and the sheet stays open. In an existing project, pieces already made stay and the summary names what was not. Retrying offers only the rest.
 

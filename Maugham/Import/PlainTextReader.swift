@@ -9,7 +9,12 @@ enum PlainTextReader {
     /// The columns a hard-wrapped file's longest line falls in.
     private static let wrapWidths = 50...100
 
+    /// As much as an old Final Draft file may be, which is mostly text too: over
+    /// two million words.
+    static let mostBytes = FinalDraftBinary.mostBytes
+
     static func passingThrough(_ data: Data, format: DocumentFormat) throws -> ImportedDocument {
+        guard data.count <= mostBytes else { throw ImportRefusal.tooLarge }
         var document = ImportedDocument(manuscriptFormat: format)
         let text = withoutMaughamsOwnMarks(try decode(data, losses: &document.losses))
         document.paragraphs = ParagraphParser.parse(text, preservesHeldBlankLines: format.preservesHeldBlankLines)
@@ -29,6 +34,7 @@ enum PlainTextReader {
     }
 
     static func read(_ data: Data) throws -> ImportedDocument {
+        guard data.count <= mostBytes else { throw ImportRefusal.tooLarge }
         var document = ImportedDocument()
         let text = try decode(data, losses: &document.losses)
         let pages = text.split(separator: "\u{0C}", omittingEmptySubsequences: false).map {

@@ -37,6 +37,22 @@ final class WebLinkScannerTests: XCTestCase {
         }
     }
 
+    /// A paragraph of titles nobody closed was gone through to its end from each
+    /// of them, in every preview (#175 I8).
+    func test_titlesNobodyClosedAreLookedForOnce() throws {
+        for (piece, end) in [("[x](a (", ""), ("[x](a (", ") y"), ("[x](a \"", ""), ("[x](a \u{201C}", "\u{201D}"), ("[x](a (\\", "")] {
+            let text = String(repeating: piece, count: 2_000) + end
+            var steps = 0
+            XCTAssertEqual(WebLinkScanner.scan(text as NSString, solid: [], markers: [], titleSteps: &steps), [], piece)
+            XCTAssertLessThan(steps, 2 * text.utf16.count, piece)
+        }
+        // What was found once is not taken for the end of a later title, and an
+        // escaped mark ends none.
+        XCTAssertEqual(parse(#"[a](https://a.com (b) [c](https://c.com (d)) [e](https://e.com "f") [g](https://g.com (\)))"#),
+                       [.text("[a](https://a.com (b) "), try link([.text("c")], "https://c.com"), .text(" "),
+                        try link([.text("e")], "https://e.com"), .text(" "), try link([.text("g")], "https://g.com")])
+    }
+
     /// Emphasis marks in an address are the address's.
     func test_anAddressTakesNoPartInEmphasis() throws {
         XCTAssertEqual(parse("*a [b](https://b.com/x*y) c*"),

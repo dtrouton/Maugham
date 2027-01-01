@@ -62,7 +62,7 @@ enum ImportLanding {
 
         /// The plan's, in its order.
         var rows: [Row] = []
-        /// Why nothing was written at all.
+        /// Why nothing was written at all, or why the rest was not.
         var refusal: String?
         /// The project that was made, which stands also when the import was
         /// cancelled after its first piece.
@@ -278,6 +278,11 @@ private final class Landing {
         for (id, lease) in leases {
             await tryOriginalsAgain(in: lease.session)
             for row in going where project(of: row) == id && !isCancelled() {
+                // Asked again: what this Mac may write can change on another meanwhile.
+                if row.destination == .manuscript, await !doors.admits(lease.session.projectStore) {
+                    stopped(lease.session.projectStore, before: row)
+                    break
+                }
                 _ = await land(row, in: lease.session, as: nil)
             }
             tellWhatHasGone(from: lease.session)
@@ -297,6 +302,14 @@ private final class Landing {
     private func refused(_ reason: String) -> Report {
         report.refusal = reason
         return report
+    }
+
+    /// `row` and the rest for `store`'s project are left as not made; what landed
+    /// there stays, and the summary counts it.
+    private func stopped(_ store: ProjectStore, before row: Row) {
+        let hasSome = report.rows.contains { $0.isMade && $0.project == ProjectSessionRegistry.key(for: store.url) }
+        let said = "\(hasSome ? "The rest was not" : "Nothing was") imported into “\(store.manifest.title)”. \(StartAPieceDoor.refusal)"
+        report.refusal = [report.refusal, said].compactMap { $0 }.joined(separator: " ")
     }
 
     private func borrow(_ url: URL) async throws -> ProjectSessionRegistry.Lease {
@@ -550,22 +563,23 @@ private final class Landing {
                                                 stops: { self.isCutOff = self.isCutOff || self.sessions.isQuitting(); return self.isCutOff })
         })
 
-        let figures = Set((store.manifest.figures ?? []).map(\.id))
+        let id = made?.id ?? ProjectStore.newId(prefix: "doc")
         do {
             let item: StructureItem
             if let made {
-                try await store.openNewPiece(made, holding: written.text, landing)
+                try await store.openFirstPiece(made, holding: written.text, landing)
                 item = made
             } else {
                 item = try await store.addPieceHolding(
-                    written.text, title: row.title, format: row.form == .script ? .fountain : .markdown, linkedTo: nil, landing: landing)
+                    written.text, title: row.title, format: row.form == .script ? .fountain : .markdown, linkedTo: nil, id: id, landing: landing)
             }
             return (item.id, item.title, problems)
         } catch {
-            // Its pictures go with it. Those of a piece that is still there stay.
-            let pieces = Set(TreeWalk.collectIds(in: store.manifest.structure))
-            for figure in store.manifest.figures ?? [] where !figures.contains(figure.id) && !pieces.contains(figure.piece ?? "") {
-                _ = try? await store.removeFigure(id: figure.id)
+            // Its pictures go with it, and no other figure: one of the whole book,
+            // or another piece's, may have been made or have synced in meanwhile.
+            // Those of a piece that is still there stay.
+            if TreeWalk.find(id: id, in: store.manifest.structure) == nil {
+                for figure in store.manifest.figures ?? [] where figure.piece == id { _ = try? await store.removeFigure(id: figure.id) }
             }
             throw error
         }

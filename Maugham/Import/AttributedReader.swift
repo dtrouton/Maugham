@@ -8,7 +8,12 @@ import MaughamCore
 /// two types, unlike HTML.
 enum AttributedReader {
 
+    /// Mostly pictures in a file this long, which RTF spells out in letters. Its
+    /// text is held to what plain text is (`attributed`).
+    static let mostBytes = 128 * 1024 * 1024
+
     static func rtf(_ data: Data, maxDepth: Int = RTFSource.maxDepth) throws -> ImportedDocument {
+        guard data.count <= mostBytes else { throw ImportRefusal.tooLarge }
         let source = RTFSource(data, maxDepth: maxDepth)
         if source.isTooDeep { throw ImportRefusal.tooDeep }
         let text = try attributed(source.cleaned, .rtf)
@@ -24,6 +29,7 @@ enum AttributedReader {
     }
 
     static func doc(_ data: Data) throws -> ImportedDocument {
+        guard data.count <= mostBytes else { throw ImportRefusal.tooLarge }
         // Office wraps a locked `.docx` in this older format, which says so.
         if data.range(of: Data("EncryptedPackage".utf8.flatMap { [$0, 0] })) != nil {
             throw ImportRefusal.passwordProtected
@@ -100,11 +106,14 @@ enum AttributedReader {
     }
 
     private static func attributed(_ data: Data, _ type: NSAttributedString.DocumentType) throws -> NSAttributedString {
+        let text: NSAttributedString
         do {
-            return try NSAttributedString(data: data, options: [.documentType: type], documentAttributes: nil)
+            text = try NSAttributedString(data: data, options: [.documentType: type], documentAttributes: nil)
         } catch {
             throw ImportRefusal.damaged
         }
+        guard text.length <= PlainTextReader.mostBytes else { throw ImportRefusal.tooLarge }
+        return text
     }
 
     /// Text kept outside the body. One whose words are all in what was read is

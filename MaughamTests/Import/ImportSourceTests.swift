@@ -107,6 +107,59 @@ final class ImportSourceTests: XCTestCase {
         XCTAssertEqual(said(out), ["inner.zip": .zipInsideZip, "sheet.xlsx": .unknownType])
     }
 
+    /// Of `bytes`, and next to none of the disk's.
+    private func putHollow(_ path: String, _ bytes: Int) throws -> URL {
+        let url = try put(path, "")
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: UInt64(bytes))
+        try file.close()
+        return url
+    }
+
+    /// A file's size is asked before any of it is read (#175 I2).
+    func test_aFileTooLargeForItsReaderIsPassedOverUnread() throws {
+        for ext in ["txt", "md", DocumentFormat.fountain.fileExtension, "rtf", "doc", "docx", "fdr", "fdx", ""] {
+            let name = ext.isEmpty ? "Old story" : "a.\(ext)"
+            let out = ImportSource.expand([try putHollow(name, ImportSource.mostBytes(ext) + 1)])
+            XCTAssertEqual(out.files, [], name)
+            XCTAssertEqual(said(out), [name: .tooLarge])
+        }
+        XCTAssertEqual(ImportPassedOver.Reason.tooLarge.message, "It is too large to read.")
+        let whole = ImportSource.expand([try putHollow("b.txt", ImportSource.mostBytes("txt"))])
+        XCTAssertEqual(whole.files.map(\.data.count), [ImportSource.mostBytes("txt")])
+        // Read, it would be a damaged one.
+        let zip = ImportSource.expand([try putHollow("c.zip", 1_001)], maxZipBytes: 1_000)
+        XCTAssertEqual(said(zip), ["c.zip": .zipTooLarge])
+    }
+
+    func test_aFileTooLargeForItsReaderInAZipIsPassedOver() throws {
+        let long = String(repeating: "x", count: ImportSource.mostBytes("txt") + 1)
+        let out = ImportSource.expand([try putZip("a.zip", [("long.txt", long), ("one.txt", "1"), ("b.pages", long)])])
+        XCTAssertEqual(out.files.map(\.name), ["one.txt", "b.pages"])
+        XCTAssertEqual(said(out), ["long.txt": .tooLarge])
+    }
+
+    /// Nobody opens one, so its bytes are not wanted: its own refusal is said.
+    func test_aPagesFileIsNotRead() throws {
+        let out = ImportSource.expand([try putHollow("a.pages", 10)], maxHeldBytes: 5)
+        XCTAssertEqual(out.files.map(\.data), [Data()])
+        XCTAssertEqual(out.passedOver, [])
+    }
+
+    func test_allTheFilesOfAnImportTogetherAreBounded() throws {
+        try put("box/a.txt", "12345")
+        try put("box/b.txt", "123456")
+        try put("box/c.txt", "12345")
+        _ = try putZip("box/d.zip", [("e.txt", "123456"), ("f.txt", "")])
+        let box = dir.appendingPathComponent("box")
+        let out = ImportSource.expand([box], maxHeldBytes: 10)
+        XCTAssertEqual(out.files.map(\.name), ["a.txt", "c.txt", "f.txt"])
+        XCTAssertEqual(said(out), ["b.txt": .tooMuch, "e.txt": .tooMuch])
+        // With what the sheet has from before.
+        XCTAssertEqual(ImportSource.expand([box], held: 5, maxHeldBytes: 10).files.map(\.name), ["a.txt", "f.txt"])
+        XCTAssertEqual(ImportSource.expand([box]).files.count, 5, "control")
+    }
+
     func test_aSymlinkInsideAZipIsSkippedWithoutAWord() throws {
         try put("src/real.txt")
         let src = dir.appendingPathComponent("src")
@@ -154,9 +207,9 @@ final class ImportSourceTests: XCTestCase {
     }
 
     func test_aZipPastTheCapOrNotAZipIsRefusedWithItsReason() throws {
-        let big = try putZip("big.zip", [("a.txt", "0123456789")])
+        let big = try putZip("big.zip", [("a.txt", String(repeating: "x", count: 10_000))])
         let fake = try put("fake.zip")
-        let out = ImportSource.expand([big, fake], maxZipBytes: 5)
+        let out = ImportSource.expand([big, fake], maxZipBytes: 1_000)
         XCTAssertEqual(out.files, [])
         XCTAssertEqual(said(out), ["big.zip": .zipTooLarge, "fake.zip": .damaged])
     }

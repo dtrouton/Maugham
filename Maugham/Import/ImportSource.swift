@@ -6,7 +6,7 @@ struct ImportFile: Sendable, Equatable {
     /// The file's own name with its extension. Never a path, and never used as one.
     let name: String
     let modified: Date?
-    /// Empty for a `.pages` document saved as a folder, which no reader opens.
+    /// Empty for a `.pages` document, which no reader opens.
     let data: Data
     /// The item the writer chose that this came from: itself, a folder or a zip.
     let topLevel: URL
@@ -16,7 +16,7 @@ struct ImportFile: Sendable, Equatable {
 struct ImportPassedOver: Sendable, Equatable {
     enum Reason: Sendable, Equatable {
         case unknownType, zipInsideZip, googleDocLink, maughamProject
-        case zipTooLarge, unsafeName, passwordProtected, damaged, hiddenFolder
+        case zipTooLarge, tooLarge, tooMuch, unsafeName, passwordProtected, damaged, hiddenFolder
 
         var message: String {
             switch self {
@@ -25,6 +25,8 @@ struct ImportPassedOver: Sendable, Equatable {
             case .googleDocLink: return "This is only a link to a Google Doc. In Google Drive, download the document as Word."
             case .maughamProject: return "This is a Maugham project. Open it instead."
             case .zipTooLarge: return "This zip unpacks to more than 2 GB, so it was not opened."
+            case .tooLarge: return ImportRefusal.tooLarge.message
+            case .tooMuch: return "What you chose comes to more than 2 GB, so this was not read. Import it on its own."
             case .unsafeName: return "Its name in the zip points outside the zip, so it was not read."
             case .passwordProtected: return "It is protected by a password."
             case .damaged: return "It could not be read; it may be damaged or missing."
@@ -42,6 +44,9 @@ struct ImportPassedOver: Sendable, Equatable {
 /// what was passed over. Folders are walked and zips listed; clutter and
 /// symlinks are skipped without a word. Synchronous: call it off the main actor.
 /// A cancelled task stops between two files, with what was found so far.
+///
+/// **A file's size is asked before it is read** (`mostBytes`), and all that is
+/// held for one import comes to no more than a zip may unpack to.
 enum ImportSource {
 
     struct Expansion: Sendable, Equatable {
@@ -49,10 +54,25 @@ enum ImportSource {
         var passedOver: [ImportPassedOver] = []
     }
 
-    static func expand(_ urls: [URL], maxZipBytes: Int = ZipArchive.maxTotalBytes) -> Expansion {
-        var walk = Walk(maxZipBytes: maxZipBytes)
+    /// `held` is what the import holds already, in bytes, of the `maxHeldBytes` it may.
+    static func expand(
+        _ urls: [URL], held: Int = 0, maxZipBytes: Int = ZipArchive.maxTotalBytes, maxHeldBytes: Int = ZipArchive.maxTotalBytes
+    ) -> Expansion {
+        var walk = Walk(maxZipBytes: maxZipBytes, maxHeldBytes: maxHeldBytes, held: held)
         for url in urls { walk.visit(url, topLevel: url) }
         return walk.out
+    }
+
+    /// The most of a file that is read, by its extension: what the reader of its
+    /// kind takes. A name that says nothing may be an old file of any kind.
+    static func mostBytes(_ ext: String) -> Int {
+        switch ext {
+        case "docx": return WordPackage.Limits().unpackedBytes
+        case "fdx", "fdxt": return FinalDraftXML.Limits().bytes
+        case "fdr": return FinalDraftBinary.mostBytes
+        case "doc", "rtf", "": return AttributedReader.mostBytes
+        default: return PlainTextReader.mostBytes
+        }
     }
 
     /// The extensions a reader makes a document of.
@@ -92,6 +112,9 @@ enum ImportSource {
 
     private struct Walk {
         let maxZipBytes: Int
+        let maxHeldBytes: Int
+        /// The bytes of every file held so far.
+        var held: Int
         var out = Expansion()
 
         mutating func pass(_ name: String, _ reason: ImportPassedOver.Reason, _ topLevel: URL) {
@@ -103,7 +126,7 @@ enum ImportSource {
             let name = url.lastPathComponent
             if name == "__MACOSX" || name == ".DS_Store" || name.hasPrefix("~$") || name.hasPrefix("._") { return }
             let keys: Set<URLResourceKey> = [
-                .isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .contentModificationDateKey,
+                .isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .contentModificationDateKey, .fileSizeKey,
             ]
             guard let values = try? url.resourceValues(forKeys: keys) else {
                 return pass(name, .damaged, topLevel)
@@ -122,12 +145,32 @@ enum ImportSource {
             guard values.isRegularFile == true else { return pass(name, .unknownType, topLevel) }
             let ext = ImportSource.pathExtension(name)
             guard ext == "zip" || accepts(name, topLevel) else { return }
+            // Refused from its name, so its bytes are not wanted.
+            if ext == "pages" { return package(name, modified: values.contentModificationDate, topLevel: topLevel) }
+            guard let size = values.fileSize else { return pass(name, .damaged, topLevel) }
+            if ext == "zip" {
+                // It cannot unpack to less than the limit.
+                guard size <= maxZipBytes else { return pass(name, .zipTooLarge, topLevel) }
+            } else {
+                guard hasRoom(for: size, name, topLevel) else { return }
+            }
             guard let data = try? Data(contentsOf: url) else {  // adr-0018-ok: a file being imported, not this project's manuscript
                 return pass(name, .damaged, topLevel)
             }
             if ext == "zip" { return zip(data, name: name, topLevel: topLevel) }
-            out.files.append(ImportFile(
-                name: name, modified: values.contentModificationDate, data: data, topLevel: topLevel))
+            keep(data, name: name, modified: values.contentModificationDate, topLevel: topLevel)
+        }
+
+        /// Whether `size` bytes of a file of this name are read; says why when not.
+        private mutating func hasRoom(for size: Int, _ name: String, _ topLevel: URL) -> Bool {
+            if size > ImportSource.mostBytes(ImportSource.pathExtension(name)) { pass(name, .tooLarge, topLevel); return false }
+            if size > maxHeldBytes - held { pass(name, .tooMuch, topLevel); return false }
+            return true
+        }
+
+        private mutating func keep(_ data: Data, name: String, modified: Date?, topLevel: URL) {
+            held += data.count
+            out.files.append(ImportFile(name: name, modified: modified, data: data, topLevel: topLevel))
         }
 
         /// Whether anything under a folder has a document's extension. Stops at
@@ -230,10 +273,14 @@ enum ImportSource {
                     continue
                 }
                 guard accepts(name, topLevel) else { continue }
+                if ImportSource.pathExtension(name) == "pages" {
+                    package(name, modified: entry.modified, topLevel: topLevel)
+                    continue
+                }
                 switch entry.result {
                 case .success(let bytes):
-                    out.files.append(ImportFile(
-                        name: name, modified: entry.modified, data: bytes, topLevel: topLevel))
+                    guard hasRoom(for: bytes.count, name, topLevel) else { continue }
+                    keep(bytes, name: name, modified: entry.modified, topLevel: topLevel)
                 case .failure(.unsupported("encrypted")):
                     pass(name, .passwordProtected, topLevel)
                 case .failure:

@@ -126,7 +126,27 @@ final class ImportMarkdownWriterTests: XCTestCase {
 
     func test_blankParagraphsAreDroppedAndSpacesInsideAreKept() {
         let written = write(para(), para(.body, run(" \t\u{A0}")), para(.body, run("  He left.  She\u{A0}stayed.  ")))
-        XCTAssertEqual(written.text, "He left.  She stayed.")
+        XCTAssertEqual(written.text, "He left.  She\u{A0}stayed.")
+        XCTAssertEqual(written.losses.all, [])
+    }
+
+    /// French sets one inside its quotes and before `!`. The narrow kind is not
+    /// in the font a book is set in by default, so the page would have no space.
+    func test_aNonBreakingSpaceIsKeptAndANarrowOneIsMadeTheUsualWidth() {
+        let plain = write("\u{AB}\u{A0}Oui\u{A0}\u{BB}, dit-elle\u{A0}!")
+        XCTAssertEqual(plain.text, "\u{AB}\u{A0}Oui\u{A0}\u{BB}, dit-elle\u{A0}!")
+        assertReads(plain, [plain.text])
+        XCTAssertEqual(ParagraphParser.parse(plain.text).map(\.text), [plain.text])
+        let narrow = write("\u{AB}\u{202F}Oui\u{202F}\u{BB}, dit-elle\u{A0}!")
+        XCTAssertEqual(narrow.text, plain.text)
+        XCTAssertEqual(narrow.losses.all, [ImportLoss(kind: .heldSpaces, count: 2)])
+        // A script's headings are known by an ordinary one.
+        let script = ScriptTextWriter.write(ImportedDocument(paragraphs: [para(.body, run("INT.\u{A0}PIER -\u{202F}DAY"))]))
+        XCTAssertEqual(script.text, "INT. PIER - DAY")
+        XCTAssertEqual(script.losses.all, [ImportLoss(kind: .heldSpaces, count: 2)])
+        // Held already, a typed marker needs no guard.
+        XCTAssertEqual(write("1.\u{A0}one").text, "1.\u{A0}one")
+        XCTAssertEqual(write("-\u{202F}one").text, "-\u{A0}one")
     }
 
     func test_aLineOfDashesAsterisksOrHashesIsASceneBreak() {
@@ -379,7 +399,7 @@ final class ImportMarkdownWriterTests: XCTestCase {
         for run in paragraph.runs {
             for scalar in run.text.unicodeScalars {
                 if scalar == "\n" { lines.append(Read(kind: "")) } else {
-                    lines[lines.count - 1].scalars.append(scalar == "\u{A0}" ? " " : scalar)
+                    lines[lines.count - 1].scalars.append(scalar)
                     lines[lines.count - 1].traits.append(run.traits)
                 }
             }
