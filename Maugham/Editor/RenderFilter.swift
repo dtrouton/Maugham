@@ -386,7 +386,8 @@ public enum RenderFilter {
             for i in identical where priorByIdStripped[pairs[i].id] == text {
                 held.insert(pairs[i].id)
             }
-            let pool = bucket.ids.filter { held.contains($0) }
+            // `remove`, so an id an old order names twice is handed on once.
+            let pool = bucket.ids.filter { held.remove($0) != nil }
             for (i, id) in zip(identical, pool) {
                 let before = pairs[i].id
                 if before != id, priorByIdStripped[before] != nil { dropped.append(before) }
@@ -429,8 +430,10 @@ public enum RenderFilter {
                 // id no earlier paragraph holds (a dropped id is back in it),
                 // less the identical paragraphs' ids; in stored order, so
                 // ties go to the earlier id.
+                // Each id once, or a repeated one would be its own rival.
+                var inPool = Set<String>()
                 let pool = storedOrder.compactMap { id -> (id: String, text: String)? in
-                    guard !identicalHeld.contains(id), (heldAt[id] ?? .max) >= i,
+                    guard !identicalHeld.contains(id), (heldAt[id] ?? .max) >= i, inPool.insert(id).inserted,
                           let t = priorByIdStripped[id] else { return nil }
                     return (id, t)
                 }

@@ -345,6 +345,67 @@ final class RestorePairsEquivalenceTests: XCTestCase {
         XCTAssertEqual(pairs.map(\.text), [Self.fox + " now", Self.fox])
     }
 
+    /// One id named twice, its text on the page twice and typed on above
+    /// them: the id goes to one paragraph.
+    func test_restorePairs_aRepeatedIdOfIdenticalParagraphs_isGivenOnce() {
+        let pairs = RenderFilter.restorePairs(
+            priorByIdStripped: ["aaaa": Self.fox], storedOrder: ["aaaa", "aaaa"],
+            displayParsed: [Self.fox + " now", Self.fox, Self.fox].map { ParsedParagraph(id: nil, text: $0) })
+        XCTAssertEqual(Set(pairs.map(\.id)).count, 3, "\(pairs.map(\.id))")
+        XCTAssertEqual(pairs[1].id, "aaaa", "the first unchanged copy keeps it")
+    }
+
+    /// No order that repeats ids traps the matcher or gives one id to two
+    /// paragraphs, whatever the page became.
+    func test_restorePairs_repeatedIdsInTheOrder_neverGiveOneIdTwice() {
+        var rng = SplitMix(seed: 20_270_101)
+        let ids = ["aaaa", "bbbb", "cccc", "dddd"]
+        let texts = [Self.fox, Self.cat, Self.fox + " now", "Yes.", "Yes?", "Yes!", "CUT TO:"]
+        for round in 0..<4000 {
+            let prior = Dictionary(uniqueKeysWithValues: ids.map { ($0, texts.randomElement(using: &rng)!) })
+            let order = (0..<Int.random(in: 1...7, using: &rng)).map { _ in ids.randomElement(using: &rng)! }
+            let named = prior.filter { order.contains($0.key) }
+            let page = (0..<Int.random(in: 1...6, using: &rng)).map { _ in texts.randomElement(using: &rng)! }
+            let pairs = RenderFilter.restorePairs(
+                priorByIdStripped: named, storedOrder: order,
+                displayParsed: page.map { ParsedParagraph(id: nil, text: $0) })
+            XCTAssertEqual(pairs.map(\.text), page)
+            guard Set(pairs.map(\.id)).count == page.count else {
+                return XCTFail("round \(round): prior \(named) order \(order) page \(page) gave \(pairs.map(\.id))")
+            }
+        }
+    }
+
+    private struct SplitMix: RandomNumberGenerator {
+        var state: UInt64
+        init(seed: UInt64) { state = seed }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// Through production: given to both copies, the id put one of them off
+    /// the page at the next open.
+    func test_anOldChapterOfOneParagraphNamedTwice_losesNoCopyOnReopen() async throws {
+        let (dir, docURL) = try makeTestProject(prefix: "RPE-twice-copies", initialMd: "")
+        try await OpLogStore(projectURL: dir).append(Op(
+            opId: ULID.generate(), docId: "doc-test", at: Date(timeIntervalSince1970: 1_748_000_000),
+            device: "oldmac", session: "old", kind: .typingBurst,
+            changes: [.init(paragraphId: "aaaa", prior: nil, next: Self.fox)], sequence: ["aaaa", "aaaa"]))
+        let doc = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
+        let page = [Self.fox + " now", Self.fox, Self.fox].joined(separator: "\n\n")
+        doc.setFullText(page)
+        try await doc.flushBurstNow()
+        await doc.close()
+        let again = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
+        XCTAssertEqual(again.displayText, page)
+        await again.close()
+    }
+
     /// The same through production: the old log is opened, the page is
     /// rewritten with no edits reported, and the chapter saves and reopens
     /// with the writer's words, each paragraph once.
