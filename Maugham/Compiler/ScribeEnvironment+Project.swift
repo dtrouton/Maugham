@@ -64,14 +64,16 @@ extension ScribeOrchestrator.Environment {
                 return await ScribeIngest.land(landing, store: store, documentStore: documentStore,
                                                projectURL: projectURL)
             },
-            recordFailure: { notebookId, pageId, reason in
-                ScribeIngest.updatePage(pageId, of: notebookId, in: projectURL) { page in
+            recordFailure: { [weak store] notebookId, pageId, reason in
+                guard let store else { return }
+                ScribeIngest.updatePage(pageId, of: notebookId, in: store) { page in
                     page.state = .failed
                     page.failure = reason
                 }
             },
-            recordCheck: { notebookId, pageId, result in
-                ScribeIngest.updatePage(pageId, of: notebookId, in: projectURL) { page in
+            recordCheck: { [weak store] notebookId, pageId, result in
+                guard let store else { return }
+                ScribeIngest.updatePage(pageId, of: notebookId, in: store) { page in
                     switch result {
                     case .success(let doubts):
                         page.doubts = ScribeIngest.merged(page.doubts, doubts)
@@ -215,7 +217,7 @@ enum ScribeIngest {
                 itemId: note.id, text: newBody, by: .assistant, mustLand: true,
                 expecting: current.bytes, notesOnly: true, from: store) {
             case .saved:
-                return recordRead(landing, text: text, at: here.place, projectURL: projectURL)
+                return recordRead(landing, text: text, at: here.place, in: store)
             case .changedSinceTheCallerRead:
                 continue
             case .notSaved:
@@ -284,7 +286,7 @@ enum ScribeIngest {
                     : ProjectStoreError.researchTextNotSaved(title: created.title))
             return .failed(error.localizedDescription)
         }
-        return recordRead(landing, text: text, at: here.place, projectURL: projectURL)
+        return recordRead(landing, text: text, at: here.place, in: store)
     }
 
     /// The record, after the note's text landed: `read`, the hash of what
@@ -295,9 +297,9 @@ enum ScribeIngest {
     @MainActor
     private static func recordRead(_ landing: ScribeOrchestrator.Landing, text: String,
                                    at place: ScribeOrchestrator.Notebook.Place,
-                                   projectURL: URL) -> ScribeOrchestrator.Landed {
+                                   in store: ProjectStore) -> ScribeOrchestrator.Landed {
         let read = landing.read
-        let recorded = updatePage(landing.pageId, of: landing.notebookId, in: projectURL) { page in
+        let recorded = updatePage(landing.pageId, of: landing.notebookId, in: store) { page in
             page = NotebookRecord.Page(
                 state: .read,
                 scribeHash: TranscriptionSections.contentHash(ofText: text),
@@ -314,11 +316,19 @@ enum ScribeIngest {
 
     /// One page of a notebook's record changed and the record written whole.
     /// False (logged) when the write failed.
+    ///
+    /// **An entry is made only for a page the notebook holds** (#176 S7): a
+    /// record destroyed with its notebook while a page was checked is not made
+    /// again. An entry that is there is still changed, its page in the Trash
+    /// or not: a page put back brings its doubts with it.
     @MainActor
     @discardableResult
-    static func updatePage(_ pageId: String, of notebookId: String, in projectURL: URL,
+    static func updatePage(_ pageId: String, of notebookId: String, in store: ProjectStore,
                            _ change: (inout NotebookRecord.Page) -> Void) -> Bool {
+        let projectURL = store.url
         var record = NotebookRecord.load(forNotebook: notebookId, in: projectURL)
+        guard record.pages[pageId] != nil
+                || notebook(notebookId, in: store)?.place(of: pageId) != nil else { return true }
         var page = record.page(pageId)
         change(&page)
         record.pages[pageId] = page

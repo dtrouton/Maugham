@@ -647,7 +647,7 @@ final class ScribeOrchestratorTests: XCTestCase {
     private func confirm(_ book: Book, page index: Int, state: NotebookRecord.State? = nil) throws {
         let section = try XCTUnwrap(TranscriptionSections(parsing: try noteBody(book) ?? "")
             .section(forPage: book.pages[index].title))
-        XCTAssertTrue(ScribeIngest.updatePage(book.pages[index].id, of: book.notebook.id, in: book.url) { page in
+        XCTAssertTrue(ScribeIngest.updatePage(book.pages[index].id, of: book.notebook.id, in: book.store) { page in
             page.confirmedHash = section.contentHash
             page.confirmedAt = Date()
             if let state { page.state = state }
@@ -665,7 +665,7 @@ final class ScribeOrchestratorTests: XCTestCase {
         _ = await book.scribe.transcribe(notebookId: book.notebook.id)
         let before = try XCTUnwrap(try noteBody(book))
         try confirm(book, page: 1, state: .failed)
-        XCTAssertTrue(ScribeIngest.updatePage(book.pages[2].id, of: book.notebook.id, in: book.url) {
+        XCTAssertTrue(ScribeIngest.updatePage(book.pages[2].id, of: book.notebook.id, in: book.store) {
             $0.state = .failed
         })
         runners = []
@@ -1284,5 +1284,31 @@ final class ScribeOrchestratorTests: XCTestCase {
                                                failure: .refused(NotebookReading.duplicateTitle("Page 2")))))
         XCTAssertEqual(try titles(book), ["Page 1"])
         XCTAssertEqual(record(book).page(book.pages[1].id).state, .unread)
+    }
+
+    /// **A check that comes back for a notebook that has gone** (#176 S7): in
+    /// the Trash, its doubts join the record a restore brings back; destroyed,
+    /// its record is not made again. Disable experiment: drop `updatePage`'s
+    /// guard and the destroyed notebook's record is written.
+    func test_aCheckOfANotebookThatHasGoneNeverMakesItsRecordAgain() async throws {
+        for destroyed in [false, true] {
+            held = Held()
+            checkAnswer = Self.hold
+            let book = try await openBook(pageCount: 1)
+            let run = Task { await book.scribe.transcribe(notebookId: book.notebook.id) }
+            let check = await held.wait()
+            XCTAssertTrue(check.isCheck, "premise")
+            let file = try NotebookRecord.fileURL(forNotebook: book.notebook.id, in: book.url)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "premise: the page landed")
+
+            try await book.store.deleteResearchItems(ids: [book.notebook.id])
+            if destroyed { try await book.store.emptyTrash() }
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), !destroyed, "premise")
+            check.release(.resultText(#"{"doubts": [{"quote": "of", "reason": "the page says off"}]}"#))
+            _ = await run.value
+
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), !destroyed)
+            XCTAssertEqual(record(book).page(book.pages[0].id).doubts.map(\.quote), destroyed ? [] : ["words", "of"])
+        }
     }
 }
