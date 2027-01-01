@@ -35,6 +35,20 @@ enum NotebookPlacing {
     /// (`NotebookReading.titleRefusal`).
     @MainActor
     static func composition(of notebookId: String, store: ProjectStore) async -> NotebookReview.Composition? {
+        await settle(notebookId, store: store)
+        return saved(of: notebookId, store: store)
+    }
+
+    /// The note door lands what it holds for the notebook's note.
+    @MainActor
+    private static func settle(_ notebookId: String, store: ProjectStore) async {
+        guard let note = ScribeIngest.transcriptionNote(in: notebookId, store: store) else { return }
+        await store.documentStore?.settleResearchNoteEdits(itemId: note.id)
+    }
+
+    /// `composition` over the files as they are: nothing suspends.
+    @MainActor
+    private static func saved(of notebookId: String, store: ProjectStore) -> NotebookReview.Composition? {
         guard let notebook = TreeWalk.find(id: notebookId, in: store.manifest.research), notebook.isNotebook,
               NotebookReading.titleRefusal(notebook) == nil else { return nil }
         let pages = NotebookReading.pages(of: notebook).map { NotebookReview.Page(id: $0.id, title: $0.title) }
@@ -42,26 +56,29 @@ enum NotebookPlacing {
         guard let note = ScribeIngest.transcriptionNote(in: notebookId, store: store) else {
             return NotebookReview.compose(pages: pages, sections: TranscriptionSections(parsing: ""), record: record)
         }
-        await store.documentStore?.settleResearchNoteEdits(itemId: note.id)
         guard let body = ScribeIngest.body(of: note, store: store) else { return nil }
-        return NotebookReview.compose(pages: pages, sections: TranscriptionSections(parsing: body.text), record: record)
+        let text = store.carryingMarkers(in: body.text, ofNotebook: notebookId)
+        return NotebookReview.compose(pages: pages, sections: TranscriptionSections(parsing: text), record: record)
     }
 
     /// **Place… → New Chapter / New Story** (D7): the settled `.startAPiece`
     /// posture first, exactly as File ▸ New does (`StartAPieceDoor.admits`,
     /// which tells a refusal), then the checked pages as saved, then the
     /// piece by Duplicate's route (`ProjectStore.addPieceHolding`), linked
-    /// to the notebook. `admits` is the door; a test hands its own.
+    /// to the notebook. `admits` is the door; a test hands its own. It is asked
+    /// after the note has settled, and nothing suspends between its answer and
+    /// the piece (#176 S4): the posture written under is the one it gave.
     @MainActor
     static func placeAsNewPiece(notebookId: String, store: ProjectStore,
                                 admits: (ProjectStore) async -> Bool = StartAPieceDoor.admits(store:))
         async -> Outcome {
         guard newPieceTitle(store.manifest) != nil else { return .failed(oneDocument) }
+        await settle(notebookId, store: store)
         guard await admits(store) else { return .refusedAndTold }
         guard let notebook = TreeWalk.find(id: notebookId, in: store.manifest.research) else {
             return .failed(notebookGone)
         }
-        guard let composition = await composition(of: notebookId, store: store) else {
+        guard let composition = saved(of: notebookId, store: store) else {
             return .failed(NotebookReading.titleRefusal(notebook) ?? unreadable)
         }
         guard !composition.placed.isEmpty else { return .failed(nothingChecked) }

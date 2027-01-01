@@ -352,4 +352,28 @@ final class NotebookPlacingTests: XCTestCase {
         XCTAssertEqual(inserted, .inserted(leftOut: "Page 2 isn\u{2019}t checked, so it is left out."))
         XCTAssertEqual(posted, Array(repeating: "\(Self.words(1))\n\n\(Self.words(3))", count: 2))
     }
+
+    /// **The door is asked last** (#176 S4): what the writer typed has landed
+    /// by then, and a check taken back while the door answers is not placed.
+    /// Disable experiments: drop `placeAsNewPiece`'s `settle` and the edit is
+    /// still waiting when the door is asked; compose before the door and page
+    /// 3 is placed.
+    func test_theDoorIsAskedOnceNothingIsLeftToSettle() async throws {
+        let book = try await book(.novel)
+        let note = try XCTUnwrap(ScribeIngest.transcriptionNote(in: book.notebook.id, store: book.store))
+        let body = try XCTUnwrap(ScribeIngest.body(of: note, store: book.store)).text
+        book.ds.scheduleNoteSave(itemId: note.id, text: "Mine.\n\n" + body)
+        let page3 = try XCTUnwrap(book.notebook.children?.first { $0.title == "Page 3" })
+        var waiting: Bool?
+
+        let outcome = await NotebookPlacing.placeAsNewPiece(notebookId: book.notebook.id, store: book.store) { store in
+            waiting = book.ds.researchNoteHasPendingSave(itemId: note.id)
+            ScribeIngest.updatePage(page3.id, of: book.notebook.id, in: store) { $0.confirmedHash = nil }
+            return true
+        }
+
+        XCTAssertEqual(waiting, false, "the writer's typing landed first")
+        guard case .placed(_, let pages) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(pages, ["Page 1"])
+    }
 }
