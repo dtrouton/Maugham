@@ -656,6 +656,48 @@ final class InboxNotebookFilingTests: XCTestCase {
         }
     }
 
+    /// The same with a page missing, which a lost page explains only where the
+    /// pages before it stand: another set's notebook that ends with the same
+    /// photograph is not this set's. Disable experiment: pass over a page of
+    /// the set that the notebook does not hold, and it is taken for this one.
+    func test_aMissingPageDoesNotMakeAnotherSetsNotebookThisOnes() async throws {
+        let (url, store, inbox) = try await openProject()
+        func seed(_ batch: String, _ photographs: [String]) async throws -> InboxPageSet.PageSet {
+            let set = try await seedSet(url, inbox, pages: photographs.count, batch: batch)
+            for (page, bytes) in zip(set.pages, photographs) { try Data(bytes.utf8).write(to: asset(url, page)) }
+            return set
+        }
+        let first = try await inbox.fileAsNotebook(try await seed("B1", ["X", "Z"]), projectStore: store)
+        let set = try await seed("B2", ["Y", "Q", "Z"])
+        _ = try await inbox.promoteToResearch(set.pages[1], projectStore: store)
+
+        let second = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox, "B2")), projectStore: store)
+
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertEqual(try second.children?.map { try bytes(url, $0) }, ["Y", "Z"])
+        XCTAssertEqual(TreeWalk.find(id: first.id, in: store.manifest.research)?.children?.count, 2)
+    }
+
+    /// Two alike in one set, and the page before them gone since the copies:
+    /// the retry finds both. Disable experiment: look for each at its own place
+    /// first and the first takes the second's.
+    func test_aRetryFindsTwoPagesAlikeWhereAnEarlierOneLeft() async throws {
+        let (url, store, inbox) = try await openProject()
+        let set = try await seedSet(url, inbox)
+        for (page, bytes) in zip(set.pages, ["P", "A", "A"]) { try Data(bytes.utf8).write(to: asset(url, page)) }
+        try sabotageAppends(url)
+        do { _ = try await inbox.fileAsNotebook(set, projectStore: store); XCTFail("throws") } catch {}
+        try healAppends(url)
+        let first = try XCTUnwrap(groups(store).first)
+        _ = try await inbox.promoteToResearch(set.pages[0], projectStore: store)
+
+        let notebook = try await inbox.fileAsNotebook(try XCTUnwrap(pageSet(inbox)), projectStore: store)
+
+        XCTAssertEqual(groups(store).map(\.id), [first.id], "one notebook")
+        XCTAssertEqual(notebook.children?.map(\.id), first.children?.map(\.id), "nothing copied again")
+        XCTAssertTrue(inbox.entries.isEmpty)
+    }
+
     /// A page's number is what its title says, which the writer can type: one
     /// past this set's, or any set's, is no page of it, and stops nothing.
     /// Disable experiment: take any `Int` and this stops the app.

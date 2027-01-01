@@ -38,59 +38,25 @@ extension Document {
         // runs before `restoreToOp`'s own door would throw.
         try requireRestorePermitted()
 
-        // RULING-37: an action that changes nothing costs nothing. Before the
-        // destructive clear below, establish whether this restore would be a
-        // genuine no-op — no text delta, no task window to move. The burst is
-        // flushed first so the answer is computed against the live text
-        // (restoreToOp re-flushes; flushBurstNow is idempotent), and the
-        // clear→mutate→register contiguity for the REAL-change path is
-        // untouched: the guard runs entirely before the clear, and a keystroke
-        // landing during ITS await merely re-runs the derive inside
-        // restoreToOp as before.
-        try await flushBurstNow()
-        // — capture BEFORE the restore, AFTER the last wait for a merge —
-        // `restoreToOp` flushes again, and a merge that outlasted the wait
-        // above can land in that one: taken here only, the ⌘Z restored a
-        // prefix without the other device's words, off the page for every
-        // device (#174 R6, #177). So it is taken in `afterTheLastWait`, in
-        // the turn that derives the restore.
-        var before = pageBeforeARestore()
-        var precomputedResult: RewindRestoreResult?
-        if restoreWouldBeGenuineNoOp(targetOpId: targetOpId) {
-            let r = try await restoreToOp(opId: targetOpId, afterTheLastWait: { before = self.pageBeforeARestore() })
-            if r.restoreOp == nil { return r }
-            // The prediction and the restore disagreed: a merge, or a
-            // keystroke, landed inside the await. Register the undo below WITHOUT
-            // the stack clear — clearing now could eat such a keystroke;
-            // stale native actions above the registration are the lesser
-            // harm than an unregistered restore.
-            documentLog.error("restoreToOpUndoable: no-op prediction raced a keystroke — registering without the clear")
-            precomputedResult = r
-        }
-
-        // D1: drop stale native typing actions BEFORE the buffer-replacing
-        // restore (clear → mutate → register, contiguous — accept's ordering).
-        // Skipped mid-undo/redo (NSUndoManager forbids removeAllActions there).
-        if precomputedResult == nil, let um = undoManager, !um.isUndoing, !um.isRedoing {
-            um.removeAllActions()
-        }
-        // D2: flag the apply undo-coherent so the editor's flag-preserved
-        // buffer replace doesn't wipe the registration below.
-        _undoCoherentApplyPending = true
-
-        let result: RewindRestoreResult
-        if let precomputedResult {
-            result = precomputedResult
-        } else {
-            result = try await restoreToOp(opId: targetOpId, afterTheLastWait: { before = self.pageBeforeARestore() })
-        }
+        var before: PageBeforeARestore?
+        // In the turn that derives and writes the restore, after its flush has
+        // waited for a merge in flight: nothing suspends from here to the
+        // registration below. Any earlier and a merge landing in that wait is
+        // missing from what ⌘Z goes back to, its words off the page for every
+        // device (#174 R6, #177), and an editor pass during it spends the flag.
+        let result = try await restoreToOp(opId: targetOpId, afterTheLastWait: {
+            before = self.pageBeforeARestore()
+            // RULING-37: an action that changes nothing costs nothing.
+            guard !self.restoreWouldBeGenuineNoOp(targetOpId: targetOpId) else { return }
+            self.makeWayForARestoresUndo(undoManager)
+        })
         // Nothing was appended (genuine no-op) — no state changed, so there is
         // nothing to reverse; skip the registration entirely. Note this is
         // NOT the marker-only rewind: a text-unchanged rewind past task ops
         // returns a non-nil marker restoreOp, and its undo has real work (it
         // reverses the task window below). `preTip` nil only on an empty log
         // (never here).
-        guard result.restoreOp != nil, let preTip = before.tip else { return result }
+        guard result.restoreOp != nil, let before, let preTip = before.tip else { return result }
         registerRestoreUndo(
             result: result, preTip: preTip, preParagraphs: before.paragraphs,
             acceptResponses: before.acceptResponses, undoManager: undoManager,
@@ -118,7 +84,7 @@ extension Document {
     /// answers the notes the revert answered; ⇧⌘Z reverts again from
     /// scratch. The same choreography as `restoreToOpUndoable`: the door
     /// first, then the flush, the stack clear, the revert and the
-    /// registration, contiguous. `undoManager` nil (a closed piece, loaded
+    /// registration, the last three contiguous. `undoManager` nil (a closed piece, loaded
     /// for the revert and closed after it) registers nothing.
     ///
     /// **Lifecycle of the registered step** (the one short-lived state this
@@ -138,24 +104,22 @@ extension Document {
         // that will not happen costs the stack nothing.
         try requireWritable("revertToCheckpointUndoable")
         try requireRestorePermitted()
-        try await flushBurstNow()
-        var before = pageBeforeARestore()
-        let now = Deriver.deriveWithSequenceFallback(ops: _opLogMirror)
-        let then = Deriver.deriveWithSequenceFallback(ops: _opLogMirror.filter { $0.opId <= pointer })
-        if Self.refusesAsEmpty(act: .checkpointRevert(checkpointId), current: now, target: then) {
-            throw RevertRefused()
-        }
-        let wouldChange = !Restore.RevertCounts(from: now, to: then).isZero
-        // RULING-37: a revert that changes nothing costs the stack nothing.
-        if wouldChange, let um = undoManager, !um.isUndoing, !um.isRedoing {
-            um.removeAllActions()
-        }
-        // The editor's flag-preserved buffer replace keeps the registration.
-        if wouldChange, undoManager != nil { _undoCoherentApplyPending = true }
+        var before: PageBeforeARestore?
+        // After the last wait, as in `restoreToOpUndoable`.
         let result = try await revertToCheckpoint(
             pointer: pointer, checkpointId: checkpointId,
-            afterTheLastWait: { before = self.pageBeforeARestore() })
-        guard result.restoreOp != nil, let preTip = before.tip else { return result }
+            afterTheLastWait: {
+                before = self.pageBeforeARestore()
+                let now = Deriver.deriveWithSequenceFallback(ops: self._opLogMirror)
+                let then = Deriver.deriveWithSequenceFallback(ops: self._opLogMirror.filter { $0.opId <= pointer })
+                if Self.refusesAsEmpty(act: .checkpointRevert(checkpointId), current: now, target: then) {
+                    throw RevertRefused()
+                }
+                // RULING-37: a revert that changes nothing costs the stack nothing.
+                guard !Restore.RevertCounts(from: now, to: then).isZero else { return }
+                self.makeWayForARestoresUndo(undoManager)
+            })
+        guard result.restoreOp != nil, let before, let preTip = before.tip else { return result }
         registerRestoreUndo(
             result: result, preTip: preTip, preParagraphs: before.paragraphs,
             acceptResponses: before.acceptResponses, undoManager: undoManager,
@@ -194,6 +158,16 @@ extension Document {
             }
         }
         return PageBeforeARestore(tip: currentFoldBasis, paragraphs: paragraphs, acceptResponses: acceptResponses)
+    }
+
+    /// Drops the stale native typing actions before the restore replaces the
+    /// buffer (clear, mutate, register: accept's order; `NSUndoManager` forbids
+    /// the clear mid-undo), and flags that replacement undo-coherent, so the
+    /// editor's pass does not wipe the undo registered after it.
+    private func makeWayForARestoresUndo(_ undoManager: UndoManager?) {
+        guard let undoManager else { return }   // nothing is registered: the editor clears its own
+        if !undoManager.isUndoing, !undoManager.isRedoing { undoManager.removeAllActions() }
+        _undoCoherentApplyPending = true
     }
 
     /// **The undo of a restore** — a rewind's (`restoreToOpUndoable`) and a

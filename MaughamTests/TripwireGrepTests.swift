@@ -13513,7 +13513,7 @@ final class TripwireGrepTests: XCTestCase {
     ///   revert share: its `applyRestore`, `applyRestore`'s `buildRestoreOp`,
     ///   and a revert's two `travelStatusLines(` (status only, behind its
     ///   landed restore op); each entry refuses first (`requireRestorePermitted`).
-    /// - `Document+RewindUndo.swift` × 4 — the undoable wrapper (its own door
+    /// - `Document+RewindUndo.swift` — the undoable wrapper (its own door
     ///   before the stack clear) and its undo/redo; each reaches the doored
     ///   `restoreToOp`, and a refusal there is said (`declineUndo(.notPermitted)`).
     /// - `Document+Tasks.swift` × 3 — the inline-archive undo's
@@ -13611,7 +13611,7 @@ final class TripwireGrepTests: XCTestCase {
         // steps 8 and 8b, each behind the restore door asked first.
         "Document+Rewind.swift": ["applyRestore(": 1, "buildRestoreOp(": 1, "travelStatusLines(": 2],
         "Document+RewindUndo.swift": [
-            "restoreToOp(": 3, "restoreToOpUndoable(": 1,
+            "restoreToOp(": 2, "restoreToOpUndoable(": 1,
             "revertToCheckpoint(": 1, "revertToCheckpointUndoable(": 1,
         ],
         "Document+Tasks.swift": ["applyRestore(": 1, "deleteParagraph(": 1, "setParagraph(": 1],

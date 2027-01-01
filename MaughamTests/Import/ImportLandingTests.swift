@@ -237,22 +237,38 @@ final class ImportLandingTests: XCTestCase {
         }
     }
 
-    /// Another window can have the new project as soon as its session is open,
-    /// which is before its first piece lands: the piece is held by then, and
-    /// given back once it has landed. Disable experiment: take the hold in
-    /// `openFirstPiece` only and the first is false.
-    func test_aNewProjectsFirstPieceIsHeldBeforeAnybodyCanOpenIt() async throws {
-        var plan = try plan([("One.txt", "One."), ("Two.txt", "Two.")])
-        plan.setName("Book")
-        let place = folder.appendingPathComponent("Book")
-        var held: [String: Bool] = [:]
-        let report = await land(plan) { step in
-            guard let title = step.title, let session = self.sessions.session(for: place),
-                  let path = TreeWalk.leaves(in: session.projectStore.manifest.structure).first?.path else { return }
-            held[title] = session.documentStore.isWithdrawn(path: path)
+    /// A folder is a project as soon as its manifest is there, and another
+    /// window can be given it then. It gets the project once the import is
+    /// over: every piece landed, or nothing where one failed and the folder
+    /// went to the Trash, with whatever had been typed in it. Disable
+    /// experiment: drop `reserve` and it opens the project part-made.
+    func test_nobodyElseOpensANewProjectUntilItIsWholeOrGone() async throws {
+        for failing in [false, true] {
+            var plan = try plan([("One.txt", "One."), ("Two.txt", "Two."), ("Three.txt", "Three.")])
+            plan.setName("Book \(failing)")
+            let place = folder.appendingPathComponent("Book \(failing)")
+            let manifest = place.appendingPathComponent(ProjectManifest.fileName)
+            var importing = true, askedWhileImporting = false
+            var opened: [String]?
+            let window = Task { @MainActor in
+                while !FileManager.default.fileExists(atPath: manifest.path), importing { await Task.yield() }
+                askedWhileImporting = importing
+                let lease = try await self.sessions.acquire(place, as: .reader) { try await ProjectSession.open(url: place) }
+                opened = TreeWalk.leaves(in: lease.session.projectStore.manifest.structure).map(\.title)
+                XCTAssertFalse(importing, "it was opened under the import")
+                await self.sessions.release(lease)
+            }
+            let report = await land(plan) { step in
+                if failing, step.title == "Two" { self.setWritable(false, place.appendingPathComponent(".maugham/ops")) }
+            }
+            importing = false
+            _ = await window.result
+
+            XCTAssertTrue(askedWhileImporting, "premise")
+            XCTAssertEqual(report.newProject == nil, failing)
+            XCTAssertEqual(opened, failing ? nil : ["One", "Two", "Three"])
+            XCTAssertEqual(FileManager.default.fileExists(atPath: place.path), !failing)
         }
-        XCTAssertNotNil(report.newProject)
-        XCTAssertEqual(held, ["One": true, "Two": false])
     }
 
     func test_aFailedPieceSendsTheWholeNewProjectToTheTrash() async throws {

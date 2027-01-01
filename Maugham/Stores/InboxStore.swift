@@ -991,8 +991,8 @@ final class InboxStore {
 
     /// **The pages a group already holds**, by index, known by their bytes: a
     /// page's place moves when another of its set leaves the inbox (#176 S2).
-    /// So each is looked for at its own place or earlier, by no more than `gone`
-    /// and never past the page before it.
+    /// The copies go in order and stop at the first that fails, so what it holds
+    /// of them is the first of the pages that are left, in their order.
     /// Nil when the group is not an earlier attempt at THIS set (one of the
     /// same photographs the writer made, or filed before): a child that is not
     /// a photograph titled `Page k`, no page of this set at all, or more
@@ -1007,22 +1007,17 @@ final class InboxStore {
                   let url = try? projectStore.resolvedProjectPath(path) else { return nil }
             filed.append((number, url))
         }
-        var held: Set<Int> = []
-        var others = 0, next = 0
+        var held = 0, others = 0
         for (number, url) in filed.sorted(by: { $0.number < $1.number }) {
-            // Its own place first: the usual answer, and two alike stay apart.
-            let earliest = max(next, number - 1 - gone)
-            let places = (earliest..<max(earliest, min(number, pages.count))).reversed()
-            if let index = places.first(where: {
-                FileManager.default.contentsEqual(atPath: url.path, andPath: pages[$0].path)
-            }) {
-                held.insert(index)
-                next = index + 1
+            // Its own place, or earlier by the pages before it that have left.
+            if held < pages.count, (0...gone).contains(number - 1 - held),
+               FileManager.default.contentsEqual(atPath: url.path, andPath: pages[held].path) {
+                held += 1
             } else {
                 others += 1
             }
         }
-        return held.isEmpty || others > gone ? nil : held
+        return held == 0 || others > gone ? nil : Set(0..<held)
     }
 
     /// `Notebook, 20 December 2026` (or `Photographs, …` for a plain group),

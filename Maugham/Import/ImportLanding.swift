@@ -194,8 +194,6 @@ private final class Landing {
     private var going: [Row] = []
     private var gone = 0
     private var told: ImportLanding.Progress?
-    /// Holds the piece a new project is made with, until it has landed.
-    private let firstPieceHold = UUID()
     /// By `ImportProject.id`, asked once each.
     private var names: [String: ImportNames] = [:]
     /// Projects, as `ImportProject.id`, where an original could not be kept.
@@ -318,28 +316,6 @@ private final class Landing {
         try await sessions.acquire(url, as: .reader) { try await ProjectSession.open(url: url) }
     }
 
-    /// The session of a project just made. Another window may have it as soon as
-    /// it is open, so the first piece is held before it is handed out (#175 I3).
-    private func borrowNew(_ url: URL) async throws -> ProjectSessionRegistry.Lease {
-        let lease = try await sessions.acquire(url, as: .reader) { [firstPieceHold] in
-            let session = try await ProjectSession.open(url: url)
-            Self.holdFirstPiece(of: session, by: firstPieceHold)
-            return session
-        }
-        // Another window may have opened it first.
-        Self.holdFirstPiece(of: lease.session, by: firstPieceHold)
-        return lease
-    }
-
-    private static func holdFirstPiece(of session: ProjectSession, by hold: UUID) {
-        guard let path = firstPiece(of: session)?.path else { return }
-        session.documentStore.withdrawForLanding(path: path, by: hold)
-    }
-
-    private static func firstPiece(of session: ProjectSession) -> StructureItem? {
-        ProjectStore.collectDocuments(in: session.projectStore.manifest.structure).first
-    }
-
     /// Why `rows` may not go into an open project; asked before anything is written.
     private func refusal(of session: ProjectSession, for rows: [Row]) async -> String? {
         let store = session.projectStore
@@ -360,6 +336,11 @@ private final class Landing {
     // MARK: - A new project
 
     private func makeProject(for rows: [Row]) async {
+        // Its folder is a project to every window as soon as the manifest is in
+        // it, and goes to the Trash whole if a piece fails: nobody else opens it
+        // before it is one or the other.
+        let reservation = sessions.reserve(ImportLanding.folderName(plan.name), in: folder)
+        defer { sessions.giveBack(reservation) }
         let pieces = rows.filter { $0.destination == .manuscript }
         let first = plan.kind.startsWithADocument ? pieces.first : nil
         let url: URL
@@ -379,13 +360,13 @@ private final class Landing {
         var lease: ProjectSessionRegistry.Lease?
         var failure: String?
         do {
-            let session = first == nil ? try await borrow(url) : try await borrowNew(url)
+            let session = try await sessions.acquire(url, as: .reader, holding: reservation) { try await ProjectSession.open(url: url) }
             lease = session
             // Its first piece is in the file already, so it is opened first. One
             // is always landed, so cancelling never leaves a project with none.
             let inOrder = (first.map { [$0] } ?? []) + rows.filter { $0.id != first?.id }
             for (n, row) in inOrder.enumerated() where failure == nil && (n == 0 || !isCancelled()) {
-                let made = row.id == first?.id ? Self.firstPiece(of: session.session) : nil
+                let made = row.id == first?.id ? ProjectStore.collectDocuments(in: session.session.projectStore.manifest.structure).first : nil
                 if let reason = await land(row, in: session.session, as: made) { failure = "“\(row.title)”: \(reason)" }
             }
             if failure == nil { tellWhatHasGone(from: session.session) }
@@ -393,10 +374,7 @@ private final class Landing {
             failure = Self.reason(error)
         }
         end(in: url)
-        if let lease {
-            lease.session.documentStore.landingIsOver(firstPieceHold)
-            await sessions.release(lease)
-        }
+        if let lease { await sessions.release(lease) }
         guard let failure else {
             report.newProject = url
             return
@@ -574,7 +552,7 @@ private final class Landing {
         var written = await written(row)
         var problems: [String] = []
         let images = images(of: row)
-        let landing = NewPieceLanding(hold: made == nil ? UUID() : firstPieceHold, text: { item in
+        let landing = NewPieceLanding(text: { item in
             if made == nil { self.isThere(item.id, in: session) }
             guard !images.isEmpty else { return written.text }
             let paths = await self.save(images, &problems) { url, _ in

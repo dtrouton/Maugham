@@ -15,7 +15,7 @@ import Observation
 /// The session carries its roster, so a second window on a project shares the
 /// first one's warm `claude` services rather than starting its own.
 ///
-/// Three rules make the count trustworthy:
+/// Four rules make the count trustworthy:
 /// - **one open in flight per project** — concurrent `acquire`s for one URL
 ///   all await the SAME unstructured `Task`, which a caller's cancellation
 ///   does not reach, so a window that goes away mid-open cannot fail the open
@@ -24,7 +24,8 @@ import Observation
 /// - **a close in flight is waited out** — an `acquire` arriving while the
 ///   last borrow's close is still running waits for it and then opens fresh,
 ///   never borrowing a session that is being torn down and never opening
-///   alongside a close of the same folder.
+///   alongside a close of the same folder;
+/// - **a project still being imported is waited out** (`reserve`).
 ///
 /// **Two kinds of borrow** (Task 3b). A `.window` borrow ATTACHES its window
 /// (`ProjectSession.attachWindow` — the canvas seam, the flash, the services),
@@ -81,6 +82,7 @@ final class ProjectSessionRegistry {
     private var entries: [String: Entry] = [:]
     @ObservationIgnored private var opening: [String: Task<ProjectSession, Error>] = [:]
     @ObservationIgnored private var closing: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var reserved: [String: (token: UUID, waiting: [CheckedContinuation<Void, Never>])] = [:]
     @ObservationIgnored private var borrowSerial = 0
     /// Where a project with a window open is announced to MCP. `nil` in a
     /// test that does not care.
@@ -124,6 +126,30 @@ final class ProjectSessionRegistry {
         entries[Self.key(for: url)]?.session
     }
 
+    /// A project being made, kept from everybody but whoever makes it.
+    struct Reservation {
+        fileprivate let key: String
+        fileprivate let token = UUID()
+    }
+
+    /// **Nobody opens the project `name` in `folder` until it is given back**
+    /// (#175 I3), but whoever passes the reservation to `acquire`: everybody
+    /// else waits there, and then opens what stands, or finds nothing. Taken
+    /// before the folder exists, so its key is made from the one it goes in:
+    /// links in a path are followed only where there is something at its end.
+    /// A name reserved already stays with whoever has it.
+    func reserve(_ name: String, in folder: URL) -> Reservation {
+        let reservation = Reservation(key: (Self.key(for: folder) as NSString).appendingPathComponent(name))
+        if reserved[reservation.key] == nil { reserved[reservation.key] = (reservation.token, []) }
+        return reservation
+    }
+
+    func giveBack(_ reservation: Reservation) {
+        guard reserved[reservation.key]?.token == reservation.token,
+              let held = reserved.removeValue(forKey: reservation.key) else { return }
+        for waiting in held.waiting { waiting.resume() }
+    }
+
     /// The open session for `url`, opening it through `open` if there is none
     /// — concurrent callers for one URL await the SAME open, never two — and
     /// borrowed `as` a window (attached, newest wins) or a reader. Each
@@ -131,12 +157,17 @@ final class ProjectSessionRegistry {
     func acquire(
         _ url: URL,
         as borrow: Borrow,
+        holding reservation: Reservation? = nil,
         open: @escaping @MainActor () async throws -> ProjectSession
     ) async throws -> Lease {
         let key = Self.key(for: url)
         while true {
             // Checked each turn: a quit may begin while a close is waited out.
             if isQuitting() { throw AcquireError.quitting }
+            if let held = reserved[key], held.token != reservation?.token {
+                await withCheckedContinuation { reserved[key]?.waiting.append($0) }
+                continue
+            }
             if let close = closing[key] {
                 await close.value
                 // Cleared here as well as by the release that started it:

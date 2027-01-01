@@ -88,56 +88,87 @@ final class RestoreUndoOverAMergeTests: XCTestCase {
         XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
     }
 
-    /// Returns once somebody waits on `doc`'s merge, other than `before`.
-    @discardableResult
-    private func parks(_ doc: Document, after before: Set<UUID> = [], line: UInt = #line) async -> Set<UUID> {
-        for _ in 0..<1_000_000 where doc.waitingOnAMerge.subtracting(before).isEmpty { await Task.yield() }
-        let waiting = doc.waitingOnAMerge.subtracting(before)
-        XCTAssertFalse(waiting.isEmpty, "premise: it waits for the merge", line: line)
-        return waiting
+    /// Returns once somebody waits on `doc`'s merge.
+    private func parks(_ doc: Document, line: UInt = #line) async {
+        for _ in 0..<1_000_000 {
+            guard !doc.isWaitingOnAMerge else { return }
+            await Task.yield()
+        }
+        XCTFail("premise: it waits for the merge", line: line)
     }
 
-    /// **The press's first wait gives up on the merge and its second sees it
-    /// land** (the restore flushes again): what ⌘Z returns to is taken after
-    /// the last of them. Disable experiment: keep the tip taken after the
-    /// first and ⌘Z takes B's words off the page for every device.
-    func test_theUndoOfARestoreWhoseSecondWaitSawTheMergeKeepsTheMergedWords() async throws {
+    /// **An editor pass while the press waits for a merge costs nothing**: the
+    /// stack is cleared and the apply flagged in the turn that restores, never
+    /// before the wait, where the pass spends the flag and the apply then wipes
+    /// the ⌘Z just registered. Disable experiment: clear and flag before
+    /// `restoreToOp` (or `revertToCheckpoint`) and both are gone.
+    func test_anEditorPassWhileARestoreWaitsLeavesItsUndo() async throws {
         for restore in [historyRestore, checkpointRevert] {
-            let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", macs: 2, prefix: "restore-undo-merge")
-            self.rig = rig
-            let a = rig.macs[0], b = rig.macs[1]
-            let target = try XCTUnwrap(a.doc.opLogSnapshot.last).opId
-            a.type("Alpha.", "Alpha, typed on A.")
-            try await a.flush()
-            b.type("Gamma.", "Gamma, from B.\n\nDelta, from B.")
-            try await b.flush()
-            try b.send(to: a)
-
-            let um = UndoManager()
-            var press: Task<RewindRestoreResult, Error>?
-            a.doc.mergeWaitBoundForTesting = .milliseconds(50)
-            a.doc.mergeDeriveDidReturnForTesting = {
-                guard press == nil else { return }
-                press = Task { @MainActor in try await restore(a.doc, target, um) }
-                let first = await self.parks(a.doc)
-                a.doc.mergeWaitBoundForTesting = nil
-                await self.parks(a.doc, after: first)
+            try await pressedDuringAMerge(restore) { a, um in
+                XCTAssertTrue(um.canUndo, "the writer's own undo stands while nothing is restored")
+                XCTAssertFalse(a.doc.consumeUndoCoherentApplyFlag(), "nothing is flagged while it waits")
+            } after: { a, um in
+                XCTAssertTrue(a.doc.consumeUndoCoherentApplyFlag(), "the restore's apply keeps the stack")
+                um.undo()
+                await a.doc.awaitPendingUndoWork()
+                XCTAssertEqual(a.page().map(\.text), ["Alpha, typed on A.", "Beta.", "Gamma, from B.", "Delta, from B."])
+                XCTAssertFalse(um.canUndo, "the undo before the restore is gone with the text it was for")
             }
-            try await a.merge()
-            a.doc.mergeDeriveDidReturnForTesting = nil
-            _ = try await XCTUnwrap(press).value
-            XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma."], "premise: restored")
-
-            um.undo()
-            await a.doc.awaitPendingUndoWork()
-
-            let expected = ["Alpha, typed on A.", "Beta.", "Gamma, from B.", "Delta, from B."]
-            XCTAssertEqual(a.page().map(\.text), expected)
-            let cold = try await a.logged()
-            XCTAssertEqual(cold, expected.joined(separator: "\n\n"), "and a cold derive agrees")
-            await rig.closeAll()
-            self.rig = nil
         }
+    }
+
+    /// The wait gives up on a merge that then lands over the restore: ⌘Z finds
+    /// words the restore did not leave, and takes none of them off the page.
+    func test_theUndoOfARestoreThatGaveUpOnAMergeKeepsTheMergedWords() async throws {
+        for restore in [historyRestore, checkpointRevert] {
+            try await pressedDuringAMerge(restore, givingUp: true) { _, _ in } after: { a, um in
+                XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma, from B.", "Delta, from B."], "premise")
+                let said = await self.notices {
+                    um.undo()
+                    await a.doc.awaitPendingUndoWork()
+                }
+                XCTAssertEqual(said, [self.drifted])
+                XCTAssertEqual(a.page().map(\.text), ["Alpha.", "Beta.", "Gamma, from B.", "Delta, from B."])
+            }
+        }
+    }
+
+    private func pressedDuringAMerge(
+        _ restore: @escaping Restore, givingUp: Bool = false,
+        whileItWaits: @escaping @MainActor (SyncMac, UndoManager) -> Void,
+        after: @MainActor (SyncMac, UndoManager) async throws -> Void
+    ) async throws {
+        let rig = try await SyncRig.book("Alpha.\n\nBeta.\n\nGamma.", macs: 2, prefix: "restore-undo-merge")
+        self.rig = rig
+        let a = rig.macs[0], b = rig.macs[1]
+        let target = try XCTUnwrap(a.doc.opLogSnapshot.last).opId
+        a.type("Alpha.", "Alpha, typed on A.")
+        try await a.flush()
+        b.type("Gamma.", "Gamma, from B.\n\nDelta, from B.")
+        try await b.flush()
+        try b.send(to: a)
+
+        let um = UndoManager()
+        um.groupsByEvent = false
+        um.beginUndoGrouping()
+        um.registerUndo(withTarget: self) { _ in }
+        um.endUndoGrouping()
+        um.groupsByEvent = true
+        if givingUp { a.doc.mergeWaitBoundForTesting = .milliseconds(50) }
+        var press: Task<RewindRestoreResult, Error>?
+        a.doc.mergeDeriveDidReturnForTesting = {
+            guard press == nil else { return }
+            press = Task { @MainActor in try await restore(a.doc, target, um) }
+            await self.parks(a.doc)
+            whileItWaits(a, um)
+            if givingUp { _ = try? await press?.value }
+        }
+        try await a.merge()
+        a.doc.mergeDeriveDidReturnForTesting = nil
+        _ = try await XCTUnwrap(press).value
+        try await after(a, um)
+        await rig.closeAll()
+        self.rig = nil
     }
 
     // MARK: - ⌘Z pressed while a merge is in flight (#177 U1)

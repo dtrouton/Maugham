@@ -3354,8 +3354,9 @@ public final class Document {
     /// wait gives up at once). Nil in production.
     @ObservationIgnored internal var mergeWaitBoundForTesting: Duration?
 
-    /// Who waits for a merge now, for a test that must know a wait has begun.
-    internal var waitingOnAMerge: Set<UUID> { Set(mergeWaiters.keys) }
+    /// Whether anybody waits for a merge now, for a test that must know a wait
+    /// has begun.
+    internal var isWaitingOnAMerge: Bool { !mergeWaiters.isEmpty }
 
     /// Returns once no merge is in flight, or once `mergeWaitBound` has passed.
     internal func awaitNoMergeInFlight() async {
