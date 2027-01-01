@@ -104,7 +104,7 @@ final class NotePictureAnswers {
     /// pictures is re-laid out once.
     private func askTheRest() {
         guard running == nil else { return }
-        let waiting = answers.filter { $0.value == .expected || $0.value == .asked }.map(\.key)
+        let waiting = answers.keys.filter(isWaiting)
         guard !waiting.isEmpty else { return }
         let resolve = self.resolve
         running = Task { [weak self] in
@@ -117,10 +117,19 @@ final class NotePictureAnswers {
             guard !Task.isCancelled, let self else { return }
             self.running = nil
             var moved = false
-            for (path, opens) in zip(waiting, opens) where self.set(path, opens: opens) { moved = true }
+            // Not one the drawing has answered meanwhile (`heard`, a picture just
+            // arrived from iCloud), nor one the note stopped naming: this look
+            // is older than either.
+            for (path, opens) in zip(waiting, opens) where self.isWaiting(path) && self.set(path, opens: opens) {
+                moved = true
+            }
             if moved { self.onChange?() }
             self.askTheRest()
         }
+    }
+
+    private func isWaiting(_ path: String) -> Bool {
+        answers[path] == .expected || answers[path] == .asked
     }
 
     /// True when the path's room moved.

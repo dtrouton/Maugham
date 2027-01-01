@@ -354,4 +354,24 @@ final class NotePicturesTests: XCTestCase {
         await running.value
         XCTAssertEqual(h.coordinator.notePictureAnswers?.answers["./a/gone.png"], .expected, "nothing landed")
     }
+
+    /// **An answer heard while the batch looks is newer than the batch's**
+    /// (#176 S8): a picture arrives from iCloud and is drawn while the look
+    /// that missed it is still out. It keeps its room. And a path the note
+    /// stopped naming is not answered back in. Disable experiment: drop
+    /// `isWaiting` from the batch's landing and the picture reads `.doesNot`.
+    func test_aPictureHeardWhileTheBatchLooksKeepsItsAnswer() async {
+        let answers = NotePictureAnswers { _ in .notLocal }
+        answers.note(["./arrived.png", "./gone.png"], expected: false)
+        let batch = answers.running
+        answers.heard("./arrived.png", opens: true)
+        await batch?.value
+        XCTAssertEqual(answers.answers, ["./arrived.png": .opens, "./gone.png": .doesNot])
+
+        let crowded = NotePictureAnswers { _ in .notLocal }
+        crowded.note((0...NotePictureAnswers.limit).map { "./p\($0).png" }, expected: false)
+        crowded.note(["./p3.png"], expected: false)
+        await crowded.running?.value
+        XCTAssertEqual(Array(crowded.answers.keys), ["./p3.png"])
+    }
 }
