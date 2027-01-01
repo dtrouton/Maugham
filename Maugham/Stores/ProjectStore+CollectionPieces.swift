@@ -1335,8 +1335,8 @@ extension ProjectStore {
             if oldFolderRel != newFolderRel {
                 folderRewrites.append((oldRel: oldFolderRel, newRel: newFolderRel))
                 movingPieceIds.append(p.id)
+                newPaths[p.id] = newPath   // only these: another may be renamed in the wait
             }
-            newPaths[p.id] = newPath
         }
 
         // 3. Move the piece folders on disk through the typed user-content

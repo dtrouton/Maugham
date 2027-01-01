@@ -184,8 +184,8 @@ extension ProjectStore {
                 renameSteps.append(.init(
                     oldRelativePath: oldP,
                     newRelativePath: newPath))
+                newPaths[sibling.id] = newPath
             }
-            newPaths[sibling.id] = newPath
         }
 
         let plan = try RenamePlan(steps: renameSteps)
@@ -216,8 +216,9 @@ extension ProjectStore {
             .map(\.element)
     }
 
-    /// The rows under `parentId` take the paths their files moved to, by id,
-    /// each with what is in it.
+    /// The rows under `parentId` whose files moved take their new paths, by id,
+    /// each with what is in it. `newPaths` names those rows only: one whose
+    /// file stayed may have been renamed during the wait.
     private func takeNewPaths(_ newPaths: [String: String], under parentId: String?) {
         replaceChildren(parentId: parentId, with: childrenOf(parentId: parentId).map { live in
             guard let newPath = newPaths[live.id], let oldPath = live.path else { return live }
