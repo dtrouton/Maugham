@@ -283,4 +283,23 @@ final class RevertSplitOrEmptiedTargetTests: XCTestCase {
             XCTAssertEqual(newest, Deriver.newestText(of: Set(names), in: ops), "the two readers agree")
         }
     }
+
+    /// A paragraph to take out with no change to witness: one typed reason,
+    /// whether the accepted paragraph stands or comes back (#177 U3: the
+    /// phone said the paragraph was split, or gone, where the Mac said the
+    /// paragraphs the accept made were changed).
+    func test_aRewriteWithNothingToWitnessIsRefusedAsChanged() {
+        for returns in [false, true] {
+            let rewrite = SuggestionSplice.RevertRewrite(
+                paragraphId: "qqqq", returns: returns, prior: "Two B.", takenOut: ["ssss"], order: ["pppp", "qqqq", "rrrr"])
+            let revert = line(5, .claudeAcceptRevert, [("qqqq", "Two B.", "Two.")])
+            XCTAssertThrowsError(try rewrite.line(
+                revert, base: ["pppp", "qqqq", "ssss", "rrrr"], homes: .none, unmatchedCopies: [], witness: { _ in nil })) {
+                XCTAssertEqual($0 as? SuggestionSplice.Reshaped, .changed)
+            }
+            XCTAssertEqual(try rewrite.line(
+                revert, base: ["pppp", "qqqq", "ssss", "rrrr"], homes: .none, unmatchedCopies: [], witness: { _ in u(4) })
+                .removed?.map(\.witness), [u(4)])
+        }
+    }
 }

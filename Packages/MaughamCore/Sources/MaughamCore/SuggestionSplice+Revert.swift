@@ -44,16 +44,17 @@ extension SuggestionSplice {
         /// device made and this one has not seen. Each removal is
         /// witnessed by the change its reader held (`witness`, by original
         /// id), so another device's unseen words there come back (RULING-68); an unmatched copy's is
-        /// that id alone (`Op.Removal.isExact`). Nil where a paragraph to
-        /// take out has no change to witness: nothing is written.
+        /// that id alone (`Op.Removal.isExact`). Throws `.changed` where a
+        /// paragraph to take out has no change to witness: nothing is
+        /// written, and both apps say that one reason (#177 U3).
         public func line(
             _ op: Op, base: [String], homes: ParagraphHomes, unmatchedCopies: Set<String>,
             witness: (String) -> String?
-        ) -> Op? {
+        ) throws(Reshaped) -> Op {
             var removed: [Op.Removal] = []
             for id in takenOut {
                 let original = homes.original(of: id)
-                guard let seen = witness(original) else { return nil }
+                guard let seen = witness(original) else { throw .changed }
                 removed.append(Op.Removal(paragraphId: original, witness: seen, exact: unmatchedCopies.contains(original)))
             }
             return op.withSequence(order).markedStepTwo(

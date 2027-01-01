@@ -367,10 +367,10 @@ final class RevertSplitOrEmptiedTests: XCTestCase {
         a.type("Two! More.", "Two.")
         XCTAssertTrue(a.doc.acceptedTextDrifted(annotationId: note))
         XCTAssertTrue(a.doc.revertLeavesTheWords(annotationId: note))
-        XCTAssertEqual(ResolveDialogs.revertConfirmMessage(leavesTheWords: true),
+        XCTAssertEqual(SuggestionSplice.revertConfirmMessage(leavesTheWords: true),
                        "The text already reads as it did before the accept, so nothing in it will change. "
                        + "The suggestion will be open again.")
-        XCTAssertTrue(ResolveDialogs.revertConfirmMessage(leavesTheWords: false).hasPrefix("Reverting will replace"))
+        XCTAssertTrue(SuggestionSplice.revertConfirmMessage(leavesTheWords: false).hasPrefix("Reverting will replace"))
         await rig.closeAll()
     }
 
