@@ -193,8 +193,9 @@ jobs:
           path: ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
           key: mac-test-cas-v1-${{ runner.arch }}-${{ steps.compiler.outputs.build }}-${{ steps.compiler.outputs.sdk }}-${{ hashFiles('project.yml', 'Packages/MaughamCore/Package.swift') }}-${{ steps.compiler.outputs.week }}
 
-      # The two-worker run spent 32m39s in XCTest, four workers 21m21s
-      # and five 18m40s. Keep the same scheme and per-test allowance.
+      # Four workers cut XCTest from 32m39s to 21m21s. Five reached
+      # 19m27s but a DOCX test hit the 120s allowance and a paint timing
+      # check failed. Keep four and the original limits.
       - name: Run Mac tests
         # The click-driving suites (TreeTravelTests) need the test host to be
         # the ACTIVE app, and activation is opt-in (`TestWindow.activate`)
@@ -210,7 +211,7 @@ jobs:
             -scheme Maugham \
             test \
             -parallel-testing-enabled YES \
-            -parallel-testing-worker-count 5 \
+            -parallel-testing-worker-count 4 \
             -showBuildTimingSummary \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             -test-timeouts-enabled YES \

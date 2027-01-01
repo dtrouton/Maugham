@@ -18,8 +18,8 @@ import XCTest
 ///      uncached output for that keystroke. This is the actual production
 ///      pattern the cache exists to serve.
 ///
-/// Deterministic via SplitMix64 (the differential-suite RNG), so a failure is
-/// reproducible from the seed printed in the assertion message.
+/// The seed reproduces the paragraph text and edits. Each corpus draws
+/// fresh, distinct paragraph IDs independently of that seed.
 final class RestorePairsCacheEquivalenceTests: XCTestCase {
 
     // MARK: - Corpus generation (mixed lengths, near-duplicates)
