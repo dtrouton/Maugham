@@ -80,7 +80,7 @@ final class PendingReturnRecoveryTests: XCTestCase {
         let held = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         XCTAssertEqual(held["returned"] as? [String], [beta], "premise: the file holds only Beta's mark")
         XCTAssertEqual((held["changes"] as? [Any])?.count, 0, "premise: and no words")
-        c.doc.burstAppendDidLandForTesting = { throw Crash() }
+        c.doc.burstAppendDidLandForTesting = { c.die(); throw Crash() }
         do { try await c.flush(); XCTFail("premise: the crash") } catch is Crash {}
         let written = try await linesRestoring(beta, in: c)
         XCTAssertEqual(written.count, 1, "premise: B2 wrote the return")
