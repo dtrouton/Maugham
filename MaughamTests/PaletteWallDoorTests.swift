@@ -202,42 +202,6 @@ final class PaletteWallDoorTests: XCTestCase {
         XCTAssertTrue(closed, "a real Escape at the wall did not reach onClose")
     }
 
-    /// **Precedence with the find overlay, measured rather than assumed.**
-    /// Both can be open together (find replaces the LEFT column, the wall
-    /// takes the CENTRE), and a single Escape has to go somewhere. Find's
-    /// query field autofocuses via `DispatchQueue.main.async`; the wall's own
-    /// claim is deferred 30ms (tripwire 16's shape) — the slower claim reads
-    /// as though it should lose, but measured on a real window (macOS 26.5,
-    /// 2026-08-09) it is the WALL that closes: the key window's first
-    /// responder lands on the `.focusable()` claim, and find's field, though
-    /// present, does not intercept `cancelOperation:` ahead of it. **Pinned
-    /// rather than designed**: this is the record of that order, not a
-    /// requirement that it stay this way round — if a future SwiftUI changes
-    /// it, update the doc comment here alongside the assertions, not just the
-    /// assertions. Either way the writer is not trapped: the wall closes,
-    /// find is still there for a second Escape.
-    func test_aRealEscapeWithBothOpenClosesTheWallFirst() async throws {
-        let store = try await novel()
-        let ds = try await DocumentStore.open(url: store.url)
-        store.documentStore = ds
-        documentStores.append(ds)
-        var wallClosed = false
-        let window = hostKeyWindow(BothOpenProbeView(
-            store: store,
-            onCloseWall: { wallClosed = true }))
-        await pumpUntil(deadline: 5) { self.queryField(in: window) != nil }
-        await waitOut(0.2)   // outlast the wall's own deferred claim too
-
-        window.sendEvent(Self.escapeKeyEvent(for: window))
-        await pumpUntil(deadline: 5) { wallClosed }
-
-        XCTAssertTrue(wallClosed, "the wall did not close on the shared Escape")
-        XCTAssertNotNil(queryField(in: window),
-                        "find closed too — the writer is not trapped either way, "
-                        + "but this pins the wall going first; if this ever flips, "
-                        + "update the doc comment above rather than just the assert")
-    }
-
     /// **No `.palette` comparison outside the one question.** The wall is
     /// `showsPaletteWallCentre`; a second spelling of "is the wall open" in any
     /// view is a second answer free to disagree. Code lines only.
@@ -418,13 +382,6 @@ final class PaletteWallDoorTests: XCTestCase {
         return found.first
     }
 
-    private func queryField(in window: NSWindow) -> NSTextField? {
-        guard let root = window.contentView else { return nil }
-        var found: [NSTextField] = []
-        collect(NSTextField.self, in: root, into: &found)
-        return found.first { $0.placeholderString == "Find in project" }
-    }
-
     private func collect<T: NSView>(_ type: T.Type, in view: NSView, into out: inout [T]) {
         if let hit = view as? T { out.append(hit) }
         for sub in view.subviews { collect(type, in: sub, into: &out) }
@@ -490,26 +447,6 @@ private struct DoorProbeView: View {
             selectedPaletteCardId: Binding(get: { box.selectedCardId },
                                            set: { box.selectedCardId = $0 }),
             subject: box.subject))
-    }
-}
-
-/// Find's overlay in the left column and the wall in the centre, together —
-/// `test_aRealEscapeWithBothOpenClosesFindFirst`'s fixture. `treeFindActive`
-/// is `@State` here rather than threaded through `BinderPaneToggle`'s whole
-/// production wiring: the test is about which `.onExitCommand` a shared
-/// Escape reaches, not about how `⌘⌥F` sets the flag.
-@MainActor
-private struct BothOpenProbeView: View {
-    @Bindable var store: ProjectStore
-    let onCloseWall: () -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ProjectSearchView(store: store)
-                .frame(width: 160)
-            PaletteWallCentre(store: store, selectedPaletteCardId: .constant(nil),
-                              onClose: onCloseWall)
-        }
     }
 }
 

@@ -158,6 +158,11 @@ public final class DocumentStore {
     /// production.
     @ObservationIgnored internal var raiseWillReadAtTheDoorForTesting: (@MainActor () async -> Void)?
 
+    /// Test hook: keeps `healTheSchemaGateIfNarrowed` from running. The open
+    /// and every adopted manifest start it unawaited, so a test that lowers
+    /// the number and then asks what one verb wrote could see its raise.
+    @ObservationIgnored internal var holdsTheSchemaHealForTesting = false
+
     /// The `ProjectStore` looking at this project, where one is. Set by
     /// `ProjectWindow` at open time, beside `ProjectStore.documentStore`, and
     /// weak for the same reason: the window owns them both and neither must
@@ -1503,6 +1508,7 @@ public final class DocumentStore {
     /// — it is not part of what the register vouches for — and the alternative
     /// is a book that stays ungated until its root next opens it.
     func healTheSchemaGateIfNarrowed() async {
+        guard !holdsTheSchemaHealForTesting else { return }
         let manifestURL = projectURL.appendingPathComponent(ProjectManifest.fileName)
         guard let onDisk = ProjectManifest.schemaVersion(ofFileAt: manifestURL),
               onDisk < ProjectManifest.narrowingSchemaVersion else { return }

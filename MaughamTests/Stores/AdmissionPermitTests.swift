@@ -78,7 +78,12 @@ final class AdmissionPermitTests: XCTestCase {
     /// Called AFTER the open: since told-not-silent plan 4 the open raises
     /// every book to this build's number, so a book below the narrowing
     /// number under an open store is one an older Mac's save lowered.
-    private func manifestFromAnOlderBuild() throws {
+    ///
+    /// The store's own heal is held from here on: it is started unawaited and
+    /// would raise a narrowed book whenever it got round to it, over whatever
+    /// the verb under test did or did not write (CI, 2027-01-01).
+    private func manifestFromAnOlderBuild(under store: DocumentStore) throws {
+        store.holdsTheSchemaHealForTesting = true
         var manifest = try ProjectManifest.makeDecoder()
             .decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
         manifest.schemaVersion = ProjectManifest.narrowingSchemaVersion - 1
@@ -167,7 +172,7 @@ final class AdmissionPermitTests: XCTestCase {
     func test_admittingAReviewerWritesTheRungTheSnapshotAndTheGate() async throws {
         beThisMac()
         let store = try await DocumentStore.open(url: projectURL)
-        try manifestFromAnOlderBuild()
+        try manifestFromAnOlderBuild(under: store)
         try await writeStrangerFile(docId: try await docId(), opIds: ["02"])
 
         _ = try await store.admit(
@@ -208,7 +213,7 @@ final class AdmissionPermitTests: XCTestCase {
     func test_anAdmissionOfAnAuthorOfTheWholeBookPaysForNothing() async throws {
         beThisMac()
         let store = try await DocumentStore.open(url: projectURL)
-        try manifestFromAnOlderBuild()
+        try manifestFromAnOlderBuild(under: store)
         let piece = try await docId()
         try await writeStrangerFile(docId: piece, opIds: ["02"])
         let before = try manifestBytes()
@@ -352,7 +357,7 @@ final class AdmissionPermitTests: XCTestCase {
     func test_anAdmitOverAStandingPersonSweepsNothingAndGatesNothing() async throws {
         beThisMac()
         let store = try await DocumentStore.open(url: projectURL)
-        try manifestFromAnOlderBuild()
+        try manifestFromAnOlderBuild(under: store)
         let piece = try await docId()
         _ = try await store.admit(
             device: stranger.fingerprint, label: "Sam", ownName: "Sam’s Mac")
@@ -384,7 +389,7 @@ final class AdmissionPermitTests: XCTestCase {
     func test_theSameNarrowingOverAStrangerStillSweepsAndRefusesLoudly() async throws {
         beThisMac()
         let store = try await DocumentStore.open(url: projectURL)
-        try manifestFromAnOlderBuild()
+        try manifestFromAnOlderBuild(under: store)
         let before = try manifestBytes()
         try makeTheWholeBookSweepRefuse(docId: try await docId())
 
@@ -417,7 +422,7 @@ final class AdmissionPermitTests: XCTestCase {
     {
         beThisMac()
         let store = try await DocumentStore.open(url: projectURL)
-        try manifestFromAnOlderBuild()
+        try manifestFromAnOlderBuild(under: store)
         let piece = try await docId()
         try await writeStrangerFile(docId: piece, opIds: ["02"])
         _ = try await store.admit(
@@ -450,7 +455,7 @@ final class AdmissionPermitTests: XCTestCase {
     func test_aRememberedAdmissionIsABookAuthorAndGatesNothing() async throws {
         beThisMac()
         let store = try await DocumentStore.open(url: projectURL)
-        try manifestFromAnOlderBuild()
+        try manifestFromAnOlderBuild(under: store)
         try await writeStrangerFile(docId: try await docId(), opIds: ["02"])
         memory.remember(
             stranger.fingerprint, label: "Sam", ownName: "Sam’s Mac",
@@ -1720,7 +1725,7 @@ final class AdmissionPermitTests: XCTestCase {
     func test_theresignVerbWritesARecordAndNoEventAndGatesNothing() async throws {
         beThisMac()
         let store = try await DocumentStore.open(url: projectURL)
-        try manifestFromAnOlderBuild()
+        try manifestFromAnOlderBuild(under: store)
         try await writeStrangerFile(docId: try await docId(), opIds: ["02"])
         _ = try await store.admit(
             device: stranger.fingerprint, label: "Sam", ownName: "Sam’s Mac")
