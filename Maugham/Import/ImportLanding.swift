@@ -550,7 +550,7 @@ private final class Landing {
                                                 stops: { self.isCutOff = self.isCutOff || self.sessions.isQuitting(); return self.isCutOff })
         })
 
-        let figures = Set((store.manifest.figures ?? []).map(\.id))
+        let id = made?.id ?? ProjectStore.newId(prefix: "doc")
         do {
             let item: StructureItem
             if let made {
@@ -558,14 +558,15 @@ private final class Landing {
                 item = made
             } else {
                 item = try await store.addPieceHolding(
-                    written.text, title: row.title, format: row.form == .script ? .fountain : .markdown, linkedTo: nil, landing: landing)
+                    written.text, title: row.title, format: row.form == .script ? .fountain : .markdown, linkedTo: nil, id: id, landing: landing)
             }
             return (item.id, item.title, problems)
         } catch {
-            // Its pictures go with it. Those of a piece that is still there stay.
-            let pieces = Set(TreeWalk.collectIds(in: store.manifest.structure))
-            for figure in store.manifest.figures ?? [] where !figures.contains(figure.id) && !pieces.contains(figure.piece ?? "") {
-                _ = try? await store.removeFigure(id: figure.id)
+            // Its pictures go with it, and no other figure: one of the whole book,
+            // or another piece's, may have been made or have synced in meanwhile.
+            // Those of a piece that is still there stay.
+            if TreeWalk.find(id: id, in: store.manifest.structure) == nil {
+                for figure in store.manifest.figures ?? [] where figure.piece == id { _ = try? await store.removeFigure(id: figure.id) }
             }
             throw error
         }

@@ -597,6 +597,30 @@ final class ImportLandingTests: XCTestCase {
         XCTAssertEqual(try manifest(url(project)).figures ?? [], [])
     }
 
+    /// A figure of the whole book was sent to the Trash with them, and so was
+    /// any made meanwhile that no piece in the binder owns (#175 I1).
+    func test_noFigureButAFailedPiecesOwnGoesWithIt() async throws {
+        let project = try await made(.kind(.collection))
+        var plan = ImportPlan(into: project)
+        plan.add(illustrated("One.docx", [try picture(4, 0)]))
+        let whole = FigureRecord(id: "fig-00000001", name: "cashflow", kind: .table, piece: nil, path: "figures/cashflow.csv")
+        let others = FigureRecord(id: "fig-00000002", name: "map", kind: .image, piece: "doc-elsewhere", path: "figures/map.png")
+        ProjectStore.beforeFigureAppendForTesting = { _ in
+            DocumentStore.beforeCoordinatedWriteForTesting = {
+                DocumentStore.beforeCoordinatedWriteForTesting = nil
+                self.sessions.session(for: self.url(project))?.projectStore.manifest.figures?.append(contentsOf: [whole, others])
+                self.setWritable(false, self.url(project).appendingPathComponent(".maugham/ops"))
+            }
+        }
+        defer {
+            ProjectStore.beforeFigureAppendForTesting = nil
+            DocumentStore.beforeCoordinatedWriteForTesting = nil
+        }
+        let report = await land(plan)
+        XCTAssertEqual(report.rows.map(\.isMade), [false])
+        XCTAssertEqual(try manifest(url(project)).figures ?? [], [whole, others])
+    }
+
     // MARK: - Research
 
     func test_aNoteHoldsItsTextAndHasItsPicturesBesideIt() async throws {
