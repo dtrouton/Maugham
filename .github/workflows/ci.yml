@@ -50,13 +50,9 @@ jobs:
     # D2 — but it carries Xcode 27.3 (27C47), the developer machine's exact
     # build, not the beta 6 the drift note recorded.
     runs-on: xcode-27
-    # Green runs took ~16 min on `xcode-27` on 2026-09-19 and 29m17s on
-    # 2026-11-12 (about 8 min of build, then 12,279 tests on two workers) —
-    # under the old 30-minute cap by 43 seconds. The cap exists to catch a hung
-    # process far below the 6 h GitHub default, not to fail a slow runner, so
-    # it sits at about one and a half times a green run: 44m06s on 2026-12-24,
-    # and stopped at 45 with nothing failing on 2027-01-01. Revisit it when a
-    # green run passes 50 minutes, or once the suite is faster.
+    # Two workers took 44m06s on main and once ran past the old
+    # 45-minute cap with no failing test. Keep the 70-minute backstop
+    # while measuring how the faster settings fare on busy runners.
     timeout-minutes: 70
     steps:
       - name: Checkout
@@ -185,15 +181,20 @@ jobs:
       - name: Identify Mac compiler and SDK
         id: compiler
         run: |
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
           echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
           echo "sdk=$(xcrun --sdk macosx --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache Mac test compilations
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Give the immutable snapshot a fresh key each week.
+      - name: Restore Mac test compilations
+        id: mac-compilations
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
-          key: mac-test-cas-v1-${{ runner.arch }}-${{ steps.compiler.outputs.build }}-${{ steps.compiler.outputs.sdk }}-${{ hashFiles('project.yml', 'Packages/MaughamCore/Package.swift') }}
+          key: mac-test-cas-v1-${{ runner.arch }}-${{ steps.compiler.outputs.build }}-${{ steps.compiler.outputs.sdk }}-${{ hashFiles('project.yml', 'Packages/MaughamCore/Package.swift') }}-${{ steps.compiler.outputs.week }}
 
+      # The two-worker run spent 32m39s in XCTest, four workers 21m21s
+      # and five 18m40s. Keep the same scheme and per-test allowance.
       - name: Run Mac tests
         # The click-driving suites (TreeTravelTests) need the test host to be
         # the ACTIVE app, and activation is opt-in (`TestWindow.activate`)
@@ -209,13 +210,23 @@ jobs:
             -scheme Maugham \
             test \
             -parallel-testing-enabled YES \
-            -parallel-testing-worker-count 4 \
+            -parallel-testing-worker-count 5 \
             -showBuildTimingSummary \
             COMPILATION_CACHE_ENABLE_CACHING=YES \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 120 \
             CODE_SIGNING_ALLOWED=NO \
             -resultBundlePath TestResults-Mac.xcresult
+
+      # A test failure after a successful build still leaves usable
+      # compiler entries. A cache failure must never hide the test result.
+      - name: Save Mac test compilations
+        if: always() && steps.mac-compilations.outputs.cache-hit != 'true' && steps.mac-compilations.outputs.cache-primary-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+          key: ${{ steps.mac-compilations.outputs.cache-primary-key }}
 
       - name: Save the tectonic TeX bundle cache
         # `always()` so a red gate still seeds the cache for the next run — see
