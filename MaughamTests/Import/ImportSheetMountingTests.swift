@@ -18,7 +18,7 @@ final class ImportSheetMountingTests: XCTestCase {
         ImportDesk(
             sessions: ProjectSessionRegistry(), record: { _ in }, choose: { [] },
             doors: .init(
-                expand: { urls in
+                expand: { urls, _ in
                     .init(files: urls.map { ImportFile(name: $0.lastPathComponent, modified: nil, data: Data("A net by the tide.".utf8), topLevel: $0) })
                 },
                 land: { [goOn] plan, _, _, _ in

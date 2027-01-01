@@ -27,7 +27,8 @@ final class ImportSheetModel: Identifiable {
 
     /// What a test puts its own in place of. The first three run off the main actor.
     struct Doors {
-        var expand: @Sendable ([URL]) -> ImportSource.Expansion = { ImportSource.expand($0) }
+        /// The second is how many bytes the import holds already.
+        var expand: @Sendable ([URL], Int) -> ImportSource.Expansion = { ImportSource.expand($0, held: $1) }
         var read: @Sendable (ImportFile) throws -> ImportedFile = { try ImportedFile(reading: $0) }
         /// Awaited before an edit is made.
         var beforeEdit: @Sendable () async -> Void = {}
@@ -73,6 +74,8 @@ final class ImportSheetModel: Identifiable {
     @ObservationIgnored private var typed: [@Sendable (inout ImportPlan) -> Void] = []
     private var pump: Task<Void, Never>?
     @ObservationIgnored private var toRead: [(urls: [URL], project: ImportProject?)] = []
+    /// The bytes of the files read, which the plan keeps.
+    @ObservationIgnored private var held = 0
     @ObservationIgnored private var readTask: Task<Void, Never>?
     @ObservationIgnored private var compareTask: Task<Void, Never>?
     @ObservationIgnored private var comparer = ImportComparer()
@@ -145,7 +148,7 @@ final class ImportSheetModel: Identifiable {
     private func readAll() async {
         while !toRead.isEmpty, !Task.isCancelled {
             let (urls, project) = toRead.removeFirst()
-            let expanded = await Self.offMain { [doors] in doors.expand(urls) }
+            let expanded = await Self.offMain { [doors, held] in doors.expand(urls, held) }
             guard !Task.isCancelled else { break }
             reading = Reading(done: reading?.done ?? 0, total: (reading?.total ?? 0) + expanded.files.count)
             if !expanded.passedOver.isEmpty {
@@ -158,6 +161,8 @@ final class ImportSheetModel: Identifiable {
                 let result = await Self.offMain { [doors] in Result { try doors.read(file) } }
                 guard !Task.isCancelled else { break }
                 reading?.done += 1
+                // One that is refused is let go again.
+                if case .success = result { held += file.data.count }
                 edit { plan in
                     switch result {
                     case .success(let read):
