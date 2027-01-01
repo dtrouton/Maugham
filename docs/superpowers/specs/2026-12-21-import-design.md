@@ -107,7 +107,7 @@ Import is one act. When it finishes, the project opens and a summary says what w
 | Bold, italic, strikethrough | `**`, `*`, `~~`, with spaces moved outside the marks |
 | Underline | Italic, and told |
 | Line break inside a paragraph | A hard break |
-| Double spaces after a full stop, non-breaking spaces | Non-breaking spaces become ordinary ones; double spaces are kept |
+| Double spaces after a full stop, non-breaking spaces | Both are kept. A narrow non-breaking space is made the usual width, and told: the default book font has none, and the PDF would show no space at all. In a script both kinds become ordinary, and told, since Fountain knows a heading by one (amended 2027-01-01, #175) |
 | Lists, tables, footnotes, links | The Markdown the manuscript already supports (ADR 0033); a table that would be far larger written than its words is written as paragraphs, and told |
 | Images | In a research note, beside the text. In the manuscript, the existing whole-line image form |
 | Page headers and footers, text boxes, drawings | Left out and told |
