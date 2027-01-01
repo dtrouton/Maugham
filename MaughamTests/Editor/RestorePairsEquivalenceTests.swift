@@ -325,6 +325,78 @@ final class RestorePairsEquivalenceTests: XCTestCase {
             "N-1 survivors claim the first N-1 stored ids in order; the last id is freed")
     }
 
+    // MARK: - An old chapter whose order names a paragraph twice
+
+    private static let fox = "the quick brown fox jumps over the lazy dog"
+    private static let cat = "the quick brown fox jumps over the lazy cat"
+
+    /// A chapter written before `mintUnique` (June 2026) can hold one id
+    /// twice in its order. Here the id the rules free is the repeated one
+    /// (`now` takes the fox's id by likeness, the fox takes it back and lets
+    /// go of the cat's): the first place counts, and nothing traps.
+    func test_restorePairs_aFreedIdNamedTwiceInTheOrder_isGivenOnce() {
+        let pairs = RenderFilter.restorePairs(
+            priorByIdStripped: ["aaaa": Self.fox, "bbbb": Self.cat],
+            storedOrder: ["bbbb", "aaaa", "bbbb"],
+            displayParsed: [ParsedParagraph(id: nil, text: Self.fox + " now"),
+                            ParsedParagraph(id: nil, text: Self.fox)])
+        XCTAssertEqual(pairs.map(\.id), ["bbbb", "aaaa"],
+                       "the unchanged paragraph keeps its id and the edited one takes the freed id")
+        XCTAssertEqual(pairs.map(\.text), [Self.fox + " now", Self.fox])
+    }
+
+    /// The same through production: the old log is opened, the page is
+    /// rewritten with no edits reported, and the chapter saves and reopens
+    /// with the writer's words, each paragraph once.
+    func test_anOldChapterNamingAParagraphTwice_survivesARewriteAndAReopen() async throws {
+        let (dir, docURL) = try makeTestProject(prefix: "RPE-twice", initialMd: "")
+        let old = Op(
+            opId: ULID.generate(), docId: "doc-test", at: Date(timeIntervalSince1970: 1_748_000_000),
+            device: "oldmac", session: "old", kind: .typingBurst,
+            changes: [.init(paragraphId: "aaaa", prior: nil, next: Self.fox),
+                      .init(paragraphId: "bbbb", prior: nil, next: Self.cat)],
+            sequence: ["bbbb", "aaaa", "bbbb"])
+        try await OpLogStore(projectURL: dir).append(old)
+
+        let doc = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
+        XCTAssertEqual(doc.sequence, ["bbbb", "aaaa", "bbbb"], "premise: the old order, as written")
+        let words = Self.fox + " now\n\n" + Self.fox
+        doc.setFullText(words)
+        XCTAssertEqual(doc.sequence.count, 2)
+        XCTAssertEqual(Set(doc.sequence).count, 2, "no id twice any more")
+        try await doc.flushBurstNow()
+        await doc.close()
+
+        let again = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
+        XCTAssertEqual(again.sequence.compactMap { again.paragraphs[$0] }, [Self.fox + " now", Self.fox])
+        await again.close()
+    }
+
+    /// Typing in such a chapter moves no paragraph, wherever the caret is:
+    /// what is saved and reopened is the page as it read.
+    func test_anOldChapterNamingAParagraphTwice_typingMovesNothing() async throws {
+        for place in 0..<3 {
+            let (dir, docURL) = try makeTestProject(prefix: "RPE-twice-typed", initialMd: "")
+            try await OpLogStore(projectURL: dir).append(Op(
+                opId: ULID.generate(), docId: "doc-test", at: Date(timeIntervalSince1970: 1_748_000_000),
+                device: "oldmac", session: "old", kind: .typingBurst,
+                changes: [.init(paragraphId: "aaaa", prior: nil, next: Self.fox),
+                          .init(paragraphId: "bbbb", prior: nil, next: Self.cat)],
+                sequence: ["bbbb", "aaaa", "bbbb"]))
+            let doc = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
+            var page = [Self.cat, Self.fox, Self.cat]
+            let at = page[0...place].joined(separator: "\n\n").utf16.count
+            page[place] += " x"
+            doc.recordCommittedEdit(CommittedEdit(range: at..<at, replacement: " x", act: .typing))
+            doc.setFullText(page.joined(separator: "\n\n"))
+            try await doc.flushBurstNow()
+            await doc.close()
+            let again = try await Document.load(url: docURL, device: "test", session: "s", presenter: nil)
+            XCTAssertEqual(again.displayText, page.joined(separator: "\n\n"), "place \(place)")
+            await again.close()
+        }
+    }
+
     /// **The fallback's answer** (no edits reported: the identity door hands
     /// the delivery to `restorePairs`, reason `.noReport`). End-to-end via
     /// setFullText: 6 identical screenplay transitions, edit one in the

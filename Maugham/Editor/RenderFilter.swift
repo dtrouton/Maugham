@@ -417,8 +417,12 @@ public enum RenderFilter {
             for (j, pair) in pairs.enumerated() where priorByIdStripped[pair.id] == displayParsed[j].text {
                 identicalHeld.insert(pair.id)
             }
-            let rank = Dictionary(uniqueKeysWithValues: storedOrder.enumerated().map { ($1, $0) }
-                .filter { offered.contains($0.0) })
+            // A chapter written before `mintUnique` (June 2026) can name an id
+            // twice in its order: its first place counts. Only here: dropping
+            // the repeat from `storedOrder` itself moves its paragraph when
+            // the writer types.
+            let rank = Dictionary(storedOrder.enumerated().map { ($1, $0) }
+                .filter { offered.contains($0.0) }, uniquingKeysWith: { first, _ in first })
             var wins: [(i: Int, id: String, score: Double, tier: Int)] = []
             for i in open {
                 // The walk's pool for this paragraph, as rule 4 left it: every
