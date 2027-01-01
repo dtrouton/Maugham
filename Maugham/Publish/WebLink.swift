@@ -129,6 +129,12 @@ enum WebLinkScanner {
     ///   - markers: footnote marks, citations and cross-references: never
     ///     entered from the words, but an address may hold one's spelling.
     static func scan(_ ns: NSString, solid: [NSRange], markers: [NSRange]) -> [WebLinkSpan] {
+        var steps = 0
+        return scan(ns, solid: solid, markers: markers, titleSteps: &steps)
+    }
+
+    /// `titleSteps` is how many characters were gone through for titles' ends.
+    static func scan(_ ns: NSString, solid: [NSRange], markers: [NSRange], titleSteps: inout Int) -> [WebLinkSpan] {
         guard ns.range(of: "](", options: .literal).location != NSNotFound else { return [] }
         let u = Array((ns as String).utf16)
         var jump: [Int: Int] = [:]
@@ -139,6 +145,8 @@ enum WebLinkScanner {
         var escapes: [Int] = []
         /// Openers before this one can no longer make a link: one closed after them.
         var spent = 0
+        var titleEnds = TitleEnds()
+        defer { titleSteps = titleEnds.steps }
         var i = 0
         while i < u.count {
             if let end = jump[i] { i = end; continue }
@@ -153,7 +161,7 @@ enum WebLinkScanner {
                 let close = i
                 i += 1
                 guard let opener = openers.popLast(), openers.count >= spent,
-                      i < u.count, u[i] == openParen, let target = destination(u, from: i + 1) else {
+                      i < u.count, u[i] == openParen, let target = destination(u, from: i + 1, &titleEnds) else {
                     spent = min(spent, openers.count)
                     continue
                 }
@@ -182,10 +190,29 @@ enum WebLinkScanner {
         return shared > 0 && shared < marker.length
     }
 
+    /// Where a title's closing mark was last found, by the mark, so that a
+    /// paragraph of `](a (` is gone over once and not from each of them. A search
+    /// from any later title, up to where the last one ended, ends there too: it
+    /// starts after an opening mark, never between a backslash and what it escapes.
+    private struct TitleEnds {
+        private var known: [UInt16: (from: Int, end: Int?)] = [:]
+        private(set) var steps = 0
+
+        /// Starts are asked in the paragraph's order.
+        mutating func end(of close: UInt16, _ u: [UInt16], from start: Int) -> Int? {
+            if let known = known[close], start >= known.from, start <= known.end ?? .max { return known.end }
+            var i = start
+            while i < u.count, u[i] != close { i += u[i] == backslash ? 2 : 1; steps += 1 }
+            let end = i < u.count ? i : nil
+            known[close] = (start, end)
+            return end
+        }
+    }
+
     /// What follows `](`, up to and including its `)`: the address with its
     /// escapes taken off (possibly empty), and where it ends. Nil when the
     /// shape is no link's.
-    private static func destination(_ u: [UInt16], from start: Int) -> (typed: String, end: Int)? {
+    private static func destination(_ u: [UInt16], from start: Int, _ titleEnds: inout TitleEnds) -> (typed: String, end: Int)? {
         var i = skipSpaces(u, start)
         var typed: [UInt16] = []
         /// An escaped character, taken as itself.
@@ -221,10 +248,8 @@ enum WebLinkScanner {
         let afterAddress = i
         i = skipSpaces(u, i)
         if i > afterAddress, i < u.count, let close = titleClose[u[i]] {
-            i += 1
-            while i < u.count, u[i] != close { i += u[i] == backslash ? 2 : 1 }
-            guard i < u.count else { return nil }
-            i = skipSpaces(u, i + 1)
+            guard let end = titleEnds.end(of: close, u, from: i + 1) else { return nil }
+            i = skipSpaces(u, end + 1)
         }
         guard i < u.count, u[i] == closeParen else { return nil }
         return (String(decoding: typed, as: UTF16.self), i + 1)
