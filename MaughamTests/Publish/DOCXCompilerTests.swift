@@ -31,7 +31,15 @@ final class DOCXCompilerTests: XCTestCase {
             bitmapDataPlanes: nil, pixelsWide: 192, pixelsHigh: 96, bitsPerSample: 8,
             samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        for x in 0..<192 { for y in 0..<96 { rep.setColor(x < 96 ? .systemBlue : .systemOrange, atX: x, y: y) } }
+        // Set the three device RGB samples directly. setColor with a
+        // named system colour logged three warnings per pixel. Even
+        // converting it first left both halves black on the test host.
+        let blue = [0, 122, 255]
+        let orange = [255, 149, 0]
+        for x in 0..<192 {
+            var samples = x < 96 ? blue : orange
+            for y in 0..<96 { rep.setPixel(&samples, atX: x, y: y) }
+        }
         return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
     }
 
@@ -467,6 +475,10 @@ final class DOCXCompilerTests: XCTestCase {
     func test_theSameJPEGUnderTwoExtensions_isOneMediaFileAndOneRelationship() async throws {
         let fx = try await makeReport(["![A]({up}research/photo.jpg)\n\n![B]({up}research/photo.jpeg)"])
         let image = try XCTUnwrap(NSBitmapImageRep(data: try Self.png()))
+        let left = try XCTUnwrap(image.colorAt(x: 48, y: 48))
+        let right = try XCTUnwrap(image.colorAt(x: 144, y: 48))
+        XCTAssertGreaterThan(left.blueComponent, left.redComponent, "the left half is blue")
+        XCTAssertGreaterThan(right.redComponent, right.blueComponent, "the right half is orange")
         let jpeg = try XCTUnwrap(image.representation(using: .jpeg, properties: [:]))
         for name in ["photo.jpg", "photo.jpeg"] {
             try jpeg.write(to: fx.url.appendingPathComponent("research/" + name))
