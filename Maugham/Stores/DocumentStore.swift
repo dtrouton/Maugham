@@ -1977,6 +1977,7 @@ public final class DocumentStore {
     /// (tripwire 14). The caller saves the manifest afterward (Phase 3).
     public func relocate(plan: RenamePlan) async throws {
         guard !plan.steps.isEmpty else { return }
+        try refuseWhileLanding(plan.steps.map(\.oldRelativePath))
         // Every step's two paths came from the manifest (or were derived from
         // it): all resolved inside the project before anything closes or
         // moves, so one unsafe step refuses the whole plan (tripwire 58).
@@ -2069,6 +2070,7 @@ public final class DocumentStore {
         affectedPaths: [String],
         perform: () async throws -> Void
     ) async throws {
+        try refuseWhileLanding(affectedPaths)
         await closeFlushAndUnregister(affectedPaths: affectedPaths)
         await relocateWillMove?()
         try await perform()
@@ -2079,6 +2081,7 @@ public final class DocumentStore {
     /// research-note debounce BEFORE the trash move (tripwire 14), then delegates
     /// to `trashStore.moveToTrash`. `TrashStore` lives on `ProjectStore`, so it's
     /// passed in; this is the only blessed trash entry point for user content.
+    /// `landing` is a landing's own token, for the new piece it takes back.
     @discardableResult
     public func trash(
         relativePath: String,
@@ -2087,8 +2090,10 @@ public final class DocumentStore {
         originalParentId: String?,
         originalIndex: Int,
         displayTitle: String,
-        subject: TrashSubject
+        subject: TrashSubject,
+        landing: UUID? = nil
     ) async throws -> TrashEntry {
+        try refuseWhileLanding([relativePath], landing: landing)
         await settleResearchTablesBeingTrashed(at: relativePath)
         await closeFlushAndUnregister(affectedPaths: [relativePath])
         return try await trashStore.moveToTrash(
@@ -2216,6 +2221,16 @@ public final class DocumentStore {
     /// nothing, so a landing that failed before it had a path may call it too.
     func landingIsOver(_ landing: UUID) {
         for path in withdrawn.filter({ $0.value.token == landing }).keys { giveBack(path) }
+    }
+
+    /// A landing writes at the path it was given, so nobody but `landing`
+    /// moves or trashes a new piece, or a folder it is in, until it has
+    /// landed. Asked by the three movers before anything closes.
+    private func refuseWhileLanding(_ paths: [String], landing: UUID? = nil) throws {
+        for (held, hold) in withdrawn where hold.why == .landing && hold.token != landing {
+            guard paths.contains(where: { held == $0 || held.hasPrefix($0 + "/") }) else { continue }
+            if let refusal = refusalWhileHeld(path: held, title: nil, landing: landing) { throw refusal }
+        }
     }
 
     /// Why `path` may not be loaded now; nil where nobody holds it but `landing`.

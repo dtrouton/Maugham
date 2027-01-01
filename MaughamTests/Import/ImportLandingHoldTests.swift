@@ -168,6 +168,51 @@ final class ImportLandingHoldTests: XCTestCase {
         XCTAssertNil(after)
     }
 
+    /// The landing writes at the path it was given: a mover that would take the
+    /// piece from there, itself or by renumbering, is refused before anything
+    /// closes or moves, and the piece lands whole.
+    func test_aPieceThatIsLandingIsNotMovedRenamedOrDeleted() async throws {
+        for kind in [ProjectType.novel, .collection] {
+            try await another(kind)
+            if kind == .collection {
+                _ = try await store.addLoosePiece(title: "The Pier", format: .markdown)
+            }
+            let first = try XCTUnwrap(store.manifest.structure.first)
+            var said: [String: String] = [:]
+            func trying(_ verb: String, _ act: () async throws -> Void) async {
+                do { try await act() } catch { said[verb] = error.localizedDescription }
+            }
+            var listed: [String?] = []
+            let made = try await add { item in
+                listed = self.store.manifest.structure.map(\.path)
+                let last = self.store.manifest.structure.count
+                if kind == .collection {
+                    await trying("rename") { try await self.store.renamePiece(pieceId: item.id, newTitle: "Nets") }
+                    await trying("move") { try await self.store.movePiece(pieceId: item.id, toIndex: 0) }
+                    await trying("renumber") { try await self.store.movePiece(pieceId: first.id, toIndex: last) }
+                } else {
+                    await trying("rename") { _ = try await self.store.renameStructureItem(id: item.id, newTitle: "Nets") }
+                    await trying("move") { try await self.store.moveStructureItem(id: item.id, toParentId: nil, atIndex: 0) }
+                    await trying("renumber") { try await self.store.moveStructureItem(id: first.id, toParentId: nil, atIndex: last) }
+                }
+                await trying("delete") { try await self.store.deleteStructureItem(id: item.id) }
+                XCTAssertEqual(self.store.manifest.structure.map(\.path), listed, "\(kind)")
+                return Self.words
+            }
+            let sentence = ManuscriptBeingImported(title: "The Net").localizedDescription
+            XCTAssertEqual(said, ["rename": sentence, "move": sentence, "renumber": sentence, "delete": sentence], "\(kind)")
+            let document = try await load(made)
+            XCTAssertEqual(document.displayText, Self.words, "\(kind)")
+            await document.close()
+            if kind == .collection {
+                try await store.movePiece(pieceId: made.id, toIndex: 0)
+            } else {
+                try await store.moveStructureItem(id: made.id, toParentId: nil, atIndex: 0)
+            }
+            XCTAssertEqual(store.manifest.structure.first?.id, made.id, "\(kind): held after it landed")
+        }
+    }
+
     func test_claudeIsToldToTryAgain() {
         let payload = MCPToolsCallHandler.toolErrorPayload(for: ManuscriptBeingImported(title: "The Net"))
         XCTAssertEqual(payload.error, "being_imported")

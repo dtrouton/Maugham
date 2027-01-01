@@ -1069,14 +1069,14 @@ extension ProjectStore {
         } catch {
             // In the binder already where only the manifest could not be saved.
             guard landing != nil, let item = findItem(id: id, in: manifest.structure) else { throw error }
-            throw await takeBackNewPiece(item, isSaved: false, because: error)
+            throw await takeBackNewPiece(item, isSaved: false, landing: landing?.hold, because: error)
         }
         guard let landing else {
             await mintOpenings(of: item)
             return item
         }
         do { try await openNewPiece(item, holding: text, landing) } catch {
-            throw await takeBackNewPiece(item, isSaved: true, because: error)
+            throw await takeBackNewPiece(item, isSaved: true, landing: landing.hold, because: error)
         }
         return item
     }
@@ -1135,12 +1135,12 @@ extension ProjectStore {
     /// project's Trash; ⌘⌥Z is not armed, for the writer deleted nothing.
     /// Answers `error`, saying what is left where anything is. `isSaved` is
     /// whether the manifest on disk names the piece.
-    private func takeBackNewPiece(_ item: StructureItem, isSaved: Bool, because error: Error) async -> Error {
+    private func takeBackNewPiece(_ item: StructureItem, isSaved: Bool, landing: UUID?, because error: Error) async -> Error {
         beginStructuralVerb(); defer { endStructuralVerb() }
         let armed = lastDeletion
         defer { lastDeletion = armed }
         var left = ""
-        do { try await deleteStructureItem(id: item.id) } catch {
+        do { try await deleteStructureItem(id: item.id, landing: landing) } catch {
             projectStoreLog.error(
                 "The new piece \(item.id, privacy: .public) was not taken back whole: \(error.localizedDescription, privacy: .public)")
             if findItem(id: item.id, in: manifest.structure) != nil {
@@ -1462,7 +1462,8 @@ extension ProjectStore {
     /// Move the item's file or folder into the project's .trash/ folder and
     /// remove its manifest entry. The original file is recoverable via
     /// restoreLastDeletion() or restoreTrashEntry(id:) within 30 days.
-    public func deleteStructureItem(id: String) async throws {
+    /// `landing` is for the landing that takes its own new piece back.
+    public func deleteStructureItem(id: String, landing: UUID? = nil) async throws {
         beginStructuralVerb(); defer { endStructuralVerb() }
         guard let item = findItem(id: id, in: manifest.structure) else {
             throw ProjectStoreError.structureMissing
@@ -1487,7 +1488,8 @@ extension ProjectStore {
                 originalParentId: parentId,
                 originalIndex: index,
                 displayTitle: item.title,
-                subject: .manuscriptItem)
+                subject: .manuscriptItem,
+                landing: landing)
         } else {
             entry = try await trashStore.moveToTrash( // internal-move: no DocumentStore (no registry to race)
                 fileRelativePath: path,

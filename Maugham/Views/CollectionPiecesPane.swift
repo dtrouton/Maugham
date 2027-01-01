@@ -155,8 +155,7 @@ struct CollectionPiecesPane: View {
             renamingItemId: $renamingItemId,
             onRename: { id, newTitle in
                 Task {
-                    try? await store.renamePiece(
-                        pieceId: id, newTitle: newTitle)
+                    await told { try await store.renamePiece(pieceId: id, newTitle: newTitle) }
                 }
             },
             // **A piece row now receives two kinds of drag** (stage-2a Task 7):
@@ -229,7 +228,7 @@ struct CollectionPiecesPane: View {
                     Divider()
                     Button("Delete", role: .destructive) {
                         Task {
-                            try? await store.deleteStructureItem(id: piece.id)
+                            await told { try await store.deleteStructureItem(id: piece.id) }
                         }
                     }
                 }
@@ -323,6 +322,12 @@ struct CollectionPiecesPane: View {
                         subject: $subject)
     }
 
+    /// A piece that would not move says why, in the tree's own alert, as
+    /// `BinderView` does.
+    private func told(_ act: () async throws -> Void) async {
+        do { try await act() } catch { treeState.pendingError = error.localizedDescription }
+    }
+
     private func handleDrop(
         draggedId: String,
         targetId: String,
@@ -337,7 +342,7 @@ struct CollectionPiecesPane: View {
         // by 1, so the effective destination index decreases by 1.
         if sourceIdx < destIdx { destIdx -= 1 }
         Task {
-            try? await store.movePiece(pieceId: draggedId, toIndex: destIdx)
+            await told { try await store.movePiece(pieceId: draggedId, toIndex: destIdx) }
         }
     }
 
