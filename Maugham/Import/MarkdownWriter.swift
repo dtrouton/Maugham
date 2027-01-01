@@ -146,7 +146,10 @@ enum MarkdownWriter {
                     [self.note(note, accepting: accepting, losses: &losses)]
                 }
             }
-            if document.paragraphs[range].contains(where: { $0.scriptLine != nil }) { placer.out.losses.add(.scriptAsProse) }
+            let isScript = document.manuscriptFormat?.isScreenplay == true
+            if document.paragraphs[range].contains(where: { $0.scriptLine != nil || (isScript && !$0.isBlank) }) {
+                placer.out.losses.add(.scriptAsProse)
+            }
             return placer.finished()
         }
 
@@ -189,7 +192,7 @@ enum MarkdownWriter {
                 return image(id, caption: paragraph.runs, source: source, accepting: accepting, losses: &losses)
             case .verbatim:
                 return document.manuscriptFormat?.isScreenplay == true
-                    ? group.flatMap(script) : TextPlacer.passedThrough(group, of: document)
+                    ? group.flatMap { script($0, accepting: accepting, losses: &losses) } : TextPlacer.passedThrough(group, of: document)
             case .script(let line):
                 var runs = paragraph.runs
                 switch line {
@@ -205,12 +208,51 @@ enum MarkdownWriter {
             }
         }
 
-        /// A script written as prose: its lines and marks as they stand, each
-        /// line on its own, and a blank held inside a speech a blank line.
-        private func script(_ source: Int) -> [Block] {
-            document.paragraphs[source].plainText.components(separatedBy: "\n")
-                .map { $0.trimmingCharacters(in: .whitespaces) }.split(separator: "")
-                .map { Block(text: $0.joined(separator: "  \n"), starts: [(0, source)]) }
+        /// A Fountain file written as prose: each line a paragraph of its own,
+        /// with its emphasis. A section is a heading, and a name that Fountain
+        /// was told is one is in capitals, as it prints, without its `@`. Any
+        /// other mark is typing, so none is read as Markdown's.
+        private func script(_ source: Int, accepting: Set<String>, losses: inout ImportLosses) -> [Block] {
+            let text = document.paragraphs[source].plainText
+            let known = Dictionary(FountainTokenizer().parse(text).lines.map { ($0.range.location, $0) }, uniquingKeysWith: { first, _ in first })
+            var out: [Block] = []
+            var at = 0
+            for line in text.components(separatedBy: "\n") {
+                defer { at += line.utf16.count + 1 }
+                var typed = line.trimmingCharacters(in: .whitespaces)
+                if typed.isEmpty { continue }
+                var shape = MarkdownInline.Shape.paragraph
+                if let read = known[at], !read.content.isEmpty {
+                    switch read.element {
+                    case .section(let level): (typed, shape) = (read.content, .heading(level: level))
+                    case .character where read.isForced: typed = read.content.uppercased()
+                    default: break
+                    }
+                }
+                out += prose(Self.emphasis(typed), as: shape, source: source, accepting: accepting, losses: &losses)
+            }
+            return out
+        }
+
+        /// A line of Fountain as runs. One too long to be a line of a script is
+        /// all typing: what stars cost to read grows with their square.
+        private static func emphasis(_ line: String) -> [ImportedRun] {
+            guard line.utf16.count <= ScriptTextWriter.longestBlock else { return [ImportedRun(text: line)] }
+            var out: [ImportedRun] = []
+            func add(_ nodes: [ProjectAST.Inline], _ run: ImportedRun) -> Bool {
+                nodes.allSatisfy { node in
+                    var run = run
+                    switch node {
+                    case .text(let text): run.text = text; out.append(run); return true
+                    case .emphasis(let inner): run.traits.insert(.italic); return add(inner, run)
+                    case .strong(let inner): run.traits.insert(.bold); return add(inner, run)
+                    case .underline(let inner): run.underlined = true; return add(inner, run)
+                    // None of these is Fountain's.
+                    case .strikethrough, .code, .wikiLink, .link, .lineBreak, .footnoteRef, .citation, .crossRef: return false
+                    }
+                }
+            }
+            return add(FountainInline.parse(line), ImportedRun(text: "")) ? out : [ImportedRun(text: line)]
         }
 
         private func prose(
