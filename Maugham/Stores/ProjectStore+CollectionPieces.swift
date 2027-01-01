@@ -1403,12 +1403,8 @@ extension ProjectStore {
             // 4. Rewrite per-piece research item paths, at any depth.
             manifest.research = Self.researchAfterPieceFoldersMoved(
                 manifest.research, folderRewrites)
-            // The live rows, never the copy from before the wait: a piece
-            // added meanwhile stays, after the rest.
-            let place = Dictionary(reordered.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
-            manifest.structure = manifest.structure.enumerated()
-                .sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }
-                .map { _, piece in
+            manifest.structure = Self.rows(manifest.structure, inOrder: reordered.map(\.id))
+                .map { piece in
                     var piece = piece
                     if let path = newPaths[piece.id] { piece.path = path }
                     return piece

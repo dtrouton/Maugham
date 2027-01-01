@@ -114,7 +114,7 @@ extension ProjectStore {
     ) async throws {
         beginStructuralVerb(); defer { endStructuralVerb() }
         guard let item = findItem(id: id, in: manifest.structure),
-              let oldPath = item.path else {
+              item.path != nil else {
             throw ProjectStoreError.structureMissing
         }
         let oldParentId = findParentId(of: id, in: manifest.structure, parent: nil)
@@ -158,7 +158,7 @@ extension ProjectStore {
         }
 
         var renameSteps: [RenamePlan.Step] = []
-        var newDestSiblings: [StructureItem] = []
+        var newPaths: [String: String] = [:]
         for (i, sibling) in destSiblings.enumerated() {
             let newNN = String(format: "%02d", i + 1)
             let originalFilename = (sibling.path as NSString?)?.lastPathComponent ?? ""
@@ -185,16 +185,7 @@ extension ProjectStore {
                     oldRelativePath: oldP,
                     newRelativePath: newPath))
             }
-            var updated = sibling
-            updated.path = newPath
-            if updated.type == .group, var children = updated.children {
-                Self.rewriteChildPaths(
-                    in: &children,
-                    oldPrefix: sibling.path ?? "",
-                    newPrefix: newPath)
-                updated.children = children
-            }
-            newDestSiblings.append(updated)
+            newPaths[sibling.id] = newPath
         }
 
         let plan = try RenamePlan(steps: renameSteps)
@@ -203,14 +194,42 @@ extension ProjectStore {
         }
         try await documentStore.relocate(plan: plan)
 
+        // The moved row as it is now, put among the rows that are there now.
+        let moved = findItem(id: id, in: manifest.structure)
         removeFromStructure(id: id)
-        replaceChildren(parentId: toParentId, with: newDestSiblings)
+        let rows = childrenOf(parentId: toParentId) + [moved].compactMap { $0 }
+        replaceChildren(parentId: toParentId, with: Self.rows(rows, inOrder: destSiblings.map(\.id)))
+        takeNewPaths(newPaths, under: toParentId)
         manifest.modified = Date()
         try await saveManifest()
-        _ = oldPath
     }
 
     // MARK: - Reorder helpers
+
+    /// **The rows that are there now, in the order a reorder chose before it
+    /// waited for its files** — never the rows read before the wait. One added
+    /// meanwhile (an import's) stays, after the rest; one trashed stays out.
+    static func rows(_ live: [StructureItem], inOrder ids: [String]) -> [StructureItem] {
+        let place = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return live.enumerated()
+            .sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }
+            .map(\.element)
+    }
+
+    /// The rows under `parentId` take the paths their files moved to, by id,
+    /// each with what is in it.
+    private func takeNewPaths(_ newPaths: [String: String], under parentId: String?) {
+        replaceChildren(parentId: parentId, with: childrenOf(parentId: parentId).map { live in
+            guard let newPath = newPaths[live.id], let oldPath = live.path else { return live }
+            var row = live
+            row.path = newPath
+            if var children = row.children {
+                Self.rewriteChildPaths(in: &children, oldPrefix: oldPath, newPrefix: newPath)
+                row.children = children
+            }
+            return row
+        })
+    }
 
     func findParentId(
         of childId: String,
@@ -1311,18 +1330,7 @@ extension ProjectStore {
 
         let plan = try RenamePlan(steps: renameSteps)
         try await documentStore.relocate(plan: plan)
-        // The live rows, never the copy from before the wait: a chapter added
-        // meanwhile (an import's) stays.
-        replaceChildren(parentId: parentId, with: childrenOf(parentId: parentId).map { live in
-            guard let newPath = newPaths[live.id], let oldPath = live.path else { return live }
-            var row = live
-            row.path = newPath
-            if var children = row.children {
-                Self.rewriteChildPaths(in: &children, oldPrefix: oldPath, newPrefix: newPath)
-                row.children = children
-            }
-            return row
-        })
+        takeNewPaths(newPaths, under: parentId)
         manifest.modified = Date()
         try await saveManifest()
     }

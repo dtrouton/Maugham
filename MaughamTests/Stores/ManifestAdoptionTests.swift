@@ -207,10 +207,10 @@ final class ManifestAdoptionTests: XCTestCase {
 
     // MARK: - A manifest arriving mid-verb (review I1)
 
-    /// **The verb that copies, waits and writes back.** `moveStructureItem`
-    /// copies the destination's children, awaits `relocate` (which really
-    /// suspends: it closes and flushes open Documents) and writes the copy
-    /// back. A manifest adopted in that wait used to be undone by the write,
+    /// **The verb that reads, waits and writes.** `moveStructureItem` works
+    /// out the destination's order and paths, awaits `relocate` (which really
+    /// suspends: it closes and flushes open Documents) and writes them to the
+    /// rows. A manifest adopted in that wait used to be undone by the write,
     /// and archived nowhere. Now it is held; the verb writes last, so it is the
     /// loser, and the archive keeps it.
     func test_aManifestArrivingMidVerbIsHeldAndKeptAsTheLoser() async throws {
@@ -233,7 +233,7 @@ final class ManifestAdoptionTests: XCTestCase {
         await ds.waitForStructuralVerbs()
 
         let chapter3 = try XCTUnwrap(added)
-        XCTAssertFalse(adoptedMidVerb, "nothing is adopted while the verb holds its copy")
+        XCTAssertFalse(adoptedMidVerb, "nothing is adopted while the verb runs")
         XCTAssertEqual(store.manifest.structure.first?.id, second.id, "the move landed")
         let keptAside = try archives(in: url).map {
             try ProjectManifest.makeDecoder().decode(ProjectManifest.self, from: Data(contentsOf: $0))

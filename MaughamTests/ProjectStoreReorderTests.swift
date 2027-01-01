@@ -1,4 +1,5 @@
 import XCTest
+import MaughamCore
 @testable import Maugham
 
 @MainActor
@@ -136,5 +137,109 @@ final class ProjectStoreReorderTests: XCTestCase {
             store.manifest.structure.map(\.id),
             manifestBefore.structure.map(\.id))
         await ds.close()
+    }
+
+    // MARK: - What changed while the files were moving
+
+    /// A reorder waits while its files move, and the structure can change in
+    /// that wait: an import adds a chapter, a chapter is given research or
+    /// trashed. The reorder puts the rows that are there NOW in its order.
+    /// Disable experiment: write back the rows read before the wait, and the
+    /// added chapter is gone from the book with its file still on disk.
+    func test_aChapterAddedWhileAReorderWaitsStays() async throws {
+        let (url, store, ds) = try await makeNovel(chapters: 3)
+        let ids = store.manifest.structure.map(\.id)
+        var added: StructureItem?
+        ds.relocateWillMove = { [weak store] in
+            added = try? await store?.addStructureItem(
+                parentId: nil, title: "Meanwhile", kind: .document(.markdown))
+        }
+
+        try await store.moveStructureItem(id: ids[2], toParentId: nil, atIndex: 0)
+        ds.relocateWillMove = nil
+
+        let meanwhile = try XCTUnwrap(added, "premise: a chapter was added in the wait")
+        XCTAssertEqual(store.manifest.structure.map(\.id), [ids[2], ids[0], ids[1], meanwhile.id])
+        try await assertSavedAndOnDisk(store, url)
+        await ds.close()
+    }
+
+    /// The same for a chapter added to the group another is being moved into,
+    /// and for what changed on the moved chapter itself.
+    func test_aMoveIntoAGroupKeepsWhatWasAddedThereMeanwhile() async throws {
+        let (url, store, ds) = try await makeNovel(chapters: 2)
+        let group = try await store.addStructureItem(parentId: nil, title: "Act One", kind: .group)
+        let resident = try await store.addStructureItem(
+            parentId: group.id, title: "Resident", kind: .document(.markdown))
+        let moving = store.manifest.structure[0].id
+        var added: StructureItem?
+        ds.relocateWillMove = { [weak store] in
+            added = try? await store?.addStructureItem(
+                parentId: group.id, title: "Meanwhile", kind: .document(.markdown))
+            try? await store?.linkResearch(researchId: "r-1", toDocumentId: moving)
+        }
+
+        try await store.moveStructureItem(id: moving, toParentId: group.id, atIndex: 0)
+        ds.relocateWillMove = nil
+
+        let meanwhile = try XCTUnwrap(added, "premise: a chapter was added in the wait")
+        let rows = store.childrenOf(parentId: group.id)
+        XCTAssertEqual(rows.map(\.id), [moving, resident.id, meanwhile.id])
+        XCTAssertEqual(rows.first?.linkedResearchIds, ["r-1"], "a link made meanwhile stays")
+        XCTAssertEqual(store.manifest.structure.filter { $0.id == moving }.count, 0, "and it is in one place")
+        try await assertSavedAndOnDisk(store, url)
+        await ds.close()
+    }
+
+    /// A chapter added inside a group whose folder is being renumbered: its
+    /// file moves with the folder, and its row follows.
+    func test_aChapterAddedInsideAMovingGroupStays() async throws {
+        let (url, store, ds) = try await makeNovel(chapters: 2)
+        let group = try await store.addStructureItem(parentId: nil, title: "Act One", kind: .group)
+        var added: StructureItem?
+        ds.relocateWillMove = { [weak store] in
+            added = try? await store?.addStructureItem(
+                parentId: group.id, title: "Meanwhile", kind: .document(.markdown))
+        }
+
+        try await store.moveStructureItem(id: group.id, toParentId: nil, atIndex: 0)
+        ds.relocateWillMove = nil
+
+        let meanwhile = try XCTUnwrap(added, "premise: a chapter was added in the wait")
+        XCTAssertEqual(store.manifest.structure.first?.children?.map(\.id), [meanwhile.id])
+        try await assertSavedAndOnDisk(store, url)
+        await ds.close()
+    }
+
+    /// A chapter trashed in the wait, one whose own file the reorder leaves
+    /// alone, is not put back in the list.
+    func test_aChapterTrashedWhileAReorderWaitsStaysOut() async throws {
+        let (url, store, ds) = try await makeNovel(chapters: 4)
+        let ids = store.manifest.structure.map(\.id)
+        ds.relocateWillMove = { [weak store] in
+            try? await store?.deleteStructureItem(id: ids[3])
+        }
+
+        try await store.moveStructureItem(id: ids[2], toParentId: nil, atIndex: 1)
+        ds.relocateWillMove = nil
+
+        XCTAssertEqual(store.manifest.structure.map(\.id), [ids[0], ids[2], ids[1]])
+        try await assertSavedAndOnDisk(store, url)
+        await ds.close()
+    }
+
+    /// Every document row names a file that is there, and the manifest on disk
+    /// holds the rows the window does.
+    private func assertSavedAndOnDisk(
+        _ store: ProjectStore, _ url: URL, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        for item in ProjectStore.collectDocuments(in: store.manifest.structure) {
+            let path = try XCTUnwrap(item.path, file: file, line: line)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: url.appendingPathComponent(path).path),
+                          "no file at \(path)", file: file, line: line)
+        }
+        let saved = try await ProjectStore.load(from: url)
+        XCTAssertEqual(TreeWalk.collectIds(in: saved.manifest.structure),
+                       TreeWalk.collectIds(in: store.manifest.structure), file: file, line: line)
     }
 }

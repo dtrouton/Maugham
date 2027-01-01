@@ -46,11 +46,11 @@ extension ProjectStore {
     /// loser kept in `.maugham/conflicts/`; this is the half that makes the
     /// incoming manifest the winner when it IS the later writer.
     ///
-    /// **Never called during a structural verb.** Several verbs copy part of
-    /// the structure, await file surgery and write the copy back afterwards
+    /// **Never called during a structural verb.** Several verbs read part of
+    /// the structure, await file surgery and write what they worked out from it
     /// (`moveStructureItem`, `tidyFilenames`, `movePiece`), so an adoption that
-    /// landed during the wait would be undone and the incoming manifest lost
-    /// with nothing archived. `DocumentStore` holds a manifest that arrives
+    /// landed during the wait would be partly undone and the incoming manifest
+    /// lost with nothing archived. `DocumentStore` holds a manifest that arrives
     /// while `structuralVerbDepth > 0` and decides at `structuralVerbsSettled`
     /// who wrote last.
     ///
