@@ -128,10 +128,10 @@ extension ProjectStore {
     /// Add a loose piece to a Collection. Creates `pieces/<NN>-<slug>/`
     /// containing `<slug>.<format.fileExtension>` (the main doc) plus an empty
     /// `research/` subfolder. Returns the manifest StructureItem for the new piece.
-    /// `bytes`, `linkedResearchIds` and `id` as `addStructureItem`'s.
+    /// `bytes`, `linkedResearchIds`, `id` and `landing` as `addStructureItem`'s.
     public func addLoosePiece(
         title: String, format: DocumentFormat,
-        holding bytes: Data = Data(), linkedResearchIds: [String]? = nil, id: String? = nil
+        holding bytes: Data = Data(), linkedResearchIds: [String]? = nil, id: String? = nil, landing: UUID? = nil
     ) async throws -> StructureItem {
         guard manifest.type.holdsPieces else {
             throw ProjectStoreError.fileSystemError(
@@ -195,6 +195,7 @@ extension ProjectStore {
             linkedResearchIds: linkedResearchIds,
             startedBy: Self.thisMacAsAStarter)
 
+        if let landing { documentStore?.withdrawForLanding(path: relativePath, by: landing) }
         manifest.structure.append(item)
         manifest.modified = Date()
         try await saveManifest()

@@ -438,7 +438,7 @@ struct EditorHost: View {
         // the husk would stay bound to "Loading…". Loads only when the held
         // Document is closed or stale (`needsReload`); reads only the store's
         // counter (tripwire 6 stays closed).
-        .onChange(of: documentStore.promotionReturns) { _, _ in
+        .onChange(of: documentStore.withdrawalReturns) { _, _ in
             Task { await loadDocumentIfNeeded() }
         }
         // The reference index's manifest edges are the window's
@@ -1706,9 +1706,11 @@ struct EditorHost: View {
         // path and write the file back there. Wait for the promotion to give
         // the path back, then ask again what the item is: after a failure the
         // same loose piece at the same path, which loads; after a success a
-        // reference, which never does (the centre shows its card).
-        if documentStore.isWithdrawnForPromotion(path: path) {
-            await documentStore.waitWhileWithdrawnForPromotion(path: path)
+        // reference, which never does (the centre shows its card). A new piece
+        // an import is still landing is held the same way, and opens here once
+        // it has landed.
+        if documentStore.isWithdrawn(path: path) {
+            await documentStore.waitWhileWithdrawn(path: path)
             guard loads.isCurrent(generation), let now = currentItem,
                   Self.loadsAsAManuscript(now), now.id == item.id, now.path == path
             else { return }
@@ -1717,7 +1719,7 @@ struct EditorHost: View {
             // Through the promotion door (fix round 1, I1): a path a
             // promotion took while this load was reading, or one a finished
             // promotion turned into a reference's, is closed and refused
-            // there (caught below: `promotionReturns` loads again).
+            // there (caught below: `withdrawalReturns` loads again).
             let doc = try await DocumentStore.loadManuscript(
                 path: path, title: item.title,
                 url: try store.resolvedProjectPath(path),
@@ -1739,7 +1741,7 @@ struct EditorHost: View {
             // is registered only if the item is still this loose piece at
             // this path (fix round 1, M2) — never over a file being staged
             // away, never at a reference's old path.
-            guard !documentStore.isWithdrawnForPromotion(path: path),
+            guard !documentStore.isWithdrawn(path: path),
                   let still = currentItem, Self.loadsAsAManuscript(still),
                   still.id == item.id, still.path == path else {
                 await doc.close()
@@ -1842,10 +1844,10 @@ struct EditorHost: View {
             // Metrics for the freshly-loaded doc are delivered by the new
             // EditorSurface's coordinator `attach` (immediate, non-debounced) —
             // no EditorHost-side mirror call.
-        } catch is ManuscriptBeingPromoted {
+        } catch is any ManuscriptWithdrawn {
             // The door refused a held path (or closed a load a promotion
-            // overtook): not a failure, and nothing to mark — the promotion's
-            // return (`promotionReturns`) loads again.
+            // overtook): not a failure, and nothing to mark — the path's
+            // return (`withdrawalReturns`) loads again.
             return
         } catch {
             // A superseded failure must not overwrite the markers either: doing

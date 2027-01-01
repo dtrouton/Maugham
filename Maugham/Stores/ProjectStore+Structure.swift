@@ -12,14 +12,17 @@ extension ProjectStore {
     /// `bytes` is a new document's first text (`addPieceHolding`), written
     /// before the manifest names it, as Duplicate's copy is; empty for every
     /// other creation. `linkedResearchIds` rides the same manifest save. `id`
-    /// is for a caller that must know the item again if this throws.
+    /// is for a caller that must know the item again if this throws. `landing`
+    /// holds the new document from before the binder lists it
+    /// (`DocumentStore.withdrawForLanding`); whoever passes it gives it back.
     public func addStructureItem(
         parentId: String?,
         title: String,
         kind: StructureItemKind,
         holding bytes: Data = Data(),
         linkedResearchIds: [String]? = nil,
-        id: String? = nil
+        id: String? = nil,
+        landing: UUID? = nil
     ) async throws -> StructureItem {
         // 1. Resolve parent path for the new item
         let parentPath: String
@@ -82,6 +85,7 @@ extension ProjectStore {
             startedBy: kind.itemType == .document ? Self.thisMacAsAStarter : nil)
 
         // 6. Mutate manifest: append to parent's children or to root structure
+        if let landing { documentStore?.withdrawForLanding(path: relativePath, by: landing) }
         if let parentId {
             mutateItem(id: parentId) { parent in
                 var children = parent.children ?? []
@@ -1052,12 +1056,16 @@ extension ProjectStore {
     ///
     /// **With a `landing` it is not** (import): the piece is made whole, its
     /// words read back from its op log, or it is taken back and this throws.
+    /// Until then nobody else opens it (`DocumentStore.withdrawForLanding`).
+    /// `id` is for a caller that must know what was the piece's if this throws.
     func addPieceHolding(_ text: String, title: String, format: DocumentFormat = .markdown,
-                         linkedTo researchId: String?, landing: NewPieceLanding? = nil) async throws -> StructureItem {
-        let id = Self.newId(prefix: "doc")
+                         linkedTo researchId: String?, id: String? = nil, landing: NewPieceLanding? = nil) async throws -> StructureItem {
+        let id = id ?? Self.newId(prefix: "doc")
+        // Once it is taken back too: an editor let in before then would hold it.
+        defer { if let landing { documentStore?.landingIsOver(landing.hold) } }
         let item: StructureItem
         do {
-            item = try await makePiece(id, holding: text, title: title, format: format, linkedTo: researchId)
+            item = try await makePiece(id, holding: text, title: title, format: format, linkedTo: researchId, landing: landing?.hold)
         } catch {
             // In the binder already where only the manifest could not be saved.
             guard landing != nil, let item = findItem(id: id, in: manifest.structure) else { throw error }
@@ -1074,19 +1082,27 @@ extension ProjectStore {
     }
 
     private func makePiece(_ id: String, holding text: String, title: String, format: DocumentFormat,
-                           linkedTo researchId: String?) async throws -> StructureItem {
+                           linkedTo researchId: String?, landing: UUID?) async throws -> StructureItem {
         let bytes = Data(text.utf8)
         let links = researchId.map { [$0] }
         if manifest.type.holdsPieces {
             return try await addLoosePiece(title: title, format: format,
-                                           holding: bytes, linkedResearchIds: links, id: id)
+                                           holding: bytes, linkedResearchIds: links, id: id, landing: landing)
         } else if !manifest.type.primaryFormat.isScreenplay {
             return try await addStructureItem(parentId: nil, title: title,
                                               kind: .document(manifest.type.primaryFormat),
-                                              holding: bytes, linkedResearchIds: links, id: id)
+                                              holding: bytes, linkedResearchIds: links, id: id, landing: landing)
         } else {
             throw ProjectStoreError.fileSystemError(Self.oneDocumentTakesNoNewPiece)
         }
+    }
+
+    /// `openNewPiece` for the piece a new project was made with, which is in the
+    /// binder already: its landing holds it from here.
+    func openFirstPiece(_ item: StructureItem, holding text: String, _ landing: NewPieceLanding) async throws {
+        if let path = item.path { documentStore?.withdrawForLanding(path: path, by: landing.hold) }
+        defer { documentStore?.landingIsOver(landing.hold) }
+        try await openNewPiece(item, holding: text, landing)
     }
 
     /// **The first opening of a piece whose file holds `text`**, for a caller
@@ -1100,7 +1116,7 @@ extension ProjectStore {
         }
         let words = try await landing.text(item)
         if words != text { try await documentStore.performFileSave(path: path, text: words) }
-        let document = try await loadNewPiece(item, at: path)
+        let document = try await loadNewPiece(item, at: path, landing: landing.hold)
         guard document.displayText.utf8.elementsEqual(words.utf8) else {
             await document.close()
             throw ProjectStoreError.fileSystemError(Self.newPieceReadsOtherwise)
@@ -1180,13 +1196,14 @@ extension ProjectStore {
         }
     }
 
-    private func loadNewPiece(_ item: StructureItem, at path: String) async throws -> Document {
+    private func loadNewPiece(_ item: StructureItem, at path: String, landing: UUID? = nil) async throws -> Document {
         try await DocumentStore.loadManuscript(
             path: path, title: item.title,
             url: try resolvedProjectPath(path),
             actor: .author,
             session: "created-\(UUID().uuidString.prefix(8))",
             presenter: documentStore?.presenter,
+            landing: landing,
             through: documentStore)
     }
 
@@ -1515,6 +1532,9 @@ extension ProjectStore {
 /// What a caller that must know a new piece landed does with it
 /// (`ProjectStore.openNewPiece`).
 struct NewPieceLanding {
+    /// What holds the piece's path until the landing is over
+    /// (`DocumentStore.withdrawForLanding`).
+    let hold = UUID()
     /// The words it opens with, asked once it has an id and a path: a figure in
     /// them is made with both.
     let text: @MainActor (StructureItem) async throws -> String

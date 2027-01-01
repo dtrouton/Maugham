@@ -139,6 +139,11 @@ public enum MCPToolsCallHandler {
                 error: "being_promoted",
                 message: promoting.errorDescription ?? "This piece is being promoted.",
                 hint: "Try again once the promotion has finished; afterwards the piece is its own project.")
+        case let importing as ManuscriptBeingImported:
+            return .init(
+                error: "being_imported",
+                message: importing.errorDescription ?? "This piece is still being imported.",
+                hint: "Try again once the import has finished.")
         case let waiting as DocumentLoadError:
             // **The waiting state is not an internal error** (P3a Task 8, fix
             // round 1's I1). Every annotation and task tool transient-loads a

@@ -122,13 +122,13 @@ public final class DocumentStore {
     /// How many closed-document passes have landed. Test only.
     @ObservationIgnored var closedPassesLandedForTesting = 0
 
-    /// The manuscript paths a promotion holds (`withdrawForPromotion`), each
-    /// with the loads waiting for it to be given back.
-    @ObservationIgnored private var withdrawnForPromotion: [String: PromotionHoldState] = [:]
-    /// Moves each time a promotion gives its piece's path back
-    /// (`returnFromPromotion`). Observed: `EditorHost` loads again on it, so
+    /// The manuscript paths a promotion (`withdrawForPromotion`) or a new
+    /// piece's landing (`withdrawForLanding`) holds, each with the loads
+    /// waiting for it to be given back.
+    @ObservationIgnored private var withdrawn: [String: PathHoldState] = [:]
+    /// Moves each time a held path is given back (`giveBack`). Observed: `EditorHost` loads again on it, so
     /// an editor the promotion closed under is never left on the husk.
-    private(set) var promotionReturns = 0
+    private(set) var withdrawalReturns = 0
 
     /// A manifest from another device that arrived while a structural verb
     /// was running, held until `structuralVerbsSettled` decides who wrote last
@@ -2172,46 +2172,83 @@ public final class DocumentStore {
         // A hold already standing on this path is another promotion's: never
         // replaced, so that promotion's return stays its own (fix round 1,
         // M1). The entry point refuses a second promotion before it gets here.
-        if withdrawnForPromotion[path] == nil {
-            withdrawnForPromotion[path] = PromotionHoldState(token: hold.token)
+        if withdrawn[path] == nil {
+            withdrawn[path] = PathHoldState(token: hold.token, why: .promotion)
         }
         await closeFlushAndUnregister(affectedPaths: [path])
         return hold
     }
 
     /// The promotion is over, success or failure: the path is given back,
-    /// every load that waited on it goes on, and `promotionReturns` moves so
+    /// every load that waited on it goes on, and `withdrawalReturns` moves so
     /// an editor left on the closed `Document` loads again — the piece the
     /// rollback put back, or nothing, if the piece is now a reference. **Only
     /// by the hold that took it**: a return carrying another promotion's
     /// token gives back nothing (fix round 1, M1).
     func returnFromPromotion(_ hold: PromotionHold) {
-        guard let state = withdrawnForPromotion[hold.path], state.token == hold.token else { return }
-        withdrawnForPromotion[hold.path] = nil
-        promotionReturns &+= 1
+        guard withdrawn[hold.path]?.token == hold.token else { return }
+        giveBack(hold.path)
+    }
+
+    private func giveBack(_ path: String) {
+        guard let state = withdrawn.removeValue(forKey: path) else { return }
+        withdrawalReturns &+= 1
         for load in state.waiting { load.resume() }
     }
 
-    /// Whether a promotion holds `path` now.
-    func isWithdrawnForPromotion(path: String) -> Bool {
-        withdrawnForPromotion[path] != nil
+    // MARK: - A new piece withdrawn for its landing
+
+    /// **A new piece is its landing's alone until the landing is over** (#175
+    /// I3). The binder lists it while its pictures are still being kept, and an
+    /// editor that opened it then put the words without them in the op log: the
+    /// landing found other words than its own, and sent the piece to the Trash
+    /// under the writer's cursor. Called where the row is added, before
+    /// anything waits, so no load can come first. `landing` is the landing's
+    /// own token: with it `loadManuscript` lets the landing's load through.
+    func withdrawForLanding(path: String, by landing: UUID) {
+        guard withdrawn[path] == nil else { return }
+        withdrawn[path] = PathHoldState(token: landing, why: .landing)
+    }
+
+    /// Landed or taken back: what `landing` holds is given back, and an editor
+    /// waiting on it opens the piece, or finds it gone. Nothing where it holds
+    /// nothing, so a landing that failed before it had a path may call it too.
+    func landingIsOver(_ landing: UUID) {
+        for path in withdrawn.filter({ $0.value.token == landing }).keys { giveBack(path) }
+    }
+
+    /// Why `path` may not be loaded now; nil where nobody holds it but `landing`.
+    private func refusalWhileHeld(path: String, title: String?, landing: UUID?) -> (any ManuscriptWithdrawn)? {
+        guard let hold = withdrawn[path], hold.token != landing else { return nil }
+        switch hold.why {
+        case .promotion:
+            return ManuscriptBeingPromoted(title: title, path: path, manifest: projectStore?.manifest)
+        case .landing:
+            let listed = projectStore.flatMap { TreeWalk.first(in: $0.manifest.structure, where: { $0.path == path }) }?.title
+            return ManuscriptBeingImported(title: title ?? listed ?? (path as NSString).lastPathComponent)
+        }
+    }
+
+    /// Whether a promotion or a landing holds `path` now.
+    func isWithdrawn(path: String) -> Bool {
+        withdrawn[path] != nil
     }
 
     /// How many loads wait on `path`'s hold now — what a test reads to know
     /// a waiter has reached the wait, without a clock.
-    func loadsWaitingForPromotion(path: String) -> Int {
-        withdrawnForPromotion[path]?.waiting.count ?? 0
+    func loadsWaiting(path: String) -> Int {
+        withdrawn[path]?.waiting.count ?? 0
     }
 
-    /// **A load of `path` waits while a promotion holds it** — the statement
+    /// **A load of `path` waits while it is held** — the statement
     /// gate's shape (`ProjectStore.lockStatementOpen`) for a manuscript: a
     /// `Document` loaded mid-promotion would register at a path whose file is
     /// staged away, and re-create it there. Returns at once when nothing holds
-    /// it. Never a timer: the promotion's `defer` resumes it.
-    func waitWhileWithdrawnForPromotion(path: String) async {
-        guard withdrawnForPromotion[path] != nil else { return }
+    /// it. Never a timer: the promotion's or the landing's `defer` resumes it.
+    func waitWhileWithdrawn(path: String) async {
+        guard withdrawn[path] != nil else { return }
         await withCheckedContinuation { (load: CheckedContinuation<Void, Never>) in
-            withdrawnForPromotion[path]?.waiting.append(load)
+            withdrawn[path]?.waiting.append(load)
         }
     }
 
@@ -2237,16 +2274,18 @@ public final class DocumentStore {
     /// path into a reference's — is closed and refused rather than handed
     /// out. `TripwireGrepTests.test_everyManuscriptLoadPassesThePromotionDoor`
     /// counts every other `Document.load(` in production.
+    ///
+    /// A path a new piece's landing holds is refused the same way
+    /// (`ManuscriptBeingImported`), except to that landing, which passes its
+    /// token as `landing`.
     static func loadManuscript(
         path: String, title: String? = nil, url: URL, actor: DeviceActor, session: String,
         presenter: NSFilePresenter?, recovery: DocumentRecoveryMode? = nil,
-        editingAnyway: Bool = false,
+        editingAnyway: Bool = false, landing: UUID? = nil,
         through store: DocumentStore?
     ) async throws -> Document {
-        if let store, store.isWithdrawnForPromotion(path: path) {
-            throw ManuscriptBeingPromoted(title: title, path: path, manifest: store.projectStore?.manifest)
-        }
-        let returnsBefore = store?.promotionReturns
+        if let held = store?.refusalWhileHeld(path: path, title: title, landing: landing) { throw held }
+        let returnsBefore = store?.withdrawalReturns
         let doc: Document
         if let recovery {
             doc = try await Document.load(url: url, actor: actor, session: session,
@@ -2260,8 +2299,11 @@ public final class DocumentStore {
                                           editingAnyway: editingAnyway)
         }
         guard let store else { return doc }
-        if store.isWithdrawnForPromotion(path: path)
-            || (store.promotionReturns != returnsBefore && !store.pathNamesAManuscript(path)) {
+        if let held = store.refusalWhileHeld(path: path, title: title, landing: landing) {
+            await doc.close()
+            throw held
+        }
+        if store.withdrawalReturns != returnsBefore && !store.pathNamesAManuscript(path) {
             await doc.close()
             throw ManuscriptBeingPromoted(title: title, path: path, manifest: store.projectStore?.manifest)
         }
@@ -2856,14 +2898,29 @@ struct PromotionHold: Equatable {
 }
 
 /// A held path's hold and the loads waiting for it.
-struct PromotionHoldState {
+struct PathHoldState {
+    enum Why { case promotion, landing }
     let token: UUID
+    let why: Why
     var waiting: [CheckedContinuation<Void, Never>] = []
+}
+
+/// What `DocumentStore.loadManuscript` refuses a held path with, whoever holds
+/// it: a reader skips the piece and a writer says why.
+protocol ManuscriptWithdrawn: LocalizedError {}
+
+/// **A new piece an import has not finished with**
+/// (`DocumentStore.withdrawForLanding`).
+struct ManuscriptBeingImported: ManuscriptWithdrawn, Equatable {
+    let title: String
+    var errorDescription: String? {
+        "\u{201C}\(title)\u{201D} is still being imported \u{2014} try again in a moment."
+    }
 }
 
 /// **A manuscript a promotion is moving** (`DocumentStore.loadManuscript`):
 /// a writer refuses and says this; a reader skips the piece.
-public struct ManuscriptBeingPromoted: LocalizedError, Equatable {
+public struct ManuscriptBeingPromoted: ManuscriptWithdrawn, Equatable {
     public let title: String?
     /// The piece's own noun (shell closing A9): a script in a Collection
     /// says "script"; `.piece` with no project or no such piece.

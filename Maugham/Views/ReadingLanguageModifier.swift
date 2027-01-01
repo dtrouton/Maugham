@@ -153,7 +153,7 @@ struct ReadingLanguageModifier: ViewModifier {
             }
             // **A promotion's end** (closing review M1): the piece promoted
             // away keeps its id but is a reference now — it reads in nothing.
-            .onChange(of: documentStore?.promotionReturns) { _, _ in
+            .onChange(of: documentStore?.withdrawalReturns) { _, _ in
                 let item = TreeWalk.find(id: openDocId, in: structure())
                 if ReadingLanguage.kept(editorControl.translationLanguage, openItem: item)
                     != editorControl.translationLanguage {

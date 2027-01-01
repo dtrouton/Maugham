@@ -554,7 +554,7 @@ private final class Landing {
         do {
             let item: StructureItem
             if let made {
-                try await store.openNewPiece(made, holding: written.text, landing)
+                try await store.openFirstPiece(made, holding: written.text, landing)
                 item = made
             } else {
                 item = try await store.addPieceHolding(
